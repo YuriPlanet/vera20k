@@ -295,7 +295,16 @@ fn native_response_uses_the_paid_foot_head_instead_of_navcom() {
     .unwrap();
     let native = &row["coordinate"];
     assert_eq!(
-        destination_cell(&candidate, &sim, None, &rules, &test_interner()).unwrap(),
+        destination_cell(
+            &candidate,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
+            None,
+            &rules,
+            &test_interner()
+        )
+        .unwrap(),
         (
             native[0].as_i64().unwrap() as i32 / 256,
             native[1].as_i64().unwrap() as i32 / 256
@@ -774,7 +783,7 @@ fn run_native_bridge_response_seams(victim_is_slave: bool) {
             .entities
             .insert(native::candidate(&row["victim"], 1, "VICTIM"));
         if victim_is_slave {
-            sim.substrate.entities.get_mut(1).unwrap().seldom.slave =
+            *sim.substrate.entities.get_mut(1).unwrap().seldom.slave =
                 crate::sim::slave_manager::SlaveLink::for_test(Some(99), Vec::new());
         }
         sim.substrate

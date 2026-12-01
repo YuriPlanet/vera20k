@@ -150,7 +150,11 @@ pub fn sound(
     };
     let entry_count = bag.index.len();
     let mut row = metadata_row(entry);
-    match decode_bag_audio(entry, data) {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    let decoded = decode_bag_audio(entry, data);
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let decoded = decode_bag_audio(entry, &data);
+    match decoded {
         Some(audio) => {
             row.decoded_samples = Some(audio.samples_i16.len());
             row.duration_ms =

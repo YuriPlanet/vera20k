@@ -4,6 +4,7 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
+use crate::sim::world::intern_rule_type_ids;
 
 const OWNER: &str = "Americans";
 const REVEAL: &str = "RevealSpecial";
@@ -29,12 +30,20 @@ fn rules() -> RuleSet {
 
 fn world(rules: &RuleSet) -> Simulation {
     let mut sim = Simulation::with_seed(23);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let owner = sim.interner.intern(OWNER);
     sim.houses
         .register(HouseState::new(owner, 0, None, true, 2000, 10));
-    construct_house_supers(&mut sim, rules, owner, false);
+    construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        rules,
+        owner,
+        false,
+    );
     sim.session.game_options_mut_for_test().super_weapons = true;
     *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |x, y| {
         super::cell_receiver_tests::test_terrain_cell(x, y)
@@ -399,7 +408,15 @@ fn the_next_missile_leaves_the_silo_that_holds_the_ready_charge() {
     // The first silo holds the House's shot until a launch spends it.
     assert_eq!(super_of(&sim, "NukeSpecial").charge_owner(), Some(first));
     assert_eq!(
-        super::nuke::find_charged_silo(&sim, owner, sw_type, silo_type),
+        super::nuke::find_charged_silo(
+            &sim.substrate.entities,
+            &sim.houses,
+            &sim.super_weapons,
+            sim.session.binary_frame(),
+            owner,
+            sw_type,
+            silo_type
+        ),
         Some(first)
     );
     // ClickFire's recharge half: the fired silo starts over empty, the fullest
@@ -410,11 +427,19 @@ fn the_next_missile_leaves_the_silo_that_holds_the_ready_charge() {
     // Building order still starts at the idle first silo, which is exactly the
     // building a launch must not use.
     assert_eq!(
-        super::nuke::find_idle_silo(&sim, owner, silo_type),
+        super::nuke::find_idle_silo(&sim.substrate.entities, &sim.houses, owner, silo_type),
         Some(first)
     );
     assert_eq!(
-        super::nuke::find_charged_silo(&sim, owner, sw_type, silo_type),
+        super::nuke::find_charged_silo(
+            &sim.substrate.entities,
+            &sim.houses,
+            &sim.super_weapons,
+            sim.session.binary_frame(),
+            owner,
+            sw_type,
+            silo_type
+        ),
         Some(second)
     );
 }
@@ -450,7 +475,15 @@ fn an_enemy_draws_only_the_lines_its_timer_list_draws() {
     let enemy = sim.interner.intern("SOVIETS");
     sim.houses
         .register(HouseState::new(enemy, 1, None, false, 2000, 10));
-    construct_house_supers(&mut sim, &rules, enemy, false);
+    construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        &rules,
+        enemy,
+        false,
+    );
     // The nuke made the timer list at its grant; the fixture's reveal type
     // leaves `ShowTimer=` unset, so its grant keeps no timer place.
     let nuke = sim.interner.get("NukeSpecial").unwrap();
@@ -490,7 +523,15 @@ fn an_enemy_draws_only_the_lines_its_timer_list_draws() {
     let friend = sim.interner.intern("ALLIES");
     sim.houses
         .register(HouseState::new(friend, 2, None, false, 2000, 10));
-    construct_house_supers(&mut sim, &rules, friend, false);
+    construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        &rules,
+        friend,
+        false,
+    );
     sim.house_alliances_mut_for_test()
         .entry(crate::map::houses::normalize_house_name("Americans"))
         .or_default()

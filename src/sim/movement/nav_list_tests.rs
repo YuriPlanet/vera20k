@@ -8,6 +8,8 @@ use crate::sim::combat::TargetKind;
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
+use crate::sim::movement::nav_list::queue_navigation_list;
+use crate::sim::movement::track_path::set_unit_null_destination;
 use crate::sim::world::{FrameEffects, Simulation};
 
 const A: NavTargetRef = NavTargetRef::Cell { rx: 14, ry: 10 };
@@ -97,7 +99,15 @@ fn a_queued_post_sends_an_idle_guard_there_at_once() {
                 .radio_contacts
                 .insert(factory);
         }
-        sim.queue_navigation_list(e1, A, &rules, None, &mut FrameEffects::default());
+        queue_navigation_list(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            e1,
+            A,
+            &rules,
+        );
+        sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
         if case == "guard" {
             assert_eq!(nav_com(&sim, e1), Some(A), "{case}");
             assert_eq!(list(&sim, e1), (vec![], false), "{case}");
@@ -120,11 +130,35 @@ fn queueing_itself_makes_the_list_loop() {
         .spawn_object("E1", "Americans", 10, 10, 0, &rules)
         .unwrap();
     set_mission(&mut sim, e1, MissionType::Move);
-    sim.queue_navigation_list(e1, A, &rules, None, &mut FrameEffects::default());
+    queue_navigation_list(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        e1,
+        A,
+        &rules,
+    );
+    sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
     let itself = NavTargetRef::object(e1);
-    sim.queue_navigation_list(e1, itself, &rules, None, &mut FrameEffects::default());
+    queue_navigation_list(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        e1,
+        itself,
+        &rules,
+    );
+    sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
     assert_eq!(list(&sim, e1), (vec![A], true));
-    sim.queue_navigation_list(e1, B, &rules, None, &mut FrameEffects::default());
+    queue_navigation_list(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        e1,
+        B,
+        &rules,
+    );
+    sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
     assert_eq!(list(&sim, e1), (vec![A, B], true));
     sim.substrate
         .entities
@@ -132,7 +166,15 @@ fn queueing_itself_makes_the_list_loop() {
         .unwrap()
         .navigation
         .set_nav_list_for_test(vec![], true);
-    sim.queue_navigation_list(e1, B, &rules, None, &mut FrameEffects::default());
+    queue_navigation_list(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        e1,
+        B,
+        &rules,
+    );
+    sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
     assert_eq!(list(&sim, e1), (vec![B], false));
     sim.substrate
         .entities
@@ -140,7 +182,15 @@ fn queueing_itself_makes_the_list_loop() {
         .unwrap()
         .navigation
         .set_nav_list_for_test(vec![], true);
-    sim.queue_navigation_list(e1, itself, &rules, None, &mut FrameEffects::default());
+    queue_navigation_list(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        e1,
+        itself,
+        &rules,
+    );
+    sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
     assert_eq!(list(&sim, e1), (vec![itself], false));
 }
 
@@ -356,7 +406,33 @@ fn a_war_factory_null_destination_empties_the_list() {
         let tank = sim.substrate.entities.get_mut(id).unwrap();
         tank.navigation.set_nav_com_for_test(Some(ELSEWHERE));
         tank.navigation.set_nav_list_for_test(vec![A, B], true);
-        sim.set_unit_null_destination(id, &rules, None, &mut FrameEffects::default());
+        set_unit_null_destination(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            &sim.ares_tunnels,
+            &sim.trigger_runtime,
+            id,
+            &rules,
+        );
         if factory_contact {
             assert_eq!(nav_com(&sim, id), Some(ELSEWHERE));
             assert_eq!(list(&sim, id), (vec![], true));

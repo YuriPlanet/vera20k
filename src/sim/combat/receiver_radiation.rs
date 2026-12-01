@@ -4,6 +4,14 @@
 //! itself still commits through the parent's receivers.
 
 use super::*;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::entity_store::EntityStore;
+#[cfg(not(feature = "phobos"))]
+use crate::sim::radiation::RadiationState;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+#[cfg(not(feature = "phobos"))]
+use crate::sim::world::gated::ReceiverFixture;
 
 /// FootClass::AI `0x004DA554..0x004DA635`: after the whole Techno AI and
 /// before locomotor Process, read this Foot's current cell and synchronously
@@ -25,10 +33,10 @@ pub(crate) fn apply_foot_radiation(
     overlay_registry: Option<&OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) -> Option<crate::sim::world::damage_consequences::DamageCommitReceipt> {
-    if !radiation_enabled(world) {
+    if !radiation_enabled(&world.receiver_fixture) {
         return None;
     }
-    if !radiation_delay_admits(world, rules) {
+    if !radiation_delay_admits(world.session.binary_frame(), rules) {
         return None;
     }
     let entity = world.substrate.entities.get(stable_id)?;
@@ -57,7 +65,13 @@ pub(crate) fn apply_foot_radiation(
     {
         return None;
     }
-    let cell = foot_radiation_cell(world, stable_id)?;
+    let cell = foot_radiation_cell(
+        &world.substrate.entities,
+        &world.substrate.voxel_anims,
+        &world.terrain_objects,
+        world.resolved_terrain.as_ref(),
+        stable_id,
+    )?;
     #[cfg(not(feature = "phobos"))]
     {
         let crate::sim::cell_rect::CellRef::Real(cell) = cell else {
@@ -66,7 +80,7 @@ pub(crate) fn apply_foot_radiation(
         // FootClass::AI @ 0x004DA5EB..0x004DA629 reads the retained
         // Cell487CB0 total once and makes one direct receiver call. Site
         // membership is irrelevant, including residual F0 after site deletion.
-        let level = cell_radiation_level(world, rules, cell);
+        let level = cell_radiation_level(&world.radiation, rules, cell);
         if level <= 0 {
             return None;
         }
@@ -182,7 +196,13 @@ pub(crate) fn apply_foot_radiation(
                 #[cfg(not(feature = "phobos"))]
                 let detonate = false;
                 if detonate {
-                    let Some(coord) = object_get_coords(world, stable_id) else {
+                    let Some(coord) = object_get_coords(
+                        &world.substrate.entities,
+                        &world.substrate.voxel_anims,
+                        &world.terrain_objects,
+                        world.resolved_terrain.as_ref(),
+                        stable_id,
+                    ) else {
                         continue;
                     };
                     let impact = ProjectileCoord::new(coord.x, coord.y, coord.z);
@@ -212,7 +232,12 @@ pub(crate) fn apply_foot_radiation(
                             .phobos_anim
                             .conventional_ignore_units(&rules.phobos_warhead_anim);
                         let land = crate::sim::combat::detonation_anim::bullet_land(
-                            world,
+                            &world.substrate.occupancy,
+                            &world.substrate.entities,
+                            &world.interner,
+                            &world.terrain_objects,
+                            world.resolved_terrain.as_ref(),
+                            &world.shared_cell_dummy,
                             rules,
                             impact,
                             false,
@@ -220,7 +245,11 @@ pub(crate) fn apply_foot_radiation(
                             ignore_units,
                         );
                         let selection = crate::sim::combat::detonation_anim::select_with_context(
-                            world,
+                            &mut world.interner,
+                            &mut world.scenario_rng,
+                            world.resolved_terrain.as_ref(),
+                            &world.shared_cell_dummy,
+                            &world.lightning_storm,
                             rules,
                             warhead,
                             damage,
@@ -236,12 +265,42 @@ pub(crate) fn apply_foot_radiation(
                                     type_id, impact,
                                 );
                                 crate::sim::world::damage_consequences::admit_explosion_effect(
-                                    world, rules, effect,
+                                    world.object_placement_scope_depth(),
+                                    &mut world.substrate,
+                                    &mut world.interner,
+                                    &mut world.terrain_objects,
+                                    &world.ore_growth_config,
+                                    &mut world.ore_growth_state,
+                                    &world.session,
+                                    &mut world.scenario_rng,
+                                    &mut world.native_unique_ids,
+                                    &mut world.lifecycle_test_events,
+                                    &mut world.sound_events,
+                                    &mut world.projectiles,
+                                    &mut world.waves,
+                                    &mut world.houses,
+                                    &world.effect_anims,
+                                    &mut world.resolved_terrain,
+                                    &world.shared_cell_dummy,
+                                    &mut world.overlay_grid,
+                                    &mut world.smudge_grid,
+                                    &mut world.dirty_cells,
+                                    &mut world.alpha_shapes,
+                                    rules,
+                                    effect,
                                 );
                             }
                         } else if let Some(selection) = selection {
                             for effect in crate::sim::combat::detonation_anim::bullet_effects(
-                                world,
+                                world.playfield_bounds(),
+                                world.playfield_size_height(),
+                                &mut world.substrate.entities,
+                                &mut world.interner,
+                                &mut world.scenario_rng,
+                                &mut world.warhead_anim_runtime,
+                                &mut world.houses,
+                                world.resolved_terrain.as_ref(),
+                                &world.shared_cell_dummy,
                                 rules,
                                 warhead,
                                 warhead_id,
@@ -253,7 +312,29 @@ pub(crate) fn apply_foot_radiation(
                                 source_house,
                             ) {
                                 crate::sim::world::damage_consequences::admit_explosion_effect(
-                                    world, rules, effect,
+                                    world.object_placement_scope_depth(),
+                                    &mut world.substrate,
+                                    &mut world.interner,
+                                    &mut world.terrain_objects,
+                                    &world.ore_growth_config,
+                                    &mut world.ore_growth_state,
+                                    &world.session,
+                                    &mut world.scenario_rng,
+                                    &mut world.native_unique_ids,
+                                    &mut world.lifecycle_test_events,
+                                    &mut world.sound_events,
+                                    &mut world.projectiles,
+                                    &mut world.waves,
+                                    &mut world.houses,
+                                    &world.effect_anims,
+                                    &mut world.resolved_terrain,
+                                    &world.shared_cell_dummy,
+                                    &mut world.overlay_grid,
+                                    &mut world.smudge_grid,
+                                    &mut world.dirty_cells,
+                                    &mut world.alpha_shapes,
+                                    rules,
+                                    effect,
                                 );
                             }
                         }
@@ -336,7 +417,7 @@ pub(crate) fn apply_building_radiation(
     overlay_registry: Option<&OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) -> Option<crate::sim::world::damage_consequences::DamageCommitReceipt> {
-    if !radiation_enabled(world) {
+    if !radiation_enabled(&world.receiver_fixture) {
         return None;
     }
     let (origin, foundation, exempt) = {
@@ -461,11 +542,8 @@ pub(crate) fn apply_building_radiation(
 /// `UseGlobalRadApplicationDelay`: when false, each bound type's own
 /// `RadApplicationDelay` gates its sites instead, so the shared gate is
 /// skipped entirely (native's `!UseGlobalRadApplicationDelay` arm).
-fn radiation_delay_admits(world: &Simulation, rules: &RuleSet) -> bool {
-    let shared = world
-        .session
-        .binary_frame()
-        .is_multiple_of(rules.radiation.application_delay as u32);
+fn radiation_delay_admits(binary_frame: u32, rules: &RuleSet) -> bool {
+    let shared = binary_frame.is_multiple_of(rules.radiation.application_delay as u32);
     #[cfg(feature = "phobos")]
     return !rules.radiation.use_global_rad_application_delay || shared;
     #[cfg(not(feature = "phobos"))]
@@ -475,13 +553,16 @@ fn radiation_delay_admits(world: &Simulation, rules: &RuleSet) -> bool {
 /// The cell [`apply_foot_radiation`] reads (`0x004DA5EB`): GetCoords ->
 /// signed /256 -> packed CellStruct -> Map5657A0, through the canonical cell
 /// identity, including stride aliases and dummy stamping.
-fn foot_radiation_cell(
-    world: &Simulation,
+fn foot_radiation_cell<'w>(
+    entities: &'w EntityStore,
+    voxel_anims: &'w VoxelAnimStore,
+    terrain_objects: &'w TerrainObjectStore,
+    terrain: Option<&'w ResolvedTerrainGrid>,
     stable_id: u64,
-) -> Option<crate::sim::cell_rect::CellRef<'_>> {
-    let coord = object_get_coords(world, stable_id)?;
+) -> Option<crate::sim::cell_rect::CellRef<'w>> {
+    let coord = object_get_coords(entities, voxel_anims, terrain_objects, terrain, stable_id)?;
     Some(crate::sim::cell_rect::get_cellclass_fallback(
-        world.resolved_terrain.as_ref(),
+        terrain,
         coord.x / 256,
         coord.y / 256,
     ))
@@ -491,13 +572,11 @@ fn foot_radiation_cell(
 /// (`0x004DA5EB..0x004DA629`); site membership is irrelevant.
 #[cfg(not(feature = "phobos"))]
 fn cell_radiation_level(
-    world: &Simulation,
+    radiation: &RadiationState,
     rules: &RuleSet,
     cell: &crate::map::resolved_terrain::ResolvedTerrainCell,
 ) -> i32 {
-    world
-        .radiation
-        .damaging_level((cell.rx, cell.ry), rules.radiation.level_max)
+    radiation.damaging_level((cell.rx, cell.ry), rules.radiation.level_max)
 }
 
 /// Whether [`apply_foot_radiation`] would find radiation at `stable_id` on
@@ -506,12 +585,22 @@ fn cell_radiation_level(
 /// (`world::idle_sleep`); the immunity terms it leaves out only wake one
 /// that would have ignored it.
 #[cfg(not(feature = "phobos"))]
-pub(crate) fn radiation_reaches_foot(world: &Simulation, rules: &RuleSet, stable_id: u64) -> bool {
-    radiation_enabled(world)
-        && radiation_delay_admits(world, rules)
+pub(crate) fn radiation_reaches_foot(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    receiver_fixture: &ReceiverFixture,
+    terrain: Option<&ResolvedTerrainGrid>,
+    radiation: &crate::sim::radiation::RadiationState,
+    binary_frame: u32,
+    rules: &RuleSet,
+    stable_id: u64,
+) -> bool {
+    radiation_enabled(receiver_fixture)
+        && radiation_delay_admits(binary_frame, rules)
         && matches!(
-            foot_radiation_cell(world, stable_id),
+            foot_radiation_cell(entities, voxel_anims, terrain_objects, terrain, stable_id),
             Some(crate::sim::cell_rect::CellRef::Real(cell))
-                if cell_radiation_level(world, rules, cell) > 0
+                if cell_radiation_level(radiation, rules, cell) > 0
         )
 }

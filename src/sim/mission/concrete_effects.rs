@@ -7,16 +7,30 @@
 
 use std::collections::BTreeMap;
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::combat::TargetKind;
+use crate::sim::combat::in_range::assign_target_fire_teardown;
 use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::module_target_before;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::infantry_destination_inputs_available;
+use crate::sim::movement::infantry_setter_receiver;
+use crate::sim::movement::unit_setter_receiver;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectState;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::building_admits_target;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::infiltrator_target_building;
 
 #[cfg(all(test, tests_sim_h_o))]
 #[path = "infantry_target_tests.rs"]
@@ -62,7 +76,15 @@ pub(crate) trait ConcreteMissionEffects: private::Sealed {
 
     fn preflight(
         &mut self,
-        sim: &Simulation,
+        entities: &EntityStore,
+        voxel_anims: &VoxelAnimStore,
+        interner: &StringInterner,
+        terrain_objects: &TerrainObjectStore,
+        session: &ScenarioSession,
+        alliances: &HouseAlliances,
+        houses: &Houses,
+        terrain: Option<&ResolvedTerrainGrid>,
+        overlays: Option<&OverlayGrid>,
         receiver: u64,
         request: ConcreteSetterRequest,
     ) -> Result<Self::Prepared, AuthorityUnavailable>;
@@ -99,7 +121,15 @@ impl ConcreteMissionEffects for UnavailableConcreteMissionEffects {
 
     fn preflight(
         &mut self,
-        _sim: &Simulation,
+        _entities: &EntityStore,
+        _voxel_anims: &VoxelAnimStore,
+        _interner: &StringInterner,
+        _terrain_objects: &TerrainObjectStore,
+        _session: &ScenarioSession,
+        _alliances: &HouseAlliances,
+        _houses: &Houses,
+        _terrain: Option<&ResolvedTerrainGrid>,
+        _overlays: Option<&OverlayGrid>,
         receiver: u64,
         request: ConcreteSetterRequest,
     ) -> Result<Self::Prepared, AuthorityUnavailable> {
@@ -174,16 +204,23 @@ impl<'r> RepresentedConcreteMissionEffects<'r> {
     /// [`ConcreteMissionEffects::preflight`].
     fn destination_available(
         &self,
-        sim: &Simulation,
+        entities: &EntityStore,
+        voxel_anims: &VoxelAnimStore,
+        interner: &StringInterner,
+        terrain_objects: &TerrainObjectStore,
+        session: &ScenarioSession,
+        houses: &Houses,
+        terrain: Option<&ResolvedTerrainGrid>,
+        overlays: Option<&OverlayGrid>,
         receiver: u64,
         destination: Option<NavTargetRef>,
     ) -> bool {
         if let Some(NavTargetRef::Object { id }) = destination
-            && !sim.substrate.entities.contains(id)
-            && !sim.terrain_objects.objects().contains_key(&id)
+            && !entities.contains(id)
+            && !terrain_objects.objects().contains_key(&id)
             // Building455D50 only archives the pointer; it never asks the
             // destination for a coordinate or otherwise dereferences it.
-            && sim.substrate.entities.get(receiver).is_some_and(|actor| {
+            && entities.get(receiver).is_some_and(|actor| {
                 actor.category() != crate::map::entities::EntityCategory::Structure
             })
         {
@@ -193,33 +230,29 @@ impl<'r> RepresentedConcreteMissionEffects<'r> {
         let Some(destination) = destination else {
             return true;
         };
-        let actor = sim
-            .substrate
-            .entities
-            .get(receiver)
-            .expect("present receiver");
+        let actor = entities.get(receiver).expect("present receiver");
         if matches!(
             actor.category(),
             crate::map::entities::EntityCategory::Unit
                 | crate::map::entities::EntityCategory::Infantry
-        ) && entity_object_type(&sim.interner, actor, rules).is_none()
+        ) && entity_object_type(interner, actor, rules).is_none()
         {
             return false;
         }
         // The Aircraft setter reads the same +4C (`0x0041AA80` ends in Foot
         // `0x004D94B0`), and its port expects the coordinate.
         if (actor.category() == crate::map::entities::EntityCategory::Unit
-            && sim.unit_setter_receiver(receiver, rules)
+            && unit_setter_receiver(entities, interner, receiver, rules)
             || actor.category() == crate::map::entities::EntityCategory::Aircraft)
             && !matches!(destination, NavTargetRef::Cell { .. })
             && crate::sim::movement::nav_target_coordinate(
                 destination,
                 Some(receiver),
-                &sim.substrate.entities,
-                &sim.substrate.voxel_anims,
-                &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
-                Some((rules, &sim.interner)),
+                entities,
+                voxel_anims,
+                terrain_objects,
+                terrain,
+                Some((rules, interner)),
             )
             .is_err()
         {
@@ -227,16 +260,16 @@ impl<'r> RepresentedConcreteMissionEffects<'r> {
             // this does not stamp the shared dummy during preflight.
             return false;
         }
-        !sim.infantry_setter_receiver(receiver, rules)
+        !infantry_setter_receiver(entities, interner, receiver, rules)
             || infantry_destination_inputs_available(
-                &sim.substrate.entities,
-                &sim.substrate.voxel_anims,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                entities,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                houses,
+                terrain,
+                overlays,
                 receiver,
                 destination,
                 rules,
@@ -247,15 +280,22 @@ impl<'r> RepresentedConcreteMissionEffects<'r> {
     /// Whether a class setter, not the NavCom-only fallback, takes a
     /// non-null destination for `receiver`: the arms of
     /// [`ConcreteMissionEffects::apply_destination`].
-    fn class_setter_represents(&self, sim: &Simulation, receiver: u64) -> bool {
+    fn class_setter_represents(
+        &self,
+        entities: &EntityStore,
+        interner: &StringInterner,
+        receiver: u64,
+    ) -> bool {
         use crate::map::entities::EntityCategory;
-        let Some(actor) = sim.substrate.entities.get(receiver) else {
+        let Some(actor) = entities.get(receiver) else {
             return false;
         };
         match actor.category() {
             EntityCategory::Structure => true,
-            EntityCategory::Unit => sim.unit_setter_receiver(receiver, self.rules),
-            EntityCategory::Infantry => sim.infantry_setter_receiver(receiver, self.rules),
+            EntityCategory::Unit => unit_setter_receiver(entities, interner, receiver, self.rules),
+            EntityCategory::Infantry => {
+                infantry_setter_receiver(entities, interner, receiver, self.rules)
+            }
             EntityCategory::Aircraft => true,
         }
     }
@@ -268,11 +308,19 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
 
     fn preflight(
         &mut self,
-        sim: &Simulation,
+        entities: &EntityStore,
+        voxel_anims: &VoxelAnimStore,
+        interner: &StringInterner,
+        terrain_objects: &TerrainObjectStore,
+        session: &ScenarioSession,
+        alliances: &HouseAlliances,
+        houses: &Houses,
+        terrain: Option<&ResolvedTerrainGrid>,
+        overlays: Option<&OverlayGrid>,
         receiver: u64,
         request: ConcreteSetterRequest,
     ) -> Result<Self::Prepared, AuthorityUnavailable> {
-        if !sim.substrate.entities.contains(receiver) {
+        if !entities.contains(receiver) {
             return Err(match request {
                 ConcreteSetterRequest::Destination { .. } => {
                     AuthorityUnavailable::DestinationSetter(receiver)
@@ -291,16 +339,37 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
                 requested_destination,
             } => (requested_target, requested_destination),
         };
-        if !self.destination_available(sim, receiver, destination) {
+        if !self.destination_available(
+            entities,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            houses,
+            terrain,
+            overlays,
+            receiver,
+            destination,
+        ) {
             return Err(AuthorityUnavailable::DestinationSetter(receiver));
         }
         // The Infantry Target setter's infiltration arm sets a destination of
         // its own ([`Self::apply_target`]). NavCom, which decides that arm,
         // has no writer before it, so this answers as the arm will.
-        if sim
-            .infiltrator_target_building(receiver, target, self.rules)
+        if infiltrator_target_building(entities, interner, alliances, receiver, target, self.rules)
             .is_some_and(|building| {
-                !self.destination_available(sim, receiver, Some(NavTargetRef::object(building)))
+                !self.destination_available(
+                    entities,
+                    voxel_anims,
+                    interner,
+                    terrain_objects,
+                    session,
+                    houses,
+                    terrain,
+                    overlays,
+                    receiver,
+                    Some(NavTargetRef::object(building)),
+                )
             })
         {
             return Err(AuthorityUnavailable::TargetSetter(receiver));
@@ -319,9 +388,31 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
         // as NULL (`0x00443BA9`, `0x00443BFE`): the same-target test then
         // compares NULL, so a refused current target is cleared.
         // The TarCom before this setter, for the Wasm module `TargetChanged`.
-        let before = sim.module_target_before(prepared.receiver);
-        let requested = requested
-            .filter(|_| sim.building_admits_target(prepared.receiver, requested, self.rules));
+        let before = module_target_before(
+            &sim.substrate.entities,
+            &sim.trigger_runtime,
+            prepared.receiver,
+        );
+        let requested = requested.filter(|_| {
+            building_admits_target(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                prepared.receiver,
+                requested,
+                self.rules,
+            )
+        });
         let entity = sim
             .substrate
             .entities
@@ -380,7 +471,26 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             self.rules.ares_form(),
             self.rules.npatch_fixes(),
         ) {
-            sim.assign_target_fire_teardown(
+            // `0x006FCF38..0x006FCF4E`: a stored NULL target reaches
+            // SpawnManagerClass::SetTarget (`0x006B7B90`), dropping only its
+            // queued retarget. The world-owned manager applies that write.
+            if sim
+                .substrate
+                .entities
+                .get(prepared.receiver)
+                .is_some_and(|entity| entity.attack_target.target().is_none())
+            {
+                sim.substrate.clear_spawn_manager_target(prepared.receiver);
+            }
+            assign_target_fire_teardown(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
                 prepared.receiver,
                 self.rules,
                 Some(self.rules.overlay_registry()),
@@ -396,8 +506,14 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
         //51B2B1..51B33F: an Infiltrate= infantryman with no NavCom heads for
         // a building target it may enter (vt+0x480(target, 1)).
         if infantry
-            && let Some(building) =
-                sim.infiltrator_target_building(prepared.receiver, requested, self.rules)
+            && let Some(building) = infiltrator_target_building(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.house_alliances,
+                prepared.receiver,
+                requested,
+                self.rules,
+            )
         {
             self.apply_destination(sim, prepared, Some(NavTargetRef::object(building)));
         }
@@ -427,7 +543,18 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
         let requested = match requested {
             Some(native) => match sim.module_destination(self.rules, prepared.receiver, native) {
                 Some(Some(replacement))
-                    if self.destination_available(sim, prepared.receiver, Some(replacement)) =>
+                    if self.destination_available(
+                        &sim.substrate.entities,
+                        &sim.substrate.voxel_anims,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.houses,
+                        sim.resolved_terrain.as_ref(),
+                        sim.overlay_grid.as_ref(),
+                        prepared.receiver,
+                        Some(replacement),
+                    ) =>
                 {
                     Some(replacement)
                 }
@@ -454,16 +581,38 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             return true;
         }
         if requested.is_none() {
-            sim.assign_null_destination(
+            assign_null_destination(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                &sim.ares_tunnels,
+                &sim.trigger_runtime,
                 prepared.receiver,
                 self.rules,
-                Some(self.rules.overlay_registry()),
-                &mut self.frame_effects,
             );
+            sim.apply_call_follow_ups(self.rules, &mut self.frame_effects);
             return true;
         }
         let requested = requested.expect("nonnull destination arm");
-        if self.class_setter_represents(sim, prepared.receiver) {
+        if self.class_setter_represents(&sim.substrate.entities, &sim.interner, prepared.receiver) {
             let rules = self.rules;
             match sim
                 .substrate
@@ -531,22 +680,40 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
     }
 }
 
-impl Simulation {
-    /// Whether vt+0x480 with `requested` would run the receiver's class
-    /// setter, not the dispatcher's NavCom-only fallback, with every input
-    /// its preflight checks available. The deferred setter's completion
-    /// (`complete_pending_order`) asks it before it mutates.
-    pub(crate) fn destination_setter_available(
-        &self,
-        receiver: u64,
-        requested: NavTargetRef,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> bool {
-        let effects = RepresentedConcreteMissionEffects::new(rules, FrameEffects::empty());
-        effects.class_setter_represents(self, receiver)
-            && effects.destination_available(self, receiver, Some(requested))
-    }
+/// Whether vt+0x480 with `requested` would run the receiver's class
+/// setter, not the dispatcher's NavCom-only fallback, with every input
+/// its preflight checks available. The deferred setter's completion
+/// (`complete_pending_order`) asks it before it mutates.
+pub(crate) fn destination_setter_available(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    receiver: u64,
+    requested: NavTargetRef,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> bool {
+    let effects = RepresentedConcreteMissionEffects::new(rules, FrameEffects::empty());
+    effects.class_setter_represents(entities, interner, receiver)
+        && effects.destination_available(
+            entities,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            houses,
+            terrain,
+            overlays,
+            receiver,
+            Some(requested),
+        )
+}
 
+impl Simulation {
     /// `BuildingClass::Assign_Destination @ 0x00455D50` (vt+0x480).
     /// Selling returns untouched. HasRallyPoint (`0x00455DA0`) or
     /// ConstructionYard archives the requested pointer through the existing
@@ -708,7 +875,8 @@ pub(crate) fn represented_assign_target(
 /// they must not be approximated by clearing Doing here. Native Techno6FCDB0
 /// also tears down linked effects. Remaining bare-storage callers do not yet dispatch the complete
 /// class setter; neither this base write set nor apply_target claims those
-/// larger linked-effect/C4/Ivan branches.
+/// larger linked-effect/C4/Ivan branches. The NULL-target SpawnManager write
+/// runs through the world owner in `apply_target`.
 ///
 /// The fire-particle teardown (`0x006FCF61..0x006FCF86`) releases a live
 /// `+0x304` system when CanFireAtTarget (vt+0x3AC) rejects the stored target.
@@ -757,12 +925,6 @@ pub(crate) fn represented_assign_target_admitted(
 
     let note = entity.note_names();
     if requested.is_none() {
-        // `0x006FCF38..0x006FCF4E`: a NULL target goes on to the
-        // SpawnManager (`SetTarget 0x006B7B90`), which drops a queued
-        // retarget while it keeps a current target.
-        if let Some(manager) = entity.spawn_manager.as_mut() {
-            manager.queue_target(None, note);
-        }
         // `0x006FCF53..0x006FCF5B` resets CurrentBurstIndex; Ares 3.0
         // TechnoClass_SetTarget_Burst (1005D320, hook 0x6FCF53) keeps it.
         // NPATCH (NPExt bug-fix changelog item 54, issue #2945): a mid-burst
@@ -857,7 +1019,15 @@ impl ConcreteMissionEffects for RecordingConcreteMissionEffects {
 
     fn preflight(
         &mut self,
-        _sim: &Simulation,
+        _entities: &EntityStore,
+        _voxel_anims: &VoxelAnimStore,
+        _interner: &StringInterner,
+        _terrain_objects: &TerrainObjectStore,
+        _session: &ScenarioSession,
+        _alliances: &HouseAlliances,
+        _houses: &Houses,
+        _terrain: Option<&ResolvedTerrainGrid>,
+        _overlays: Option<&OverlayGrid>,
         receiver: u64,
         request: ConcreteSetterRequest,
     ) -> Result<Self::Prepared, AuthorityUnavailable> {

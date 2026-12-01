@@ -1,6 +1,7 @@
 use super::*;
 use crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art;
 use crate::sim::anim_class::meteor_tests::{formed_rules, formed_sim};
+use crate::sim::anim_class::trigger_meteor_shower;
 use crate::sim::world::voxel_meteor_tests::{fly_to_expiry, waypoint_sim};
 #[test]
 fn counted_action58_uses_literal_intensity_and_tail_waypoint_through_live_dispatch() {
@@ -50,7 +51,30 @@ fn counted_action58_uses_literal_intensity_and_tail_waypoint_through_live_dispat
         None,
         &mut crate::sim::world::FrameEffects::empty()
     ));
-    assert!(direct.trigger_meteor_shower(&rules, 0, 7));
+    assert!(trigger_meteor_shower(
+        direct.object_placement_scope_depth(),
+        &mut direct.substrate,
+        &mut direct.interner,
+        &mut direct.terrain_objects,
+        &direct.ore_growth_config,
+        &mut direct.ore_growth_state,
+        &direct.session,
+        &mut direct.scenario_rng,
+        &mut direct.native_unique_ids,
+        &mut direct.lifecycle_test_events,
+        &mut direct.sound_events,
+        &mut direct.projectiles,
+        &mut direct.waves,
+        &mut direct.resolved_terrain,
+        &direct.shared_cell_dummy,
+        &mut direct.overlay_grid,
+        &mut direct.smudge_grid,
+        &mut direct.dirty_cells,
+        &mut direct.alpha_shapes,
+        &rules,
+        0,
+        7
+    ));
     assert_eq!(sim.state_hash(), direct.state_hash());
     assert!(effects.is_empty());
     assert_eq!(sim.anims().count(), direct.anims().count());
@@ -69,7 +93,30 @@ fn counted_action58_uses_literal_intensity_and_tail_waypoint_through_live_dispat
                 ry: 40,
             },
         )]));
-    assert!(!invalid.trigger_meteor_shower(&missing, 0, 7));
+    assert!(!trigger_meteor_shower(
+        invalid.object_placement_scope_depth(),
+        &mut invalid.substrate,
+        &mut invalid.interner,
+        &mut invalid.terrain_objects,
+        &invalid.ore_growth_config,
+        &mut invalid.ore_growth_state,
+        &invalid.session,
+        &mut invalid.scenario_rng,
+        &mut invalid.native_unique_ids,
+        &mut invalid.lifecycle_test_events,
+        &mut invalid.sound_events,
+        &mut invalid.projectiles,
+        &mut invalid.waves,
+        &mut invalid.resolved_terrain,
+        &invalid.shared_cell_dummy,
+        &mut invalid.overlay_grid,
+        &mut invalid.smudge_grid,
+        &mut invalid.dirty_cells,
+        &mut invalid.alpha_shapes,
+        &missing,
+        0,
+        7
+    ));
     assert_eq!(invalid.anims().count(), 0);
 }
 

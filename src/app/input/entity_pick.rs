@@ -727,10 +727,7 @@ pub(crate) fn pick_admits_object(
     //6DA3FF reads retained Techno+41A. Its owner classifies this at
     // InitManagers6F3F43 and ChangeOwner70173B; save/load preserves the byte.
     entity.seldom.discovery.owned_by_current_house()
-        || !entity
-            .cloak
-            .as_ref()
-            .is_some_and(|cloak| cloak.is_fully_cloaked())
+        || !entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
         || fog.senses_object_for_house(player, entity)
 }
 
@@ -2046,7 +2043,7 @@ mod tests {
         *sim.fog_mut_for_test() = FogState::new(32, 32);
         sim.fog_mut_for_test().reveal_all_for_owner(viewer);
         let mut building = item83_entity(1, 10, 10, other, typ, EntityCategory::Structure, false);
-        building.cloak = Some(Box::new(CloakRuntime::new(0)));
+        building.set_cloak_for_test(Some(Box::new(CloakRuntime::new(0))));
         let (x, y) = crate::render::locomotor_visual::screen_position(&building);
         sim.entities_mut_for_test().insert(building);
         sim.occupancy_mut().add(
@@ -2064,8 +2061,7 @@ mod tests {
         for (cloak_state, expected) in [(0, Some(1)), (2, None)] {
             sim.entity_mut_for_test(1)
                 .unwrap()
-                .cloak
-                .as_mut()
+                .cloak_mut_for_test()
                 .unwrap()
                 .set_state_for_test(cloak_state);
             assert_eq!(
@@ -2639,7 +2635,7 @@ mod tests {
                 .set_owned_by_current_house_for_test(retained_owned);
             let mut cloak = CloakRuntime::new(0);
             cloak.set_state_for_test(cloak_state);
-            entity.cloak = Some(Box::new(cloak));
+            entity.set_cloak_for_test(Some(Box::new(cloak)));
             let world = crate::render::locomotor_visual::screen_position(&entity);
             sim.entities_mut_for_test().insert(entity);
             sim.resubmit_entity_display_for_test(1);

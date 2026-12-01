@@ -73,15 +73,60 @@
 //! - Part of sim/ — depends on rules/, sim/radio, sim/movement, sim/mission.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_tunnel::AresTunnels;
+use crate::sim::building_art::clear_building_anim_slot;
+use crate::sim::building_art::set_building_anim_slot;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::combat::TargetKind;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::find_nearby_cell::techno_nearby_location;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::assign_null_destination;
+use crate::sim::movement::locomotion::power::locomotor_power_off;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::ObjectSubstrate;
+#[cfg(all(test, tests_sim_c_g))]
+use crate::sim::world::StableIdCursor;
 use crate::sim::world::cell_objects;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::map_cell_in_bounds;
+use crate::sim::world::mover_can_enter;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 ///Type+ED4: original45C300 startup's22 terminated rows at89D368+id*78.
@@ -110,7 +155,16 @@ pub fn foundation_exit_list(
 /// and admitted by Cell4834A0(Foot,0,0,-1,Normal,-1,1). This is the
 /// reinforcement receiver's preflight, not the mover-specific dock query.
 pub(crate) fn building_has_clear_foundation_exit(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     building_id: u64,
     rules: &RuleSet,
 ) -> bool {
@@ -122,13 +176,13 @@ pub(crate) fn building_has_clear_foundation_exit(
     use crate::sim::movement::locomotor::MovementLayer;
     use crate::util::lepton::lepton_to_cell_packed;
 
-    let Some(building) = sim.substrate.entities.get(building_id) else {
+    let Some(building) = entities.get(building_id) else {
         return false;
     };
-    let Some(object) = entity_object_type(&sim.interner, building, rules) else {
+    let Some(object) = entity_object_type(interner, building, rules) else {
         return false;
     };
-    let Some(terrain) = sim.resolved_terrain.as_ref() else {
+    let Some(terrain) = resolved_terrain else {
         return false;
     };
     // Virtual+1B8 samples Location, not the building's approach coordinate.
@@ -137,26 +191,21 @@ pub(crate) fn building_has_clear_foundation_exit(
     let cells = NativeCellQuery::canonical(terrain);
     let map = CellPassabilityMap {
         native_cells: Some(&cells),
-        ..cell_passability_map(
-            &sim.substrate.raw_cell_occupation,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-        )
+        ..cell_passability_map(raw_occupation, zone_grid, resolved_terrain, overlays)
     };
     foundation_exit_list(&object.foundation).any(|(dx, dy)| {
         let at = (
             origin.0.wrapping_add(dx as i16),
             origin.1.wrapping_add(dy as i16),
         );
-        if !sim.map_cell_in_bounds(at) {
+        if !map_cell_in_bounds(playfield_bounds, playfield_size_height, at) {
             return false;
         }
         let cell = cells.lookup(at);
         let at_cell = cells.coord(cell);
         if cell_objects(
-            &sim.substrate.occupancy,
-            &sim.terrain_objects,
+            occupancy,
+            terrain_objects,
             (at_cell.0 as u16, at_cell.1 as u16),
             MovementLayer::Ground,
         )
@@ -915,27 +964,63 @@ static FOUNDATION_EXIT_ROWS: [[(i32, i32); 30]; 22] = [
 /// Parsed types have a saved row; native pre-ReadINI null-table objects have
 /// no registered counterpart here. Hospital uses the original generic scan.
 pub(crate) fn building_dock_cell(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
     producer_id: u64,
     mover_id: u64,
     offered: (i16, i16),
     rules: &RuleSet,
 ) -> Option<(u16, u16)> {
     use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
-    let producer = sim.substrate.entities.get(producer_id)?;
-    let object = entity_object_type(&sim.interner, producer, rules)?;
-    let location =
-        crate::sim::movement::ground_pose::object_location(producer, sim.resolved_terrain.as_ref());
+    let producer = entities.get(producer_id)?;
+    let object = entity_object_type(interner, producer, rules)?;
+    let location = crate::sim::movement::ground_pose::object_location(producer, terrain);
     let nw = (
         crate::util::lepton::lepton_to_cell_packed(location.x),
         crate::util::lepton::lepton_to_cell_packed(location.y),
     );
     let relative = |dx: i16, dy: i16| (nw.0.wrapping_add(dx), nw.1.wrapping_add(dy));
     let admits = |cell, mode| {
-        sim.map_cell_in_bounds(cell)
-            && sim
-                .mover_can_enter(mover_id, cell, InfantryEntryArgs::REPAIR, mode, rules)
-                .is_ok_and(|code| code == 0)
+        map_cell_in_bounds(playfield_bounds, playfield_size_height, cell)
+            && mover_can_enter(
+                playfield_bounds,
+                object_placement_scope_depth,
+                occupancy,
+                raw_occupation,
+                entities,
+                interner,
+                terrain_objects,
+                session,
+                debug_tools,
+                fog,
+                alliances,
+                teams,
+                houses,
+                terrain,
+                overlays,
+                ares_firestorm,
+                mover_id,
+                cell,
+                InfantryEntryArgs::REPAIR,
+                mode,
+                rules,
+            )
+            .is_ok_and(|code| code == 0)
     };
     let published = |cell: (i16, i16)| (cell.0 as u16, cell.1 as u16);
 
@@ -955,12 +1040,12 @@ pub(crate) fn building_dock_cell(
     if object.naval
         && object.weapons_factory
         && let Some((x, y)) = crate::sim::movement::building_dock_cell(
-            &sim.substrate.entities,
+            entities,
             producer_id,
             Some(mover_id),
-            sim.resolved_terrain.as_ref(),
+            terrain,
             rules,
-            &sim.interner,
+            interner,
         )
     {
         let (x, y) = (x as i16, y as i16);
@@ -1010,15 +1095,13 @@ pub(crate) fn building_dock_cell(
 ///
 /// [`GameEntity::rally_cell`]: crate::sim::game_entity::GameEntity::rally_cell
 fn depot_rally_cell(
-    sim: &Simulation,
+    entities: &EntityStore,
     depot: &crate::sim::game_entity::GameEntity,
 ) -> Option<(u16, u16)> {
     match depot.archive_target()? {
         TargetKind::Cell(x, y) => Some((x, y)),
         TargetKind::Entity(id) => {
-            let [x, y] = crate::sim::movement::ground_pose::object_center_xy(
-                sim.substrate.entities.get(id)?,
-            );
+            let [x, y] = crate::sim::movement::ground_pose::object_center_xy(entities.get(id)?);
             Some((u16::try_from(x / 256).ok()?, u16::try_from(y / 256).ok()?))
         }
     }
@@ -1028,26 +1111,39 @@ fn depot_rally_cell(
 /// unit holds no contact with the depot. This is the refusal BREAK of
 /// `FootClass::TryEnterTransport` (`0x0070D7E0`, `0x0070D85E..0x0070D889`).
 fn break_depot_contact(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ares_tunnels: &AresTunnels,
+    binary_frame: u32,
     unit_id: u64,
     depot_id: u64,
     rules: &RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
 ) {
-    let linked = sim
-        .substrate
+    let linked = substrate
         .entities
         .get(unit_id)
         .is_some_and(|unit| unit.seldom.radio_contacts.contains(depot_id));
     if linked {
-        let _ = radio::transmit(
-            sim,
+        let _ = crate::sim::radio::transmit_object_message(
+            &mut *substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            &mut *lifecycle_test_events,
             unit_id,
             depot_id,
             RadioMessage::Break,
             RadioPayload::default(),
             rules,
-            frame_effects,
         );
     }
 }
@@ -1103,8 +1199,8 @@ impl PendingEntry {
 
 /// A fixture's pending entry.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn set_pending_entry(sim: &mut Simulation, id: u64, depot: Option<u64>) {
-    if let Some(unit) = sim.substrate.entities.get_mut(id) {
+pub(crate) fn set_pending_entry(entities: &mut EntityStore, id: u64, depot: Option<u64>) {
+    if let Some(unit) = entities.get_mut(id) {
         unit.set_pending_entry(depot);
     }
 }
@@ -1152,26 +1248,40 @@ pub(crate) fn try_pending_entry(
     //70D846 passes the actual Techno target, a depot or a mobile Unit,
     //tagged as the MEGAMISSION arm tags an Enter destination.
     let destination = crate::sim::components::NavTargetRef::object(depot);
-    if radio::transmit(
-        sim,
+    if crate::sim::radio::transmit_object_message(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.ares_tunnels,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &mut sim.lifecycle_test_events,
         id,
         depot,
         RadioMessage::Hello,
         RadioPayload::default(),
         rules,
-        frame_effects,
     ) != RadioResponse::Roger
     {
         return;
     }
-    let reply = radio::transmit(
-        sim,
+    let reply = crate::sim::radio::transmit_object_message(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.ares_tunnels,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &mut sim.lifecycle_test_events,
         id,
         depot,
         RadioMessage::CanEnter,
         RadioPayload::default(),
         rules,
-        frame_effects,
     );
     if reply == RadioResponse::Roger {
         // Foot70D83C calls Queue(Enter,1) before its class setter. Queued
@@ -1198,11 +1308,51 @@ pub(crate) fn try_pending_entry(
             sim.session.binary_frame(),
             &LiveReadyInputProvider { rules },
         );
-        sim.assign_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
+        assign_null_destination(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            &sim.ares_tunnels,
+            &sim.trigger_runtime,
+            id,
+            rules,
+        );
+        sim.apply_call_follow_ups(rules, frame_effects);
         if let Some(unit) = sim.substrate.entities.get_mut(id) {
             unit.pending_entry.clear();
         }
-        break_depot_contact(sim, id, depot, rules, frame_effects);
+        break_depot_contact(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            sim.session.binary_frame(),
+            id,
+            depot,
+            rules,
+        );
     }
 }
 
@@ -1210,16 +1360,20 @@ pub(crate) fn try_pending_entry(
 /// depot, or it holds a pending entry with no contact. `Mission_Enter` probes
 /// `Contacts[0]` first (0x004D9294), so a harvester that keeps a pending
 /// depot while it docks at its refinery enters the refinery.
-pub(crate) fn depot_owns_enter(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
-    let Some(unit) = sim.substrate.entities.get(id) else {
+pub(crate) fn depot_owns_enter(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
+    let Some(unit) = entities.get(id) else {
         return false;
     };
     if let Some(contact) = unit.seldom.radio_contacts.slot(0) {
         return {
-            sim.substrate
-                .entities
+            entities
                 .get(contact)
-                .and_then(|building| sim.object_type(building.type_ref(), rules))
+                .and_then(|building| interner.object_type(building.type_ref(), rules))
         }
         .is_some_and(|object| object.unit_repair);
     }
@@ -1231,66 +1385,108 @@ pub(crate) fn depot_owns_enter(sim: &Simulation, rules: &RuleSet, id: u64) -> bo
 /// the aircraft's (`0x00419D86`, `0x00419E1B`). The Foot's native
 /// pending-entry pointer owns the pending depot; a valid nearby cell becomes
 /// the destination through the class setter (vt+0x480) and Move is queued,
-/// keeping that entry. The caller commences afterward.
+/// keeping that entry; both are left for the world caller, in that order,
+/// which applies them before it commences.
 pub(crate) fn park_pending_entry(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     id: u64,
-    frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
-    let Some(depot) = sim
-        .substrate
-        .entities
-        .get(id)
-        .and_then(|unit| unit.pending_entry())
-    else {
+    let Some(depot) = entities.get(id).and_then(|unit| unit.pending_entry()) else {
         return false;
     };
-    if !sim
-        .substrate
-        .entities
+    if !entities
         .get(depot)
         .is_some_and(|depot| depot.is_object_alive())
     {
-        if let Some(unit) = sim.substrate.entities.get_mut(id) {
+        if let Some(unit) = entities.get_mut(id) {
             unit.pending_entry.clear();
         }
         return false;
     }
-    let Some((x, y)) = sim
-        .techno_nearby_location(id, Some(depot), rules)
-        .and_then(|(x, y)| Some((u16::try_from(x).ok()?, u16::try_from(y).ok()?)))
-    else {
+    let Some((x, y)) = techno_nearby_location(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        &*entities,
+        interner,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        session.binary_frame(),
+        id,
+        Some(depot),
+        rules,
+    )
+    .and_then(|(x, y)| Some((u16::try_from(x).ok()?, u16::try_from(y).ok()?))) else {
         return false;
     };
     let cell = crate::sim::components::NavTargetRef::cell(x, y);
-    let _ = sim.assign_destination_represented(id, Some(cell), rules, frame_effects);
-    let _ = sim.mission_queue_exact(
+    let _ = crate::sim::mission::authority::leave_destination_represented(
+        &*entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
         id,
-        MissionId::from_known(MissionType::Move),
-        0,
-        sim.session.binary_frame(),
-        &LiveReadyInputProvider { rules },
+        Some(cell),
+        rules,
+        false,
     );
+    call_follow_ups.push(crate::sim::world::CallFollowUp::QueueMission {
+        id,
+        mission: MissionType::Move,
+        commence: false,
+    });
     true
 }
 
 /// Building vt+4D8, original447E00: distance from the contact GetCoords(+48)
 /// to GetDockCoord(+A8). The shared coordinate and native-distance owners
 /// retain retail pad offsets and rounding; Guard uses the separate raw center.
-fn distance_to_pad(sim: &Simulation, rules: &RuleSet, depot: u64, unit: u64) -> Option<i32> {
+fn distance_to_pad(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    depot: u64,
+    unit: u64,
+) -> Option<i32> {
     use crate::sim::movement::ground_pose;
-    sim.substrate.entities.get(depot)?;
-    let contact = sim.substrate.entities.get(unit)?;
-    let terrain = sim.resolved_terrain.as_ref();
+    entities.get(depot)?;
+    let contact = entities.get(unit)?;
+    let terrain = resolved_terrain;
     let coord = ground_pose::object_get_coords(contact, terrain);
     let pad = crate::sim::movement::building_dock_coordinate(
-        &sim.substrate.entities,
+        entities,
         depot,
         Some(unit),
         terrain,
         rules,
-        &sim.interner,
+        interner,
     )?;
     Some(crate::util::native_x87::distance_3d_leptons(
         [pad.x, pad.z, pad.y],
@@ -1300,22 +1496,157 @@ fn distance_to_pad(sim: &Simulation, rules: &RuleSet, depot: u64, unit: u64) -> 
 
 ///44BC01/44BDCA/44BFEF: restore SpecialAnimThree and ActiveAnim through the
 /// existing slot owner. These calls may construct animations and draw RNG.
-fn idle_service_art(sim: &mut Simulation, rules: &RuleSet, depot: u64, clear_first: bool) {
-    let damaged = sim.substrate.entities.get(depot).and_then(|e| {
-        sim.object_type(e.type_ref(), rules).map(|o| {
+fn idle_service_art(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    depot: u64,
+    clear_first: bool,
+) {
+    let damaged = substrate.entities.get(depot).and_then(|e| {
+        interner.object_type(e.type_ref(), rules).map(|o| {
             e.health
                 .compare_ratio(o.strength, rules.general.condition_yellow)
         })
     }) != Some(crate::util::native_x87::MaskedX87Ordering::Greater);
     if clear_first {
-        sim.clear_building_anim_slot(depot, 8);
-        sim.clear_building_anim_slot(depot, 11);
+        clear_building_anim_slot(
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *fog,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            smudge_grid_slot.as_ref(),
+            &mut *alpha_shapes,
+            depot,
+            8,
+        );
+        clear_building_anim_slot(
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *fog,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            smudge_grid_slot.as_ref(),
+            &mut *alpha_shapes,
+            depot,
+            11,
+        );
     }
-    sim.set_building_anim_slot(depot, 12, damaged, false, 0, rules);
-    sim.set_building_anim_slot(depot, 3, damaged, false, 0, rules);
+    set_building_anim_slot(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        depot,
+        12,
+        damaged,
+        false,
+        0,
+        rules,
+    );
+    set_building_anim_slot(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        depot,
+        3,
+        damaged,
+        false,
+        0,
+        rules,
+    );
     if !clear_first {
-        sim.clear_building_anim_slot(depot, 8);
-        sim.clear_building_anim_slot(depot, 11);
+        clear_building_anim_slot(
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *fog,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            smudge_grid_slot.as_ref(),
+            &mut *alpha_shapes,
+            depot,
+            8,
+        );
+        clear_building_anim_slot(
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *fog,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            smudge_grid_slot.as_ref(),
+            &mut *alpha_shapes,
+            depot,
+            11,
+        );
     }
 }
 
@@ -1355,8 +1686,30 @@ fn release_contact(
         };
         // Original runs the exit search before a rally overrides its answer.
         // One GetDockCell44EFB0 port supplies depot and factory callers.
-        let exit = building_dock_cell(sim, depot, unit, (0, 0), rules);
-        depot_rally_cell(sim, building)
+        let exit = building_dock_cell(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            depot,
+            unit,
+            (0, 0),
+            rules,
+        );
+        depot_rally_cell(&sim.substrate.entities, building)
             .or(exit)
             .map(|(x, y)| crate::sim::components::NavTargetRef::cell(x, y))
     };
@@ -1384,7 +1737,20 @@ fn release_contact(
     {
         contact.pending_entry.clear();
     }
-    radio::transmit_to_contact(sim, depot, RadioMessage::Break, rules, frame_effects);
+    crate::sim::radio::transmit_object_message_to_contact(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.ares_tunnels,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &mut sim.lifecycle_test_events,
+        depot,
+        RadioMessage::Break,
+        rules,
+    );
     if !(state1 && ai_archive.is_some())
         && let Some(contact) = sim.substrate.entities.get_mut(unit)
     {
@@ -1405,14 +1771,41 @@ const PLAIN_REPAIR_DELAY_FRAMES: i32 = 0xF;
 /// Status 2 waits while the yard is in radio contact (`0x0065AE30`), then
 /// queues Guard without commencing and clears slot 7
 /// (`0x0044B7DE..0x0044B7F0`). Every visit returns 1.
-fn construction_yard_repair(sim: &mut Simulation, rules: &RuleSet, yard: u64) -> i32 {
-    let now = sim.session.binary_frame();
-    let Some(building) = sim.substrate.entities.get(yard) else {
+fn construction_yard_repair(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    yard: u64,
+) -> i32 {
+    let now = session.binary_frame();
+    let Some(building) = substrate.entities.get(yard) else {
         return 1;
     };
     match building.mission.handler_state() {
         0 => {
-            let damaged = sim
+            let damaged = interner
                 .object_type(building.type_ref(), rules)
                 .is_some_and(|object| {
                     crate::sim::building_art::requested_damage_state(
@@ -1421,26 +1814,74 @@ fn construction_yard_repair(sim: &mut Simulation, rules: &RuleSet, yard: u64) ->
                         rules.general.condition_yellow,
                     )
                 });
-            if let Some(building) = sim.substrate.entities.get_mut(yard) {
+            if let Some(building) = substrate.entities.get_mut(yard) {
                 building.begin_building_body(
                     crate::sim::building_construction::BuildingBodyMode::Active,
                     now as i32,
                 );
             }
-            sim.set_building_anim_slot(yard, 7, damaged, false, 0, rules);
-            if let Some(building) = sim.substrate.entities.get_mut(yard) {
+            set_building_anim_slot(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                building_upgrade_art_names,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                fog,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                expiry_listeners,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                power_states,
+                alpha_shapes,
+                yard,
+                7,
+                damaged,
+                false,
+                0,
+                rules,
+            );
+            if let Some(building) = substrate.entities.get_mut(yard) {
                 building.mission.set_handler_state(2);
             }
         }
         2 if building.seldom.radio_contacts.is_empty() => {
-            let _ = sim.mission_queue_exact(
+            let _ = mission_queue_exact(
+                &substrate.occupancy,
+                &mut substrate.entities,
+                &*interner,
+                houses,
+                resolved_terrain.as_ref(),
+                session.binary_frame(),
                 yard,
                 MissionId::from_known(MissionType::Guard),
                 0,
                 now,
                 &LiveReadyInputProvider { rules },
             );
-            sim.clear_building_anim_slot(yard, 7);
+            clear_building_anim_slot(
+                &mut *substrate,
+                &mut *terrain_objects,
+                &mut *fog,
+                &mut *sounds,
+                &mut *projectiles,
+                &mut *waves,
+                &mut *expiry_listeners,
+                smudge_grid_slot.as_ref(),
+                &mut *alpha_shapes,
+                yard,
+                7,
+            );
         }
         _ => {}
     }
@@ -1470,7 +1911,34 @@ pub(crate) fn mission_repair(
     }
     // 0x0044B7A8: the ConstructionYard arm comes before every other family.
     if object.construction_yard {
-        return Some(construction_yard_repair(sim, rules, depot));
+        return Some(construction_yard_repair(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            rules,
+            depot,
+        ));
     }
     let building = sim.substrate.entities.get(depot)?;
     if object.hospital {
@@ -1485,13 +1953,15 @@ pub(crate) fn mission_repair(
     // The Armory shares MissionRepairAndProduce's dispatch with Hospital and
     // the depots, but promotes its trainee instead of healing or refuelling.
     if object.armory() {
-        return Some(super::armory::mission_repair(
-            sim,
+        let delay = super::armory::mission_repair(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            sim.session.binary_frame(),
             rules,
             depot,
-            registry,
-            frame_effects,
-        ));
+        );
+        sim.apply_call_follow_ups(rules, frame_effects);
+        return Some(delay);
     }
     if !object.unit_repair {
         // The ConstructionYard, Hospital and Armory arms come first.
@@ -1524,7 +1994,34 @@ pub(crate) fn mission_repair(
             || building.building_art.anim_slots()[8].is_some()
             || building.building_art.anim_slots()[11].is_some()
         {
-            idle_service_art(sim, rules, depot, status != 1);
+            idle_service_art(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                rules,
+                depot,
+                status != 1,
+            );
         }
         let building = sim.substrate.entities.get_mut(depot)?;
         if status == 2 {
@@ -1538,7 +2035,13 @@ pub(crate) fn mission_repair(
             if status == 1 {
                 building.mission_leaf.set_building_ready_latch(1);
             }
-            let _ = sim.mission_queue_exact(
+            let _ = mission_queue_exact(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
                 depot,
                 MissionId::from_known(MissionType::Guard),
                 1,
@@ -1570,8 +2073,15 @@ pub(crate) fn mission_repair(
             });
         if radio::transmit_to_contact(sim, depot, RadioMessage::NeedToMove, rules, frame_effects)
             == RadioResponse::Roger
-            && distance_to_pad(sim, rules, depot, unit)
-                .is_some_and(|d| d < if hover_or_ship { 200 } else { 100 })
+            && distance_to_pad(
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.resolved_terrain.as_ref(),
+                rules,
+                depot,
+                unit,
+            )
+            .is_some_and(|d| d < if hover_or_ship { 200 } else { 100 })
         {
             sim.substrate
                 .entities
@@ -1597,13 +2107,41 @@ pub(crate) fn mission_repair(
         if sim.substrate.entities.get(depot)?.building_art.anim_slots()[8].is_some() {
             return Some(1);
         }
-        if distance_to_pad(sim, rules, depot, unit).is_some_and(|d| d < 200) {
+        if distance_to_pad(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            rules,
+            depot,
+            unit,
+        )
+        .is_some_and(|d| d < 200)
+        {
             let contact = sim.substrate.entities.get(unit)?;
             let powered = contact.locomotor.as_ref().is_some_and(|l| l.is_powered());
             if powered {
                 // `0x0044C243`: ILoco+0x5C, Hover's override included.
                 if crate::sim::movement::motion_query::is_moving(contact) == Some(false) {
-                    sim.locomotor_power_off(unit, rules, registry, frame_effects);
+                    locomotor_power_off(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        sim.object_placement_scope_depth(),
+                        &mut sim.substrate,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &mut sim.scenario_rng,
+                        &mut sim.lifecycle_test_events,
+                        &sim.team_script_vm,
+                        &sim.houses,
+                        sim.zone_grid.as_ref(),
+                        sim.path_grid.as_deref(),
+                        &sim.resolved_terrain,
+                        sim.overlay_grid.as_ref(),
+                        unit,
+                        rules,
+                    );
+                    sim.apply_call_follow_ups(rules, frame_effects);
                 }
                 return Some(1);
             }
@@ -1680,9 +2218,63 @@ pub(crate) fn mission_repair(
                         .compare_ratio(o.strength, rules.general.condition_yellow)
                 })
             }) != Some(Ordering::Greater);
-            sim.set_building_anim_slot(depot, 10, damaged, false, 0, rules);
-            sim.clear_building_anim_slot(depot, 3);
-            sim.clear_building_anim_slot(depot, 18);
+            set_building_anim_slot(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                depot,
+                10,
+                damaged,
+                false,
+                0,
+                rules,
+            );
+            clear_building_anim_slot(
+                &mut sim.substrate,
+                &mut sim.terrain_objects,
+                &mut sim.fog,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                sim.smudge_grid.as_ref(),
+                &mut sim.alpha_shapes,
+                depot,
+                3,
+            );
+            clear_building_anim_slot(
+                &mut sim.substrate,
+                &mut sim.terrain_objects,
+                &mut sim.fog,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                sim.smudge_grid.as_ref(),
+                &mut sim.alpha_shapes,
+                depot,
+                18,
+            );
             let building = sim.substrate.entities.get_mut(depot)?;
             building.mission_leaf.set_building_ready_latch(0);
             building
@@ -1742,7 +2334,34 @@ pub(crate) fn mission_repair(
                         event: "EVA_InsufficientFunds",
                     });
                 }
-                idle_service_art(sim, rules, depot, true);
+                idle_service_art(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.expiry_listeners,
+                    &mut sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    &mut sim.overlay_grid,
+                    &mut sim.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    rules,
+                    depot,
+                    true,
+                );
                 sim.substrate
                     .entities
                     .get_mut(depot)?
@@ -1763,7 +2382,34 @@ pub(crate) fn mission_repair(
                         building.position.ry(),
                     ),
                 });
-                idle_service_art(sim, rules, depot, true);
+                idle_service_art(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.expiry_listeners,
+                    &mut sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    &mut sim.overlay_grid,
+                    &mut sim.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    rules,
+                    depot,
+                    true,
+                );
                 sim.substrate
                     .entities
                     .get_mut(depot)?
@@ -1846,8 +2492,29 @@ mod tests {
                 ),
                 &IniFile::from_str("[GAPILE]\nFoundation=3x2\n[GAPOWR]\nFoundation=2x2\n"),
             );
-        spawn_exit_query_building(&mut sim, &rules, DEPOT, "GAPILE", 14, 14);
-        spawn_entity(&mut sim, 1, "E1", EntityCategory::Infantry, 14, 14, 125);
+        spawn_exit_query_building(
+            &mut sim.substrate.next_stable_object_id,
+            &mut sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            &rules,
+            DEPOT,
+            "GAPILE",
+            14,
+            14,
+        );
+        spawn_entity(
+            &mut sim.substrate.next_stable_object_id,
+            &mut sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "E1",
+            EntityCategory::Infantry,
+            14,
+            14,
+            125,
+        );
         sim.substrate
             .entities
             .get_mut(1)
@@ -1858,7 +2525,10 @@ mod tests {
     }
 
     fn spawn_exit_query_building(
-        sim: &mut Simulation,
+        next_stable_object_id: &mut StableIdCursor,
+        occupancy: &mut OccupancyGrid,
+        entities: &mut EntityStore,
+        interner: &mut StringInterner,
         rules: &RuleSet,
         id: u64,
         name: &str,
@@ -1867,7 +2537,10 @@ mod tests {
     ) {
         let object = rules.object(name).unwrap();
         spawn_entity(
-            sim,
+            next_stable_object_id,
+            occupancy,
+            entities,
+            interner,
             id,
             name,
             EntityCategory::Structure,
@@ -1875,8 +2548,7 @@ mod tests {
             ry,
             object.strength,
         );
-        sim.substrate
-            .entities
+        entities
             .get_mut(id)
             .unwrap()
             .seldom
@@ -1885,7 +2557,7 @@ mod tests {
         let (width, height) = object.foundation.dimensions();
         for y in ry..ry + height {
             for x in rx..rx + width {
-                sim.substrate.occupancy.add(
+                occupancy.add(
                     x,
                     y,
                     id,
@@ -1920,14 +2592,49 @@ mod tests {
         ] {
             let (mut sim, rules) = factory_exit_fixture("");
             for (i, (x, y)) in obstacles.iter().copied().enumerate() {
-                spawn_exit_query_building(&mut sim, &rules, 600 + i as u64, "GAPOWR", x, y);
+                spawn_exit_query_building(
+                    &mut sim.substrate.next_stable_object_id,
+                    &mut sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &mut sim.interner,
+                    &rules,
+                    600 + i as u64,
+                    "GAPOWR",
+                    x,
+                    y,
+                );
             }
             let before = (
                 sim.main_rng.logical_state(),
                 sim.scenario_rng.logical_state(),
                 sim.mapgen_rng.logical_state(),
             );
-            assert_eq!(building_dock_cell(&sim, DEPOT, 1, (0, 0), &rules), expected);
+            assert_eq!(
+                building_dock_cell(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.ares_firestorm,
+                    DEPOT,
+                    1,
+                    (0, 0),
+                    &rules
+                ),
+                expected
+            );
             assert_eq!(
                 before,
                 (
@@ -1952,7 +2659,29 @@ mod tests {
         ] {
             let (sim, rules) = factory_exit_fixture(extra);
             assert_eq!(
-                building_dock_cell(&sim, DEPOT, 1, offered, &rules),
+                building_dock_cell(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.ares_firestorm,
+                    DEPOT,
+                    1,
+                    offered,
+                    &rules
+                ),
                 expected
             );
         }
@@ -1973,9 +2702,56 @@ mod tests {
             .unwrap()
             .position
             .set_ry_for_test(0);
-        assert_eq!(building_dock_cell(&sim, DEPOT, 1, (0, 0), &rules), None);
         assert_eq!(
-            building_dock_cell(&sim, DEPOT, 1, (20, 20), &rules),
+            building_dock_cell(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                DEPOT,
+                1,
+                (0, 0),
+                &rules
+            ),
+            None
+        );
+        assert_eq!(
+            building_dock_cell(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                DEPOT,
+                1,
+                (20, 20),
+                &rules
+            ),
             Some((20, 20))
         );
     }
@@ -1998,8 +2774,26 @@ mod tests {
                  NumberOfDocks=1\nNumberImpassableRows=1\n",
                 &IniFile::from_str("[NADEPT]\nFoundation=4x3\n"),
             );
-        spawn_exit_query_building(&mut sim, &rules, DEPOT, "NADEPT", 6, 9);
-        spawn_tank(&mut sim, 1, 8, 10);
+        spawn_exit_query_building(
+            &mut sim.substrate.next_stable_object_id,
+            &mut sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            &rules,
+            DEPOT,
+            "NADEPT",
+            6,
+            9,
+        );
+        spawn_tank(
+            &mut sim.substrate.next_stable_object_id,
+            &mut sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            8,
+            10,
+        );
         sim.substrate
             .entities
             .get_mut(DEPOT)
@@ -2024,7 +2818,23 @@ mod tests {
         );
         for cell in [(6, 12), (7, 12), (8, 12), (5, 12), (9, 12)] {
             assert_eq!(
-                sim.mover_can_enter(
+                crate::sim::world::mover_can_enter(
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.ares_firestorm,
                     1,
                     cell,
                     InfantryEntryArgs::REPAIR,
@@ -2036,7 +2846,23 @@ mod tests {
             );
         }
         assert_eq!(
-            sim.mover_can_enter(
+            crate::sim::world::mover_can_enter(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
                 1,
                 (9, 11),
                 InfantryEntryArgs::REPAIR,
@@ -2046,7 +2872,29 @@ mod tests {
             Ok(0)
         );
         assert_eq!(
-            building_dock_cell(&sim, DEPOT, 1, (0, 0), &rules),
+            building_dock_cell(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                DEPOT,
+                1,
+                (0, 0),
+                &rules
+            ),
             Some((9, 11))
         );
         assert_eq!(
@@ -2169,8 +3017,30 @@ mod tests {
             .get_mut(aircraft)
             .unwrap()
             .mark_live_contact_with(depot);
-        let exit = building_dock_cell(&sim, depot, aircraft, (0, 0), &rules)
-            .expect("an exit cell for the aircraft");
+        let exit = building_dock_cell(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            depot,
+            aircraft,
+            (0, 0),
+            &rules,
+        )
+        .expect("an exit cell for the aircraft");
 
         release_contact(
             &mut sim,
@@ -2241,7 +3111,10 @@ mod tests {
     }
 
     fn spawn_entity(
-        sim: &mut Simulation,
+        next_stable_object_id: &mut StableIdCursor,
+        occupancy: &mut OccupancyGrid,
+        entities: &mut EntityStore,
+        interner: &mut StringInterner,
         sid: u64,
         type_id: &str,
         category: EntityCategory,
@@ -2249,9 +3122,9 @@ mod tests {
         ry: u16,
         hp: i32,
     ) {
-        let owner_id = sim.interner.intern("Americans");
+        let owner_id = interner.intern("Americans");
         let type_name = type_id;
-        let type_id = sim.interner.intern(type_id);
+        let type_id = interner.intern(type_id);
         let mut ge = GameEntity::new_at_frame_zero_for_test(
             sid,
             rx,
@@ -2276,7 +3149,7 @@ mod tests {
                     0,
                 ),
             );
-            sim.substrate.occupancy.add(
+            occupancy.add(
                 rx,
                 ry,
                 sid,
@@ -2285,15 +3158,23 @@ mod tests {
                 CellListInsertion::PrependNonBuilding,
             );
         }
-        sim.substrate.entities.insert(ge);
-        if sim.next_stable_object_id() <= sid {
-            sim.set_next_stable_object_id_for_test(sid + 1);
+        entities.insert(ge);
+        if next_stable_object_id.peek() <= sid {
+            crate::sim::world::set_next_stable_object_id_for_test(next_stable_object_id, sid + 1);
         }
     }
 
-    fn spawn_depot(sim: &mut Simulation) {
+    fn spawn_depot(
+        next_stable_object_id: &mut StableIdCursor,
+        occupancy: &mut OccupancyGrid,
+        entities: &mut EntityStore,
+        interner: &mut StringInterner,
+    ) {
         spawn_entity(
-            sim,
+            next_stable_object_id,
+            occupancy,
+            entities,
+            interner,
             DEPOT,
             "GADEPT",
             EntityCategory::Structure,
@@ -2301,8 +3182,7 @@ mod tests {
             DEPOT_RY,
             1000,
         );
-        sim.substrate
-            .entities
+        entities
             .get_mut(DEPOT)
             .unwrap()
             .seldom
@@ -2310,7 +3190,7 @@ mod tests {
             .set_foundation_for_test("3x3".to_string().into());
         for y in DEPOT_RY..DEPOT_RY + 3 {
             for x in DEPOT_RX..DEPOT_RX + 3 {
-                sim.substrate.occupancy.add(
+                occupancy.add(
                     x,
                     y,
                     DEPOT,
@@ -2322,8 +3202,27 @@ mod tests {
         }
     }
 
-    fn spawn_tank(sim: &mut Simulation, sid: u64, rx: u16, ry: u16) {
-        spawn_entity(sim, sid, "MTNK", EntityCategory::Unit, rx, ry, 100);
+    fn spawn_tank(
+        next_stable_object_id: &mut StableIdCursor,
+        occupancy: &mut OccupancyGrid,
+        entities: &mut EntityStore,
+        interner: &mut StringInterner,
+        sid: u64,
+        rx: u16,
+        ry: u16,
+    ) {
+        spawn_entity(
+            next_stable_object_id,
+            occupancy,
+            entities,
+            interner,
+            sid,
+            "MTNK",
+            EntityCategory::Unit,
+            rx,
+            ry,
+            100,
+        );
     }
 
     fn setup(tank_count: u64) -> (Simulation, RuleSet) {
@@ -2337,9 +3236,22 @@ mod tests {
             house.economy_mut().set_credits_for_test(10_000);
             sim.houses.register(house);
         }
-        spawn_depot(&mut sim);
+        spawn_depot(
+            &mut sim.substrate.next_stable_object_id,
+            &mut sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+        );
         for i in 0..tank_count {
-            spawn_tank(&mut sim, 1 + i, 14 + i as u16, 11);
+            spawn_tank(
+                &mut sim.substrate.next_stable_object_id,
+                &mut sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &mut sim.interner,
+                1 + i,
+                14 + i as u16,
+                11,
+            );
         }
         (sim, rules)
     }
@@ -2384,8 +3296,8 @@ mod tests {
     fn pending_entry_and_admitted_service_have_independent_lifecycles() {
         let (mut sim, rules) = setup(1);
         let pending = DEPOT + 1;
-        link_for_service(&mut sim, 1);
-        set_pending_entry(&mut sim, 1, Some(pending));
+        link_for_service(&mut sim.substrate.entities, 1);
+        set_pending_entry(&mut sim.substrate.entities, 1, Some(pending));
         sim.substrate
             .mission_assign_exact(DEPOT, MissionId::from_known(MissionType::Repair), 0)
             .unwrap();
@@ -2412,12 +3324,12 @@ mod tests {
             .unwrap()
             .repair_progress();
 
-        set_pending_entry(&mut sim, 1, Some(pending + 1));
+        set_pending_entry(&mut sim.substrate.entities, 1, Some(pending + 1));
         assert_eq!(
             sim.substrate.entities.get(1).unwrap().pending_entry(),
             Some(pending + 1)
         );
-        assert!(linked(&sim, 1));
+        assert!(linked(&sim.substrate.entities, 1));
         sim.substrate
             .entities
             .get_mut(1)
@@ -2425,7 +3337,7 @@ mod tests {
             .pending_entry
             .clear();
         assert_eq!(sim.substrate.entities.get(1).unwrap().pending_entry(), None);
-        assert!(linked(&sim, 1));
+        assert!(linked(&sim.substrate.entities, 1));
         assert_eq!(
             sim.substrate
                 .entities
@@ -2452,8 +3364,8 @@ mod tests {
     fn pointer_expiry_clears_only_the_matching_pending_or_admitted_visit() {
         let (mut sim, rules) = setup(1);
         let pending = DEPOT + 1;
-        link_for_service(&mut sim, 1);
-        set_pending_entry(&mut sim, 1, Some(pending));
+        link_for_service(&mut sim.substrate.entities, 1);
+        set_pending_entry(&mut sim.substrate.entities, 1, Some(pending));
         sim.substrate
             .entities
             .get_mut(1)
@@ -2462,11 +3374,11 @@ mod tests {
             .expire(pending);
         assert_eq!(sim.substrate.entities.get(1).unwrap().pending_entry(), None);
         assert!(
-            linked(&sim, 1),
+            linked(&sim.substrate.entities, 1),
             "pending expiry does not tear down the admitted contact"
         );
 
-        set_pending_entry(&mut sim, 1, Some(pending));
+        set_pending_entry(&mut sim.substrate.entities, 1, Some(pending));
         sim.uninit_with_rules(DEPOT, &rules);
         let unit = sim.substrate.entities.get(1).unwrap();
         assert_eq!(unit.pending_entry(), Some(pending));
@@ -2496,7 +3408,7 @@ mod tests {
             true,
             &mut crate::sim::world::FrameEffects::default()
         ));
-        set_pending_entry(&mut sim, 1, Some(DEPOT));
+        set_pending_entry(&mut sim.substrate.entities, 1, Some(DEPOT));
         let rng = sim.scenario_rng.state();
 
         try_pending_entry(
@@ -2514,7 +3426,7 @@ mod tests {
             Some(NavTargetRef::Object { id: DEPOT })
         );
         assert_eq!(unit.pending_entry(), None);
-        assert!(linked(&sim, 1));
+        assert!(linked(&sim.substrate.entities, 1));
         assert_eq!(sim.scenario_rng.state(), rng);
     }
 
@@ -2622,14 +3534,12 @@ mod tests {
         )
     }
 
-    fn link_for_service(sim: &mut Simulation, unit: u64) {
-        sim.substrate
-            .entities
+    fn link_for_service(entities: &mut EntityStore, unit: u64) {
+        entities
             .get_mut(unit)
             .unwrap()
             .mark_live_contact_with(DEPOT);
-        sim.substrate
-            .entities
+        entities
             .get_mut(DEPOT)
             .unwrap()
             .mark_live_contact_with(unit);
@@ -2728,25 +3638,22 @@ mod tests {
         }
     }
 
-    fn linked(sim: &Simulation, tank: u64) -> bool {
-        sim.substrate
-            .entities
+    fn linked(entities: &EntityStore, tank: u64) -> bool {
+        entities
             .get(tank)
             .is_some_and(|e| e.seldom.radio_contacts.contains(DEPOT))
-            && sim
-                .substrate
-                .entities
+            && entities
                 .get(DEPOT)
                 .is_some_and(|d| d.seldom.radio_contacts.contains(tank))
     }
 
-    fn servicing(sim: &Simulation, tank: u64) -> bool {
-        linked(sim, tank)
-            && sim.substrate.entities.get(DEPOT).is_some_and(|building| {
+    fn servicing(entities: &EntityStore, tank: u64) -> bool {
+        linked(entities, tank)
+            && entities.get(DEPOT).is_some_and(|building| {
                 building.mission.current().known() == Some(MissionType::Repair)
                     && building.mission.handler_state() == 2
             })
-            && sim.substrate.entities.get(tank).is_some_and(|unit| {
+            && entities.get(tank).is_some_and(|unit| {
                 unit.navigation.nav_com().is_none()
                     && unit
                         .locomotor
@@ -2755,8 +3662,8 @@ mod tests {
             })
     }
 
-    fn pos(sim: &Simulation, tank: u64) -> (u16, u16) {
-        let e = sim.substrate.entities.get(tank).unwrap();
+    fn pos(entities: &EntityStore, tank: u64) -> (u16, u16) {
+        let e = entities.get(tank).unwrap();
         (e.position.rx(), e.position.ry())
     }
 
@@ -2778,7 +3685,7 @@ mod tests {
                 "player depot order queues Enter (7) through the exact authority"
             );
         }
-        assert!(linked(&sim, 1));
+        assert!(linked(&sim.substrate.entities, 1));
         assert_eq!(sim.substrate.entities.get(1).unwrap().pending_entry(), None);
         assert_eq!(
             sim.substrate.entities.get(1).unwrap().navigation.nav_com(),
@@ -2786,7 +3693,7 @@ mod tests {
         );
         for tank in 2..=3 {
             let e = sim.substrate.entities.get(tank).unwrap();
-            assert!(!linked(&sim, tank));
+            assert!(!linked(&sim.substrate.entities, tank));
             assert_eq!(e.pending_entry(), Some(DEPOT));
             assert_eq!(e.navigation.nav_com(), None);
             assert_eq!(e.archive_target(), None);
@@ -2824,7 +3731,7 @@ mod tests {
         }
         // Frame 1: the contact probes and the pending unit dispatches (two
         // draws).
-        let mut shadow = sim.clone_scenario_rng();
+        let mut shadow = crate::sim::world::clone_scenario_rng(&sim.scenario_rng);
         tick_units(&mut sim, &rules);
         shadow.next_range_u32_inclusive(0, 2);
         shadow.next_range_u32_inclusive(0, 2);
@@ -2841,7 +3748,7 @@ mod tests {
         let (mut sim, rules) = setup(1);
         assert!(order_repair(&mut sim, &rules, 1));
         tick_units(&mut sim, &rules);
-        let mut shadow = sim.clone_scenario_rng();
+        let mut shadow = crate::sim::world::clone_scenario_rng(&sim.scenario_rng);
         let due = {
             let timer = sim
                 .substrate
@@ -2885,7 +3792,7 @@ mod tests {
         session.set_binary_frame_for_test(session.binary_frame() + 1);
         let ctx = crate::sim::world::ObjectAiCtx::default;
 
-        let mut shadow = sim.clone_scenario_rng();
+        let mut shadow = crate::sim::world::clone_scenario_rng(&sim.scenario_rng);
         sim.object_ai_visit_one(1, Some(&rules), &mut ctx());
         shadow.next_range_u32_inclusive(0, 2);
         assert_eq!(
@@ -2902,7 +3809,7 @@ mod tests {
             "the Guard tank's dispatch draws between the two"
         );
 
-        let mut shadow = sim.clone_scenario_rng();
+        let mut shadow = crate::sim::world::clone_scenario_rng(&sim.scenario_rng);
         sim.object_ai_visit_one(3, Some(&rules), &mut ctx());
         shadow.next_range_u32_inclusive(0, 2);
         assert_eq!(
@@ -2942,8 +3849,11 @@ mod tests {
             after_ai,
             "the Building repair body draws nothing"
         );
-        assert!(linked(&sim, 1), "the first order holds the slot");
-        assert!(!linked(&sim, 3));
+        assert!(
+            linked(&sim.substrate.entities, 1),
+            "the first order holds the slot"
+        );
+        assert!(!linked(&sim.substrate.entities, 3));
     }
 
     /// Original Enter/DOCKING never installs a depot MOVE_HERE; a Drive
@@ -2954,13 +3864,8 @@ mod tests {
         let (mut sim, rules) = setup(1);
         assert!(order_repair(&mut sim, &rules, 1));
         tick_units(&mut sim, &rules);
-        assert!(linked(&sim, 1));
-        sim.assign_null_destination(
-            1,
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        assert!(linked(&sim.substrate.entities, 1));
+        sim.assign_null_destination(1, &rules);
         for _ in 0..100 {
             tick_units(&mut sim, &rules);
             let unit = sim.substrate.entities.get(1).unwrap();
@@ -2989,8 +3894,8 @@ mod tests {
         let mut released = false;
         for _ in 0..2000 {
             tick(&mut sim, &rules);
-            if servicing(&sim, 1) {
-                assert_eq!(pos(&sim, 1), pad);
+            if servicing(&sim.substrate.entities, 1) {
+                assert_eq!(pos(&sim.substrate.entities, 1), pad);
                 reached_pad = true;
                 assert!(
                     !sim.substrate
@@ -3003,7 +3908,7 @@ mod tests {
                         .is_powered()
                 );
             }
-            if reached_pad && !linked(&sim, 1) {
+            if reached_pad && !linked(&sim.substrate.entities, 1) {
                 released = true;
                 break;
             }
@@ -3011,7 +3916,7 @@ mod tests {
         assert!(reached_pad && released);
         let e = sim.substrate.entities.get(1).unwrap();
         assert_eq!(e.health.current(), 300);
-        assert!(!linked(&sim, 1));
+        assert!(!linked(&sim.substrate.entities, 1));
         assert!(
             e.locomotor.as_ref().unwrap().is_powered(),
             "release restores power before the departure order"
@@ -3028,7 +3933,7 @@ mod tests {
             tick(&mut sim, &rules);
         }
         assert_eq!(
-            pos(&sim, 1),
+            pos(&sim.substrate.entities, 1),
             exit,
             "pad vacated, unit parked on the exit cell"
         );
@@ -3051,7 +3956,7 @@ mod tests {
         let (mut sim, rules) = setup(1);
         assert!(order_repair(&mut sim, &rules, 1));
         tick(&mut sim, &rules);
-        assert!(linked(&sim, 1));
+        assert!(linked(&sim.substrate.entities, 1));
         let nav = sim.substrate.entities.get(1).unwrap().navigation.nav_com();
         assert!(nav.is_some());
         sim.substrate
@@ -3075,7 +3980,7 @@ mod tests {
             }
             tick(&mut sim, &rules);
         }
-        assert!(!linked(&sim, 1));
+        assert!(!linked(&sim.substrate.entities, 1));
         assert_eq!(sim.substrate.entities.get(1).unwrap().pending_entry(), None);
         assert_eq!(
             sim.substrate
@@ -3103,7 +4008,7 @@ mod tests {
             assert!(order_repair(&mut sim, &rules, tank));
         }
         tick(&mut sim, &rules);
-        assert!(linked(&sim, 1));
+        assert!(linked(&sim.substrate.entities, 1));
         let nav = sim.substrate.entities.get(1).unwrap().navigation.nav_com();
         assert!(nav.is_some());
         sim.substrate
@@ -3128,7 +4033,7 @@ mod tests {
             }
             tick(&mut sim, &rules);
         }
-        assert!(!linked(&sim, 1));
+        assert!(!linked(&sim.substrate.entities, 1));
         assert_eq!(sim.substrate.entities.get(1).unwrap().pending_entry(), None);
         assert_eq!(
             sim.substrate
@@ -3161,7 +4066,7 @@ mod tests {
             }
             tick(&mut sim, &rules);
         }
-        assert!(linked(&sim, 2));
+        assert!(linked(&sim.substrate.entities, 2));
     }
 
     // --- A harvester at the depot ---
@@ -3176,10 +4081,29 @@ mod tests {
         crate::sim::miner::MinerConfig::default()
     }
 
-    fn spawn_damaged_miner(sim: &mut Simulation, sid: u64, rx: u16, ry: u16) {
-        spawn_entity(sim, sid, "HARV", EntityCategory::Unit, rx, ry, 100);
-        let e = sim.substrate.entities.get_mut(sid).unwrap();
-        e.miner = Some(Box::new(crate::sim::miner::Miner::new(
+    fn spawn_damaged_miner(
+        next_stable_object_id: &mut StableIdCursor,
+        occupancy: &mut OccupancyGrid,
+        entities: &mut EntityStore,
+        interner: &mut StringInterner,
+        sid: u64,
+        rx: u16,
+        ry: u16,
+    ) {
+        spawn_entity(
+            next_stable_object_id,
+            occupancy,
+            entities,
+            interner,
+            sid,
+            "HARV",
+            EntityCategory::Unit,
+            rx,
+            ry,
+            100,
+        );
+        let e = entities.get_mut(sid).unwrap();
+        e.install_miner(Box::new(crate::sim::miner::Miner::new(
             crate::sim::miner::MinerKind::War,
             &miner_cfg(),
             0,
@@ -3213,14 +4137,8 @@ mod tests {
         }
     }
 
-    fn dispatch_timer(sim: &Simulation, id: u64) -> (i32, i32) {
-        let t = sim
-            .substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .mission
-            .dispatch_timer();
+    fn dispatch_timer(entities: &EntityStore, id: u64) -> (i32, i32) {
+        let t = entities.get(id).unwrap().mission.dispatch_timer();
         (t.start_frame(), t.delay())
     }
 
@@ -3255,13 +4173,8 @@ mod tests {
         assert_eq!(delay, 27, "native Guard base26 plus seed1 draw1");
     }
 
-    fn harvest_cursor(sim: &Simulation, id: u64) -> u32 {
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .mission
-            .handler_state()
+    fn harvest_cursor(entities: &EntityStore, id: u64) -> u32 {
+        entities.get(id).unwrap().mission.handler_state()
     }
 
     /// A damaged war miner ordered to the depot HELLOs on its Enter cadence
@@ -3274,14 +4187,22 @@ mod tests {
     fn damaged_miner_at_depot_probes_links_is_serviced_and_released() {
         let (mut sim, rules) = setup(0);
         const MINER: u64 = 7;
-        spawn_damaged_miner(&mut sim, MINER, 14, 11);
+        spawn_damaged_miner(
+            &mut sim.substrate.next_stable_object_id,
+            &mut sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            MINER,
+            14,
+            11,
+        );
         assert!(order_repair(&mut sim, &rules, MINER));
-        let cursor_at_order = harvest_cursor(&sim, MINER);
+        let cursor_at_order = harvest_cursor(&sim.substrate.entities, MINER);
 
         let mut reached_pad = false;
         let mut released = false;
         let mut writes = 0u32;
-        let mut prev_timer = dispatch_timer(&sim, MINER);
+        let mut prev_timer = dispatch_timer(&sim.substrate.entities, MINER);
         for _ in 0..2000 {
             let session = &mut *sim.session;
             session.set_binary_frame_for_test(session.binary_frame().wrapping_add(1));
@@ -3303,9 +4224,9 @@ mod tests {
                 .current()
                 .known()
                 == Some(MissionType::Enter);
-            let mut shadow = sim.clone_scenario_rng();
+            let mut shadow = crate::sim::world::clone_scenario_rng(&sim.scenario_rng);
             visit_units_with_harvest(&mut sim, &rules);
-            let timer = dispatch_timer(&sim, MINER);
+            let timer = dispatch_timer(&sim.substrate.entities, MINER);
             let still_enter = sim
                 .substrate
                 .entities
@@ -3327,18 +4248,21 @@ mod tests {
                     assert_eq!(sim.scenario_rng.state(), shadow.state(), "no draw");
                     assert_eq!(timer, prev_timer, "no writer on a pending frame");
                 }
-                assert_eq!(harvest_cursor(&sim, MINER), cursor_at_order);
+                assert_eq!(
+                    harvest_cursor(&sim.substrate.entities, MINER),
+                    cursor_at_order
+                );
             }
             prev_timer = timer;
             visit_depot(&mut sim, &rules);
             process_units(&mut sim, &rules);
             let session = &mut *sim.session;
             session.set_tick_for_test(session.tick() + 1);
-            if servicing(&sim, MINER) {
+            if servicing(&sim.substrate.entities, MINER) {
                 reached_pad = true;
-                assert!(linked(&sim, MINER));
+                assert!(linked(&sim.substrate.entities, MINER));
             }
-            if reached_pad && !linked(&sim, MINER) {
+            if reached_pad && !linked(&sim.substrate.entities, MINER) {
                 released = true;
                 break;
             }
@@ -3348,10 +4272,16 @@ mod tests {
         assert!(writes >= 1, "at least the first HELLO dispatch");
         let e = sim.substrate.entities.get(MINER).unwrap();
         assert_eq!(e.health.current(), 600);
-        assert!(e.miner.is_some(), "miner component survives the depot stay");
-        assert!(!linked(&sim, MINER));
+        assert!(
+            e.miner().is_some(),
+            "miner component survives the depot stay"
+        );
+        assert!(!linked(&sim.substrate.entities, MINER));
         assert_eq!(e.mission.queued().known(), Some(MissionType::Move));
-        assert_eq!(harvest_cursor(&sim, MINER), cursor_at_order);
+        assert_eq!(
+            harvest_cursor(&sim.substrate.entities, MINER),
+            cursor_at_order
+        );
     }
 
     /// `0x0044C75E..0x0044C78F`: state0 admits a Ship (CLSID literal at
@@ -3360,16 +4290,35 @@ mod tests {
     #[test]
     fn state0_admits_a_ship_within_two_hundred_leptons() {
         let (mut sim, rules) = setup(0);
-        spawn_entity(&mut sim, 1, "DEST", EntityCategory::Unit, 12, 11, 400);
+        spawn_entity(
+            &mut sim.substrate.next_stable_object_id,
+            &mut sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "DEST",
+            EntityCategory::Unit,
+            12,
+            11,
+            400,
+        );
         sim.substrate
             .entities
             .get_mut(1)
             .unwrap()
             .position
             .set_sub_x_for_test(crate::util::fixed_math::SimFixed::from_num(22));
-        let distance = distance_to_pad(&sim, &rules, DEPOT, 1).unwrap();
+        let distance = distance_to_pad(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            &rules,
+            DEPOT,
+            1,
+        )
+        .unwrap();
         assert!((100..200).contains(&distance), "{distance}");
-        link_for_service(&mut sim, 1);
+        link_for_service(&mut sim.substrate.entities, 1);
         sim.substrate
             .mission_assign_exact(DEPOT, MissionId::from_known(MissionType::Repair), 0)
             .unwrap();
@@ -3425,8 +4374,38 @@ mod tests {
             .unwrap()
             .mission
             .set_handler_state(1);
-        sim.set_building_anim_slot(DEPOT, 12, false, false, 0, &rules)
-            .unwrap();
+        crate::sim::building_art::set_building_anim_slot(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            DEPOT,
+            12,
+            false,
+            false,
+            0,
+            &rules,
+        )
+        .unwrap();
         let guard = MissionId::from_known(MissionType::Guard);
         let asked_for_guard = |sim: &Simulation| {
             let mission = &sim.substrate.entities.get(DEPOT).unwrap().mission;
@@ -3443,7 +4422,19 @@ mod tests {
         };
         assert_eq!(visit(&mut sim), Some(1));
         assert!(!asked_for_guard(&sim), "the arm is still rising");
-        sim.clear_building_anim_slot(DEPOT, 12);
+        crate::sim::building_art::clear_building_anim_slot(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            DEPOT,
+            12,
+        );
         assert_eq!(visit(&mut sim), Some(1));
         assert!(asked_for_guard(&sim));
     }
@@ -3542,12 +4533,70 @@ mod tests {
             art.bind_anim_frame_count_for_test(name, 40);
         }
         rules.install_art_data(art);
-        let active = sim
-            .set_building_anim_slot(DEPOT, 3, false, false, 0, &rules)
-            .unwrap();
-        let idle = sim
-            .set_building_anim_slot(DEPOT, 12, false, false, 0, &rules)
-            .unwrap();
+        let active = crate::sim::building_art::set_building_anim_slot(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            DEPOT,
+            3,
+            false,
+            false,
+            0,
+            &rules,
+        )
+        .unwrap();
+        let idle = crate::sim::building_art::set_building_anim_slot(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            DEPOT,
+            12,
+            false,
+            false,
+            0,
+            &rules,
+        )
+        .unwrap();
         sim.substrate
             .entities
             .get_mut(DEPOT)
@@ -3605,7 +4654,10 @@ mod tests {
             .economy_mut()
             .set_credits_for_test(2);
         spawn_entity(
-            &mut sim,
+            &mut sim.substrate.next_stable_object_id,
+            &mut sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.interner,
             501,
             "FACTORY",
             EntityCategory::Structure,
@@ -3614,8 +4666,12 @@ mod tests {
             500,
         );
         // The house's building list holds its factory (FindFactory scans it).
-        sim.append_house_base_building_for_test(501);
-        link_for_service(&mut sim, 1);
+        crate::sim::world::append_house_base_building_for_test(
+            &sim.substrate,
+            &mut sim.houses,
+            501,
+        );
+        link_for_service(&mut sim.substrate.entities, 1);
         sim.substrate
             .mission_assign_exact(DEPOT, MissionId::from_known(MissionType::Repair), 0)
             .unwrap();
@@ -3683,10 +4739,21 @@ mod tests {
                     .unwrap()
                     .set_is_human_for_test(true);
             }
-            spawn_entity(&mut sim, 1, "HARV", EntityCategory::Unit, 14, 11, 600);
+            spawn_entity(
+                &mut sim.substrate.next_stable_object_id,
+                &mut sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &mut sim.interner,
+                1,
+                "HARV",
+                EntityCategory::Unit,
+                14,
+                11,
+                600,
+            );
             {
                 let unit = sim.substrate.entities.get_mut(1).unwrap();
-                unit.miner = Some(Box::new(Miner::new(
+                unit.install_miner(Box::new(Miner::new(
                     MinerKind::War,
                     &MinerConfig::default(),
                     0,
@@ -3701,7 +4768,7 @@ mod tests {
             sim.substrate
                 .mission_assign_exact(1, MissionId::from_known(MissionType::Enter), 0)
                 .expect("unit exists");
-            assert!(linked(&sim, 1));
+            assert!(linked(&sim.substrate.entities, 1));
             (sim, rules)
         }
 
@@ -3713,7 +4780,7 @@ mod tests {
             1,
             &mut crate::sim::world::FrameEffects::default(),
         );
-        assert!(!linked(&sim, 1));
+        assert!(!linked(&sim.substrate.entities, 1));
         visit_depot(&mut sim, &rules);
         assert_eq!(sim.substrate.entities.get(1).unwrap().pending_entry(), None);
         assert_eq!(
@@ -3730,7 +4797,7 @@ mod tests {
             1,
             &mut crate::sim::world::FrameEffects::default(),
         );
-        assert!(!linked(&sim, 1));
+        assert!(!linked(&sim.substrate.entities, 1));
         assert_eq!(
             sim.substrate.entities.get(1).unwrap().mission.queued(),
             MissionId::from_known(MissionType::Guard),

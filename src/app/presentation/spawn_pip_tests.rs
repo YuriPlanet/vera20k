@@ -16,7 +16,7 @@ fn frames(sim: &Simulation, rules: &RuleSet, carrier: u64, hover: Option<u64>) -
         sim.main_rng().native_state_hex(),
         sim.scenario_rng().native_state_hex(),
         sim.mapgen_rng().native_state_hex(),
-        entity.spawn_manager.clone(),
+        entity.spawn_manager().cloned(),
     );
     let frame = crate::app::presentation::frame::PresentationFrame::of_test(sim, rules);
     let result = super::ui_overlays::scale_pip_draws(
@@ -36,7 +36,7 @@ fn frames(sim: &Simulation, rules: &RuleSet, carrier: u64, hover: Option<u64>) -
             sim.main_rng().native_state_hex(),
             sim.scenario_rng().native_state_hex(),
             sim.mapgen_rng().native_state_hex(),
-            entity.spawn_manager.clone(),
+            entity.spawn_manager().cloned(),
         ),
         "drawing reads retained nodes without advancing RNG, timers or targets"
     );
@@ -104,8 +104,7 @@ fn stock_carrier_pips_follow_construction_sortie_recall_reload_and_selection() {
         .entities()
         .get(carrier)
         .unwrap()
-        .spawn_manager
-        .as_ref()
+        .spawn_manager()
         .unwrap()
         .slots()
         .iter()
@@ -157,8 +156,7 @@ fn stock_carrier_pips_follow_construction_sortie_recall_reload_and_selection() {
             .entities()
             .get(carrier)
             .unwrap()
-            .spawn_manager
-            .as_ref()
+            .spawn_manager()
             .unwrap();
         let count = manager.count_docked_spawns();
         counts.insert(count);
@@ -283,10 +281,7 @@ fn stock_carrier_spawner_fire_reveals_to_its_human_victim() {
         weapon.spawner && weapon.reveal_on_fire,
         "actual layered stock weapon"
     );
-    let manager = firer
-        .spawn_manager
-        .as_ref()
-        .expect("constructor-owned pool");
+    let manager = firer.spawn_manager().expect("constructor-owned pool");
     assert_eq!(manager.slots().len(), 3);
     assert!(manager.slots().iter().all(|slot| {
         slot.state() == SpawnSlotState::ReadyDocked
@@ -335,8 +330,7 @@ fn stock_carrier_spawner_fire_reveals_to_its_human_victim() {
             .entities()
             .get(carrier)
             .unwrap()
-            .spawn_manager
-            .as_ref()
+            .spawn_manager()
             .unwrap();
         if manager.queued_target() == Some(TargetKind::Entity(target))
             || manager.current_target() == Some(TargetKind::Entity(target))

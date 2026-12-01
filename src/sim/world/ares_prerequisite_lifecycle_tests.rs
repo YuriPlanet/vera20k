@@ -6,6 +6,9 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
 use crate::sim::production::ProductionCategory;
+use crate::sim::world::lifecycle::discovery::record_techno_discovery;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
 
 fn fixture(category: &str, declared: bool) -> (Simulation, RuleSet, InternedId, InternedId, u64) {
     let registry = match category {
@@ -28,8 +31,8 @@ fn fixture(category: &str, declared: bool) -> (Simulation, RuleSet, InternedId, 
     )
     .unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     let country = sim.interner.intern("C0");
     let owner = sim.interner.intern("H0");
@@ -97,7 +100,22 @@ fn reached_alternate_events_match_executed_hook_controls() {
             "discovered" => {
                 // Use the common Techno body directly: Building's separate
                 //44D61A tail requests its own refresh after this body returns.
-                assert!(sim.record_techno_discovery(id, other, UninitContext::new(&rules), 0));
+                assert_ne!(
+                    record_techno_discovery(
+                        sim.object_placement_scope_depth(),
+                        &mut sim.substrate.entities,
+                        &sim.interner,
+                        &sim.session,
+                        &mut sim.houses,
+                        &mut sim.power_states,
+                        &sim.trigger_runtime,
+                        id,
+                        other,
+                        &rules,
+                        0
+                    ),
+                    super::discovery::DiscoveryOutcome::Known
+                );
             }
             other => panic!("unhandled native refresh hook {other}"),
         }
@@ -160,14 +178,44 @@ fn repeated_successful_discovery_does_not_repeat_the_hook() {
             .seldom
             .discovery
             .classify_owner(current == owner);
-        assert!(sim.record_techno_discovery(id, viewer, UninitContext::new(&rules), 0));
+        assert_ne!(
+            record_techno_discovery(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &mut sim.houses,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                id,
+                viewer,
+                &rules,
+                0
+            ),
+            super::discovery::DiscoveryOutcome::Known
+        );
         assert_eq!(sim.houses[&owner].tech_recheck_pending(), rules.ares());
         assert!(
             !sim.houses[&other].tech_recheck_pending(),
             "the live owner is the receiver"
         );
         sim.houses.get_mut(&owner).unwrap().take_tech_recheck();
-        assert!(!sim.record_techno_discovery(id, viewer, UninitContext::new(&rules), 0));
+        assert_eq!(
+            record_techno_discovery(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &mut sim.houses,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                id,
+                viewer,
+                &rules,
+                0
+            ),
+            super::discovery::DiscoveryOutcome::Known
+        );
         assert!(!sim.houses[&owner].tech_recheck_pending());
     }
 }
@@ -191,8 +239,8 @@ fn alternate_membership_uses_actual_class_when_type_names_collide() {
     );
     let rules = RuleSet::from_rules_layers(&layers).unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let owner = sim.interner.intern("H0");
     let viewer = sim.interner.intern("H1");
     for id in [owner, viewer] {
@@ -212,7 +260,22 @@ fn alternate_membership_uses_actual_class_when_type_names_collide() {
         entity.seldom.discovery.classify_owner(false);
         sim.substrate.entities.insert(entity);
         sim.houses.get_mut(&owner).unwrap().take_tech_recheck();
-        assert!(sim.record_techno_discovery(id, viewer, UninitContext::new(&rules), 0));
+        assert_ne!(
+            record_techno_discovery(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &mut sim.houses,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                id,
+                viewer,
+                &rules,
+                0
+            ),
+            super::discovery::DiscoveryOutcome::Known
+        );
         assert_eq!(
             sim.houses[&owner].tech_recheck_pending(),
             expected,
@@ -239,8 +302,8 @@ fn captured_alternate_refreshes_cameos_then_retracts_queued_product_on_loss() {
     )
     .unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     let owner = sim.interner.intern("H0");
     let other = sim.interner.intern("H1");

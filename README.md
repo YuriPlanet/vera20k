@@ -33,12 +33,9 @@ Stuck? See the [help page](https://vera20k.org/help).
 
 On a Nintendo Switch? Try the unofficial [homebrew port](https://gitee.com/chumenzuoguai/vera20k-switch/releases) by chumenzuoguai.
 
-## Project goals
+## Status
 
-1. Keep the gameplay, visuals and atmosphere of the original Red Alert 2: Yuri's Revenge.
-2. Support bigger battles on 500×500 maps with up to **20,000 units**, **120 player slots** in offline Skirmish and **30** on LAN or online.
-3. Incorporate known RTS features and some never seen before.
-4. Integrated multiplayer client
+Skirmish, LAN and online matches work, and VERA20K already has features the original never had, such as formation orders, terrain deformation and a Red Alert 2 mode. Mods and maps can also add their own code with [Wasm modules](docs/wasm-modules/guide.md). The campaigns aren't finished yet. Next we want to finish them, make big battles run well on older PCs and add new game modes and features. We also want to fix bugs, improve the random map generator and make the UI better, especially for multiplayer.
 
 ## Contributing
 
@@ -146,7 +143,7 @@ Payouts to contributors:
 ## Map editors
 
 <p>
-  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://avatars.githubusercontent.com/u/52450772?s=128" width="64" height="64" align="left" alt="996666925"></a>
+  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://ra2.diy/favicon.svg" width="64" height="64" align="left" alt="YR Map Editor"></a>
   <a href="https://github.com/996666925/ra2-map-editor">YR Map Editor</a><br>
   Create Yuri’s Revenge maps and playtest them in VERA20K.<br clear="all">
 </p>
@@ -155,6 +152,12 @@ Payouts to contributors:
   <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="RA2:YR web map editor"></a>
   <a href="https://play.thaira2.com/fa2/">RA2:YR web map editor</a> by THAI RA2 LOVERS<br>
   Make Yuri’s Revenge maps in your browser with your own game files.<br clear="all">
+</p>
+
+<p>
+  <a href="https://github.com/handama/FA2sp/releases"><img src="https://avatars.githubusercontent.com/u/55939089?s=128" width="64" height="64" align="left" alt="handama"></a>
+  <a href="https://github.com/handama/FA2sp/releases">FA2sp HDM Edition</a> by handama<br>
+  Make Yuri’s Revenge maps on Windows, with many extra tools and fixes.<br clear="all">
 </p>
 
 ## Credits and legal

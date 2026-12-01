@@ -64,7 +64,7 @@ pub(crate) enum TacticalEntityPurpose {
 /// VERA approximates with the absence of a local House). Without the
 /// capability the original House50B6F0 flag stands.
 fn disguise_owner_visible(
-    sim: &crate::sim::world::Simulation,
+    sim: crate::sim::world::ClientWorld<'_>,
     entity: &crate::sim::game_entity::GameEntity,
     local_owner_id: Option<InternedId>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -105,7 +105,7 @@ fn disguise_owner_visible(
 /// Captured into each object's record for the local player
 /// (`presentation::frame`), which drawing reads.
 pub(crate) fn observer_draw_context(
-    sim: &crate::sim::world::Simulation,
+    sim: crate::sim::world::ClientWorld<'_>,
     entity: &crate::sim::game_entity::GameEntity,
     local_owner: Option<&str>,
     local_owner_id: Option<InternedId>,

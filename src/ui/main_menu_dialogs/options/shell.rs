@@ -230,8 +230,8 @@ pub(crate) const OPTIONS_PAGE: MenuPageSpec = MenuPageSpec {
 /// through the older column.
 pub(crate) fn launcher_slide_column(category: Category) -> Option<(u32, bool)> {
     match category {
-        Category::LauncherMain => Some((3, HAS_MODS)),
-        Category::Enhancements | Category::Extensions => Some((0, false)),
+        Category::LauncherMain => Some((4, HAS_MODS)),
+        Category::Enhancements | Category::Experimental | Category::Extensions => Some((0, false)),
         _ => None,
     }
 }
@@ -402,6 +402,59 @@ impl LauncherOptionsLayout {
         Self::build(width, height, scale, category)
     }
 
+    /// VERA's wide launcher page (`[VERA] WideMainMenu=`): the right panel at
+    /// the window's right edge and the main page's settings in three columns
+    /// beside it. Enhancements, Experimental and Extensions keep their rows
+    /// where the 4:3 page has them, the middle of that space, so only the
+    /// panel moves. All four pages go wide together. None in a window that
+    /// cannot hold the columns, and for a page the launcher does not show.
+    pub(crate) fn wide(width: i32, height: i32, category: Category) -> Option<Self> {
+        launcher_slide_column(category)?;
+        let scale = crate::ui::shell::geom::shell_scale(width, height).anchored_right();
+        let docked = scale.dialog_rect().x;
+        let spare = (docked as f32 / scale.factor()).floor() as i32;
+        let columns = launcher_pages::WideColumns::new(spare)?;
+        // Whole authored pixels, so every control keeps its authored size.
+        let dx = match category {
+            Category::LauncherMain => 0,
+            _ => -(spare / 2),
+        };
+        let panel = menu_page::compute_layout_on(&OPTIONS_PAGE, scale);
+        let controls = launcher_pages::controls(category, &panel, Some(&columns), |rect| {
+            scale.scale_rect(rect.translate(dx, 0))
+        })?;
+        let size = (width.max(0) as u32, height.max(0) as u32);
+        Some(Self {
+            category,
+            title: panel.title,
+            warning: panel.warning_monitor,
+            status_help: panel.status_help.translate(-docked, 0),
+            controls,
+            scale,
+            screen: size,
+            battle_frame: size,
+            surface: OptionsSurface::Launcher,
+        })
+    }
+
+    /// Whether this is [`Self::wide`]'s: no other page stands off centre.
+    pub(crate) fn is_wide(&self) -> bool {
+        self.scale.is_anchored_right()
+    }
+
+    /// Where the wide main page rules a line under each section's heading.
+    pub(crate) fn wide_heading_lines(&self) -> impl Iterator<Item = RectPx> + '_ {
+        let px = |authored: f32| (authored * self.scale.factor()).round().max(1.0) as i32;
+        let thick = px(1.0);
+        let gap = px(4.0);
+        self.controls
+            .iter()
+            .filter(|(control, _)| {
+                self.is_wide() && matches!(control, Control::Label(PageLabel::Section(_)))
+            })
+            .map(move |&(_, rect)| RectPx::new(rect.x, rect.y + rect.h + gap, rect.w, thick))
+    }
+
     /// The same dialog scaled to fit the window.
     pub(crate) fn responsive(width: i32, height: i32, category: Category) -> Self {
         let scale = crate::ui::shell::geom::shell_scale(width, height);
@@ -424,7 +477,7 @@ impl LauncherOptionsLayout {
         } else {
             menu_page::compute_layout(&OPTIONS_PAGE, width as u32, height as u32)
         };
-        if let Some(controls) = launcher_pages::controls(category, &panel, px) {
+        if let Some(controls) = launcher_pages::controls(category, &panel, None, px) {
             let size = (width.max(0) as u32, height.max(0) as u32);
             return Self {
                 category,
@@ -494,14 +547,16 @@ impl LauncherOptionsLayout {
     /// is whether Game Controls shows its Game Speed row, which gamemd's
     /// `0xBBB` init decides, and `keyboard` whether it holds the Keyboard
     /// button, for a sidebar with no row for one. `window` is the
-    /// one the match shares, which the zoom list depends on. `internet` leaves
-    /// room for FF's own group above the Game Options rows, and leaves out
-    /// Commander Clips, which only a skirmish plays.
+    /// one the match shares, which the zoom list depends on. `internet` (FF)
+    /// leaves out Commander Clips, which only a skirmish plays, and
+    /// `ff_group` leaves room for FF's own group above the Game Options rows,
+    /// which a relay match's menu has none of.
     pub(crate) fn in_game(
         (width, height): (i32, i32),
         column: &[RectPx],
         category: Category,
         internet: bool,
+        ff_group: bool,
         game_speed: bool,
         keyboard: bool,
         window: (u32, u32),
@@ -521,7 +576,7 @@ impl LauncherOptionsLayout {
             controls.extend(ids.map(Control::Button).zip(rows.iter().copied()));
             controls.push((Control::Button(LauncherButton::InGameBack), back));
         }
-        let first_row = if internet && category == Category::Gameplay {
+        let first_row = if ff_group && category == Category::Gameplay {
             IN_GAME_FIRST_ROW_UNDER_FF_GROUP
         } else {
             IN_GAME_FIRST_ROW
@@ -711,6 +766,32 @@ impl LauncherOptionsLayout {
     }
 }
 
+/// Where the Output Device list opens: twice the face's width, so a device's
+/// full name keeps one row, and above the face when the face sits in the
+/// screen's lower half (the launcher page's Audio band), so the list stays
+/// clear of the status line. On the wide page, whose Audio column is beside
+/// the right panel, it opens to the left. VERA's own list; retail's lists
+/// hang under their face at its width.
+fn audio_output_popup(face: RectPx, layout: &LauncherOptionsLayout, rows: usize) -> Option<RectPx> {
+    if rows == 0 {
+        return None;
+    }
+    let row_h = vera20k_gui::shell::list::ListMetrics::combo(layout.scale).row_h;
+    let h = row_h * i32::try_from(rows).ok()?;
+    let screen_h = i32::try_from(layout.screen.1).unwrap_or(i32::MAX);
+    let y = if face.y > screen_h / 2 {
+        face.y - 1 - h
+    } else {
+        face.y + face.h + 1
+    };
+    let x = if layout.is_wide() {
+        face.x - face.w
+    } else {
+        face.x
+    };
+    Some(RectPx::new(x, y, face.w * 2, h))
+}
+
 /// A list's rows on a layout, the row and text its face shows, and what a pick
 /// of each row publishes.
 pub(crate) struct LauncherList {
@@ -784,7 +865,8 @@ impl OptionsDialogState {
         Some(self.shell.gui.combo_drop_down(node)?.popup.rect)
     }
 
-    /// The launcher volume captions center over their tracks. Slider step
+    /// The launcher volume captions center over their tracks on the 4:3
+    /// page, where they stand side by side. Slider step
     /// names align to the right, and other labels align to the left.
     fn page_label(
         &self,
@@ -798,7 +880,9 @@ impl OptionsDialogState {
                 self.game_speed_caption.as_str().into()
             }
             PageLabel::Caption(setting @ Setting::Slider(id))
-                if layout.category == Category::LauncherMain && id.is_audio() =>
+                if layout.category == Category::LauncherMain
+                    && !layout.is_wide()
+                    && id.is_audio() =>
             {
                 return (self.text(setting.text().0), ShellAlign::H_CENTER);
             }
@@ -1019,6 +1103,16 @@ impl OptionsDialogState {
                 };
                 LauncherList::new(tags, &self.language, label, E::LanguageSelected)
             }
+            LauncherComboId::AudioOutput => {
+                let mut list = LauncherList::new(
+                    self.audio_output_choices(),
+                    &self.audio_output().to_owned(),
+                    |id| self.audio_output_label(id, false),
+                    E::AudioOutputSelected,
+                );
+                list.face = self.audio_output_label(self.audio_output(), true);
+                list
+            }
         }
     }
 
@@ -1111,7 +1205,10 @@ impl OptionsDialogState {
                     let base = id.value_base();
                     let position = base + i32::from(self.trackbar_position(id));
                     node.with(Prop::Min, Value::Int(base))
-                        .with(Prop::Max, Value::Int(base + i32::from(id.maximum())))
+                        .with(
+                            Prop::Max,
+                            Value::Int(base + i32::from(self.trackbar_maximum(id))),
+                        )
                         .with(Prop::Step, Value::Int(1))
                         .with(Prop::Pos, Value::Int(position))
                         .with(
@@ -1153,6 +1250,7 @@ impl OptionsDialogState {
                 // publishes even the row the face shows.
                 Control::Setting(Setting::List(combo)) => {
                     let list = self.shell_list(combo, layout);
+                    let rows = list.rows.len();
                     node = node
                         .with(Prop::Selected, Value::Int(list.shown.unwrap_or(0) as i32))
                         .with(Prop::Text, Value::Text(list.face))
@@ -1165,6 +1263,12 @@ impl OptionsDialogState {
                         // enough to clear the footer. Extra installed languages
                         // can use the window above the panel as well.
                         Some(body) => node.with(Prop::PopupBottom, Value::Int(body.y + body.h)),
+                        None if combo == LauncherComboId::AudioOutput => {
+                            match audio_output_popup(rect, layout, rows) {
+                                Some(popup) => node.with(Prop::PopupRect, Value::Rect(popup)),
+                                None => node,
+                            }
+                        }
                         None => node,
                     }
                 }
@@ -1347,7 +1451,11 @@ impl OptionsDialogState {
     ) -> i32 {
         let range = vera20k_gui::shell::trackbar::TrackbarRange {
             reserve: id.plaque_reserve(),
-            ..vera20k_gui::shell::trackbar::TrackbarRange::new(0, i32::from(id.maximum()), 1)
+            ..vera20k_gui::shell::trackbar::TrackbarRange::new(
+                0,
+                i32::from(self.trackbar_maximum(id)),
+                1,
+            )
         };
         range.thumb_left_in(i32::from(self.trackbar_position(id)), window, scale)
     }
@@ -1577,6 +1685,129 @@ mod tests {
     }
 
     #[test]
+    fn the_wide_pages_dock_the_panel_and_keep_every_control_at_its_size() {
+        use crate::render::skirmish_shell_chrome::trackbar_frame_slot;
+        let pages = [
+            Category::LauncherMain,
+            Category::Enhancements,
+            Category::Experimental,
+            Category::Extensions,
+        ];
+        for (w, h) in [(1280, 720), (1280, 800), (1366, 768), (1920, 1080)]
+            .into_iter()
+            .chain([(1920, 1200), (2560, 1440), (3440, 1440), (3840, 2160)])
+        {
+            for category in pages {
+                let at = format!("{category:?} {w}x{h}");
+                let wide = LauncherOptionsLayout::wide(w, h, category).expect(&at);
+                let page = LauncherOptionsLayout::responsive(w, h, category);
+                assert!(wide.is_wide() && !page.is_wide(), "{at}");
+                // The same controls, each once, whatever this build leaves out.
+                for &(control, _) in &page.controls {
+                    let count = |layout: &LauncherOptionsLayout| {
+                        layout.controls.iter().filter(|(c, _)| *c == control).count()
+                    };
+                    assert_eq!(count(&wide), count(&page), "{control:?} {at}");
+                }
+                assert_eq!(wide.controls.len(), page.controls.len(), "{at}");
+
+                let back = wide.controls.iter().find_map(|&(control, rect)| {
+                    matches!(control, Control::Button(id) if !id.on_page()).then_some(rect)
+                });
+                assert_eq!(back.map(|rect| rect.x + rect.w), Some(w), "{at}");
+                let panel = menu_page::compute_layout_on(&OPTIONS_PAGE, wide.scale)
+                    .right_panel
+                    .top;
+                assert!(wide.status_help.x >= 0);
+                let rows: Vec<_> = wide
+                    .controls
+                    .iter()
+                    .filter(|(control, _)| !matches!(control, Control::Button(id) if !id.on_page()))
+                    .map(|&(control, rect)| (control, rect))
+                    .collect();
+                for (index, &(control, rect)) in rows.iter().enumerate() {
+                    assert!(rect.x >= 0 && rect.x + rect.w <= panel.x, "{control:?} {at}");
+                    assert!(rect.y + rect.h <= wide.status_help.y, "{control:?} {at}");
+                    if category == Category::LauncherMain {
+                        for &(other, taken) in &rows[index + 1..] {
+                            assert!(disjoint(rect, taken), "{control:?} on {other:?} {at}");
+                        }
+                    } else {
+                        // Its place on the 4:3 page, but for rounding.
+                        let old = page.rect(control).unwrap();
+                        assert!((rect.x - old.x).abs() <= 4 && rect.y == old.y, "{control:?} {at}");
+                    }
+                }
+                for (id, rect) in trackbars(&wide) {
+                    let base = wide.scale.base_rect(rect);
+                    assert!(
+                        trackbar_frame_slot(id.plaque_reserve() > 0, base.w, base.h).is_some(),
+                        "{id:?} is {}x{} {at}",
+                        base.w,
+                        base.h
+                    );
+                }
+                if let Some(face) = wide.combo_rect(LauncherComboId::AudioOutput) {
+                    let popup = audio_output_popup(face, &wide, 8).unwrap();
+                    assert!(popup.x >= 0 && popup.x + popup.w <= panel.x, "{at}");
+                    assert!(popup.y + popup.h <= wide.status_help.y, "{at}");
+                }
+                for (id, rect) in combos(&wide) {
+                    let base = wide.scale.base_rect(rect);
+                    assert_eq!((base.w, base.h), (180, COMBO_FACE_H), "{id:?} {at}");
+                }
+            }
+        }
+        for (w, h) in [(640, 480), (800, 600), (1024, 768), (1500, 1000)] {
+            for category in pages {
+                assert!(LauncherOptionsLayout::wide(w, h, category).is_none());
+            }
+        }
+        assert!(LauncherOptionsLayout::wide(1920, 1080, Category::Display).is_none());
+    }
+
+    #[test]
+    fn the_wide_main_page_takes_clicks_where_it_draws_its_controls() {
+        use LauncherCheckboxId as Check;
+        let layout = LauncherOptionsLayout::wide(1920, 1080, Category::LauncherMain).unwrap();
+        let mut dialog = state();
+        dialog.select_category(Category::LauncherMain);
+        for id in [Check::LockCursor, Check::BuildingProductionQueue] {
+            let rect = checkbox(&layout, id);
+            dialog.shell_mouse_down(rect.x + 4, rect.y + rect.h / 2, &layout);
+            dialog.shell_mouse_up(rect.x + 4, rect.y + rect.h / 2, &layout);
+            let events = dialog.drain_output().events;
+            assert!(
+                matches!(events.as_slice(), [LauncherOptionsEvent::Toggled(got, _)] if *got == id),
+                "{id:?}: {events:?}"
+            );
+        }
+        let voice = layout.trackbar_rect(LauncherTrackbarId::Voice).unwrap();
+        let thumb = dialog.shell_trackbar_thumb_left(LauncherTrackbarId::Voice, voice, layout.scale);
+        dialog.shell_mouse_down(voice.x + thumb + 5, voice.y + voice.h - 3, &layout);
+        assert_eq!(
+            dialog.shell_trackbar_hold(),
+            Some((LauncherTrackbarId::Voice, true))
+        );
+        dialog.shell_mouse_up(voice.x + thumb + 5, voice.y + voice.h - 3, &layout);
+        dialog.drain_output();
+
+        let zoom = layout.combo_rect(LauncherComboId::Zoom).unwrap();
+        dialog.shell_mouse_down(zoom.x + 4, zoom.y + zoom.h / 2, &layout);
+        let popup = dialog.shell_popup(&layout).expect("the list opens");
+        assert_eq!(popup.combo, LauncherComboId::Zoom);
+        assert!(popup.row_rect(0).y >= zoom.y + zoom.h - 2);
+        // Four sections, each with its line clear of the row under it.
+        let lines: Vec<_> = layout.wide_heading_lines().collect();
+        assert_eq!(lines.len(), 4);
+        for line in lines {
+            for &(control, rect) in &layout.controls {
+                assert!(disjoint(line, rect), "a line crosses {control:?}");
+            }
+        }
+    }
+
+    #[test]
     fn launcher_main_aligns_display_columns_and_centers_the_volume_captions() {
         use LauncherCheckboxId as Check;
         use LauncherComboId as Combo;
@@ -1679,6 +1910,58 @@ mod tests {
                 [LauncherOptionsEvent::GraphicsApiSelected(GraphicsApi::Auto)]
             );
         }
+    }
+
+    /// The Output Device list opens on the system default, named after the
+    /// device the system uses, lists a saved device that is unplugged now,
+    /// and publishes a pick at once. It stands above the volume sliders.
+    #[test]
+    fn launcher_audio_output_lists_the_default_first_and_publishes_a_pick() {
+        use super::super::AudioOutputChoice;
+
+        let layout = LauncherOptionsLayout::responsive(800, 600, Category::LauncherMain);
+        let combo = LauncherComboId::AudioOutput;
+        let face = layout.combo_rect(combo);
+        assert_eq!(face.is_some(), super::super::HAS_AUDIO_OUTPUT);
+        let Some(face) = face else { return };
+        let score = layout.trackbar_rect(LauncherTrackbarId::Score).unwrap();
+        assert!(face.y + face.h < score.y);
+
+        let mut dialog = state();
+        dialog.select_category(Category::LauncherMain);
+        let device = |id: &str, name: &str| AudioOutputChoice {
+            id: id.to_owned(),
+            name: format!("{name} (USB)"),
+            short: name.to_owned(),
+        };
+        dialog.set_audio_outputs(
+            vec![
+                device("wasapi:a", "Headphones"),
+                device("wasapi:b", "Speakers"),
+            ],
+            Some(device("wasapi:a", "Headphones")),
+            "wasapi:gone".to_owned(),
+        );
+        let list = dialog.shell_list(combo, &layout);
+        assert_eq!(list.rows.len(), 4);
+        assert!(list.rows[0].contains("Headphones (USB)"));
+        assert_eq!(list.face, crate::i18n::tr("VERA:AudioOutputMissing"));
+
+        dialog.shell_mouse_down(face.x + 4, face.y + face.h / 2, &layout);
+        let popup = dialog.shell_popup(&layout).unwrap();
+        assert_eq!((popup.combo, popup.selected), (combo, 3));
+        dialog.drain_output();
+        let speakers = popup.row_rect(2);
+        dialog.shell_mouse_down(speakers.x + 4, speakers.y + speakers.h / 2, &layout);
+        assert_eq!(
+            dialog.drain_output().events,
+            [LauncherOptionsEvent::AudioOutputSelected(
+                "wasapi:b".to_owned()
+            )]
+        );
+        assert_eq!(dialog.audio_output(), "wasapi:b");
+        // The narrow face shows the short name.
+        assert_eq!(dialog.shell_list(combo, &layout).face, "Speakers");
     }
 
     #[test]
@@ -1820,6 +2103,7 @@ mod tests {
             size,
             in_game_menu(size, category, internet).page_column(),
             category,
+            internet,
             internet,
             true,
             true,
@@ -1993,6 +2277,7 @@ mod tests {
             false,
             false,
             false,
+            false,
             (1920, 1080),
         );
         assert_eq!(sliders(&hidden)[0], Slider::Scroll);
@@ -2160,7 +2445,11 @@ mod tests {
     #[test]
     fn launcher_subpages_show_previous_and_return_to_options() {
         let previous = LauncherButton::Category(Category::LauncherMain);
-        for category in [Category::Enhancements, Category::Extensions] {
+        for category in [
+            Category::Enhancements,
+            Category::Experimental,
+            Category::Extensions,
+        ] {
             let mut dialog = state();
             dialog.select_category(category);
             let layout = page(category);
@@ -2175,6 +2464,44 @@ mod tests {
             assert_eq!(dialog.category(), Category::LauncherMain);
             assert_eq!(dialog.drain_output().result, None);
         }
+    }
+
+    /// The main menu's Options column: Keyboard, Enhancements, Experimental,
+    /// then Extensions. Experimental opens its own page, with the boxes that
+    /// sat at the bottom of Enhancements.
+    #[test]
+    fn launcher_column_gives_experimental_its_own_button_after_enhancements() {
+        use LauncherCheckboxId::{AutoRepair, PerformanceStats, WideMainMenu};
+        let link = LauncherButton::Category;
+        let layout = page(Category::LauncherMain);
+        let column: Vec<_> = layout.buttons().map(|(id, _)| id).take(4).collect();
+        assert_eq!(
+            column,
+            [
+                LauncherButton::Exit(LauncherParentResult::Keyboard),
+                link(Category::Enhancements),
+                link(Category::Experimental),
+                link(Category::Extensions),
+            ]
+        );
+        let mut dialog = state();
+        assert_eq!(
+            dialog.shell_button_label(link(Category::Experimental)),
+            crate::i18n::tr("VERA:Experimental")
+        );
+        let at = button(&layout, link(Category::Experimental));
+        dialog.shell_mouse_down(at.x + 5, at.y + 5, &layout);
+        dialog.shell_mouse_up(at.x + 5, at.y + 5, &layout);
+        assert_eq!(dialog.category(), Category::Experimental);
+
+        let enhancements = page(Category::Enhancements);
+        let experimental = page(Category::Experimental);
+        for id in [PerformanceStats, WideMainMenu] {
+            assert!(enhancements.checkbox_rect(id).is_none(), "{id:?}");
+            assert!(experimental.checkbox_rect(id).is_some(), "{id:?}");
+        }
+        assert!(enhancements.checkbox_rect(AutoRepair).is_some());
+        assert!(experimental.checkbox_rect(AutoRepair).is_none());
     }
 
     /// Switching pages closes an open list: the next page starts clean.

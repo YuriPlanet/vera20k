@@ -52,7 +52,15 @@ mod team_ai;
 mod team_array;
 
 pub(crate) use actions::member_team_is_moving_outside_playfield;
+pub(crate) use actions::team_leader;
+#[cfg(test)]
+pub(crate) use membership::team_can_add;
+pub(crate) use membership::team_has_entered_map;
+pub(crate) use membership::team_remove_member;
+pub(crate) use membership::team_type_can_recruit;
+pub(crate) use reinforcements::create_team;
 pub(crate) use team_ai::team_stray;
+pub(crate) use team_ai::team_took_damage;
 use team_array::TeamArray;
 
 #[cfg(all(test, tests_sim_t_z))]
@@ -1365,6 +1373,22 @@ impl TeamScriptVm {
         self.member_team.insert(member.id, team_id);
     }
 
+    /// The rest of `TeamClass::Remove_Member` after its idle entry
+    /// (`0x006EAA5A..0x006EAA7B`): with no other member initiated
+    /// (`other_initiated`, `+0x689`) when the removal began, the head is and
+    /// the team loses its centre (`+0x34`); the team is marked altered
+    /// (`+0x7E`, `+0x7D`).
+    pub(crate) fn finish_member_removal(&mut self, team_id: u64, other_initiated: bool) {
+        if let Some(team) = self.teams.get_mut(&team_id) {
+            if !other_initiated && let Some(head) = team.members.first_mut() {
+                head.initiated = true;
+                team.zone = None;
+            }
+            team.just_altered = true;
+            team.altered = true;
+        }
+    }
+
     /// Unlink `entity_id` from `team_id`'s list, returning its record.
     fn unlink_member(&mut self, team_id: u64, entity_id: u64) -> Option<TeamMember> {
         let team = self.teams.get_mut(&team_id)?;
@@ -1814,18 +1838,20 @@ fn script_action_at(
 /// TeamType has `Suicide=suicide` and `Aggressive=aggressive`, and returns it.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn join_team_for_test(
-    sim: &mut crate::sim::world::Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &mut crate::sim::intern::StringInterner,
+    team_script_vm: &mut crate::sim::team_script_vm::TeamScriptVm,
     members: &[u64],
     suicide: bool,
     aggressive: bool,
 ) -> u64 {
-    let first = sim.substrate.entities.get(members[0]).unwrap();
+    let first = entities.get(members[0]).unwrap();
     let owner = first.owner();
     let member_type = member_type_identity(first);
-    let script_id = sim.interner.intern("TEST_SCRIPT");
-    let task_force_id = sim.interner.intern("TEST_TASK_FORCE");
-    let team_type_id = sim.interner.intern("TEST_TEAM");
-    let teams = &mut sim.team_script_vm;
+    let script_id = interner.intern("TEST_SCRIPT");
+    let task_force_id = interner.intern("TEST_TASK_FORCE");
+    let team_type_id = interner.intern("TEST_TEAM");
+    let teams = &mut *team_script_vm;
     teams.register_script(TeamScriptDefinition {
         id: script_id,
         source: TeamAiDefinitionSource::FixedAimd,

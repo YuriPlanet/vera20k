@@ -7,6 +7,11 @@ use super::refinery_dock_oracle_tests::{Scene, scene, scene_with};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::miner::{CargoBale, MinerState, ResourceType};
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::world::command_schedule::take_due_commands;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::world_orders::unit_building_click_action;
 
 /// One miner's observable state after a frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -22,7 +27,7 @@ struct Sample {
 
 fn sample(s: &Scene, id: u64) -> Sample {
     let miner = s.sim.substrate.entities.get(id).unwrap();
-    let state = miner.miner.as_ref().unwrap();
+    let state = miner.miner().unwrap();
     Sample {
         cell: (miner.position.rx(), miner.position.ry()),
         mission: miner.mission.current(),
@@ -66,8 +71,8 @@ fn frame_with_effects(
     effects: &mut crate::sim::world::FrameEffects<'_>,
 ) -> i32 {
     let overlay = crate::sim::tiberium::test_support::overlay_registry();
-    let grid = s.sim.path_grid_snapshot();
-    s.sim.install_fixture_path_grid(grid.as_deref());
+    let grid = path_grid_snapshot(&s.sim.path_grid);
+    install_fixture_path_grid(&mut s.sim.path_grid, grid.as_deref());
     s.sim
         .advance_master_frame(
             commands,
@@ -87,7 +92,7 @@ fn frame_with_effects(
 fn frame_with_production_strip(s: &mut Scene, owner: crate::sim::intern::InternedId) -> i32 {
     let previous_house = s.sim.session.current_house();
     s.sim.session.set_current_house_for_test(Some(owner));
-    let due = s.sim.take_due_commands();
+    let due = take_due_commands(&s.sim.session, &mut s.sim.pending_commands);
     let visits = s.sim.production.factories().strip_visits_for_test(owner);
     let mut effects = crate::sim::world::FrameEffects::default().with_production_strip(&visits);
     let balance = frame_with_effects(s, &due, &mut effects);
@@ -110,14 +115,16 @@ fn spawn_returning_miner(s: &mut Scene, cell: (u16, u16)) -> u64 {
     entity
         .mission
         .set_handler_state(MinerState::ReturnToRefinery.cursor());
-    entity.miner.as_mut().unwrap().set_cargo_for_test(vec![
-        CargoBale {
-            tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
-            resource_type: ResourceType::Ore,
-            value: 25,
-        };
-        40
-    ]);
+    s.sim.substrate.update_miner(id, |record| {
+        record.set_cargo_for_test(vec![
+            CargoBale {
+                tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
+                resource_type: ResourceType::Ore,
+                value: 25,
+            };
+            40
+        ]);
+    });
     id
 }
 
@@ -144,7 +151,7 @@ fn returning_scene() -> Scene {
 fn admission_owner_uses_actual_sparse_contact_slots() {
     let mut s = returning_scene();
     let refinery = s.sim.substrate.entities.get_mut(s.refinery).unwrap();
-    refinery.seldom.radio_contacts = crate::sim::radio::Contacts::with_capacity(2);
+    *refinery.seldom.radio_contacts = crate::sim::radio::Contacts::with_capacity(2);
     refinery.seldom.radio_contacts.insert(99).unwrap();
     let before_rng = s.sim.scenario_rng.logical_state();
     assert_eq!(
@@ -162,13 +169,24 @@ fn admission_owner_uses_actual_sparse_contact_slots() {
     );
     assert_eq!(
         crate::sim::miner::miner_system::find_docking_bay(
-            &mut s.sim,
+            s.sim.playfield_bounds(),
+            s.sim.playfield_size_height(),
+            &mut s.sim.substrate,
+            &s.sim.interner,
+            &s.sim.production,
+            &s.sim.terrain_objects,
+            &s.sim.session,
+            &s.sim.house_alliances,
+            &mut s.sim.lifecycle_test_events,
+            &s.sim.houses,
+            s.sim.zone_grid.as_ref(),
+            s.sim.resolved_terrain.as_ref(),
+            &s.sim.ares_tunnels,
             &s.rules,
             s.miner,
             &s.rules.object("HARV").unwrap().dock,
             false,
-            false,
-            &mut crate::sim::world::FrameEffects::default(),
+            false
         ),
         Some(s.refinery),
         "the narrow scan must share the same actual-slot predicate"
@@ -549,13 +567,33 @@ fn a_busy_refinery_leaves_a_second_miners_click_on_select() {
         .session
         .set_current_house_for_test(Some(s.sim.substrate.entities.get(s.miner).unwrap().owner()));
     assert_eq!(
-        s.sim
-            .unit_building_click_action(second, s.refinery, &s.rules),
+        unit_building_click_action(
+            &s.sim.substrate.occupancy,
+            &s.sim.substrate.entities,
+            &s.sim.interner,
+            &s.sim.session,
+            &s.sim.house_alliances,
+            &s.sim.houses,
+            &s.sim.ares_tunnels,
+            second,
+            s.refinery,
+            &s.rules
+        ),
         None
     );
     assert_eq!(
-        s.sim
-            .unit_building_click_action(s.miner, s.refinery, &s.rules),
+        unit_building_click_action(
+            &s.sim.substrate.occupancy,
+            &s.sim.substrate.entities,
+            &s.sim.interner,
+            &s.sim.session,
+            &s.sim.house_alliances,
+            &s.sim.houses,
+            &s.sim.ares_tunnels,
+            s.miner,
+            s.refinery,
+            &s.rules
+        ),
         Some(crate::sim::world::EntryClickAction::Enter)
     );
 }
@@ -678,7 +716,7 @@ fn selling_the_refinery_mid_unload_hands_the_miner_to_harvest() {
     // The order stands for this frame's event (`EventClass::Execute`); the
     // frame's own Selling mission does not visit yet.
     let overlay = crate::sim::tiberium::test_support::overlay_registry();
-    let grid = s.sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&s.sim.path_grid);
     let tick = s.sim.advance_tick(
         &[sale_order],
         Some(&s.rules),
@@ -788,7 +826,7 @@ fn a_refinery_destroyed_mid_unload_hands_the_miner_to_harvest() {
     let mut s = scene_with(&returning_input(), rules, &ini);
     run_until_unloading(&mut s);
     let refinery = s.refinery;
-    building_dock::set_pending_entry(&mut s.sim, s.miner, Some(s.other));
+    building_dock::set_pending_entry(&mut s.sim.substrate.entities, s.miner, Some(s.other));
     assert_eq!(
         s.sim
             .substrate

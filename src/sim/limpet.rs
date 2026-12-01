@@ -12,10 +12,28 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::vision::RevealViewers;
+use crate::sim::world::DiscoveryFollowUps;
+use crate::sim::world::release_object_sight_with_context;
+use crate::sim::world::sight_reveal_config;
+use crate::sim::world::update_object_sight_with_context;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation, UninitContext};
 use crate::util::native_x87::{MaskedX87Chop53 as X, NativeF32Bits, NativeF64Bits};
 
@@ -213,7 +231,7 @@ impl Simulation {
     /// its next shot. Otherwise:
     /// - the house joins the target's limpets ([`Limpets::attach`]), and the
     ///   maps that see through the target change with it
-    ///   ([`Self::change_limpets`]);
+    ///   ([`change_limpets`]);
     /// - the weapon's report plays without a position, at full volume
     ///   (`0x006302B3..0x006302DE`, `Sound_Effect @ 0x00664970`), picked by
     ///   the firer's constructor word as every report is
@@ -251,9 +269,31 @@ impl Simulation {
             return true;
         }
         let sequence = firer_entity.techno_ctor_random_word();
-        self.change_limpets(target, rules, effects, |limpets| {
-            limpets.attach(house, limpet_factor);
-        });
+        change_limpets(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.discovery_follow_ups,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.houses,
+            &self.reveal_viewers,
+            &self.path_grid,
+            self.resolved_terrain.as_ref(),
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            target,
+            rules,
+            effects,
+            |limpets| {
+                limpets.attach(house, limpet_factor);
+            },
+        );
         if let Some(report) = super::combat::world_fire::per_shot_report(weapon, false, sequence) {
             self.sound_events.emit(SimSoundEvent::VocCentered {
                 sound_id: rules.sound_name(report),
@@ -262,86 +302,183 @@ impl Simulation {
         self.uninit_with_context(firer, UninitContext::new(rules).with_effects(effects));
         true
     }
+}
 
-    /// Take every limpet off `id`: a heal, Firestorm 2.0 `TechnoClass::
-    /// Take_Damage @ 0x006325A0`, which on `*damage < 0` (`0x006325C5`)
-    /// zeroes mask and factor before any other receiver work
-    /// (`0x006326E1..0x006326F4`), or a depot repair, `TechnoClass::
-    /// Receive_Message` RADIO_REPAIR (26, `0x0062ABE1..0x0062ABF0`), before
-    /// its health test, so a full-health vehicle is cleared too. Both then
-    /// reset the facings' ROT to the type's, which nothing changed, so that
-    /// is not ported.
-    pub(crate) fn clear_limpets(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.foot_speed.limpeted())
-        {
-            self.change_limpets(id, rules, effects, Limpets::clear);
-        }
+/// Take every limpet off `id`: a heal, Firestorm 2.0 `TechnoClass::
+/// Take_Damage @ 0x006325A0`, which on `*damage < 0` (`0x006325C5`)
+/// zeroes mask and factor before any other receiver work
+/// (`0x006326E1..0x006326F4`), or a depot repair, `TechnoClass::
+/// Receive_Message` RADIO_REPAIR (26, `0x0062ABE1..0x0062ABF0`), before
+/// its health test, so a full-health vehicle is cleared too. Both then
+/// reset the facings' ROT to the type's, which nothing changed, so that
+/// is not ported.
+pub(crate) fn clear_limpets(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    discovery_follow_ups: &mut DiscoveryFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    houses: &mut Houses,
+    reveal_viewers: &RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    if entities
+        .get(id)
+        .is_some_and(|entity| entity.foot_speed.limpeted())
+    {
+        change_limpets(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            occupancy,
+            entities,
+            discovery_follow_ups,
+            interner,
+            session,
+            fog,
+            alliances,
+            houses,
+            reveal_viewers,
+            path_grid_slot,
+            terrain,
+            dirty_cells,
+            power_states,
+            triggers,
+            id,
+            rules,
+            effects,
+            Limpets::clear,
+        );
     }
+}
 
-    /// Firestorm 2.0 `UnitClass::AI` after its visceroid AI
-    /// (`0x0064E1FA..0x0064E221`): a Limpet Drone's (`IsLimpetDrone=`,
-    /// UnitType+0x4A2) Stage of 10 or more goes back to 0. Its Unlimbo starts
-    /// the Stage at rate 1 (`world::lifecycle::reveal`) and the common
-    /// Techno step (`TechnoClass::AI` `0x0062EAF2..0x0062EB30`, before this
-    /// in the same AI) adds one a frame, so its body, which the Unit SHP draw
-    /// (`0x00652EE0`) takes from the Stage in place of a facing
-    /// (`0x00652F2D`, `0x0065377F`), loops ten frames. The Stage is read
-    /// first, so no other Unit looks up its type here.
-    pub(crate) fn wrap_drone_stage(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if entity.native_stage().value() < 10
-            || entity.category() != crate::map::entities::EntityCategory::Unit
-            || !self
-                .object_type(entity.type_ref(), rules)
-                .is_some_and(|object| object.is_limpet_drone)
-        {
-            return;
-        }
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.set_native_stage_value(0);
-        }
+/// Firestorm 2.0 `UnitClass::AI` after its visceroid AI
+/// (`0x0064E1FA..0x0064E221`): a Limpet Drone's (`IsLimpetDrone=`,
+/// UnitType+0x4A2) Stage of 10 or more goes back to 0. Its Unlimbo starts
+/// the Stage at rate 1 (`world::lifecycle::reveal`) and the common
+/// Techno step (`TechnoClass::AI` `0x0062EAF2..0x0062EB30`, before this
+/// in the same AI) adds one a frame, so its body, which the Unit SHP draw
+/// (`0x00652EE0`) takes from the Stage in place of a facing
+/// (`0x00652F2D`, `0x0065377F`), loops ten frames. The Stage is read
+/// first, so no other Unit looks up its type here.
+pub(crate) fn wrap_drone_stage(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if entity.native_stage().value() < 10
+        || entity.category() != crate::map::entities::EntityCategory::Unit
+        || !interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object| object.is_limpet_drone)
+    {
+        return;
     }
+    if let Some(entity) = entities.get_mut(id) {
+        entity.set_native_stage_value(0);
+    }
+}
 
-    /// Change `id`'s limpets between a release and a reveal of its sight, so
-    /// each map a limpeting house holds is given and taken back the same
-    /// sight (`world::shroud_refresh`, the house gate). VERA-only: Firestorm
-    /// keeps the local player's map alone and never takes sight back, so its
-    /// `TechnoClass::Look @ 0x00638160` just reveals on its next call.
-    fn change_limpets(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-        change: impl FnOnce(&mut Limpets),
-    ) {
-        let config = self.sight_reveal_config(rules);
-        let sees = self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| crate::sim::vision::holds_sight(entity, &config));
-        let mut context = UninitContext::new(rules).with_effects(effects);
-        if sees {
-            self.release_object_sight_with_context(id, context.reborrow());
-        }
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            change(&mut entity.seldom.limpets);
-            entity.foot_speed.sync_limpets(&entity.seldom.limpets);
-        }
-        if sees {
-            self.update_object_sight_with_context(id, 0, None, context);
-        }
+/// Change `id`'s limpets between a release and a reveal of its sight, so
+/// each map a limpeting house holds is given and taken back the same
+/// sight (`world::shroud_refresh`, the house gate). VERA-only: Firestorm
+/// keeps the local player's map alone and never takes sight back, so its
+/// `TechnoClass::Look @ 0x00638160` just reveals on its next call.
+fn change_limpets(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    discovery_follow_ups: &mut DiscoveryFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    houses: &mut Houses,
+    reveal_viewers: &RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+    change: impl FnOnce(&mut Limpets),
+) {
+    let config = sight_reveal_config(playfield_bounds, playfield_size_height, &*houses, rules);
+    let sees = entities
+        .get(id)
+        .is_some_and(|entity| crate::sim::vision::holds_sight(entity, &config));
+    let mut context = UninitContext::new(rules).with_effects(effects);
+    if sees {
+        release_object_sight_with_context(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            occupancy,
+            entities,
+            discovery_follow_ups,
+            interner,
+            session,
+            fog,
+            alliances,
+            houses,
+            reveal_viewers,
+            path_grid_slot,
+            terrain,
+            dirty_cells,
+            power_states,
+            triggers,
+            id,
+            context.reborrow(),
+        );
+    }
+    if let Some(entity) = entities.get_mut(id) {
+        change(&mut entity.seldom.limpets);
+        entity.foot_speed.sync_limpets(&entity.seldom.limpets);
+    }
+    if sees {
+        update_object_sight_with_context(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            occupancy,
+            entities,
+            discovery_follow_ups,
+            interner,
+            session,
+            fog,
+            alliances,
+            houses,
+            reveal_viewers,
+            path_grid_slot,
+            terrain,
+            dirty_cells,
+            power_states,
+            triggers,
+            id,
+            0,
+            None,
+            context,
+        );
     }
 }
 

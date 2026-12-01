@@ -1319,11 +1319,34 @@ pub(super) fn dispatch_draw_passes(
     // size. The copies scissor themselves.
     let (target_width, target_height) = renderer.composition_size(&frontend.screen);
     if let Some(surface) = renderer.sidebar_surface.as_ref() {
-        surface.composite(
-            &mut pass,
-            renderer.frame_scale(&frontend.screen),
-            (target_width, target_height),
-        );
+        // The touch HUD's floating column shows only its radar.
+        #[cfg(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        ))]
+        let hud_area = crate::app::mobile_hud::column_copy_area(match_state, surface.frame());
+        #[cfg(not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )))]
+        let hud_area: Option<(u32, u32, u32, u32)> = None;
+        match hud_area {
+            #[cfg(any(
+                target_os = "android",
+                all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+            ))]
+            Some(area) => surface.composite_area(
+                &mut pass,
+                renderer.frame_scale(&frontend.screen),
+                (target_width, target_height),
+                area,
+            ),
+            _ => surface.composite(
+                &mut pass,
+                renderer.frame_scale(&frontend.screen),
+                (target_width, target_height),
+            ),
+        }
     }
     // The column's text, where its copy would resample it, over the copy
     // within the column (`sidebar_surface::column_text`).

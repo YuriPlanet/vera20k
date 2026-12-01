@@ -15,6 +15,8 @@ use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::{FrameEffects, ObjectAiCtx, Simulation};
 
 /// Retail's demolition flags and weapons: Tanya's `Secondary=Sapper`, a
@@ -101,12 +103,11 @@ fn rules() -> RuleSet {
 /// of an unreachable target on those before the mission runs).
 fn arena(rules: &RuleSet) -> (Simulation, PathGrid) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x51A4BF);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.set_input_delay_ticks(0);
     sim.session.set_binary_frame_for_test(1);
-    let grid = sim
-        .path_grid_snapshot()
+    let grid = path_grid_snapshot(&sim.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     (sim, grid)

@@ -1,8 +1,11 @@
 use super::*;
+use crate::sim::house_diplomacy::install_house_alliances;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
 use crate::sim::occupancy::CellListInsertion;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::overlay_cell_mut_for_test;
 use crate::util::fixed_math::SimFixed;
 
 /// The numeric results and repair projection, the playfield boundary
@@ -83,7 +86,22 @@ fn a_closed_gate_asks_its_own_house_about_the_mover() {
         .native_cell_identity((11, 10));
     let classify = |sim: &Simulation| {
         let live = EntryReadContext {
-            sim,
+            playfield_bounds: sim.playfield_bounds(),
+            object_placement_scope_depth: sim.object_placement_scope_depth(),
+            occupancy: &sim.substrate.occupancy,
+            raw_occupation: &sim.substrate.raw_cell_occupation,
+            entities: &sim.substrate.entities,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            debug_tools: &sim.debug_tools,
+            fog: &sim.fog,
+            alliances: &sim.house_alliances,
+            teams: &sim.team_script_vm,
+            houses: &sim.houses,
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            ares_firestorm: &sim.ares_firestorm,
             rules: &rules,
             facts: None,
         };
@@ -100,9 +118,47 @@ fn a_closed_gate_asks_its_own_house_about_the_mover() {
             [other.to_ascii_uppercase()].into(),
         )]))
     };
-    sim.install_house_alliances(one_way("Russians", "Americans"), &rules);
+    install_house_alliances(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        one_way("Russians", "Americans"),
+        &rules,
+    );
     assert_eq!(classify(&sim), Ok(3));
-    sim.install_house_alliances(one_way("Americans", "Russians"), &rules);
+    install_house_alliances(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        one_way("Americans", "Russians"),
+        &rules,
+    );
     assert_eq!(classify(&sim), Ok(7));
 }
 
@@ -150,7 +206,26 @@ fn unit_post_walk_tail_matches_original_crush_controls() {
         {
             alliances.insert("RUSSIANS".to_string(), ["AMERICANS".to_string()].into());
         }
-        sim.install_house_alliances(HouseAllianceAdmission::Admitted(alliances), &rules);
+        install_house_alliances(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.house_alliances,
+            &mut sim.houses,
+            &mut sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            HouseAllianceAdmission::Admitted(alliances),
+            &rules,
+        );
         let mut mover = GameEntity::test_default(90, "MOVER", "Americans", 10, 10);
         mover.set_owner_for_test(sim.intern("Americans"));
         mover.set_type_ref_for_test(sim.intern("MOVER"));
@@ -220,7 +295,22 @@ fn unit_post_walk_tail_matches_original_crush_controls() {
         .as_u64()
         .unwrap() as u8;
         let live = EntryReadContext {
-            sim: &sim,
+            playfield_bounds: sim.playfield_bounds(),
+            object_placement_scope_depth: sim.object_placement_scope_depth(),
+            occupancy: &sim.substrate.occupancy,
+            raw_occupation: &sim.substrate.raw_cell_occupation,
+            entities: &sim.substrate.entities,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            debug_tools: &sim.debug_tools,
+            fog: &sim.fog,
+            alliances: &sim.house_alliances,
+            teams: &sim.team_script_vm,
+            houses: &sim.houses,
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            ares_firestorm: &sim.ares_firestorm,
             rules: &rules,
             facts: None,
         };
@@ -303,10 +393,25 @@ fn an_unarmed_train_answers_five_where_an_unarmed_unit_answers_seven() {
                 .unwrap()
                 .native_cell_identity((11, 10));
             // A path batch's kept facts walk the infantryman's list too.
-            let kept = EntryFacts::fitted(&sim);
+            let kept = EntryFacts::fitted(&sim.substrate.entities, sim.resolved_terrain.as_ref());
             for facts in [None, Some(&kept)] {
                 let live = EntryReadContext {
-                    sim: &sim,
+                    playfield_bounds: sim.playfield_bounds(),
+                    object_placement_scope_depth: sim.object_placement_scope_depth(),
+                    occupancy: &sim.substrate.occupancy,
+                    raw_occupation: &sim.substrate.raw_cell_occupation,
+                    entities: &sim.substrate.entities,
+                    interner: &sim.interner,
+                    terrain_objects: &sim.terrain_objects,
+                    session: &sim.session,
+                    debug_tools: &sim.debug_tools,
+                    fog: &sim.fog,
+                    alliances: &sim.house_alliances,
+                    teams: &sim.team_script_vm,
+                    houses: &sim.houses,
+                    terrain: sim.resolved_terrain.as_ref(),
+                    overlays: sim.overlay_grid.as_ref(),
+                    ares_firestorm: &sim.ares_firestorm,
                     rules: &rules,
                     facts,
                 };
@@ -369,10 +474,25 @@ fn a_crusher_meets_a_terrain_object_with_its_weapon() {
             .as_ref()
             .unwrap()
             .native_cell_identity((11, 10));
-        let kept = EntryFacts::fitted(&sim);
+        let kept = EntryFacts::fitted(&sim.substrate.entities, sim.resolved_terrain.as_ref());
         for facts in [None, Some(&kept)] {
             let live = EntryReadContext {
-                sim: &sim,
+                playfield_bounds: sim.playfield_bounds(),
+                object_placement_scope_depth: sim.object_placement_scope_depth(),
+                occupancy: &sim.substrate.occupancy,
+                raw_occupation: &sim.substrate.raw_cell_occupation,
+                entities: &sim.substrate.entities,
+                interner: &sim.interner,
+                terrain_objects: &sim.terrain_objects,
+                session: &sim.session,
+                debug_tools: &sim.debug_tools,
+                fog: &sim.fog,
+                alliances: &sim.house_alliances,
+                teams: &sim.team_script_vm,
+                houses: &sim.houses,
+                terrain: sim.resolved_terrain.as_ref(),
+                overlays: sim.overlay_grid.as_ref(),
+                ares_firestorm: &sim.ares_firestorm,
                 rules: &rules,
                 facts,
             };
@@ -512,7 +632,13 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
             cell.final_sub_tile = input["subtile"].as_u64().unwrap_or(0) as u8;
         }
         if let Some(overlay) = input["overlay"].as_u64() {
-            sim.overlay_cell_mut_for_test(11, 10).overlay_id = Some(overlay as u8);
+            overlay_cell_mut_for_test(
+                sim.resolved_terrain.as_ref(),
+                &mut sim.overlay_grid,
+                11,
+                10,
+            )
+            .overlay_id = Some(overlay as u8);
         }
         sim.session.set_binary_frame_for_test(100);
         // The legacy corpus name seeds A8E7AC, not A8B238.
@@ -725,7 +851,7 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                 if node["cloaked"].as_bool().unwrap_or(false) {
                     let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(100);
                     cloak.establish_unlimbo_fully_cloaked();
-                    blocker.cloak = Some(Box::new(cloak));
+                    blocker.install_cloak(Some(Box::new(cloak)));
                 }
                 sim.substrate.entities.insert(blocker);
                 id
@@ -826,10 +952,25 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
         // kept facts, read from this row's world.
         let query = |sim: &mut Simulation| {
             let sim: &Simulation = sim;
-            let kept = EntryFacts::fitted(sim);
+            let kept = EntryFacts::fitted(&sim.substrate.entities, sim.resolved_terrain.as_ref());
             [None, Some(&kept)].map(|facts| {
                 let live = EntryReadContext {
-                    sim,
+                    playfield_bounds: sim.playfield_bounds(),
+                    object_placement_scope_depth: sim.object_placement_scope_depth(),
+                    occupancy: &sim.substrate.occupancy,
+                    raw_occupation: &sim.substrate.raw_cell_occupation,
+                    entities: &sim.substrate.entities,
+                    interner: &sim.interner,
+                    terrain_objects: &sim.terrain_objects,
+                    session: &sim.session,
+                    debug_tools: &sim.debug_tools,
+                    fog: &sim.fog,
+                    alliances: &sim.house_alliances,
+                    teams: &sim.team_script_vm,
+                    houses: &sim.houses,
+                    terrain: sim.resolved_terrain.as_ref(),
+                    overlays: sim.overlay_grid.as_ref(),
+                    ares_firestorm: &sim.ares_firestorm,
                     rules: &rules,
                     facts,
                 };

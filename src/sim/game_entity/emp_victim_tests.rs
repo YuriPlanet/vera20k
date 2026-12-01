@@ -7,8 +7,11 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::mission::MissionType;
+use crate::sim::movement::parachute_descent::attach_parachute_anim;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::vision::FogState;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use std::sync::Arc;
 
@@ -51,9 +54,9 @@ pub(super) fn scene(rules: &RuleSet, water: bool) -> (Simulation, Arc<PathGrid>)
             sim.fog.mark_visible_for_owner(americans, x, y);
         }
     }
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
-    let grid = sim.path_grid_snapshot().expect("arena path grid");
+    let grid = path_grid_snapshot(&sim.path_grid).expect("arena path grid");
     (sim, grid)
 }
 
@@ -286,7 +289,34 @@ fn ares_emp_falling_paratrooper_lands_offline() {
             drop,
         )
     );
-    assert!(sim.attach_parachute_anim(&rules, trooper).is_some());
+    assert!(
+        attach_parachute_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            trooper
+        )
+        .is_some()
+    );
     assert!(
         fire(&mut sim, &rules, &grid, gun, tank, tank),
         "tank is hit"
@@ -449,7 +479,7 @@ fn ares_emp_downs_a_v3_rocket_on_its_launcher() {
     let rocket = sim
         .entities()
         .get(v3)
-        .and_then(|v3| v3.spawn_manager.as_ref())
+        .and_then(|v3| v3.spawn_manager())
         .and_then(|manager| manager.slots().first().and_then(|slot| slot.spawn()))
         .expect("the V3 holds its rocket");
     order(

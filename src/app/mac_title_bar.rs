@@ -38,7 +38,7 @@ pub(super) fn style(window: &Window) {
         return;
     };
     let Some(ns_window) =
-        super::input::mac_pointer::content_view(window).and_then(|view| view.window())
+        super::input::mac_pointer::winit_content_view(window).and_then(|view| view.window())
     else {
         return;
     };

@@ -43,9 +43,9 @@ python3 -m tools.cargo_run -- rustc -p vera20k --lib \
 python3 -m http.server 8000 --bind 127.0.0.1 --directory target/wasm-dist
 ```
 
-在支持 WebGPU 或 WebGL2 的浏览器中打开 `http://localhost:8000`。页面要求安全上下文，即 HTTPS 或 localhost。选择已解压的《尤里的复仇》零售资源目录，然后点击 Start。单机版只在本地读取玩家选择的文件。联机时可以通过现有地图传输协议分享所选地图，其他零售资源仍留在本地。点击 Start 时会准备音频，以满足浏览器自动播放策略。资源字节保存在内存中，因此较大的游戏安装目录需要较多浏览器内存。
+在支持 WebGPU 或 WebGL2 的浏览器中打开 `http://localhost:8000`。页面要求安全上下文，即 HTTPS 或 localhost。选择已解压的《尤里的复仇》零售资源目录，然后点击 Start。单机版只在本地读取玩家选择的文件。联机时可以通过现有地图传输协议分享所选地图，其他零售资源仍留在本地。点击 Start 时会准备音频，以满足浏览器自动播放策略。每次开始时，页面把所选文件复制到它的源私有文件系统，引擎在游戏需要时再从中读取（[游戏文件](#游戏文件)），因此安装目录需要同样多的可用磁盘空间，内存只占游戏实际用到的部分。
 
-宿主页面通过当前 origin 的 IndexedDB 恢复设置和存档，并排队保存后续写入。页面会显示存储失败和待写入状态。引擎先完成内存写入，异步存储事务随后才会完成；关闭页面前应等待已保存状态。清除站点数据会删除这些副本。持久化回调只上报 `/saves/` 下的文件，也就是 `restore_user_file` 接受的范围。需要录像的宿主在启动前注册 `set_replay_callback((name, bytes) => ...)`，对局结束或局内读档时会收到关闭的录像段，引擎不保留副本。未注册时录像会被丢弃，自带页面就是如此。导入的零售资源不会持久化，每次访问都会重新读取。在支持 File System Access API 的浏览器（Chrome、Edge）中，启动页会在单独的 `vera20k-wasm-launcher` 数据库中保存所选文件夹的读取句柄，下次访问时可一键继续；其它浏览器需要再次选择文件夹。
+宿主页面通过当前 origin 的 IndexedDB 恢复设置和存档，并排队保存后续写入。页面会显示存储失败和待写入状态。引擎先完成内存写入，异步存储事务随后才会完成；关闭页面前应等待已保存状态。清除站点数据会删除这些副本。持久化回调只上报 `/saves/` 下的文件，也就是 `restore_user_file` 接受的范围。需要录像的宿主在启动前注册 `set_replay_callback((name, bytes) => ...)`，对局结束或局内读档时会收到关闭的录像段，引擎不保留副本。未注册时录像会被丢弃，自带页面就是如此。复制的零售资源在每次开始时替换。在支持 File System Access API 的浏览器（Chrome、Edge）中，启动页会在单独的 `vera20k-wasm-launcher` 数据库中保存所选文件夹的读取句柄，下次访问时可一键继续；其它浏览器需要再次选择文件夹。
 
 ## 多线程构建（实验性）
 
@@ -66,7 +66,7 @@ python3 tools/wasm/serve.py
 所有浏览器实现都要求同时启用 `wasm` Cargo feature 和 `wasm32-unknown-unknown` 目标。在桌面目标上启用 `wasm` 仍会选择桌面实现。未启用 `wasm` 的浏览器构建会被拒绝。
 
 - `util::time` 在桌面端重新导出现有标准时钟，在浏览器端导出 `web-time`；模拟 tick 和 RNG 算法不变。
-- `util::file_system` 在桌面端重新导出标准文件操作。浏览器导入资源位于 `/retail`，Mod 位于 `/mods/<文件夹>`，存档位于 `/saves`，配置位于 `/saves/profile`；MIX 归档共享导入字节，不使用内存映射。
+- `util::file_system` 在桌面端重新导出标准文件操作。浏览器中零售文件挂载在 `/retail`，按需读取（[游戏文件](#游戏文件)）；导入的 Mod 位于 `/mods/<文件夹>`，存档位于 `/saves`，配置位于 `/saves/profile`；导入文件的 MIX 归档共享导入字节，不使用内存映射。
 - 浏览器通过现有并行工作接口串行执行工作。桌面端仍选择原生 Rayon 和工作线程路径。
 - GPU 获取通过现有初始化任务让出执行。渲染使用离屏 sRGB 帧和 canvas 呈现 pass。浏览器纹理上传不会阻塞等待 GPU 完成。
 - 没有可用的 WebGPU 适配器时，浏览器构建回退到 WebGL2。WebGL2 没有存储缓冲、计算着色器和重解释格式的纹理视图，因此用到这些能力的渲染器只在该设备上改用等价的渲染目标实现（`render::webgl`、`gpu::webgl_fallback`）；其他设备的路径不变。桌面的 OpenGL 兼容模式请求同样的设备；着色器编译器拒绝存储数组的 Metal 设备（`gpu::storage_array_refusal`）也是如此。原生测试会把这些着色器翻译为 GLSL ES 3.00，设置 `VERA20K_TEST_WEBGL_FALLBACK=1` 可在原生设备上让 GPU 基准测试走回退路径。
@@ -74,13 +74,15 @@ python3 tools/wasm/serve.py
 
 只有同时启用 `wasm-net` 和浏览器目标，才会启用 Fetch、WS socket 和延后的联机加载等待。桌面构建（包括启用 `wasm-net` 的构建）仍使用原生 UDP、阻塞 HTTPS 和线程调度。仅启用 `wasm` 的单机包仍会在网络入口明确返回不支持错误。浏览器不支持 LAN 发现和直接 UDP 连接。
 
-浏览器版也不支持在独立线程上生成地图的“生成地图”对话框，以及同步 GPU 截图／捕获。选择地图的“在线地图”行和在线登录页的玩家人数同样不可用：游戏在独立线程上从大厅读取它们（`src/app/worker.rs`）。页面改用 `generate_map(input)` 生成随机地图文件（[随机地图](spawn.md#random-maps)）：多线程包在线程池启动后于池中的 Worker 上生成，否则在页面线程上生成。非美式键盘布局中需要 Shift 的标点快捷键尚未完全映射。聊天框通过引擎在激活时加到页面上的隐藏 textarea 接收输入法文字（`src/web/ime.rs`），宿主页面无需为此添加标记。大型图集工作和同步存档准备仍可能阻塞浏览器事件循环；运行和性能验证尚待完成。
+浏览器版也不支持在独立线程上生成地图的“生成地图”对话框，以及同步 GPU 截图／捕获。选择地图的“在线地图”行和在线登录页的玩家人数同样不可用：游戏在独立线程上从大厅读取它们（`src/app/worker.rs`）。页面改用 `generate_map(input)` 生成随机地图文件（[随机地图](spawn.md#random-maps)）：多线程包也在页面线程上生成，因为只有这个线程读取零售文件（[游戏文件](#游戏文件)）。非美式键盘布局中需要 Shift 的标点快捷键尚未完全映射。聊天框通过引擎在激活时加到页面上的隐藏 textarea 接收输入法文字（`src/web/ime.rs`），宿主页面无需为此添加标记。大型图集工作和同步存档准备仍可能阻塞浏览器事件循环；运行和性能验证尚待完成。
 
 ## 检查
 
 ```sh
 python3 -m unittest tools.tests.test_cargo_run
 python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm util::file_system::tests
+python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm assets::mix_archive::external::tests
+python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm rules::voxel_asset_catalog::lazy_model::tests
 python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm sim::parallel_web_tests
 python3 -m tools.cargo_run -- check -p vera20k --lib --bins
 python3 -m tools.cargo_run -- check -p vera20k --lib --bins --features wasm
@@ -90,7 +92,7 @@ npm --prefix tools/wasm/gateway test
 python3 -m unittest tools.tests.test_wasm_build
 ```
 
-内存文件系统测试覆盖嵌套资源、归档字节共享、缺失文件、目录创建、排他创建存档以及恢复修改时间。串行工作测试将有序结果与原生执行进行比较。独立的手动 Wasm workflow 打包单机和联机版本，不改变桌面 workflow。网络检查覆盖传输边界和平台隔离；完整的浏览器之间及浏览器与桌面之间的对局、状态收敛、重连和对局结束后的重新进入都需要实机游玩验证。浏览器渲染结果、音频、持久化数据重新加载及存档读写也需要运行验证。
+内存文件系统测试覆盖嵌套资源、归档字节共享、缺失文件、目录创建、排他创建存档、恢复修改时间，以及挂载文件的按范围读取；MIX 测试检查挂载文件中的归档打开时只读索引、每个条目只读一次，并与内存中的同一归档读出相同结果；声明模型测试检查绑定时用一份骨架审核模型，其部件和包围盒与完整模型相同，首次绘制时完整解码文件一次，文件字节已变时不绘制；读取器自己的测试（`tools/wasm/tests/retail_reader.test.cjs`）在 Node worker 线程中运行它的 Worker 协议。串行工作测试将有序结果与原生执行进行比较。独立的手动 Wasm workflow 打包单机和联机版本，不改变桌面 workflow。网络检查覆盖传输边界和平台隔离；完整的浏览器之间及浏览器与桌面之间的对局、状态收敛、重连和对局结束后的重新进入都需要实机游玩验证。浏览器渲染结果、音频、持久化数据重新加载及存档读写也需要运行验证。
 
 ## 生命周期回调
 
@@ -121,12 +123,21 @@ finish/leave 收尾完成后发送 `match-ended`，随即请求退出引擎，�
 
 `engine-exited` 回调返回后，同一页面可以再次调用 `start_spawn`：先用
 `import_spawn_file` 导入下一局的文件，调用 `prepare_audio`，并传入新的画布。
-已导入的游戏资源会保留，所以 `import_file` 仍被拒绝，更换游戏目录需要新页面；
+已挂载的零售文件会保留；两局之间可以用 `mount_retail` 挂载别的文件。
 `restore_user_file`、`probe` 和 `generate_map` 在两局之间可用，每局都会重新读取设置。输出用的
 `AudioContext` 也会保留，所以后续启动不需要新的用户手势。一局在 `/spawn` 下的
 文件在退出时删除。`can_start_spawn()` 表示能否再次启动；对局运行中、`start_game`
 之后和 panic 之后都为 false，这些情况需要新页面/实例。线性内存不会缩小，宿主可在
 `memory.buffer.byteLength` 接近 4 GiB 上限时改用新页面。
+
+### 游戏文件
+
+引擎从不下载零售资源，也不把它们放在内存里：页面把它们保存在源私有文件系统（OPFS）中，引擎在游戏需要时读取，和桌面版读取内存映射的归档一样。
+
+- `mount_retail(files)` 接受 `[name, handle]` 数组，`name` 是相对资源路径（`"ra2md.mix"`、`"Taunts/TAUAM05.WAV"`），`handle` 是该文件的 OPFS `FileSystemFileHandle`，返回 Promise。所有文件打开、大小已知后 resolve。另一个页面占用某个文件时（OPFS 同步访问句柄是独占的：游戏在另一个标签页中打开）以消息开头为 `in_use:` 的 `Error` reject，其他情况以浏览器的错误 reject。开始之前或引擎退出之后再次调用，会先关闭上一次的文件；游戏运行时会被拒绝；Promise 结束前的启动也会被拒绝。玩家从自己磁盘选择的文件不在 OPFS 中：先复制进去，自带页面就是这样做的。
+- 引擎的 snippet（`src/web/retail_reader.js`）用内联源码（Blob URL，所以限制 Worker 的 Content-Security-Policy 必须在 `worker-src` 中允许 `blob:`）启动一个专用 Worker 并交给它这些句柄；Worker 为每个文件打开同步访问句柄，通过两个 SharedArrayBuffer 响应每次读取，因此页面必须跨源隔离。页面线程不能等待，会自旋到数据就绪（读 1 MiB 不到 1 毫秒）；5 秒内没有回应的读取作为 I/O 错误失败。`pagehide` 时关闭这些文件，供其他页面打开；从往返缓存恢复的页面不能再读取它们，需要重新加载。
+- 挂载文件中的 MIX 归档打开时读取头部和索引，每个条目在游戏第一次请求时读取，之后在归档存在期间保留；其中嵌套的归档同样在原位置读取。尚未保留的条目的共享引用（主题音乐、影片）只为该播放者读取，播放完即释放。零散文件（INI、嘲讽语音）在请求时整体读取。游戏读到的字节和桌面版相同，所以规则摘要和文件哈希与桌面玩家一致。读取失败只记录一次日志，该条目视为不存在。
+- 只有页面线程读取这些文件：多线程包的线程池 Worker 和模拟 Worker 不能读取，所以 `generate_map` 在页面线程上运行。
 
 ### Mod 和分块导入
 
@@ -137,13 +148,13 @@ finish/leave 收尾完成后发送 `match-ended`，随即请求退出引擎，�
 - `remove_mod(folder)` 在导入下一个 Mod 前把它的文件移出引擎内存。线性内存不会缩小，但下一次导入会复用。
 - 同一页面这一局用一个 Mod，下一局可以换另一个或不用。每次启动都会重新设置 Mod 的地图目录（`map::source::set_mod_dir`）。浏览器不保留桌面的启动记录（`mod-start.txt`）：启动失败会结束整个页面。
 
-任何文件也可以分块导入，大文件就不必在页面和引擎里各存一份完整副本：`import_begin(kind, name, length)` 在引擎内存里预留空间，`kind` 为 `"retail"`、`"spawn"` 或 `"mod:<folder>"`，规则与对应的三个导入函数相同；`import_part(bytes)` 按顺序填入，最后一块写完后返回 `true`。页面可以在块与块之间让出主线程，自己的进度显示就能继续刷新。
+启动文件和 Mod 文件也可以分块导入，大文件就不必在页面和引擎里各存一份完整副本：`import_begin(kind, name, length)` 在引擎内存里预留空间，`kind` 为 `"spawn"` 或 `"mod:<folder>"`，规则与对应的两个导入函数相同；`import_part(bytes)` 按顺序填入，最后一块写完后返回 `true`。页面可以在块与块之间让出主线程，自己的进度显示就能继续刷新。
 
 回调内再次启动会被拒绝。JS 回调抛错不阻止退出，Rust 不等待回调返回的 Promise。
 
 已启动的引擎在 `engine-exited` 之后还会发送状态 `Exited`。示例宿主据此隐藏
 游戏、等待 IndexedDB 写入完成后尝试关闭标签页，保存失败时保留警告；网站宿主
-可在保存完成后返回自己的大厅。重新加载后需重新选择游戏资源。引擎退出也
+可在保存完成后返回自己的大厅。重新加载会关闭已挂载的零售文件。引擎退出也
 会暂停 WebAudio。桌面原生启动、结算、退出码和结果文件逻辑保持不变。
 
 完整字段和接入示例见 [英文说明](wasm.md#lifecycle-callbacks)。

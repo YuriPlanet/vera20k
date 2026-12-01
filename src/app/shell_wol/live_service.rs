@@ -71,7 +71,6 @@ use sign_in::{
     forget_deleted_account, forget_sign_in, remember_online_name, remember_sign_in, settings_dir,
     sign_in_credential,
 };
-use winit::window::Window;
 
 // The deployment sets this at build time; a runtime override supports staging.
 const PUBLIC_LOBBY_URL: &str = "https://lobby.vera20k.org";
@@ -1061,7 +1060,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
 
 fn notice(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -1121,7 +1120,7 @@ fn problem_chat_open(
 
 fn show_problem_line(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -1233,7 +1232,7 @@ fn cancel_pending(
 /// start stop, and nothing waits for the host's answer.
 fn end_room(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     service: &mut LiveService,
 ) {
@@ -1307,7 +1306,7 @@ impl super::WolVisit {
 
 pub(super) fn leave_visit(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
 ) {
     if let Some(mut service) = take_service(frontend.wol.as_mut()) {
@@ -1331,7 +1330,7 @@ pub(super) fn leave_visit(
 /// whose loading failed does.
 pub(crate) fn retire_visit_for_exit(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
 ) {
     let Some(visit) = frontend

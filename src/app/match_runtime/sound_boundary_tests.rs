@@ -7,7 +7,7 @@ use crate::audio::events::SoundEventQueue;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
-use crate::sim::world::{SimSoundEvent, Simulation, SoundBoundary};
+use crate::sim::world::{ClientWorld, SimSoundEvent, Simulation, SoundBoundary};
 
 #[test]
 fn verdict_eva_follows_authored_campaign_construction_in_lockstep() {
@@ -46,7 +46,7 @@ fn verdict_eva_follows_authored_campaign_construction_in_lockstep() {
                     kind: HouseOutcomeKind::Defeat,
                 },
             ],
-            &sim,
+            sim.client_world(),
             &rules,
             Some("Americans"),
             &mut |_| false,
@@ -112,7 +112,7 @@ fn foot_phase_position_updates_the_existing_client_handle_without_recreating_a_r
         let mut boundary =
             FrameClientBoundary::new(Some((&mut player, inputs())), None, &mut output, &mut radar);
         boundary.update_looping_sound(
-            &sim,
+            sim.client_world(),
             41,
             AnimWorldCoord {
                 y: near.y + 25600,
@@ -133,7 +133,7 @@ fn foot_phase_position_updates_the_existing_client_handle_without_recreating_a_r
     {
         let mut boundary =
             FrameClientBoundary::new(Some((&mut player, inputs())), None, &mut output, &mut radar);
-        boundary.update_looping_sound(&sim, 41, near);
+        boundary.update_looping_sound(sim.client_world(), 41, near);
     }
     assert!(
         player.loop_handle_sound_id(41).is_some(),
@@ -143,11 +143,11 @@ fn foot_phase_position_updates_the_existing_client_handle_without_recreating_a_r
         let mut boundary =
             FrameClientBoundary::new(Some((&mut player, inputs())), None, &mut output, &mut radar);
         boundary.consume(
-            &sim,
+            sim.client_world(),
             &rules,
             &[SimSoundEvent::ObjectSoundReleased { owner: 41 }],
         );
-        boundary.update_looping_sound(&sim, 41, near);
+        boundary.update_looping_sound(sim.client_world(), 41, near);
     }
     assert!(
         player.handle_sound_id(41).is_none(),
@@ -188,7 +188,7 @@ fn coordinate_request_sources_match_executed_native_projection_controls() {
                 },
                 flags: 0,
             }],
-            &sim,
+            sim.client_world(),
             &rules,
             None,
             &mut |_| panic!("coordinate requests have no radar admission"),
@@ -245,7 +245,7 @@ fn coordinate_stop_transport_keeps_exact_words_flags_and_action_order() {
                 flags: 0,
             },
         ],
-        &sim,
+        sim.client_world(),
         &rules,
         None,
         &mut |_| panic!("coordinate stop has no radar or owner gate"),
@@ -287,12 +287,12 @@ fn frame_boundary_consumes_each_prefix_once_and_preserves_later_facts() {
         // Cue/radar conversion still runs through the production dispatcher.
         let mut boundary =
             FrameClientBoundary::new(None, Some("LOCAL"), &mut output, &mut admit_radar);
-        boundary.consume(&sim, &rules, &facts);
-        boundary.consume(&sim, &rules, &facts);
+        boundary.consume(sim.client_world(), &rules, &facts);
+        boundary.consume(sim.client_world(), &rules, &facts);
         facts.push(SimSoundEvent::UnitVoiceVisit { owner: 41 });
-        boundary.consume(&sim, &rules, &facts);
+        boundary.consume(sim.client_world(), &rules, &facts);
         facts.push(repaired(local, 3));
-        boundary.consume(&sim, &rules, &facts);
+        boundary.consume(sim.client_world(), &rules, &facts);
         delivered = boundary.delivered();
     }
     assert_eq!(admitted, [(17, 2), (17, 99), (17, 3)]);
@@ -311,7 +311,7 @@ fn frame_boundary_consumes_each_prefix_once_and_preserves_later_facts() {
     facts.push(repaired(local, 4));
     dispatch_sim_sound_events(
         facts.into_iter().skip(delivered),
-        &sim,
+        sim.client_world(),
         &rules,
         Some("LOCAL"),
         &mut |request| {
@@ -333,44 +333,53 @@ fn frame_boundary_consumes_each_prefix_once_and_preserves_later_facts() {
         };
         let mut boundary =
             FrameClientBoundary::new(None, Some("LOCAL"), &mut output, &mut admit_radar);
-        boundary.consume(&sim, &rules, &[repaired(local, 2)]);
+        boundary.consume(sim.client_world(), &rules, &[repaired(local, 2)]);
         assert_eq!(boundary.delivered(), 1);
     }
     assert_eq!(admitted.last(), Some(&(18, 2)));
     assert_eq!(sim.rng_views().main.native_state_hex(), before_main);
 }
 
-/// FireAt6FF38F submits Report to7509E0 before the muzzle constructor6FF3C2;
-/// the Inviso bullet's later AI can then submit Infantry7021FB's death cue.
+/// FireAt6FF38F submits Report to7509E0 at its own call, inside the frame
+/// and before the shot lands; the Inviso bullet's AI later in the frame
+/// submits Infantry7021FB's death cue.
 #[test]
-fn stock_pillbox_report_reaches_sound_boundary_before_muzzle_and_death() {
+fn stock_pillbox_report_reaches_sound_boundary_inline_before_death() {
     use crate::sim::combat::TargetKind;
     use crate::sim::world::{FrameEffects, TickLane};
     use std::cell::RefCell;
 
     struct Shots<'a> {
         client: FrameClientBoundary<'a>,
+        /// Each cue, and whether it was heard while the frame ran: at its
+        /// native call, not in the app's post-frame dispatch.
         heard: &'a RefCell<Vec<(String, bool)>>,
+        inline: bool,
+        /// The Conscript the pillbox shoots.
+        target: u64,
     }
     impl SoundBoundary for Shots<'_> {
-        fn consume(&mut self, sim: &Simulation, rules: &RuleSet, events: &[SimSoundEvent]) {
+        fn consume(&mut self, sim: ClientWorld<'_>, rules: &RuleSet, events: &[SimSoundEvent]) {
             for event in &events[self.delivered()..] {
                 let sound_id = match event {
                     SimSoundEvent::VocAt { sound_id, .. } => sound_id,
                     SimSoundEvent::EntityDied { die_sound_id, .. } => die_sound_id,
                     _ => continue,
                 };
-                if matches!(sound_id.name_in(rules), "PillboxAttack" | "ConscriptDie") {
-                    // A picture-only flash such as MGUN runs as a presentation
-                    // anim, outside `anims()`.
-                    let muzzle_exists = sim
-                        .anims()
-                        .map(|(_, anim)| anim)
-                        .chain(sim.presentation_anims().filter_map(|(id, _)| sim.anim(id)))
-                        .any(|anim| sim.interner().resolve(anim.type_id()).starts_with("MGUN"));
+                let name = sound_id.name_in(rules);
+                if name == "PillboxAttack" {
+                    assert_eq!(
+                        sim.entities()
+                            .get(self.target)
+                            .map(|conscript| conscript.health.current()),
+                        Some(5),
+                        "the Report plays before the shot lands"
+                    );
+                }
+                if matches!(name, "PillboxAttack" | "ConscriptDie") {
                     self.heard
                         .borrow_mut()
-                        .push((sound_id.name_in(rules).to_string(), muzzle_exists));
+                        .push((name.to_string(), self.inline));
                 }
             }
             self.client.consume(sim, rules, events);
@@ -423,6 +432,8 @@ fn stock_pillbox_report_reaches_sound_boundary_before_muzzle_and_death() {
                 &mut admit_radar,
             ),
             heard: &heard,
+            inline: true,
+            target,
         };
         let frame = sim
             .advance_app_frame(
@@ -434,7 +445,8 @@ fn stock_pillbox_report_reaches_sound_boundary_before_muzzle_and_death() {
             )
             .unwrap();
         // The app dispatches the suffix that was not consumed inline.
-        boundary.consume(&sim, &rules, &frame.sound_events);
+        boundary.inline = false;
+        boundary.consume(sim.client_world(), &rules, &frame.sound_events);
         if heard
             .borrow()
             .iter()
@@ -443,13 +455,10 @@ fn stock_pillbox_report_reaches_sound_boundary_before_muzzle_and_death() {
             break;
         }
     }
-    assert_eq!(
-        *heard.borrow(),
-        [
-            ("PillboxAttack".into(), false),
-            ("ConscriptDie".into(), true)
-        ]
-    );
+    let heard = heard.into_inner();
+    assert_eq!(heard.len(), 2);
+    assert_eq!(heard[0], ("PillboxAttack".into(), true));
+    assert_eq!(heard[1].0, "ConscriptDie");
     assert!(
         output.is_empty(),
         "the production boundary consumes the cues inline"
@@ -493,7 +502,7 @@ fn synchronous_sound_prefix_keeps_eva_text_rows() {
         let mut boundary =
             FrameClientBoundary::new(None, Some("Local"), &mut output, &mut admit_radar)
                 .with_eva_text(Some(&mut rows));
-        boundary.consume(&sim, &rules, &facts);
+        boundary.consume(sim.client_world(), &rules, &facts);
         assert_eq!(boundary.delivered(), facts.len());
     }
     assert_eq!(
@@ -564,7 +573,7 @@ fn under_attack_and_infiltration_keep_text_only_eva_rows() {
         let mut boundary =
             FrameClientBoundary::new(None, Some("Local"), &mut output, &mut admit_radar)
                 .with_eva_text(Some(&mut rows));
-        boundary.consume(&sim, &rules, &facts);
+        boundary.consume(sim.client_world(), &rules, &facts);
     }
     assert_eq!(
         rows,
@@ -632,7 +641,7 @@ fn network_trigger_audio_resolves_only_in_the_local_playback_consumer() {
         let mut queue = SoundEventQueue::new();
         dispatch_sim_sound_events(
             [event],
-            &sim,
+            sim.client_world(),
             &rules,
             None,
             &mut |_| panic!("trigger audio has no radar admission"),
@@ -644,7 +653,13 @@ fn network_trigger_audio_resolves_only_in_the_local_playback_consumer() {
             matches!(events.as_slice(), [GameSoundEvent::TriggerAudio { .. }]),
             "the dispatcher keeps the authored operand"
         );
-        inputs.consume(player, &events, Some(&sim), Some(rules.sound_names()), None);
+        inputs.consume(
+            player,
+            &events,
+            Some(sim.client_world()),
+            Some(rules.sound_names()),
+            None,
+        );
     };
 
     let eva = catalog.eva().entry_by_index(0).unwrap().name.clone();

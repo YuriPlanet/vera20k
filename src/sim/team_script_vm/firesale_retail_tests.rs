@@ -9,6 +9,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::sim::mission::MissionType;
+use crate::sim::trigger_runtime::global_variables;
 use crate::sim::world::{FrameEffects, SimSoundEvent, TickLane};
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition, LaunchTeam};
 
@@ -128,7 +129,9 @@ fn authored_team_sets_then_clears_global_to_finish_the_battle() {
         })
         .unwrap()
         .stable_id();
-    assert!(!sim.global_variables()[7] && !sim.global_variables()[8]);
+    assert!(
+        !global_variables(&sim.trigger_runtime)[7] && !global_variables(&sim.trigger_runtime)[8]
+    );
     let mut created = std::collections::BTreeSet::new();
     let mut steps = std::collections::BTreeSet::new();
     let mut set_observed = false;
@@ -147,7 +150,7 @@ fn authored_team_sets_then_clears_global_to_finish_the_battle() {
             )
             .unwrap();
         let sim = scene.sim();
-        set_observed |= sim.global_variables()[7];
+        set_observed |= global_variables(&sim.trigger_runtime)[7];
         if let Some(team) = sim
             .team_script_vm
             .teams_in_order()

@@ -35,6 +35,7 @@ use super::slave_manager_oracle_tests::{SlaveScene, row_scene_edited};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
+use crate::sim::crew_survival::building_survivor_count;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::state::MissionTestFixture;
@@ -42,7 +43,11 @@ use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::passenger::{PassengerCargo, PassengerRole};
 use crate::sim::production;
 use crate::sim::rng::SimRng;
+use crate::sim::trigger_runtime::attach_object_trigger_tag;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::object_has_trigger_tag;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
 use serde_json::{Value, json};
 
 /// Rows whose inputs a live sale cannot reach or VERA cannot express.
@@ -199,7 +204,12 @@ fn crew_scene(input: &Value) -> (SlaveScene, Vec<u64>) {
         }
     }
     production::begin_selling(
-        sim,
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.sound_events,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
         rules,
         refinery,
         crate::sim::building_construction::BuildingDown::commenced(0, false),
@@ -277,7 +287,14 @@ fn replay_crew_row(row: &Value) {
     let rules = &s.scene.rules;
     let sim = &mut s.scene.sim;
     assert_eq!(
-        i64::from(sim.building_survivor_count(rules, refinery)),
+        i64::from(building_survivor_count(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            rules,
+            refinery
+        )),
         row["survivors"].as_i64().unwrap(),
         "{context}: How_Many_Survivors"
     );
@@ -492,7 +509,7 @@ fn sales_through_the_frame_visit_on_the_original_frames() {
                     &mut crate::sim::world::FrameEffects::default()
                 ));
             }
-            let grid = s.sim.path_grid_snapshot();
+            let grid = path_grid_snapshot(&s.sim.path_grid);
             let commands = if index == 0 {
                 std::slice::from_ref(&sale_order)
             } else {
@@ -657,15 +674,26 @@ fn the_computers_low_credit_sale_matches_the_original_admission() {
                   [Actions]\nSALE_KEEP=1,0,0,0,0,0,0,0,A\n",
             )
             .unwrap();
-            sim.initialize_trigger_definitions(
+            initialize_trigger_definitions(
+                &sim.session,
+                &mut sim.trigger_runtime,
                 &map,
                 &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
                 None,
                 None,
                 None,
             );
-            sim.attach_object_trigger_tag(1, Some("SALE_KEEP_TAG"));
-            assert!(sim.object_has_trigger_tag(1), "{name}: actual attachment");
+            attach_object_trigger_tag(
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.trigger_runtime,
+                1,
+                Some("SALE_KEEP_TAG"),
+            );
+            assert!(
+                object_has_trigger_tag(&sim.trigger_runtime, 1),
+                "{name}: actual attachment"
+            );
         }
         *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
         let cursors = |sim: &crate::sim::world::Simulation| {

@@ -8,12 +8,18 @@
 //! opening stamped nothing still debits its owner when it leaves the map.
 
 use crate::map::entities::EntityCategory;
+use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::vision::FogState;
 use crate::sim::world::Simulation;
+use crate::sim::world::building_operational_state;
 use crate::sim::world::entity_object_type;
 
 /// Ares BuildingExt+4C SensorArrayActiveCounter: Activate (10016D60) counts
@@ -85,24 +91,30 @@ fn unit_sensor_radius(entity_category: EntityCategory, object: &ObjectType) -> O
     Some(u16::from(object.sensors_sight))
 }
 
-impl Simulation {
-    fn unit_sensor_parameters(
-        &self,
-        id: u64,
-        rules: &RuleSet,
-    ) -> Option<(InternedId, (u16, u16), u16)> {
-        let entity = self.substrate.entities.get(id)?;
-        let object = entity_object_type(&self.interner, entity, rules)?;
-        Some((
-            entity.owner(),
-            (entity.position.rx(), entity.position.ry()),
-            unit_sensor_radius(entity.category(), object)?,
-        ))
-    }
+fn unit_sensor_parameters(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<(InternedId, (u16, u16), u16)> {
+    let entity = entities.get(id)?;
+    let object = entity_object_type(interner, entity, rules)?;
+    Some((
+        entity.owner(),
+        (entity.position.rx(), entity.position.ry()),
+        unit_sensor_radius(entity.category(), object)?,
+    ))
+}
 
+impl Simulation {
     /// FootClass::RemoveSensorsAt @ 0x004DE940 reads the live type and
-    /// owner. NullCell resolves current GetCoords; PerCell supplies +55C.
-    /// No deposit-presence check may suppress the native counter operation.
+    /// owner. The null cell, `None` or (0,0) (`0x008B3D88`, compared at
+    /// `0x004DE975..0x004DE98A`), resolves current GetCoords
+    /// (`0x004DE98C..0x004DE9C5`). PerCell supplies +55C, the constructor's
+    /// (0,0) until `sim::cell_neighbors` stores a cell there, or for a Jumpjet
+    /// unit the cell where VERA recorded the circle
+    /// ([`unit_sensor_deposit_cell`]). No deposit-presence check here may
+    /// suppress the native counter operation.
     fn remove_unit_sensors_at(
         &mut self,
         id: u64,
@@ -110,10 +122,15 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) {
-        let Some((owner, current, radius)) = self.unit_sensor_parameters(id, rules) else {
+        let Some((owner, current, radius)) =
+            unit_sensor_parameters(&self.substrate.entities, &self.interner, id, rules)
+        else {
             return;
         };
-        let center = cell.map_or(current, |(x, y)| (x as u16, y as u16));
+        let center = match cell {
+            Some((x, y)) if (x, y) != (0, 0) => (x as u16, y as u16),
+            _ => current,
+        };
         self.apply_unit_sensor_remove(owner, center, radius, rules, registry);
     }
 
@@ -128,14 +145,22 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) {
-        let Some((owner, center, radius)) = self.unit_sensor_parameters(id, rules) else {
+        let Some((owner, center, radius)) =
+            unit_sensor_parameters(&self.substrate.entities, &self.interner, id, rules)
+        else {
+            self.fog.clear_unit_sensor_center(id);
             return;
         };
         self.apply_sensor_add(owner, center, radius, rules, registry);
+        self.fog.set_unit_sensor_center(id, center);
     }
 
     /// Foot Limbo4DB376 and ChangeOwner4DBEFB remove at current coordinates,
-    /// even when an airborne sensor circle was last added elsewhere.
+    /// even when the circle was last added elsewhere (a unit between cells,
+    /// a Magnetron-lifted ship). An airborne Jumpjet unit has its circle
+    /// here: VERA moves it in flight
+    /// ([`Self::refresh_airborne_sensor_at_cell_change`]), where gamemd leaves
+    /// it behind.
     pub(crate) fn remove_unit_sensors_at_current(
         &mut self,
         id: u64,
@@ -143,6 +168,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
     ) {
         self.remove_unit_sensors_at(id, None, rules, registry);
+        self.fog.clear_unit_sensor_center(id);
     }
     /// Calls back the cell's residents: Add/RemoveSensorsAt @
     /// 0x004DE7B0/0x004DE940 and the BuildingClass variants walk
@@ -301,7 +327,14 @@ impl Simulation {
             sight
         };
         if (sight.is_none() && detect_radius.is_none())
-            || self.building_operational_state(stable_id, rules) != Some(true)
+            || building_operational_state(
+                &self.substrate.entities,
+                &self.interner,
+                &self.power_states,
+                self.session.binary_frame(),
+                stable_id,
+                rules,
+            ) != Some(true)
         {
             return;
         }
@@ -388,7 +421,15 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) {
-        if self.building_operational_state(stable_id, rules) != Some(true) {
+        if building_operational_state(
+            &self.substrate.entities,
+            &self.interner,
+            &self.power_states,
+            self.session.binary_frame(),
+            stable_id,
+            rules,
+        ) != Some(true)
+        {
             return;
         }
         let Some(entity) = self.substrate.entities.get_mut(stable_id) else {
@@ -471,7 +512,14 @@ impl Simulation {
         }
         let was_active = entity.seldom.ares.sensor_array_counter.is_active();
         let active = !entity.deactivated.is_offline()
-            && self.building_operational_state(stable_id, rules) == Some(true);
+            && building_operational_state(
+                &self.substrate.entities,
+                &self.interner,
+                &self.power_states,
+                self.session.binary_frame(),
+                stable_id,
+                rules,
+            ) == Some(true);
         if active == was_active {
             return;
         }
@@ -508,24 +556,105 @@ impl Simulation {
             self.ares_sensor_array_deactivate(stable_id, rules, registry);
         }
     }
+}
+
+/// Where `id`'s sensor circle sits: the cell its last add recorded, or in
+/// a save written before that record, the last Unlimbo/PerCell cell
+/// (+55C), where gamemd's own adds leave it.
+fn unit_sensor_deposit_cell(entities: &EntityStore, fog: &FogState, id: u64) -> Option<(i16, i16)> {
+    match fog.unit_sensor_center(id) {
+        Some((x, y)) => Some((x as i16, y as i16)),
+        None => entities
+            .get(id)
+            .map(|entity| entity.navigation.neighbor_state().cell()),
+    }
+}
+
+/// Whether `entity` is a Jumpjet unit: the locomotor its type's `Locomotor=`
+/// built, at the bottom of any piggyback chain, is a Jumpjet. VERA moves such
+/// a unit's `SensorsSight=` circle in flight. Every other Foot keeps gamemd's
+/// circle, a Magnetron's target included: the lift flies it on a Jumpjet
+/// installed over its own locomotor (`TechnoClass::ImbueLocomotor @
+/// 0x00710000`). This asks what the unit is, not what drives it now, so a
+/// piggyback never switches a unit between the two.
+fn is_jumpjet_unit(entity: &GameEntity) -> bool {
+    entity
+        .locomotor
+        .as_ref()
+        .is_some_and(|locomotor| locomotor.effective_kind() == LocomotorKind::Jumpjet)
+}
+
+impl Simulation {
+    /// `JumpjetLocomotionClass` runs PerCell(2) only at touchdown
+    /// (`tools/spatial_oracle/jumpjet_states.md`), so in gamemd a flying
+    /// Jumpjet's `SensorsSight=` circle stays where it last unlimboed or
+    /// landed; one that stays airborne (`BalloonHover=yes`) keeps it at its
+    /// unlimbo cell, and a Limbo or ChangeOwner in flight then removes at the
+    /// wrong cell and leaves it behind for good. A deliberate difference from
+    /// gamemd for a Jumpjet unit ([`is_jumpjet_unit`]): VERA moves its circle
+    /// on every airborne cell change, from the cell it recorded (high flight
+    /// leaves +55C alone). A Magnetron-lifted ship keeps gamemd's circle
+    /// where it was. Everything else about PerCell (sight, threat, crush,
+    /// crates) stays native.
+    pub(crate) fn refresh_airborne_sensor_at_cell_change(
+        &mut self,
+        stable_id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+    ) {
+        if !self
+            .substrate
+            .entities
+            .get(stable_id)
+            .is_some_and(|entity| !entity.lifecycle.in_limbo() && is_jumpjet_unit(entity))
+        {
+            return;
+        }
+        let Some((_, current, _)) =
+            unit_sensor_parameters(&self.substrate.entities, &self.interner, stable_id, rules)
+        else {
+            return;
+        };
+        let Some(old) = unit_sensor_deposit_cell(&self.substrate.entities, &self.fog, stable_id)
+        else {
+            return;
+        };
+        if old == (current.0 as i16, current.1 as i16) {
+            return;
+        }
+        self.remove_unit_sensors_at(stable_id, Some(old), rules, registry);
+        self.add_unit_sensors_at_current(stable_id, rules, registry);
+    }
 
     /// Foot4D8611/4D8621 executes both receivers for PerCellProcess(2),
-    /// including a terminal or chain callback in the same cell.
+    /// including a terminal or chain callback in the same cell. gamemd
+    /// removes at +55C, even where a ChangeOwner in high flight added the
+    /// circle elsewhere (it keeps +55C, `0x004DBF37..0x004DBF53`), whose add
+    /// then stays with the new owner. A Jumpjet unit ([`is_jumpjet_unit`])
+    /// has its circle where VERA recorded it, which
+    /// [`Self::refresh_airborne_sensor_at_cell_change`] moves in flight: VERA
+    /// removes it there and leaves one already in the current cell alone, so
+    /// it is not credited twice.
     pub fn refresh_unit_sensor_at_per_cell(
         &mut self,
         stable_id: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) {
-        let old = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .map(|entity| entity.navigation.neighbor_state().cell());
-        if let Some(old) = old {
-            self.remove_unit_sensors_at(stable_id, Some(old), rules, registry);
-            self.add_unit_sensors_at_current(stable_id, rules, registry);
-        }
+        let Some(entity) = self.substrate.entities.get(stable_id) else {
+            return;
+        };
+        let old = if is_jumpjet_unit(entity) {
+            let current = (entity.position.rx() as i16, entity.position.ry() as i16);
+            match unit_sensor_deposit_cell(&self.substrate.entities, &self.fog, stable_id) {
+                Some(old) if old != current => old,
+                _ => return,
+            }
+        } else {
+            entity.navigation.neighbor_state().cell()
+        };
+        self.remove_unit_sensors_at(stable_id, Some(old), rules, registry);
+        self.add_unit_sensors_at_current(stable_id, rules, registry);
     }
 }
 
@@ -542,9 +671,11 @@ mod tests {
             &IniFile::from_str(
                 "[General]\nCloakingStages=9\nCloakDelay=.02\n\
              [AudioVisual]\nCloakSound=NavalUnitEmerge\n\
-             [VehicleTypes]\n0=DEST\n1=SUB\n2=SQD\n3=TGT\n\
+             [VehicleTypes]\n0=DEST\n1=SUB\n2=SQD\n3=TGT\n4=JJSENSOR\n\
              [BuildingTypes]\n0=NAPSIS\n1=NAPOWR\n\
              [DEST]\nStrength=600\nSpeed=6\nSensorsSight=8\n\
+             [JJSENSOR]\nStrength=600\nSpeed=6\nSensorsSight=8\n\
+             Locomotor={92612C46-F71F-11d1-AC9F-006008055BB5}\n\
              [SUB]\nStrength=600\nSpeed=4\nCloakable=yes\nCloakingSpeed=1\nSensorsSight=7\n\
              [SQD]\nStrength=600\nSpeed=4\nCloakable=yes\nCloakingSpeed=5\nSensorsSight=8\n\
              [TGT]\nStrength=600\nSpeed=4\nCloakable=yes\nCloakingSpeed=1\n\
@@ -621,6 +752,134 @@ mod tests {
         assert!(!sim.fog.has_sensor_for_house(soviet, 57, 30));
     }
 
+    /// A `BalloonHover=yes` Jumpjet's PerCell runs only at touchdown, so
+    /// without the airborne re-stamp its `SensorsSight=` circle stays at the
+    /// factory forever and enemy cloaked units are never sensed. Crossing
+    /// cells must move the deposit, keep exactly one credit per cell, and
+    /// leave touchdown idempotent.
+    #[test]
+    fn airborne_sensor_circle_follows_cell_changes_without_double_credit() {
+        let rules = rules();
+        let mut sim = sim_with_map_authority();
+        let id = sim
+            .spawn_object_at_height("JJSENSOR", "Americans", 20, 30, 0, 0, &rules)
+            .unwrap();
+        let owner = sim.substrate.entities.get(id).unwrap().owner();
+        let index = |sim: &Simulation, x: u16| {
+            (30 * usize::from(sim.fog.width()) + usize::from(x)) as usize
+        };
+        assert!(sim.fog.has_sensor_for_house(owner, 20, 30));
+        assert!(sim.fog.has_sensor_for_house(owner, 13, 30));
+        assert!(!sim.fog.has_sensor_for_house(owner, 40, 30));
+
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .position
+            .set_rx_for_test(40);
+        sim.refresh_airborne_sensor_at_cell_change(id, &rules, None);
+        assert!(
+            !sim.fog.has_sensor_for_house(owner, 13, 30),
+            "the unlimbo cell's circle must be removed"
+        );
+        assert!(
+            sim.fog.has_sensor_for_house(owner, 40, 30),
+            "the circle follows the flying unit"
+        );
+        assert_eq!(sim.fog.sensors_by_house()[&owner][index(&sim, 40)], 1);
+
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .position
+            .set_rx_for_test(50);
+        sim.refresh_airborne_sensor_at_cell_change(id, &rules, None);
+        // A repeated call in the same cell is a no-op, not another credit.
+        sim.refresh_airborne_sensor_at_cell_change(id, &rules, None);
+        assert_eq!(sim.fog.sensors_by_house()[&owner][index(&sim, 50)], 1);
+        assert!(!sim.fog.has_sensor_for_house(owner, 13, 30));
+
+        // A later touchdown's PerCell(2) must not add a second circle.
+        sim.refresh_unit_sensor_at_per_cell(id, &rules, None);
+        assert_eq!(sim.fog.sensors_by_house()[&owner][index(&sim, 50)], 1);
+
+        // Limbo still removes the circle at the cell it now occupies.
+        sim.techno_limbo_with_rules(id, &rules);
+        assert!(!sim.fog.has_sensor_for_house(owner, 50, 30));
+    }
+
+    /// A unit flying on an installed Jumpjet, as a Magnetron lifts a
+    /// Destroyer in the retail tests (`locomotor_lift_tests`), keeps gamemd's
+    /// circle: a cell change in flight leaves it where it was, and the next
+    /// PerCell(2) removes at +55C (`0x004D8611`), not where a ChangeOwner in
+    /// high flight re-added it, so the new owner keeps that add beside the
+    /// new cell's.
+    #[test]
+    fn a_lifted_unit_keeps_gamemds_sensor_circle() {
+        let rules = rules();
+        let mut sim = sim_with_map_authority();
+        let ship = sim
+            .spawn_object_at_height("DEST", "Americans", 20, 40, 0, 0, &rules)
+            .unwrap();
+        let entity = sim.substrate.entities.get_mut(ship).unwrap();
+        let locomotor = entity.locomotor.as_mut().unwrap();
+        assert!(locomotor.begin_piggyback(LocomotorKind::Jumpjet, 0));
+        let americans = sim.substrate.entities.get(ship).unwrap().owner();
+        let soviet = sim.interner.intern("Soviet");
+        let move_to = |sim: &mut Simulation, x| {
+            let entity = sim.substrate.entities.get_mut(ship).unwrap();
+            entity.position.set_rx_for_test(x);
+        };
+        move_to(&mut sim, 23);
+        sim.refresh_airborne_sensor_at_cell_change(ship, &rules, None);
+        assert!(
+            sim.fog.has_sensor_for_house(americans, 13, 40),
+            "the circle stays around the spawn cell"
+        );
+
+        // In high flight, ChangeOwner keeps +55C at the spawn cell
+        // (`0x004DBF37..0x004DBF53`) and re-adds the circle at the current one.
+        let high = Some(4 * crate::util::lepton::LEPTONS_PER_LEVEL as i32);
+        let entity = sim.substrate.entities.get_mut(ship).unwrap();
+        entity.position.set_exact_z_leptons_for_test(high);
+        sim.change_owner_with_rules(
+            ship,
+            soviet,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        move_to(&mut sim, 26);
+        sim.refresh_unit_sensor_at_per_cell(ship, &rules, None);
+        // (30,40) lies in the circles around x 23 and 26, not around +55C's 20.
+        let index = 40 * usize::from(sim.fog.width()) + 30;
+        assert_eq!(sim.fog.sensors_by_house()[&soviet][index], 2);
+    }
+
+    /// `RemoveSensorsAt @ 0x004DE940` takes the null cell (0,0) for the
+    /// current one (`0x004DE975..0x004DE9C5`), so a PerCell(2) whose +55C
+    /// still holds the constructor's (0,0) removes around where the unit now
+    /// is, not around map cell (0,0).
+    #[test]
+    fn per_cell_from_the_null_cell_removes_at_the_current_cell() {
+        let rules = rules();
+        let mut sim = sim_with_map_authority();
+        let ship = sim
+            .spawn_object_at_height("DEST", "Americans", 20, 40, 0, 0, &rules)
+            .unwrap();
+        let entity = sim.substrate.entities.get_mut(ship).unwrap();
+        *entity.navigation.neighbor_state_mut() = Default::default();
+        entity.position.set_rx_for_test(23);
+        let owner = entity.owner();
+        sim.refresh_unit_sensor_at_per_cell(ship, &rules, None);
+        // (20,40) lies in the circles around x 20 and 23: the remove around
+        // 23 takes back the Unlimbo's add there before the PerCell add.
+        let index = 40 * usize::from(sim.fog.width()) + 20;
+        assert_eq!(sim.fog.sensors_by_house()[&owner][index], 1);
+    }
+
     /// `FootClass::Unlimbo @ 0x004D7170` stamps the circle itself
     /// (`0x004D7300..0x004D7318`), so a unit put back on the map by any
     /// caller (a transport unload, a Squid letting go) senses at once, and a
@@ -675,7 +934,13 @@ mod tests {
         }
         sim.spawn_object_at_height("NAPOWR", "Soviet", 30, 40, 0, 0, rules)
             .unwrap();
-        sim.assess_power_for_test(rules);
+        crate::sim::world::assess_power_for_test(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &mut sim.power_states,
+            sim.session.binary_frame(),
+            rules,
+        );
         let napsis = MapEntity {
             owner: "Soviet".into(),
             type_id: "NAPSIS".into(),
@@ -953,15 +1218,8 @@ mod tests {
         // observable from the resident callbacks alone.
         sim.fog.mark_visible_for_owner(soviet, 40, 30);
         for id in [older, newer] {
-            let cloak = sim
-                .substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .cloak
-                .as_mut()
-                .unwrap();
-            cloak.set_state_for_test(0);
+            sim.substrate
+                .update_cloak(id, |cloak| cloak.set_state_for_test(0));
         }
 
         let added =
@@ -976,8 +1234,7 @@ mod tests {
                 .entities
                 .get(newer)
                 .unwrap()
-                .cloak
-                .as_ref()
+                .cloak()
                 .unwrap()
                 .state(),
             0,
@@ -989,15 +1246,8 @@ mod tests {
         );
 
         for id in [older, newer] {
-            let cloak = sim
-                .substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .cloak
-                .as_mut()
-                .unwrap();
-            cloak.set_state_for_test(0);
+            sim.substrate
+                .update_cloak(id, |cloak| cloak.set_state_for_test(0));
         }
         let removed = resident_callbacks(|| {
             sim.apply_unit_sensor_remove(detector, (40, 30), 1, &rules, None)
@@ -1092,8 +1342,7 @@ mod tests {
                 .entities
                 .get(1)
                 .unwrap()
-                .cloak
-                .as_ref()
+                .cloak()
                 .unwrap()
                 .state(),
             0
@@ -1116,8 +1365,7 @@ mod tests {
                 .entities
                 .get(inside)
                 .unwrap()
-                .cloak
-                .as_ref()
+                .cloak()
                 .unwrap()
                 .state(),
             0

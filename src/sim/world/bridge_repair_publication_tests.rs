@@ -4,7 +4,15 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::sim::movement::foot_navigation_coordinate;
+use crate::sim::movement::jumpjet_movement::jumpjet_stop_moving;
+use crate::sim::movement::run_walk_boundary;
 pub(super) use crate::sim::world::entry_test_fixture::{fixture, fixture_with_rules};
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::overlay_cell_mut_for_test;
+use crate::sim::world::sim_state_access::retain_process_state_for_load;
 
 fn broken_strip(sim: &mut Simulation) {
     for (x, y) in [(17, 14), (17, 15), (17, 16)] {
@@ -128,7 +136,7 @@ fn command_repair_fixture(with_aircraft: bool, with_team: bool) {
             }
             aircraft = Some(id);
         }
-        let grid = sim.path_grid_snapshot();
+        let grid = path_grid_snapshot(&sim.path_grid);
         let result = sim.advance_tick(&[], Some(&rules), grid.as_deref(), Some(&registry), 67);
         changed |= result.bridge_state_changed;
         if let Some(e) = sim.substrate.entities.get(engineer) {
@@ -252,7 +260,7 @@ fn walk_boundary_relinks_current_xyz_and_leaves_the_raw_bit_on_the_head() {
     let id = sim
         .spawn_object("ENGINEER", "Americans", 15, 15, 0, &rules)
         .unwrap();
-    let grid = sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&sim.path_grid);
     assert!(sim.apply_command(
         "Americans",
         &Command::Move {
@@ -291,12 +299,26 @@ fn walk_boundary_relinks_current_xyz_and_leaves_the_raw_bit_on_the_head() {
         y: 15 * 256 + 64,
         z: 0,
     };
-    sim.run_walk_boundary(
+    run_walk_boundary(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         id,
         crossing,
         &rules,
         Some(&registry),
-        &mut crate::sim::world::FrameEffects::default(),
     );
     let e = sim.substrate.entities.get(id).unwrap();
     assert_eq!(ground_pose::position_world_coord(&e.position), crossing);
@@ -376,7 +398,7 @@ fn production_fresh_head_and_raw_history_match_original_walk_producer() {
         sim.substrate
             .raw_cell_occupation
             .mark_ground_infantry(10, 10, ground, owner);
-        let grid = sim.path_grid_snapshot();
+        let grid = path_grid_snapshot(&sim.path_grid);
         assert!(sim.apply_command(
             "Americans",
             &Command::Move {
@@ -446,7 +468,8 @@ pub(in crate::sim::world) fn ready_repair_fixture(
         .unwrap();
     if let Some(overlay) = overlay {
         for (x, y) in [(17, 14), (17, 15), (17, 16)] {
-            sim.overlay_cell_mut_for_test(x, y).overlay_id = Some(overlay);
+            overlay_cell_mut_for_test(sim.resolved_terrain.as_ref(), &mut sim.overlay_grid, x, y)
+                .overlay_id = Some(overlay);
             sim.overlay_grid
                 .as_mut()
                 .unwrap()
@@ -484,12 +507,26 @@ pub(in crate::sim::world) fn ready_engineer(
         .as_mut()
         .unwrap()
         .set_walk_destination(Some(head));
-    sim.run_walk_boundary(
+    run_walk_boundary(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         id,
         head,
         rules,
         Some(registry),
-        &mut crate::sim::world::FrameEffects::default(),
     );
     sim.substrate
         .entities
@@ -887,7 +924,7 @@ fn walk_stop_and_retarget_finish_a_same_cell_committed_head() {
         let id = sim
             .spawn_object("ENGINEER", "Americans", 15, 15, 0, &rules)
             .unwrap();
-        let grid = sim.path_grid_snapshot();
+        let grid = path_grid_snapshot(&sim.path_grid);
         assert!(sim.apply_command(
             "Americans",
             &Command::Move {
@@ -920,7 +957,7 @@ fn walk_stop_and_retarget_finish_a_same_cell_committed_head() {
         let head = retained.expect("enter head cell before subcell completion");
         let before =
             ground_pose::position_world_coord(&sim.substrate.entities.get(id).unwrap().position);
-        let grid = sim.path_grid_snapshot();
+        let grid = path_grid_snapshot(&sim.path_grid);
         let order = if stop {
             Command::Stop { entity_id: id }
         } else {
@@ -942,10 +979,21 @@ fn walk_stop_and_retarget_finish_a_same_cell_committed_head() {
         let bytes = GameSnapshot::save(&sim, 0, 0, "walk retained order", 0);
         let mut replay = GameSnapshot::load(&bytes).unwrap().sim;
         replay.restore_after_snapshot_load().unwrap();
-        replay.resolve_type_handles(&rules);
+        resolve_type_handles(&mut replay.interner, &mut replay.rule_handles, &rules);
         assert!(replay.path_grid.is_none());
         assert!(replay.zone_grid.as_ref().unwrap().is_native_load_pending());
-        replay.rebuild_caches_after_load(map_terrain, (*sim.terrain_speed_config).clone(), &rules);
+        rebuild_caches_after_load(
+            &mut replay.interner,
+            &replay.terrain_objects,
+            &mut replay.resolved_terrain,
+            &replay.shared_cell_dummy,
+            &mut replay.bridge_explosions,
+            &mut replay.metallic_debris,
+            &mut replay.terrain_speed_config,
+            map_terrain,
+            (*sim.terrain_speed_config).clone(),
+            &rules,
+        );
         replay
             .restore_map_authority_after_snapshot_load(&rules, &registry, None)
             .unwrap();
@@ -1286,7 +1334,7 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
             path_runtime.set_blocked_timer_for_test(crate::sim::timer::CdTimer::from_raw(-1, 31));
             path_runtime.set_path_blocked_for_test(true);
             path_runtime.set_retries_left_for_test(256);
-            let grid = sim.path_grid_snapshot();
+            let grid = path_grid_snapshot(&sim.path_grid);
             assert!(
                 (sim.apply_command_with_overlays(
                     crate::sim::command::CommandSender::Player(None),
@@ -1385,10 +1433,25 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
         let map_terrain = sim.resolved_terrain.as_ref().unwrap().clone();
         let saved = GameSnapshot::save(&sim, 0, 0, "jumpjet", 0);
         let mut restored = GameSnapshot::load(&saved).unwrap().sim;
-        restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&sim),
+        );
         restored.restore_after_snapshot_load().unwrap();
-        restored.resolve_type_handles(&rules);
-        restored.rebuild_caches_after_load(
+        resolve_type_handles(&mut restored.interner, &mut restored.rule_handles, &rules);
+        rebuild_caches_after_load(
+            &mut restored.interner,
+            &restored.terrain_objects,
+            &mut restored.resolved_terrain,
+            &restored.shared_cell_dummy,
+            &mut restored.bridge_explosions,
+            &mut restored.metallic_debris,
+            &mut restored.terrain_speed_config,
             map_terrain,
             crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
             &rules,
@@ -1662,7 +1725,7 @@ fn failed_jumpjet_stop_stock_fatal_receiver_precedes_cache_retirement() {
         "original alias/copied fatal core controls"
     );
     for row in [&rows[0], &rows[2], &rows[3], &rows[4]] {
-        let (mut sim, mut rules, registry) = fixture();
+        let (mut sim, mut rules, _) = fixture();
         rules.bridge_warheads.c4_name = "Super".into();
         let id = sim
             .spawn_object("JUMPJET", "Americans", 19, 15, 0, &rules)
@@ -1691,12 +1754,24 @@ fn failed_jumpjet_stop_stock_fatal_receiver_precedes_cache_retirement() {
             })
             .with_moving_for_test(true)
             .with_phase_for_test(1);
-        assert!(sim.jumpjet_stop_moving(
+        assert!(jumpjet_stop_moving(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
             id,
-            &rules,
-            Some(&registry),
-            &mut crate::sim::world::FrameEffects::default()
+            &rules
         ));
+        sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
         let e = sim.substrate.entities.get(id).unwrap();
         let state = e.locomotor.as_ref().unwrap().jumpjet_runtime().unwrap();
         assert_eq!(

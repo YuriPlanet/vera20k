@@ -4,6 +4,7 @@
 //! native does, and compares the worlds they end in.
 use super::*;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::gap_generator::building_operational_state;
 
 /// [`super::reveal_to_all_tests::world_on`] under the retail Battle rules,
 /// whose mode INI sets `AlliesAllowed=yes`: the human current house
@@ -63,7 +64,17 @@ fn paranoid_skips_settled_maps_around_a_gap_generator() {
             &sim.interner,
             sim.session.binary_frame(),
         );
-        assert_eq!(sim.building_operational_state(gap, rules), Some(true));
+        assert_eq!(
+            building_operational_state(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.power_states,
+                sim.session.binary_frame(),
+                gap,
+                rules
+            ),
+            Some(true)
+        );
     }) else {
         return;
     };

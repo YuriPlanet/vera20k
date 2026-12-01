@@ -43,17 +43,43 @@ use crate::rules::object_type::{FactoryType, ObjectType};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponKind;
+use crate::sim::capture_manager::can_be_perma_mind_controlled;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::module_claims;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_state::{HouseDifficulty, HouseState};
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::production::ProductionState;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::team_leader;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::TypeTechLevels;
+use crate::sim::world::building_operational_state;
 use crate::sim::world::cell_objects;
+use crate::sim::world::entity_display_layer;
+use crate::sim::world::greatest_threat_represented;
+use crate::sim::world::house_random_cell_in_zone;
 use crate::util::lepton::lepton_to_cell_packed;
 
 /// The empty cell `0x00A8EF98`, every picker's "no target".
@@ -186,7 +212,12 @@ pub(crate) fn try_fire(
     }
     // VERA: a Wasm module that claimed `SuperWeapons` chooses and fires
     // them by order (RFC 0001 6i, `sim::ext_modules::claims`).
-    if sim.module_claims(owner, vera20k_wasm_ext::DOMAIN_SUPER_WEAPONS) {
+    if module_claims(
+        &sim.houses,
+        &sim.ext_modules,
+        owner,
+        vera20k_wasm_ext::DOMAIN_SUPER_WEAPONS,
+    ) {
         return;
     }
     for name in &rules.super_weapon_order {
@@ -204,18 +235,27 @@ pub(crate) fn try_fire(
         {
             continue;
         }
-        if !super::is_charged(sim, owner, sw_type_id) {
+        if !super::is_charged(&sim.super_weapons, owner, sw_type_id) {
             continue;
         }
         // Reject extension-gated types before target search can consume RNG.
         if (ares || cfg!(feature = "phobos"))
-            && !super::super_weapon_available(sim, rules, owner, &sw.id)
+            && !super::super_weapon_available(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                &sim.super_weapons,
+                rules,
+                owner,
+                &sw.id,
+            )
         {
             continue;
         }
         if ares
             && sw.kind == SuperWeaponKind::UnitDelivery
-            && !super::unit_delivery::configured(sim, rules, owner, sw)
+            && !super::unit_delivery::configured(&sim.interner, &sim.houses, rules, owner, sw)
         {
             continue;
         }
@@ -251,17 +291,122 @@ pub(crate) fn try_fire(
             observe(AiFireEvent::TailArm(arm, sw_type_id));
         }
         let cell = match arm {
-            AiFireArm::MultiMissile => rally_target(sim, rules, owner, registry),
-            AiFireArm::LightningStorm if !super::lightning_storm::raging(sim) => {
-                rally_target(sim, rules, owner, registry)
+            AiFireArm::MultiMissile => rally_target(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                rules,
+                owner,
+                registry,
+            ),
+            AiFireArm::LightningStorm if !super::lightning_storm::raging(&sim.lightning_storm) => {
+                rally_target(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.production,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.active_wave_links,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.zone_grid.as_ref(),
+                    sim.path_grid.as_deref(),
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.power_states,
+                    rules,
+                    owner,
+                    registry,
+                )
             }
-            AiFireArm::GroundRallyPoint => ground_rally_point(sim, rules, owner, registry),
-            AiFireArm::PsychicDominator => psychic_dominator_target(sim, rules, owner),
-            AiFireArm::GeneticMutator => genetic_mutator_target(sim, rules, owner),
+            AiFireArm::GroundRallyPoint => ground_rally_point(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                rules,
+                owner,
+                registry,
+            ),
+            AiFireArm::PsychicDominator => psychic_dominator_target(
+                sim.playfield_bounds(),
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.psychic_dominator,
+                sim.session.binary_frame(),
+                rules,
+                owner,
+            ),
+            AiFireArm::GeneticMutator => genetic_mutator_target(
+                sim.playfield_bounds(),
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                rules,
+                owner,
+            ),
             AiFireArm::ForceShield => sim.houses.get(&owner).and_then(|house| {
                 force_shield_target(house, rules, sim.session.binary_frame() as i32)
             }),
-            AiFireArm::IonCannon => ion_cannon_target(sim, rules, owner),
+            AiFireArm::IonCannon => ion_cannon_target(
+                sim.playfield_bounds(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.production,
+                &mut sim.scenario_rng,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                rules,
+                owner,
+            ),
             AiFireArm::LightningStorm | AiFireArm::None => None,
         };
         if let Some(cell) = cell {
@@ -283,12 +428,16 @@ pub(crate) fn try_fire(
 ///
 /// [`TargetConstraints`]: crate::rules::superweapon_targeting::TargetConstraints
 fn extension_constraints(
-    sim: &Simulation,
+    houses: &crate::sim::houses::Houses,
+    power_states: &PowerStates,
+    lightning_storm: &crate::sim::superweapon::lightning_storm::LightningStorm,
+    psychic_dominator: &PsychicDominatorState,
+    binary_frame: u32,
     owner: InternedId,
     policy: crate::rules::superweapon_targeting::AresSuperWeaponTargetingState,
     manual: bool,
 ) -> bool {
-    let Some(house) = sim.houses.get(&owner) else {
+    let Some(house) = houses.get(&owner) else {
         return false;
     };
     let constraints = policy.constraints();
@@ -296,14 +445,14 @@ fn extension_constraints(
     if manual {
         return constraints.allows_manual_fire(observations);
     }
-    let power = sim.power_states.get(&owner);
+    let power = power_states.get(&owner);
     constraints.allows_automatic_fire(
         observations,
         crate::rules::superweapon_targeting::AutomaticConstraintObservations {
-            lightning_storm_active: super::lightning_storm::raging(sim),
-            dominator_active: super::psychic_dominator::active(sim),
+            lightning_storm_active: super::lightning_storm::raging(lightning_storm),
+            dominator_active: super::psychic_dominator::active(psychic_dominator),
             last_building_attack_frame: house.strategy_emergency().last_building_attack_frame(),
-            frame: sim.session.binary_frame() as i32,
+            frame: binary_frame as i32,
             power_output: power.map_or(0, |power| power.total_output()),
             power_drain: power.map_or(0, |power| power.total_drain()),
         },
@@ -361,13 +510,58 @@ pub(super) fn fire_extension_automatic(
     if !super::money::can_afford(&sim.houses, owner, sw) {
         return false;
     }
-    if !super::super_weapon_available(sim, rules, owner, &sw.id) {
+    if !super::super_weapon_available(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.super_weapons,
+        rules,
+        owner,
+        &sw.id,
+    ) {
         return false;
     }
-    if !extension_constraints(sim, owner, policy, manual) {
+    if !extension_constraints(
+        &sim.houses,
+        &sim.power_states,
+        &sim.lightning_storm,
+        &sim.psychic_dominator,
+        sim.session.binary_frame(),
+        owner,
+        policy,
+        manual,
+    ) {
         return false;
     }
-    let Some(cell) = extension_target(sim, rules, owner, sw, policy, registry) else {
+    let Some(cell) = extension_target(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        &sim.super_weapons,
+        rules,
+        owner,
+        sw,
+        policy,
+        registry,
+    ) else {
         return false;
     };
     let _ = sim.fire_super_weapon_selected(
@@ -388,7 +582,27 @@ pub(super) fn fire_extension_automatic(
 }
 
 fn extension_target(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &TeamScriptVm,
+    houses: &crate::sim::houses::Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
     rules: &RuleSet,
     owner: InternedId,
     sw: &crate::rules::superweapon_type::SuperWeaponType,
@@ -398,8 +612,20 @@ fn extension_target(
     use crate::rules::superweapon_targeting::{AiTargetPreference as P, AiTargetingMode as M};
     // PickTarget10038640 prefers these cells without a CanFireAt call. It
     // constructs the same ephemeral data even when a preference wins.
-    let data = super::targeting::prepare(sim, rules, owner, sw);
-    let house = sim.houses.get(&owner)?;
+    let data = super::targeting::prepare(
+        &substrate.entities,
+        interner,
+        session,
+        alliances,
+        houses,
+        terrain,
+        power_states,
+        super_weapons,
+        rules,
+        owner,
+        sw,
+    );
+    let house = houses.get(&owner)?;
     if policy.preference() == P::Offensive && house.preferred_super_weapon_target() != (0, 0) {
         return Some(house.preferred_super_weapon_target());
     }
@@ -408,34 +634,166 @@ fn extension_target(
     match policy.mode() {
         M::None | M::IronCurtain => None,
         M::NoTarget | M::HunterSeeker | M::Attack | M::LowPower | M::LowPowerAttack => Some((0, 0)),
-        M::PsychicDominator => ares_spread_target(sim, rules, owner, sw, policy, &data, false),
-        M::GeneticMutator => ares_spread_target(sim, rules, owner, sw, policy, &data, true),
-        M::Offensive => offensive_target(sim, rules, owner, sw, policy, &data),
+        M::PsychicDominator => ares_spread_target(
+            &substrate.occupancy,
+            &substrate.entities,
+            interner,
+            terrain_objects,
+            fog,
+            alliances,
+            terrain,
+            session.binary_frame(),
+            rules,
+            owner,
+            sw,
+            policy,
+            &data,
+            false,
+        ),
+        M::GeneticMutator => ares_spread_target(
+            &substrate.occupancy,
+            &substrate.entities,
+            interner,
+            terrain_objects,
+            fog,
+            alliances,
+            terrain,
+            session.binary_frame(),
+            rules,
+            owner,
+            sw,
+            policy,
+            &data,
+            true,
+        ),
+        M::Offensive => offensive_target(
+            playfield_bounds,
+            &substrate.occupancy,
+            &substrate.entities,
+            interner,
+            production,
+            &mut *rng,
+            fog,
+            alliances,
+            houses,
+            terrain,
+            rules,
+            owner,
+            sw,
+            policy,
+            &data,
+        ),
         M::Nuke | M::LightningStorm => {
             //100386CE: type1 uses the shared rating selector. Team quarry
             // results bypass CanFireAt, like the preferred-cell path.
             if kind == 1 {
-                offensive_target(sim, rules, owner, sw, policy, &data)
+                offensive_target(
+                    playfield_bounds,
+                    &substrate.occupancy,
+                    &substrate.entities,
+                    interner,
+                    production,
+                    &mut *rng,
+                    fog,
+                    alliances,
+                    houses,
+                    terrain,
+                    rules,
+                    owner,
+                    sw,
+                    policy,
+                    &data,
+                )
             } else {
-                let cell = find_team_target(sim, rules, owner, kind, registry);
+                let cell = find_team_target(
+                    playfield_bounds,
+                    playfield_size_height,
+                    object_placement_scope_depth,
+                    substrate,
+                    interner,
+                    type_tech_levels,
+                    terrain_objects,
+                    session,
+                    rng,
+                    fog,
+                    alliances,
+                    active_wave_links,
+                    teams,
+                    houses,
+                    zone_grid,
+                    path_grid,
+                    terrain,
+                    overlays,
+                    power_states,
+                    rules,
+                    owner,
+                    kind,
+                    registry,
+                );
                 (cell != NO_CELL).then_some((cell.0 as u16, cell.1 as u16))
             }
         }
         M::ParaDrop => {
-            let cell = ground_rally_point(sim, rules, owner, registry)?;
-            super::targeting::check_with_data(sim, rules, owner, sw, cell, true, &data)
-                .is_ok()
-                .then_some(cell)
+            let cell = ground_rally_point(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                type_tech_levels,
+                terrain_objects,
+                session,
+                rng,
+                fog,
+                alliances,
+                active_wave_links,
+                teams,
+                houses,
+                zone_grid,
+                path_grid,
+                terrain,
+                overlays,
+                power_states,
+                rules,
+                owner,
+                registry,
+            )?;
+            super::targeting::check_with_data(
+                &substrate.occupancy,
+                &substrate.entities,
+                interner,
+                fog,
+                alliances,
+                terrain,
+                rules,
+                owner,
+                sw,
+                cell,
+                true,
+                &data,
+            )
+            .is_ok()
+            .then_some(cell)
         }
         M::ForceShield => {
-            let cell = force_shield_target(
-                sim.houses.get(&owner)?,
+            let cell =
+                force_shield_target(houses.get(&owner)?, rules, session.binary_frame() as i32)?;
+            super::targeting::check_with_data(
+                &substrate.occupancy,
+                &substrate.entities,
+                interner,
+                fog,
+                alliances,
+                terrain,
                 rules,
-                sim.session.binary_frame() as i32,
-            )?;
-            super::targeting::check_with_data(sim, rules, owner, sw, cell, true, &data)
-                .is_ok()
-                .then_some(cell)
+                owner,
+                sw,
+                cell,
+                true,
+                &data,
+            )
+            .is_ok()
+            .then_some(cell)
         }
         // PickTarget10038640's case 0x13 (Ares `Mode::DropPod`): a Scenario
         // RandomRanged(1, 4) zone, House501AC0's random cell in it, and the
@@ -443,20 +801,28 @@ fn extension_target(
         // bridges allowed, no target). The empty cell or a refused CanFireAt
         // (vt+4, not manual) is no target.
         M::DropPod => {
-            let zone = sim.scenario_rng.next_range_i32_inclusive(1, 4);
-            let seed = sim.house_random_cell_in_zone(owner, zone)?;
+            let zone = rng.next_range_i32_inclusive(1, 4);
+            let seed = house_random_cell_in_zone(
+                playfield_bounds,
+                playfield_size_height,
+                &mut *rng,
+                houses,
+                terrain,
+                owner,
+                zone,
+            )?;
             let cell = nearby_passable_cell(
-                sim.playfield_bounds(),
-                sim.playfield_size_height(),
-                &sim.substrate.occupancy,
-                &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
-                &sim.terrain_objects,
-                sim.zone_grid.as_ref(),
-                sim.path_grid.as_deref(),
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
-                sim.session.binary_frame(),
+                playfield_bounds,
+                playfield_size_height,
+                &substrate.occupancy,
+                &substrate.raw_cell_occupation,
+                &substrate.entities,
+                terrain_objects,
+                zone_grid,
+                path_grid,
+                terrain,
+                overlays,
+                session.binary_frame(),
                 seed,
                 NearbyArgs::plain(
                     PassabilityArgs {
@@ -469,36 +835,73 @@ fn extension_target(
                 ),
             )
             .filter(|&cell| cell != (0, 0))?;
-            super::targeting::check_with_data(sim, rules, owner, sw, cell, true, &data)
-                .is_ok()
-                .then_some(cell)
+            super::targeting::check_with_data(
+                &substrate.occupancy,
+                &substrate.entities,
+                interner,
+                fog,
+                alliances,
+                terrain,
+                rules,
+                owner,
+                sw,
+                cell,
+                true,
+                &data,
+            )
+            .is_ok()
+            .then_some(cell)
         }
         // PickTarget10038640's case 10 (100389C9..10038AEC): the first of
         // the House's buildings (+0x6C, in order) that has the type
         // (HasSuperWeapon 10011E60, upgrades too) and is operational
         // (vt+0x350, Building4555D0) whose own cell CanFireAt (vt+4, not
         // manual) admits; the cell of its GetCoords.
-        M::SelfTarget => sim
-            .houses
+        M::SelfTarget => houses
             .get(&owner)?
             .base_projection()
             .buildings()
             .iter()
             .find_map(|&id| {
-                let building = sim.substrate.entities.get(id)?;
-                if !super::building_has_super_weapon(sim, rules, building, &sw.id)
-                    || sim.building_operational_state(id, rules) != Some(true)
+                let building = substrate.entities.get(id)?;
+                if !super::building_has_super_weapon(
+                    &substrate.entities,
+                    interner,
+                    session,
+                    houses,
+                    super_weapons,
+                    rules,
+                    building,
+                    &sw.id,
+                ) || building_operational_state(
+                    &substrate.entities,
+                    interner,
+                    power_states,
+                    session.binary_frame(),
+                    id,
+                    rules,
+                ) != Some(true)
                 {
                     return None;
                 }
-                let coord = crate::sim::movement::ground_pose::object_get_coords(
-                    building,
-                    sim.resolved_terrain.as_ref(),
-                );
+                let coord = crate::sim::movement::ground_pose::object_get_coords(building, terrain);
                 let cell = ((coord.x / 256) as u16, (coord.y / 256) as u16);
-                super::targeting::check_with_data(sim, rules, owner, sw, cell, true, &data)
-                    .is_ok()
-                    .then_some(cell)
+                super::targeting::check_with_data(
+                    &substrate.occupancy,
+                    &substrate.entities,
+                    interner,
+                    fog,
+                    alliances,
+                    terrain,
+                    rules,
+                    owner,
+                    sw,
+                    cell,
+                    true,
+                    &data,
+                )
+                .is_ok()
+                .then_some(cell)
             }),
         // These distinct3.0 selectors are still pending native ports. Do not
         // silently replace a parsed mode with Offensive or another behavior.
@@ -509,11 +912,11 @@ fn extension_target(
 /// GetPotentialAITargets100328D0 chooses native registries from the effective
 /// automatic target mask. All arrays retain construction/removal order.
 fn potential_targets(
-    sim: &Simulation,
+    entity_store: &EntityStore,
     mask: crate::rules::superweapon_targeting::TargetMask,
 ) -> impl Iterator<Item = &GameEntity> {
     use crate::rules::superweapon_targeting::TargetMask as T;
-    let entities = &sim.substrate.entities;
+    let entities = entity_store;
     let buildings = mask.intersects(T::BUILDING);
     let feet = mask.intersects(T::INFANTRY) || mask.intersects(T::UNIT);
     let array = if buildings && !feet {
@@ -546,12 +949,31 @@ fn potential_targets(
 /// cell, else for preferred type 1 [`find_best_rally_target`]; the empty cell
 /// fires nothing.
 fn rally_target(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &TeamScriptVm,
+    houses: &crate::sim::houses::Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
     rules: &RuleSet,
     owner: InternedId,
     registry: Option<&OverlayTypeRegistry>,
 ) -> Option<(u16, u16)> {
-    let house = sim.houses.get(&owner)?;
+    let house = houses.get(&owner)?;
     let enemy = house.enemy_house()?;
     let preferred = house.preferred_super_weapon_target();
     let kind = house.preferred_super_weapon_target_kind();
@@ -562,9 +984,45 @@ fn rally_target(
     let (x, y) = if kind == 1 {
         #[cfg(any(test, feature = "test-support"))]
         observe(AiFireEvent::BestRallyTarget);
-        find_best_rally_target(sim, rules, owner, enemy, RallyLadder::BestRally)
+        find_best_rally_target(
+            playfield_bounds,
+            &substrate.entities,
+            interner,
+            production,
+            &mut *rng,
+            houses,
+            terrain,
+            rules,
+            owner,
+            enemy,
+            RallyLadder::BestRally,
+        )
     } else {
-        find_team_target(sim, rules, owner, kind, registry)
+        find_team_target(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            type_tech_levels,
+            terrain_objects,
+            session,
+            rng,
+            fog,
+            alliances,
+            active_wave_links,
+            teams,
+            houses,
+            zone_grid,
+            path_grid,
+            terrain,
+            overlays,
+            power_states,
+            rules,
+            owner,
+            kind,
+            registry,
+        )
     };
     // A cell left of or above the map wraps like the native CellStruct.
     ((x, y) != NO_CELL).then_some((x as u16, y as u16))
@@ -576,29 +1034,70 @@ fn rally_target(
 /// The caller stages that true argument BEFORE GetCoords(vt48); it is not
 /// a GetCoords parameter. Signed coordinates truncate toward zero to cells.
 fn find_team_target(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &TeamScriptVm,
+    houses: &crate::sim::houses::Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
     rules: &RuleSet,
     owner: InternedId,
     quarry: i32,
     registry: Option<&OverlayTypeRegistry>,
 ) -> (i16, i16) {
-    let Some(team) = sim
-        .team_script_vm
+    let Some(team) = teams
         .teams_in_order()
         .find(|team| team.owner() == owner)
         .map(|team| team.id())
     else {
         return NO_CELL;
     };
-    let Some(leader) = sim.team_leader(team, rules) else {
+    let Some(leader) = team_leader(
+        object_placement_scope_depth,
+        &substrate.entities,
+        interner,
+        teams,
+        team,
+        rules,
+    ) else {
         return NO_CELL;
     };
-    let Some(entity) = sim.substrate.entities.get(leader) else {
+    let Some(entity) = substrate.entities.get(leader) else {
         return NO_CELL;
     };
-    let origin =
-        crate::sim::movement::ground_pose::object_get_coords(entity, sim.resolved_terrain.as_ref());
-    let Some(target) = sim.greatest_threat_represented(
+    let origin = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
+    let Some(target) = greatest_threat_represented(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        interner,
+        type_tech_levels,
+        terrain_objects,
+        session,
+        rng,
+        fog,
+        alliances,
+        active_wave_links,
+        teams,
+        houses,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        power_states,
         rules,
         registry,
         leader,
@@ -615,11 +1114,10 @@ fn find_team_target(
         crate::sim::combat::TargetKind::Entity(target) => target,
         crate::sim::combat::TargetKind::Cell(x, y) => return (x as i16, y as i16),
     };
-    let Some(entity) = sim.substrate.entities.get(target) else {
+    let Some(entity) = substrate.entities.get(target) else {
         return NO_CELL;
     };
-    let coord =
-        crate::sim::movement::ground_pose::object_get_coords(entity, sim.resolved_terrain.as_ref());
+    let coord = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
     (
         crate::util::lepton::lepton_to_cell_packed(coord.x),
         crate::util::lepton::lepton_to_cell_packed(coord.y),
@@ -631,23 +1129,40 @@ fn find_team_target(
 /// TechnoClass::Array (stable-id order) read as a [`RallyEntry`], then
 /// [`pick_best_rally_target`]. Ares hooks only gamemd's walk.
 fn find_best_rally_target(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &ProductionState,
+    rng: &mut SimRng,
+    houses: &crate::sim::houses::Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     owner: InternedId,
     enemy: InternedId,
     ladder: RallyLadder,
 ) -> (i16, i16) {
-    let Some(house) = sim.houses.get(&owner) else {
+    let Some(house) = houses.get(&owner) else {
         return NO_CELL;
     };
-    let entries: Vec<RallyEntry> = sim
-        .substrate
-        .entities
+    let entries: Vec<RallyEntry> = entities
         .values()
-        .map(|entity| rally_entry(sim, rules, house, Some(enemy), entity, ladder))
+        .map(|entity| {
+            rally_entry(
+                playfield_bounds,
+                entities,
+                interner,
+                production,
+                terrain,
+                rules,
+                house,
+                Some(enemy),
+                entity,
+                ladder,
+            )
+        })
         .collect();
     let ares = ladder == RallyLadder::BestRally && rules.ares_form();
-    pick_best_rally_target(&entries, &mut sim.scenario_rng, ares, rules.npatch_fixes())
+    pick_best_rally_target(&entries, &mut *rng, ares, rules.npatch_fixes())
 }
 
 /// VERA's Tiberian Sun Ion Cannon arm: Firestorm 2.0's House AI picker
@@ -666,12 +1181,30 @@ fn find_best_rally_target(
 /// directly; VERA fires through Fire_SW, whose computer-house alert answers
 /// a type with `AIDefendAgainst=`.
 fn ion_cannon_target(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &ProductionState,
+    rng: &mut SimRng,
+    houses: &crate::sim::houses::Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     owner: InternedId,
 ) -> Option<(u16, u16)> {
-    let enemy = sim.houses.get(&owner)?.enemy_house()?;
-    let (x, y) = find_best_rally_target(sim, rules, owner, enemy, RallyLadder::IonCannon);
+    let enemy = houses.get(&owner)?.enemy_house()?;
+    let (x, y) = find_best_rally_target(
+        playfield_bounds,
+        entities,
+        interner,
+        production,
+        rng,
+        houses,
+        terrain,
+        rules,
+        owner,
+        enemy,
+        RallyLadder::IonCannon,
+    );
     ((x, y) != NO_CELL).then_some((x as u16, y as u16))
 }
 
@@ -679,29 +1212,53 @@ fn ion_cannon_target(
 /// Shares native eligibility and values, but ignores cloaked objects and
 /// scripted target preferences. Only a final tie selection draws Scenario RNG.
 fn offensive_target(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &ProductionState,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    houses: &crate::sim::houses::Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     owner: InternedId,
     sw: &crate::rules::superweapon_type::SuperWeaponType,
     policy: crate::rules::superweapon_targeting::AresSuperWeaponTargetingState,
     data: &super::targeting::TargetingData,
 ) -> Option<(u16, u16)> {
-    let house = sim.houses.get(&owner)?;
+    let house = houses.get(&owner)?;
     let enemy = house.enemy_house();
     let mut best = 0;
     let mut picks = Vec::new();
     let mask = policy.automatic().target;
-    for entity in potential_targets(sim, mask) {
+    for entity in potential_targets(entities, mask) {
         if enemy.is_some_and(|enemy| entity.owner() != enemy) {
             continue;
         }
-        let entry = rally_entry(sim, rules, house, enemy, entity, RallyLadder::BestRally);
+        let entry = rally_entry(
+            playfield_bounds,
+            entities,
+            interner,
+            production,
+            terrain,
+            rules,
+            house,
+            enemy,
+            entity,
+            RallyLadder::BestRally,
+        );
         let cell = (entry.cell.0 as u16, entry.cell.1 as u16);
         if !entry.candidate
             || !entry.in_playfield
             || entry.cloaked
             || entry.value < best
-            || super::targeting::check_with_data(sim, rules, owner, sw, cell, true, data).is_err()
+            || super::targeting::check_with_data(
+                occupancy, entities, interner, fog, alliances, terrain, rules, owner, sw, cell,
+                true, data,
+            )
+            .is_err()
         {
             continue;
         }
@@ -715,7 +1272,7 @@ fn offensive_target(
         return None;
     }
     let last = i32::try_from(picks.len() - 1).unwrap_or(i32::MAX);
-    let cell = picks[sim.scenario_rng.next_range_i32_inclusive(0, last) as usize];
+    let cell = picks[rng.next_range_i32_inclusive(0, last) as usize];
     (cell != (0, 0)).then_some(cell)
 }
 
@@ -724,7 +1281,14 @@ fn offensive_target(
 /// cloak2, and require CanFireAt before changing the maximum. Ares iterates
 /// exactly37/9 cells, unlike the retail inclusive38/10 loops.
 fn ares_spread_target(
-    sim: &Simulation,
+    occupancy: &OccupancyGrid,
+    entity_store: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
     rules: &RuleSet,
     owner: InternedId,
     sw: &crate::rules::superweapon_type::SuperWeaponType,
@@ -732,22 +1296,22 @@ fn ares_spread_target(
     data: &super::targeting::TargetingData,
     genetic: bool,
 ) -> Option<(u16, u16)> {
-    let terrain = sim.resolved_terrain.as_ref()?;
-    let entities = &sim.substrate.entities;
+    let terrain = resolved_terrain?;
+    let entities = entity_store;
     let infantry = |member: &CellObjectMember| {
-        counted(sim, member, |entity| {
+        counted(entity_store, member, |entity| {
             entity.category() == EntityCategory::Infantry
         })
     };
     let foot = |member: &CellObjectMember| {
-        counted(sim, member, |entity| {
+        counted(entity_store, member, |entity| {
             entity.category() != EntityCategory::Structure
         })
     };
     let mask = policy.automatic().target;
     let (id, _) = best_spread_center(
         terrain,
-        potential_targets(sim, mask),
+        potential_targets(entity_store, mask),
         crate::sim::combat::cell_spread::sweep(if genetic { 1 } else { 3 }),
         |entity| {
             if genetic && entity.on_bridge() {
@@ -757,7 +1321,7 @@ fn ares_spread_target(
             }
         },
         |cell, layer| {
-            cell_objects(&sim.substrate.occupancy, &sim.terrain_objects, cell, layer)
+            cell_objects(occupancy, terrain_objects, cell, layer)
                 .skip_while(|member| genetic && !infantry(member))
                 .take_while(|member| {
                     if genetic {
@@ -767,19 +1331,39 @@ fn ares_spread_target(
                     }
                 })
                 .filter(|member| {
-                    counted(sim, member, |entity| {
-                        hostile_and_low(sim, rules, terrain, owner, entity)
-                            && !entity
-                                .cloak
-                                .as_ref()
-                                .is_some_and(|cloak| cloak.is_fully_cloaked())
+                    counted(entity_store, member, |entity| {
+                        hostile_and_low(interner, alliances, rules, terrain, owner, entity)
+                            && !entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
                             && (genetic
-                                || sim.can_be_perma_mind_controlled(entity.stable_id(), rules))
+                                || can_be_perma_mind_controlled(
+                                    entity_store,
+                                    interner,
+                                    resolved_terrain,
+                                    binary_frame,
+                                    entity.stable_id(),
+                                    rules,
+                                ))
                     })
                 })
                 .count()
         },
-        |cell| super::targeting::check_with_data(sim, rules, owner, sw, cell, true, data).is_ok(),
+        |cell| {
+            super::targeting::check_with_data(
+                occupancy,
+                entity_store,
+                interner,
+                fog,
+                alliances,
+                resolved_terrain,
+                rules,
+                owner,
+                sw,
+                cell,
+                true,
+                data,
+            )
+            .is_ok()
+        },
     )?;
     // Convert the chosen object's GetCoords, not its GetCell center; buildings
     // selected through an explicit mask can have different foundation centers.
@@ -824,7 +1408,11 @@ enum RallyLadder {
 /// gamemd's walk each one's cell goes through the playfield test, whose cell
 /// lookup stamps the shared dummy on a miss, as native.
 fn rally_entry(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &ProductionState,
+    terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     house: &HouseState,
     enemy: Option<InternedId>,
@@ -833,14 +1421,14 @@ fn rally_entry(
 ) -> RallyEntry {
     let id = entity.stable_id();
     let (candidate, value) = if enemy.is_none_or(|enemy| entity.owner() == enemy) {
-        let standing = sim.entity_display_layer(id, rules)
+        let standing = entity_display_layer(entities, interner, terrain, id, rules)
             == Some(crate::sim::world::display_layers::DisplayLayer::GROUND)
             && entity.is_object_alive()
             && !entity.lifecycle.in_limbo();
         let candidate = standing
             || (house.difficulty() == HouseDifficulty::Hard
-                && sim.production.factories().is_building(id));
-        let ty = sim.interner.object_type(entity.type_ref(), rules);
+                && production.factories().is_building(id));
+        let ty = interner.object_type(entity.type_ref(), rules);
         let value = match ladder {
             RallyLadder::BestRally => rally_value(entity.category(), ty, rules, house),
             RallyLadder::IonCannon => {
@@ -851,8 +1439,7 @@ fn rally_entry(
     } else {
         (false, 0)
     };
-    let coords =
-        crate::sim::movement::ground_pose::object_get_coords(entity, sim.resolved_terrain.as_ref());
+    let coords = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
     let cell = (
         lepton_to_cell_packed(coords.x),
         lepton_to_cell_packed(coords.y),
@@ -864,14 +1451,11 @@ fn rally_entry(
         in_playfield: ladder == RallyLadder::IonCannon
             || crate::sim::cell_rect::cell_is_in_playfield_height_aware_in_query(
                 (i32::from(cell.0), i32::from(cell.1)),
-                sim.playfield_bounds(),
-                sim.resolved_terrain.as_ref(),
+                playfield_bounds,
+                terrain,
                 None,
             ),
-        cloaked: entity
-            .cloak
-            .as_ref()
-            .is_some_and(|cloak| cloak.is_fully_cloaked())
+        cloaked: entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
             || entity.building_cloak_stage() == 15,
     }
 }
@@ -1053,13 +1637,30 @@ fn pick_best_rally_target(
 /// `0x0056E7A1` reads `0x00ABD480`, which only the startup `0x005618B0`
 /// writes, with zero), then [`ground_rally_cell`].
 fn ground_rally_point(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &TeamScriptVm,
+    houses: &crate::sim::houses::Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
     rules: &RuleSet,
     owner: InternedId,
     registry: Option<&OverlayTypeRegistry>,
 ) -> Option<(u16, u16)> {
-    if let Some(preferred) = sim
-        .houses
+    if let Some(preferred) = houses
         .get(&owner)
         .map(HouseState::preferred_super_weapon_target)
         .filter(|&cell| cell != (0, 0))
@@ -1067,25 +1668,49 @@ fn ground_rally_point(
         //509CF8: neither FNPC nor the two-cell offset applies to this branch.
         return Some(preferred);
     }
-    let kind = sim.houses.get(&owner)?.preferred_super_weapon_target_kind();
+    let kind = houses.get(&owner)?.preferred_super_weapon_target_kind();
     if kind != 1 {
-        let cell = find_team_target(sim, rules, owner, kind, registry);
+        let cell = find_team_target(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            type_tech_levels,
+            terrain_objects,
+            session,
+            rng,
+            fog,
+            alliances,
+            active_wave_links,
+            teams,
+            houses,
+            zone_grid,
+            path_grid,
+            terrain,
+            overlays,
+            power_states,
+            rules,
+            owner,
+            kind,
+            registry,
+        );
         //509D34 jumps straight to the empty-cell gate, bypassing FNPC/+2.
         return (cell != NO_CELL).then_some((cell.0 as u16, cell.1 as u16));
     }
-    let (x, y) = ground_rally_seed(&sim.houses, owner);
+    let (x, y) = ground_rally_seed(houses, owner);
     let found = nearby_passable_cell(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
-        sim.session.binary_frame(),
+        playfield_bounds,
+        playfield_size_height,
+        &substrate.occupancy,
+        &substrate.raw_cell_occupation,
+        &substrate.entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        session.binary_frame(),
         (i32::from(x as i16), i32::from(y as i16)),
         NearbyArgs::plain(
             PassabilityArgs {
@@ -1131,15 +1756,22 @@ fn ground_rally_cell((x, y): (u16, u16)) -> Option<(u16, u16)> {
 /// infantry (CellClass::GetInfantry, `0x0047EC40`) up to the next object that
 /// is not one, and counts each infantry that passes [`hostile_and_low`].
 fn genetic_mutator_target(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    entity_store: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    houses: &crate::sim::houses::Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     owner: InternedId,
 ) -> Option<(u16, u16)> {
-    if sim.houses.get(&owner)?.preferred_super_weapon_target() != (0, 0) {
+    if houses.get(&owner)?.preferred_super_weapon_target() != (0, 0) {
         return None;
     }
-    let terrain = sim.resolved_terrain.as_ref()?;
-    let entities = &sim.substrate.entities;
+    let terrain = resolved_terrain?;
+    let entities = entity_store;
     let is_infantry = |member: &CellObjectMember| match member {
         CellObjectMember::Entity(id) => entities
             .get(*id)
@@ -1151,7 +1783,7 @@ fn genetic_mutator_target(
         .filter_map(|index| entities.infantry_registry_at(index))
         .filter_map(|id| entities.get(id));
     densest_spread_cell(
-        sim,
+        playfield_bounds,
         terrain,
         centres,
         GENETIC_MUTATOR_SPREAD_BAND,
@@ -1163,12 +1795,12 @@ fn genetic_mutator_target(
             }
         },
         |cell, layer| {
-            cell_objects(&sim.substrate.occupancy, &sim.terrain_objects, cell, layer)
+            cell_objects(occupancy, terrain_objects, cell, layer)
                 .skip_while(|member| !is_infantry(member))
                 .take_while(is_infantry)
                 .filter(|member| {
-                    counted(sim, member, |object| {
-                        hostile_and_low(sim, rules, terrain, owner, object)
+                    counted(entity_store, member, |object| {
+                        hostile_and_low(interner, alliances, rules, terrain, owner, object)
                     })
                 })
                 .count()
@@ -1188,19 +1820,28 @@ fn genetic_mutator_target(
 /// counts nothing), and counts each that passes [`hostile_and_low`] and
 /// CanBePermaMindControlled (`0x0053C450`). No random draws.
 fn psychic_dominator_target(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    entity_store: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    houses: &crate::sim::houses::Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    psychic_dominator: &PsychicDominatorState,
+    binary_frame: u32,
     rules: &RuleSet,
     owner: InternedId,
 ) -> Option<(u16, u16)> {
-    if super::psychic_dominator::active(sim) {
+    if super::psychic_dominator::active(psychic_dominator) {
         return None;
     }
-    sim.houses.get(&owner)?.enemy_house()?;
-    if sim.houses.get(&owner)?.preferred_super_weapon_target() != (0, 0) {
+    houses.get(&owner)?.enemy_house()?;
+    if houses.get(&owner)?.preferred_super_weapon_target() != (0, 0) {
         return None;
     }
-    let terrain = sim.resolved_terrain.as_ref()?;
-    let entities = &sim.substrate.entities;
+    let terrain = resolved_terrain?;
+    let entities = entity_store;
     let is_foot = |member: &CellObjectMember| match member {
         CellObjectMember::Entity(id) => entities
             .get(*id)
@@ -1212,18 +1853,25 @@ fn psychic_dominator_target(
         .filter(|object| object.category() != EntityCategory::Structure)
         .collect();
     densest_spread_cell(
-        sim,
+        playfield_bounds,
         terrain,
         feet.into_iter().rev(),
         PSYCHIC_DOMINATOR_SPREAD_BAND,
         |_| MovementLayer::Ground,
         |cell, layer| {
-            cell_objects(&sim.substrate.occupancy, &sim.terrain_objects, cell, layer)
+            cell_objects(occupancy, terrain_objects, cell, layer)
                 .take_while(is_foot)
                 .filter(|member| {
-                    counted(sim, member, |object| {
-                        hostile_and_low(sim, rules, terrain, owner, object)
-                            && sim.can_be_perma_mind_controlled(object.stable_id(), rules)
+                    counted(entity_store, member, |object| {
+                        hostile_and_low(interner, alliances, rules, terrain, owner, object)
+                            && can_be_perma_mind_controlled(
+                                entity_store,
+                                interner,
+                                resolved_terrain,
+                                binary_frame,
+                                object.stable_id(),
+                                rules,
+                            )
                     })
                 })
                 .count()
@@ -1245,7 +1893,7 @@ fn psychic_dominator_target(
 /// by every centre that sweeps it (natively each centre recounts it). Every
 /// lookup still runs: a miss stamps the shared dummy's coordinates.
 fn densest_spread_cell<'a>(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
     terrain: &ResolvedTerrainGrid,
     centres: impl Iterator<Item = &'a GameEntity>,
     band: usize,
@@ -1263,7 +1911,7 @@ fn densest_spread_cell<'a>(
     (at != NO_CELL
         && crate::sim::cell_rect::cell_is_in_playfield_height_aware_in_query(
             (i32::from(at.0), i32::from(at.1)),
-            sim.playfield_bounds(),
+            playfield_bounds,
             Some(terrain),
             None,
         ))
@@ -1315,12 +1963,12 @@ fn best_spread_center<'a>(
 
 /// Whether a cell-list member is an object `test` accepts.
 fn counted(
-    sim: &Simulation,
+    entities: &EntityStore,
     member: &CellObjectMember,
     test: impl FnOnce(&GameEntity) -> bool,
 ) -> bool {
     match member {
-        CellObjectMember::Entity(id) => sim.substrate.entities.get(*id).is_some_and(test),
+        CellObjectMember::Entity(id) => entities.get(*id).is_some_and(test),
         CellObjectMember::Terrain(_) => false,
     }
 }
@@ -1329,20 +1977,19 @@ fn counted(
 /// house nor an ally of it (`+0x5788`; natively an object of no house also
 /// passes) and not high-flying (vt+0x54).
 fn hostile_and_low(
-    sim: &Simulation,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
     rules: &RuleSet,
     terrain: &ResolvedTerrainGrid,
     owner: InternedId,
     object: &GameEntity,
 ) -> bool {
     object.owner() != owner
-        && !sim
-            .house_alliances
-            .is_allied(&sim.interner, owner, object.owner())
+        && !alliances.is_allied(interner, owner, object.owner())
         && !crate::sim::movement::air_movement::is_high_flying(
             object,
             Some(terrain),
-            Some((rules, &sim.interner)),
+            Some((rules, interner)),
         )
 }
 

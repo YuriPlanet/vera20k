@@ -184,8 +184,13 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
     let body_entry = *atlas.get(&body_key).expect("retail body frame atlas entry");
     // The native draw decision is made for this spawned entity by the same
     // admission owner used by the tactical builder, not a test-supplied state.
-    let mut observer =
-        observer_draw_context(sim, entity, Some(owner_name), Some(owner_id), Some(rules));
+    let mut observer = observer_draw_context(
+        sim.client_world(),
+        entity,
+        Some(owner_name),
+        Some(owner_id),
+        Some(rules),
+    );
     observer.drawn_voxel = Some(false);
     let decision = tactical_entity_admission(
         TacticalEntityPurpose::Drawing,

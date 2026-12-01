@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::anim_class::anim_absolute_coord;
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::intern_rule_type_ids;
 
 fn scene(sparky: bool, on_fire: &str) -> Option<(Simulation, RuleSet, u64)> {
     let patch = IniFile::from_str(&format!(
@@ -18,7 +20,7 @@ fn scene(sparky: bool, on_fire: &str) -> Option<(Simulation, RuleSet, u64)> {
     let roots = crate::rules::effect_asset_catalog::tolerant_anim_class_roots(&rules);
     rules.bind_anim_class_assets(&roots, &assets, "TEM", "TEMPERATE");
     let mut world = crate::sim::arena_fixture::rival_arena(&rules, 31);
-    world.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut world.interner, &rules);
     let building = world
         .spawn_object("GAPOWR", "Russians", 16, 16, 0, &rules)
         .unwrap();
@@ -99,7 +101,17 @@ fn sparky_hit_uses_the_foundation_floor_and_does_not_repeat_without_a_crossing()
         assert_eq!(fire.draw_flags(), 0x600);
         assert_eq!(fire.z_adjust(), 0);
         assert_eq!(fire.damage_fire_slot(), None);
-        assert_eq!(world.anim_absolute_coord(*id).unwrap().z, 208);
+        assert_eq!(
+            anim_absolute_coord(
+                &world.substrate.entities,
+                &world.substrate.anims,
+                world.resolved_terrain.as_ref(),
+                *id
+            )
+            .unwrap()
+            .z,
+            208
+        );
     }
     let rng = world.scenario_rng.logical_state();
     hit(&mut world, &rules, building, 1);
@@ -155,8 +167,18 @@ fn sparky_attached_fire_survives_save_and_healing_then_uses_owner_expiry() {
             world.anim(*id).unwrap().runtime()
         );
         assert_eq!(
-            restored.anim_absolute_coord(*id),
-            world.anim_absolute_coord(*id)
+            anim_absolute_coord(
+                &restored.substrate.entities,
+                &restored.substrate.anims,
+                restored.resolved_terrain.as_ref(),
+                *id
+            ),
+            anim_absolute_coord(
+                &world.substrate.entities,
+                &world.substrate.anims,
+                world.resolved_terrain.as_ref(),
+                *id
+            )
         );
     }
     hit(&mut restored, &rules, building, -1000);

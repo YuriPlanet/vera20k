@@ -2,6 +2,7 @@
 //! sound draws, and under-attack and unit-lost events.
 
 use super::*;
+use crate::sim::world::intern_rule_type_ids;
 
 fn selected_death_sounds_for(
     rules: &RuleSet,
@@ -828,7 +829,7 @@ fn under_attack_events_fire_for_sourced_structures_and_harvester_types() {
 /// empty pending slot, reversing these warnings changes the next cue.
 #[test]
 fn retail_area_damage_delivers_miner_warning_before_neighboring_base_warning() {
-    use crate::sim::world::{FrameEffects, SimSoundEvent, SoundBoundary};
+    use crate::sim::world::{ClientWorld, FrameEffects, SimSoundEvent, SoundBoundary};
     use std::cell::{Cell, RefCell};
 
     struct Warnings {
@@ -837,7 +838,7 @@ fn retail_area_damage_delivers_miner_warning_before_neighboring_base_warning() {
         building: u64,
     }
     impl SoundBoundary for Warnings {
-        fn consume(&mut self, sim: &Simulation, _: &RuleSet, events: &[SimSoundEvent]) {
+        fn consume(&mut self, sim: ClientWorld<'_>, _: &RuleSet, events: &[SimSoundEvent]) {
             for event in &events[self.delivered.get()..] {
                 if let SimSoundEvent::UnderAttack { miner, .. } = event {
                     let hp = sim.entities().get(self.building).unwrap().health.current();
@@ -861,7 +862,7 @@ fn retail_area_damage_delivers_miner_warning_before_neighboring_base_warning() {
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x7385_1D);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let local = sim.intern("Americans");
     sim.session.set_current_house_for_test(Some(local));
@@ -897,7 +898,7 @@ fn retail_area_damage_delivers_miner_warning_before_neighboring_base_warning() {
         (source, Some(source_owner), warhead_id),
         &mut effects,
     );
-    effects.flush_sound(&sim, &rules);
+    effects.flush_sound(|| sim.client_world(), &rules);
     let after_building = sim.entities().get(building).unwrap().health.current();
     assert!(0 < after_building && after_building < before_building);
     assert_eq!(

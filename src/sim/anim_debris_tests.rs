@@ -4,6 +4,7 @@ use super::*;
 use crate::rules::{art_data::ArtRegistry, ini_parser::IniFile, retail_ini_fixture::retail_ini};
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::world::cell_objects;
+use crate::sim::world::intern_rule_type_ids;
 
 #[test]
 #[ignore = "slow; run when changing what it covers"]
@@ -44,7 +45,7 @@ fn debris_contact_matches_original_tree_damage_gates_radius_and_retirement() {
             config.warhead = None;
         }
         let mut sim = Simulation::with_seed(1);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
         crate::sim::terrain_spawn::construct_terrain_objects(

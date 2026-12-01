@@ -369,6 +369,33 @@ impl<'a> MapInput<'a> {
             },
         }
     }
+
+    /// The browser build's [`Self::from_asset`], for a file resolved
+    /// without its archive keeping it: the same bytes and source.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    fn from_unkept(
+        logical_name: String,
+        file: crate::assets::asset_manager::UnkeptAssetFile<'a>,
+    ) -> Self {
+        use crate::assets::asset_manager::UnkeptAssetFile;
+        match file {
+            UnkeptAssetFile::Loose(file) => Self::from_asset(logical_name, file),
+            UnkeptAssetFile::Mix {
+                bytes,
+                source_archive,
+                entry_id,
+            } => Self {
+                source: LoadedMapSource::Mix {
+                    logical_name,
+                    source_archive: source_archive.to_owned(),
+                    entry_id,
+                    payload_len: bytes.len(),
+                    source_sha256: sha256_hex(&bytes),
+                },
+                bytes: Cow::Owned(bytes.to_vec()),
+            },
+        }
+    }
 }
 
 static DOWNLOADED_MAPS_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -542,14 +569,13 @@ fn read_loose_map_input_bounded(path: &Path, limit: Option<usize>) -> Result<Map
         bytes
     };
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    let bytes = {
-        let shared = crate::util::file_system::read_shared(path)?;
+    let bytes = crate::util::file_system::read_admitted(path, |len| -> Result<()> {
         anyhow::ensure!(
-            limit.is_none_or(|limit| shared.len() <= limit),
+            limit.is_none_or(|limit| len <= limit as u64),
             "map exceeds transfer size limit"
         );
-        shared.to_vec()
-    };
+        Ok(())
+    })?;
     anyhow::ensure!(
         limit.is_none_or(|limit| bytes.len() <= limit),
         "map exceeds transfer size limit"
@@ -729,6 +755,7 @@ fn load_map_input_with_assets<T>(
         Ok(value) => Ok(value),
         Err(local_err) => {
             let candidates = asset_map_candidates(map_name);
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             for candidate in &candidates {
                 let file = assets
                     .resolve_file_with_limit(candidate, limit)
@@ -740,6 +767,23 @@ fn load_map_input_with_assets<T>(
                     })?;
                 if let Some(file) = file {
                     return decode(MapInput::from_asset(candidate.to_owned(), file));
+                }
+            }
+            // The browser build's archives do not keep a map read here: each
+            // read is one decode (a Choose Map row, a match's load), and the
+            // retail archives hold hundreds of maps.
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            for candidate in &candidates {
+                let file = assets
+                    .resolve_file_unkept_with_limit(candidate, limit)
+                    .map_err(|error| match error {
+                        AssetError::ReadLimitExceeded { .. } => {
+                            anyhow::anyhow!("map exceeds transfer size limit")
+                        }
+                        error => error.into(),
+                    })?;
+                if let Some(file) = file {
+                    return decode(MapInput::from_unkept(candidate.to_owned(), file));
                 }
             }
             if let Some((name, bytes)) = candidates

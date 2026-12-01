@@ -220,10 +220,10 @@ version may make another map from the same code, which the digest check then rep
 
 In the browser, `generate_map(input)` takes the code or the `.SED` text and returns a promise of
 `{ report, bytes }`: `report` is the JSON line above and `bytes` the file. It reads the retail files
-imported with `import_file`, never a mod, and rejects with an `Error` saying what is wrong. Call it
-before a launch or between launches, as `probe`. On the threaded package, once the host has awaited
-`initThreadPool`, it runs on a pool worker and the page's thread goes on; otherwise it runs on the
-page's thread, which it holds until the map is made.
+mounted with `mount_retail`, never a mod, and rejects with an `Error` saying what is wrong. Call it
+before a launch or between launches, as `probe`. It runs on the page's thread, which it holds until
+the map is made, on the threaded package too: only that thread reads the retail files
+([Game files](wasm.md#game-files)).
 
 ## Watching
 

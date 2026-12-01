@@ -12,6 +12,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 use crate::rules::retail_ini_fixture::retail_rules_and_art;
 use crate::rules::terrain_rules::TerrainRules;
+use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::components::{DriveCoord, NavTargetRef, TrackProgress};
 use crate::sim::door::{DoorClass, DoorPhase};
 use crate::sim::game_entity::GameEntity;
@@ -19,10 +20,18 @@ use crate::sim::house_state::HouseState;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
 use crate::sim::movement::DriveLocomotionRuntime;
+use crate::sim::movement::path_batch::batch_path_searches;
+use crate::sim::movement::path_batch::path_batch_stats;
 use crate::sim::movement::{PerCellReason, factory_exit_track_coordinate, ground_pose};
 use crate::sim::radio::{self, RadioMessage, RadioPayload};
 use crate::sim::rng::SimRng;
 use crate::sim::timer::CdTimer;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::world_orders::entry_click_action;
 use crate::util::fixed_math::SimFixed;
 use serde_json::{Value, json};
 
@@ -323,8 +332,8 @@ struct Fixture {
 
 fn fixture(rules: &RuleSet, ini: &IniFile) -> Fixture {
     let mut sim = Simulation::with_seed(0);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     let terrain_rules = TerrainRules::from_ini(ini);
     let road = terrain_rules.semantics_for_land_type(1).unwrap();
     let cells = (0..128)
@@ -339,7 +348,17 @@ fn fixture(rules: &RuleSet, ini: &IniFile) -> Fixture {
             })
         })
         .collect();
-    sim.install_resolved_terrain_for_new_map(ResolvedTerrainGrid::from_cells(128, 128, cells));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        ResolvedTerrainGrid::from_cells(128, 128, cells),
+    );
     *sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
         base: 0,
         off_fc: -128,
@@ -911,8 +930,8 @@ fn stock_naval_unload_leaves_match_original_mission_door_slots_and_rng() {
                 .game_options_mut_for_test()
                 .apply_in_game_speed(int(&before["game_speed"]) as u8)
         );
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         let owner = sim.interner.intern("Americans");
         sim.houses
             .register(HouseState::new(owner, 0, None, true, 50_000, 10));
@@ -1014,9 +1033,38 @@ fn stock_naval_unload_leaves_match_original_mission_door_slots_and_rng() {
             let Some(name) = slot["type"].as_str() else {
                 continue;
             };
-            let id = sim
-                .set_building_anim_slot(yard, int(&slot["slot"]) as u8, false, false, 0, &rules)
-                .unwrap();
+            let id = set_building_anim_slot(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                yard,
+                int(&slot["slot"]) as u8,
+                false,
+                false,
+                0,
+                &rules,
+            )
+            .unwrap();
             assert_eq!(sim.interner.resolve(sim.anim(id).unwrap().type_id()), name);
             let prior = before["selected_anims"]
                 .as_array()
@@ -1154,7 +1202,7 @@ fn original_harvester_and_weeder_primary_controls_use_shared_mission_authority()
                 .entities
                 .get(fixture.product)
                 .unwrap()
-                .miner,
+                .miner(),
         )
         .unwrap();
         fixture
@@ -1177,7 +1225,7 @@ fn original_harvester_and_weeder_primary_controls_use_shared_mission_authority()
                     .entities
                     .get(fixture.product)
                     .unwrap()
-                    .miner
+                    .miner()
             )
             .unwrap(),
             miner,
@@ -1408,8 +1456,8 @@ fn retail_factory_guard_clears_its_exit_after_idle_entry() {
         assert_eq!(factory_type.has_stupid_guard_mode, !authored);
         assert!(factory_type.primary().is_none());
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x0044_993B, 48);
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         let factory = sim
             .spawn_object("GAWEAP", "Americans", 15, 15, 0, &rules)
             .unwrap();
@@ -1582,14 +1630,13 @@ fn a_chrono_miner_leaves_the_war_factory_on_the_bay_track() {
     };
     let rules = retail.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x0044_DFAD, 48);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     sim.session
         .set_current_house_for_test(sim.interner.get("Americans"));
-    let grid = sim
-        .path_grid_snapshot()
+    let grid = path_grid_snapshot(&sim.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     let factory = sim
@@ -1649,7 +1696,7 @@ fn a_chrono_miner_leaves_the_war_factory_on_the_bay_track() {
 
     let mut on_track = false;
     for _ in 0..600 {
-        let commands = sim.take_due_commands();
+        let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
         sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
         if active(&sim) == LocomotorKind::Drive && bay_track(&sim) {
             on_track = true;
@@ -1661,7 +1708,7 @@ fn a_chrono_miner_leaves_the_war_factory_on_the_bay_track() {
     // Past the bay the Drive stops and ends back onto the Teleport.
     let mut teleport_again = false;
     for _ in 0..600 {
-        let commands = sim.take_due_commands();
+        let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
         sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
         if active(&sim) == LocomotorKind::Teleport {
             teleport_again = true;
@@ -1695,9 +1742,9 @@ fn a_factory_product_reconnects_to_its_ordered_transport_after_clearance() {
     let rules = retail.rules;
     let mut sim = Simulation::with_seed(0x0073_A981);
     // The graphical match loader enables this movement mode too.
-    sim.batch_path_searches();
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    batch_path_searches(&mut sim.path_batch);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     sim.session.game_options_mut_for_test().short_game = false;
@@ -1735,7 +1782,7 @@ fn a_factory_product_reconnects_to_its_ordered_transport_after_clearance() {
     // identify which Foot supplied the work or compare route timing.
     let saw_batch_search = std::cell::Cell::new(false);
     let frame = |sim: &mut Simulation, command: Option<Command>| {
-        let mut commands = sim.take_due_commands();
+        let mut commands = take_due_commands(&sim.session, &mut sim.pending_commands);
         if let Some(command) = command {
             commands.push(CommandEnvelope::new(owner, sim.session.tick() + 1, command));
         }
@@ -1752,10 +1799,7 @@ fn a_factory_product_reconnects_to_its_ordered_transport_after_clearance() {
             )
             .expect("ordinary local production frame");
         assert!(output.tick.frame_committed);
-        if sim
-            .path_batch_stats()
-            .is_some_and(|stats| stats.searched > 0)
-        {
+        if path_batch_stats(sim.path_batch.as_ref()).is_some_and(|stats| stats.searched > 0) {
             saw_batch_search.set(true);
         }
     };
@@ -1805,7 +1849,20 @@ fn a_factory_product_reconnects_to_its_ordered_transport_after_clearance() {
         destination: Some(TargetKind::Entity(transport)),
     };
     assert_eq!(
-        sim.entry_click_action(product, transport, EntryBaseAction::Select, &rules),
+        entry_click_action(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            &sim.ares_tunnels,
+            product,
+            transport,
+            EntryBaseAction::Select,
+            &rules
+        ),
         Some(EntryClickAction::Enter)
     );
     let head = bay_head(&sim, product).unwrap();
@@ -1946,16 +2003,15 @@ fn a_factory_captured_while_its_door_opens_still_lets_the_product_out() {
     let rules = retail.rules;
     for capture_after in [1usize, 20] {
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x0044_8260, 48);
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         sim.session.set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
         );
         sim.session
             .set_current_house_for_test(sim.interner.get("Americans"));
         sim.session.game_options_mut_for_test().short_game = false;
-        let grid = sim
-            .path_grid_snapshot()
+        let grid = path_grid_snapshot(&sim.path_grid)
             .map(|grid| (*grid).clone())
             .unwrap();
         let factory = sim
@@ -1991,7 +2047,7 @@ fn a_factory_captured_while_its_door_opens_still_lets_the_product_out() {
             crate::sim::ai_base_building::BuildingExit::Placed
         ));
         let tick = |sim: &mut Simulation| {
-            let commands = sim.take_due_commands();
+            let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
             sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
         };
         for _ in 0..capture_after {

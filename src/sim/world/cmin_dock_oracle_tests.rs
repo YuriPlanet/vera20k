@@ -41,6 +41,8 @@ use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::miner::{CargoBale, MinerState, ResourceType};
 use crate::sim::movement::fresh_oracle_seam::{self, FreshCallRecord};
+use crate::sim::movement::set_unit_null_destination;
+use crate::sim::movement::teleport_movement::teleport_move_to;
 use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
 use crate::sim::radio;
 use crate::sim::world::SimSoundEvent;
@@ -611,11 +613,32 @@ fn unit_setter_teleporter_arm_matches_the_original_assign_destination() {
                 );
             }
             None => {
-                s.sim.set_unit_null_destination(
+                set_unit_null_destination(
+                    s.sim.playfield_bounds(),
+                    s.sim.playfield_size_height(),
+                    s.sim.object_placement_scope_depth(),
+                    &mut s.sim.substrate,
+                    &mut s.sim.interner,
+                    &s.sim.terrain_objects,
+                    &s.sim.session,
+                    &s.sim.debug_tools,
+                    &mut s.sim.scenario_rng,
+                    &s.sim.fog,
+                    &s.sim.house_alliances,
+                    &mut s.sim.lifecycle_test_events,
+                    &mut s.sim.sound_events,
+                    &s.sim.team_script_vm,
+                    &s.sim.houses,
+                    s.sim.zone_grid.as_ref(),
+                    &s.sim.path_grid,
+                    &s.sim.resolved_terrain,
+                    &s.sim.shared_cell_dummy,
+                    s.sim.overlay_grid.as_ref(),
+                    &s.sim.ares_firestorm,
+                    &s.sim.ares_tunnels,
+                    &s.sim.trigger_runtime,
                     s.miner,
                     &s.rules,
-                    None,
-                    &mut crate::sim::world::FrameEffects::default(),
                 );
             }
         }
@@ -708,20 +731,41 @@ fn teleport_move_to_guards_match_the_original_refusals() {
         let context = input["name"].as_str().unwrap().to_string();
         let mut s = cmin_scene(input);
         assert!(
-            !s.sim
-                .teleport_move_to(
-                    s.miner,
-                    crate::sim::movement::target_cell_coord(
-                        cell(&input["dest"]).0,
-                        cell(&input["dest"]).1,
-                        None
-                    ),
-                    &s.rules,
-                    true,
-                    None,
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap(),
+            !teleport_move_to(
+                s.sim.playfield_bounds(),
+                s.sim.playfield_size_height(),
+                s.sim.object_placement_scope_depth(),
+                &mut s.sim.substrate,
+                &mut s.sim.interner,
+                &s.sim.terrain_objects,
+                &s.sim.session,
+                &s.sim.debug_tools,
+                &mut s.sim.scenario_rng,
+                &s.sim.fog,
+                &s.sim.house_alliances,
+                &mut s.sim.lifecycle_test_events,
+                &mut s.sim.sound_events,
+                &s.sim.team_script_vm,
+                &s.sim.houses,
+                s.sim.zone_grid.as_ref(),
+                &s.sim.path_grid,
+                &s.sim.resolved_terrain,
+                &s.sim.shared_cell_dummy,
+                s.sim.overlay_grid.as_ref(),
+                &s.sim.ares_firestorm,
+                &s.sim.ares_tunnels,
+                &s.sim.trigger_runtime,
+                s.miner,
+                crate::sim::movement::target_cell_coord(
+                    cell(&input["dest"]).0,
+                    cell(&input["dest"]).1,
+                    None
+                ),
+                &s.rules,
+                true,
+                None,
+            )
+            .unwrap(),
             "{context}: refused"
         );
         // The warp-in row's prestate is a running delay, not a request.
@@ -748,16 +792,37 @@ fn teleport_warp_matches_the_original_process() {
         let frame = s.sim.session.binary_frame();
         let dest = cell(&input["dest"]);
         assert!(
-            s.sim
-                .teleport_move_to(
-                    s.miner,
-                    crate::sim::movement::target_cell_coord(dest.0, dest.1, None),
-                    &s.rules,
-                    harvester,
-                    None,
-                    &mut crate::sim::world::FrameEffects::default()
-                )
-                .unwrap()
+            teleport_move_to(
+                s.sim.playfield_bounds(),
+                s.sim.playfield_size_height(),
+                s.sim.object_placement_scope_depth(),
+                &mut s.sim.substrate,
+                &mut s.sim.interner,
+                &s.sim.terrain_objects,
+                &s.sim.session,
+                &s.sim.debug_tools,
+                &mut s.sim.scenario_rng,
+                &s.sim.fog,
+                &s.sim.house_alliances,
+                &mut s.sim.lifecycle_test_events,
+                &mut s.sim.sound_events,
+                &s.sim.team_script_vm,
+                &s.sim.houses,
+                s.sim.zone_grid.as_ref(),
+                &s.sim.path_grid,
+                &s.sim.resolved_terrain,
+                &s.sim.shared_cell_dummy,
+                s.sim.overlay_grid.as_ref(),
+                &s.sim.ares_firestorm,
+                &s.sim.ares_tunnels,
+                &s.sim.trigger_runtime,
+                s.miner,
+                crate::sim::movement::target_cell_coord(dest.0, dest.1, None),
+                &s.rules,
+                harvester,
+                None
+            )
+            .unwrap()
         );
         {
             let entity = s.sim.substrate.entities.get_mut(s.miner).unwrap();
@@ -872,18 +937,25 @@ fn teleport_warp_matches_the_original_process() {
 
 /// Full cargo for the return states; state 0 starts empty, as the fixture.
 fn fill(s: &mut Scene, status: u64) {
-    let entity = s.sim.substrate.entities.get_mut(s.miner).unwrap();
-    let miner = entity.miner.as_mut().unwrap();
     if status != 0 {
-        miner.set_cargo_for_test(vec![
-            CargoBale {
-                tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
-                resource_type: ResourceType::Ore,
-                value: 25,
-            };
-            usize::from(miner.capacity_bales())
-        ]);
+        let capacity = s
+            .sim
+            .substrate
+            .miner(s.miner)
+            .expect("miner component")
+            .capacity_bales();
+        s.sim.substrate.update_miner(s.miner, |record| {
+            record.set_cargo_for_test(vec![
+                CargoBale {
+                    tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
+                    resource_type: ResourceType::Ore,
+                    value: 25,
+                };
+                usize::from(capacity)
+            ]);
+        });
     }
+    let entity = s.sim.substrate.entities.get_mut(s.miner).unwrap();
     entity.mission.set_handler_state(match status {
         0 => MinerState::SearchOre.cursor(),
         3 => MinerState::Dock.cursor(),

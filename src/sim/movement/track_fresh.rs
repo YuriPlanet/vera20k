@@ -26,10 +26,13 @@
 //!   refuses. Frequency: Ares EMP; a death counter only on a modded
 //!   `Crashable=` `DeathFrames=` Unit, whose Health of 0 stops the missions
 //!   that would move it. Risk: modded EMP.
-//! - Crates (`CellClass::PickupCrate 0x481A00` at `0x4B405D` and
-//!   `0x4B46E6`) run through [`Simulation::pickup_crate_at`]; a host called
-//!   without the OverlayType table answers as a cell without a crate (the
-//!   native early exit `0x481A39`). Production always binds it.
+//! - Crates (`CellClass::PickupCrate 0x481A00`): the call at `0x4B405D` runs
+//!   through [`Simulation::pickup_crate_at`]; the finalize tail's
+//!   (`0x4B46E6`) is left for the world
+//!   ([`crate::sim::movement::track_host::leave_crate_pickup`], sim-scale
+//!   deviation). Without the OverlayType table either answers as a cell
+//!   without a crate (the native early exit `0x481A39`). Production always
+//!   binds it.
 //! - Terrain blockers retain the actual Object target through the shared
 //!   code-4/5 Override arm (4B3B8D..4B3BE9). The ordinary route must first
 //!   admit that cell; a blocked zone can reject a destination before this arm.
@@ -42,7 +45,7 @@
 //!
 //! A tube word at the path head returns here (`0x4B3298`, and `0x4B2F45`
 //! after a found route); the Process_Track after it enters the tube
-//! ([`Simulation::track_tube_head`]).
+//! ([`crate::sim::movement::tube_movement::track_tube_head`]).
 
 use super::foot_path::{FindPathResult, FootPathOutcome, coord_cell};
 use super::ground_pose;
@@ -56,10 +59,12 @@ use super::track_path::{clear_track_head, track_destination, track_destination_o
 use super::track_process::TrackFamily;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::mission_data::MissionType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_kernel::native_xyz_distance;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -67,21 +72,38 @@ use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::cell_contact::uncloak_contacts_at_cell;
+use crate::sim::movement::foot_mark::foot_mark_put;
+use crate::sim::movement::foot_mark::foot_mark_query_lift;
+use crate::sim::movement::foot_mark::foot_mark_query_restore;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::path_batch::answered_recursion;
 use crate::sim::movement::path_batch::batched_code2_urgency;
+use crate::sim::movement::scatter::scatter_cell_objects;
+use crate::sim::movement::track_host::leave_crate_pickup;
+use crate::sim::movement::track_path::assign_null_destination;
 use crate::sim::movement::track_path::track_owner_alive;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::cell_overlay;
+use crate::sim::world::foot_can_enter;
+use crate::sim::world::gated::DebugTools;
 use crate::util::direction::TUBE_STEP_DIRECTION;
 use crate::util::lepton::{BRIDGE_DECK_HEIGHT_LEVELS, GROUND_LEVEL_HEIGHT_LEPTONS};
 
@@ -217,7 +239,7 @@ impl Simulation {
             return Ok(false);
         }
         //4B271F..4B273E: launched missiles out (+2D0, 0x6B7D80).
-        if actor.spawn_manager.as_ref().is_some_and(|manager| {
+        if actor.spawn_manager().is_some_and(|manager| {
             manager.count_launched_missiles(&self.substrate.entities, call.rules, &self.interner)
                 > 0
         }) {
@@ -375,7 +397,12 @@ impl Simulation {
         }
         //4B33B3..4B33FA: an allied gate that is not open yet holds the Foot.
         if !crate::sim::gate_runtime::request_gate_open_for_cell(
-            self,
+            &mut self.substrate,
+            &self.interner,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             (cell.0 as u16, cell.1 as u16),
             id,
             rules,
@@ -402,30 +429,127 @@ impl Simulation {
         // The pair scopes the entry question to the candidate Cell. When that
         // Cell is not the one the mark holds, nothing reads the unmarked
         // state, so the pair's two Recalcs only round-trip
-        // (`foot_mark_query_scope`).
+        // (`foot_mark_query_lift`, `foot_mark_query_restore`).
         let code = if coord_cell(location) == cell {
-            self.foot_mark_remove(
+            foot_mark_remove(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
                 id,
                 rules,
                 Some(call.rules.overlay_registry()),
-                &mut call.frame_effects,
             );
-            let code = self.track_can_enter(id, rules, cell, direction, height)?;
-            self.foot_mark_put(
+            let code = track_can_enter(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                id,
+                rules,
+                cell,
+                direction,
+                height,
+            )?;
+            foot_mark_put(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                &mut self.power_states,
+                &self.trigger_runtime,
                 id,
                 rules,
                 Some(call.rules.overlay_registry()),
-                &mut call.frame_effects,
             );
             code
         } else {
-            self.foot_mark_query_scope(
+            let registry = Some(call.rules.overlay_registry());
+            let marked = foot_mark_query_lift(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
                 id,
                 rules,
-                Some(call.rules.overlay_registry()),
-                &mut call.frame_effects,
-                |sim| sim.track_can_enter(id, rules, cell, direction, height),
-            )?
+                registry,
+            );
+            let code = track_can_enter(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                id,
+                rules,
+                cell,
+                direction,
+                height,
+            );
+            foot_mark_query_restore(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                id,
+                rules,
+                registry,
+                marked,
+            );
+            code?
         };
         let object = track_object(&self.substrate.entities, &self.interner, id, rules)?;
         let overlay = track_overlay(
@@ -485,7 +609,12 @@ impl Simulation {
             FreshDispatch::Gate { .. } => {
                 //4B35EC..4B3602: the gate question, answer discarded.
                 let _ = crate::sim::gate_runtime::request_gate_open_for_cell(
-                    self,
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
                     (cell.0 as u16, cell.1 as u16),
                     id,
                     rules,
@@ -541,13 +670,18 @@ impl Simulation {
                     }
                 } else {
                     //4B38B3..4B393A: Scatter_Objects(Null, 1, 1, deck).
-                    self.scatter_blocked_track_cell(
+                    scatter_blocked_track_cell(
+                        &self.substrate.occupancy,
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.interner,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
                         id,
                         cell,
                         rules,
-                        Some(call.rules.overlay_registry()),
-                        &mut call.frame_effects,
-                    )?;
+                    );
+                    self.apply_call_follow_ups(rules, &mut call.frame_effects);
                 }
                 self.substrate.track_first_rejected_tail(id);
                 Ok(false)
@@ -661,12 +795,34 @@ impl Simulation {
             return Ok(false);
         }
         //4B3A3E..4B3A56: SetDestination(NULL, 1).
-        self.assign_null_destination(
+        assign_null_destination(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
             id,
             rules,
-            Some(rules.overlay_registry()),
-            &mut call.frame_effects,
         );
+        self.apply_call_follow_ups(rules, &mut call.frame_effects);
         Ok(false)
     }
 
@@ -690,9 +846,31 @@ impl Simulation {
         let road = fixed_deck == Some(height) || (height - level).abs() >= 2;
         let height2 = if road { height } else { level };
         //4B3C8D..4B3E21: publish the target speed fraction.
-        self.publish_fresh_speed(id, cell, road, rules);
+        publish_fresh_speed(
+            *self.terrain_speed_config(),
+            &mut self.substrate.entities,
+            &self.interner,
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            id,
+            cell,
+            road,
+            rules,
+        );
         //4B3E27..4B3E65: Unit+534(cell, 1), the crusher's pre-entry scatter.
-        self.track_crusher_pre_scatter(call, cell)?;
+        let scattered = track_crusher_pre_scatter(
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            call,
+            cell,
+        );
+        self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
+        scattered?;
         let actor = self
             .substrate
             .entities
@@ -750,12 +928,34 @@ impl Simulation {
                         live_track_destination(&self.substrate.entities, id),
                         rules,
                     )? {
-                        self.assign_null_destination(
+                        assign_null_destination(
+                            self.playfield_bounds(),
+                            self.playfield_size_height(),
+                            self.object_placement_scope_depth(),
+                            &mut self.substrate,
+                            &mut self.interner,
+                            &self.terrain_objects,
+                            &self.session,
+                            &self.debug_tools,
+                            &mut self.scenario_rng,
+                            &self.fog,
+                            &self.house_alliances,
+                            &mut self.lifecycle_test_events,
+                            &mut self.sound_events,
+                            &self.team_script_vm,
+                            &self.houses,
+                            self.zone_grid.as_ref(),
+                            &self.path_grid,
+                            &self.resolved_terrain,
+                            &self.shared_cell_dummy,
+                            self.overlay_grid.as_ref(),
+                            &self.ares_firestorm,
+                            &self.ares_tunnels,
+                            &self.trigger_runtime,
                             id,
                             rules,
-                            Some(rules.overlay_registry()),
-                            &mut call.frame_effects,
                         );
+                        self.apply_call_follow_ups(rules, &mut call.frame_effects);
                     }
                 }
                 second = self
@@ -837,7 +1037,21 @@ impl Simulation {
             .is_some_and(|turn| turn.flags & super::drive_track::TURN_TRACK_TURNS_FLAG != 0);
         if !two_node {
             //4B45F6..4B4609: shift one word, then the finalize tail.
-            return self.track_fresh_finalize(call, Some(candidate), 1, turn_index);
+            let accepted = track_fresh_finalize(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                call,
+                Some(candidate),
+                1,
+                turn_index,
+            );
+            self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
+            return accepted;
         }
         //4B404B..4B4062: the crate question on the first cell.
         let picked = self.pickup_crate_at(
@@ -876,8 +1090,29 @@ impl Simulation {
         let code = match forced_code {
             Some(code) => code,
             None => {
-                let code =
-                    self.track_can_enter(call.id, call.rules, second_cell, second as u8, height2)?;
+                let code = track_can_enter(
+                    self.playfield_bounds(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.fog,
+                    &self.house_alliances,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    call.id,
+                    call.rules,
+                    second_cell,
+                    second as u8,
+                    height2,
+                )?;
                 let overlay = track_overlay(
                     self.resolved_terrain.as_ref(),
                     self.overlay_grid.as_ref(),
@@ -902,17 +1137,47 @@ impl Simulation {
                 //4B45CB..4B45F4: shift two words, Foot+68B = 1, then the
                 //finalize tail.
                 self.substrate.latch_foot_68b(id);
-                self.track_fresh_finalize(call, Some(second_candidate), 2, turn_index)
+                let accepted = track_fresh_finalize(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    call,
+                    Some(second_candidate),
+                    2,
+                    turn_index,
+                );
+                self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
+                accepted
             }
             FreshDispatch::Gate { .. } => {
                 //4B419B..4B41AE: the gate question, answer discarded.
                 let _ = crate::sim::gate_runtime::request_gate_open_for_cell(
-                    self,
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
                     (second_cell.0 as u16, second_cell.1 as u16),
                     id,
                     rules,
                 );
-                self.track_second_refused(call)
+                let refused = track_second_refused(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    call,
+                );
+                self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
+                refused
             }
             FreshDispatch::Retry(retry) => {
                 //4B420B..4B4219: recurse with arg3 = 1, nothing cleared.
@@ -950,15 +1215,31 @@ impl Simulation {
                     }
                 } else {
                     //4B43D0..4B4437: Scatter_Objects on the second cell.
-                    self.scatter_blocked_track_cell(
+                    scatter_blocked_track_cell(
+                        &self.substrate.occupancy,
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.interner,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
                         id,
                         second_cell,
                         rules,
-                        Some(call.rules.overlay_registry()),
-                        &mut call.frame_effects,
-                    )?;
+                    );
+                    self.apply_call_follow_ups(rules, &mut call.frame_effects);
                 }
-                self.track_second_refused(call)
+                let refused = track_second_refused(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    call,
+                );
+                self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
+                refused
             }
             FreshDispatch::UncloakContacts { retry } => {
                 //4B444A..4B4485: ground contact callbacks, then recursion.
@@ -1002,107 +1283,165 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// 0x4B41B3..0x4B41E7 for a refused second candidate that does not
-    /// recurse, then the finalize tail with a null candidate.
-    fn track_second_refused(&mut self, call: &mut FreshCall<'_>) -> Result<bool, String> {
-        self.substrate.clear_path_head(call.id);
-        self.substrate.track_retire_selector(call.id);
-        self.track_fresh_finalize(call, None, 0, 0)
+/// 0x4B41B3..0x4B41E7 for a refused second candidate that does not
+/// recurse, then the finalize tail with a null candidate.
+fn track_second_refused(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    call: &mut FreshCall<'_>,
+) -> Result<bool, String> {
+    substrate.clear_path_head(call.id);
+    substrate.track_retire_selector(call.id);
+    track_fresh_finalize(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        path_grid_slot,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlays,
+        call,
+        None,
+        0,
+        0,
+    )
+}
+
+/// 0x4B460C..0x4B4764. `consumed` path words (1 or 2) have been shifted;
+/// a null candidate records Cell (0,0) as the reference and stops.
+fn track_fresh_finalize(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    call: &mut FreshCall<'_>,
+    candidate: Option<DriveCoord>,
+    consumed: usize,
+    turn_index: usize,
+) -> Result<bool, String> {
+    let id = call.id;
+    let actor = substrate
+        .entities
+        .get_mut(id)
+        .ok_or("retired Drive/Ship finalize owner")?;
+    //4B460C..4B4659: +63C = -1 (the shift's terminator), +558 = the
+    //candidate's cell, Foot+68A = 0, class +5C = 0, then the head clears.
+    let reference = candidate.map_or((0, 0), coord_cell);
+    actor.navigation.path_runtime_mut().clear_scold_latch();
+    clear_track_head(actor);
+    let Some(candidate) = candidate else {
+        actor.navigation.path_replay_mut().rebase(reference);
+        return substrate.track_finalize_stop(id);
+    };
+    actor
+        .navigation
+        .path_replay_mut()
+        .accept(reference, consumed);
+    //4B46C3..4B46D7: install the selector and head (+63 = 1).
+    if let Some(loco) = actor.locomotor.as_mut() {
+        super::track_head::accept_fresh_progress(loco, turn_index);
+        loco.store_track_head(call.family, Some(candidate));
     }
-
-    /// 0x4B460C..0x4B4764. `consumed` path words (1 or 2) have been shifted;
-    /// a null candidate records Cell (0,0) as the reference and stops.
-    fn track_fresh_finalize(
-        &mut self,
-        call: &mut FreshCall<'_>,
-        candidate: Option<DriveCoord>,
-        consumed: usize,
-        turn_index: usize,
-    ) -> Result<bool, String> {
-        let id = call.id;
-        let actor = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .ok_or("retired Drive/Ship finalize owner")?;
-        //4B460C..4B4659: +63C = -1 (the shift's terminator), +558 = the
-        //candidate's cell, Foot+68A = 0, class +5C = 0, then the head clears.
-        let reference = candidate.map_or((0, 0), coord_cell);
-        actor.navigation.path_runtime_mut().clear_scold_latch();
-        clear_track_head(actor);
-        let Some(candidate) = candidate else {
-            actor.navigation.path_replay_mut().rebase(reference);
-            return self.substrate.track_finalize_stop(id);
-        };
-        actor
-            .navigation
-            .path_replay_mut()
-            .accept(reference, consumed);
-        //4B46C3..4B46D7: install the selector and head (+63 = 1).
-        if let Some(loco) = actor.locomotor.as_mut() {
-            super::track_head::accept_fresh_progress(loco, turn_index);
-            loco.store_track_head(call.family, Some(candidate));
-        }
-        //4B46DF..4B46FA: the crate question on the head, then limbo.
-        let picked = self.pickup_crate_at(
+    //4B46DF..4B46FA: the crate question on the head, left for the world
+    //(sim-scale deviation: native's false answer dropped the head at
+    //4B4716), then limbo.
+    leave_crate_pickup(
+        playfield_bounds,
+        playfield_size_height,
+        &mut substrate.call_follow_ups,
+        resolved_terrain.as_ref(),
+        shared_cell_dummy,
+        overlays,
+        id,
+        reference,
+        Some(call.rules.overlay_registry()),
+    );
+    let actor = substrate
+        .entities
+        .get_mut(id)
+        .ok_or("retired Drive/Ship finalize owner")?;
+    if !actor.lifecycle.in_limbo() {
+        //4B46FC..4B4705: Apply_Track_Occupation_Mode(head, 1).
+        Simulation::track_apply_occupation(
+            &mut *substrate,
+            path_grid_slot,
+            resolved_terrain,
             id,
-            reference,
-            call.rules,
-            Some(call.rules.overlay_registry()),
-            &mut call.frame_effects,
+            call.family,
+            true,
+            call.rules.ares_form(),
         );
-        let actor = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .ok_or("retired Drive/Ship finalize owner")?;
-        if picked && !actor.lifecycle.in_limbo() {
-            //4B46FC..4B4705: Apply_Track_Occupation_Mode(head, 1).
-            Self::track_apply_occupation(
-                &mut self.substrate,
-                &self.path_grid,
-                &self.resolved_terrain,
-                id,
-                call.family,
-                true,
-                call.rules.ares_form(),
-            );
-            return Ok(false);
-        }
-        //4B4716..4B473C: a false answer or a limbo owner: a live owner drops
-        //the head again.
-        if actor.lifecycle.object_alive() {
-            clear_track_head(actor);
-        }
-        self.substrate.track_finalize_stop(id)
+        return Ok(false);
     }
+    //4B4716..4B473C: a limbo owner: a live owner drops the head again.
+    if actor.lifecycle.object_alive() {
+        clear_track_head(actor);
+    }
+    substrate.track_finalize_stop(id)
+}
 
-    /// The live Unit+1AC answer for one candidate, arguments (cell, dir, h, 0, 1).
-    fn track_can_enter(
-        &self,
-        id: u64,
-        rules: &RuleSet,
-        cell: (i16, i16),
-        direction: u8,
-        height: i32,
-    ) -> Result<u8, String> {
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("Drive/Ship candidate query requires map cells")?;
-        let native_cell = terrain.native_cell_identity(cell);
-        self.foot_can_enter(
-            id,
-            native_cell,
-            InfantryEntryArgs {
-                direction: i32::from(direction),
-                height,
-                previous_cell: None,
-            },
-            rules,
-        )
-    }
+/// The live Unit+1AC answer for one candidate, arguments (cell, dir, h, 0, 1).
+fn track_can_enter(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    id: u64,
+    rules: &RuleSet,
+    cell: (i16, i16),
+    direction: u8,
+    height: i32,
+) -> Result<u8, String> {
+    let terrain = resolved_terrain.ok_or("Drive/Ship candidate query requires map cells")?;
+    let native_cell = terrain.native_cell_identity(cell);
+    foot_can_enter(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        id,
+        native_cell,
+        InfantryEntryArgs {
+            direction: i32::from(direction),
+            height,
+            previous_cell: None,
+        },
+        rules,
+    )
 }
 
 fn track_object<'r>(
@@ -1153,39 +1492,45 @@ fn track_cell_levels(
     ))
 }
 
-impl Simulation {
-    /// 0x4B3C8D..0x4B3E21: publish the admitted candidate's target speed.
-    fn publish_fresh_speed(&mut self, id: u64, cell: (i16, i16), road: bool, rules: &RuleSet) {
-        if cell.0 < 0 || cell.1 < 0 {
-            return;
-        }
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return;
-        };
-        let Some(strength) = self
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|actor| self.interner.object_type(actor.type_ref(), rules))
-            .map(|object| object.strength)
-        else {
-            return;
-        };
-        let terrain_speed = *self.terrain_speed_config();
-        let Some(actor) = self.substrate.entities.get_mut(id) else {
-            return;
-        };
-        super::track_speed::publish_fresh_track_target(
-            actor,
-            strength,
-            rules,
-            terrain,
-            self.path_grid.as_deref(),
-            &terrain_speed,
-            (cell.0 as u16, cell.1 as u16),
-            road,
-        );
+/// 0x4B3C8D..0x4B3E21: publish the admitted candidate's target speed.
+fn publish_fresh_speed(
+    terrain_speed_config: TerrainSpeedConfig,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    path_grid: Option<&PathGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    cell: (i16, i16),
+    road: bool,
+    rules: &RuleSet,
+) {
+    if cell.0 < 0 || cell.1 < 0 {
+        return;
     }
+    let Some(terrain) = resolved_terrain else {
+        return;
+    };
+    let Some(strength) = entities
+        .get(id)
+        .and_then(|actor| interner.object_type(actor.type_ref(), rules))
+        .map(|object| object.strength)
+    else {
+        return;
+    };
+    let terrain_speed = *&terrain_speed_config;
+    let Some(actor) = entities.get_mut(id) else {
+        return;
+    };
+    super::track_speed::publish_fresh_track_target(
+        actor,
+        strength,
+        rules,
+        terrain,
+        path_grid,
+        &terrain_speed,
+        (cell.0 as u16, cell.1 as u16),
+        road,
+    );
 }
 
 /// The live Destination (+34) that 0x4B3E89 reads and 0x4B39D6 / 0x4B3E8F
@@ -1267,155 +1612,191 @@ pub(super) fn track_stop_band(
     cells.land_type(current) != i32::from(LAND_TUNNEL)
 }
 
-impl Simulation {
-    /// Scatter_Objects(Null, 1, 1, deck) on a refused `cell` (fresh
-    /// 0x4B38B3..0x4B393A and 0x4B43D0..0x4B4437, the continuation's ally
-    /// arm 0x4B2D68..0x4B2DC0): the deck list when the Cell is structural and
-    /// the Foot (Unit+9C) is at or above a fixed deck, or (with no fixed deck)
-    /// more than two levels from the Cell's ground level.
-    pub(super) fn scatter_blocked_track_cell(
-        &mut self,
-        id: u64,
-        cell: (i16, i16),
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
-        self.scatter_blocked_track_list(id, cell, cell, rules, registry, frame_effects)
-    }
+/// Scatter_Objects(Null, 1, 1, deck) on a refused `cell` (fresh
+/// 0x4B38B3..0x4B393A and 0x4B43D0..0x4B4437, the continuation's ally
+/// arm 0x4B2D68..0x4B2DC0): the deck list when the Cell is structural and
+/// the Foot (Unit+9C) is at or above a fixed deck, or (with no fixed deck)
+/// more than two levels from the Cell's ground level.
+pub(super) fn scatter_blocked_track_cell(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    cell: (i16, i16),
+    rules: &RuleSet,
+) {
+    scatter_blocked_track_list(
+        occupancy,
+        entities,
+        call_follow_ups,
+        interner,
+        houses,
+        terrain,
+        id,
+        cell,
+        cell,
+        rules,
+    );
+}
 
-    /// The same call with the deck flag read from `deck_cell` and the
-    /// objects taken from `list_cell`, which only the chain arm separates
-    /// (`0x004B1EC0..0x004B1F43`).
-    pub(super) fn scatter_blocked_track_list(
-        &mut self,
-        id: u64,
-        deck_cell: (i16, i16),
-        list_cell: (i16, i16),
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return Ok(());
-        };
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return Ok(());
-        };
-        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        let native = cells.lookup(deck_cell);
-        let level = i32::from(cells.ground_fields(native).0 as i8);
-        let location = ground_pose::position_world_coord(&actor.position);
-        let deck = cells.flags(native) & 0x100 != 0
-            && ground_pose::corrected_deck_z(terrain, native).map_or_else(
-                || (location.z / GROUND_LEVEL_HEIGHT_LEPTONS - level).abs() > 2,
-                |deck_z| location.z >= deck_z,
-            );
-        self.scatter_cell_contacts(list_cell, deck, true, rules, registry, frame_effects)
-    }
+/// The same call with the deck flag read from `deck_cell` and the
+/// objects taken from `list_cell`, which only the chain arm separates
+/// (`0x004B1EC0..0x004B1F43`). Each Scatter is left for the world caller,
+/// which makes them right after this returns.
+pub(super) fn scatter_blocked_track_list(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    deck_cell: (i16, i16),
+    list_cell: (i16, i16),
+    rules: &RuleSet,
+) {
+    let Some(terrain) = resolved_terrain else {
+        return;
+    };
+    let Some(actor) = entities.get(id) else {
+        return;
+    };
+    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+    let native = cells.lookup(deck_cell);
+    let level = i32::from(cells.ground_fields(native).0 as i8);
+    let location = ground_pose::position_world_coord(&actor.position);
+    let deck = cells.flags(native) & 0x100 != 0
+        && ground_pose::corrected_deck_z(terrain, native).map_or_else(
+            || (location.z / GROUND_LEVEL_HEIGHT_LEPTONS - level).abs() > 2,
+            |deck_z| location.z >= deck_z,
+        );
+    scatter_cell_contacts(
+        occupancy,
+        entities,
+        &mut *call_follow_ups,
+        interner,
+        houses,
+        list_cell,
+        deck,
+        true,
+        rules,
+    );
+}
 
-    /// `CellClass::Scatter_Objects(null, 1, no_kidding, deck)` on `cell`
-    /// ([`Self::scatter_cell_objects`]); also the computer's site clearing
-    /// (`sim::build_site::flush_for_placement`). The receivers' bridge-state
-    /// answer is dropped: only an Engineer arriving at a BridgeRepairHut cell
-    /// sets it, and a receiver's one Process walks toward a cell FNPC or the
-    /// neighbour search found passable, which a hut cell is not.
-    pub(crate) fn scatter_cell_contacts(
-        &mut self,
-        cell: (i16, i16),
-        deck: bool,
-        no_kidding: bool,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
-        #[cfg(test)]
-        if super::fresh_oracle_seam::substitute(
-            super::fresh_oracle_seam::FreshCallRecord::Scatter {
-                cell,
-                no_kidding,
-                deck,
-            },
-        ) {
-            return Ok(());
-        }
-        if cell.0 < 0 || cell.1 < 0 {
-            return Ok(());
-        }
-        self.scatter_cell_objects(
-            (cell.0 as u16, cell.1 as u16),
-            if deck {
-                MovementLayer::Bridge
-            } else {
-                MovementLayer::Ground
-            },
-            None,
-            super::ScatterFlags::new(true, no_kidding),
-            rules,
-            registry,
-            frame_effects,
-        )?;
-        Ok(())
+/// `CellClass::Scatter_Objects(null, 1, no_kidding, deck)` on `cell`
+/// ([`Self::scatter_cell_objects`]); also the computer's site clearing
+/// (`sim::build_site::flush_for_placement`). Each Scatter is left for the
+/// world caller, which makes them right after this returns.
+pub(crate) fn scatter_cell_contacts(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    houses: &Houses,
+    cell: (i16, i16),
+    deck: bool,
+    no_kidding: bool,
+    rules: &RuleSet,
+) {
+    #[cfg(test)]
+    if super::fresh_oracle_seam::substitute(super::fresh_oracle_seam::FreshCallRecord::Scatter {
+        cell,
+        no_kidding,
+        deck,
+    }) {
+        return;
     }
-
-    /// Unit+534(cell, 1) = 0x7416A0 with its second argument set: a Crusher
-    /// (Type+D28 or ability 0x11) scatters a Cell holding infantry (raw
-    /// +124/+128 & 0x1F) without force. The deck list applies on a structural
-    /// Cell the Foot rides or reaches from four levels above.
-    fn track_crusher_pre_scatter(
-        &mut self,
-        call: &mut FreshCall<'_>,
-        cell: (i16, i16),
-    ) -> Result<(), String> {
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return Ok(());
-        };
-        let Some(actor) = self.substrate.entities.get(call.id) else {
-            return Ok(());
-        };
-        let Some(object) = self.interner.object_type(actor.type_ref(), call.rules) else {
-            return Ok(());
-        };
-        //Type+D28, or HasWeaponAbility(0x11) by rank (0x70D0D0).
-        let crusher =
-            crate::sim::combat::veterancy::is_crusher(actor.veterancy.rank_kind(), object);
-        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        let native = cells.lookup(cell);
-        let deck = cells.flags(native) & 0x100 != 0 && {
-            let level = i32::from(cells.ground_fields(native).0 as i8);
-            let location = ground_pose::position_world_coord(&actor.position);
-            let here = cells.lookup_world(location.x, location.y);
-            let deck_level = terrain
-                .corrected_high_bridge_deck_at(native)
-                .map_or(level + BRIDGE_DECK_HEIGHT_LEVELS, i32::from);
-            actor.on_bridge() || i32::from(cells.ground_fields(here).0 as i8) == deck_level
-        };
-        if !crusher {
-            return Ok(());
-        }
-        let layer = if deck {
+    if cell.0 < 0 || cell.1 < 0 {
+        return;
+    }
+    scatter_cell_objects(
+        occupancy,
+        entities,
+        call_follow_ups,
+        interner,
+        houses,
+        (cell.0 as u16, cell.1 as u16),
+        if deck {
             MovementLayer::Bridge
         } else {
             MovementLayer::Ground
-        };
-        let infantry = self.substrate.raw_cell_occupation.bits_at(
-            crate::sim::occupancy::RawCellKey::from_native(terrain, native),
-            layer,
-        ) & 0x1F
-            != 0;
-        if infantry {
-            self.scatter_cell_contacts(
-                cell,
-                deck,
-                false,
-                call.rules,
-                Some(call.rules.overlay_registry()),
-                &mut call.frame_effects,
-            )?;
-        }
-        Ok(())
-    }
+        },
+        None,
+        super::ScatterFlags::new(true, no_kidding),
+        rules,
+    );
+}
 
+/// Unit+534(cell, 1) = 0x7416A0 with its second argument set: a Crusher
+/// (Type+D28 or ability 0x11) scatters a Cell holding infantry (raw
+/// +124/+128 & 0x1F) without force. The deck list applies on a structural
+/// Cell the Foot rides or reaches from four levels above.
+fn track_crusher_pre_scatter(
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    call: &mut FreshCall<'_>,
+    cell: (i16, i16),
+) -> Result<(), String> {
+    let Some(terrain) = resolved_terrain else {
+        return Ok(());
+    };
+    let Some(actor) = entities.get(call.id) else {
+        return Ok(());
+    };
+    let Some(object) = interner.object_type(actor.type_ref(), call.rules) else {
+        return Ok(());
+    };
+    //Type+D28, or HasWeaponAbility(0x11) by rank (0x70D0D0).
+    let crusher = crate::sim::combat::veterancy::is_crusher(actor.veterancy.rank_kind(), object);
+    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+    let native = cells.lookup(cell);
+    let deck = cells.flags(native) & 0x100 != 0 && {
+        let level = i32::from(cells.ground_fields(native).0 as i8);
+        let location = ground_pose::position_world_coord(&actor.position);
+        let here = cells.lookup_world(location.x, location.y);
+        let deck_level = terrain
+            .corrected_high_bridge_deck_at(native)
+            .map_or(level + BRIDGE_DECK_HEIGHT_LEVELS, i32::from);
+        actor.on_bridge() || i32::from(cells.ground_fields(here).0 as i8) == deck_level
+    };
+    if !crusher {
+        return Ok(());
+    }
+    let layer = if deck {
+        MovementLayer::Bridge
+    } else {
+        MovementLayer::Ground
+    };
+    let infantry = raw_occupation.bits_at(
+        crate::sim::occupancy::RawCellKey::from_native(terrain, native),
+        layer,
+    ) & 0x1F
+        != 0;
+    if infantry {
+        scatter_cell_contacts(
+            occupancy,
+            entities,
+            &mut *call_follow_ups,
+            interner,
+            houses,
+            cell,
+            deck,
+            false,
+            call.rules,
+        );
+    }
+    Ok(())
+}
+
+impl Simulation {
     /// Code 4/5 without a retry (Drive 0x4B3B03..0x4B3BE9, Hover
     /// 0x00515B97..0x00515C9C): `Find_Blocking_Object` then Override(Attack)
     /// on a non-allied object, else on a wall cell.
@@ -1734,9 +2115,30 @@ mod tests {
             let mover = sim
                 .spawn_object(kind, "Americans", 15, y, 0, &rules)
                 .unwrap();
-            let answer = sim
-                .find_path_target_answer(mover, destination, &rules)
-                .unwrap();
+            let answer = crate::sim::movement::foot_path::find_path_target_answer(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                mover,
+                destination,
+                &rules,
+            )
+            .unwrap();
             assert_eq!(answer, Some(6), "{kind} encounters the stationary ally");
             let redirect = crate::sim::movement::foot_path::find_path_redirect(
                 sim.playfield_bounds(),
@@ -1775,7 +2177,7 @@ mod tests {
             return;
         };
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1);
-        sim.intern_rule_type_ids(&rules);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let tank = sim
             .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
@@ -1804,7 +2206,23 @@ mod tests {
             .unwrap()
             .native_cell_identity((11, 10));
         assert_eq!(
-            sim.foot_can_enter(
+            crate::sim::world::foot_can_enter(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
                 tank,
                 cell,
                 InfantryEntryArgs {

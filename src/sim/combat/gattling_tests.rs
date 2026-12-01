@@ -8,6 +8,8 @@ use serde_json::Value;
 use super::{GattlingState, UnitFireOutcome};
 use crate::rules::gattling_type::GattlingStages;
 use crate::sim::combat::fire_error::FireError;
+use crate::sim::combat::gattling::gattling_stop_sale_loop;
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::rng::SimRng;
 use crate::util::native_x87::NativeF32Bits;
 
@@ -172,9 +174,8 @@ fn original_stage_histories() {
                         i32_of(&call["arg"]),
                         None,
                         |weapon| ty.report(weapon, elite).map(|items| items.len() as i32),
-                        &mut (),
-                        |_| reached_stops += 1,
-                        |_| {
+                        || reached_stops += 1,
+                        || {
                             let draw = rng.next_u32();
                             draws.push(i64::from(draw));
                             draw
@@ -274,9 +275,8 @@ fn original_fault_inputs_play_nothing() {
             1,
             None,
             |weapon| ty.report(weapon, false).map(|items| items.len() as i32),
-            &mut (),
-            |_| {},
-            |_| panic!("no draw without a WeaponType"),
+            || {},
+            || panic!("no draw without a WeaponType"),
         );
         assert!(effects.report.is_none());
         assert!(!state.report_latch());
@@ -324,7 +324,7 @@ fn unit_fire_rules(is_gattling: bool, slot0: bool) -> crate::rules::ruleset::Rul
 }
 
 /// Every representable row of the original `0x00736DF0`, through
-/// `Simulation::unit_fire_update_tail`: which call ran (charge, decay, or
+/// `crate::sim::combat::gattling::unit_fire_update_tail`: which call ran (charge, decay, or
 /// neither), the stage, value, latch and `+0x148` afterwards, the `g_MainRng`
 /// draw and the loop it started.
 ///
@@ -724,12 +724,26 @@ fn a_gattling_tank_boards_with_its_spin_reset() {
     let arrival = crate::sim::movement::ground_pose::position_world_coord(
         &spin.sim.substrate.entities.get(hover).unwrap().position,
     );
-    spin.sim.foot_set_location_marked(
+    foot_set_location_marked(
+        spin.sim.playfield_bounds(),
+        spin.sim.object_placement_scope_depth(),
+        &mut spin.sim.substrate,
+        &spin.sim.interner,
+        &spin.sim.session,
+        &spin.sim.fog,
+        &mut spin.sim.lifecycle_test_events,
+        &mut spin.sim.houses,
+        &mut spin.sim.zone_grid,
+        &mut spin.sim.path_grid,
+        &spin.sim.structure_navigation_cells,
+        &mut spin.sim.resolved_terrain,
+        &mut spin.sim.overlay_grid,
+        &mut spin.sim.power_states,
+        &spin.sim.trigger_runtime,
         spin.tank,
         arrival,
         &spin.rules,
         None,
-        &mut crate::sim::world::FrameEffects::default(),
     );
     {
         let tank = spin.sim.substrate.entities.get_mut(spin.tank).unwrap();
@@ -825,9 +839,8 @@ fn ares_cycle_hook_tests_the_charged_value_and_restarts_a_cyclic_type() {
             1,
             ares_cycle,
             |_| Some(0),
-            &mut (),
-            |_| stops += 1,
-            |_| 0,
+            || stops += 1,
+            || 0,
         );
         let stage_up = effects.stage_up;
         (
@@ -854,7 +867,7 @@ fn npatch_sale_stops_a_looping_gattling_report() {
         .spawn_object("GTNK", "Americans", 10, 10, 0, &rules)
         .expect("spawn GTNK");
     sim.substrate.entities.get_mut(id).unwrap().gattling = GattlingState::from_fields(1, 600, true);
-    sim.gattling_stop_sale_loop(id);
+    gattling_stop_sale_loop(&mut sim.substrate.entities, &mut sim.sound_events, id);
     assert!(
         !sim.substrate
             .entities

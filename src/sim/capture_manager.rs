@@ -70,20 +70,59 @@
 //!   0x00670509`); VERA parses to the nearest `f32`. Equal for stock `.25`;
 //!   an authored mark can differ by one ulp.
 
+use std::collections::BTreeMap;
+
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameEffects;
 use serde::{Deserialize, Serialize};
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::mind_control_rules::CaptureReason;
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::anim_owner_coords;
+use crate::sim::anim_class::destroy_anim;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::anim_class::{AnimId, AnimWorldCoord};
+use crate::sim::building_entry::foot_enter_bio_reactor;
+use crate::sim::building_entry::foot_enter_grinder;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::modifiers::Immunity::MindControl;
+use crate::sim::ext_modules::module_claims;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::particles::spawn::spawn_particle_system;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::projectile::{ProjectileDetonation, ProjectileTarget};
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::announce_building_capture;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::house_is_human_player;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// The manager constructor's overload check countdown (`+0x4C = 30`).
@@ -124,6 +163,129 @@ pub struct CaptureManagerState {
     /// Constructors `0x00471832` / `0x004718EA` initialize it to zero.
     /// This is distinct from TechnoClass's hull-flash countdown.
     overload_pip_countdown: i32,
+}
+
+/// World-owned controller managers. The entity's manager box is a derived
+/// read/save cache; this table is the only gameplay writer.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CaptureManagerStore {
+    records: BTreeMap<u64, CaptureManagerState>,
+}
+
+impl CaptureManagerStore {
+    /// The authoritative manager record for `controller`.
+    pub(crate) fn get(&self, controller: u64) -> Option<&CaptureManagerState> {
+        self.records.get(&controller)
+    }
+
+    /// Mutate the authoritative record, then mirror it into the entity cache.
+    pub(crate) fn update<T>(
+        &mut self,
+        entities: &mut EntityStore,
+        controller: u64,
+        mut update: impl FnMut(&mut CaptureManagerState) -> T,
+    ) -> Option<T> {
+        let record = self.records.get_mut(&controller)?;
+        let result = update(record);
+        if entities
+            .get(controller)
+            .and_then(|entity| entity.capture_manager())
+            == Some(&*record)
+        {
+            return Some(result);
+        }
+        if let Some(cached) = entities
+            .get_mut(controller)
+            .and_then(|entity| entity.capture_manager_mut())
+        {
+            cached.clone_from(record);
+        } else if let Some(entity) = entities.get_mut(controller) {
+            entity.install_capture_manager(Box::new(record.clone()));
+        }
+        Some(result)
+    }
+
+    pub(crate) fn import_cache(&mut self, entity: &GameEntity, controller: u64) {
+        if let Some(manager) = entity.capture_manager().cloned() {
+            self.records.insert(controller, manager);
+        }
+    }
+
+    fn rebuild(&mut self, entities: &EntityStore) {
+        self.records = entities
+            .iter_sorted()
+            .filter_map(|(id, entity)| {
+                entity
+                    .capture_manager()
+                    .cloned()
+                    .map(|manager| (id, manager))
+            })
+            .collect();
+    }
+
+    fn remove(&mut self, entities: &mut EntityStore, controller: u64) {
+        self.records.remove(&controller);
+        if let Some(entity) = entities.get_mut(controller) {
+            entity.clear_capture_manager();
+        }
+    }
+}
+
+impl ObjectSubstrate {
+    pub(crate) fn capture_manager(&self, controller: u64) -> Option<&CaptureManagerState> {
+        self.capture_managers.get(controller).or_else(|| {
+            self.entities
+                .get(controller)
+                .and_then(|entity| entity.capture_manager())
+        })
+    }
+
+    pub(crate) fn update_capture_manager<T>(
+        &mut self,
+        controller: u64,
+        update: impl FnMut(&mut CaptureManagerState) -> T,
+    ) -> Option<T> {
+        if self.capture_managers.get(controller).is_none() {
+            self.import_capture_manager_cache(controller);
+        }
+        self.capture_managers
+            .update(&mut self.entities, controller, update)
+    }
+
+    pub(crate) fn import_capture_manager_cache(&mut self, controller: u64) {
+        if let Some(entity) = self.entities.get(controller) {
+            self.capture_managers.import_cache(entity, controller);
+        }
+    }
+
+    pub(crate) fn rebuild_capture_managers(&mut self) {
+        self.capture_managers.rebuild(&self.entities);
+        #[cfg(debug_assertions)]
+        self.debug_assert_capture_managers();
+    }
+
+    pub(crate) fn remove_capture_manager(&mut self, controller: u64) {
+        self.capture_managers.remove(&mut self.entities, controller);
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn debug_assert_capture_managers(&self) {
+        for (id, entity) in self.entities.iter_sorted() {
+            debug_assert_eq!(
+                entity.capture_manager(),
+                self.capture_managers.get(id),
+                "capture manager cache differs from its authoritative record"
+            );
+        }
+        debug_assert_eq!(
+            self.capture_managers.records.len(),
+            self.entities
+                .iter_sorted()
+                .filter(|(_, entity)| entity.capture_manager().is_some())
+                .count(),
+            "capture manager table contains a missing controller"
+        );
+    }
 }
 
 impl CaptureManagerState {
@@ -288,9 +450,46 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
     ) -> Vec<CaptureLinkCoordinates> {
-        self.capture_link_coordinates_inner(id, rules, false)
+        capture_link_coordinates(
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            self.session.binary_frame(),
+            id,
+            rules,
+        )
     }
+}
 
+/// DrawLinks472160..472299, reverse node order. The caller owns Tactical's
+/// Health/planning gate; the node predicate is selected owner/victim OR a
+/// positive timer remainder. No RNG draws, timer writes or detach calls.
+pub fn capture_link_coordinates(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> Vec<CaptureLinkCoordinates> {
+    capture_link_coordinates_inner(
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        shared_cell_dummy,
+        binary_frame,
+        id,
+        rules,
+        false,
+    )
+}
+
+impl Simulation {
     /// NPatch (NPExt items 62-63, #2974/#2975): a selected transport or
     /// battle fortress also exposes the links of the psychics riding inside,
     /// and their origin follows the outermost hull the chain rides in.
@@ -299,133 +498,189 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
     ) -> Vec<CaptureLinkCoordinates> {
-        let mut links = self.capture_link_coordinates_inner(id, rules, false);
-        if !rules.npatch_fixes() {
-            return links;
-        }
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return links;
-        };
-        if entity.capture_manager.is_some() {
-            return links;
-        }
-        if let Some(cargo) = entity.passenger_role().cargo() {
-            for passenger in cargo.passengers() {
-                links.extend(self.capture_link_coordinates_inner(*passenger, rules, true));
-            }
-        }
-        links
+        selected_capture_link_coordinates(
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            self.session.binary_frame(),
+            id,
+            rules,
+        )
     }
+}
 
-    fn capture_link_coordinates_inner(
-        &self,
-        id: u64,
-        rules: &RuleSet,
-        force_selected: bool,
-    ) -> Vec<CaptureLinkCoordinates> {
-        use crate::rules::flh::Flh;
-        use crate::sim::combat::fire_coord::{FireSource, fire_coordinate};
-        use crate::sim::movement::ground_pose::position_world_coord;
-        let Some(controller) = self.substrate.entities.get(id) else {
-            return Vec::new();
-        };
-        let Some(manager) = controller.capture_manager.as_ref() else {
-            return Vec::new();
-        };
-        let Some(object) = self.object_type(controller.type_ref(), rules) else {
-            return Vec::new();
-        };
-        let selected = force_selected || controller.seldom.selection.is_selected();
-        // A controller riding in a hull keeps a stale position. NPExt draws
-        // from the outermost transport instead.
-        let origin = if rules.npatch_fixes() {
-            self.outermost_transporter(id).unwrap_or(id)
-        } else {
-            id
-        };
-        let Some(origin_entity) = self.substrate.entities.get(origin) else {
-            return Vec::new();
-        };
-        #[cfg(feature = "phobos")]
-        let visible_to = rules.mind_control_link_visible_to_house_for(object);
-        // Rendering queries isolate the canonical fallback CellClass.
-        self.effective_shared_cell_dummy().detached(|| {
-            manager
-                .nodes
-                .iter()
-                .enumerate()
-                .rev()
-                .filter_map(|(index, node)| {
-                    let victim = self.substrate.entities.get(node.victim)?;
-                    if !selected
-                        && !victim.seldom.selection.is_selected()
-                        && node
-                            .line_timer
-                            .remaining(self.session.binary_frame() as i32)
-                            <= 0
-                    {
-                        return None;
-                    }
-                    let victim_type = self.object_type(victim.type_ref(), rules)?;
-                    let mut to = position_world_coord(&victim.position);
-                    to.z = to.z.wrapping_add(victim_type.lepton_mind_control_offset);
-                    let from = fire_coordinate(
-                        self,
-                        rules,
-                        &FireSource::of_entity_at(controller, origin_entity),
-                        object,
-                        -1 - (index % 5) as i32,
-                        controller.seldom.weapon_burst.index() as u8,
-                        Flh::default(),
-                    )
-                    .coord;
-                    Some(CaptureLinkCoordinates {
-                        victim: node.victim,
-                        from: crate::sim::components::DriveCoord {
-                            x: from.x,
-                            y: from.y,
-                            z: from.z,
-                        },
-                        to,
-                        owner: controller.owner(),
-                        #[cfg(feature = "phobos")]
-                        visible_to,
-                    })
+/// NPatch (NPExt items 62-63, #2974/#2975): a selected transport or
+/// battle fortress also exposes the links of the psychics riding inside,
+/// and their origin follows the outermost hull the chain rides in.
+pub fn selected_capture_link_coordinates(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> Vec<CaptureLinkCoordinates> {
+    let mut links = capture_link_coordinates_inner(
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        shared_cell_dummy,
+        binary_frame,
+        id,
+        rules,
+        false,
+    );
+    if !rules.npatch_fixes() {
+        return links;
+    }
+    let Some(entity) = entities.get(id) else {
+        return links;
+    };
+    if entity.capture_manager().is_some() {
+        return links;
+    }
+    if let Some(cargo) = entity.passenger_role().cargo() {
+        for passenger in cargo.passengers() {
+            links.extend(capture_link_coordinates_inner(
+                entities,
+                interner,
+                terrain_objects,
+                terrain,
+                shared_cell_dummy,
+                binary_frame,
+                *passenger,
+                rules,
+                true,
+            ));
+        }
+    }
+    links
+}
+
+fn capture_link_coordinates_inner(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+    force_selected: bool,
+) -> Vec<CaptureLinkCoordinates> {
+    use crate::rules::flh::Flh;
+    use crate::sim::combat::fire_coord::{FireSource, fire_coordinate};
+    use crate::sim::movement::ground_pose::position_world_coord;
+    let Some(controller) = entities.get(id) else {
+        return Vec::new();
+    };
+    let Some(manager) = controller.capture_manager() else {
+        return Vec::new();
+    };
+    let Some(object) = interner.object_type(controller.type_ref(), rules) else {
+        return Vec::new();
+    };
+    let selected = force_selected || controller.seldom.selection.is_selected();
+    // A controller riding in a hull keeps a stale position. NPExt draws
+    // from the outermost transport instead.
+    let origin = if rules.npatch_fixes() {
+        outermost_transporter(entities, id).unwrap_or(id)
+    } else {
+        id
+    };
+    let Some(origin_entity) = entities.get(origin) else {
+        return Vec::new();
+    };
+    #[cfg(feature = "phobos")]
+    let visible_to = rules.mind_control_link_visible_to_house_for(object);
+    // Rendering queries isolate the canonical fallback CellClass.
+    effective_shared_cell_dummy(terrain, shared_cell_dummy).detached(|| {
+        manager
+            .nodes
+            .iter()
+            .enumerate()
+            .rev()
+            .filter_map(|(index, node)| {
+                let victim = entities.get(node.victim)?;
+                if !selected
+                    && !victim.seldom.selection.is_selected()
+                    && node.line_timer.remaining(binary_frame as i32) <= 0
+                {
+                    return None;
+                }
+                let victim_type = interner.object_type(victim.type_ref(), rules)?;
+                let mut to = position_world_coord(&victim.position);
+                to.z = to.z.wrapping_add(victim_type.lepton_mind_control_offset);
+                let from = fire_coordinate(
+                    entities,
+                    interner,
+                    terrain_objects,
+                    terrain,
+                    binary_frame,
+                    rules,
+                    &FireSource::of_entity_at(controller, origin_entity),
+                    object,
+                    -1 - (index % 5) as i32,
+                    controller.seldom.weapon_burst.index() as u8,
+                    Flh::default(),
+                )
+                .coord;
+                Some(CaptureLinkCoordinates {
+                    victim: node.victim,
+                    from: crate::sim::components::DriveCoord {
+                        x: from.x,
+                        y: from.y,
+                        z: from.z,
+                    },
+                    to,
+                    owner: controller.owner(),
+                    #[cfg(feature = "phobos")]
+                    visible_to,
                 })
-                .collect()
-        })
-    }
+            })
+            .collect()
+    })
+}
 
+impl Simulation {
     /// Whether `id`'s cloak is active (state 1..3), for draw consumers that
     /// must not reveal a cloaked owner.
     pub fn is_object_cloaked(&self, id: u64) -> bool {
-        self.substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity.cloak.as_ref())
-            .is_some_and(|cloak| cloak.state() != 0)
+        is_object_cloaked(&self.substrate.entities, id)
     }
+}
 
-    /// Follow `TechnoClass+0x11C` links outward. A cycle or a missing hull
-    /// keeps the last known controller position.
-    pub(crate) fn outermost_transporter(&self, id: u64) -> Option<u64> {
-        let mut current = id;
-        for _ in 0..8 {
-            let Some(next) = self
-                .substrate
-                .entities
-                .get(current)
-                .and_then(|entity| entity.passenger_role().transporter())
-            else {
-                break;
-            };
-            if next == id || self.substrate.entities.get(next).is_none() {
-                break;
-            }
-            current = next;
+/// Whether `id`'s cloak is active (state 1..3), for draw consumers that
+/// must not reveal a cloaked owner.
+pub fn is_object_cloaked(entities: &EntityStore, id: u64) -> bool {
+    entities
+        .get(id)
+        .and_then(|entity| entity.cloak())
+        .is_some_and(|cloak| cloak.state() != 0)
+}
+
+/// Follow `TechnoClass+0x11C` links outward. A cycle or a missing hull
+/// keeps the last known controller position.
+pub(crate) fn outermost_transporter(entities: &EntityStore, id: u64) -> Option<u64> {
+    let mut current = id;
+    for _ in 0..8 {
+        let Some(next) = entities
+            .get(current)
+            .and_then(|entity| entity.passenger_role().transporter())
+        else {
+            break;
+        };
+        if next == id || entities.get(next).is_none() {
+            break;
         }
-        (current != id).then_some(current)
+        current = next;
     }
+    (current != id).then_some(current)
 }
 
 /// The victim side: `TechnoClass+0x2C0` MindControlledBy, `+0x2C4` the
@@ -610,11 +865,20 @@ impl CaptureControllerFacts {
     /// dereferences the manager unconditionally for a MindControl warhead
     /// (`0x006FCB3B`); a type whose weapon 0 is not MindControl but whose
     /// other weapon is would crash there, which no stock type authors.
-    pub(crate) fn of(world: &Simulation, controller: &GameEntity, rules: &RuleSet) -> Option<Self> {
-        let manager = controller.capture_manager.as_ref()?;
+    pub(crate) fn of(
+        entities: &EntityStore,
+        interner: &StringInterner,
+        controller: &GameEntity,
+        rules: &RuleSet,
+    ) -> Option<Self> {
+        #[cfg(not(feature = "phobos"))]
+        let _ = interner;
+        #[cfg(not(feature = "phobos"))]
+        let _ = entities;
+        let manager = controller.capture_manager()?;
         #[cfg(feature = "phobos")]
         let (ignore_size, release_victim) = {
-            let object = world.object_type(controller.type_ref(), rules)?;
+            let object = interner.object_type(controller.type_ref(), rules)?;
             (
                 rules.mind_control_ignore_size_for(object),
                 rules.multi_mind_control_release_victim_for(object),
@@ -622,7 +886,7 @@ impl CaptureControllerFacts {
         };
         #[cfg(not(feature = "phobos"))]
         let (ignore_size, release_victim) = {
-            let _ = (world, rules);
+            let _ = rules;
             (true, false)
         };
         // Phobos sums sizes only in CanCapture's finite multi-slot
@@ -631,7 +895,9 @@ impl CaptureControllerFacts {
         let total_size = if manager.infinite || manager.max_control == 1 || ignore_size {
             0
         } else {
-            manager.controlled_total_size(|victim| world.mind_control_size_of(victim, rules))
+            manager.controlled_total_size(|victim| {
+                mind_control_size_of(entities, interner, victim, rules)
+            })
         };
         #[cfg(not(feature = "phobos"))]
         let total_size = 0;
@@ -649,7 +915,10 @@ impl CaptureControllerFacts {
 
 /// `CaptureManagerClass::CanCapture @ 0x00471C90` (gate 1, a null target, is
 /// the caller's). Allies are not refused: only the controller's own house is.
-pub(crate) fn can_capture(controller: CaptureControllerFacts, victim: CaptureVictimFacts) -> bool {
+pub(crate) fn can_capture_facts(
+    controller: CaptureControllerFacts,
+    victim: CaptureVictimFacts,
+) -> bool {
     victim.owner != controller.owner && victim.capturable && capacity_admits(controller, victim)
 }
 
@@ -757,59 +1026,104 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// Phobos `GetControlledTotalSize` for one live victim.
-    #[cfg(feature = "phobos")]
-    fn mind_control_size_of(&self, victim: u64, rules: &RuleSet) -> i32 {
-        self.substrate
-            .entities
-            .get(victim)
-            .and_then(|entity| self.object_type(entity.type_ref(), rules))
-            .map_or(0, |object| object.mind_control_size)
-    }
+/// Phobos `GetControlledTotalSize` for one live victim.
+#[cfg(feature = "phobos")]
+fn mind_control_size_of(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    victim: u64,
+    rules: &RuleSet,
+) -> i32 {
+    entities
+        .get(victim)
+        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+        .map_or(0, |object| object.mind_control_size)
+}
 
+impl Simulation {
     /// Phobos `GetControlledCount` (`0x004722D0`): node count unless the
     /// controller type's `MindControl.IgnoreSize=` is false, then the sum of
     /// the victims' `MindControlSize=`.
     #[cfg(feature = "phobos")]
     pub fn capture_effective_count(&self, controller_id: u64, rules: &RuleSet) -> Option<i32> {
-        let controller = self.substrate.entities.get(controller_id)?;
-        let object = self.object_type(controller.type_ref(), rules)?;
-        let manager = controller.capture_manager.as_ref()?;
-        Some(if rules.mind_control_ignore_size_for(object) {
-            manager.count()
-        } else {
-            manager.controlled_total_size(|victim| self.mind_control_size_of(victim, rules))
-        })
+        capture_effective_count(
+            &self.substrate.entities,
+            &self.interner,
+            controller_id,
+            rules,
+        )
     }
+}
 
+/// Phobos `GetControlledCount` (`0x004722D0`): node count unless the
+/// controller type's `MindControl.IgnoreSize=` is false, then the sum of
+/// the victims' `MindControlSize=`.
+#[cfg(feature = "phobos")]
+pub fn capture_effective_count(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    controller_id: u64,
+    rules: &RuleSet,
+) -> Option<i32> {
+    let controller = entities.get(controller_id)?;
+    let object = interner.object_type(controller.type_ref(), rules)?;
+    let manager = controller.capture_manager()?;
+    Some(if rules.mind_control_ignore_size_for(object) {
+        manager.count()
+    } else {
+        manager
+            .controlled_total_size(|victim| mind_control_size_of(entities, interner, victim, rules))
+    })
+}
+
+impl Simulation {
     /// Non-Phobos builds keep the stock node count for shared callers.
     #[cfg(not(feature = "phobos"))]
     pub fn capture_effective_count(&self, controller_id: u64, _rules: &RuleSet) -> Option<i32> {
-        self.substrate
-            .entities
-            .get(controller_id)?
-            .capture_manager
-            .as_deref()
-            .map(CaptureManagerState::count)
+        capture_effective_count(
+            &self.substrate.entities,
+            &self.interner,
+            controller_id,
+            _rules,
+        )
     }
+}
 
-    /// `IsFull`/`CannotControlAnyMore` over the effective count.
-    pub(crate) fn capture_manager_is_full(&self, controller_id: u64, rules: &RuleSet) -> bool {
-        let Some(manager) = self
-            .substrate
-            .entities
-            .get(controller_id)
-            .and_then(|controller| controller.capture_manager.as_ref())
-        else {
-            return false;
-        };
-        let count = self
-            .capture_effective_count(controller_id, rules)
-            .unwrap_or_else(|| manager.count());
-        manager.is_full(count)
-    }
+/// Non-Phobos builds keep the stock node count for shared callers.
+#[cfg(not(feature = "phobos"))]
+pub fn capture_effective_count(
+    entities: &EntityStore,
+    _interner: &StringInterner,
+    controller_id: u64,
+    _rules: &RuleSet,
+) -> Option<i32> {
+    entities
+        .get(controller_id)?
+        .capture_manager()
+        .map(CaptureManagerState::count)
+}
 
+/// `IsFull`/`CannotControlAnyMore` over the effective count.
+pub(crate) fn capture_manager_is_full(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    controller_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(manager) = entities
+        .get(controller_id)
+        .and_then(|controller| controller.capture_manager())
+    else {
+        return false;
+    };
+    let count = capture_effective_count(entities, interner, controller_id, rules)
+        .unwrap_or_else(|| manager.count());
+    manager.is_full(count)
+}
+
+impl Simulation {
     /// Phobos `TechnoExt::ApplyMindControlRangeLimit` (`OnEarlyUpdate`): a
     /// victim farther than its controller's type's `MindControlRangeLimit=`
     /// is freed. The distance is `ObjectClass::Distance_To` (`0x005F6440`),
@@ -843,7 +1157,10 @@ impl Simulation {
         let distance = crate::sim::combat::object_distance_to(
             controller_id,
             &crate::sim::combat::TargetKind::Entity(id),
-            self,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            &self.projectiles,
+            self.resolved_terrain.as_ref(),
         );
         if distance.is_some_and(|distance| distance > limit) {
             self.free_unit(controller_id, id, rules, registry, frame_effects);
@@ -851,51 +1168,72 @@ impl Simulation {
     }
 
     /// CanCapture for the live pair.
+    #[cfg(test)]
     pub(crate) fn can_capture(&self, controller_id: u64, target_id: u64, rules: &RuleSet) -> bool {
-        let Some(controller) = self.substrate.entities.get(controller_id) else {
-            return false;
-        };
-        let Some(controller) = CaptureControllerFacts::of(self, controller, rules) else {
-            return false;
-        };
-        let Some(target) = self.substrate.entities.get(target_id) else {
-            return false;
-        };
-        let Some(target_obj) = self.object_type(target.type_ref(), rules) else {
-            return false;
-        };
         can_capture(
-            controller,
-            CaptureVictimFacts::of(
-                target,
-                target_obj,
-                self.session.binary_frame(),
-                rules.ares_form(),
-            ),
+            &self.substrate.entities,
+            &self.interner,
+            self.session.binary_frame(),
+            controller_id,
+            target_id,
+            rules,
         )
     }
+}
 
-    /// The announce=1 that CaptureUnit (`0x00471DAE`) and FreeUnit
-    /// (`0x004720D5`) pass to the target's ChangeOwner (vt+0x3D4). Only
-    /// `BuildingClass::ChangeOwner @ 0x00448260` reads it: radar event 10 and
-    /// `EVA_BuildingCaptured` for the player on either side. Run before the
-    /// owner swap, as that block reads the old owner.
-    fn announce_controlled_building(
-        &mut self,
-        target_id: u64,
-        new_owner: InternedId,
-        rules: &RuleSet,
-    ) {
-        if self
-            .substrate
-            .entities
-            .get(target_id)
-            .is_some_and(|target| target.category() == EntityCategory::Structure)
-        {
-            self.announce_building_capture(target_id, new_owner, rules);
-        }
+/// CanCapture for the live pair.
+pub(crate) fn can_capture(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    binary_frame: u32,
+    controller_id: u64,
+    target_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(controller) = entities.get(controller_id) else {
+        return false;
+    };
+    let Some(controller) = CaptureControllerFacts::of(entities, interner, controller, rules) else {
+        return false;
+    };
+    let Some(target) = entities.get(target_id) else {
+        return false;
+    };
+    let Some(target_obj) = interner.object_type(target.type_ref(), rules) else {
+        return false;
+    };
+    can_capture_facts(
+        controller,
+        CaptureVictimFacts::of(target, target_obj, binary_frame, rules.ares_form()),
+    )
+}
+
+/// The announce=1 that CaptureUnit (`0x00471DAE`) and FreeUnit
+/// (`0x004720D5`) pass to the target's ChangeOwner (vt+0x3D4). Only
+/// `BuildingClass::ChangeOwner @ 0x00448260` reads it: radar event 10 and
+/// `EVA_BuildingCaptured` for the player on either side. Run before the
+/// owner swap, as that block reads the old owner.
+fn announce_controlled_building(
+    entities: &EntityStore,
+    interner: &mut StringInterner,
+    session: &ScenarioSession,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    target_id: u64,
+    new_owner: InternedId,
+    rules: &RuleSet,
+) {
+    if entities
+        .get(target_id)
+        .is_some_and(|target| target.category() == EntityCategory::Structure)
+    {
+        announce_building_capture(
+            entities, interner, session, sounds, houses, target_id, new_owner, rules,
+        );
     }
+}
 
+impl Simulation {
     /// `CaptureManagerClass::CaptureUnit @ 0x00471D40`.
     pub(crate) fn capture_unit(
         &mut self,
@@ -935,7 +1273,7 @@ impl Simulation {
         };
         let (Some(controller_object), Some(manager)) = (
             self.object_type(controller.type_ref(), rules),
-            controller.capture_manager.as_ref(),
+            controller.capture_manager(),
         ) else {
             return false;
         };
@@ -959,7 +1297,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(controller_id)
-                .and_then(|controller| controller.capture_manager.as_ref())
+                .and_then(|controller| controller.capture_manager())
             else {
                 break;
             };
@@ -974,8 +1312,9 @@ impl Simulation {
             } else if ignore_size {
                 count == max_control
             } else {
-                let total = manager
-                    .controlled_total_size(|victim| self.mind_control_size_of(victim, rules));
+                let total = manager.controlled_total_size(|victim| {
+                    mind_control_size_of(&self.substrate.entities, &self.interner, victim, rules)
+                });
                 target_size > max_control - total
             };
             if !should_release
@@ -998,7 +1337,14 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        if !self.can_capture(controller_id, target_id, rules) {
+        if !can_capture(
+            &self.substrate.entities,
+            &self.interner,
+            self.session.binary_frame(),
+            controller_id,
+            target_id,
+            rules,
+        ) {
             return false;
         }
         #[cfg(feature = "phobos")]
@@ -1019,7 +1365,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(controller_id)
-                .and_then(|controller| controller.capture_manager.as_ref())
+                .and_then(|controller| controller.capture_manager())
                 .filter(|manager| manager.max_control == 1)
                 .map(|manager| manager.victims().rev().collect())
                 .unwrap_or_default();
@@ -1041,7 +1387,16 @@ impl Simulation {
         };
         // 0x00471DB8: ChangeOwner(controller's house, 1). It refuses only an
         // unchanged house, which CanCapture already excluded.
-        self.announce_controlled_building(target_id, controller_owner, rules);
+        announce_controlled_building(
+            &self.substrate.entities,
+            &mut self.interner,
+            &self.session,
+            &mut self.sound_events,
+            &self.houses,
+            target_id,
+            controller_owner,
+            rules,
+        );
         self.change_owner_by_mind_control(
             target_id,
             controller_owner,
@@ -1049,25 +1404,31 @@ impl Simulation {
             registry,
             frame_effects,
         );
-        let controller = self.substrate.entities.get_mut(controller_id);
-        // A node's victim is a name the pointer-expiry index reads.
-        if let Some(manager) = controller.and_then(|controller| {
+        if let Some(controller) = self.substrate.entities.get_mut(controller_id) {
+            // A node's victim is a name the pointer-expiry index reads.
             let _ = controller.note_names();
-            controller.capture_manager.as_mut()
-        }) {
-            manager.nodes.push(ControlNode {
-                victim: target_id,
-                original_owner,
-                line_timer: crate::sim::timer::CdTimer::started(
-                    self.session.binary_frame() as i32,
-                    rules.mind_control.attack_line_frames,
-                ),
-            });
         }
+        let node = ControlNode {
+            victim: target_id,
+            original_owner,
+            line_timer: crate::sim::timer::CdTimer::started(
+                self.session.binary_frame() as i32,
+                rules.mind_control.attack_line_frames,
+            ),
+        };
+        self.substrate
+            .update_capture_manager(controller_id, |manager| manager.nodes.push(node));
         if let Some(target) = self.substrate.entities.get_mut(target_id) {
             target.seldom.mind_control.controller = Some(controller_id);
         }
-        self.reset_captured_orders(target_id, rules, frame_effects);
+        reset_captured_orders(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            target_id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
         self.decide_unit_fate(controller_id, target_id, rules, frame_effects);
         let ring = ring_anim
             .filter(|name| {
@@ -1076,44 +1437,76 @@ impl Simulation {
             })
             .or(rules.mind_control.controlled_anim.as_deref());
         if let Some(ring) = ring {
-            self.attach_control_ring(target_id, ring, rules);
+            attach_control_ring(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                target_id,
+                ring,
+                rules,
+            );
         }
         true
     }
+}
 
-    /// `TechnoClass::CanBePermaMindControlled @ 0x0053C450`, which
-    /// `PsyDom::MindControlArea` inlines (`0x0053B219..0x0053B270`): not a
-    /// Building (vt+0x2C), not `ImmuneToPsionics=` (`+0xD35`), not under an
-    /// Iron Curtain or Force Shield (vt+0x160), not `BalloonHover=`
-    /// (`+0xD6A`) and not in the air (vt+0x54). Nothing tests an object
-    /// already controlled.
-    pub(crate) fn can_be_perma_mind_controlled(&self, id: u64, rules: &RuleSet) -> bool {
-        let Some(object) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        // Ares CanBePermaMindControlled10049E54 shares the driverless refusal.
-        if rules.ares_form() && object.driver_killed() {
-            return false;
-        }
-        if object.category() == EntityCategory::Structure {
-            return false;
-        }
-        let Some(object_type) = self.object_type(object.type_ref(), rules) else {
-            return false;
-        };
-        !object.module_immune(MindControl, object_type.immune_to_psionics)
-            && !crate::sim::superweapon::invulnerability::is_invulnerable(
-                object.invulnerability.as_ref(),
-                self.session.binary_frame(),
-            )
-            && !object_type.balloon_hover
-            && !crate::sim::movement::air_movement::is_high_flying(
-                object,
-                self.resolved_terrain.as_ref(),
-                Some((rules, &self.interner)),
-            )
+/// `TechnoClass::CanBePermaMindControlled @ 0x0053C450`, which
+/// `PsyDom::MindControlArea` inlines (`0x0053B219..0x0053B270`): not a
+/// Building (vt+0x2C), not `ImmuneToPsionics=` (`+0xD35`), not under an
+/// Iron Curtain or Force Shield (vt+0x160), not `BalloonHover=`
+/// (`+0xD6A`) and not in the air (vt+0x54). Nothing tests an object
+/// already controlled.
+pub(crate) fn can_be_perma_mind_controlled(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(object) = entities.get(id) else {
+        return false;
+    };
+    // Ares CanBePermaMindControlled10049E54 shares the driverless refusal.
+    if rules.ares_form() && object.driver_killed() {
+        return false;
     }
+    if object.category() == EntityCategory::Structure {
+        return false;
+    }
+    let Some(object_type) = interner.object_type(object.type_ref(), rules) else {
+        return false;
+    };
+    !object.module_immune(MindControl, object_type.immune_to_psionics)
+        && !crate::sim::superweapon::invulnerability::is_invulnerable(
+            object.invulnerability.as_ref(),
+            binary_frame,
+        )
+        && !object_type.balloon_hover
+        && !crate::sim::movement::air_movement::is_high_flying(
+            object,
+            terrain,
+            Some((rules, interner)),
+        )
+}
 
+impl Simulation {
     /// MindControlArea's capture of one object (`0x0053B276..0x0053B31C`):
     /// its controller lets it go (FreeUnit through the controller's manager,
     /// `0x0053B287`), it joins `house` (`SetOwningHouse(house, 1)`, vt+0x3D4),
@@ -1140,7 +1533,30 @@ impl Simulation {
             object.seldom.mind_control.permanent = true;
         }
         if let Some(ring) = rules.mind_control.perma_controlled_anim.as_deref() {
-            self.attach_control_ring(id, ring, rules);
+            attach_control_ring(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                id,
+                ring,
+                rules,
+            );
         }
     }
 
@@ -1189,10 +1605,59 @@ impl Simulation {
             object.seldom.mind_control.ring_anim.take()
         });
         if let Some(ring) = ring {
-            self.destroy_anim(ring, rules);
+            destroy_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
+                ring,
+                rules,
+            );
         }
         if let Some(ring) = rules.mind_control.perma_controlled_anim.as_deref() {
-            self.attach_control_ring(id, ring, rules);
+            attach_control_ring(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                id,
+                ring,
+                rules,
+            );
         }
         true
     }
@@ -1228,25 +1693,128 @@ impl Simulation {
             object.seldom.mind_control.ring_anim.take()
         });
         if let Some(old_ring) = old_ring {
-            self.destroy_anim(old_ring, rules);
+            destroy_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
+                old_ring,
+                rules,
+            );
         }
         if let Some(ring) = ring {
-            self.attach_control_ring(id, ring, rules);
+            attach_control_ring(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                id,
+                ring,
+                rules,
+            );
         }
     }
+}
 
-    /// Installed Ares capture10045C03..10045C1C clears permanent control
-    /// and UnInit's the ring after any controller's FreeUnit has finished.
-    pub(crate) fn clear_permanent_control_and_ring(&mut self, id: u64, rules: &RuleSet) {
-        let ring = self.substrate.entities.get_mut(id).and_then(|object| {
-            object.seldom.mind_control.permanent = false;
-            object.seldom.mind_control.ring_anim.take()
-        });
-        if let Some(ring) = ring {
-            self.destroy_anim(ring, rules);
-        }
+/// Installed Ares capture10045C03..10045C1C clears permanent control
+/// and UnInit's the ring after any controller's FreeUnit has finished.
+pub(crate) fn clear_permanent_control_and_ring(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let ring = substrate.entities.get_mut(id).and_then(|object| {
+        object.seldom.mind_control.permanent = false;
+        object.seldom.mind_control.ring_anim.take()
+    });
+    if let Some(ring) = ring {
+        destroy_anim(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            ring,
+            rules,
+        );
     }
+}
 
+impl Simulation {
     /// The MindControl arm of `BulletClass::DetonateAtCoord` (`0x0046920B..
     /// 0x0046933E`): no firer or no manager ends it; otherwise the firer's
     /// manager captures the bullet's own target (a cell or none fails), and a
@@ -1268,7 +1836,7 @@ impl Simulation {
         let Some(firer) = self.substrate.entities.get(initial.source_id) else {
             return;
         };
-        if firer.capture_manager.is_none() {
+        if firer.capture_manager().is_none() {
             return;
         }
         // 469249 casts to Object, not Techno. Terrain can raise the events
@@ -1398,122 +1966,179 @@ impl Simulation {
             world_z_leptons: location.z,
         });
     }
+}
 
-    /// Gate `0x00471E55..0x00471E9F`, then `vt+0x3D0` at471EA5: unless a Simple Deployer
-    /// is deploying (Unload) or the object is Selling or under Construction,
-    /// the captive's orders reset to Guard ([`Simulation::reset_orders_to_guard`]).
-    fn reset_captured_orders(
-        &mut self,
-        target_id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
+/// Gate `0x00471E55..0x00471E9F`, then `vt+0x3D0` at471EA5: unless a Simple Deployer
+/// is deploying (Unload) or the object is Selling or under Construction,
+/// the captive's orders reset to Guard ([`Simulation::reset_orders_to_guard`]).
+fn reset_captured_orders(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    target_id: u64,
+    rules: &RuleSet,
+) {
+    let Some(target) = entities.get(target_id) else {
+        return;
+    };
+    let simple_deployer_unloading = target.category() == EntityCategory::Unit
+        && target.mission.current().known() == Some(MissionType::Unload)
+        && interner
+            .object_type(target.type_ref(), rules)
+            .is_some_and(|object| object.is_simple_deployer);
+    if simple_deployer_unloading || target.constructing_or_selling() {
+        return;
+    }
+    // Left for the world caller ([`CallFollowUp::GuardOrders`]), which
+    // makes it right after this returns.
+    call_follow_ups.push(CallFollowUp::GuardOrders { id: target_id });
+}
+
+/// The ring (`0x00471EB8..0x00471F6D`): `ControlledAnimationType=` at the
+/// victim's GetCoords (`vt+0x48`, the foundation centre for a building)
+/// raised by its type's `MindControlRingOffset=`, or for a building by
+/// its `Height=` in levels (`BuildingType+0xEF4 * [0x0089E178]`, 104 once
+/// the file's static initializer `0x00471610` has run:
+/// `tools/spatial_oracle/capture_ring_height.py`), attached to the victim.
+/// MindControlArea builds its `PermaControlledAnimationType=` ring the
+/// same way (`0x0053B2A9..0x0053B31C`), never for a building.
+fn attach_control_ring(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    target_id: u64,
+    anim_name: &str,
+    rules: &RuleSet,
+) {
+    let Some(target) = substrate.entities.get(target_id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(target.type_ref(), rules) else {
+        return;
+    };
+    let building = target.category() == EntityCategory::Structure;
+    let offset = if building {
+        // Without an art section the BuildingTypeClass constructor's 2
+        // stands.
+        let height = rules
+            .art()
+            .get(&object.image)
+            .or_else(|| rules.art().get(&object.id))
+            .map_or(2, |art| art.height);
+        height.wrapping_mul(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
+    } else {
+        object.mind_control_ring_offset
+    };
+    let Some(centre) = anim_owner_coords(
+        &substrate.entities,
+        &*terrain_objects,
+        resolved_terrain.as_ref(),
+        target_id,
+    ) else {
+        return;
+    };
+    let coord = AnimWorldCoord {
+        x: centre.x,
+        y: centre.y,
+        z: centre.z.wrapping_add(offset),
+    };
+    let type_id = interner.intern(anim_name);
+    let (rx, ry, sub_x, sub_y, z) = coord.to_cell_sub_z();
+    let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
+        delay: 0,
+        loop_count: 1,
+        draw_flags: RING_ANIM_DRAW_FLAGS,
+        z_adjust: 0,
+        reverse: false,
+        owner: Some(target_id),
+        ..crate::sim::components::AnimClassSpawnDescriptor::new(type_id, rx, ry, sub_x, sub_y, z)
+    };
+    let anim_id = match spawn_anim_at_world(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        coord,
     ) {
-        let Some(target) = self.substrate.entities.get(target_id) else {
-            return;
-        };
-        let simple_deployer_unloading = target.category() == EntityCategory::Unit
-            && target.mission.current().known() == Some(MissionType::Unload)
-            && self
-                .object_type(target.type_ref(), rules)
-                .is_some_and(|object| object.is_simple_deployer);
-        if simple_deployer_unloading || target.constructing_or_selling() {
+        Ok(anim_id) => anim_id,
+        Err(error) => {
+            log::debug!("capture ring [{anim_name}] did not construct: {error}");
             return;
         }
-        self.reset_orders_to_guard(target_id, rules, frame_effects);
+    };
+    if let Some(target) = substrate.entities.get_mut(target_id) {
+        target.seldom.mind_control.ring_anim = Some(anim_id);
     }
-
-    /// The ring (`0x00471EB8..0x00471F6D`): `ControlledAnimationType=` at the
-    /// victim's GetCoords (`vt+0x48`, the foundation centre for a building)
-    /// raised by its type's `MindControlRingOffset=`, or for a building by
-    /// its `Height=` in levels (`BuildingType+0xEF4 * [0x0089E178]`, 104 once
-    /// the file's static initializer `0x00471610` has run:
-    /// `tools/spatial_oracle/capture_ring_height.py`), attached to the victim.
-    /// MindControlArea builds its `PermaControlledAnimationType=` ring the
-    /// same way (`0x0053B2A9..0x0053B31C`), never for a building.
-    fn attach_control_ring(&mut self, target_id: u64, anim_name: &str, rules: &RuleSet) {
-        let Some(target) = self.substrate.entities.get(target_id) else {
-            return;
-        };
-        let Some(object) = self.object_type(target.type_ref(), rules) else {
-            return;
-        };
-        let building = target.category() == EntityCategory::Structure;
-        let offset = if building {
-            // Without an art section the BuildingTypeClass constructor's 2
-            // stands.
-            let height = rules
-                .art()
-                .get(&object.image)
-                .or_else(|| rules.art().get(&object.id))
-                .map_or(2, |art| art.height);
-            height.wrapping_mul(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
-        } else {
-            object.mind_control_ring_offset
-        };
-        let Some(centre) = self.anim_owner_coords(target_id) else {
-            return;
-        };
-        let coord = AnimWorldCoord {
-            x: centre.x,
-            y: centre.y,
-            z: centre.z.wrapping_add(offset),
-        };
-        let type_id = self.interner.intern(anim_name);
-        let (rx, ry, sub_x, sub_y, z) = coord.to_cell_sub_z();
-        let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
-            delay: 0,
-            loop_count: 1,
-            draw_flags: RING_ANIM_DRAW_FLAGS,
-            z_adjust: 0,
-            reverse: false,
-            owner: Some(target_id),
-            ..crate::sim::components::AnimClassSpawnDescriptor::new(
-                type_id, rx, ry, sub_x, sub_y, z,
-            )
-        };
-        let anim_id = match self.spawn_anim_at_world(rules, descriptor, coord) {
-            Ok(anim_id) => anim_id,
-            Err(error) => {
-                log::debug!("capture ring [{anim_name}] did not construct: {error}");
-                return;
-            }
-        };
-        if let Some(target) = self.substrate.entities.get_mut(target_id) {
-            target.seldom.mind_control.ring_anim = Some(anim_id);
-        }
-        if building {
-            self.substrate
-                .set_anim_z_adjust(anim_id, BUILDING_RING_Z_ADJUST);
-        }
+    if building {
+        substrate.set_anim_z_adjust(anim_id, BUILDING_RING_Z_ADJUST);
     }
+}
 
-    /// Unit UpdateDisguise's attached-ring tail746A9C..746B19. Read the
-    /// capture owner's existing +2C8 link and the shared House50B6F0 predicate;
-    /// neither allocation nor controller/owner identity changes here.
-    /// In a network game House50B6F0 is each client's own PlayerPtr test, so
-    /// a disguised unit's ring is hidden per viewer: only its owner sees it.
-    pub(crate) fn update_disguise_ring_visibility(&mut self, id: u64) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(ring) = entity.seldom.mind_control.ring_anim else {
-            return;
-        };
-        let owner = entity.owner();
-        let disguised = entity
-            .seldom
-            .disguise
-            .as_ref()
-            .is_some_and(|d| d.is_disguised());
-        if disguised && self.session.execution_topology().is_lockstep() {
-            self.substrate
-                .set_anim_viewer_hidden(ring, vec![(owner, false)], true);
-            return;
-        }
-        let hidden = disguised && !self.house_is_human_player(owner);
-        self.substrate.set_anim_hidden(ring, hidden);
+/// Unit UpdateDisguise's attached-ring tail746A9C..746B19. Read the
+/// capture owner's existing +2C8 link and the shared House50B6F0 predicate;
+/// neither allocation nor controller/owner identity changes here.
+/// In a network game House50B6F0 is each client's own PlayerPtr test, so
+/// a disguised unit's ring is hidden per viewer: only its owner sees it.
+pub(crate) fn update_disguise_ring_visibility(
+    substrate: &mut ObjectSubstrate,
+    session: &ScenarioSession,
+    houses: &Houses,
+    id: u64,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some(ring) = entity.seldom.mind_control.ring_anim else {
+        return;
+    };
+    let owner = entity.owner();
+    let disguised = entity
+        .seldom
+        .disguise
+        .as_ref()
+        .is_some_and(|d| d.is_disguised());
+    if disguised && session.execution_topology().is_lockstep() {
+        substrate.set_anim_viewer_hidden(ring, vec![(owner, false)], true);
+        return;
     }
+    let hidden = disguised && !house_is_human_player(session, houses, owner);
+    substrate.set_anim_hidden(ring, hidden);
+}
 
+impl Simulation {
     /// `CaptureManagerClass::FreeUnit @ 0x00471FF0`: every node of `victim`,
     /// newest first. Returns false for a missing controller or manager.
     pub(crate) fn free_unit(
@@ -1528,7 +2153,7 @@ impl Simulation {
             .substrate
             .entities
             .get(controller_id)
-            .and_then(|controller| controller.capture_manager.as_ref())
+            .and_then(|controller| controller.capture_manager())
         else {
             return false;
         };
@@ -1554,7 +2179,33 @@ impl Simulation {
                 .get_mut(victim_id)
                 .and_then(|victim| victim.seldom.mind_control.ring_anim.take())
             {
-                self.destroy_anim(ring, rules);
+                destroy_anim(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.building_upgrade_art_names,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.fog,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.expiry_listeners,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &self.power_states,
+                    &mut self.alpha_shapes,
+                    ring,
+                    rules,
+                );
             }
             if let Some(victim) = self.substrate.entities.get(victim_id) {
                 let sound = self
@@ -1579,7 +2230,16 @@ impl Simulation {
                 }
             }
             // 0x004720D5..0x004720DA: ChangeOwner(original house, 1).
-            self.announce_controlled_building(victim_id, original_owner, rules);
+            announce_controlled_building(
+                &self.substrate.entities,
+                &mut self.interner,
+                &self.session,
+                &mut self.sound_events,
+                &self.houses,
+                victim_id,
+                original_owner,
+                rules,
+            );
             self.change_owner_by_mind_control(
                 victim_id,
                 original_owner,
@@ -1592,15 +2252,12 @@ impl Simulation {
             if let Some(victim) = self.substrate.entities.get_mut(victim_id) {
                 victim.seldom.mind_control.controller = None;
             }
-            if let Some(manager) = self
-                .substrate
-                .entities
-                .get_mut(controller_id)
-                .and_then(|controller| controller.capture_manager.as_mut())
-                && index < manager.nodes.len()
-            {
-                manager.nodes.remove(index);
-            }
+            self.substrate
+                .update_capture_manager(controller_id, |manager| {
+                    if index < manager.nodes.len() {
+                        manager.nodes.remove(index);
+                    }
+                });
         }
         true
     }
@@ -1618,7 +2275,7 @@ impl Simulation {
             .substrate
             .entities
             .get(controller_id)
-            .and_then(|controller| controller.capture_manager.as_ref())
+            .and_then(|controller| controller.capture_manager())
             .map(|manager| manager.victims().rev().collect())
             .unwrap_or_default();
         for victim in victims {
@@ -1686,7 +2343,13 @@ impl Simulation {
         // the other fates do nothing for a building.
         if rules.ares_form() && !unit_is_foot {
             let now = self.session.binary_frame();
-            let _ = self.mission_queue_exact(
+            let _ = mission_queue_exact(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
                 unit_id,
                 MissionId::from_known(MissionType::Guard),
                 0,
@@ -1705,13 +2368,25 @@ impl Simulation {
         };
         // 0x00472414..0x0047242C: whether this call changed the unit's house.
         let changed_house = unit_owner != controller_owner;
-        let reason = self.capture_reason(controller_owner, health, strength, rules);
+        let reason = capture_reason(
+            &self.houses,
+            &self.power_states,
+            controller_owner,
+            health,
+            strength,
+            rules,
+        );
         // 0x004724E3: `RandomRanged(1, 100)` on the Scenario stream.
         let roll = self.scenario_rng.next_range_i32_inclusive(1, 100);
         // A house whose `Forces` a Wasm module claims (RFC 0001 6i) keeps
         // the unit's orders, as a human's does; the roll is still drawn so
         // the Scenario stream does not move.
-        if self.module_claims(unit_owner, vera20k_wasm_ext::DOMAIN_FORCES) {
+        if module_claims(
+            &self.houses,
+            &self.ext_modules,
+            unit_owner,
+            vera20k_wasm_ext::DOMAIN_FORCES,
+        ) {
             return;
         }
         let Some(choice) = capture_decision(rules.mind_control.ai_capture_table(reason), roll)
@@ -1740,19 +2415,58 @@ impl Simulation {
         }
         // 47260E..47261D ->4725E5: preserve PutInGrinder's Eaten and
         // destination on success; only a failed seek falls through to Hunt.
-        if choice == 2 && unit_is_foot && self.foot_enter_grinder(unit_id, rules, frame_effects) {
-            return;
+        if choice == 2 && unit_is_foot {
+            let found = foot_enter_grinder(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                unit_id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
+            if found {
+                return;
+            }
         }
         // `0x0047261F..0x0047262E` -> `0x004725E5`: 3 "Put in Bio Reactor"
         // keeps the seek's orders when it found one (a building's vt+0x340
         // is the `0x00459E00` stub, false); otherwise the unit hunts.
-        if choice == 3 && unit_is_foot && self.foot_enter_bio_reactor(unit_id, rules, frame_effects)
-        {
+        let entered = choice == 3
+            && unit_is_foot
+            && foot_enter_bio_reactor(
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.ares_tunnels,
+                unit_id,
+                rules,
+            );
+        self.apply_call_follow_ups(rules, frame_effects);
+        if entered {
             return;
         }
         let now = self.session.binary_frame();
         let readiness = crate::sim::mission::authority::LiveReadyInputProvider { rules };
-        let _ = self.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             unit_id,
             MissionId::from_known(MissionType::Hunt),
             0,
@@ -1760,43 +2474,43 @@ impl Simulation {
             &readiness,
         );
     }
+}
 
-    /// DecideUnitFate's reason (`0x00472438..0x004724D5`), read from the
-    /// CONTROLLER's house, on release too: money below
-    /// `AICaptureLowMoneyMark=`, then a power ratio (`GetPowerRatio
-    /// @ 0x004FCE30`) below one, then the unit's Health/Strength below
-    /// `AICaptureWoundedMark=`.
-    fn capture_reason(
-        &self,
-        controller_owner: InternedId,
-        health: crate::sim::combat::Health,
-        strength: i32,
-        rules: &RuleSet,
-    ) -> CaptureReason {
-        let mind_control = &rules.mind_control;
-        if crate::sim::credit_income::available_money(&self.houses, controller_owner)
-            < mind_control.ai_capture_low_money_mark
-        {
-            return CaptureReason::LowMoney;
-        }
-        // A house without a power state has produced 0 of 0 drained: ratio 1.
-        if self
-            .power_states
-            .get(&controller_owner)
-            .is_some_and(|power| !power.has_full_power())
-        {
-            return CaptureReason::LowPower;
-        }
-        // `FILD Health; FSTP float; FILD Strength; FDIVR float; FCOMP mark;
-        // TEST AH,1` (`0x00472497..0x004724C3`): GetHealthRatio's PC53/chop
-        // quotient (Health passes through a float store, exact up to 2^24),
-        // and C0 is set for less OR unordered, so 0/0 is wounded and x/0
-        // (+inf) is not.
-        use crate::util::native_x87::MaskedX87Ordering;
-        match health.compare_ratio(strength, f64::from(mind_control.ai_capture_wounded_mark)) {
-            MaskedX87Ordering::Less | MaskedX87Ordering::Unordered => CaptureReason::Wounded,
-            MaskedX87Ordering::Equal | MaskedX87Ordering::Greater => CaptureReason::Normal,
-        }
+/// DecideUnitFate's reason (`0x00472438..0x004724D5`), read from the
+/// CONTROLLER's house, on release too: money below
+/// `AICaptureLowMoneyMark=`, then a power ratio (`GetPowerRatio
+/// @ 0x004FCE30`) below one, then the unit's Health/Strength below
+/// `AICaptureWoundedMark=`.
+fn capture_reason(
+    houses: &Houses,
+    power_states: &PowerStates,
+    controller_owner: InternedId,
+    health: crate::sim::combat::Health,
+    strength: i32,
+    rules: &RuleSet,
+) -> CaptureReason {
+    let mind_control = &rules.mind_control;
+    if crate::sim::credit_income::available_money(houses, controller_owner)
+        < mind_control.ai_capture_low_money_mark
+    {
+        return CaptureReason::LowMoney;
+    }
+    // A house without a power state has produced 0 of 0 drained: ratio 1.
+    if power_states
+        .get(&controller_owner)
+        .is_some_and(|power| !power.has_full_power())
+    {
+        return CaptureReason::LowPower;
+    }
+    // `FILD Health; FSTP float; FILD Strength; FDIVR float; FCOMP mark;
+    // TEST AH,1` (`0x00472497..0x004724C3`): GetHealthRatio's PC53/chop
+    // quotient (Health passes through a float store, exact up to 2^24),
+    // and C0 is set for less OR unordered, so 0/0 is wounded and x/0
+    // (+inf) is not.
+    use crate::util::native_x87::MaskedX87Ordering;
+    match health.compare_ratio(strength, f64::from(mind_control.ai_capture_wounded_mark)) {
+        MaskedX87Ordering::Less | MaskedX87Ordering::Unordered => CaptureReason::Wounded,
+        MaskedX87Ordering::Equal | MaskedX87Ordering::Greater => CaptureReason::Normal,
     }
 }
 
@@ -1822,7 +2536,7 @@ impl Simulation {
             .substrate
             .entities
             .get(controller_id)
-            .and_then(|controller| controller.capture_manager.as_ref())
+            .and_then(|controller| controller.capture_manager())
             .map(|manager| manager.infinite)
         else {
             return;
@@ -1831,49 +2545,63 @@ impl Simulation {
             return;
         }
         // Phobos `GetControlledCount`: size-aware when IgnoreSize=false.
-        let effective_count = self.capture_effective_count(controller_id, rules);
-        let Some(entity) = self.substrate.entities.get_mut(controller_id) else {
+        let effective_count = capture_effective_count(
+            &self.substrate.entities,
+            &self.interner,
+            controller_id,
+            rules,
+        );
+        let Some(position) = self
+            .substrate
+            .entities
+            .get(controller_id)
+            .map(|entity| entity.position)
+        else {
             return;
         };
-        let Some(manager) = entity.capture_manager.as_mut() else {
-            return;
-        };
-        // `0x00471A64..0x00471A6C`: this precedes the overload-check
-        // countdown's early return, so the pip also expires on quiet visits.
-        if manager.overload_pip_countdown > 0 {
-            manager.overload_pip_countdown -= 1;
-        }
-        if manager.overload_countdown > 0 {
-            manager.overload_countdown -= 1;
-            return;
-        }
-        // `0x00471A82..0x00471AB1` reads `OverloadCount[0]` unguarded; stock
-        // authors the table.
-        let Some(&first) = table.overload_count.first() else {
-            return;
-        };
-        let count = effective_count.unwrap_or_else(|| manager.count());
-        let mut index = 0;
-        if count > first {
-            while index + 1 < table.overload_count.len() {
-                index += 1;
-                if count <= table.overload_count[index] {
-                    break;
+        let Some((damage, sound_played, index)) = self
+            .substrate
+            .update_capture_manager(controller_id, |manager| {
+                // `0x00471A64..0x00471A6C`: this precedes the overload-check
+                // countdown's early return, so the pip also expires on quiet visits.
+                if manager.overload_pip_countdown > 0 {
+                    manager.overload_pip_countdown -= 1;
                 }
-            }
-        }
-        manager.overload_countdown = table.overload_frames.get(index).copied().unwrap_or(0);
-        let damage = table.overload_damage.get(index).copied().unwrap_or(0);
-        if damage <= 0 {
-            // `0x00471C83`: leaving overload re-arms the voice.
-            manager.overload_sound_played = false;
+                if manager.overload_countdown > 0 {
+                    manager.overload_countdown -= 1;
+                    return None;
+                }
+                // `0x00471A82..0x00471AB1` reads `OverloadCount[0]` unguarded; stock
+                // authors the table.
+                let Some(&first) = table.overload_count.first() else {
+                    return None;
+                };
+                let count = effective_count.unwrap_or_else(|| manager.count());
+                let mut index = 0;
+                if count > first {
+                    while index + 1 < table.overload_count.len() {
+                        index += 1;
+                        if count <= table.overload_count[index] {
+                            break;
+                        }
+                    }
+                }
+                manager.overload_countdown = table.overload_frames.get(index).copied().unwrap_or(0);
+                let damage = table.overload_damage.get(index).copied().unwrap_or(0);
+                if damage <= 0 {
+                    // `0x00471C83`: leaving overload re-arms the voice.
+                    manager.overload_sound_played = false;
+                    return None;
+                }
+                // `0x00471ADF`: store ten before ReceiveDamage, including a fatal
+                // receiver. Non-damaging rows leave the earlier decrement intact.
+                manager.overload_pip_countdown = 10;
+                Some((damage, manager.overload_sound_played, index))
+            })
+            .flatten()
+        else {
             return;
-        }
-        // `0x00471ADF`: store ten before ReceiveDamage, including a fatal
-        // receiver. Non-damaging rows leave the earlier decrement intact.
-        manager.overload_pip_countdown = 10;
-        let sound_played = manager.overload_sound_played;
-        let position = entity.position;
+        };
         let location = crate::sim::movement::ground_pose::position_world_coord(&position);
         // 0x00471B04: `ReceiveDamage(&damage, 0, C4Warhead, NULL, 0, 0, NULL)`.
         let warhead = self.interner.intern(&rules.bridge_warheads.c4_name);
@@ -1895,14 +2623,10 @@ impl Simulation {
                 self.sound_events
                     .emit(SimSoundEvent::voc_at(rules.sound_name(sound), &position));
             }
-            if let Some(manager) = self
-                .substrate
-                .entities
-                .get_mut(controller_id)
-                .and_then(|controller| controller.capture_manager.as_mut())
-            {
-                manager.overload_sound_played = true;
-            }
+            self.substrate
+                .update_capture_manager(controller_id, |manager| {
+                    manager.overload_sound_played = true;
+                });
         }
         // 0x00471B48..0x00471C23: five `DefaultSparkSystem=` systems, each at
         // the controller's Location offset by (second draw, first draw, +100).
@@ -1915,7 +2639,17 @@ impl Simulation {
             let dy = self.scenario_rng.next_range_i32_inclusive(-200, 200);
             let dx = self.scenario_rng.next_range_i32_inclusive(-200, 200);
             if let Some(system_type) = spark_type {
-                self.spawn_particle_system(
+                spawn_particle_system(
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.terrain_objects,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    self.resolved_terrain.as_ref(),
+                    self.smudge_grid.as_ref(),
+                    &mut self.alpha_shapes,
                     system_type,
                     glam::IVec3::new(
                         location.x.wrapping_add(dx),

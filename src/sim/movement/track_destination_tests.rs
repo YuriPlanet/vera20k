@@ -3,6 +3,8 @@
 //! receipts; additional radio/docking class branches remain required ports.
 use super::*;
 use crate::sim::components::FootPathQueue;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::movement::foot_speed::current_speed_for_test;
 use crate::sim::movement::infantry_scatter::infantry_destination_inputs_available;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
@@ -84,19 +86,9 @@ fn shared_null_destination_matches_original_gate_and_timer_boundaries() {
         }
         sim.substrate.entities.insert(e);
         if aircraft {
-            sim.assign_null_destination(
-                1,
-                &rules,
-                None,
-                &mut crate::sim::world::FrameEffects::default(),
-            );
+            sim.assign_null_destination(1, &rules);
         } else {
-            sim.foot_null_destination(
-                1,
-                &rules,
-                None,
-                &mut crate::sim::world::FrameEffects::default(),
-            );
+            sim.foot_null_destination(1, &rules);
         }
         let e = sim.substrate.entities.get(1).unwrap();
         let (destination, head) = if input["family"] == "drive" {
@@ -541,7 +533,13 @@ fn repeated_move_orders_sample_live_native_speed() {
             );
             let native_speed = step["current_speed"].as_i64().unwrap() as i32;
             assert_eq!(
-                sim.current_speed_for_test(1, &rules),
+                current_speed_for_test(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.houses,
+                    1,
+                    &rules
+                ),
                 native_speed,
                 "{step}"
             );
@@ -704,12 +702,7 @@ fn unit_setters_clear_navqueue_like_the_original() {
         }
         let (mut sim, rules) = destination_fixture(input);
         if input["null"] == true {
-            assert!(sim.set_unit_null_destination(
-                1,
-                &rules,
-                None,
-                &mut crate::sim::world::FrameEffects::default()
-            ));
+            assert!(sim.set_unit_null_destination(1, &rules));
         } else {
             assert!(sim.set_unit_destination(
                 1,

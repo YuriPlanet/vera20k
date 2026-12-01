@@ -28,6 +28,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::track_path::complete_pending_order;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::FrameEffects;
@@ -64,7 +65,21 @@ impl Simulation {
         // (a mission restore's `Assign_Destination(saved, 1)` from a
         // callback) ran natively before these gates, so +34 and the path
         // head already follow NavCom when they read them.
-        self.complete_pending_order(id, rules, frame_effects);
+        complete_pending_order(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
         let Some(entity) = self.substrate.entities.get(id) else {
             return Ok(false);
         };
@@ -80,10 +95,7 @@ impl Simulation {
         }
         // 4B05B4..4B05CA: a Unit's +6D1 unload-active latch.
         if entity.category() == EntityCategory::Unit
-            && entity
-                .miner
-                .as_ref()
-                .is_some_and(|miner| miner.unload_active())
+            && entity.miner().is_some_and(|miner| miner.unload_active())
         {
             return Ok(false);
         }

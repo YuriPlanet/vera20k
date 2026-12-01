@@ -3,6 +3,18 @@
 //! drain removes entities and anims together.
 
 use super::*;
+use crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum;
+use crate::sim::world::lifecycle::conceal_particle_system;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::register_live_object;
+use crate::sim::world::lifecycle::register_open_topped_passenger;
+use crate::sim::world::lifecycle::reveal_particle_system;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::unregister_live_object;
+use crate::sim::world::sim_navigation_rebuild::rebuild_logic_membership;
+use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 
 #[test]
 fn lifecycle_authority_reveal_commits_coords_then_marks_then_registers() {
@@ -171,7 +183,15 @@ fn lifecycle_authority_logic_flag_sets_after_append() {
     let mut sim = Simulation::new();
     insert_entity(&mut sim, 1, EntityCategory::Unit);
 
-    sim.register_live_object(1);
+    register_live_object(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        1,
+    );
     assert_eq!(sim.live_object_order_snapshot(), vec![1]);
     assert!(
         sim.substrate
@@ -197,7 +217,15 @@ fn lifecycle_authority_logic_append_failure_leaves_flag_clear() {
     insert_entity(&mut sim, 1, EntityCategory::Unit);
     sim.substrate.logic.force_next_insert_failure_for_test();
 
-    sim.register_live_object(1);
+    register_live_object(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        1,
+    );
     assert!(sim.live_object_order_snapshot().is_empty());
     assert!(
         !sim.substrate
@@ -217,11 +245,42 @@ fn lifecycle_authority_logic_remove_compacts_then_clears_flag() {
     insert_entity(&mut sim, 1, EntityCategory::Unit);
     insert_entity(&mut sim, 2, EntityCategory::Unit);
     insert_entity(&mut sim, 3, EntityCategory::Unit);
-    sim.register_live_object(1);
-    sim.register_live_object(2);
-    sim.register_live_object(3);
+    register_live_object(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        1,
+    );
+    register_live_object(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        2,
+    );
+    register_live_object(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        3,
+    );
 
-    sim.unregister_live_object(2);
+    unregister_live_object(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        2,
+    );
     assert_eq!(sim.live_object_order_snapshot(), vec![1, 3]);
     assert!(
         sim.substrate
@@ -265,7 +324,14 @@ fn lifecycle_authority_flagged_missing_remove_still_clears_flag() {
         .set_for_test(true);
     assert!(sim.live_object_order_snapshot().is_empty());
 
-    sim.unregister_live_object(1);
+    unregister_live_object(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        1,
+    );
     assert!(sim.live_object_order_snapshot().is_empty());
     assert!(
         !sim.substrate
@@ -283,7 +349,15 @@ fn particle_logic_membership_uses_the_object_local_guard_and_rebuilds_it() {
     let mut sim = Simulation::new();
     insert_particle_system(&mut sim, 7);
 
-    assert!(sim.reveal_particle_system(7));
+    assert!(reveal_particle_system(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        7
+    ));
     assert!(
         sim.substrate
             .particle_systems
@@ -293,7 +367,15 @@ fn particle_logic_membership_uses_the_object_local_guard_and_rebuilds_it() {
     );
     assert_eq!(sim.live_object_order_snapshot(), vec![7]);
 
-    assert!(sim.reveal_particle_system(7));
+    assert!(reveal_particle_system(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        7
+    ));
     assert_eq!(sim.live_object_order_snapshot(), vec![7]);
 
     sim.substrate
@@ -301,7 +383,13 @@ fn particle_logic_membership_uses_the_object_local_guard_and_rebuilds_it() {
         .get_mut(7)
         .unwrap()
         .set_in_logic_vector_for_test(false);
-    sim.rebuild_logic_membership();
+    rebuild_logic_membership(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+    );
     assert!(
         sim.substrate
             .particle_systems
@@ -309,9 +397,27 @@ fn particle_logic_membership_uses_the_object_local_guard_and_rebuilds_it() {
             .unwrap()
             .in_logic_vector()
     );
-    sim.debug_assert_logic_membership_consistent();
+    debug_assert_logic_membership_consistent(
+        &sim.substrate.logic,
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.spotlights,
+        &sim.substrate.particle_systems,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        &sim.waves,
+        sim.smudge_grid.as_ref(),
+    );
 
-    assert!(sim.conceal_particle_system(7));
+    assert!(conceal_particle_system(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        7
+    ));
     assert!(
         !sim.substrate
             .particle_systems
@@ -337,7 +443,15 @@ fn open_topped_direct_registration_keeps_hidden_passenger_live() {
         .unwrap()
         .set_passenger_role_for_test(PassengerRole::inside_for_test(99, true));
 
-    assert!(sim.register_open_topped_passenger(1));
+    assert!(register_open_topped_passenger(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        1
+    ));
     let passenger = sim.substrate.entities.get(1).unwrap();
     assert!(passenger.lifecycle.object_alive());
     assert!(passenger.lifecycle.in_limbo());
@@ -345,7 +459,15 @@ fn open_topped_direct_registration_keeps_hidden_passenger_live() {
     assert!(passenger.seldom.in_logic_vector.is_member());
     assert_eq!(sim.live_object_order_snapshot(), vec![2, 1]);
 
-    assert!(sim.register_open_topped_passenger(1));
+    assert!(register_open_topped_passenger(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        1
+    ));
     assert_eq!(sim.live_object_order_snapshot(), vec![2, 1]);
 }
 
@@ -366,7 +488,15 @@ fn destructor_takes_a_dead_open_topped_rider_out_of_logic() {
         .get_mut(1)
         .unwrap()
         .set_passenger_role_for_test(PassengerRole::inside_for_test(2, true));
-    assert!(sim.register_open_topped_passenger(1));
+    assert!(register_open_topped_passenger(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        1
+    ));
 
     sim.uninit(1);
     assert_eq!(sim.live_object_order_snapshot(), vec![2, 1]);
@@ -374,7 +504,25 @@ fn destructor_takes_a_dead_open_topped_rider_out_of_logic() {
 
     assert!(!sim.substrate.entities.contains(1));
     assert_eq!(sim.live_object_order_snapshot(), vec![2]);
-    assert!(sim.compute_retail_multiplayer_checksum().is_ok());
+    assert!(
+        compute_retail_multiplayer_checksum(
+            &sim.substrate.logic,
+            &sim.substrate.display,
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            &sim.substrate.voxel_anims,
+            &sim.substrate.spotlights,
+            &sim.substrate.particle_systems,
+            &sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &sim.projectiles,
+            &sim.waves,
+            &sim.houses,
+            sim.smudge_grid.as_ref(),
+            sim.session.binary_frame()
+        )
+        .is_ok()
+    );
 }
 
 /// The Logic walk can reach a rider that died earlier in the frame: it is past
@@ -394,7 +542,15 @@ fn logic_visit_of_a_dead_open_topped_rider_does_not_uninit_it_again() {
         .get_mut(1)
         .unwrap()
         .set_passenger_role_for_test(PassengerRole::inside_for_test(2, true));
-    assert!(sim.register_open_topped_passenger(1));
+    assert!(register_open_topped_passenger(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        1
+    ));
     sim.uninit(1);
 
     let _ = sim.object_ai_visit_one(1, None, &mut ObjectAiCtx::default());
@@ -1092,7 +1248,14 @@ fn lifecycle_authority_set_logic_order_for_test_synchronizes_all_membership_flag
     insert_anim(&mut sim, 3, false);
     insert_particle_system(&mut sim, 4);
 
-    sim.set_logic_order_for_test(vec![3, 4, 1]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![3, 4, 1],
+    );
     assert_eq!(sim.live_object_order_snapshot(), vec![3, 4, 1]);
     assert!(sim.substrate.anims.get(3).unwrap().in_logic_vector());
     assert!(
@@ -1120,9 +1283,27 @@ fn lifecycle_authority_set_logic_order_for_test_synchronizes_all_membership_flag
             .in_logic_vector
             .is_member()
     );
-    sim.debug_assert_logic_membership_consistent();
+    debug_assert_logic_membership_consistent(
+        &sim.substrate.logic,
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.spotlights,
+        &sim.substrate.particle_systems,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        &sim.waves,
+        sim.smudge_grid.as_ref(),
+    );
 
-    sim.set_logic_order_for_test(vec![2]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![2],
+    );
     assert_eq!(sim.live_object_order_snapshot(), vec![2]);
     assert!(!sim.substrate.anims.get(3).unwrap().in_logic_vector());
     assert!(
@@ -1150,5 +1331,16 @@ fn lifecycle_authority_set_logic_order_for_test_synchronizes_all_membership_flag
             .in_logic_vector
             .is_member()
     );
-    sim.debug_assert_logic_membership_consistent();
+    debug_assert_logic_membership_consistent(
+        &sim.substrate.logic,
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.spotlights,
+        &sim.substrate.particle_systems,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        &sim.waves,
+        sim.smudge_grid.as_ref(),
+    );
 }

@@ -56,12 +56,20 @@ use super::{
 };
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::chains::defer_module_firing;
+use crate::sim::ext_modules::events::module_event_admits;
+use crate::sim::ext_modules::events::module_poll_holders;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::rng::SimRng;
+use crate::sim::trigger_runtime::trigger_difficulty;
 use crate::sim::trigger_runtime::{
     MAX_BACKLOG_RECORDS, MAX_QUEUED_RECORDS, MAX_RECORDS_PER_FRAME, ModuleTrigger, StockInput,
     TriggerScope,
 };
 use crate::sim::world::entity_object_type;
+use crate::sim::world::house_by_country_index;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// An occurrence an event site hands over. Unset integers stay −1 and
@@ -570,7 +578,13 @@ impl Simulation {
             let holders = if trigger.is_global() {
                 vec![0]
             } else {
-                self.module_poll_holders(rules, handle)
+                module_poll_holders(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.trigger_runtime,
+                    rules,
+                    handle,
+                )
             };
             for holder in holders {
                 let event = ModuleEvent {
@@ -594,7 +608,7 @@ impl Simulation {
         holder: u64,
         event: &ModuleEvent,
     ) {
-        let difficulty = self.trigger_difficulty();
+        let difficulty = trigger_difficulty(&self.session, &self.trigger_runtime);
         let frame = self.session.binary_frame();
         let Some(trigger) = self.trigger_runtime.module_triggers().get(handle) else {
             return;
@@ -614,13 +628,34 @@ impl Simulation {
             })
             .map(|(bit, def)| (bit, def.clone()))
             .collect();
-        let house = fixed_house.or_else(|| self.module_trigger_house(rules, event.subject));
+        let house = fixed_house.or_else(|| {
+            module_trigger_house(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                rules,
+                event.subject,
+            )
+        });
         let mut seen = 0u32;
         let mut record_house = event.house;
         for (bit, def) in events {
-            let Some(carried) =
-                self.module_event_admits(rules, &def, bit, event, house, poll_start)
-            else {
+            let Some(carried) = module_event_admits(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                &self.power_states,
+                &self.trigger_runtime,
+                rules,
+                &def,
+                bit,
+                event,
+                house,
+                poll_start,
+            ) else {
                 continue;
             };
             if self.module_clauses_hold(rules, source, &def.clauses, event, house) {
@@ -641,22 +676,30 @@ impl Simulation {
             self.fire_module_trigger(rules, frame_effects, handle, holder, &event, house);
         }
     }
+}
 
-    /// The trigger house when the definition names none: the subject's
-    /// current owner, else the Neutral house (RFC 6a).
-    pub(super) fn module_trigger_house(&self, rules: &RuleSet, subject: u64) -> Option<u32> {
-        let owner = self.entities().get(subject).map(|entity| entity.owner());
-        let neutral = || {
-            rules
-                .country_index_of_name("Neutral")
-                .and_then(|country| self.house_by_country_index(country, rules))
-        };
-        owner
-            .or_else(neutral)
-            .and_then(|house| self.houses.index_of(house))
-            .map(|index| index as u32)
-    }
+/// The trigger house when the definition names none: the subject's
+/// current owner, else the Neutral house (RFC 6a).
+pub(super) fn module_trigger_house(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+    subject: u64,
+) -> Option<u32> {
+    let owner = entities.get(subject).map(|entity| entity.owner());
+    let neutral = || {
+        rules
+            .country_index_of_name("Neutral")
+            .and_then(|country| house_by_country_index(interner, houses, country, rules))
+    };
+    owner
+        .or_else(neutral)
+        .and_then(|house| houses.index_of(house))
+        .map(|index| index as u32)
+}
 
+impl Simulation {
     /// Whether every clause holds, each read as the trigger's module would
     /// read it with `get` or `var_get`, viewpoint properties for the trigger
     /// house. A reading that is not `Ok` fails.
@@ -724,7 +767,7 @@ impl Simulation {
         // next module phase (RFC section 5, "Chains").
         let frame = self.session.binary_frame();
         if !self.ext_modules.chain.admit(frame) {
-            self.defer_module_firing(handle, holder, record);
+            defer_module_firing(&mut self.trigger_runtime, handle, holder, record);
             return;
         }
         let record_house = event.house.or(house);

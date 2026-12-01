@@ -11,6 +11,10 @@ use crate::sim::command::{
     Command, CommandRecord, MegaMissionOrder, MegaMissionRecord, MegaMissionTarget,
 };
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::command_schedule::pending_command_snapshot;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::command_schedule::take_frame_commands_for_test;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 fn corpus() -> &'static Value {
     crate::test_fixture::json("tools/input_oracle/area_guard.json")
@@ -93,7 +97,17 @@ fn fixture(row: &Value, state: &Value, rules: &RuleSet) -> SuppliedFootFixture {
             xyz(&receipt["returned_xyz"])
         );
     }
-    f.sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut f.sim.terrain_objects,
+        &mut f.sim.houses,
+        &mut f.sim.movement_pass_cache,
+        &mut f.sim.resolved_terrain,
+        &mut f.sim.shared_cell_dummy,
+        &mut f.sim.real_cell_bridge_flags_0x1180,
+        &mut f.sim.dynamic_terrain_cells,
+        &mut f.sim.ice_cracks,
+        terrain,
+    );
     f.sim
         .session
         .set_binary_frame_for_test(state["frame"].as_u64().unwrap() as u32);
@@ -498,8 +512,20 @@ fn area_guard_snapshot_retains_pending_order_post_and_retask_references() {
     let mut restored = GameSnapshot::load(&saved).unwrap().sim;
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(
-        restored.pending_command_snapshot(),
-        f.sim.pending_command_snapshot()
+        pending_command_snapshot(
+            &restored.substrate.entities,
+            &restored.session,
+            &restored.houses,
+            &restored.pending_commands,
+            &restored.local_commands
+        ),
+        pending_command_snapshot(
+            &f.sim.substrate.entities,
+            &f.sim.session,
+            &f.sim.houses,
+            &f.sim.pending_commands,
+            &f.sim.local_commands
+        )
     );
     // The Scenario reset and process RNG policy belong to the load owner.
     // Compare persisted references here; neither a no-load RNG continuation
@@ -520,7 +546,16 @@ fn area_guard_snapshot_retains_pending_order_post_and_retask_references() {
     let owner = f.sim.interner.resolve(owner).to_owned();
     // This receiver-only checkpoint excludes world AI; extract its scheduled
     // tail command explicitly instead of draining production frame ingress.
-    let pending = f.sim.take_frame_commands_for_test();
+    let pending = take_frame_commands_for_test(
+        &f.sim.substrate.entities,
+        &f.sim.session,
+        &f.sim.houses,
+        &mut f.sim.pending_commands,
+        &mut f.sim.local_commands,
+        &f.sim.dispatch_reserved_slots,
+        &mut f.sim.frame_command_admissions,
+        *f.sim.replaying_recorded_commands,
+    );
     assert_eq!(pending.len(), 1);
     assert!(
         f.sim
@@ -537,5 +572,14 @@ fn area_guard_snapshot_retains_pending_order_post_and_retask_references() {
     assert!(actor.archive_target().is_some());
     assert!(actor.seldom.suspended_attack_target.target().is_none());
     assert!(actor.navigation.suspended_nav_com().is_none());
-    assert!(restored.pending_command_snapshot().is_empty());
+    assert!(
+        pending_command_snapshot(
+            &restored.substrate.entities,
+            &restored.session,
+            &restored.houses,
+            &restored.pending_commands,
+            &restored.local_commands
+        )
+        .is_empty()
+    );
 }

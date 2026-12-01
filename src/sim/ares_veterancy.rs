@@ -4,10 +4,16 @@
 //! garrison occupant the moment it earns a kill (`1004F2C7`). The kill award
 //! itself is `combat::record_kill`'s; the rules are `rules::ares_veterancy`.
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ares_veterancy::PromotedRank;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::veterancy::{LEVEL_ELITE, LEVEL_UNSAMPLED, LEVEL_VETERAN};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::object_placement_scope_active;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 impl Simulation {
@@ -117,7 +123,15 @@ impl Simulation {
                     entity.recompute_ares_attached_stats(rules, &self.interner);
                 }
                 if !silent {
-                    self.emit_ares_promotion(id, sound, eva);
+                    emit_ares_promotion(
+                        &self.substrate.entities,
+                        &mut self.interner,
+                        &mut self.sound_events,
+                        self.resolved_terrain.as_ref(),
+                        id,
+                        sound,
+                        eva,
+                    );
                 }
                 if flash
                     && flash_frames > 0
@@ -136,119 +150,129 @@ impl Simulation {
             self.raise_module_promoted(rules, effects, id, rank);
         }
     }
+}
 
-    /// UpdateVeterancy10046D2F..10046D54: VocClass::PlayAt at the
-    /// Transporter's (`+0x11C`) Location when it rides in one, else its own,
-    /// then VoxClass::PlayIndex. The app plays both only for a human player.
-    fn emit_ares_promotion(&mut self, id: u64, sound: Option<&str>, eva: Option<&str>) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let owner = entity.owner();
-        let type_id = entity.type_ref();
-        let source = entity
-            .passenger_role()
-            .transporter()
-            .and_then(|transporter| self.substrate.entities.get(transporter))
-            .unwrap_or(entity);
-        let world = crate::sim::movement::ground_pose::object_location(
-            source,
-            self.resolved_terrain.as_ref(),
-        )
-        .into();
-        let sound_id = sound.map(|name| self.interner.intern(name));
-        let eva = eva.map(|name| self.interner.intern(name));
-        self.sound_events.emit(SimSoundEvent::UnitPromoted {
-            owner,
-            sound_id,
-            type_id,
-            world,
-            eva,
-        });
+/// UpdateVeterancy10046D2F..10046D54: VocClass::PlayAt at the
+/// Transporter's (`+0x11C`) Location when it rides in one, else its own,
+/// then VoxClass::PlayIndex. The app plays both only for a human player.
+fn emit_ares_promotion(
+    entities: &EntityStore,
+    interner: &mut StringInterner,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    sound: Option<&str>,
+    eva: Option<&str>,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    let owner = entity.owner();
+    let type_id = entity.type_ref();
+    let source = entity
+        .passenger_role()
+        .transporter()
+        .and_then(|transporter| entities.get(transporter))
+        .unwrap_or(entity);
+    let world = crate::sim::movement::ground_pose::object_location(source, terrain).into();
+    let sound_id = sound.map(|name| interner.intern(name));
+    let eva = eva.map(|name| interner.intern(name));
+    sounds.emit(SimSoundEvent::UnitPromoted {
+        owner,
+        sound_id,
+        type_id,
+        world,
+        eva,
+    });
+}
+
+/// `HouseExt::UpdateAcademy` (`10022760`) at the four building hooks:
+/// an `IsAcademy` building (BuildingTypeExt+138) joins (`added`) or
+/// leaves its current owner's Academies. Placement (`0x00446366` ->
+/// `10023750`) and the captor (`0x004491D5` -> `10023650`) add
+/// unconditionally; Limbo (`0x00445905`) and the captured owner
+/// (`0x00448AB2`) remove through `10023690`, only while the building is
+/// marked (Object+74).
+pub(crate) fn update_ares_academy_membership(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &mut Houses,
+    id: u64,
+    added: bool,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if entity.category() != crate::map::entities::EntityCategory::Structure
+        || (!added && !entity.lifecycle.cell_marked())
+        || !entity_object_type(interner, entity, rules)
+            .is_some_and(|object| object.academy().is_academy())
+    {
+        return;
+    }
+    let owner = entity.owner();
+    if let Some(house) = houses.get_mut(&owner) {
+        house.update_ares_academy(id, added);
     }
 }
 
-impl Simulation {
-    /// `HouseExt::UpdateAcademy` (`10022760`) at the four building hooks:
-    /// an `IsAcademy` building (BuildingTypeExt+138) joins (`added`) or
-    /// leaves its current owner's Academies. Placement (`0x00446366` ->
-    /// `10023750`) and the captor (`0x004491D5` -> `10023650`) add
-    /// unconditionally; Limbo (`0x00445905`) and the captured owner
-    /// (`0x00448AB2`) remove through `10023690`, only while the building is
-    /// marked (Object+74).
-    pub(crate) fn update_ares_academy_membership(&mut self, id: u64, added: bool, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
+/// `HouseExt::ApplyAcademy` (`10020750`) for a just-constructed `techno`
+/// of type `object`, at the end of its InitFromType (hooks `0x00517D51`,
+/// `0x00735678`/`0x0074689B`, `0x00413FD2`, `0x00442D1B`, after the spy
+/// veterancy). Skipped inside the A8E7AC placement scope and for an
+/// untrainable type. The class is the object's own, except that a Unit
+/// counts as aircraft when `ConsideredAircraft=` and as infantry when
+/// `Organic=`. The largest admitted bonus of the owner's academies raises
+/// the accumulator, capped at `VeteranCap`.
+pub(crate) fn apply_ares_academy(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    object_placement_scope_depth: u32,
+    houses: &Houses,
+    techno: &mut crate::sim::game_entity::GameEntity,
+    object: &crate::rules::object_type::ObjectType,
+    rules: &RuleSet,
+) {
+    use crate::map::entities::EntityCategory;
+    use crate::rules::ares_veterancy::AcademyClass;
+    use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF64Bits};
+    if object_placement_scope_active(object_placement_scope_depth) || !object.trainable {
+        return;
+    }
+    let Some(house) = houses.get(&techno.owner()) else {
+        return;
+    };
+    let class = match techno.category() {
+        EntityCategory::Infantry => AcademyClass::Infantry,
+        EntityCategory::Aircraft => AcademyClass::Aircraft,
+        EntityCategory::Structure => AcademyClass::Building,
+        EntityCategory::Unit if object.considered_aircraft => AcademyClass::Aircraft,
+        EntityCategory::Unit if object.organic => AcademyClass::Infantry,
+        EntityCategory::Unit => AcademyClass::Vehicle,
+    };
+    let reference = crate::rules::superweapon_type::TechnoTypeReference {
+        category: object.category,
+        id: object.id.clone(),
+    };
+    let mut bonus = NativeF64Bits::POSITIVE_ZERO;
+    for &academy in house.ares_academies() {
+        let Some(candidate) = entities
+            .get(academy)
+            .and_then(|building| entity_object_type(interner, building, rules))
+            .and_then(|building| building.academy().bonus_for(&reference, class))
+        else {
+            continue;
         };
-        if entity.category() != crate::map::entities::EntityCategory::Structure
-            || (!added && !entity.lifecycle.cell_marked())
-            || !entity_object_type(&self.interner, entity, rules)
-                .is_some_and(|object| object.academy().is_academy())
+        if X87::compare(X87::load_f64(candidate), X87::load_f64(bonus))
+            == MaskedX87Ordering::Greater
         {
-            return;
-        }
-        let owner = entity.owner();
-        if let Some(house) = self.houses.get_mut(&owner) {
-            house.update_ares_academy(id, added);
+            bonus = candidate;
         }
     }
-
-    /// `HouseExt::ApplyAcademy` (`10020750`) for a just-constructed `techno`
-    /// of type `object`, at the end of its InitFromType (hooks `0x00517D51`,
-    /// `0x00735678`/`0x0074689B`, `0x00413FD2`, `0x00442D1B`, after the spy
-    /// veterancy). Skipped inside the A8E7AC placement scope and for an
-    /// untrainable type. The class is the object's own, except that a Unit
-    /// counts as aircraft when `ConsideredAircraft=` and as infantry when
-    /// `Organic=`. The largest admitted bonus of the owner's academies raises
-    /// the accumulator, capped at `VeteranCap`.
-    pub(crate) fn apply_ares_academy(
-        &self,
-        techno: &mut crate::sim::game_entity::GameEntity,
-        object: &crate::rules::object_type::ObjectType,
-        rules: &RuleSet,
-    ) {
-        use crate::map::entities::EntityCategory;
-        use crate::rules::ares_veterancy::AcademyClass;
-        use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF64Bits};
-        if self.object_placement_scope_active() || !object.trainable {
-            return;
-        }
-        let Some(house) = self.houses.get(&techno.owner()) else {
-            return;
-        };
-        let class = match techno.category() {
-            EntityCategory::Infantry => AcademyClass::Infantry,
-            EntityCategory::Aircraft => AcademyClass::Aircraft,
-            EntityCategory::Structure => AcademyClass::Building,
-            EntityCategory::Unit if object.considered_aircraft => AcademyClass::Aircraft,
-            EntityCategory::Unit if object.organic => AcademyClass::Infantry,
-            EntityCategory::Unit => AcademyClass::Vehicle,
-        };
-        let reference = crate::rules::superweapon_type::TechnoTypeReference {
-            category: object.category,
-            id: object.id.clone(),
-        };
-        let mut bonus = NativeF64Bits::POSITIVE_ZERO;
-        for &academy in house.ares_academies() {
-            let Some(candidate) = self
-                .substrate
-                .entities
-                .get(academy)
-                .and_then(|building| entity_object_type(&self.interner, building, rules))
-                .and_then(|building| building.academy().bonus_for(&reference, class))
-            else {
-                continue;
-            };
-            if X87::compare(X87::load_f64(candidate), X87::load_f64(bonus))
-                == MaskedX87Ordering::Greater
-            {
-                bonus = candidate;
-            }
-        }
-        techno
-            .veterancy
-            .apply_academy_bonus(bonus, rules.general.veteran_cap);
-    }
+    techno
+        .veterancy
+        .apply_academy_bonus(bonus, rules.general.veteran_cap);
 }
 
 #[cfg(all(test, tests_sim_a_b))]

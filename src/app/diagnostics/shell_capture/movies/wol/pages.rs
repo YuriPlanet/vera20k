@@ -299,6 +299,7 @@ impl WolCapture {
         use crate::ui::wol_lobby::WolRoomSummary;
 
         const MATCH_ID: &str = "00000000-0000-4000-8000-000000000042";
+        const RUNNING_ID: &str = "00000000-0000-4000-8000-000000000043";
         let watch = watch_teams.is_some();
         let many = watch_teams == Some(15);
         let (watch_room, watch_map, watch_format, teams, names) = if many {
@@ -344,31 +345,59 @@ impl WolCapture {
                 channels: vec![open],
             },
         );
+        // VERA: after the match to watch, one in play behind a password that
+        // the player may not watch.
         service_event(
             state,
-            WolServiceEvent::Matches(vec![WolMatch {
-                match_id: MATCH_ID.into(),
-                name: watch_room.into(),
-                map: watch_map.into(),
-                names,
-                watchers: 1,
-                max_watchers: 8,
-                summary: Some(summary(watch_map, teams)),
-            }]),
+            WolServiceEvent::Matches(vec![
+                WolMatch {
+                    match_id: MATCH_ID.into(),
+                    name: watch_room.into(),
+                    map: watch_map.into(),
+                    names,
+                    watchers: 1,
+                    max_watchers: 8,
+                    summary: Some(summary(watch_map, teams)),
+                    watchable: true,
+                    keyed: false,
+                    room_id: String::new(),
+                },
+                WolMatch {
+                    match_id: RUNNING_ID.into(),
+                    name: "Night Ladder".into(),
+                    map: "Dry Heat".into(),
+                    watchers: 0,
+                    max_watchers: 0,
+                    names: Vec::new(),
+                    summary: Some(summary("Dry Heat", vec![1, 1])),
+                    watchable: false,
+                    keyed: true,
+                    room_id: "00000000-0000-4000-8000-000000000044".into(),
+                },
+            ]),
         );
 
         let layout =
             crate::app::shell_wol::lobby::layout(state.frontend.wol.as_ref(), &state.renderer.gpu);
         let ui = &Self::lobby(&state.frontend.wol)?.ui;
         let rows = &ui.game_rows;
+        let running = crate::i18n::tr("VERA:RunningListTag");
         ensure!(
-            rows.len() == 2 && !rows[0].watch && rows[1].watch && rows[1].name == MATCH_ID,
-            "unexpected room and match rows"
+            rows.len() == 3
+                && !rows[0].watch
+                && rows[1].watch
+                && rows[1].name == MATCH_ID
+                && rows[2].name == RUNNING_ID
+                && rows[2].greyed
+                && rows[2].keyed
+                && rows[2].tag.as_deref() == Some(running.as_str()),
+            "unexpected room, match and running rows"
         );
         let titles = rows.iter().map(|row| row.text.clone()).collect::<Vec<_>>();
         ensure!(
             titles[0] == "Friday Night - 4v4 - Heck Freezes Over"
-                && titles[1] == format!("{watch_room} - {watch_format} - {watch_map}"),
+                && titles[1] == format!("{watch_room} - {watch_format} - {watch_map}")
+                && titles[2] == "Night Ladder - 1v1 - Dry Heat",
             "unexpected lobby titles: {titles:?}"
         );
         let index = usize::from(watch);

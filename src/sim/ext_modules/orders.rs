@@ -76,13 +76,21 @@ use vera20k_wasm_ext::triggers::{EVENT_COMMANDED, EVENT_ORDER_REFUSED};
 use vera20k_wasm_ext::{Invalid, NAME_SUPER_WEAPON, NAME_TECHNO_TYPE, Order, Status};
 
 use super::{Host, ModuleEvent, Reader, Ref, decode_ref};
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope, CommandRefusal};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ExtModules;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::production::{ProductionCategory, category_for_object};
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::house_record_command;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// Orders one module may issue per frame (RFC 15.4).
@@ -212,7 +220,7 @@ impl Host<'_, '_> {
         if count >= MAX_ORDERS_PER_FRAME || units + order.units.len() > MAX_UNITS_PER_FRAME {
             return Ok(Status::Refused);
         }
-        let checked = match check_order(self.sim, self.rules, order)? {
+        let checked = match check_order(&self.sim.session, self.rules, order)? {
             Ok(checked) => checked,
             Err(status) => return Ok(status),
         };
@@ -236,16 +244,16 @@ impl Host<'_, '_> {
 impl Reader<'_> {
     /// A waypoint's cell; `None` for a waypoint the map does not set.
     pub(crate) fn waypoint_cell(&self, number: i32) -> Option<(u16, u16)> {
-        waypoint_cell(self.sim, number)
+        waypoint_cell(&self.sim.session, number)
     }
 }
 
 /// A waypoint's cell; `None` for a waypoint the map does not set.
-pub(super) fn waypoint_cell(sim: &Simulation, number: i32) -> Option<(u16, u16)> {
-    if !sim.session.waypoint_is_valid(number) {
+pub(super) fn waypoint_cell(session: &ScenarioSession, number: i32) -> Option<(u16, u16)> {
+    if !session.waypoint_is_valid(number) {
         return None;
     }
-    let (x, y) = sim.session.waypoint_cell(number)?;
+    let (x, y) = session.waypoint_cell(number)?;
     Some((u16::try_from(x).ok()?, u16::try_from(y).ok()?))
 }
 
@@ -274,7 +282,13 @@ impl CheckedOrder {
     /// The player commands the order becomes, as the order's house's player
     /// would send them; `None` where a type the order names is gone.
     pub fn commands(&self, sim: &Simulation, rules: &RuleSet) -> Option<Vec<Command>> {
-        order_commands(sim, rules, &self.command, &self.units)
+        order_commands(
+            &sim.substrate.entities,
+            &sim.interner,
+            rules,
+            &self.command,
+            &self.units,
+        )
     }
 }
 
@@ -283,7 +297,7 @@ impl CheckedOrder {
 /// `Ok(Err(status))` for an order the table refuses (`Unsupported` for a
 /// command this engine does not run, `NotFound` for a missing waypoint).
 pub(crate) fn check_order(
-    sim: &Simulation,
+    session: &ScenarioSession,
     rules: &RuleSet,
     order: &Order,
 ) -> Result<Result<CheckedOrder, Status>, Invalid> {
@@ -307,7 +321,7 @@ pub(crate) fn check_order(
             Target::Cell(x, y)
         }
         (TargetKindSpec::Cell | TargetKindSpec::Any, Some(Ref::Waypoint(number))) => {
-            match waypoint_cell(sim, number) {
+            match waypoint_cell(session, number) {
                 Some((x, y)) => Target::Cell(x, y),
                 None => return Ok(Err(Status::NotFound)),
             }
@@ -375,26 +389,28 @@ pub(crate) fn check_order(
 /// only the player's own units. An order that lists units but keeps none is
 /// `Refused`.
 pub fn check_client_order(
-    sim: &Simulation,
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
     rules: &RuleSet,
     house: i64,
     order: &Order,
 ) -> Result<Result<CheckedOrder, Status>, Invalid> {
     let owner = match decode_ref(house)? {
-        Some(Ref::House(index)) => sim.houses.order().get(index).copied(),
+        Some(Ref::House(index)) => houses.order().get(index).copied(),
         _ => None,
     };
     let Some(owner) = owner else {
         return Ok(Err(Status::Refused));
     };
-    let mut checked = match check_order(sim, rules, order)? {
+    let mut checked = match check_order(session, rules, order)? {
         Ok(checked) => checked,
         Err(status) => return Ok(Err(status)),
     };
     if checked.house_wide() {
         return Ok(Ok(checked));
     }
-    checked.units = owned_units(sim, owner, &checked.units);
+    checked.units = owned_units(entities, owner, &checked.units);
     if checked.units.is_empty() {
         return Ok(Err(Status::Refused));
     }
@@ -402,12 +418,12 @@ pub fn check_client_order(
 }
 
 /// The units of `units` that exist and belong to `owner`, in order.
-fn owned_units(sim: &Simulation, owner: InternedId, units: &[u64]) -> Vec<u64> {
+fn owned_units(entities: &EntityStore, owner: InternedId, units: &[u64]) -> Vec<u64> {
     units
         .iter()
         .copied()
         .filter(|id| {
-            sim.entities()
+            entities
                 .get(*id)
                 .is_some_and(|entity| entity.owner() == owner)
         })
@@ -455,29 +471,33 @@ fn order_command(kind: i32, target: Target, value: Option<u32>) -> Option<OrderC
 /// its house's player would send. Units that are gone or no longer belong
 /// to the house drop out (RFC 6g "Validation"); a defeated house's orders
 /// are dropped.
-pub(crate) fn take_due_orders(sim: &mut Simulation, rules: &RuleSet) -> Vec<Vec<CommandEnvelope>> {
-    let now = sim.session.binary_frame();
+pub(crate) fn take_due_orders(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &mut Houses,
+    ext_modules: &mut ExtModules,
+    binary_frame: u32,
+    u64: u64,
+    rules: &RuleSet,
+) -> Vec<Vec<CommandEnvelope>> {
+    let now = binary_frame;
     let mut due = Vec::new();
-    for slot in &mut sim.ext_modules.slots {
+    for slot in &mut ext_modules.slots {
         let (ready, waiting) = std::mem::take(&mut slot.orders)
             .into_iter()
             .partition(|order| order.frame != now);
         slot.orders = waiting;
         due.extend(ready);
     }
-    let tick = sim.session.tick();
+    let tick = u64;
     due.into_iter()
         .filter_map(|order| {
-            let owner = *sim.houses.order().get(order.house)?;
-            if sim
-                .houses
-                .get(&owner)
-                .is_none_or(|house| house.is_defeated())
-            {
+            let owner = *houses.order().get(order.house)?;
+            if houses.get(&owner).is_none_or(|house| house.is_defeated()) {
                 return None;
             }
-            let units = owned_units(sim, owner, &order.units);
-            let commands = order_commands(sim, rules, &order.command, &units)?;
+            let units = owned_units(entities, owner, &order.units);
+            let commands = order_commands(entities, interner, rules, &order.command, &units)?;
             Some(
                 commands
                     .into_iter()
@@ -490,14 +510,15 @@ pub(crate) fn take_due_orders(sim: &mut Simulation, rules: &RuleSet) -> Vec<Vec<
 
 /// The player commands of one order.
 fn order_commands(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
     rules: &RuleSet,
     command: &OrderCommand,
     units: &[u64],
 ) -> Option<Vec<Command>> {
     use OrderCommand as C;
     let object = |id: u32| rules.all_objects().nth(usize::try_from(id).ok()?);
-    let techno = |id: u32| sim.interner.get(&object(id)?.id);
+    let techno = |id: u32| interner.get(&object(id)?.id);
     let each = |make: &dyn Fn(u64) -> Command| units.iter().map(|&id| make(id)).collect();
     Some(match *command {
         C::Move(x, y) => each(&|entity_id| Command::Move {
@@ -563,7 +584,7 @@ fn order_commands(
         C::LaunchSuperWeapon(id, target_rx, target_ry) => {
             let name = rules.super_weapon_order.get(usize::try_from(id).ok()?)?;
             vec![Command::LaunchSuperWeapon {
-                sw_type_id: sim.interner.get(name)?,
+                sw_type_id: interner.get(name)?,
                 target_rx,
                 target_ry,
             }]
@@ -582,13 +603,12 @@ fn order_commands(
         C::TogglePrimaryFactory => each(&|entity_id| Command::TogglePrimaryFactory { entity_id }),
         C::Enter(target) => {
             // The entry click's mission: Eaten at a Grinder, else Enter.
-            let grinder = sim
-                .entities()
+            let grinder = entities
                 .get(target)
                 .filter(|entity| {
                     entity.category() == crate::map::entities::EntityCategory::Structure
                 })
-                .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
+                .and_then(|entity| entity_object_type(interner, entity, rules))
                 .is_some_and(|object| object.grinding);
             let mission = if grinder {
                 MissionType::Eaten
@@ -631,7 +651,12 @@ pub(super) struct CommandRequest {
 /// read as the semantic commands they stand for
 /// (`Simulation::house_record_command`).
 pub(super) fn command_request(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     command: &Command,
 ) -> Option<CommandRequest> {
@@ -661,7 +686,7 @@ pub(super) fn command_request(
     };
     let techno = |type_id: InternedId| {
         rules
-            .type_handle(sim.interner.resolve(type_id))
+            .type_handle(interner.resolve(type_id))
             .and_then(|handle| i32::try_from(handle.0).ok())
             .unwrap_or(-1)
     };
@@ -740,7 +765,7 @@ pub(super) fn command_request(
             target_ry,
         } => {
             let id = rules
-                .super_weapon_index(sim.interner.resolve(sw_type_id))
+                .super_weapon_index(interner.resolve(sw_type_id))
                 .and_then(|index| i32::try_from(index).ok())
                 .unwrap_or(-1);
             house(19, Some((target_rx, target_ry)), id)
@@ -780,8 +805,26 @@ pub(super) fn command_request(
         }
         Command::PlaceProducedMobile { .. } => house(27, None, -1),
         Command::SynchronizedRecord { ref record } => {
-            let command = sim.house_record_command(record, rules)?;
-            command_request(sim, rules, &command)
+            let command = house_record_command(
+                playfield_bounds,
+                playfield_size_height,
+                interner,
+                session,
+                houses,
+                terrain,
+                record,
+                rules,
+            )?;
+            command_request(
+                playfield_bounds,
+                playfield_size_height,
+                interner,
+                session,
+                houses,
+                terrain,
+                rules,
+                &command,
+            )
         }
         _ => None,
     }
@@ -837,7 +880,16 @@ impl Simulation {
         if !self.trigger_runtime.module_listens(kind) {
             return;
         }
-        let Some(request) = command_request(self, rules, &command.payload) else {
+        let Some(request) = command_request(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.interner,
+            &self.session,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            rules,
+            &command.payload,
+        ) else {
             return;
         };
         let Err(refusal) = outcome else {

@@ -31,7 +31,7 @@ use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::geom::{self, RectPx, fit_window};
 use crate::ui::shell::layout::RectTable;
 use crate::ui::shell::layout_data;
-use crate::ui::shell::menu_page::{MenuPageButtonSpec, MenuPageLayout, MenuPageSpec};
+use crate::ui::shell::menu_page::{self, MenuPageButtonSpec, MenuPageLayout, MenuPageSpec};
 use crate::ui::shell::static_reveal::{HEADING_KIND1, Kind1Params, STATUS_LINE_KIND1};
 
 pub const CAMPAIGN_SCORE_DIALOG: DialogResourceId = DialogResourceId(0x0103);
@@ -392,6 +392,31 @@ impl CampaignScoreLayout {
         }
     }
 
+    /// VERA's wide page: the panel docked to the window's right edge, the
+    /// rest in the middle of the space beside it. None in a window no wider
+    /// than 4:3.
+    pub fn compute_wide(
+        dialog: CampaignScoreDialog,
+        screen_w: u32,
+        screen_h: u32,
+        side: i32,
+    ) -> Option<Self> {
+        use vera20k_gui::shell::geom::ScaledRects;
+        let docked = menu_page::wide_scale(screen_w as i32, screen_h as i32)?;
+        let authored = Self::compute(dialog, 800, 600, side);
+        let page = authored.page.scaled_rects(docked).widened();
+        let placed = |rect| page.wide_content(rect);
+        let mut controls = authored.controls.placed(placed);
+        controls.insert(TITLE_STATIC, page.title);
+        controls.insert(STATUS_HELP_STATIC, page.status_help);
+        Some(Self {
+            background: placed(authored.background),
+            panel: placed(authored.panel),
+            controls,
+            page,
+        })
+    }
+
     pub fn control_rect(&self, id: u16) -> Option<RectPx> {
         match id {
             CAMPAIGN_END_MONITOR => Some(self.page.warning_monitor),
@@ -404,7 +429,7 @@ impl CampaignScoreLayout {
 /// campaign side selects x 104/103 at width 800+ and 24/23 below it; the
 /// 230-pixel Soviet/Yuri art starts 12 pixels higher. `0x0060AF50` applies
 /// the rect and keeps the centred dialog origin.
-fn campaign_score_art_rect(screen_w: i32, screen_h: i32, side: i32) -> RectPx {
+pub(crate) fn campaign_score_art_rect(screen_w: i32, screen_h: i32, side: i32) -> RectPx {
     let (origin_x, origin_y) = geom::dialog_origin(screen_w, screen_h);
     // `0x00608500` tests `DAT_007f5be4` (800), not the 640 asset switch.
     let x = if screen_w < 800 { 24 } else { 104 };
@@ -610,9 +635,20 @@ impl CampaignScorePage {
 
     /// Geometry this page instance uses at the live window size. The retail
     /// path is unscaled; the app's fill-window path scales the 800x600 page.
-    pub fn layout(&self, screen_w: u32, screen_h: u32, fills_window: bool) -> CampaignScoreLayout {
+    /// Where `wide`, a window wider than 4:3 has VERA's wide page.
+    pub fn layout(
+        &self,
+        screen_w: u32,
+        screen_h: u32,
+        fills_window: bool,
+        wide: bool,
+    ) -> CampaignScoreLayout {
         let layout = |w, h| CampaignScoreLayout::compute(self.dialog, w, h, self.side);
-        if fills_window {
+        let widened =
+            || CampaignScoreLayout::compute_wide(self.dialog, screen_w, screen_h, self.side);
+        if let Some(wide) = wide.then(widened).flatten() {
+            wide
+        } else if fills_window {
             fit_window(screen_w, screen_h, layout)
         } else {
             layout(screen_w, screen_h)
@@ -953,5 +989,43 @@ mod tests {
             ]
         );
         assert_eq!(cells[5], (0x0782, "Guest", [40, 50, 60]));
+    }
+
+    /// VERA: the wide page docks the panel and keeps SCRBK's place, SCRT, the
+    /// emblem and the texts together in the middle of the space beside it.
+    #[test]
+    fn the_wide_page_centres_its_art_and_texts_beside_the_docked_panel() {
+        let dialogs = [CampaignScoreDialog::Victory, CampaignScoreDialog::CampaignEnd];
+        for (dialog, side) in dialogs.into_iter().flat_map(|dialog| [(dialog, 0), (dialog, 1)]) {
+        for (w, h) in [(1280, 720), (1366, 768), (1920, 1080), (1920, 1200)]
+            .into_iter()
+            .chain([(2560, 1440), (3440, 1440), (3840, 2160)])
+        {
+            let wide = CampaignScoreLayout::compute_wide(dialog, w, h, side).unwrap();
+            let page = fit_window(w, h, |w, h| CampaignScoreLayout::compute(dialog, w, h, side));
+            let panel_x = wide.page.right_panel.top.x;
+            let step = wide.page.scale.factor().ceil() as i32 + 1;
+            let beside = |placed: RectPx, centred: RectPx| {
+                assert!((placed.x - centred.x).abs() <= step, "{w}x{h}");
+                assert_eq!((placed.y, placed.h), (centred.y, centred.h), "{w}x{h}");
+                assert!(placed.x >= 0 && placed.x + placed.w <= panel_x, "{w}x{h}");
+            };
+            beside(wide.background, page.background);
+            beside(wide.panel, page.panel);
+            assert_eq!(wide.control_rect(TITLE_STATIC), Some(wide.page.title));
+            assert_eq!(wide.control_rect(STATUS_HELP_STATIC), Some(wide.page.status_help));
+            for (id, centred) in page.controls.iter() {
+                if ![TITLE_STATIC, STATUS_HELP_STATIC].contains(&id) {
+                    beside(wide.controls.get(id).unwrap(), centred);
+                }
+            }
+            let button = wide.control_rect(dialog.continue_button()).unwrap();
+            assert!(button.x >= panel_x && wide.page.title.x >= panel_x, "{w}x{h}");
+        }
+        }
+        let compute = |w, h| {
+            CampaignScoreLayout::compute_wide(CampaignScoreDialog::Victory, w, h, 0)
+        };
+        assert!(compute(1024, 768).is_none() && compute(800, 600).is_none());
     }
 }

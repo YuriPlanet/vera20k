@@ -1,11 +1,17 @@
 use super::*;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::tube_facts::TubeId;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::docking::bunker_link::BunkerLink;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_host_promote;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::leaf::MissionLeafState;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{
@@ -14,7 +20,22 @@ use crate::sim::mission::{
 use crate::sim::movement::foot_is_in_same_zone_as;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::tube_movement::LowBridgeTubeMovementState;
+use crate::sim::occupancy::HiddenOccupationGrid;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::LogicVector;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::sim_construction::clone_scenario_rng;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_rule_animation_lists;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_frame_upkeep::prepare_unit_voice_visits;
+use crate::sim::world::sim_frame_upkeep::record_unit_voice_visit;
+use crate::sim::world::sim_navigation_rebuild::rebuild_logic_membership;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_object_admission::set_logic_order_for_test;
+use crate::sim::world::sim_state_access::rng_state;
 
 /// Retail battle rules with the loader's anim roots bound on TEMPERATE,
 /// as Techno AI needs them to construct BEHIND.
@@ -31,13 +52,13 @@ fn retail_rules_with_bound_anims() -> Option<RuleSet> {
 
 /// One hiding building's contribution entering or leaving `cell` on a
 /// 32x32 map.
-fn hide(sim: &mut Simulation, enter: bool, cell: (u16, u16)) {
+fn hide(hidden_occupation: &mut HiddenOccupationGrid, enter: bool, cell: (u16, u16)) {
     let profile = crate::rules::object_type::BuildingHiddenOccupancyProfile {
         can_hide_things: true,
         occupy_height: 1,
         ..Default::default()
     };
-    let grid = &mut sim.substrate.hidden_occupation;
+    let grid = &mut *hidden_occupation;
     if enter {
         grid.enter_building(cell, &"1x1".into(), profile, Some((32, 32)), false);
     } else {
@@ -67,16 +88,43 @@ fn a_network_game_builds_no_behind_anim_for_the_local_players_lamp() {
         sim.session.set_game_mode(mode);
         let owner = sim.interner.intern("Americans");
         sim.session.set_current_house_for_test(Some(owner));
-        sim.resolve_type_handles(&rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         let lamp = sim
             .spawn_object("INGALITE", "Americans", 10, 10, 0, &rules)
             .expect("retail INGALITE spawns");
         while sim.substrate.hidden_occupation.count(10, 10) != 0 {
-            hide(&mut sim, false, (10, 10));
+            hide(&mut sim.substrate.hidden_occupation, false, (10, 10));
         }
-        hide(&mut sim, true, (10, 10));
-        hide(&mut sim, true, (10, 10));
-        behind_indicator_step(&mut sim, lamp, &rules);
+        hide(&mut sim.substrate.hidden_occupation, true, (10, 10));
+        hide(&mut sim.substrate.hidden_occupation, true, (10, 10));
+        behind_indicator_step(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            lamp,
+            &rules,
+        );
         let lamp = sim.substrate.entities.get(lamp).unwrap();
         assert!(lamp.seldom.discovery.owned_by_current_house());
         assert_eq!(lamp.behind_anim().is_some(), takes_anim, "{mode:?}");
@@ -112,16 +160,70 @@ fn a_tank_behind_a_building_takes_the_behind_anim_until_it_leaves() {
     let mut sim = Simulation::new();
     sim.session.set_map_width_for_test(32);
     sim.session.set_map_height_for_test(32);
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let tank = sim
         .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
         .expect("retail MTNK spawns");
     let behind = |sim: &Simulation| sim.substrate.entities.get(tank).unwrap().behind_anim();
 
-    behind_indicator_step(&mut sim, tank, &rules);
+    behind_indicator_step(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        tank,
+        &rules,
+    );
     assert_eq!(behind(&sim), None, "an open Cell");
-    hide(&mut sim, true, (10, 10));
-    behind_indicator_step(&mut sim, tank, &rules);
+    hide(&mut sim.substrate.hidden_occupation, true, (10, 10));
+    behind_indicator_step(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        tank,
+        &rules,
+    );
     let anim = behind(&sim).expect("the Behind anim");
     let object = sim.anim(anim).unwrap();
     assert_eq!(object.owner_entity(), Some(tank));
@@ -130,10 +232,64 @@ fn a_tank_behind_a_building_takes_the_behind_anim_until_it_leaves() {
             .resolve(object.type_id())
             .eq_ignore_ascii_case("BEHIND")
     );
-    behind_indicator_step(&mut sim, tank, &rules);
+    behind_indicator_step(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        tank,
+        &rules,
+    );
     assert_eq!(behind(&sim), Some(anim), "one anim");
-    hide(&mut sim, false, (10, 10));
-    behind_indicator_step(&mut sim, tank, &rules);
+    hide(&mut sim.substrate.hidden_occupation, false, (10, 10));
+    behind_indicator_step(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        tank,
+        &rules,
+    );
     assert_eq!(behind(&sim), None);
     assert!(sim.substrate.pending_delete.contains_object(&anim));
 
@@ -141,8 +297,35 @@ fn a_tank_behind_a_building_takes_the_behind_anim_until_it_leaves() {
     let orca = sim
         .spawn_object("ORCA", "Americans", 14, 10, 0, &rules)
         .expect("retail ORCA spawns");
-    hide(&mut sim, true, (14, 10));
-    behind_indicator_step(&mut sim, orca, &rules);
+    hide(&mut sim.substrate.hidden_occupation, true, (14, 10));
+    behind_indicator_step(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        orca,
+        &rules,
+    );
     assert_eq!(
         sim.substrate.entities.get(orca).unwrap().behind_anim(),
         None
@@ -153,11 +336,11 @@ fn a_tank_behind_a_building_takes_the_behind_anim_until_it_leaves() {
         .expect("retail GAPOWR spawns");
     assert!(sim.substrate.occupancy.contains_entity(20, 10, power));
     while sim.substrate.hidden_occupation.count(20, 10) != 0 {
-        hide(&mut sim, false, (20, 10));
+        hide(&mut sim.substrate.hidden_occupation, false, (20, 10));
     }
-    hide(&mut sim, true, (20, 10));
+    hide(&mut sim.substrate.hidden_occupation, true, (20, 10));
     assert!(!sim.substrate.cell_hides_objects(20, 10), "its own count");
-    hide(&mut sim, true, (20, 10));
+    hide(&mut sim.substrate.hidden_occupation, true, (20, 10));
     assert!(sim.substrate.cell_hides_objects(20, 10));
 
     // ReadINI reads CanBeHidden from the type's ART section (0x007121EB):
@@ -166,7 +349,34 @@ fn a_tank_behind_a_building_takes_the_behind_anim_until_it_leaves() {
     // GASPYSAT has no section of its own (its Image GASPST says False).
     assert!(!rules.object("GAPOWR").unwrap().can_be_hidden);
     assert!(rules.object("GASPYSAT").unwrap().can_be_hidden);
-    behind_indicator_step(&mut sim, power, &rules);
+    behind_indicator_step(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        power,
+        &rules,
+    );
     assert_eq!(
         sim.substrate.entities.get(power).unwrap().behind_anim(),
         None
@@ -175,12 +385,39 @@ fn a_tank_behind_a_building_takes_the_behind_anim_until_it_leaves() {
         .spawn_object("GAPILL", "Americans", 24, 10, 0, &rules)
         .expect("retail GAPILL spawns");
     while sim.substrate.hidden_occupation.count(24, 10) != 0 {
-        hide(&mut sim, false, (24, 10));
+        hide(&mut sim.substrate.hidden_occupation, false, (24, 10));
     }
-    hide(&mut sim, true, (24, 10));
-    hide(&mut sim, true, (24, 10));
+    hide(&mut sim.substrate.hidden_occupation, true, (24, 10));
+    hide(&mut sim.substrate.hidden_occupation, true, (24, 10));
     assert!(sim.substrate.cell_hides_objects(24, 10));
-    behind_indicator_step(&mut sim, pillbox, &rules);
+    behind_indicator_step(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        pillbox,
+        &rules,
+    );
     assert!(
         sim.substrate
             .entities
@@ -224,7 +461,7 @@ fn a_human_healer_drops_an_enemy_and_a_unit_healer_an_airborne_aircraft() {
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     sim.session.set_current_house_for_test(Some(ours));
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let spawn = |sim: &mut Simulation, name: &str, owner: &str, x: u16| {
         sim.spawn_object(name, owner, x, 10, 0, &rules)
             .unwrap_or_else(|| panic!("{name} spawns"))
@@ -356,7 +593,7 @@ fn a_dead_medic_lets_go_of_an_enemy_on_its_corpse_visit() {
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     sim.session.set_current_house_for_test(Some(ours));
     sim.session.set_binary_frame_for_test(1);
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let enemy = sim
         .spawn_object("TANK", "Russians", 16, 10, 0, &rules)
         .unwrap();
@@ -373,7 +610,6 @@ fn a_dead_medic_lets_go_of_an_enemy_on_its_corpse_visit() {
             id,
             crate::sim::world::InfantryDeathSequence::Die1,
             &rules,
-            &mut crate::sim::world::FrameEffects::default(),
         );
         sim.object_ai_visit_one(id, Some(&rules), &mut ObjectAiCtx::default());
         let corpse = sim.substrate.entities.get(id).unwrap();
@@ -407,7 +643,21 @@ fn wave_context_keeps_terrain_object_coordinates_until_pointer_expiry() {
         ),
     );
     assert_eq!(
-        sim.wave_update_context(
+        wave_update_context(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
             sim.waves.get(3).unwrap(),
             crate::rules::ruleset::RuleSet::empty_for_test(),
         )
@@ -422,7 +672,21 @@ fn wave_context_keeps_terrain_object_coordinates_until_pointer_expiry() {
     tree.set_health_for_test(0);
     tree.set_lifecycle_for_test(TerrainObjectLifecycle::Limbo);
     assert_eq!(
-        sim.wave_update_context(
+        wave_update_context(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
             sim.waves.get(3).unwrap(),
             crate::rules::ruleset::RuleSet::empty_for_test(),
         )
@@ -431,7 +695,21 @@ fn wave_context_keeps_terrain_object_coordinates_until_pointer_expiry() {
     );
     sim.waves.pointer_expired(3, 2);
     assert_eq!(
-        sim.wave_update_context(
+        wave_update_context(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
             sim.waves.get(3).unwrap(),
             crate::rules::ruleset::RuleSet::empty_for_test(),
         )
@@ -448,16 +726,20 @@ fn entity_of(id: u64, category: EntityCategory) -> GameEntity {
     e
 }
 
-fn register_entity(sim: &mut Simulation, mut entity: GameEntity) {
-    entity.set_owner_for_test(sim.interner.intern("Americans"));
-    entity.set_type_ref_for_test(sim.interner.intern("TEST"));
-    sim.substrate.entities.insert(entity);
+fn register_entity(
+    entities: &mut EntityStore,
+    interner: &mut StringInterner,
+    mut entity: GameEntity,
+) {
+    entity.set_owner_for_test(interner.intern("Americans"));
+    entity.set_type_ref_for_test(interner.intern("TEST"));
+    entities.insert(entity);
 }
 
 /// A ground-level, north-facing rookie voxel object (vision 5) at frame
 /// zero, with `owner` and `type_id` interned through `sim`.
 fn interned_entity(
-    sim: &mut Simulation,
+    interner: &mut StringInterner,
     id: u64,
     owner: &str,
     type_id: &str,
@@ -465,8 +747,8 @@ fn interned_entity(
     (rx, ry): (u16, u16),
     health: i32,
 ) -> GameEntity {
-    let owner = sim.interner.intern(owner);
-    let type_ref = sim.interner.intern(type_id);
+    let owner = interner.intern(owner);
+    let type_ref = interner.intern(type_id);
     GameEntity::new_at_frame_zero_for_test(
         id,
         rx,
@@ -498,9 +780,14 @@ fn rocking_phase_fixture() -> (Simulation, RuleSet, u64, u64) {
     // component fixture; asset/catalog tests prove physical admission.
     rules.supply_loaded_voxel_for_test("TEST");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    sim.resolve_rule_animation_lists(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+    resolve_rule_animation_lists(
+        &mut sim.interner,
+        &mut sim.bridge_explosions,
+        &mut sim.metallic_debris,
+        &rules,
+    );
     let first = sim
         .spawn_object("TEST", "Americans", 5, 5, 0, &rules)
         .unwrap();
@@ -518,8 +805,8 @@ fn a_plain_active_unit_skips_absent_common_managers() {
     ))
     .unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let tank = sim
         .spawn_object("TEST", "Americans", 5, 5, 0, &rules)
         .unwrap();
@@ -527,7 +814,7 @@ fn a_plain_active_unit_skips_absent_common_managers() {
 
     let lookups_before = sim.substrate.entities.lookups().0;
     let handouts_before = sim.substrate.entities.hand_outs();
-    let rng_before = sim.rng_state();
+    let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let mut ctx = ObjectAiCtx {
         effects: FrameEffects::empty(),
         overlay_registry: None,
@@ -546,7 +833,10 @@ fn a_plain_active_unit_skips_absent_common_managers() {
         "the empty manager slots took extra lookups: {lookups}"
     );
     assert_eq!(sim.substrate.entities.hand_outs(), handouts_before);
-    assert_eq!(sim.rng_state(), rng_before);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng_before
+    );
     assert!(outcome.frame_error.is_none());
 }
 
@@ -554,14 +844,14 @@ fn a_plain_active_unit_skips_absent_common_managers() {
 fn a_slave_manager_stays_untouched_until_its_update_is_due() {
     let mut sim = Simulation::new();
     let mut entity = GameEntity::test_default(1, "TEST", "Americans", 5, 5);
-    entity.slave_manager = Some(Box::new(crate::sim::slave_manager::SlaveManager::new(
+    entity.install_slave_manager(Box::new(crate::sim::slave_manager::SlaveManager::new(
         sim.interner.intern("SLAVE"),
         [],
         0,
         0,
         1,
     )));
-    register_entity(&mut sim, entity);
+    register_entity(&mut sim.substrate.entities, &mut sim.interner, entity);
     sim.session.set_binary_frame_for_test(2);
     let rules = RuleSet::empty_for_test();
 
@@ -588,8 +878,7 @@ fn a_slave_manager_stays_untouched_until_its_update_is_due() {
             .entities
             .get(1)
             .unwrap()
-            .slave_manager
-            .as_ref()
+            .slave_manager()
             .unwrap()
             .ai_timer()
             .start_frame(),
@@ -630,8 +919,8 @@ fn rocking_tipover_uses_real_c4_receiver_before_the_alive_guard() {
     let (_, assets) = crate::rules::retail_ini_fixture::retail_assets().unwrap();
     rules.bind_effect_assets(&assets, "TEM", "TEMPERATE");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let victim = sim
         .spawn_object("MTNK", "Americans", 5, 5, 0, &rules)
         .unwrap();
@@ -821,14 +1110,21 @@ fn unit_voice_fixture() -> (Simulation, RuleSet) {
         );
         // Supply placed, ordinary AI boundaries; id7 remains off Logic.
         entity.lifecycle.set_in_limbo_for_test(false);
-        register_entity(&mut sim, entity);
+        register_entity(&mut sim.substrate.entities, &mut sim.interner, entity);
     }
-    sim.set_logic_order_for_test(vec![9, 5, 3]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![9, 5, 3],
+    );
     (sim, rules)
 }
 
-fn unit_voice_facts(sim: &Simulation) -> Vec<(u64, bool)> {
-    sim.sound_events
+fn unit_voice_facts(sounds: &FrameChannel<crate::sim::world::SimSoundEvent>) -> Vec<(u64, bool)> {
+    sounds
         .iter()
         .filter_map(|event| match event {
             super::super::SimSoundEvent::UnitVoiceVisit { owner } => Some((*owner, false)),
@@ -841,24 +1137,27 @@ fn unit_voice_facts(sim: &Simulation) -> Vec<(u64, bool)> {
 #[test]
 fn unit_voice_interest_follows_reached_logic_heads_without_sorted_or_unvisited_owners() {
     let (mut sim, rules) = unit_voice_fixture();
-    sim.prepare_unit_voice_visits([3, 7, 9, 404].into());
+    prepare_unit_voice_visits(&mut sim.unit_voice_visit_interest, [3, 7, 9, 404].into());
     // Taking the interest projection without an AI pass (including a
     // paused app pass) cannot create a visit or consume any voice latch.
-    assert!(unit_voice_facts(&sim).is_empty());
+    assert!(unit_voice_facts(&sim.sound_events).is_empty());
     sim.object_ai_stage_with(Some(&rules), &mut ObjectAiCtx::default());
-    assert_eq!(unit_voice_facts(&sim), vec![(9, false), (3, false)]);
+    assert_eq!(
+        unit_voice_facts(&sim.sound_events),
+        vec![(9, false), (3, false)]
+    );
 
     // No pending owners means no per-actor output for the whole live walk.
     sim.sound_events.clear_for_test();
-    sim.prepare_unit_voice_visits(Default::default());
+    prepare_unit_voice_visits(&mut sim.unit_voice_visit_interest, Default::default());
     sim.object_ai_stage_with(Some(&rules), &mut ObjectAiCtx::default());
-    assert!(unit_voice_facts(&sim).is_empty());
+    assert!(unit_voice_facts(&sim.sound_events).is_empty());
 }
 
 #[test]
 fn unit_voice_disposal_stays_ordered_after_visits_and_before_a_removed_owners_slot() {
     let (mut sim, rules) = unit_voice_fixture();
-    sim.prepare_unit_voice_visits([3, 9].into());
+    prepare_unit_voice_visits(&mut sim.unit_voice_visit_interest, [3, 9].into());
     // Ordinary UnInit removes id3 before its slot; the common physical
     // destructor must still clear a pending, never-visited voice owner.
     sim.uninit_with_rules(3, &rules);
@@ -877,7 +1176,7 @@ fn unit_voice_disposal_stays_ordered_after_visits_and_before_a_removed_owners_sl
         false,
     );
     assert_eq!(
-        unit_voice_facts(&sim),
+        unit_voice_facts(&sim.sound_events),
         vec![(3, true), (9, false), (9, true)]
     );
 
@@ -889,7 +1188,7 @@ fn unit_voice_disposal_stays_ordered_after_visits_and_before_a_removed_owners_sl
         false,
     );
     assert_eq!(
-        unit_voice_facts(&sim),
+        unit_voice_facts(&sim.sound_events),
         vec![(3, true), (9, false), (9, true)]
     );
 }
@@ -899,15 +1198,19 @@ fn unit_voice_interest_is_not_snapshot_or_hash_state_and_expires_after_a_frame()
     let mut sim = Simulation::new();
     let baseline = GameSnapshot::save(&sim, 0, 0, "voice_interest", 0);
     let hash = sim.state_hash();
-    sim.prepare_unit_voice_visits([3, 9].into());
+    prepare_unit_voice_visits(&mut sim.unit_voice_visit_interest, [3, 9].into());
     assert_eq!(sim.state_hash(), hash);
     assert_eq!(
         GameSnapshot::save(&sim, 0, 0, "voice_interest", 0),
         baseline
     );
     let mut restored = GameSnapshot::load(&baseline).expect("snapshot").sim;
-    restored.record_unit_voice_visit(3);
-    assert!(unit_voice_facts(&restored).is_empty());
+    record_unit_voice_visit(
+        &restored.unit_voice_visit_interest,
+        &mut restored.sound_events,
+        3,
+    );
+    assert!(unit_voice_facts(&restored.sound_events).is_empty());
 
     sim.advance_app_frame(
         &[],
@@ -917,9 +1220,9 @@ fn unit_voice_interest_is_not_snapshot_or_hash_state_and_expires_after_a_frame()
         &mut crate::sim::world::FrameEffects::default(),
     )
     .expect("empty authoritative frame");
-    sim.record_unit_voice_visit(3);
+    record_unit_voice_visit(&sim.unit_voice_visit_interest, &mut sim.sound_events, 3);
     assert!(
-        unit_voice_facts(&sim).is_empty(),
+        unit_voice_facts(&sim.sound_events).is_empty(),
         "no stale interest after a frame"
     );
 }
@@ -946,22 +1249,12 @@ fn update_mission_test_fixture(
     mission.apply_test_fixture(fixture);
 }
 
-fn target_of(sim: &Simulation, id: u64) -> Option<TargetKind> {
-    sim.substrate
-        .entities
-        .get(id)
-        .unwrap()
-        .attack_target
-        .target()
+fn target_of(entities: &EntityStore, id: u64) -> Option<TargetKind> {
+    entities.get(id).unwrap().attack_target.target()
 }
 
-fn dispatch_timer_of(sim: &Simulation, id: u64) -> MissionDispatchTimer {
-    sim.substrate
-        .entities
-        .get(id)
-        .unwrap()
-        .mission
-        .dispatch_timer()
+fn dispatch_timer_of(entities: &EntityStore, id: u64) -> MissionDispatchTimer {
+    entities.get(id).unwrap().mission.dispatch_timer()
 }
 
 /// Commit `current` with its dispatch timer due from `frame`.
@@ -975,9 +1268,24 @@ fn commit_due_mission(mission: &mut MissionCom, current: MissionType, frame: u32
 #[test]
 fn object_ai_stage_visits_dying_object_in_its_live_slot() {
     let mut sim = Simulation::new();
-    register_entity(&mut sim, entity_of(1, EntityCategory::Unit));
-    register_entity(&mut sim, entity_of(2, EntityCategory::Unit));
-    sim.set_logic_order_for_test(vec![1, 2]);
+    register_entity(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        entity_of(1, EntityCategory::Unit),
+    );
+    register_entity(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        entity_of(2, EntityCategory::Unit),
+    );
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![1, 2],
+    );
     // Mark id 2 dying AFTER set_logic_order_for_test — that helper resets
     // presence / in_logic_vector but does NOT touch `dying`, and id 2 stays
     // in the live order.
@@ -1009,7 +1317,7 @@ fn bracket_pre_guard_short_circuits_dead_unit() {
     // Killed, its UnInit deferred: native has already cleared IsAlive.
     e.health.set_for_test(0);
     e.lifecycle.set_object_alive_for_test(false);
-    register_entity(&mut sim, e);
+    register_entity(&mut sim.substrate.entities, &mut sim.interner, e);
     // Guard B (IsAlive) fires after the (empty) pre-block: a dead Unit runs
     // no mission work (counter stays 0).
     assert_eq!(
@@ -1194,7 +1502,7 @@ fn techno_playfield_stored_membership_gates_same_frame_passive_targeting() {
     for _ in 0..90 {
         let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
     }
-    assert!(target_of(&sim, 1).is_none());
+    assert!(target_of(&sim.substrate.entities, 1).is_none());
 
     sim.substrate
         .entities
@@ -1205,7 +1513,7 @@ fn techno_playfield_stored_membership_gates_same_frame_passive_targeting() {
         let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
     }
     assert!(
-        target_of(&sim, 1).is_some(),
+        target_of(&sim.substrate.entities, 1).is_some(),
         "Evaluate_Candidate @ 0x006F7DB0 admits the stored true member"
     );
 }
@@ -1313,7 +1621,7 @@ fn after_a_kill_the_next_passive_scan_picks_again() {
         let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
     }
     assert_eq!(
-        target_of(&sim, 1),
+        target_of(&sim.substrate.entities, 1),
         Some(TargetKind::Entity(2)),
         "precondition: the scanner picked the nearer candidate"
     );
@@ -1405,7 +1713,7 @@ fn run_captured_garrison(
         "precondition: Capture admitted the occupant"
     );
     (
-        target_of(&sim, 1),
+        target_of(&sim.substrate.entities, 1),
         sim.substrate.entities.get(3).unwrap().health.current(),
     )
 }
@@ -1438,7 +1746,14 @@ fn queued_guard_does_not_open_passive_gate_before_commence() {
     // absent until UnitAI's later Commence has promoted that selector.
     let rules = passive_rules();
     let mut sim = Simulation::new();
-    insert_scannable(&mut sim, 1, "Americans", "MTNK", EntityCategory::Unit);
+    insert_scannable(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        1,
+        "Americans",
+        "MTNK",
+        EntityCategory::Unit,
+    );
     sim.session.set_binary_frame_for_test(45);
     sim.substrate
         .mission_assign_exact(1, MissionId::from_known(MissionType::Attack), 45)
@@ -1531,18 +1846,19 @@ fn an_authored_map_mission_survives_the_spawn_and_suppresses_acquisition() {
 /// Insert one object of `type_id` owned by `owner` with the passive-scan
 /// timer already due, so the next `passive_acquire_step` reaches the gate.
 fn insert_scannable(
-    sim: &mut Simulation,
+    entities: &mut EntityStore,
+    interner: &mut StringInterner,
     id: u64,
     owner: &str,
     type_id: &str,
     category: EntityCategory,
 ) {
-    let mut e = interned_entity(sim, id, owner, type_id, category, (5, 5), 100);
+    let mut e = interned_entity(interner, id, owner, type_id, category, (5, 5), 100);
     e.set_category_for_test(category);
     e.mission
         .apply_test_fixture(fixture_with_current(&e.mission, MissionType::Guard));
     e.passive_scan.timer_mut_for_test().clear(); // due now
-    sim.substrate.entities.insert(e);
+    entities.insert(e);
 }
 
 /// `TechnoClass::PassiveAcquireGate @ 0x00709290`, arm by arm, through
@@ -1569,29 +1885,71 @@ fn passive_gate_arms_follow_the_original() {
         };
 
     // Guard passes without OpportunityFire.
-    insert_scannable(&mut sim, 1, "Americans", "MTNK", EntityCategory::Unit);
+    insert_scannable(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        1,
+        "Americans",
+        "MTNK",
+        EntityCategory::Unit,
+    );
     assert!(scans(&mut sim, 1));
     // Move needs OpportunityFire (`0x007093DF`).
-    insert_scannable(&mut sim, 2, "Americans", "MTNK", EntityCategory::Unit);
+    insert_scannable(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        2,
+        "Americans",
+        "MTNK",
+        EntityCategory::Unit,
+    );
     on_move(&mut sim, 2);
     assert!(!scans(&mut sim, 2));
-    insert_scannable(&mut sim, 3, "Americans", "OPPTNK", EntityCategory::Unit);
+    insert_scannable(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        3,
+        "Americans",
+        "OPPTNK",
+        EntityCategory::Unit,
+    );
     on_move(&mut sim, 3);
     assert!(scans(&mut sim, 3));
     // On Guard, a SprayAttack type's slot-0 AreaFire weapon that
     // SelectWeapon picks refuses (`0x007093F8..0x00709449`).
-    insert_scannable(&mut sim, 4, "Americans", "SPRAY", EntityCategory::Unit);
+    insert_scannable(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        4,
+        "Americans",
+        "SPRAY",
+        EntityCategory::Unit,
+    );
     assert!(!scans(&mut sim, 4));
     // A computer Foot with no target, on Move in an Aggressive, non-Suicide
     // team, passes without CanAcquireTarget (`0x0070929A..0x007092EC`):
     // here a `CanPassiveAquire=no` type.
-    insert_scannable(&mut sim, 5, "Soviet", "NOACQ", EntityCategory::Unit);
+    insert_scannable(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        5,
+        "Soviet",
+        "NOACQ",
+        EntityCategory::Unit,
+    );
     on_move(&mut sim, 5);
     assert!(
         !scans(&mut sim, 5),
         "outside a team CanAcquireTarget refuses"
     );
-    crate::sim::team_script_vm::join_team_for_test(&mut sim, &[5], false, true);
+    crate::sim::team_script_vm::join_team_for_test(
+        &sim.substrate.entities,
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &[5],
+        false,
+        true,
+    );
     sim.substrate
         .entities
         .get_mut(5)
@@ -1601,14 +1959,28 @@ fn passive_gate_arms_follow_the_original() {
         .clear();
     assert!(scans(&mut sim, 5));
     // The same arm is closed to a human house.
-    insert_scannable(&mut sim, 6, "Americans", "NOACQ", EntityCategory::Unit);
+    insert_scannable(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        6,
+        "Americans",
+        "NOACQ",
+        EntityCategory::Unit,
+    );
     on_move(&mut sim, 6);
     let americans = sim.interner.intern("Americans");
     sim.houses
         .register(crate::sim::house_state::HouseState::new(
             americans, 0, None, true, 0, 10,
         ));
-    crate::sim::team_script_vm::join_team_for_test(&mut sim, &[6], false, true);
+    crate::sim::team_script_vm::join_team_for_test(
+        &sim.substrate.entities,
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &[6],
+        false,
+        true,
+    );
     assert!(!scans(&mut sim, 6));
 }
 
@@ -1619,8 +1991,22 @@ fn passive_gate_arms_follow_the_original() {
 fn a_computer_object_drops_an_allied_target() {
     let rules = passive_rules();
     let mut sim = Simulation::new();
-    insert_scannable(&mut sim, 1, "Soviet", "MTNK", EntityCategory::Unit);
-    insert_scannable(&mut sim, 2, "Soviet", "MTNK", EntityCategory::Unit);
+    insert_scannable(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        1,
+        "Soviet",
+        "MTNK",
+        EntityCategory::Unit,
+    );
+    insert_scannable(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        2,
+        "Soviet",
+        "MTNK",
+        EntityCategory::Unit,
+    );
     let soviet = sim.interner.intern("Soviet");
     sim.houses
         .register(crate::sim::house_state::HouseState::new(
@@ -1634,7 +2020,7 @@ fn a_computer_object_drops_an_allied_target() {
             .attack_target
             .set_for_test(Some(TargetKind::Entity(2)));
     };
-    let held = |sim: &Simulation| target_of(sim, 1).is_some();
+    let held = |sim: &Simulation| target_of(&sim.substrate.entities, 1).is_some();
 
     aim(&mut sim);
     sim.substrate
@@ -1643,7 +2029,23 @@ fn a_computer_object_drops_an_allied_target() {
         .unwrap()
         .berserk
         .set_active_for_test(true);
-    allied_target_drop_step(&mut sim, 1, &rules);
+    allied_target_drop_step(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        1,
+        &rules,
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
     assert!(held(&sim), "a berserk object keeps it");
 
     sim.substrate
@@ -1652,7 +2054,23 @@ fn a_computer_object_drops_an_allied_target() {
         .unwrap()
         .berserk
         .set_active_for_test(false);
-    allied_target_drop_step(&mut sim, 1, &rules);
+    allied_target_drop_step(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        1,
+        &rules,
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
     assert!(!held(&sim), "a computer house drops it");
 
     aim(&mut sim);
@@ -1660,7 +2078,23 @@ fn a_computer_object_drops_an_allied_target() {
         .get_mut(&soviet)
         .unwrap()
         .set_is_human_for_test(true);
-    allied_target_drop_step(&mut sim, 1, &rules);
+    allied_target_drop_step(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        1,
+        &rules,
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
     assert!(held(&sim), "a human house keeps it");
 }
 
@@ -1684,8 +2118,22 @@ fn ares_computer_healer_keeps_allies_and_drops_enemies() {
     .expect("healer rules parse");
     for (target_owner, kept) in [("Soviet", true), ("Americans", false)] {
         let mut sim = Simulation::new();
-        insert_scannable(&mut sim, 1, "Soviet", "MEDTNK", EntityCategory::Unit);
-        insert_scannable(&mut sim, 2, target_owner, "MTNK", EntityCategory::Unit);
+        insert_scannable(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "Soviet",
+            "MEDTNK",
+            EntityCategory::Unit,
+        );
+        insert_scannable(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            target_owner,
+            "MTNK",
+            EntityCategory::Unit,
+        );
         let soviet = sim.interner.intern("Soviet");
         sim.houses
             .register(crate::sim::house_state::HouseState::new(
@@ -1697,8 +2145,28 @@ fn ares_computer_healer_keeps_allies_and_drops_enemies() {
             .unwrap()
             .attack_target
             .set_for_test(Some(TargetKind::Entity(2)));
-        allied_target_drop_step(&mut sim, 1, &rules);
-        assert_eq!(target_of(&sim, 1).is_some(), kept, "{target_owner}");
+        allied_target_drop_step(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            1,
+            &rules,
+        );
+        sim.apply_call_follow_ups_for_test(&rules);
+        assert_eq!(
+            target_of(&sim.substrate.entities, 1).is_some(),
+            kept,
+            "{target_owner}"
+        );
     }
 }
 
@@ -1711,8 +2179,22 @@ fn a_berserk_object_calms_down_when_its_time_runs_out() {
     let rules = passive_rules();
     for human in [false, true] {
         let mut sim = Simulation::new();
-        insert_scannable(&mut sim, 1, "Soviet", "MTNK", EntityCategory::Unit);
-        insert_scannable(&mut sim, 2, "Soviet", "MTNK", EntityCategory::Unit);
+        insert_scannable(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "Soviet",
+            "MTNK",
+            EntityCategory::Unit,
+        );
+        insert_scannable(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Soviet",
+            "MTNK",
+            EntityCategory::Unit,
+        );
         let soviet = sim.interner.intern("Soviet");
         sim.houses
             .register(crate::sim::house_state::HouseState::new(
@@ -1729,11 +2211,20 @@ fn a_berserk_object_calms_down_when_its_time_runs_out() {
         actor.berserk.set_timer_for_test(2);
         let step = |sim: &mut Simulation| {
             berserk_step(
-                sim,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
                 1,
                 &rules,
-                &mut crate::sim::world::FrameEffects::default(),
             );
+            sim.apply_call_follow_ups_for_test(&rules);
             let actor = sim.substrate.entities.get(1).unwrap();
             (
                 actor.berserk.is_active(),
@@ -1761,9 +2252,17 @@ fn common_ai_target_drops_run_the_infantry_class_effects() {
     for allied in [true, false] {
         let mut sim = Simulation::new();
         sim.session.set_binary_frame_for_test(16);
-        insert_scannable(&mut sim, 1, "Soviet", "GI", EntityCategory::Infantry);
         insert_scannable(
-            &mut sim,
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "Soviet",
+            "GI",
+            EntityCategory::Infantry,
+        );
+        insert_scannable(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
             2,
             if allied { "Soviet" } else { "Americans" },
             "MTNK",
@@ -1786,18 +2285,82 @@ fn common_ai_target_drops_run_the_infantry_class_effects() {
             .set_directions_for_test(vec![0, 1, 2]);
         actor.navigation.path_replay_mut().set_cursor_for_test(0);
         if allied {
-            allied_target_drop_step(&mut sim, 1, &rules);
+            allied_target_drop_step(
+                sim.playfield_bounds(),
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                1,
+                &rules,
+            );
+            sim.apply_call_follow_ups_for_test(&rules);
         } else {
             // The supplied target is still in limbo, hence ILLEGAL on
             // the no-range query, as the native pointer gate requires.
             let target = crate::sim::combat::TargetKind::Entity(2);
-            let weapon = target_scan::select_weapon(&sim, &rules, 1, Some(target));
+            let weapon = target_scan::select_weapon(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
+                &rules,
+                1,
+                Some(target),
+            );
             assert!(matches!(
-                target_scan::fire_error_at(&sim, &rules, 1, Some(target), weapon, false),
+                target_scan::fire_error_at(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.active_wave_links,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.power_states,
+                    &rules,
+                    1,
+                    Some(target),
+                    weapon,
+                    false
+                ),
                 crate::sim::combat::fire_error::FireError::Illegal
                     | crate::sim::combat::fire_error::FireError::Cant
             ));
-            illegal_target_drop_step(&mut sim, 1, &rules);
+            illegal_target_drop_step(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                1,
+                &rules,
+            );
+            sim.apply_call_follow_ups_for_test(&rules);
         }
         let actor = sim.substrate.entities.get(1).unwrap();
         assert!(actor.attack_target.target().is_none());
@@ -1821,8 +2384,22 @@ fn power_does_not_gate_the_scan_but_an_empty_garrison_does() {
     // (`0x0070920D..0x0070922E`). The scan's first act is its draw.
     let rules = passive_rules();
     let mut sim = Simulation::new();
-    insert_scannable(&mut sim, 1, "Americans", "NASAM", EntityCategory::Structure);
-    insert_scannable(&mut sim, 2, "Americans", "GARR", EntityCategory::Structure);
+    insert_scannable(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        1,
+        "Americans",
+        "NASAM",
+        EntityCategory::Structure,
+    );
+    insert_scannable(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        2,
+        "Americans",
+        "GARR",
+        EntityCategory::Structure,
+    );
     // Both guard, as a placed building does after its first Update.
     for id in [1, 2] {
         update_mission_test_fixture(
@@ -1856,7 +2433,14 @@ fn power_does_not_gate_the_scan_but_an_empty_garrison_does() {
 #[test]
 fn off_mission_clear_drops_a_scanner_target_but_not_an_ordered_one() {
     let mut sim = Simulation::new();
-    insert_scannable(&mut sim, 1, "Americans", "MTNK", EntityCategory::Unit);
+    insert_scannable(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        1,
+        "Americans",
+        "MTNK",
+        EntityCategory::Unit,
+    );
     let now = sim.session.binary_frame();
     // Unload is one of the twelve missions that drop a scanner target. The
     // job has to be LIVE for the committed selector to be read — a mission
@@ -1894,7 +2478,7 @@ fn off_mission_clear_drops_a_scanner_target_but_not_an_ordered_one() {
         crate::rules::ruleset::RuleSet::empty_for_test(),
     );
     assert!(
-        target_of(&sim, 1).is_some(),
+        target_of(&sim.substrate.entities, 1).is_some(),
         "only a scanner-acquired target is dropped"
     );
 }
@@ -1919,7 +2503,14 @@ fn ordinary_drive_host_sim(seed: u64) -> Simulation {
         .set_nav_com_for_test(Some(NavTargetRef::cell(8, 8)));
     commit_due_mission(&mut entity.mission, MissionType::Move, 0);
     sim.substrate.entities.insert(entity);
-    sim.set_logic_order_for_test(vec![ORDINARY_DRIVE_HOST_ID]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![ORDINARY_DRIVE_HOST_ID],
+    );
     sim
 }
 
@@ -1958,7 +2549,7 @@ fn attack_band_fixture(seed: u64, type_name: &str, category: EntityCategory) -> 
     // (GetFireError T12).
     let mut target = entity_of(2, EntityCategory::Unit);
     target.lifecycle.set_in_limbo_for_test(false);
-    register_entity(&mut sim, target);
+    register_entity(&mut sim.substrate.entities, &mut sim.interner, target);
     // An enemy: a computer house drops an allied target every frame
     // (`0x006FA30C`).
     let soviet = sim.interner.intern("Soviet");
@@ -1971,7 +2562,7 @@ fn attack_band_fixture(seed: u64, type_name: &str, category: EntityCategory) -> 
 fn attack_band_delay(seed: u64, type_name: &str, category: EntityCategory) -> (i32, i32) {
     let rules = representative_foot_handler_rules();
     let mut sim = attack_band_fixture(seed, type_name, category);
-    let mut expected_rng = sim.clone_scenario_rng();
+    let mut expected_rng = clone_scenario_rng(&sim.scenario_rng);
     let jitter = expected_rng.next_range_u32_inclusive(0, 2) as i32;
     sim.object_ai_visit_one(1, Some(&rules), &mut ObjectAiCtx::default());
     assert_eq!(
@@ -1979,7 +2570,7 @@ fn attack_band_delay(seed: u64, type_name: &str, category: EntityCategory) -> (i
         expected_rng.logical_state(),
         "both cadence arms draw the same jitter; the gate must not add or skip a draw"
     );
-    let delay = dispatch_timer_of(&sim, 1).delay();
+    let delay = dispatch_timer_of(&sim.substrate.entities, 1).delay();
     (delay, 14 + jitter)
 }
 
@@ -1987,7 +2578,7 @@ fn attack_band_delay(seed: u64, type_name: &str, category: EntityCategory) -> (i
 fn move_handler_rearms_from_the_authoritative_object_ai_host() {
     let mut sim = ordinary_drive_host_sim(0xCAFE);
     let rules = move_cadence_rules();
-    let mut expected_rng = sim.clone_scenario_rng();
+    let mut expected_rng = clone_scenario_rng(&sim.scenario_rng);
     let jitter = expected_rng.next_range_u32_inclusive(0, 2) as i32;
 
     assert!(sim.object_ai_visit_one(
@@ -2056,7 +2647,10 @@ fn move_handler_preserves_pending_timer_without_consuming_rng() {
         &mut ObjectAiCtx::default(),
     );
 
-    assert_eq!(dispatch_timer_of(&sim, ORDINARY_DRIVE_HOST_ID), pending);
+    assert_eq!(
+        dispatch_timer_of(&sim.substrate.entities, ORDINARY_DRIVE_HOST_ID),
+        pending
+    );
     assert_eq!(sim.scenario_rng.logical_state(), before_rng);
 }
 
@@ -2285,12 +2879,21 @@ fn an_aircraft_drops_a_target_in_the_air() {
         let kept = |altitude: i32| {
             let mut sim = pair(altitude);
             let dropped = drop_airborne_target_step(
-                &mut sim,
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
                 1,
                 RuleSet::empty_for_test(),
-                &mut FrameEffects::empty(),
             );
-            assert_eq!(dropped, target_of(&sim, 1).is_none());
+            sim.apply_call_follow_ups_for_test(RuleSet::empty_for_test());
+            assert_eq!(dropped, target_of(&sim.substrate.entities, 1).is_none());
             !dropped
         };
         assert!(!kept(208));
@@ -2301,7 +2904,7 @@ fn an_aircraft_drops_a_target_in_the_air() {
         let mut sim = pair(altitude);
         sim.session.set_binary_frame_for_test(1);
         sim.object_ai_visit_one(1, None, &mut ObjectAiCtx::default());
-        target_of(&sim, 1)
+        target_of(&sim.substrate.entities, 1)
     };
     // The visit's rules (`None`) are the empty test rules.
     let airborne_kept = RuleSet::empty_for_test()
@@ -2331,7 +2934,11 @@ fn an_aircraft_asks_its_own_house_before_dropping_a_cloaked_target() {
         }
         let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
         cloak.set_state_for_test(2);
-        sim.substrate.entities.get_mut(2).unwrap().cloak = Some(Box::new(cloak));
+        sim.substrate
+            .entities
+            .get_mut(2)
+            .unwrap()
+            .install_cloak(Some(Box::new(cloak)));
         sim.substrate
             .entities
             .get_mut(1)
@@ -2343,12 +2950,22 @@ fn an_aircraft_asks_its_own_house_before_dropping_a_cloaked_target() {
             [other.to_ascii_uppercase()].into(),
         )]);
         drop_unsensed_cloaked_target_step(
-            &mut sim,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
             1,
             RuleSet::empty_for_test(),
-            &mut FrameEffects::empty(),
         );
-        target_of(&sim, 1).is_some()
+        sim.apply_call_follow_ups_for_test(RuleSet::empty_for_test());
+        target_of(&sim.substrate.entities, 1).is_some()
     };
     assert!(kept("Americans", "Russians"));
     assert!(!kept("Russians", "Americans"));
@@ -2388,13 +3005,17 @@ fn a_natural_attacker_lets_go_of_an_unnatural_target_on_the_sixteenth_frame() {
         if cloaked {
             let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
             cloak.set_state_for_test(2);
-            sim.substrate.entities.get_mut(2).unwrap().cloak = Some(Box::new(cloak));
+            sim.substrate
+                .entities
+                .get_mut(2)
+                .unwrap()
+                .install_cloak(Some(Box::new(cloak)));
         }
         let dog = sim.substrate.entities.get_mut(1).unwrap();
         dog.attack_target.set_for_test(Some(TargetKind::Entity(2)));
         commit_due_mission(&mut dog.mission, MissionType::Attack, frame);
         sim.object_ai_visit_one(1, Some(&rules), &mut ObjectAiCtx::default());
-        target_of(&sim, 1).is_some()
+        target_of(&sim.substrate.entities, 1).is_some()
     };
     assert!(
         held("DOG", 15, false),
@@ -2456,7 +3077,7 @@ fn area_guard_head_returns_a_bunkered_object_to_guard() {
         // Queue_Mission's immediate Commence reads the locomotor.
         unit.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
         commit_due_mission(&mut unit.mission, mission, 0);
-        register_entity(&mut sim, unit);
+        register_entity(&mut sim.substrate.entities, &mut sim.interner, unit);
         let before_rng = sim.scenario_rng.logical_state();
 
         sim.object_ai_visit_one(1, Some(&rules), &mut ObjectAiCtx::default());
@@ -2496,12 +3117,12 @@ fn guard_handler_waits_out_the_rearm_without_a_draw() {
                 .rearm_timer
                 .set_for_test(crate::sim::timer::CdTimer::started(armed_at, 30));
             commit_due_mission(&mut object.mission, mission, 0);
-            register_entity(&mut sim, object);
+            register_entity(&mut sim.substrate.entities, &mut sim.interner, object);
             let before_rng = sim.scenario_rng.logical_state();
 
             sim.object_ai_visit_one(1, Some(&rules), &mut ObjectAiCtx::default());
 
-            let timer = dispatch_timer_of(&sim, 1);
+            let timer = dispatch_timer_of(&sim.substrate.entities, 1);
             let case = format!("{category:?} {mission:?} armed at {armed_at}");
             match delay {
                 Some(delay) => {
@@ -2525,7 +3146,7 @@ fn infantry_hunt_handler_uses_foot_jittered_cadence() {
     infantry.set_type_ref_for_test(sim.interner.intern("TEST"));
     commit_due_mission(&mut infantry.mission, MissionType::Hunt, 0);
     sim.substrate.entities.insert(infantry);
-    let mut expected_rng = sim.clone_scenario_rng();
+    let mut expected_rng = clone_scenario_rng(&sim.scenario_rng);
     // Two draws, in this order. `TechnoClass::Retaliate_And_Scan @
     // 0x00709820` takes the first one unconditionally, before any branch
     // (`PUSH 0x2` / `PUSH 0x0` at `0x0070982C`/`0x0070983D`), for the scan
@@ -2537,7 +3158,7 @@ fn infantry_hunt_handler_uses_foot_jittered_cadence() {
     sim.object_ai_visit_one(1, Some(&rules), &mut ObjectAiCtx::default());
 
     assert_eq!(
-        dispatch_timer_of(&sim, 1),
+        dispatch_timer_of(&sim.substrate.entities, 1),
         MissionDispatchTimer::from_raw(0, expected_delay)
     );
     assert_eq!(
@@ -2647,7 +3268,7 @@ fn gsi_07_20_hunt_acquires_past_weapon_range_and_leaves_the_target_pursuable() {
 fn gsi_07_20_stupid_hunt_type_never_scans_and_draws_once() {
     let rules = hunt_body_rules();
     let mut sim = hunt_pair(0x40_0722, "DUMBVEH", 8, MissionType::Hunt);
-    let mut expected_rng = sim.clone_scenario_rng();
+    let mut expected_rng = clone_scenario_rng(&sim.scenario_rng);
     let expected_delay = 14 + expected_rng.next_range_u32_inclusive(0, 2) as i32;
 
     sim.object_ai_visit_one(1, Some(&rules), &mut ObjectAiCtx::default());
@@ -2694,16 +3315,16 @@ fn gsi_07_06_cadence_band_admits_a_distance_above_the_squared_bound() {
     sim.substrate.entities.insert(attacker);
     let mut target = entity_of(2, EntityCategory::Unit);
     target.lifecycle.set_in_limbo_for_test(false);
-    register_entity(&mut sim, target);
+    register_entity(&mut sim.substrate.entities, &mut sim.interner, target);
     let soviet = sim.interner.intern("Soviet");
     sim.substrate.entities.change_owner(2, soviet);
 
-    let mut expected_rng = sim.clone_scenario_rng();
+    let mut expected_rng = clone_scenario_rng(&sim.scenario_rng);
     let jitter = expected_rng.next_range_u32_inclusive(0, 2) as i32;
     sim.object_ai_visit_one(1, Some(&rules), &mut ObjectAiCtx::default());
 
     assert_eq!(
-        dispatch_timer_of(&sim, 1).delay(),
+        dispatch_timer_of(&sim.substrate.entities, 1).delay(),
         (14 + jitter) / 2,
         "trunc(Sqrt_Approx(590724)) is 768, which the band admits"
     );
@@ -2726,13 +3347,13 @@ fn gsi_07_16_deployed_deploy_fire_infantry_takes_the_shim_on_area_guard() {
     commit_due_mission(&mut man.mission, MissionType::AreaGuard, 0);
     sim.substrate.entities.insert(man);
 
-    let mut expected_rng = sim.clone_scenario_rng();
+    let mut expected_rng = clone_scenario_rng(&sim.scenario_rng);
     let expected_delay = 14 + expected_rng.next_range_u32_inclusive(0, 2) as i32;
 
     sim.object_ai_visit_one(1, Some(&rules), &mut ObjectAiCtx::default());
 
     assert_eq!(
-        dispatch_timer_of(&sim, 1).delay(),
+        dispatch_timer_of(&sim.substrate.entities, 1).delay(),
         expected_delay,
         "the shim returns [AreaGuard] Rate + RandomRanged(0, 2)"
     );
@@ -2771,13 +3392,13 @@ fn base_stub_missions_rearm_450_frames_without_touching_rng() {
             fixture.current = mission.map_or(MissionId::NONE, MissionId::from_known);
             fixture.dispatch_timer = MissionDispatchTimer::at_frame(0);
         });
-        register_entity(&mut sim, unit);
+        register_entity(&mut sim.substrate.entities, &mut sim.interner, unit);
         let before_rng = sim.scenario_rng.logical_state();
 
         sim.object_ai_visit_one(1, Some(&rules), &mut ObjectAiCtx::default());
 
         assert_eq!(
-            dispatch_timer_of(&sim, 1),
+            dispatch_timer_of(&sim.substrate.entities, 1),
             MissionDispatchTimer::from_raw(0, MISSION_STUB_FRAMES),
             "{category:?} on {mission:?} must re-arm the base handler's flat delay"
         );
@@ -2802,7 +3423,7 @@ fn move_arrival_drops_the_vehicle_target_and_queues_guard() {
         .set_passively_acquired_target_for_test(true);
     unit.seldom.weapon_burst.complete_shot(2);
     commit_due_mission(&mut unit.mission, MissionType::Move, 0);
-    register_entity(&mut sim, unit);
+    register_entity(&mut sim.substrate.entities, &mut sim.interner, unit);
     let before_rng = sim.scenario_rng.logical_state();
 
     sim.object_ai_visit_one(1, Some(&rules), &mut ObjectAiCtx::default());
@@ -2840,7 +3461,7 @@ fn move_arrival_promotes_an_infantry_target_to_attack() {
     let mut man = entity_of(1, EntityCategory::Infantry);
     man.attack_target.set_for_test(Some(TargetKind::Entity(2)));
     commit_due_mission(&mut man.mission, MissionType::Move, 0);
-    register_entity(&mut sim, man);
+    register_entity(&mut sim.substrate.entities, &mut sim.interner, man);
 
     sim.object_ai_visit_one(1, Some(&rules), &mut ObjectAiCtx::default());
 
@@ -2869,15 +3490,15 @@ fn area_guard_rearms_at_its_own_rate_with_a_one_to_five_jitter() {
     .expect("area guard cadence rules parse");
     let mut unit = entity_of(1, EntityCategory::Unit);
     commit_due_mission(&mut unit.mission, MissionType::AreaGuard, 0);
-    register_entity(&mut sim, unit);
-    let mut expected_rng = sim.clone_scenario_rng();
+    register_entity(&mut sim.substrate.entities, &mut sim.interner, unit);
+    let mut expected_rng = clone_scenario_rng(&sim.scenario_rng);
     let jitter = expected_rng.next_range_u32_inclusive(1, 5) as i32;
     assert!((1..=5).contains(&jitter));
 
     sim.object_ai_visit_one(1, Some(&rules), &mut ObjectAiCtx::default());
 
     assert_eq!(
-        dispatch_timer_of(&sim, 1),
+        dispatch_timer_of(&sim.substrate.entities, 1),
         MissionDispatchTimer::from_raw(0, 35 + jitter),
         "[Area Guard] Rate=.040 is 35 frames; [Guard] Rate=.030 would be 26"
     );
@@ -2902,8 +3523,23 @@ MinLowPowerProductionSpeed=0.4\nMaxLowPowerProductionSpeed=0.85\n\n\
 }
 
 /// Queue `mission` on `id` through the mission owner at frame 0.
-fn queue_mission(sim: &mut Simulation, id: u64, mission: MissionType) {
-    sim.mission_queue_exact(
+fn queue_mission(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    mission: MissionType,
+) {
+    mission_queue_exact(
+        occupancy,
+        entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
         id,
         MissionId::from_known(mission),
         0,
@@ -2917,16 +3553,28 @@ fn queue_mission(sim: &mut Simulation, id: u64, mission: MissionType) {
 
 /// A `TEST` object of `category` at (5, 5), interned through the SIM's
 /// interner (survives verb + promotion paths that resolve the type name).
-fn insert_interned(sim: &mut Simulation, id: u64, category: EntityCategory) {
-    let e = interned_entity(sim, id, "Americans", "TEST", category, (5, 5), 100);
-    sim.substrate.entities.insert(e);
+fn insert_interned(
+    entities: &mut EntityStore,
+    interner: &mut StringInterner,
+    id: u64,
+    category: EntityCategory,
+) {
+    let e = interned_entity(interner, id, "Americans", "TEST", category, (5, 5), 100);
+    entities.insert(e);
 }
 
 /// An interned Infantry carrying a Walk locomotor, so the readiness producer
 /// has a real family to map and the moving gate is live.
-fn insert_interned_walker(sim: &mut Simulation, id: u64, rx: u16, ry: u16) {
+fn insert_interned_walker(
+    logic: &mut LogicVector,
+    entities: &mut EntityStore,
+    interner: &mut StringInterner,
+    id: u64,
+    rx: u16,
+    ry: u16,
+) {
     let mut e = interned_entity(
-        sim,
+        interner,
         id,
         "Americans",
         "TEST",
@@ -2940,20 +3588,16 @@ fn insert_interned_walker(sim: &mut Simulation, id: u64, rx: u16, ry: u16) {
         ),
     );
     e.mission_leaf = crate::sim::mission::leaf::MissionLeafState::infantry_raw_for_test(0, -1);
-    sim.substrate.entities.insert(e);
-    register_in_logic(sim, id);
+    entities.insert(e);
+    register_in_logic(logic, entities, id);
 }
 
 /// The post-movement checkpoint walks the logic scheduler, not the entity
 /// store, so a fixture entity has to be a scheduler member or the walk skips
 /// it and every assertion passes vacuously.
-fn register_in_logic(sim: &mut Simulation, id: u64) {
-    sim.substrate
-        .logic
-        .try_push(id, ObjectKind::Entity)
-        .expect("logic slot");
-    sim.substrate
-        .entities
+fn register_in_logic(logic: &mut LogicVector, entities: &mut EntityStore, id: u64) {
+    logic.try_push(id, ObjectKind::Entity).expect("logic slot");
+    entities
         .get_mut(id)
         .expect("fixture entity")
         .seldom
@@ -2963,8 +3607,8 @@ fn register_in_logic(sim: &mut Simulation, id: u64) {
 
 /// Supply the retained Walk byte/head and shared Foot fraction read by
 /// native75AB40; a compatibility path alone cannot establish readiness.
-fn set_walking(sim: &mut Simulation, id: u64, walking: bool) {
-    let entity = sim.substrate.entities.get_mut(id).expect("fixture entity");
+fn set_walking(entities: &mut EntityStore, id: u64, walking: bool) {
+    let entity = entities.get_mut(id).expect("fixture entity");
     let head = walking.then(|| crate::sim::components::DriveCoord::cell(6, 5, 0));
     let loco = entity.locomotor.as_mut().unwrap();
     loco.set_step_head(head);
@@ -2989,11 +3633,32 @@ fn host_promotes_before_the_shared_native_mission_counter() {
         let rules = promotion_rules();
         let mut sim = Simulation::new();
         if category == EntityCategory::Unit {
-            insert_interned(&mut sim, 1, EntityCategory::Unit);
+            insert_interned(
+                &mut sim.substrate.entities,
+                &mut sim.interner,
+                1,
+                EntityCategory::Unit,
+            );
         } else {
-            insert_interned_walker(&mut sim, 1, 5, 5);
+            insert_interned_walker(
+                &mut sim.substrate.logic,
+                &mut sim.substrate.entities,
+                &mut sim.interner,
+                1,
+                5,
+                5,
+            );
         }
-        queue_mission(&mut sim, 1, MissionType::Move);
+        queue_mission(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            1,
+            MissionType::Move,
+        );
         let e = sim.substrate.entities.get(1).unwrap();
         assert_eq!(e.mission.current(), MissionId::NONE);
         assert_eq!(e.mission.queued().known(), Some(MissionType::Move));
@@ -3032,12 +3697,28 @@ fn host_promotes_before_the_shared_native_mission_counter() {
 fn post_movement_checkpoint_commences_a_walker_that_stopped_this_tick() {
     let rules = promotion_rules();
     let mut sim = Simulation::new();
-    insert_interned_walker(&mut sim, 1, 5, 5);
+    insert_interned_walker(
+        &mut sim.substrate.logic,
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        1,
+        5,
+        5,
+    );
 
-    queue_mission(&mut sim, 1, MissionType::Move);
+    queue_mission(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        1,
+        MissionType::Move,
+    );
 
     // Still walking: the pre-movement checkpoint must NOT commence it.
-    set_walking(&mut sim, 1, true);
+    set_walking(&mut sim.substrate.entities, 1, true);
     sim.object_ai_post_movement_promote(&rules);
     let e = sim.substrate.entities.get(1).unwrap();
     assert_eq!(
@@ -3050,7 +3731,7 @@ fn post_movement_checkpoint_commences_a_walker_that_stopped_this_tick() {
     assert_eq!(e.mission.current(), MissionId::NONE);
 
     // Movement ended during the tick's movement phases.
-    set_walking(&mut sim, 1, false);
+    set_walking(&mut sim.substrate.entities, 1, false);
     sim.object_ai_post_movement_promote(&rules);
 
     let e = sim.substrate.entities.get(1).unwrap();
@@ -3069,8 +3750,22 @@ fn post_movement_checkpoint_commences_a_walker_that_stopped_this_tick() {
 fn gsi_05_06_aircraft_ready_queue_promotes_only_post_movement() {
     let rules = promotion_rules();
     let mut sim = Simulation::new();
-    insert_interned(&mut sim, 1, EntityCategory::Aircraft);
-    queue_mission(&mut sim, 1, MissionType::Move);
+    insert_interned(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        1,
+        EntityCategory::Aircraft,
+    );
+    queue_mission(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        1,
+        MissionType::Move,
+    );
 
     sim.object_ai_visit_one(1, Some(&rules), &mut ObjectAiCtx::default());
 
@@ -3080,7 +3775,15 @@ fn gsi_05_06_aircraft_ready_queue_promotes_only_post_movement() {
     let counter_before_post = aircraft.mission.ai_counter();
     assert_eq!(counter_before_post, 1, "Foot mission work still ran");
 
-    sim.object_ai_post_movement_promote_one(1, &rules);
+    object_ai_post_movement_promote_one(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
 
     let aircraft = sim.substrate.entities.get(1).expect("aircraft present");
     assert_eq!(aircraft.mission.current().known(), Some(MissionType::Move));
@@ -3098,7 +3801,12 @@ fn host_promotion_holds_on_weapons_factory_contact() {
     // for a non-Move/Enter queued mission (the exact slot-0 hold).
     let rules = promotion_rules();
     let mut sim = Simulation::new();
-    insert_interned(&mut sim, 1, EntityCategory::Unit);
+    insert_interned(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        1,
+        EntityCategory::Unit,
+    );
     let owner = sim.interner.intern("Americans");
     let fact_type = sim.interner.intern("FACT");
     let fact = GameEntity::new_at_frame_zero_for_test(
@@ -3124,8 +3832,27 @@ fn host_promotion_holds_on_weapons_factory_contact() {
         .radio_contacts
         .insert(2);
 
-    queue_mission(&mut sim, 1, MissionType::Guard);
-    sim.mission_host_promote(1, 7, &rules);
+    queue_mission(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        1,
+        MissionType::Guard,
+    );
+    mission_host_promote(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        1,
+        7,
+        &rules,
+    );
     let e = sim.substrate.entities.get(1).unwrap();
     assert_eq!(
         e.mission.current(),
@@ -3135,8 +3862,27 @@ fn host_promotion_holds_on_weapons_factory_contact() {
     assert_eq!(e.mission.queued().known(), Some(MissionType::Guard));
 
     // A queued Move is exempt from the slot-0 hold and promotes.
-    queue_mission(&mut sim, 1, MissionType::Move);
-    sim.mission_host_promote(1, 9, &rules);
+    queue_mission(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        1,
+        MissionType::Move,
+    );
+    mission_host_promote(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        1,
+        9,
+        &rules,
+    );
     let e = sim.substrate.entities.get(1).unwrap();
     assert_eq!(e.mission.current().known(), Some(MissionType::Move));
 }
@@ -3146,9 +3892,15 @@ fn host_promotion_holds_on_weapons_factory_contact() {
 /// A scoped moving-unit fixture interned through the simulation's interner,
 /// so it survives a real `advance_tick` (test_intern ids don't exist in
 /// `sim.interner`, and tick-path resolves would panic).
-fn insert_s2_scoped_move_unit(sim: &mut Simulation, id: u64, rx: u16, ry: u16) {
+fn insert_s2_scoped_move_unit(
+    entities: &mut EntityStore,
+    interner: &mut StringInterner,
+    id: u64,
+    rx: u16,
+    ry: u16,
+) {
     let mut e = interned_entity(
-        sim,
+        interner,
         id,
         "Americans",
         "TEST",
@@ -3165,7 +3917,7 @@ fn insert_s2_scoped_move_unit(sim: &mut Simulation, id: u64, rx: u16, ry: u16) {
             crate::rules::locomotor_type::LocomotorKind::Walk,
         ),
     );
-    sim.substrate.entities.insert(e);
+    entities.insert(e);
 }
 
 /// `FootClass::AI` calls no locomotor Process while the object falls
@@ -3176,13 +3928,20 @@ fn insert_s2_scoped_move_unit(sim: &mut Simulation, id: u64, rx: u16, ry: u16) {
 fn a_falling_mover_gets_no_process() {
     use crate::util::fixed_math::{SIM_ONE, SIM_ZERO};
     let mut sim = Simulation::new();
-    insert_s2_scoped_move_unit(&mut sim, 1, 5, 5);
+    insert_s2_scoped_move_unit(&mut sim.substrate.entities, &mut sim.interner, 1, 5, 5);
     let mover = sim.substrate.entities.get_mut(1).unwrap();
     // A Paradrop hangs for its first frame (FallRate 0, `0x005F3F2C`), so
     // the mover still falls when `FootClass::AI` reaches the Process.
     mover.begin_parachute_fall(256);
     mover.foot_speed.set_speed_fraction(SIM_ONE);
-    sim.set_logic_order_for_test(vec![1]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![1],
+    );
 
     let _ = sim.advance_tick(&[], None, None, None, 67);
     let mover = sim.substrate.entities.get_mut(1).unwrap();
@@ -3213,10 +3972,17 @@ fn a_falling_mover_gets_no_process() {
 #[test]
 fn s2_ai_counter_increments_exactly_once() {
     let mut sim = Simulation::new();
-    insert_s2_scoped_move_unit(&mut sim, 1, 5, 5); // dispatched on tick 1
-    insert_s2_scoped_move_unit(&mut sim, 2, 8, 8);
+    insert_s2_scoped_move_unit(&mut sim.substrate.entities, &mut sim.interner, 1, 5, 5); // dispatched on tick 1
+    insert_s2_scoped_move_unit(&mut sim.substrate.entities, &mut sim.interner, 2, 8, 8);
     // never collected; never scoped
-    sim.set_logic_order_for_test(vec![1, 2]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![1, 2],
+    );
 
     let _ = sim.advance_tick(&[], None, None, None, 67);
     assert_eq!(
@@ -3246,7 +4012,7 @@ fn s2_ai_counter_increments_exactly_once() {
 fn save_load_round_trip_trusts_serialized_mission() {
     use crate::sim::snapshot::GameSnapshot;
     let mut sim = Simulation::new();
-    insert_s2_scoped_move_unit(&mut sim, 1, 5, 5);
+    insert_s2_scoped_move_unit(&mut sim.substrate.entities, &mut sim.interner, 1, 5, 5);
     update_mission_test_fixture(
         &mut sim.substrate.entities.get_mut(1).unwrap().mission,
         |fixture| {
@@ -3254,7 +4020,14 @@ fn save_load_round_trip_trusts_serialized_mission() {
             fixture.ai_counter = 9;
         },
     );
-    sim.set_logic_order_for_test(vec![1]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![1],
+    );
     // Native in-scenario load resets Scenario RNG; isolate MissionCom
     // persistence by comparing against that same post-load baseline.
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
@@ -3262,7 +4035,13 @@ fn save_load_round_trip_trusts_serialized_mission() {
 
     let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);
     let mut restored = GameSnapshot::load(&bytes).expect("load").sim;
-    restored.rebuild_logic_membership(); // the real post-deserialize step
+    rebuild_logic_membership(
+        &mut restored.substrate,
+        &mut restored.terrain_objects,
+        &mut restored.projectiles,
+        &mut restored.waves,
+        restored.smudge_grid.as_ref(),
+    ); // the real post-deserialize step
     assert_eq!(
         restored.state_hash(),
         hash_before,
@@ -3299,10 +4078,13 @@ fn ares_emp_building_common_post_preserves_early_stage() {
     let early = entity.native_stage().clone();
     sim.substrate.entities.insert(entity);
     sim.session.set_binary_frame_for_test(1);
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     techno_common_post(&mut sim, 1, &rules, &mut FrameEffects::empty());
     assert_eq!(sim.entities().get(1).unwrap().native_stage(), &early);
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 }
 
 // ===== Slice S4b — AI_Update damage-Spark scenario_rng consumption =====
@@ -3343,10 +4125,15 @@ ConditionRedSparkingProbability={red_prob}\nConditionYellowSparkingProbability={
 /// category is `Unit` (every techno arm runs `techno_common_post`); the
 /// gate keys off the TYPE's `emits_damage_spark`, so this exercises the draw
 /// path. Live CYB Strength100 and the supplied actual HP set the health band.
-fn insert_cyborg_unit(sim: &mut Simulation, id: u64, current: i32) {
-    assert_eq!(sim.substrate.allocate_stable_id(), id);
+fn insert_cyborg_unit(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    id: u64,
+    current: i32,
+) {
+    assert_eq!(substrate.allocate_stable_id(), id);
     let e = interned_entity(
-        sim,
+        interner,
         id,
         "Americans",
         "CYB",
@@ -3354,14 +4141,13 @@ fn insert_cyborg_unit(sim: &mut Simulation, id: u64, current: i32) {
         (5, 5),
         current,
     );
-    sim.substrate.entities.insert(e);
+    substrate.entities.insert(e);
 }
 
 const DAMAGE_SPARK_ROLL_MAX: u32 = 0x7fff_fffe;
 
-fn spark_system(sim: &Simulation, id: u64) -> Option<u64> {
-    sim.substrate
-        .entities
+fn spark_system(entities: &EntityStore, id: u64) -> Option<u64> {
+    entities
         .get(id)
         .unwrap()
         .seldom
@@ -3436,10 +4222,10 @@ ConditionRedSparkingProbability=1.0\nConditionYellowSparkingProbability=1.0\n\n\
     for (case, rules, type_id, health, draws, sparks) in cases {
         let mut sim = Simulation::new();
         if type_id == "CYB" {
-            insert_cyborg_unit(&mut sim, 1, health);
+            insert_cyborg_unit(&mut sim.substrate, &mut sim.interner, 1, health);
         } else {
             let e = interned_entity(
-                &mut sim,
+                &mut sim.interner,
                 1,
                 "Americans",
                 type_id,
@@ -3457,7 +4243,11 @@ ConditionRedSparkingProbability=1.0\nConditionYellowSparkingProbability=1.0\n\n\
         }
         assert_eq!(sim.scenario_rng.state(), expect.state(), "{case}");
         assert_eq!(sim.main_rng.state(), main, "{case}");
-        assert_eq!(spark_system(&sim, 1).is_some(), sparks, "{case}");
+        assert_eq!(
+            spark_system(&sim.substrate.entities, 1).is_some(),
+            sparks,
+            "{case}"
+        );
         assert_eq!(sim.particle_systems().len(), usize::from(sparks), "{case}");
     }
 }
@@ -3468,7 +4258,7 @@ fn s4b_two_draws_when_roll_succeeds() {
     // list-pick (n(0,1)) consumes a second draw before construction.
     let rules = cyborg_rules("1.0", "1.0", "SparkA,SparkB", TWO_SPARK_SYSTEMS);
     let mut sim = Simulation::new();
-    insert_cyborg_unit(&mut sim, 1, 20);
+    insert_cyborg_unit(&mut sim.substrate, &mut sim.interner, 1, 20);
     let mut expect = sim.scenario_rng.clone();
     let main = sim.main_rng.state();
     techno_common_post(&mut sim, 1, &rules, &mut FrameEffects::empty());
@@ -3482,7 +4272,7 @@ fn s4b_two_draws_when_roll_succeeds() {
     assert_eq!(sim.main_rng.state(), main);
     let system = sim
         .particle_systems()
-        .get(spark_system(&sim, 1).unwrap())
+        .get(spark_system(&sim.substrate.entities, 1).unwrap())
         .unwrap();
     assert_eq!(system.owner_entity(), Some(1));
     assert_eq!(system.lifetime(), 5);
@@ -3498,15 +4288,15 @@ fn s4b_two_draws_when_roll_succeeds() {
 fn s4b_no_draw_while_actual_system_live_then_expiry_resumes_roll() {
     let rules = cyborg_rules("1.0", "1.0", "SparkA,SparkB", TWO_SPARK_SYSTEMS);
     let mut sim = Simulation::new();
-    insert_cyborg_unit(&mut sim, 1, 20);
+    insert_cyborg_unit(&mut sim.substrate, &mut sim.interner, 1, 20);
     techno_common_post(&mut sim, 1, &rules, &mut FrameEffects::empty());
-    let first = spark_system(&sim, 1).unwrap();
+    let first = spark_system(&sim.substrate.entities, 1).unwrap();
     let frozen = sim.scenario_rng.state();
     // Advancing the session clock alone must never expire a live link.
     sim.session.set_tick_for_test(1_000_000);
     techno_common_post(&mut sim, 1, &rules, &mut FrameEffects::empty());
     assert_eq!(sim.scenario_rng.state(), frozen);
-    assert_eq!(spark_system(&sim, 1), Some(first));
+    assert_eq!(spark_system(&sim.substrate.entities, 1), Some(first));
 
     sim.substrate
         .particle_systems
@@ -3514,14 +4304,14 @@ fn s4b_no_draw_while_actual_system_live_then_expiry_resumes_roll() {
         .unwrap()
         .set_done_spawning_for_test(true);
     sim.retire_particle_system(first, crate::sim::world::UninitContext::new(&rules));
-    assert_eq!(spark_system(&sim, 1), None);
+    assert_eq!(spark_system(&sim.substrate.entities, 1), None);
     let mut expect = sim.scenario_rng.clone();
     expect.next_range_u32_inclusive(0, DAMAGE_SPARK_ROLL_MAX);
     expect.next_range_u32_inclusive(0, 1);
     techno_common_post(&mut sim, 1, &rules, &mut FrameEffects::empty());
     assert_eq!(sim.scenario_rng.state(), expect.state());
-    assert_ne!(spark_system(&sim, 1), Some(first));
-    assert!(spark_system(&sim, 1).is_some());
+    assert_ne!(spark_system(&sim.substrate.entities, 1), Some(first));
+    assert!(spark_system(&sim.substrate.entities, 1).is_some());
 }
 
 #[test]
@@ -3533,9 +4323,9 @@ fn s4b_nonpositive_lifetime_retires_through_done_empty_system_ai() {
         "[ParticleSystems]\n1=SparkA\n[SparkA]\nBehavesLike=Spark\nLifetime=-1\n",
     );
     let mut sim = Simulation::new();
-    insert_cyborg_unit(&mut sim, 1, 20);
+    insert_cyborg_unit(&mut sim.substrate, &mut sim.interner, 1, 20);
     techno_common_post(&mut sim, 1, &rules, &mut FrameEffects::empty());
-    let system_id = spark_system(&sim, 1).unwrap();
+    let system_id = spark_system(&sim.substrate.entities, 1).unwrap();
     assert_eq!(
         sim.particle_systems().get(system_id).unwrap().lifetime(),
         -1
@@ -3553,7 +4343,7 @@ fn s4b_nonpositive_lifetime_retires_through_done_empty_system_ai() {
         system_id,
         crate::sim::world::UninitContext::new(&rules),
     );
-    assert_eq!(spark_system(&sim, 1), None);
+    assert_eq!(spark_system(&sim.substrate.entities, 1), None);
     assert!(sim.particle_systems().get(system_id).unwrap().in_limbo());
     sim.process_pending_delete();
     assert!(sim.particle_systems().get(system_id).is_none());
@@ -3575,8 +4365,8 @@ fn an_unarmed_mover_in_the_reach_block_drops_its_target_and_walks_toward_it() {
     };
     let rules = fixture.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x6FAB74);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     // A water column splits the arena's ground zones.
     crate::sim::arena_fixture::flood(
         &mut sim,

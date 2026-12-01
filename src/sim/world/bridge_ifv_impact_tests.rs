@@ -14,6 +14,8 @@ use crate::sim::projectile::{
     ProjectilePayload, ProjectileSpawn, ProjectileTarget, ProjectileTrajectory, ProjectileVelocity,
     ProjectileVisualState, TargetExpiryPolicy,
 };
+use crate::sim::world::sim_construction::resolve_rule_animation_lists;
+use crate::sim::world::sim_object_admission::admit_projectile;
 
 fn translated_stock() -> Value {
     let mut input: Value = serde_json::from_str(crate::test_fixture::text(
@@ -156,7 +158,12 @@ fn native_ifv_bridge_impact_orders_live_selection_debris_ids_and_rng() {
     for row in native["rows"].as_array().unwrap() {
         let name = row["name"].as_str().unwrap();
         let mut world = stock_world(&rules, &stock);
-        world.resolve_rule_animation_lists(&rules);
+        resolve_rule_animation_lists(
+            &mut world.interner,
+            &mut world.bridge_explosions,
+            &mut world.metallic_debris,
+            &rules,
+        );
         *world.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
             world.resolved_terrain.as_ref().unwrap(),
             true,
@@ -228,7 +235,17 @@ fn native_ifv_bridge_impact_orders_live_selection_debris_ids_and_rng() {
         let stable_id = world.substrate.allocate_stable_id();
         // Only retained location/OnBridge and payload are read by this handoff.
         // Motion fields below are inert: this test never calls Bullet AI.
-        world.admit_projectile(
+        admit_projectile(
+            &mut world.substrate,
+            &mut world.terrain_objects,
+            &mut world.lifecycle_outputs,
+            &mut world.lifecycle_test_events,
+            &mut world.projectiles,
+            &mut world.waves,
+            world.resolved_terrain.as_ref(),
+            &world.shared_cell_dummy,
+            world.smudge_grid.as_ref(),
+            world.session.binary_frame(),
             stable_id,
             ProjectileSpawn {
                 native_unique_id: row["launch"]["unique_id"].as_i64().unwrap() as i32,

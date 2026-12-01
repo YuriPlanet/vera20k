@@ -3,6 +3,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
 use crate::sim::power_system::PowerState;
 use crate::sim::rng::SimRng;
+use crate::sim::world::install_session_admission;
 use serde_json::Value;
 
 fn oracle() -> &'static Value {
@@ -61,7 +62,8 @@ fn suggest_new_object_matches_original_raw_factory_dispatch_table() {
             _ => panic!("unreviewed native jump target {entry:x}"),
         };
         assert_eq!(
-            suggest_new_object(&sim, &rules, owner, rtti, false).map(|object| object.id.as_str()),
+            suggest_new_object(&sim.houses, &rules, owner, rtti, false)
+                .map(|object| object.id.as_str()),
             expected,
             "{row}"
         );
@@ -126,7 +128,7 @@ fn managed_ai_base_controls_reservation_and_production_together() {
         (campaign, campaign_rules.with_uses_ai_economy(true), true, 0),
     ] {
         let (mut sim, owner) = computer_house(false);
-        sim.install_session_admission(mode, None, policy);
+        install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, policy);
         sim.houses
             .get_mut(&owner)
             .unwrap()
@@ -134,7 +136,25 @@ fn managed_ai_base_controls_reservation_and_production_together() {
             .set_credits_for_test(0);
 
         assert_eq!(
-            reserved_near(&sim, &rules, owner, building, (20, 20)),
+            reserved_near(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.base_reservations,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &rules,
+                owner,
+                building,
+                (20, 20)
+            ),
             site_admitted,
         );
         economy_state_machine(
@@ -315,7 +335,30 @@ fn the_building_choice_handles_nodes_as_native() {
             .collect();
         let expected = expect_draws(&mut sim, &draws, 0, 99);
 
-        choose_building(&mut sim, &rules, owner, None);
+        choose_building(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            None,
+        );
 
         let label = row["label"].as_str().unwrap();
         let house = &sim.houses[&owner];
@@ -708,7 +751,9 @@ fn a_unit_of_the_house_on_the_site_makes_the_yard_try_later() {
     }
     assert!(sim.substrate.entities.get(tank).is_some());
     let mut retained = sim.clone();
-    retained.install_session_admission(
+    install_session_admission(
+        &mut retained.session,
+        &mut retained.mapgen_rng,
         crate::sim::scenario_session::ScenarioGameMode::Skirmish,
         None,
         sim.session
@@ -829,12 +874,12 @@ fn a_naval_producer_reads_its_own_vehicle_choice() {
     sim.houses.register(house);
 
     assert_eq!(
-        suggest_new_object(&sim, &rules, owner, unit_type_rtti, false)
+        suggest_new_object(&sim.houses, &rules, owner, unit_type_rtti, false)
             .map(|object| object.id.as_str()),
         Some("U"),
         "a land producer keeps the land channel"
     );
-    let naval = suggest_new_object(&sim, &rules, owner, unit_type_rtti, true)
+    let naval = suggest_new_object(&sim.houses, &rules, owner, unit_type_rtti, true)
         .map(|object| object.id.as_str());
     assert_eq!(
         naval,
@@ -867,7 +912,22 @@ fn ares_power_plants_fall_back_to_the_first_candidate_without_a_draw() {
     let before = sim.scenario_rng.logical_state();
     let radar = rules.object("RADAR").expect("consumer type");
     assert_eq!(
-        super::power_plant_to_splice(&mut sim, &rules, owner, radar),
+        super::power_plant_to_splice(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.houses,
+            &sim.power_states,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            radar
+        ),
         rules.building_type_index("NAAPWR"),
     );
     assert_eq!(sim.scenario_rng.logical_state(), before, "no draw");
@@ -901,7 +961,22 @@ fn phobos_spare_power_puts_a_power_plant_first() {
         );
         let radar = rules.object("RADAR").expect("consumer type");
         assert_eq!(
-            super::power_plant_to_splice(&mut sim, &rules, owner, radar),
+            super::power_plant_to_splice(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.scenario_rng,
+                &sim.houses,
+                &sim.power_states,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                &rules,
+                owner,
+                radar
+            ),
             plant.and_then(|name| rules.building_type_index(name)),
             "{ai:?}"
         );
@@ -943,7 +1018,22 @@ fn ares_retail_soviet_computer_draws_between_both_nod_plants() {
     expected.next_range_i32_inclusive(0, 1);
     let radar = rules.object("NARADR").expect("retail NARADR");
     assert_eq!(
-        super::power_plant_to_splice(&mut sim, &rules, owner, radar),
+        super::power_plant_to_splice(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.houses,
+            &sim.power_states,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            radar
+        ),
         rules.building_type_index("NANRCT"),
     );
     assert_eq!(

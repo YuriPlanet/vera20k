@@ -503,7 +503,7 @@ fn plan_mode(sim: &Simulation, rules: &RuleSet, actors: &[Actor], mode: SmartMod
                 }
                 // Match the native `IvanBomb` cursor: a target already carrying
                 // a bomb, or one that is not `Bombable=`, is refused outright.
-                if entity.bomb.is_some() {
+                if entity.bomb().is_some() {
                     continue;
                 }
                 let Some(object) = object_of(sim, entity, rules) else {
@@ -561,14 +561,13 @@ fn plan_mode(sim: &Simulation, rules: &RuleSet, actors: &[Actor], mode: SmartMod
                     else {
                         return false;
                     };
-                    crate::sim::passenger::can_dock_occupier_garrison(
+                    sim.can_dock_occupier_garrison(
                         p,
                         b,
                         po,
                         bo,
                         b.passenger_role().occupants(),
                         rules,
-                        sim,
                     )
                 })
                 .map(|(actor, target)| Command::CaptureBuilding {
@@ -588,7 +587,12 @@ fn plan_mode(sim: &Simulation, rules: &RuleSet, actors: &[Actor], mode: SmartMod
             spread(actors, &targets, 1)
                 .into_iter()
                 .filter(|&(actor, _target)| {
-                    crate::sim::docking::bunker_link::can_auto_deploy_here(sim, actor, rules)
+                    crate::sim::docking::bunker_link::can_auto_deploy_here(
+                        sim.entities(),
+                        sim.interner(),
+                        actor,
+                        rules,
+                    )
                 })
                 .map(|(actor, target)| Command::MegaMission {
                     entity_id: actor,

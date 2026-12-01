@@ -22,7 +22,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::audio::sfx::SfxPlayer;
-use crate::net::live_commands::{LiveWaitInfo, LiveWaitKind, MatchSpeedChange};
+use crate::net::live_commands::{LiveWaitInfo, LiveWaitKind, MatchSpeedChange, SpeedRefusal};
 use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
 use crate::ui::lan_shell::LanChatLine;
@@ -359,7 +359,9 @@ pub(crate) fn drain_departures(
 
 /// The relay's rate changes in frames dispatched so far, one line each.
 /// The relay slows a match whose player's PC cannot keep up; native lockstep
-/// slows to its slowest player without a line.
+/// slows to its slowest player without a line. A game speed this player set
+/// that the relay refused gets a line saying why. A speed someone set is the
+/// GAMESPEED event's own line (`HudMessage::PlayerChangedSpeed`).
 pub(crate) fn post_speed_changes(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -387,6 +389,11 @@ pub(crate) fn post_speed_changes(
                 }
             }
             MatchSpeedChange::Normal => crate::i18n::tr("VERA:GameSpeedNormal"),
+            MatchSpeedChange::Refused(refused) => crate::i18n::tr(match refused {
+                SpeedRefusal::Cooldown => "VERA:GameSpeedWait",
+                SpeedRefusal::Paused => "VERA:GameSpeedPaused",
+                SpeedRefusal::Unavailable => "VERA:GameSpeedUnavailable",
+            }),
         };
         crate::app::input::messages::post_relay_notice(
             platform,

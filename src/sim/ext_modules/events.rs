@@ -150,13 +150,25 @@ use vera20k_wasm_ext::{Invalid, Status, VarScope, property_id, property_name};
 
 use super::triggers::variable_scope;
 use super::{Host, ModuleEvent, Ref, cell_ref, decode_ref, house_ref, techno_type};
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::triggers::module_trigger_house;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::trigger_runtime::module_stock_event_holds;
+use crate::sim::trigger_runtime::stock_team_type_name;
 use crate::sim::trigger_runtime::{
     StockClass, StockInput, StockReading, TriggerScope, stock_class, stock_poll_due,
     value_filters_actor_house, value_names_house,
 };
 use crate::sim::world::entity_object_type;
+use crate::sim::world::trigger_waypoint_location;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// New delivered events this engine raises (appendix 4.3, and the INI
@@ -265,16 +277,21 @@ impl PollPhase {
 struct PhaseScans(Vec<(PollPhase, Vec<(u64, u32)>)>);
 
 impl PhaseScans {
-    fn objects(&mut self, sim: &Simulation, rules: &RuleSet, due: PollPhase) -> &[(u64, u32)] {
+    fn objects(
+        &mut self,
+        entities: &EntityStore,
+        interner: &StringInterner,
+        rules: &RuleSet,
+        due: PollPhase,
+    ) -> &[(u64, u32)] {
         let at = match self.0.iter().position(|(scanned, _)| *scanned == due) {
             Some(at) => at,
             None => {
-                let objects = sim
-                    .entities()
+                let objects = entities
                     .iter_sorted()
                     .filter(|(id, _)| due.holds(*id))
                     .filter_map(|(id, entity)| {
-                        let handle = sim.interner.type_handle(entity.type_ref(), rules)?;
+                        let handle = interner.type_handle(entity.type_ref(), rules)?;
                         Some((id, handle.0))
                     })
                     .collect();
@@ -300,6 +317,27 @@ fn stock_type_name<'r>(rules: &'r RuleSet, def: &EventDef) -> Option<&'r str> {
 }
 
 impl Host<'_, '_> {
+    /// The modifiers `source` put on `holder` in group `group` (appendix
+    /// 4.4); `None` once the holder is gone.
+    fn holder_modifier_count(
+        &self,
+        holder: u64,
+        source: super::ModuleSource,
+        group: i32,
+    ) -> Option<usize> {
+        Some(
+            self.sim
+                .entities()
+                .get(holder)?
+                .module_modifier_count(source, group),
+        )
+    }
+
+    /// The scope variable `var` was declared with.
+    fn var_scope(&self, var: i32) -> Result<VarScope, Invalid> {
+        variable_scope(&self.sim.ext_modules.vars, var)
+    }
+
     /// What `trigger_create` accepts of one event, and what it binds to:
     /// `Err(status)` for a kind this engine does not raise or a missing
     /// waypoint; invalid arguments are invalid.
@@ -439,7 +477,13 @@ impl Host<'_, '_> {
         let waypoint = || {
             i32::try_from(def.value)
                 .ok()
-                .and_then(|waypoint| self.sim.trigger_waypoint_location(waypoint))
+                .and_then(|waypoint| {
+                    trigger_waypoint_location(
+                        &self.sim.session,
+                        self.sim.resolved_terrain.as_ref(),
+                        waypoint,
+                    )
+                })
                 .is_none()
                 .then_some(Status::NotFound)
         };
@@ -456,7 +500,7 @@ impl Host<'_, '_> {
             23 => named(
                 usize::try_from(def.id)
                     .ok()
-                    .and_then(|id| self.sim.stock_team_type_name(id))
+                    .and_then(|id| stock_team_type_name(&self.sim.trigger_runtime, id))
                     .is_some(),
                 "TeamType",
             ),
@@ -477,40 +521,58 @@ impl Host<'_, '_> {
     }
 }
 
-impl Simulation {
-    /// Whether event `def` (index `bit` of its trigger) takes `event`, and
-    /// the house its record carries instead of the trigger's: a stock
-    /// event's predicate and retained house, a polling event's own check.
-    pub(super) fn module_event_admits(
-        &self,
-        rules: &RuleSet,
-        def: &EventDef,
-        bit: usize,
-        event: &ModuleEvent,
-        house: Option<u32>,
-        poll_start: u32,
-    ) -> Option<Option<u32>> {
-        match def.kind {
-            kind if POLLS.contains(&kind) => (event.poll == Some(bit)).then_some(None),
-            // A module event trigger takes only its own event ID.
-            EVENT_MODULE => (def.id == event.id).then_some(None),
-            kind if stock_class(kind).is_some() => {
-                let reading = StockReading {
-                    def,
-                    subject: event.subject,
-                    other: event.other,
-                    input: event.stock,
-                    trigger_house: house,
-                    poll_start,
-                    type_name: stock_type_name(rules, def),
-                };
-                let (holds, carried) = self.module_stock_event_holds(&reading, rules);
-                holds.then_some(carried.or(event.house))
-            }
-            _ => Some(None),
+/// Whether event `def` (index `bit` of its trigger) takes `event`, and
+/// the house its record carries instead of the trigger's: a stock
+/// event's predicate and retained house, a polling event's own check.
+pub(super) fn module_event_admits(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    triggers: &TriggerRuntime,
+    rules: &RuleSet,
+    def: &EventDef,
+    bit: usize,
+    event: &ModuleEvent,
+    house: Option<u32>,
+    poll_start: u32,
+) -> Option<Option<u32>> {
+    match def.kind {
+        kind if POLLS.contains(&kind) => (event.poll == Some(bit)).then_some(None),
+        // A module event trigger takes only its own event ID.
+        EVENT_MODULE => (def.id == event.id).then_some(None),
+        kind if stock_class(kind).is_some() => {
+            let reading = StockReading {
+                def,
+                subject: event.subject,
+                other: event.other,
+                input: event.stock,
+                trigger_house: house,
+                poll_start,
+                type_name: stock_type_name(rules, def),
+            };
+            let (holds, carried) = module_stock_event_holds(
+                entities,
+                interner,
+                session,
+                teams,
+                houses,
+                terrain,
+                power_states,
+                triggers,
+                &reading,
+                rules,
+            );
+            holds.then_some(carried.or(event.house))
         }
+        _ => Some(None),
     }
+}
 
+impl Simulation {
     /// Stock or Ares object event `kind` raised on `subject` (appendix 4.1,
     /// 4.2, the object Tag funnel), with what the raise passed the funnel.
     /// Call it only when the trigger runtime's `module_listens(kind)`.
@@ -685,13 +747,29 @@ impl Simulation {
                     continue;
                 };
                 let holders = if !global {
-                    self.due_poll_holders(rules, handle, due, &mut scans)
+                    due_poll_holders(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.trigger_runtime,
+                        rules,
+                        handle,
+                        due,
+                        &mut scans,
+                    )
                 } else if due.holds(0) {
                     vec![0]
                 } else {
                     continue;
                 };
-                let house = fixed_house.or_else(|| self.module_trigger_house(rules, 0));
+                let house = fixed_house.or_else(|| {
+                    module_trigger_house(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.houses,
+                        rules,
+                        0,
+                    )
+                });
                 for holder in holders {
                     let reading = self.module_poll_reading(rules, source, &def, holder, house);
                     let holds = reading.is_some_and(|reading| def.compares(reading));
@@ -715,64 +793,74 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// The live objects of `due` that an object poll of `handle` checks:
-    /// [`Self::module_poll_holders`] of that phase, selected without reading
-    /// any other object's type.
-    fn due_poll_holders(
-        &self,
-        rules: &RuleSet,
-        handle: u64,
-        due: PollPhase,
-        scans: &mut PhaseScans,
-    ) -> Vec<u64> {
-        let triggers = self.trigger_runtime.module_triggers();
-        let mut holders: BTreeSet<u64> = triggers
-            .bound_objects(handle)
-            .into_iter()
-            .filter(|&id| due.holds(id))
-            .collect();
-        let types = triggers.bound_types(handle);
-        if !types.is_empty() {
-            holders.extend(
-                scans
-                    .objects(self, rules, due)
-                    .iter()
-                    .filter(|(_, kind)| types.contains(kind))
-                    .map(|&(id, _)| id),
-            );
-        }
-        holders
-            .into_iter()
-            .filter(|id| self.entities().get(*id).is_some())
-            .collect()
+/// The live objects of `due` that an object poll of `handle` checks:
+/// [`Self::module_poll_holders`] of that phase, selected without reading
+/// any other object's type.
+fn due_poll_holders(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    trigger_runtime: &TriggerRuntime,
+    rules: &RuleSet,
+    handle: u64,
+    due: PollPhase,
+    scans: &mut PhaseScans,
+) -> Vec<u64> {
+    let triggers = trigger_runtime.module_triggers();
+    let mut holders: BTreeSet<u64> = triggers
+        .bound_objects(handle)
+        .into_iter()
+        .filter(|&id| due.holds(id))
+        .collect();
+    let types = triggers.bound_types(handle);
+    if !types.is_empty() {
+        holders.extend(
+            scans
+                .objects(entities, interner, rules, due)
+                .iter()
+                .filter(|(_, kind)| types.contains(kind))
+                .map(|&(id, _)| id),
+        );
     }
+    holders
+        .into_iter()
+        .filter(|id| entities.get(*id).is_some())
+        .collect()
+}
 
-    /// The live objects an object poll or an object trigger's `Timer`
-    /// checks: those bound to `handle`, and every object of a type bound to
-    /// it, in creation order.
-    pub(super) fn module_poll_holders(&self, rules: &RuleSet, handle: u64) -> Vec<u64> {
-        let triggers = self.trigger_runtime.module_triggers();
-        let mut holders: BTreeSet<u64> = triggers.bound_objects(handle).into_iter().collect();
-        let types = triggers.bound_types(handle);
-        if !types.is_empty() {
-            holders.extend(
-                self.entities()
-                    .iter_sorted()
-                    .filter(|(_, entity)| {
-                        entity_object_type(&self.interner, entity, rules)
-                            .and_then(|object| rules.type_handle(&object.id))
-                            .is_some_and(|handle| types.contains(&handle.0))
-                    })
-                    .map(|(id, _)| id),
-            );
-        }
-        holders
-            .into_iter()
-            .filter(|id| self.entities().get(*id).is_some())
-            .collect()
+/// The live objects an object poll or an object trigger's `Timer`
+/// checks: those bound to `handle`, and every object of a type bound to
+/// it, in creation order.
+pub(super) fn module_poll_holders(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    trigger_runtime: &TriggerRuntime,
+    rules: &RuleSet,
+    handle: u64,
+) -> Vec<u64> {
+    let triggers = trigger_runtime.module_triggers();
+    let mut holders: BTreeSet<u64> = triggers.bound_objects(handle).into_iter().collect();
+    let types = triggers.bound_types(handle);
+    if !types.is_empty() {
+        holders.extend(
+            entities
+                .iter_sorted()
+                .filter(|(_, entity)| {
+                    entity_object_type(interner, entity, rules)
+                        .and_then(|object| rules.type_handle(&object.id))
+                        .is_some_and(|handle| types.contains(&handle.0))
+                })
+                .map(|(id, _)| id),
+        );
     }
+    holders
+        .into_iter()
+        .filter(|id| entities.get(*id).is_some())
+        .collect()
+}
 
+impl Simulation {
     /// A polling event's reading, as the trigger's module would read it
     /// with `get` or `var_get`; `None` when a read is not `Ok`.
     fn module_poll_reading(
@@ -804,12 +892,9 @@ impl Simulation {
                     Some(get(house, "PowerOutput")? - get(house, "PowerDrain")?)
                 }
                 // The module's own modifiers in group `id` (appendix 4.4).
-                EVENT_MODIFIER_COUNT_POLL => Some(
-                    host.sim
-                        .entities()
-                        .get(holder)?
-                        .module_modifier_count(source, def.id) as i64,
-                ),
+                EVENT_MODIFIER_COUNT_POLL => {
+                    Some(host.holder_modifier_count(holder, source, def.id)? as i64)
+                }
                 // VERA's reading: the subject's `X`, `Y` to the cell's
                 // centre, by the shared lepton distance (Sqrt_Approx).
                 EVENT_DISTANCE_POLL => {
@@ -827,7 +912,7 @@ impl Simulation {
                     )))
                 }
                 EVENT_VARIABLE_POLL => {
-                    let scope = match variable_scope(&host.sim.ext_modules.vars, def.id) {
+                    let scope = match host.var_scope(def.id) {
                         Ok(VarScope::Object) => holder as i64,
                         Ok(VarScope::House) => house,
                         _ => 0,

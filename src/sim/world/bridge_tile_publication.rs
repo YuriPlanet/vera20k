@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::map::iso_tile_flood::{self, IsoTileFloodHost};
+use crate::sim::light_sources::publish_cell_lighting_levels;
 
 impl LivePublication<'_> {
     /// Original568E40/569760 and573540/570050 raw Cell+11B stores. Preserve
@@ -28,7 +29,11 @@ impl LivePublication<'_> {
         let resolved = &terrain.cells()[index];
         let coord = (resolved.rx, resolved.ry);
         if before.is_some_and(|(_, old)| old != level) {
-            sim.publish_cell_lighting_levels([coord]);
+            publish_cell_lighting_levels(
+                &mut sim.lighting_sources,
+                sim.resolved_terrain.as_ref(),
+                [coord],
+            );
         }
         self.retain_real_write(cell);
         let sim = &mut self.sim;

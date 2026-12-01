@@ -385,6 +385,45 @@ fn strip_entries<'a>(
         .collect()
 }
 
+/// One strip's whole retained order as cameos, for a page overlay that lists
+/// every entry itself (the browser's touch HUD). Rects are unplaced; the
+/// caller writes their drawn state (`SidebarModel::apply_cameo_draw_state`).
+#[cfg_attr(
+    not(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    )),
+    expect(dead_code, reason = "only the touch HUD lists whole strips")
+)]
+pub(crate) fn strip_items(
+    tab: SidebarTab,
+    queue_items: &[QueueItemView],
+    build_options: &[BuildOption],
+    ready_buildings: &[ReadyBuildingView],
+    armed: Option<&ArmedSidebarEntry>,
+    interner: Option<&crate::sim::intern::StringInterner>,
+    sw_views: &[SuperWeaponView],
+    cameo_order: &CameoStrips,
+) -> Vec<SidebarItem> {
+    let entries = strip_entries(
+        tab,
+        queue_items,
+        build_options,
+        ready_buildings,
+        armed,
+        interner,
+        sw_views,
+        cameo_order,
+    );
+    grid_items(
+        entries.into_iter(),
+        [0.0, 0.0],
+        1,
+        SidebarChromeLayoutSpec::stock(),
+        cameo_order,
+    )
+}
+
 /// The grids a layout adds beside the sidebar's own, appended to a built
 /// view: each shows one tab's strip from its own scroll row, clamped to the
 /// rows the strip has. The sidebar's own grid, tabs and scroll row are as the

@@ -10,6 +10,7 @@ use super::{Simulation, entry_test_fixture};
 use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::building_art::set_building_damage_state;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags, TargetKind};
 use crate::sim::components::DriveCoord;
 use crate::sim::house_state::{HouseState, MatchStatistics};
@@ -19,6 +20,8 @@ use crate::sim::movement::ground_pose;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::power_system::{self, PowerState};
 use crate::sim::rng::SimRng;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::util::save_codec;
 use serde_json::{Value, json};
 
@@ -258,7 +261,18 @@ impl Fixture {
             off_104: 32,
             off_108: 32,
         });
-        assert!(sim.rebuild_dynamic_navigation(&rules));
+        assert!(rebuild_dynamic_navigation(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            sim.resolved_terrain.as_ref(),
+            sim.bridge_state.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &rules
+        ));
         // Both native routes retain the real full-constructor ID1.
         *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             int(&prior["id"]).wrapping_sub(1) as u32,
@@ -338,7 +352,34 @@ impl Fixture {
         *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             int(&prior_anim["native_id"]).wrapping_sub(1) as u32,
         ));
-        sim.set_building_damage_state(building, true, &rules);
+        set_building_damage_state(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            building,
+            true,
+            &rules,
+        );
         sim.grand_opening(
             building,
             false,
@@ -803,7 +844,7 @@ impl Fixture {
             "{boundary}: pending retirement"
         );
         assert!(
-            !self.sim.object_placement_scope_active(),
+            !object_placement_scope_active(*self.sim.object_placement_scope_depth),
             "{boundary}: escape bracket cleared"
         );
         assert_eq!(

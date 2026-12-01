@@ -11,7 +11,9 @@ use super::{ModuleSource, PreparedExtModules};
 use crate::headless_scenario::HeadlessScenario;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
+use crate::sim::ext_modules::disable_ext_module;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::terrain_cell_level;
 
 /// The module action's dispatch key, and the local variable `SetLocal` sets.
 const KEY: i32 = 7;
@@ -92,7 +94,7 @@ fn spawn_e1(scene: &mut HeadlessScenario) -> u64 {
         if !walkable || !empty {
             continue;
         }
-        let z = sim.terrain_cell_level(rx, ry).unwrap_or(0);
+        let z = terrain_cell_level(sim.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
         if let Some(id) = sim.spawn_object_at_height("E1", owner.as_str(), rx, ry, 0, z, rules) {
             return id;
         }
@@ -191,10 +193,14 @@ fn an_e1_tag_trigger_runs_its_stock_action_and_delivers_a_filtered_hit() {
     assert_eq!(record.len(), EventRecord::SIZE);
 
     // A stopped module takes only the trigger's module action along.
-    scene
-        .runtime
-        .simulation
-        .disable_ext_module(0, Export::Frame, Fault::Budget);
+    disable_ext_module(
+        &mut scene.runtime.simulation.trigger_effects,
+        &mut scene.runtime.simulation.trigger_runtime,
+        &mut scene.runtime.simulation.ext_modules,
+        0,
+        Export::Frame,
+        Fault::Budget,
+    );
     let triggers = scene.sim().trigger_runtime.module_triggers();
     let actions = &triggers
         .get(trigger)
@@ -210,9 +216,10 @@ fn an_e1_tag_trigger_runs_its_stock_action_and_delivers_a_filtered_hit() {
 #[test]
 fn a_mistake_in_the_ini_refuses_the_start_naming_section_and_key() {
     let misspelt = GI_PANIC.replace("Event=", "Evnt=");
-    let refused = PreparedExtModules::load(&IniFile::from_str(&misspelt), None, &IniFile::empty(), 0, 0)
-        .err()
-        .expect("a misspelt key refuses");
+    let refused =
+        PreparedExtModules::load(&IniFile::from_str(&misspelt), None, &IniFile::empty(), 0, 0)
+            .err()
+            .expect("a misspelt key refuses");
     assert!(
         refused.starts_with("the mod's rulesmd.ini: [GIPanic] Evnt"),
         "{refused}"

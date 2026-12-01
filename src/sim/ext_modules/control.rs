@@ -42,8 +42,9 @@
 //!   (`0x007393C0`, after its placement test), at a simple deployer's
 //!   deploy admission (`0x00739AC0`) and before every infantryman's
 //!   Do_Action(Deploy) (`deploy::infantry_request_deploy`: the pending
-//!   deploy `0x00521B40`, Mission_Unload `0x0051F6E0`, the computer's
-//!   automatic deploy `0x00521631`, the Approach arm `0x00522472`). A
+//!   deploy `0x00521B40` once the stop that called it has returned,
+//!   Mission_Unload `0x0051F6E0`, the computer's automatic deploy
+//!   `0x00521631`, the Approach arm `0x00522472`). A
 //!   refusal leaves the object as a refused deploy does: a DeploysInto unit
 //!   queues Guard (without the EVA), a simple deployer's or an
 //!   infantryman's Unload ends in Guard without deploying, the others stay
@@ -89,16 +90,22 @@ use super::{ModuleEvent, Ref, cell_ref, decode_ref};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::NavTargetRef;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// A reference to `target`'s object or cell, for `other` and `cell`.
-pub(super) fn target_fields(sim: &Simulation, target: Option<TargetKind>) -> (u64, Option<(u16, u16)>) {
+pub(super) fn target_fields(
+    entities: &EntityStore,
+    target: Option<TargetKind>,
+) -> (u64, Option<(u16, u16)>) {
     match target {
         None => (0, None),
         Some(TargetKind::Cell(x, y)) => (0, Some((x, y))),
         Some(TargetKind::Entity(id)) => (
             id,
-            sim.entities()
+            entities
                 .get(id)
                 .map(|entity| (entity.position.rx(), entity.position.ry())),
         ),
@@ -144,7 +151,7 @@ impl Simulation {
         if !self.trigger_runtime.module_decides(EVENT_FIRE_ALLOWED) {
             return true;
         }
-        let (other, cell) = target_fields(self, Some(target));
+        let (other, cell) = target_fields(&self.substrate.entities, Some(target));
         let event = ModuleEvent {
             other,
             cell,
@@ -199,7 +206,9 @@ impl Simulation {
         let native_ref = destination_ref(native);
         let (other, cell) = match native {
             NavTargetRef::Cell { rx, ry } => (0, Some((rx, ry))),
-            NavTargetRef::Object { id } => target_fields(self, Some(TargetKind::Entity(id))),
+            NavTargetRef::Object { id } => {
+                target_fields(&self.substrate.entities, Some(TargetKind::Entity(id)))
+            }
         };
         let event = ModuleEvent {
             other,
@@ -217,7 +226,13 @@ impl Simulation {
             Some(Ref::Object(id)) if self.entities().get(id).is_some() => {
                 Some(Some(NavTargetRef::object(id)))
             }
-            Some(Ref::Cell { x, y }) if self.map_cell_in_bounds((x as i16, y as i16)) => {
+            Some(Ref::Cell { x, y })
+                if map_cell_in_bounds(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    (x as i16, y as i16),
+                ) =>
+            {
                 Some(Some(NavTargetRef::cell(x, y)))
             }
             _ => None,
@@ -266,7 +281,13 @@ impl Simulation {
         };
         match decode_ref(answer) {
             Ok(None) => None,
-            Ok(Some(Ref::Cell { x, y })) if self.map_cell_in_bounds((x as i16, y as i16)) => {
+            Ok(Some(Ref::Cell { x, y }))
+                if map_cell_in_bounds(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    (x as i16, y as i16),
+                ) =>
+            {
                 Some((x, y))
             }
             _ => native,
@@ -276,7 +297,7 @@ impl Simulation {
     /// `DeployAllowed` for `deployer` (module docs): false when a decider
     /// refuses.
     pub(crate) fn module_allows_deploy(&mut self, rules: &RuleSet, deployer: u64) -> bool {
-        if !self.trigger_runtime.module_decides(EVENT_DEPLOY_ALLOWED) {
+        if !module_decides_deploy(&self.trigger_runtime) {
             return true;
         }
         let event = ModuleEvent::new(EVENT_DEPLOY_ALLOWED, deployer);
@@ -305,7 +326,7 @@ impl Simulation {
         if now == before {
             return;
         }
-        let (other, cell) = target_fields(self, now);
+        let (other, cell) = target_fields(&self.substrate.entities, now);
         let event = ModuleEvent {
             other,
             cell,
@@ -313,18 +334,31 @@ impl Simulation {
         };
         self.raise_module_event(rules, frame_effects, event);
     }
+}
 
-    /// The TarCom of `subject` now, for [`Self::raise_module_target_changed`]
-    /// after a write; `None` both without the object and without a target.
-    pub(crate) fn module_target_before(&self, subject: u64) -> Option<TargetKind> {
-        if !self.trigger_runtime.module_listens(EVENT_TARGET_CHANGED) {
-            return None;
-        }
-        self.entities()
-            .get(subject)
-            .and_then(|entity| entity.attack_target.target())
+/// Whether a module trigger decides `DeployAllowed`: without one
+/// [`Simulation::module_allows_deploy`] asks nothing and allows every deploy.
+#[inline]
+pub(crate) fn module_decides_deploy(trigger_runtime: &TriggerRuntime) -> bool {
+    trigger_runtime.module_decides(EVENT_DEPLOY_ALLOWED)
+}
+
+/// The TarCom of `subject` now, for [`Self::raise_module_target_changed`]
+/// after a write; `None` both without the object and without a target.
+pub(crate) fn module_target_before(
+    entities: &EntityStore,
+    triggers: &TriggerRuntime,
+    subject: u64,
+) -> Option<TargetKind> {
+    if !triggers.module_listens(EVENT_TARGET_CHANGED) {
+        return None;
     }
+    entities
+        .get(subject)
+        .and_then(|entity| entity.attack_target.target())
+}
 
+impl Simulation {
     /// `Deployed` on `subject` (module docs): `deployed` false for an
     /// undeploy; `became` the object it turned into.
     pub(crate) fn raise_module_deployed(

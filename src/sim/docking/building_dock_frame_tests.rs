@@ -19,6 +19,9 @@ use crate::sim::house_state::HouseState;
 use crate::sim::mission::MissionType;
 use crate::sim::occupancy::BUILDING_OCCUPATION_BIT;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_logic_order_for_test;
 
 fn linked(sim: &Simulation, depot: u64, tank: u64) -> bool {
     sim.substrate
@@ -56,7 +59,7 @@ fn retail_shipyard_repairs_and_releases_a_damaged_destroyer() {
         32,
         (0..19).flat_map(|y| (0..19).map(move |x| (x, y))),
     );
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let owner = sim.interner.intern("Americans");
     sim.houses
@@ -213,7 +216,14 @@ fn constructed_depot_waiters_take_the_freed_slot_in_live_logic_order() {
             let second = order.iter().position(|id| *id == tanks[1]).unwrap();
             let third = order.iter().position(|id| *id == tanks[2]).unwrap();
             order.swap(second, third);
-            sim.set_logic_order_for_test(order);
+            set_logic_order_for_test(
+                &mut sim.substrate,
+                &mut sim.terrain_objects,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                sim.smudge_grid.as_ref(),
+                order,
+            );
         }
         let waiter_order = if reverse_waiter_visits {
             [tanks[2], tanks[1]]

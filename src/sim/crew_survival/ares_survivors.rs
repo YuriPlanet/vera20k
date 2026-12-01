@@ -11,10 +11,14 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{KillCallback, KillSource};
 use crate::sim::components::DriveCoord;
+use crate::sim::movement::scatter_cell_objects;
 use crate::sim::movement::{ScatterFlags, ground_pose, locomotor::MovementLayer, walk_head};
+use crate::sim::passenger::clear_all_in_open_transport;
 use crate::sim::passenger::{DepartureRoute, depart_cargo_head};
 use crate::sim::world::entity_object_type;
+use crate::sim::world::foot_can_enter;
 use crate::sim::world::owner_is_human;
+use crate::sim::world::techno_select;
 use crate::sim::world::{FrameEffects, SimSoundEvent, UninitContext};
 use crate::util::fixed_math::SimFixed;
 
@@ -173,15 +177,19 @@ impl Simulation {
                 cell,
             );
             if self.substrate.raw_cell_occupation.bits_at(key, layer) & 0x1c == 0x1c {
-                let _ = self.scatter_cell_objects(
+                scatter_cell_objects(
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    &self.houses,
                     (retained.0 as u16, retained.1 as u16),
                     layer,
                     None,
                     ScatterFlags::new(true, true),
                     rules,
-                    registry,
-                    effects,
                 );
+                self.apply_call_follow_ups(rules, effects);
             }
         } else {
             let _ = self.scatter(
@@ -205,7 +213,19 @@ impl Simulation {
             entity.seldom.building_entry.clear_occupy_seeks();
         }
         if selected {
-            self.techno_select(id, UninitContext::new(rules).with_effects(effects));
+            techno_select(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                id,
+                UninitContext::new(rules).with_effects(effects),
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
         true
     }
@@ -253,7 +273,7 @@ impl Simulation {
         let original_owner = unit.owner();
         let origin = ground_pose::position_world_coord(&unit.position);
         if unit.category() == EntityCategory::Unit && open_topped {
-            self.clear_all_in_open_transport(unit_id);
+            clear_all_in_open_transport(&mut self.substrate.entities, unit_id);
         }
         let release_crew = self
             .substrate
@@ -332,7 +352,7 @@ impl Simulation {
                                     coordinate: origin,
                                     flags: 0,
                                 });
-                                effects.flush_sound(self, rules);
+                                effects.flush_sound(|| self.client_world(), rules);
                             }
                             let killed = kind.driver_rules().kill_pilots();
                             count = if killed < 0 {
@@ -449,7 +469,7 @@ impl Simulation {
                             sim.scenario_rng.next_range_u32_inclusive(1, 100) as i32 <= chance
                         } else if chance < 0 && unit_fallback {
                             cell.is_some_and(|cell| {
-                                matches!(sim.foot_can_enter(
+                                matches!(foot_can_enter(sim.playfield_bounds(), sim.object_placement_scope_depth(), &sim.substrate.occupancy, &sim.substrate.raw_cell_occupation, &sim.substrate.entities, &sim.interner, &sim.terrain_objects, &sim.session, &sim.debug_tools, &sim.fog, &sim.house_alliances, &sim.team_script_vm, &sim.houses, sim.resolved_terrain.as_ref(), sim.overlay_grid.as_ref(), &sim.ares_firestorm,
                             id,
                             cell,
                             crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,

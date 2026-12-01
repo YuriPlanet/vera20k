@@ -30,6 +30,7 @@ use crate::sim::movement::track_host::TrackWorldEvent;
 use crate::sim::movement::track_process::{TrackFamily, TrackInvocation};
 use crate::sim::world::LifecycleTestEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::foot_can_enter;
 use crate::util::fixed_math::SimFixed;
 
 const MOVER: u64 = 1;
@@ -248,18 +249,33 @@ fn production_chain_clear_and_code2_share_admission_and_never_scatter_or_repath(
                 .as_ref()
                 .unwrap()
                 .native_cell_identity((CANDIDATE.0 as i16, CANDIDATE.1 as i16));
-            let classified = sim
-                .foot_can_enter(
-                    MOVER,
-                    cell,
-                    crate::sim::movement::infantry_entry::InfantryEntryArgs {
-                        direction: 2,
-                        height: 0,
-                        previous_cell: None,
-                    },
-                    &rules,
-                )
-                .unwrap();
+            let classified = foot_can_enter(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                MOVER,
+                cell,
+                crate::sim::movement::infantry_entry::InfantryEntryArgs {
+                    direction: 2,
+                    height: 0,
+                    previous_cell: None,
+                },
+                &rules,
+            )
+            .unwrap();
             assert_eq!(classified, if blocker == 0 { 0 } else { 2 });
             let rng_before = sim.scenario_rng.logical_state();
             let path_before = sim

@@ -5,6 +5,11 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::test_interner;
 use crate::sim::mission::leaf::MissionLeafState;
 use crate::sim::movement::{FacingClass, locomotor::LocomotorState};
+use crate::sim::world::rng_state;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_logic_order_for_test;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
 use serde_json::Value;
 
 fn fixture(input: &Value) -> (Simulation, RuleSet) {
@@ -84,7 +89,7 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
         entity.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(cargo));
     }
     sim.substrate.entities.insert(entity);
-    sim.set_next_stable_object_id_for_test(2);
+    set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 2);
     *sim.interner = test_interner();
     if passenger {
         // Retail Clear ground and a playfield holding the aircraft's cell
@@ -109,9 +114,16 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
             crate::sim::passenger::PassengerRole::inside_for_test(1, false),
         );
         sim.substrate.entities.insert(infantry);
-        sim.set_next_stable_object_id_for_test(3);
+        set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 3);
     }
-    sim.set_logic_order_for_test(vec![1]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![1],
+    );
     (sim, rules)
 }
 
@@ -181,10 +193,20 @@ fn shared_fireat_refuses_positive_health_limbo_objects_before_emission() {
             actor.set_category_for_test(EntityCategory::Infantry);
             actor.mission_leaf = MissionLeafState::infantry_raw_for_test(7, 0);
         }
-        let shot = live_shot(&sim, &rules, 1)
-            .unwrap()
-            .1
-            .expect("live target snapshot");
+        let shot = live_shot(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            &rules,
+            1,
+        )
+        .unwrap()
+        .1
+        .expect("live target snapshot");
         if limbo {
             if let Some(target) = sim.substrate.entities.get_mut(2) {
                 target.lifecycle.set_in_limbo_for_test(true);
@@ -202,7 +224,7 @@ fn shared_fireat_refuses_positive_health_limbo_objects_before_emission() {
             }
         }
         let before = sim.state_hash();
-        let rng = sim.rng_state();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         let actor = sim.substrate.entities.get(1).unwrap();
         let health = actor.health;
         let rearm = actor.seldom.rearm_timer;
@@ -222,7 +244,10 @@ fn shared_fireat_refuses_positive_health_limbo_objects_before_emission() {
                 "{kind}/{suicide}/{infantry}: Object Limbo refuses FireAt"
             );
             assert!(sim.projectiles.is_empty());
-            assert_eq!(sim.rng_state(), rng);
+            assert_eq!(
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                rng
+            );
             let actor = sim.substrate.entities.get(1).unwrap();
             assert_eq!(
                 actor.health, health,
@@ -404,7 +429,14 @@ fn aircraft_release_snapshot_retains_burst_pending_and_mission_delay() {
 #[test]
 fn aircraft_release_runs_through_advance_tick() {
     let (mut sim, rules) = fixture(&serde_json::json!({"burst":2,"fighter":true}));
-    sim.set_logic_order_for_test(vec![1]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![1],
+    );
     sim.advance_tick(&[], Some(&rules), None, None, 67);
     assert_eq!(sim.fire_events.len(), 2);
     let entity = sim.substrate.entities.get(1).unwrap();
@@ -436,8 +468,15 @@ fn a_strike_fires_before_a_later_unit_in_the_same_pass() {
     tank.attack_target
         .set_for_test(Some(TargetKind::Cell(12, 9)));
     sim.substrate.entities.insert(tank);
-    sim.set_next_stable_object_id_for_test(4);
-    sim.set_logic_order_for_test(vec![1, 3]);
+    set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 4);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![1, 3],
+    );
     sim.advance_tick(&[], Some(&rules), None, None, 67);
     let shooters: Vec<u64> = sim
         .fire_events

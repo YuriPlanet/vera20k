@@ -16,6 +16,8 @@ use crate::sim::movement::FacingClass;
 use crate::sim::movement::turret::{body_facing_to_turret, facing_update};
 use crate::sim::power_system::PowerState;
 use crate::sim::world::Simulation;
+use crate::sim::world::path_grid_snapshot;
+use crate::sim::world::rebuild_logic_membership;
 
 /// Unit736F78..736FAC re-aims a turret on FACING before Facing_Update,
 /// including when +6AF blocks that later routine's ordinary aiming arm.
@@ -67,7 +69,7 @@ fn retail_ifv_retargets_its_turret_during_an_unfinished_turn() {
             .into_iter()
             .map(|payload| CommandEnvelope::new(owner, sim.session.tick() + 1, payload))
             .collect();
-        let grid = sim.path_grid_snapshot();
+        let grid = path_grid_snapshot(&sim.path_grid);
         let output = sim.advance_tick(&orders, Some(rules), grid.as_deref(), None, 67);
         assert!(output.frame_committed, "the ordinary frame advances");
         output
@@ -137,7 +139,18 @@ fn retail_ifv_retargets_its_turret_during_an_unfinished_turn() {
     assert_ne!(expected, first_aim);
     assert_eq!(
         super::fire_error_world::FireSubject {
-            world: &sim,
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
             rules,
             fog: None,
             firer: actor,
@@ -348,7 +361,13 @@ fn save_load_round_trip_on_kill_tick() {
     let hash_before = sim.state_hash();
     let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);
     let mut restored = GameSnapshot::load(&bytes).expect("load").sim;
-    restored.rebuild_logic_membership(); // the real post-deserialize step
+    rebuild_logic_membership(
+        &mut restored.substrate,
+        &mut restored.terrain_objects,
+        &mut restored.projectiles,
+        &mut restored.waves,
+        restored.smudge_grid.as_ref(),
+    ); // the real post-deserialize step
     assert_eq!(
         restored.state_hash(),
         hash_before,

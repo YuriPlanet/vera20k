@@ -119,7 +119,13 @@ pub(crate) fn frame_pass(match_state: &mut MatchState, options_profile: &RetailO
             return;
         };
         let until = command_executed_by(match_state, now);
-        let wanting = crate::sim::production::buildings_wanting_repair(sim, rules, owner);
+        let wanting = crate::sim::production::buildings_wanting_repair(
+            sim.entities(),
+            sim.interner(),
+            sim.houses(),
+            rules,
+            owner,
+        );
         let orders: Vec<_> = match_state
             .input
             .auto_repair

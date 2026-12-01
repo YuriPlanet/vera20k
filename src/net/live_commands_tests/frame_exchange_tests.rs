@@ -1165,8 +1165,7 @@ fn shared_house_udp_keeps_each_sources_third_party_scope() {
             },
         );
         assert_eq!(
-            crate::sim::production::find_factory(
-                sim,
+            sim.find_factory(
                 &rules,
                 beta_house,
                 rules.object("MTNK").unwrap(),

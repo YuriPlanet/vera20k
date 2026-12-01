@@ -836,14 +836,18 @@ fn receive_damage_scatter_gates_match_original_execution() {
         if category == EntityCategory::Infantry && admitted.is_ok() {
             let before = serde_json::to_value(sim.substrate.entities.get(1).unwrap()).unwrap();
             let rng = sim.scenario_rng.state();
-            sim.receive_damage_scatter(
+            receive_damage_scatter(
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
                 1,
                 retaliation,
                 &rules,
-                None,
-                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
+            sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
             if !scatter {
                 let after = serde_json::to_value(sim.substrate.entities.get(1).unwrap()).unwrap();
                 assert_eq!(after, before, "{input}");
@@ -933,7 +937,7 @@ fn unit_source_arm_matches_original_execution() {
                 0,
             );
             miner.set_unload_active_for_test(true);
-            actor.miner = Some(Box::new(miner));
+            actor.install_miner(Box::new(miner));
         }
         let head = coord("head", [0, 0, 0]);
         if head != [0, 0, 0] {
@@ -1043,13 +1047,14 @@ fn an_idle_tank_behind_a_cliff_scatters_every_sixty_four_frames() {
         .unwrap();
     let idle_scatter = |sim: &mut Simulation, frame: u32| {
         sim.session.set_binary_frame_for_test(frame);
-        sim.foot_idle_scatter(
+        foot_idle_scatter(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             tank,
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
+        );
+        sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
         sim.substrate
             .entities
             .get(tank)

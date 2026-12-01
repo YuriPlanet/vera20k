@@ -531,7 +531,20 @@ pub(crate) fn respond_to_base_attack(
                 continue;
             };
             if !candidate_admitted(
-                sim,
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
                 rules,
                 candidate,
                 candidate_object,
@@ -549,14 +562,26 @@ pub(crate) fn respond_to_base_attack(
             // Original70829C/7082DB (Infantry) and7084F4/708533 (Unit)
             // resolve the victim before the candidate. Source-layer queries
             // use the same Foot/ground owners as movement, never NavCom.
-            let Ok(victim_destination) =
-                destination_cell(victim, sim, Some(terrain), rules, &sim.interner)
-            else {
+            let Ok(victim_destination) = destination_cell(
+                victim,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.terrain_objects,
+                Some(terrain),
+                rules,
+                &sim.interner,
+            ) else {
                 continue;
             };
-            let Ok(destination) =
-                destination_cell(candidate, sim, Some(terrain), rules, &sim.interner)
-            else {
+            let Ok(destination) = destination_cell(
+                candidate,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.terrain_objects,
+                Some(terrain),
+                rules,
+                &sim.interner,
+            ) else {
                 continue;
             };
             let cells = NativeCellQuery::canonical(terrain);

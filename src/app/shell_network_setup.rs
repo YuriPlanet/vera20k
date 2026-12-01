@@ -23,7 +23,7 @@ pub(crate) use service::{
 };
 mod team_menus;
 mod teams;
-pub(crate) use teams::{lobby_refused_building_queue, lobby_refused_option, starts_needed};
+pub(crate) use teams::{lobby_refused_newest_option, lobby_refused_option, starts_needed};
 pub(crate) mod view;
 mod wol;
 pub(crate) use actions::{
@@ -54,7 +54,6 @@ use crate::ui::wol_chat::WolChatLine;
 use crate::ui::wol_lobby::RoomWatching;
 use crate::util::config::GameConfig;
 use crate::util::time::Instant;
-use winit::window::Window;
 
 /// How long a VERA room keeps quiet about joins: see
 /// `NetworkSetupProtocol::quiet_joins_until`.
@@ -1230,7 +1229,7 @@ pub(crate) fn hide_room(frontend: &mut FrontendState, match_state: &MatchState) 
 
 /// The hidden room is back on screen as it is now.
 pub(crate) fn show_room(
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     match_state: &MatchState,
@@ -1247,7 +1246,11 @@ pub(crate) fn show_room(
 }
 
 /// The setup's dialog on screen, newly installed or shown again.
-fn show_dialog(window: &Window, frontend: &mut FrontendState, dialog: SetupDialog) {
+fn show_dialog(
+    window: &crate::app::state::PlatformWindow,
+    frontend: &mut FrontendState,
+    dialog: SetupDialog,
+) {
     let route = crate::app::shell_route::ShellRoute::NetworkSetup;
     App::show_shell_page(frontend, route, dialog.page().dialog);
     frontend.skirmish_shell_state.choose_map_modal = None;
@@ -1304,7 +1307,7 @@ fn leave_setup(frontend: &mut FrontendState, match_state: &mut MatchState) -> Se
 /// VERA asks first: a guest's online room offers its map before the
 /// transfer downloads it (`shell_wol::live_service::maps`).
 pub(crate) fn offer_missing_map(
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     frontend: &mut FrontendState,
     match_state: &MatchState,
     name: String,
@@ -1327,7 +1330,7 @@ pub(crate) fn offer_missing_map(
 
 /// The offer's map arrived, changed, or its transfer ended.
 pub(crate) fn close_missing_map_offer(
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     multiplayer_setup: &mut Option<MultiplayerSetupState>,
 ) {
     if let Some(ui) = multiplayer_setup.as_mut()

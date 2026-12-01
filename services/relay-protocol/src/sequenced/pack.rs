@@ -18,6 +18,7 @@
 //! | PAUSE 9 | `[9][seq u64][frame u32][epoch u64][paused u8][source u8]` |
 //! | RATE 10 | `[10][seq u64][frame u32][fps u16][source u8]` |
 //! | DESYNC 11 | `[11][seq u64][frame u32][sample_frame u32][outlier u8][checksum u32][other u8][checksum u32]` |
+//! | SPEED 13 | `[13][seq u64][frame u32][fps u16][source u8]` (VERA, relay README "Speed") |
 
 // Outside data reaches this module: it refuses bad input, never panics.
 #![cfg_attr(
@@ -27,7 +28,8 @@
 
 use super::{
     BATCH_EVENT, CANONICAL_HEAD, DEPARTURE_EVENT, DESYNC_EVENT, DESYNC_TAIL, FRAME_END_EVENT,
-    ORDERING_BATCH_CAPACITY, PACK_EVENT, PAUSE_EVENT, RATE_EVENT, RATE_TAIL,
+    ORDERING_BATCH_CAPACITY, PACK_EVENT, PAUSE_EVENT, RATE_EVENT, RATE_TAIL, SPEED_EVENT,
+    SPEED_TAIL,
 };
 use crate::envelope::PACK_LIMIT;
 use crate::link::Reader;
@@ -155,7 +157,7 @@ fn write_entry(record: &[u8], context: &mut Context, out: &mut Vec<u8>) -> Undo 
             );
             out.extend_from_slice(&body[8..]);
         }
-        // RATE and DESYNC travel as their canonical bodies.
+        // RATE, DESYNC and SPEED travel as their canonical bodies.
         _ => out.extend_from_slice(body),
     }
     undo
@@ -273,8 +275,8 @@ pub(crate) fn pack_range(pack: &[u8]) -> Option<(u64, u8)> {
 ///    `u64::MAX`.
 ///
 /// Also Malformed: a first byte other than 12, a kind other than
-/// 3, 4, 5, 9, 10, 11, tag bit7 set, or DEPARTURE `lost` other than 0 or
-/// 1 (§5.2).
+/// 3, 4, 5, 9, 10, 11, 13, tag bit7 set, or DEPARTURE `lost` other than 0
+/// or 1 (§5.2).
 ///
 /// So every accepted pack is exactly what `encode_pack` writes for its
 /// records.
@@ -360,6 +362,7 @@ pub(crate) fn decode_pack(payload: &[u8]) -> Result<Vec<Vec<u8>>, RelayError> {
             }
             RATE_EVENT => record.extend_from_slice(reader.take(RATE_TAIL)?),
             DESYNC_EVENT => record.extend_from_slice(reader.take(DESYNC_TAIL)?),
+            SPEED_EVENT => record.extend_from_slice(reader.take(SPEED_TAIL)?),
             _ => return Err(RelayError::Malformed),
         }
         records.push(record);

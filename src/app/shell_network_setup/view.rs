@@ -1030,6 +1030,7 @@ pub(crate) fn view(
             options.fog_of_war,
             options.multi_engineer,
             options.harvester_truce,
+            options.no_harvester_auto_attack,
         ],
         room_checks: [
             options.bridges_destroyable,

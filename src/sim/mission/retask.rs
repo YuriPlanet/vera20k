@@ -10,9 +10,18 @@
 //! different field subsets, so they cannot be folded into a fixed teardown
 //! without diverging.
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::mission::mega_mission::foot_assign_target_command;
 use crate::sim::mission::{MissionId, MissionType};
-use crate::sim::radio::{self, RadioMessage};
+use crate::sim::movement::assign_null_destination;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::radio::RadioMessage;
+use crate::sim::slave_manager::reset_slave_manager;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
@@ -61,7 +70,20 @@ impl Simulation {
                 .and_then(|contact| self.object_type(contact.type_ref(), rules))
                 .is_some_and(|object| object.dock_unload);
         if !tethered || break_tether {
-            radio::transmit_to_contact(self, id, RadioMessage::Break, rules, frame_effects);
+            crate::sim::radio::transmit_object_message_to_contact(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
+                id,
+                RadioMessage::Break,
+                rules,
+            );
         }
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             if break_tether {
@@ -76,7 +98,17 @@ impl Simulation {
         if foot && mission != MissionType::Unload {
             self.leave_team(id, true, rules, frame_effects);
         }
-        self.foot_assign_target_command(id, mission, target, destination, rules)
+        foot_assign_target_command(
+            &mut self.substrate,
+            &self.interner,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            id,
+            mission,
+            target,
+            destination,
+            rules,
+        )
     }
 
     /// `TechnoClass::ResetOrdersToGuard` (`vt+0x3D0` = `0x0070F850`, no
@@ -85,7 +117,8 @@ impl Simulation {
     /// cleared (`0x0070F871`), then `Assign_Mission(Guard)` (`0x0070F87B`).
     /// Callers include the capture reset (`0x00471EA5`), the slave manager
     /// (the deploy hand-off `0x006B0D10` and the release `0x006B0BC5`) and
-    /// SetInOpenTransport (`0x00710484`, [`Self::enter_open_topped`]).
+    /// SetInOpenTransport (`0x00710484`, which leaves it as
+    /// [`CallFollowUp::GuardOrders`](crate::sim::world::CallFollowUp::GuardOrders)).
     pub(crate) fn reset_orders_to_guard(
         &mut self,
         id: u64,
@@ -93,7 +126,34 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) {
         let now = self.session.binary_frame();
-        self.assign_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
+        assign_null_destination(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
         let _ = self.assign_target_represented(id, None, rules, frame_effects);
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.set_archive_target(None);
@@ -116,18 +176,57 @@ impl Simulation {
         mission: MissionType,
         rules: &crate::rules::ruleset::RuleSet,
     ) {
-        let now = self.session.binary_frame();
-        // A missing receiver performs no write (same as the native event path
-        // skipping a dead target); Queue's own guards decide the rest.
-        let _ = self.mission_queue_exact(
+        queue_order_mission(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             id,
-            MissionId::from_known(mission),
-            0,
-            now,
-            &LiveReadyInputProvider { rules },
-        );
+            mission,
+            rules,
+        )
     }
+}
 
+/// Retask `id` onto a fresh `mission`: queue the mission through the
+/// exact authority with `commence_now = 0` — the
+/// native event-execute shape (Queue `0x004C73B9=dynamic/0`). Promotion to
+/// `current` happens at the per-object AI host's Ready→Commence. Used by
+/// the MEGAMISSION event arm (`Simulation::apply_megamission_command`,
+/// through [`Self::queue_megamission`]) and the transport unload's
+/// passenger moves. Stop has its own no-queue Event6 route above.
+pub fn queue_order_mission(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    mission: MissionType,
+    rules: &crate::rules::ruleset::RuleSet,
+) {
+    let now = binary_frame;
+    // A missing receiver performs no write (same as the native event path
+    // skipping a dead target); Queue's own guards decide the rest.
+    let _ = mission_queue_exact(
+        occupancy,
+        entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
+        id,
+        MissionId::from_known(mission),
+        0,
+        now,
+        &LiveReadyInputProvider { rules },
+    );
+}
+
+impl Simulation {
     /// The same retask, plus the archive clears that belong to the
     /// MEGAMISSION event specifically.
     ///
@@ -185,7 +284,17 @@ impl Simulation {
         if mission == MissionType::Harvest {
             crate::sim::miner::clear_unload_latch(&mut self.substrate, id);
         }
-        self.queue_order_mission(id, queued, rules);
+        queue_order_mission(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            id,
+            queued,
+            rules,
+        );
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.seldom.suspended_attack_target.clear();
             if entity.category() != crate::map::entities::EntityCategory::Structure {
@@ -195,48 +304,63 @@ impl Simulation {
         // `0x004C73E1..0x004C73EA`: any queued mission but Attack takes a
         // Slave Miner off its hunt (`sim::slave_manager`).
         if queued != MissionType::Attack {
-            self.reset_slave_manager(id, rules, frame_effects);
+            reset_slave_manager(&mut self.substrate, &self.session, id);
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         self.substrate.megamission_foot_clears(id, mission);
     }
+}
 
-    /// The ore-miner arm of the Stop command.
-    ///
-    /// Retail's IDLE event handler ends with, for a `UnitClass` carrying the
-    /// ore-miner type flag whose committed mission is `Harvest` or `Return`:
-    /// `Queue_Mission(Guard, 0); Commence();` — an unconditional promotion, not
-    /// the readiness-gated one the per-object AI host performs. So the miner is
-    /// on Guard with a zero dispatch delay on the same tick, and the Harvest
-    /// handler stops being dispatched for it.
-    ///
-    /// Everything else Stop touches is left alone; this is the only mission
-    /// write retail's Stop performs on any object.
-    ///
-    /// The flag is the type's `Harvester=` (`+0xE0E`, `0x004C766B`): every
-    /// VERA miner but the Slave Miner, whose Miner component is only an
-    /// order marker (`sim::slave_manager`). The Stop arm calls this only for
-    /// a Unit (`0x004C7655..0x004C765F`).
-    pub fn commit_stop_miner_guard(&mut self, id: u64, rules: &crate::rules::ruleset::RuleSet) {
-        let is_stoppable_miner = self.substrate.entities.get(id).is_some_and(|entity| {
-            entity.is_harvester()
-                && matches!(
-                    entity.mission.current().known(),
-                    Some(MissionType::Harvest) | Some(MissionType::Return)
-                )
-        });
-        if !is_stoppable_miner {
-            return;
-        }
-        let now = self.session.binary_frame();
-        let _ = self.mission_queue_exact(
-            id,
-            MissionId::from_known(MissionType::Guard),
-            0,
-            now,
-            &LiveReadyInputProvider { rules },
-        );
-        let _ = self.substrate.mission_commence_exact(id, now);
+/// The ore-miner arm of the Stop command.
+///
+/// Retail's IDLE event handler ends with, for a `UnitClass` carrying the
+/// ore-miner type flag whose committed mission is `Harvest` or `Return`:
+/// `Queue_Mission(Guard, 0); Commence();` — an unconditional promotion, not
+/// the readiness-gated one the per-object AI host performs. So the miner is
+/// on Guard with a zero dispatch delay on the same tick, and the Harvest
+/// handler stops being dispatched for it.
+///
+/// Everything else Stop touches is left alone; this is the only mission
+/// write retail's Stop performs on any object.
+///
+/// The flag is the type's `Harvester=` (`+0xE0E`, `0x004C766B`): every
+/// VERA miner but the Slave Miner, whose Miner component is only an
+/// order marker (`sim::slave_manager`). The Stop arm calls this only for
+/// a Unit (`0x004C7655..0x004C765F`).
+pub fn commit_stop_miner_guard(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) {
+    let is_stoppable_miner = substrate.entities.get(id).is_some_and(|entity| {
+        entity.is_harvester()
+            && matches!(
+                entity.mission.current().known(),
+                Some(MissionType::Harvest) | Some(MissionType::Return)
+            )
+    });
+    if !is_stoppable_miner {
+        return;
     }
+    let now = binary_frame;
+    let _ = mission_queue_exact(
+        &substrate.occupancy,
+        &mut substrate.entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
+        id,
+        MissionId::from_known(MissionType::Guard),
+        0,
+        now,
+        &LiveReadyInputProvider { rules },
+    );
+    let _ = substrate.mission_commence_exact(id, now);
 }
 
 impl crate::sim::world::ObjectSubstrate {

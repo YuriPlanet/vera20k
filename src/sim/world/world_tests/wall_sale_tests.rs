@@ -3,6 +3,8 @@
 //! human-player gates.
 
 use super::*;
+use crate::sim::world::sim_navigation_rebuild::finalize_frame_overlays_and_navigation;
+use crate::sim::world::sim_navigation_rebuild::rebuild_zone_grid_full;
 
 #[test]
 fn wall_sale_detach_restores_without_resetting_the_archived_targets_burst() {
@@ -65,14 +67,17 @@ fn wall_sale_detach_restores_without_resetting_the_archived_targets_burst() {
             .weapon_burst
             .complete_shot(2);
     }
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Americans",
-        &Command::SellWallAtCell { x: 4, y: 4 },
-        &rules,
-        Some(&overlays),
-        &mut FrameEffects::default(),
-    )).is_ok());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &Command::SellWallAtCell { x: 4, y: 4 },
+            &rules,
+            Some(&overlays),
+            &mut FrameEffects::default(),
+        ))
+        .is_ok()
+    );
     for id in actors {
         let actor = sim.substrate.entities.get(id).unwrap();
         assert_eq!(actor.attack_target.target(), Some(TargetKind::Cell(6, 6)));
@@ -164,7 +169,15 @@ fn gsi_04_07_wall_sell_ordered_cleanup_detach_navigation_and_zero_refund_rng() {
     assert!(!path.is_walkable(4, 4));
     assert!(!path.is_walkable(4, 3));
     assert!(!path.is_walkable(5, 4));
-    sim.rebuild_zone_grid_full(std::sync::Arc::new(path.clone()));
+    rebuild_zone_grid_full(
+        sim.playfield_bounds(),
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        std::sync::Arc::new(path.clone()),
+    );
     let ground_zone_before = sim
         .zone_grid
         .as_ref()
@@ -199,14 +212,17 @@ fn gsi_04_07_wall_sell_ordered_cleanup_detach_navigation_and_zero_refund_rng() {
     let hash_before_sale = sim.state_hash();
     super::world_commands::clear_wall_sell_zone_repair_test_trace();
 
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Receiver",
-        &Command::SellWallAtCell { x: 4, y: 4 },
-        &rules,
-        Some(&overlays),
-        &mut crate::sim::world::FrameEffects::default(),
-    )).is_ok());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Receiver",
+            &Command::SellWallAtCell { x: 4, y: 4 },
+            &rules,
+            Some(&overlays),
+            &mut crate::sim::world::FrameEffects::default(),
+        ))
+        .is_ok()
+    );
 
     let sold = sim.overlay_grid.as_ref().unwrap().cell(4, 4);
     assert_eq!(
@@ -292,8 +308,23 @@ fn gsi_04_07_wall_sell_ordered_cleanup_detach_navigation_and_zero_refund_rng() {
         )
     };
     assert!(
-        sim.finalize_frame_overlays_and_navigation(&rules, Some(&overlays), false, false)
-            .is_empty(),
+        finalize_frame_overlays_and_navigation(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.frame_overlay_removals,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            sim.bridge_state.as_ref(),
+            &mut sim.overlay_grid,
+            &rules,
+            Some(&overlays),
+            false,
+            false
+        )
+        .is_empty(),
         "the sold and cleanup cells are cleared, so no occupied render update remains"
     );
     let ground_zone_after = sim
@@ -425,14 +456,17 @@ fn wall_sale_cleanup_reaches_fixed_stride_alias_and_reverses_that_source_only() 
     *sim.overlay_grid = Some(grid);
     *sim.resolved_terrain = Some(terrain);
 
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Receiver",
-        &Command::SellWallAtCell { x: 0, y: 1 },
-        &rules,
-        Some(&overlays),
-        &mut crate::sim::world::FrameEffects::default(),
-    )).is_ok());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Receiver",
+            &Command::SellWallAtCell { x: 0, y: 1 },
+            &rules,
+            Some(&overlays),
+            &mut crate::sim::world::FrameEffects::default(),
+        ))
+        .is_ok()
+    );
     let grid = sim.overlay_grid.as_ref().expect("overlay authority");
     assert_eq!(grid.cell(0, 1).overlay_id, None);
     assert_eq!(grid.cell(511, 0).overlay_id, None);
@@ -472,13 +506,19 @@ fn gsi_04_07_wall_sell_eligibility_gate_matrix_rejects_without_mutation() {
         .as_mut()
         .unwrap()
         .place_owned_wall(1, 1, 2, 0, missing_house);
-    assert!((sell(&mut sim, &rules)).is_err(), "unregistered owner rejects");
+    assert!(
+        (sell(&mut sim, &rules)).is_err(),
+        "unregistered owner rejects"
+    );
 
     sim.overlay_grid
         .as_mut()
         .unwrap()
         .place_owned_wall(1, 1, 0, 0, wall_owner);
-    assert!((sell(&mut sim, &rules)).is_err(), "non-wall overlay rejects");
+    assert!(
+        (sell(&mut sim, &rules)).is_err(),
+        "non-wall overlay rejects"
+    );
 
     sim.overlay_grid
         .as_mut()
@@ -508,28 +548,34 @@ fn gsi_04_07_wall_sell_first_match_and_split_human_gate_are_exact() {
     let mut grid = crate::sim::overlay_grid::OverlayGrid::new(3, 3);
     grid.place_owned_wall(0, 2, 2, 0, wall_owner);
     *sim.overlay_grid = Some(grid);
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Receiver",
-        &Command::SellWallAtCell { x: 0, y: 2 },
-        &unsellable_rules,
-        Some(&overlays),
-        &mut crate::sim::world::FrameEffects::default(),
-    )).is_err());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Receiver",
+            &Command::SellWallAtCell { x: 0, y: 2 },
+            &unsellable_rules,
+            Some(&overlays),
+            &mut crate::sim::world::FrameEffects::default(),
+        ))
+        .is_err()
+    );
     assert_eq!(
         sim.overlay_grid.as_ref().unwrap().cell(0, 2).overlay_id,
         Some(2)
     );
 
     let (rules, overlays) = gsi_04_07_wall_sell_rules(false, false);
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Receiver",
-        &Command::SellWallAtCell { x: 0, y: 2 },
-        &rules,
-        Some(&overlays),
-        &mut crate::sim::world::FrameEffects::default(),
-    )).is_ok());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Receiver",
+            &Command::SellWallAtCell { x: 0, y: 2 },
+            &rules,
+            Some(&overlays),
+            &mut crate::sim::world::FrameEffects::default(),
+        ))
+        .is_ok()
+    );
     assert!(sim.sound_events.is_empty());
 
     sim.overlay_grid
@@ -538,32 +584,41 @@ fn gsi_04_07_wall_sell_first_match_and_split_human_gate_are_exact() {
         .place_owned_wall(0, 2, 2, 0, wall_owner);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Receiver",
-        &Command::SellWallAtCell { x: 0, y: 2 },
-        &rules,
-        Some(&overlays),
-        &mut crate::sim::world::FrameEffects::default(),
-    )).is_err());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Receiver",
+            &Command::SellWallAtCell { x: 0, y: 2 },
+            &rules,
+            Some(&overlays),
+            &mut crate::sim::world::FrameEffects::default(),
+        ))
+        .is_err()
+    );
     sim.houses
         .get_mut(&wall_owner)
         .unwrap()
         .set_is_human_for_test(true);
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Receiver",
-        &Command::SellWallAtCell { x: 0, y: 2 },
-        &rules,
-        Some(&overlays),
-        &mut crate::sim::world::FrameEffects::default(),
-    )).is_ok());
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Receiver",
-        &Command::SellWallAtCell { x: 0, y: 0 },
-        &rules,
-        Some(&overlays),
-        &mut crate::sim::world::FrameEffects::default(),
-    )).is_err());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Receiver",
+            &Command::SellWallAtCell { x: 0, y: 2 },
+            &rules,
+            Some(&overlays),
+            &mut crate::sim::world::FrameEffects::default(),
+        ))
+        .is_ok()
+    );
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Receiver",
+            &Command::SellWallAtCell { x: 0, y: 0 },
+            &rules,
+            Some(&overlays),
+            &mut crate::sim::world::FrameEffects::default(),
+        ))
+        .is_err()
+    );
 }

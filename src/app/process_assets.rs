@@ -119,6 +119,9 @@ pub(crate) struct ProcessAssets {
     /// only when its map names a tile the original game lacks
     /// (`map::theater::TerrainFiles`).
     terrain_files: Vec<String>,
+    /// VERA: the original game's own files that keep this game out of the
+    /// original game's rooms (`Self::original_files`), found with the hashes.
+    original_files: crate::rules::retail_sources::OriginalFiles,
     /// VERA: the theater tiles the game folder changes, found once from the
     /// process sources by whichever needs them first: the startup hashes, or
     /// the rules digest of a process that never starts (the launch probe).
@@ -242,6 +245,7 @@ impl ProcessAssets {
             native_ini_hashes: None,
             changed_game_files: Vec::new(),
             terrain_files: Vec::new(),
+            original_files: Default::default(),
             changed_tiles: Default::default(),
         }
     }
@@ -1350,28 +1354,74 @@ impl ProcessAssets {
         // 0x00679D90 walks the ids 1..=count (0x005D5ED0) and finds each
         // mode by id (0x005D5F30); 0x005D67B0 gives an empty INI for a
         // missing file. Retail ids are 1..9 without a gap.
-        let mode_inis: Vec<IniFile> = (1..=modes.len() as i32)
+        let mode_files: Vec<&str> = (1..=modes.len() as i32)
             .filter_map(|id| crate::skirmish_modes::mode_by_id(modes, id))
-            .map(|mode| {
-                select_mode_ini(assets, Some(&mode.override_file))
+            .map(|mode| mode.override_file.as_str())
+            .collect();
+        let mode_inis: Vec<IniFile> = mode_files
+            .iter()
+            .map(|file| {
+                select_mode_ini(assets, Some(file))
                     .ok()
                     .flatten()
                     .unwrap_or_else(IniFile::empty)
             })
             .collect();
-        let cooperative = select_ini(
-            assets,
-            crate::app::frontend::skirmish_session::cooperative::COOPERATIVE_CAMPAIGN_INI,
-        )
-        .ok()
-        .map(|selected| selected.ini);
-        self.native_ini_hashes = Some(crate::rules::native_ini_hash::NativeIniHashes::compute(
+        use crate::app::frontend::skirmish_session::cooperative::COOPERATIVE_CAMPAIGN_INI;
+        let cooperative = select_ini(assets, COOPERATIVE_CAMPAIGN_INI)
+            .ok()
+            .map(|selected| selected.ini);
+        let crcs = crate::rules::native_ini_hash::NativeIniCrcs::compute(
             rules.selected_rules_root(),
             &mode_inis,
             cooperative.as_ref(),
             &ai,
             rules.fixed_art(),
-        ));
+        );
+        let ares_way = rules.reads_ares_way();
+        self.native_ini_hashes = Some(crcs.hashes());
+        // VERA: the original game's own files that keep this game out of the
+        // original game's rooms. A mod, RA2 Mode, other INI roots and Ares's
+        // reader change those hashes themselves, and each is named as such
+        // (`agreement::original_game_changes`).
+        self.original_files = if assets.mod_selected() || ares_way || !self.stock_ini_roots() {
+            crate::rules::retail_sources::OriginalFiles::default()
+        } else {
+            use crate::rules::native_ini_hash::NativeIni;
+            use crate::rules::retail_sources::{files_changing_shipped_inis, original_files};
+            let roots = assets.ini_roots();
+            let original_ai = joined == crate::rules::retail_sources::AiFile::Original;
+            // A mode roster the game folder changes names the mode INIs
+            // itself, and is a changed game file: its modes say nothing of
+            // the archives that hold them.
+            let roster_changed = !files_changing_shipped_inis(assets, &[roots.modes()]).is_empty();
+            let inis: Vec<(&str, bool)> = crcs
+                .not_original()
+                .into_iter()
+                .filter_map(|ini| match ini {
+                    NativeIni::RulesRoot => Some((roots.rules(), false)),
+                    NativeIni::ModeRoster => Some((roots.modes(), false)),
+                    NativeIni::Mode(_) if roster_changed => None,
+                    NativeIni::Mode(id) => usize::try_from(id - 1)
+                        .ok()
+                        .and_then(|index| mode_files.get(index))
+                        .map(|file| (*file, false)),
+                    NativeIni::Cooperative => Some((COOPERATIVE_CAMPAIGN_INI, false)),
+                    NativeIni::Ai => Some((roots.ai(), original_ai)),
+                    NativeIni::Art => Some((roots.art(), false)),
+                })
+                .collect();
+            original_files(assets, roots.rules(), &inis)
+        };
+    }
+
+    /// VERA: the original game's own files that keep this game out of the
+    /// original game's rooms, found with the hashes
+    /// (`retail_sources::original_files`): patch 1.001 missing, or an
+    /// archive the original game ships holding other INIs. Empty with a
+    /// mod, RA2 Mode, other INI roots or Ares's reader.
+    pub(crate) fn original_files(&self) -> &crate::rules::retail_sources::OriginalFiles {
+        &self.original_files
     }
 
     pub(crate) fn read_multiplayer_country(

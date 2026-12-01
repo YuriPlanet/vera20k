@@ -3,6 +3,9 @@
 //! nothing here feeds back into simulation state.
 
 use super::{EVENT_ANY, TagEventInput, TriggerRuntime};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::trigger_runtime::dispatch::trigger_action_context;
 use crate::sim::world::{FrameEffects, Simulation};
 use std::collections::BTreeMap;
 
@@ -170,59 +173,60 @@ pub struct TriggerSpringRecord {
     pub actions: Vec<(i32, bool)>,
 }
 
-impl Simulation {
-    /// Push a Spring record; returns its index and `seq` while recording.
-    #[cfg(any(test, feature = "dev-overlays"))]
-    pub(super) fn trace_spring(
-        &mut self,
-        live: usize,
-        type_index: usize,
-        input: TagEventInput,
-    ) -> Option<(usize, u32)> {
-        let runtime = &self.trigger_runtime;
-        runtime.trace.as_ref()?;
-        let tag = runtime.tag_order.iter().copied().find(|&tag| {
-            runtime
-                .tag(tag)
-                .is_some_and(|live_tag| live_tag.triggers.contains(&live))
-        });
-        let tag = tag.map(|tag| {
-            let tag_type = runtime
-                .tag(tag)
-                .expect("the Tag was found live just above")
-                .type_index;
-            (tag, runtime.definitions.tag_types[tag_type].id.clone())
-        });
-        let record = TriggerSpringRecord {
-            seq: 0,
-            parent: None,
-            binary_frame: self.session.binary_frame(),
-            trigger: runtime.definitions.trigger_types[type_index].id.clone(),
-            tag,
-            forced: input.force,
-            raised_kind: input.kind,
-            actor: input.actor.map(|id| {
-                let type_id = self
-                    .substrate
-                    .entities
-                    .get(id)
-                    .map_or("?", |entity| self.interner.resolve(entity.type_ref()));
-                (id, type_id.to_owned())
-            }),
-            cell: input.cell,
-            actions: Vec::new(),
-        };
-        let trace = self.trigger_runtime.trace.as_mut()?;
-        let seq = trace.next_seq();
-        let parent = trace.parents.last().copied();
-        trace.springs.push(TriggerSpringRecord {
-            seq,
-            parent,
-            ..record
-        });
-        Some((trace.springs.len() - 1, seq))
-    }
+/// Push a Spring record; returns its index and `seq` while recording.
+#[cfg(any(test, feature = "dev-overlays"))]
+pub(super) fn trace_spring(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    triggers: &mut crate::sim::trigger_runtime::TriggerRuntime,
+    binary_frame: u32,
+    live: usize,
+    type_index: usize,
+    input: TagEventInput,
+) -> Option<(usize, u32)> {
+    let runtime = &*triggers;
+    runtime.trace.as_ref()?;
+    let tag = runtime.tag_order.iter().copied().find(|&tag| {
+        runtime
+            .tag(tag)
+            .is_some_and(|live_tag| live_tag.triggers.contains(&live))
+    });
+    let tag = tag.map(|tag| {
+        let tag_type = runtime
+            .tag(tag)
+            .expect("the Tag was found live just above")
+            .type_index;
+        (tag, runtime.definitions.tag_types[tag_type].id.clone())
+    });
+    let record = TriggerSpringRecord {
+        seq: 0,
+        parent: None,
+        binary_frame,
+        trigger: runtime.definitions.trigger_types[type_index].id.clone(),
+        tag,
+        forced: input.force,
+        raised_kind: input.kind,
+        actor: input.actor.map(|id| {
+            let type_id = entities
+                .get(id)
+                .map_or("?", |entity| interner.resolve(entity.type_ref()));
+            (id, type_id.to_owned())
+        }),
+        cell: input.cell,
+        actions: Vec::new(),
+    };
+    let trace = triggers.trace.as_mut()?;
+    let seq = trace.next_seq();
+    let parent = trace.parents.last().copied();
+    trace.springs.push(TriggerSpringRecord {
+        seq,
+        parent,
+        ..record
+    });
+    Some((trace.springs.len() - 1, seq))
+}
 
+impl Simulation {
     /// Push a non-Spring trace record built from its `seq`, `binary_frame`
     /// and parent while recording.
     #[cfg(any(test, feature = "dev-overlays"))]
@@ -244,120 +248,154 @@ impl Simulation {
             trace.events.push(event);
         }
     }
+}
 
-    /// Record a reinforcement member the placement could not place.
-    #[cfg(any(test, feature = "dev-overlays"))]
-    pub(crate) fn trace_placement_refused(&mut self, cell: (i16, i16)) {
-        Self::trace_event(
-            &mut self.trigger_runtime,
-            self.session.binary_frame(),
-            |seq, binary_frame, parent| TriggerTraceEvent::PlacementRefused {
-                seq,
-                binary_frame,
-                parent,
-                cell,
-            },
-        );
-    }
-
-    /// Record a HasOccurred71E940 result for a world-reading event kind when
-    /// it differs from that event's previous recorded result.
-    #[cfg(any(test, feature = "dev-overlays"))]
-    pub(super) fn trace_predicate(
-        &mut self,
-        trigger: usize,
-        ordinal: usize,
-        result: bool,
-        persist: bool,
-    ) {
-        let runtime = &mut *self.trigger_runtime;
-        let Some(trace) = runtime.trace.as_mut() else {
-            return;
-        };
-        let type_index = runtime.triggers[trigger]
-            .as_ref()
-            .expect("callers trace a live Trigger")
-            .type_index;
-        let kind = runtime.definitions.trigger_types[type_index].events[ordinal]
-            .condition
-            .kind;
-        if REPLAYED_EVENT_KINDS.contains(&kind)
-            || trace
-                .predicates
-                .insert((trigger, ordinal), (result, persist))
-                == Some((result, persist))
-        {
-            return;
-        }
-        let seq = trace.next_seq();
-        let parent = trace.parents.last().copied();
-        trace.events.push(TriggerTraceEvent::Predicate {
+/// Record a reinforcement member the placement could not place.
+#[cfg(any(test, feature = "dev-overlays"))]
+pub(crate) fn trace_placement_refused(
+    triggers: &mut crate::sim::trigger_runtime::TriggerRuntime,
+    u32: u32,
+    cell: (i16, i16),
+) {
+    Simulation::trace_event(&mut *triggers, u32, |seq, binary_frame, parent| {
+        TriggerTraceEvent::PlacementRefused {
             seq,
-            binary_frame: self.session.binary_frame(),
+            binary_frame,
             parent,
-            trigger,
-            ordinal,
-            result,
-            persist,
-        });
-    }
+            cell,
+        }
+    });
+}
 
+/// Record a HasOccurred71E940 result for a world-reading event kind when
+/// it differs from that event's previous recorded result.
+#[cfg(any(test, feature = "dev-overlays"))]
+pub(super) fn trace_predicate(
+    triggers: &mut crate::sim::trigger_runtime::TriggerRuntime,
+    binary_frame: u32,
+    trigger: usize,
+    ordinal: usize,
+    result: bool,
+    persist: bool,
+) {
+    let runtime = &mut *triggers;
+    let Some(trace) = runtime.trace.as_mut() else {
+        return;
+    };
+    let type_index = runtime.triggers[trigger]
+        .as_ref()
+        .expect("callers trace a live Trigger")
+        .type_index;
+    let kind = runtime.definitions.trigger_types[type_index].events[ordinal]
+        .condition
+        .kind;
+    if REPLAYED_EVENT_KINDS.contains(&kind)
+        || trace
+            .predicates
+            .insert((trigger, ordinal), (result, persist))
+            == Some((result, persist))
+    {
+        return;
+    }
+    let seq = trace.next_seq();
+    let parent = trace.parents.last().copied();
+    trace.events.push(TriggerTraceEvent::Predicate {
+        seq,
+        binary_frame,
+        parent,
+        trigger,
+        ordinal,
+        result,
+        persist,
+    });
+}
+
+impl Simulation {
     /// Start or stop recording the dev trigger-trace capture. Stopping drops
     /// anything not yet taken. Starting records the live Tags first.
     #[cfg(any(test, feature = "dev-overlays"))]
     pub fn record_trigger_springs(&mut self, on: bool) {
-        self.trigger_runtime.trace = on.then(TriggerTrace::default);
-        if !on {
-            return;
-        }
-        let runtime = &self.trigger_runtime;
-        let tags = runtime
-            .tag_order
-            .iter()
-            .map(|&tag| runtime.trace_tag(tag))
-            .collect();
-        let houses = runtime
-            .house_tags
-            .iter()
-            .map(|(&house, tags)| (self.interner.resolve(house).to_owned(), tags.clone()))
-            .collect();
-        let init = TriggerTraceEvent::Init {
-            seq: 0,
-            binary_frame: self.session.binary_frame(),
-            tags,
-            logic: runtime.logic_tags.clone(),
-            map: runtime.map_tags.clone(),
-            houses,
-            dirty: runtime.dirty,
-            globals: runtime.globals_set.iter().copied().collect(),
-            locals: runtime.locals_set.iter().copied().collect(),
-        };
-        let trace = self
-            .trigger_runtime
-            .trace
-            .as_mut()
-            .expect("recording was switched on at the top");
-        trace.next_seq = 1;
-        trace.frame = self.session.binary_frame();
-        trace.events.push(init);
+        record_trigger_springs(
+            &self.interner,
+            &mut self.trigger_runtime,
+            self.session.binary_frame(),
+            on,
+        )
     }
+}
 
+/// Start or stop recording the dev trigger-trace capture. Stopping drops
+/// anything not yet taken. Starting records the live Tags first.
+#[cfg(any(test, feature = "dev-overlays"))]
+pub fn record_trigger_springs(
+    interner: &StringInterner,
+    triggers: &mut crate::sim::trigger_runtime::TriggerRuntime,
+    binary_frame: u32,
+    on: bool,
+) {
+    triggers.trace = on.then(TriggerTrace::default);
+    if !on {
+        return;
+    }
+    let runtime = &*triggers;
+    let tags = runtime
+        .tag_order
+        .iter()
+        .map(|&tag| runtime.trace_tag(tag))
+        .collect();
+    let houses = runtime
+        .house_tags
+        .iter()
+        .map(|(&house, tags)| (interner.resolve(house).to_owned(), tags.clone()))
+        .collect();
+    let init = TriggerTraceEvent::Init {
+        seq: 0,
+        binary_frame,
+        tags,
+        logic: runtime.logic_tags.clone(),
+        map: runtime.map_tags.clone(),
+        houses,
+        dirty: runtime.dirty,
+        globals: runtime.globals_set.iter().copied().collect(),
+        locals: runtime.locals_set.iter().copied().collect(),
+    };
+    let trace = triggers
+        .trace
+        .as_mut()
+        .expect("recording was switched on at the top");
+    trace.next_seq = 1;
+    trace.frame = binary_frame;
+    trace.events.push(init);
+}
+
+impl Simulation {
     /// The Spring calls and other trace records made since the last take,
     /// each oldest first.
     #[cfg(any(test, feature = "dev-overlays"))]
     pub fn take_trigger_trace(&mut self) -> (Vec<TriggerSpringRecord>, Vec<TriggerTraceEvent>) {
-        self.trigger_runtime
-            .trace
-            .as_mut()
-            .map(|trace| {
-                (
-                    std::mem::take(&mut trace.springs),
-                    std::mem::take(&mut trace.events),
-                )
-            })
-            .unwrap_or_default()
+        take_trigger_trace(&mut self.trigger_runtime)
     }
+}
 
+/// The Spring calls and other trace records made since the last take,
+/// each oldest first.
+#[cfg(any(test, feature = "dev-overlays"))]
+pub fn take_trigger_trace(
+    triggers: &mut crate::sim::trigger_runtime::TriggerRuntime,
+) -> (Vec<TriggerSpringRecord>, Vec<TriggerTraceEvent>) {
+    triggers
+        .trace
+        .as_mut()
+        .map(|trace| {
+            (
+                std::mem::take(&mut trace.springs),
+                std::mem::take(&mut trace.events),
+            )
+        })
+        .unwrap_or_default()
+}
+
+impl Simulation {
     /// Diagnostic admission for a later campaign countdown without playing
     /// its preceding objectives. Replay only the parsed timer actions through
     /// their existing dispatcher; do not enable the source trigger or supply
@@ -382,7 +420,15 @@ impl Simulation {
         for action in &actions {
             if !self.apply_live_trigger_action(
                 action,
-                self.trigger_action_context(source, None, TagEventInput::default(), rules),
+                trigger_action_context(
+                    &self.interner,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    source,
+                    None,
+                    TagEventInput::default(),
+                    rules,
+                ),
                 &mut effects,
                 rules,
                 None,

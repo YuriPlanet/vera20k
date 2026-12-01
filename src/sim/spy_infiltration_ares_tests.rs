@@ -6,9 +6,13 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::veterancy::VeterancyRank;
 use crate::sim::house_state::{AresSpyVeterancy, HouseState};
 use crate::sim::intern::InternedId;
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::power_system::PowerState;
+use crate::sim::spy_infiltration::infiltrate_building;
 use crate::sim::spy_infiltration::{AresInfiltrationArms, InfiltrationEffect};
 use crate::sim::superweapon::SuperWeaponInstance;
+use crate::sim::world::infiltrate_action;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 const FRAME: u32 = 400;
@@ -17,7 +21,7 @@ const FRAME: u32 = 400;
 fn fixture(ini: &str) -> (Simulation, RuleSet, InternedId, InternedId) {
     let rules = RuleSet::from_ini(&IniFile::from_str(ini)).unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
@@ -66,7 +70,29 @@ fn custom_infiltration_takes_the_ares_arms_instead_of_the_original() {
         house.take_tech_recheck();
     }
 
-    sim.infiltrate_building(building, spy, &rules);
+    infiltrate_building(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &mut sim.super_weapons,
+        &sim.trigger_runtime,
+        building,
+        spy,
+        &rules,
+    );
 
     let blackout = sim.power_states[&owner].blackout_timer_for_test();
     assert_eq!(
@@ -118,7 +144,29 @@ fn an_allied_spy_leaves_the_building_alone() {
                 .or_default()
                 .insert("H0".to_string());
         }
-        sim.infiltrate_building(building, spy, &rules);
+        infiltrate_building(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.native_allocated_cell_cursor,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &mut sim.super_weapons,
+            &sim.trigger_runtime,
+            building,
+            spy,
+            &rules,
+        );
         sim.power_states[&owner]
             .blackout_timer_for_test()
             .duration()
@@ -159,7 +207,29 @@ fn custom_infiltration_resets_and_grants_supers() {
         }
         sim.take_sound_events_for_test();
 
-        sim.infiltrate_building(building, spy, &rules);
+        infiltrate_building(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.native_allocated_cell_cursor,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &mut sim.super_weapons,
+            &sim.trigger_runtime,
+            building,
+            spy,
+            &rules,
+        );
 
         let instance = |house, sw| sim.super_weapons.get(&house).unwrap().get(&sw).unwrap();
         assert!(!instance(owner, sw0).is_ready(), "reset");
@@ -239,7 +309,7 @@ fn sabotage_arena() -> (Simulation, RuleSet) {
     )
     .unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x519FF8);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session.set_binary_frame_for_test(FRAME);
     (sim, rules)
@@ -270,7 +340,16 @@ fn the_infiltrate_action_follows_the_ares_order() {
     let spy = spawn(&mut sim, "SPY", "Americans", 5);
     let thief = spawn(&mut sim, "THIEF", "Americans", 6);
     let seal = spawn(&mut sim, "SEAL", "Americans", 7);
-    let action = |sim: &Simulation, actor, target| sim.infiltrate_action(actor, target, &rules);
+    let action = |sim: &Simulation, actor, target| {
+        infiltrate_action(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            actor,
+            target,
+            &rules,
+        )
+    };
     assert_eq!(action(&sim, saboteur, plant), A::Sabotage);
     assert_eq!(action(&sim, saboteur, vault), A::None, "immune");
     assert_eq!(action(&sim, spy, plant), A::Spy);
@@ -305,7 +384,22 @@ fn arrive(sim: &mut Simulation, rules: &RuleSet, building: u64) -> bool {
         .navigation
         .set_nav_com_for_test(Some(NavTargetRef::Object { id: building }));
     let at = sim.substrate.entities.get(building).unwrap().position;
-    sim.foot_set_location_marked(
+    foot_set_location_marked(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         saboteur,
         DriveCoord {
             x: i32::from(at.rx()) * 256 + 128,
@@ -314,7 +408,6 @@ fn arrive(sim: &mut Simulation, rules: &RuleSet, building: u64) -> bool {
         },
         rules,
         None,
-        &mut FrameEffects::default(),
     );
     let result = sim
         .infantry_per_cell_building_entry(saboteur, rules, None, &mut FrameEffects::default())
@@ -401,7 +494,29 @@ fn reveal_production_marks_the_building_until_the_spy_owns_it() {
     };
     assert!(!shows(&sim));
 
-    sim.infiltrate_building(building, spy, &rules);
+    infiltrate_building(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &mut sim.super_weapons,
+        &sim.trigger_runtime,
+        building,
+        spy,
+        &rules,
+    );
 
     assert!(shows(&sim));
     assert_eq!(
@@ -435,14 +550,49 @@ fn stolen_tech_index_feeds_prerequisite_stolen_techs() {
     );
     let building = sim.spawn_object("B", "H0", 37, 52, 0, &rules).unwrap();
     let product = rules.object("Q").unwrap();
-    let status = |sim: &Simulation| requirements_met(sim, &rules, spy, &sim.houses[&spy], product);
+    let status = |sim: &Simulation| {
+        requirements_met(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &rules,
+            spy,
+            &sim.houses[&spy],
+            product,
+        )
+    };
     assert_eq!(status(&sim), RequirementStatus::Incomplete);
     sim.take_sound_events_for_test();
     for house in sim.houses.values_mut() {
         house.take_tech_recheck();
     }
 
-    sim.infiltrate_building(building, spy, &rules);
+    infiltrate_building(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &mut sim.super_weapons,
+        &sim.trigger_runtime,
+        building,
+        spy,
+        &rules,
+    );
 
     assert_eq!(
         effects(&mut sim),

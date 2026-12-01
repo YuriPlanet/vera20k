@@ -23,6 +23,8 @@ use jni::objects::{JObject, JString};
 use jni::sys::jstring;
 use winit::platform::android::EventLoopBuilderExtAndroid;
 
+mod touch_hud;
+
 /// Run `f` with the activity this process belongs to.
 ///
 /// The picks go through `ndk_context`'s raw pointers rather than
@@ -42,6 +44,23 @@ fn with_activity<R>(f: impl FnOnce(&mut jni::JNIEnv, &JObject) -> R) -> Option<R
     // particular, each Mod picker poll returns a local String, even when empty.
     env.with_local_frame(16, |env| Ok::<_, jni::errors::Error>(f(env, &activity)))
         .ok()
+}
+
+/// Start the `:mappic` helper service (`VeraActivity.startMapPicture`), which
+/// draws the request the menus wrote (`app::map_picture::HELPER_REQUEST`).
+fn mappic_start() -> bool {
+    with_activity(|env, activity| {
+        let started = env
+            .call_method(activity, "startMapPicture", "()V", &[])
+            .is_ok();
+        if !started {
+            // Android refuses a service start from a backgrounded app with an
+            // exception; the event loop's thread must not keep it pending.
+            let _ = env.exception_clear();
+        }
+        started
+    })
+    .unwrap_or(false)
 }
 
 /// Display-inset hook for `vera20k::util::display_insets`.
@@ -352,6 +371,10 @@ pub extern "system" fn Java_org_vera20k_VeraActivity_nativeMouseEvent(
     scroll: jni::sys::jfloat,
     event_time: jni::sys::jlong,
     tool: jni::sys::jint,
+    pressure: jni::sys::jfloat,
+    tilt: jni::sys::jfloat,
+    orientation: jni::sys::jfloat,
+    pencil: jni::sys::jboolean,
 ) {
     let wake = vera20k::app::android_mouse::push(vera20k::app::android_mouse::PointerEvent {
         device_id,
@@ -365,8 +388,42 @@ pub extern "system" fn Java_org_vera20k_VeraActivity_nativeMouseEvent(
         scroll,
         event_time,
         tool,
+        pressure,
+        tilt,
+        orientation,
+        pencil: pencil != 0,
     });
     if wake && let Some(proxy) = POINTER_WAKE.get() {
+        let _ = proxy.send_event(());
+    }
+}
+
+/// The OPPO/OnePlus Pencil double-click broadcast.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_vera20k_VeraActivity_nativePencilAssist(
+    _env: jni::JNIEnv,
+    _activity: JObject,
+    event_time: jni::sys::jlong,
+) {
+    if vera20k::app::android_stylus::pencil_assist(event_time)
+        && let Some(proxy) = POINTER_WAKE.get()
+    {
+        let _ = proxy.send_event(());
+    }
+}
+
+/// A heavy stylus press held still for the touch mapper's 400 ms long press.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_vera20k_VeraActivity_nativePencilHold(
+    _env: jni::JNIEnv,
+    _activity: JObject,
+    x: jni::sys::jfloat,
+    y: jni::sys::jfloat,
+    event_time: jni::sys::jlong,
+) {
+    if vera20k::app::android_stylus::pencil_hold(x, y, event_time)
+        && let Some(proxy) = POINTER_WAKE.get()
+    {
         let _ = proxy.send_event(());
     }
 }
@@ -608,6 +665,11 @@ fn android_main(app: AndroidApp) {
         take_picked: mod_take_picked,
         clear_picked: mod_clear_picked,
     });
+    // Android cannot re-execute the game for a hidden map-picture run, so the
+    // menus ask the activity to start the `:mappic` helper process instead.
+    vera20k::util::mappic::install(vera20k::util::mappic::Hooks {
+        start: mappic_start,
+    });
     // The launcher icon is a compiled resource, so the VERA Icon box's choice
     // reaches the two activity aliases only through PackageManager.
     vera20k::util::app_icon::install(apply_app_icon);
@@ -690,6 +752,10 @@ fn android_main(app: AndroidApp) {
     };
 
     let _ = POINTER_WAKE.set(event_loop.create_proxy());
+
+    if !touch_hud::install() {
+        log::warn!("Android touch HUD could not attach; keeping the standard layout");
+    }
 
     // Android has no retail command line: the launcher starts an ordinary
     // interactive game. `-SPAWN`, replay and capture launches are desktop

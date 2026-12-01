@@ -16,6 +16,8 @@ use super::ModuleSource;
 use super::motion::tests_support;
 use crate::headless_scenario::HeadlessScenario;
 use crate::sim::components::DriveCoord;
+use crate::sim::ext_modules::motion::module_set_facing;
+use crate::sim::ext_modules::motion::start_module_push;
 
 /// Handler keys: a `MoveStep` of 16 leptons east; one of a cell east; a
 /// held step (move, no displacement); no route (result 0, also what the
@@ -322,10 +324,14 @@ fn a_push_moves_the_tank_over_its_frames() {
     let hash = super::tests::ext_hash(&scene);
     let goal = (x as i16 + 3, y as i16);
     assert_eq!(
-        scene
-            .runtime
-            .simulation
-            .start_module_push(tank, goal, 32, 2),
+        start_module_push(
+            &mut scene.runtime.simulation.substrate.entities,
+            &mut scene.runtime.simulation.ext_modules,
+            tank,
+            goal,
+            32,
+            2
+        ),
         Status::Ok
     );
     assert_ne!(
@@ -364,7 +370,12 @@ fn set_facing_turns_the_tank() {
         return;
     };
     assert_eq!(
-        scene.runtime.simulation.module_set_facing(tank, 64),
+        module_set_facing(
+            &mut scene.runtime.simulation.substrate.entities,
+            scene.runtime.simulation.session.binary_frame(),
+            tank,
+            64
+        ),
         Status::Ok
     );
     let entity = scene.sim().entities().get(tank).expect("tank");
@@ -399,7 +410,12 @@ fn rot_modifier(scene: &mut HeadlessScenario, target: u64, factor: i64) -> u64 {
     };
     sim.ext_modules
         .modifiers
-        .insert(&mut sim.substrate.entities, handle, modifier)
+        .insert(
+            &mut sim.substrate.entities,
+            &mut sim.houses,
+            handle,
+            modifier,
+        )
         .expect("the modifier fits");
     handle
 }
@@ -438,7 +454,7 @@ fn a_rot_multiplier_scales_the_body_rate() {
     for handle in [half, quadruple] {
         sim.ext_modules
             .modifiers
-            .remove(&mut sim.substrate.entities, handle)
+            .remove(&mut sim.substrate.entities, &mut sim.houses, handle)
             .expect("the modifier is held");
     }
     assert_eq!(body_rate(&scene, tank), native);

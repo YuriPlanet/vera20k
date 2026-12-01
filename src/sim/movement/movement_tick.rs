@@ -959,14 +959,20 @@ impl PendingMovementPass {
     /// `MoverReentry`), reading the Simulation's current grids and state.
     pub(crate) fn reenter_mover(
         &mut self,
-        sim: &mut crate::sim::world::Simulation,
+        playfield_bounds: Option<PlayfieldBounds>,
+        entities: &mut EntityStore,
+        interner: &crate::sim::intern::StringInterner,
+        houses: &crate::sim::houses::Houses,
+        path_grid: Option<&PathGrid>,
+        terrain: Option<&ResolvedTerrainGrid>,
+        binary_frame: u32,
         reentry: MoverReentry,
         rules: &crate::rules::ruleset::RuleSet,
     ) {
         let grids = PassGrids {
-            path_grid: sim.path_grid.as_deref(),
-            resolved_terrain: sim.resolved_terrain.as_ref(),
-            playfield_bounds: sim.playfield_bounds(),
+            path_grid,
+            resolved_terrain: terrain,
+            playfield_bounds,
         };
         let (entity_id, entry) = match reentry {
             MoverReentry::FootPath(request) => {
@@ -975,13 +981,13 @@ impl PendingMovementPass {
             MoverReentry::AfterTrackEnd(entity_id) => (entity_id, VisitEntry::AfterTrackEnd),
         };
         advance_ordinary_mover(
-            &mut sim.substrate.entities,
+            &mut *entities,
             entity_id,
             grids,
-            sim.session.binary_frame(),
-            &sim.interner,
+            binary_frame,
+            interner,
             rules,
-            &sim.houses,
+            houses,
             &mut self.effects,
             entry,
         );

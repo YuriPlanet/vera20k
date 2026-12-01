@@ -28,7 +28,6 @@ use crate::ui::wol_persona::*;
 use crate::util::config::GameConfig;
 use vera20k_gui::shell::list::ShellListGeometry;
 use vera20k_gui::{NodeId, Prop, Value};
-use winit::window::Window;
 
 /// Native diagnostics use the file next to VERA.INI; modern online visits
 /// never read or create the legacy account/persona file.
@@ -417,7 +416,7 @@ pub(crate) fn list_view(controller: &DialogController) -> Option<(ShellListGeome
 
 pub(super) fn cursor_moved(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,

@@ -250,6 +250,26 @@ pub(crate) fn compute_layout(screen_w: u32, screen_h: u32) -> ModsLayout {
     }
 }
 
+/// VERA's wide page (`[VERA] WideMainMenu=`): the panel as
+/// [`menu_page::compute_wide_layout`] docks it, the rest moved to the middle
+/// of the space left of it. None in a window no wider than 4:3.
+pub(crate) fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<ModsLayout> {
+    let page = menu_page::compute_wide_layout(&PAGE, screen_w, screen_h)?;
+    let authored = compute_layout(800, 600);
+    let placed = |rect| page.wide_content(rect);
+    Some(ModsLayout {
+        prompt: placed(authored.prompt),
+        list: placed(authored.list),
+        details: placed(authored.details),
+        name: placed(authored.name),
+        state: placed(authored.state),
+        author: placed(authored.author),
+        about: placed(authored.about),
+        terms: placed(authored.terms),
+        page,
+    })
+}
+
 vera20k_gui::scaled_rects!(ModsLayout {
     page,
     prompt,
@@ -358,6 +378,40 @@ mod tests {
                 9,
                 "{width}x{height}"
             );
+        }
+    }
+
+    /// The wide page docks the family panel and keeps the rest, at its size,
+    /// in the middle of the space beside it.
+    #[test]
+    fn the_wide_page_centres_its_boxes_beside_the_docked_panel() {
+        for (w, h) in [(1280, 720), (1366, 768), (1920, 1080), (1920, 1200)]
+            .into_iter()
+            .chain([(2560, 1440), (3440, 1440), (3840, 2160)])
+        {
+            let wide = compute_wide_layout(w, h).unwrap();
+            let page = crate::ui::shell::geom::fit_window(w, h, compute_layout);
+            assert!(wide.page.is_wide() && !page.page.is_wide(), "{w}x{h}");
+            let step = wide.page.scale.factor().ceil() as i32 + 1;
+            for (placed, centred) in [
+                (wide.prompt, page.prompt),
+                (wide.list, page.list),
+                (wide.details, page.details),
+                (wide.name, page.name),
+                (wide.state, page.state),
+                (wide.author, page.author),
+                (wide.about, page.about),
+                (wide.terms, page.terms),
+            ] {
+                assert!((placed.x - centred.x).abs() <= step, "{w}x{h}");
+                assert!((placed.w - centred.w).abs() <= 1, "{w}x{h}");
+                assert_eq!((placed.y, placed.h), (centred.y, centred.h), "{w}x{h}");
+                assert!(placed.x + placed.w < wide.page.right_panel.top.x, "{w}x{h}");
+            }
+            assert_eq!(wide.rect_of(BACK), wide.page.button_rect(BACK), "{w}x{h}");
+        }
+        for (w, h) in [(640, 480), (800, 600), (1024, 768), (1280, 1024)] {
+            assert!(compute_wide_layout(w, h).is_none(), "{w}x{h}");
         }
     }
 }

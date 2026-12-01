@@ -1492,7 +1492,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     );
                     let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
                     cloak.set_state_for_test(state as i32);
-                    entity.cloak = Some(Box::new(cloak));
+                    entity.set_cloak_for_test(Some(Box::new(cloak)));
                 }
                 if actor["disguised"].as_bool().unwrap_or(false) {
                     let mut disguise = crate::sim::cloak_disguise::DisguiseRuntime::new(0);
@@ -1573,7 +1573,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                         "{} original CountDockedSpawns6B7D50",
                         row["name"]
                     );
-                    entity.spawn_manager = Some(Box::new(manager));
+                    entity.set_spawn_manager_for_test(Box::new(manager));
                 }
                 if object.passengers > 0 || object.max_number_occupants > 0 {
                     use crate::sim::passenger::{PassengerCargo, PassengerRole};
@@ -1813,8 +1813,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                         sim.entities()
                             .get(id)
                             .unwrap()
-                            .bomb
-                            .as_ref()
+                            .bomb()
                             .unwrap()
                             .clock_frame(
                                 frame as i32,
@@ -1845,11 +1844,8 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     );
                 }
                 if actor["sinking"].as_bool().unwrap_or(false) {
-                    sim.begin_ship_sinking(
-                        id,
-                        rules,
-                        &mut crate::sim::world::FrameEffects::default(),
-                    );
+                    sim.begin_ship_sinking(id);
+                    sim.apply_call_follow_ups_for_test(rules);
                 }
                 let mut strip = techno_extras_for_parent(
                     &sim,

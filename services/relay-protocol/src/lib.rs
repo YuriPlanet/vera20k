@@ -40,8 +40,8 @@ pub use sequenced::watch::{
 pub use sequenced::{
     ABSENT_MS, CHECKSUM_INTERVAL, CONTINUOUS_FLOOR, CertificatePacing, FRAME_RATES,
     MAX_FRAME_BATCHES, ORDERING_BATCH_CAPACITY, OrderEntry, OrderError, OrderEvent, OrderPace,
-    OrderStatus, OrderingCertificate, PaceLag, SUSTAIN_PERCENT, admits_rate, paced_rates,
-    turn_frames, turn_ms,
+    OrderStatus, OrderingCertificate, PaceLag, SUSTAIN_PERCENT, SpeedRefusal, admits_rate,
+    paced_rates, turn_frames, turn_ms,
 };
 
 type HmacSha256 = Hmac<Sha256>;
@@ -856,6 +856,8 @@ pub struct OrderingCounts {
     pub slowdowns: u64,
     /// Times the clock tried a faster rate again.
     pub raises: u64,
+    /// VERA: times a player set a match's game speed (README "Speed").
+    pub speed_changes: u64,
     /// Pace reports from a player catching up or behind. Each player reports
     /// once a second, so this is about the seconds players spent catching up.
     pub catching_up_s: u64,

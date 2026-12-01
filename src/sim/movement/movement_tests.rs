@@ -20,8 +20,9 @@ use crate::util::fixed_math::{SIM_ONE, SIM_ZERO, SimFixed};
 
 /// A Drive route through a tube: the track to the entrance ends, and the
 /// same Process's Process_Track(1) takes the tube word
-/// ([`Simulation::track_tube_head`], `0x004B1297..0x004B148E`). TubeMovement
-/// then carries the unit to the exit (`0x007359F0`), its destination: the
+/// ([`crate::sim::movement::tube_movement::track_tube_head`],
+/// `0x004B1297..0x004B148E`). TubeMovement then carries the unit to the exit
+/// (`0x007359F0`), its destination: the
 /// exit's NavCom test scatters it off that Cell (`0x00736005..0x00736028`).
 #[test]
 fn ordinary_drive_retires_selector_before_entering_an_explicit_tube() {
@@ -442,12 +443,9 @@ fn walk_path_timer_waits_without_double_aging_or_losing_owner_state() {
         // Native null setter writes persistent timers; the next accepted order
         // must not recreate or truncate the dword count.
         sim.session.set_binary_frame_for_test(200);
-        assert!(sim.set_infantry_null_destination(
-            1,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            &mut crate::sim::world::FrameEffects::default()
-        ));
+        assert!(
+            sim.set_infantry_null_destination(1, crate::rules::ruleset::RuleSet::empty_for_test())
+        );
         let actor = sim.substrate.entities.get(1).unwrap();
         assert_eq!(
             actor.navigation.path_runtime().movement_timer(),
@@ -680,13 +678,19 @@ fn drive_slope_boundary_is_detected_on_process_after_forced_track_crossing() {
     let rules = forced_drive_rules("DRIVE", 5);
     *sim.resolved_terrain = Some(terrain.clone());
     crate::sim::arena_fixture::supply_native_map(&mut sim);
-    assert!(sim.force_track(
+    assert!(force_track(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
         1,
         0x47,
         DriveCoord { x: 0, y: 256, z: 0 },
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        &mut crate::sim::world::FrameEffects::default()
+        None
     ));
     sim.substrate
         .entities
@@ -837,7 +841,7 @@ fn walk_arrival_keeps_list_order_and_snapshot_continuation() {
     );
     // Publish after supplying map geometry, matching the native load phase.
     assert!(sim.rebuild_dynamic_navigation(&rules));
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let walker = sim
         .spawn_object_at_height("E1", "Americans", 1, 1, 0, 0, &rules)
@@ -937,7 +941,13 @@ fn walk_arrival_keeps_list_order_and_snapshot_continuation() {
                         .native_zone_source_size(),
                     sim.bridge_state.as_ref().unwrap().native_zone_source_size(),
                 );
-                loaded.retain_process_state_for_load(
+                retain_process_state_for_load(
+                    &mut loaded.substrate.raw_cell_occupation,
+                    &mut loaded.session,
+                    &mut loaded.main_rng,
+                    &mut loaded.mapgen_rng,
+                    &mut loaded.resolved_terrain,
+                    &mut loaded.shared_cell_dummy,
                     crate::sim::world::SnapshotProcessState::Live(&sim),
                 );
                 loaded.restore_after_snapshot_load().unwrap();
@@ -1072,13 +1082,19 @@ fn forced_track_object_turn_relinks_each_committed_cell() {
         .unwrap()
         .foot_speed
         .set_speed_fraction(SimFixed::lit("0.25"));
-    assert!(sim.force_track(
+    assert!(force_track(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
         1,
         0x47,
         head,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        &mut crate::sim::world::FrameEffects::default()
+        None
     ));
     let entity = sim.substrate.entities.get(1).unwrap();
     assert_eq!(entity.foot_speed.applied_fraction(), SimFixed::lit("0.25"));
@@ -1312,7 +1328,7 @@ fn walk_scene(
     ))
     .unwrap();
     let mut sim = Simulation::with_seed(seed);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("Americans");
     sim.houses
@@ -1350,7 +1366,7 @@ fn walk_move(
 }
 
 fn walk_frame(sim: &mut Simulation, rules: &crate::rules::ruleset::RuleSet) {
-    let grid = sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&sim.path_grid);
     sim.advance_tick(&[], Some(rules), grid.as_deref(), None, 67);
 }
 
@@ -1532,7 +1548,10 @@ use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::tick_movement_with_grid;
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::map_size_diamond;
+use crate::sim::world::path_grid_snapshot;
+use crate::sim::world::retain_process_state_for_load;
 
 // --- Sharp-turn substitute: path-node accounting ---
 

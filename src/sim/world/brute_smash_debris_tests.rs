@@ -12,7 +12,16 @@ use crate::sim::combat::TargetKind;
 use crate::sim::combat::combat_weapon::WeaponSlot;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::world::command_schedule::queue_command;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_rule_animation_lists;
+use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_house_ownership::owner_is_human;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::sim_object_admission::admit_projectile;
+use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
 
 fn bound_retail_rules(
     patch: Option<&crate::rules::ini_parser::IniFile>,
@@ -95,9 +104,14 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
     // Match the map/startup owners before any live combat: canonical object
     // IDs, derived type/warhead handles, and world-local ordered Anim lists.
     // Asset binding above changes ART/image metadata, not the object catalog.
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    sim.resolve_rule_animation_lists(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+    resolve_rule_animation_lists(
+        &mut sim.interner,
+        &mut sim.bridge_explosions,
+        &mut sim.metallic_debris,
+        &rules,
+    );
     let brute = sim
         .spawn_object("BRUTE", "Americans", 10, 10, 0, &rules)
         .expect("stock Brute Unlimbo on Clear ground");
@@ -134,14 +148,22 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
     sim.fog.mark_visible_for_owner(owner, 11, 10);
     sim.fog.mark_visible_for_owner(target_owner, 10, 10);
     sim.session.set_current_house_for_test(Some(owner));
-    sim.queue_command(CommandEnvelope::new(
-        owner,
-        1,
-        Command::Attack {
-            attacker_id: brute,
-            target_id: tank,
-        },
-    ));
+    queue_command(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        CommandEnvelope::new(
+            owner,
+            1,
+            Command::Attack {
+                attacker_id: brute,
+                target_id: tank,
+            },
+        ),
+    );
     assert!(
         sim.anims().next().is_none(),
         "no editor-created or death debris"
@@ -149,7 +171,7 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
     assert!(sim.voxel_anims().iter().next().is_none());
     let mut saw_smash = false;
     for _ in 0..180 {
-        let commands = sim.take_due_commands();
+        let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
         let output = sim
             .advance_app_frame(
                 &commands,
@@ -305,13 +327,31 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
                 *sim.main_rng = main;
                 *loaded.mapgen_rng = (*sim.mapgen_rng).clone();
                 loaded.restore_after_snapshot_load().unwrap();
-                loaded.rebuild_caches_after_load(
+                rebuild_caches_after_load(
+                    &mut loaded.interner,
+                    &loaded.terrain_objects,
+                    &mut loaded.resolved_terrain,
+                    &loaded.shared_cell_dummy,
+                    &mut loaded.bridge_explosions,
+                    &mut loaded.metallic_debris,
+                    &mut loaded.terrain_speed_config,
                     (*sim.resolved_terrain).clone().unwrap(),
                     (*sim.terrain_speed_config).clone(),
                     &rules,
                 );
-                loaded.resolve_type_handles(&rules);
-                assert!(loaded.rebuild_dynamic_navigation(&rules));
+                resolve_type_handles(&mut loaded.interner, &mut loaded.rule_handles, &rules);
+                assert!(rebuild_dynamic_navigation(
+                    loaded.playfield_bounds(),
+                    &loaded.substrate.entities,
+                    &loaded.interner,
+                    &mut loaded.zone_grid,
+                    &mut loaded.path_grid,
+                    &mut loaded.structure_navigation_cells,
+                    loaded.resolved_terrain.as_ref(),
+                    loaded.bridge_state.as_ref(),
+                    loaded.overlay_grid.as_ref(),
+                    &rules
+                ));
                 assert_eq!(
                     loaded.state_hash(),
                     sim.state_hash(),
@@ -324,7 +364,7 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
             let mut seen_children = std::collections::BTreeSet::new();
             let mut child_ids = std::collections::BTreeSet::new();
             for _ in 0..240 {
-                let commands = sim.take_due_commands();
+                let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
                 sim.advance_app_frame(
                     &commands,
                     &rules,
@@ -334,7 +374,7 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
                 )
                 .expect("live debris continuation frame");
                 if let Some(loaded) = &mut restored {
-                    let commands = loaded.take_due_commands();
+                    let commands = take_due_commands(&loaded.session, &mut loaded.pending_commands);
                     loaded
                         .advance_app_frame(
                             &commands,
@@ -383,7 +423,18 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
                         ids.iter()
                             .all(|&id| sim.display_layers().layer_of(id).is_none())
                     );
-                    sim.debug_assert_logic_membership_consistent();
+                    debug_assert_logic_membership_consistent(
+                        &sim.substrate.logic,
+                        &sim.substrate.entities,
+                        &sim.substrate.anims,
+                        &sim.substrate.voxel_anims,
+                        &sim.substrate.spotlights,
+                        &sim.substrate.particle_systems,
+                        &sim.terrain_objects,
+                        &sim.projectiles,
+                        &sim.waves,
+                        sim.smudge_grid.as_ref(),
+                    );
                     return;
                 }
             }
@@ -587,9 +638,14 @@ fn compare_native_smashing_tail(retired: bool, typed: bool) {
         {
             cell.level = 6;
         }
-        world.intern_rule_type_ids(&rules);
-        world.resolve_type_handles(&rules);
-        world.resolve_rule_animation_lists(&rules);
+        intern_rule_type_ids(&mut world.interner, &rules);
+        resolve_type_handles(&mut world.interner, &mut world.rule_handles, &rules);
+        resolve_rule_animation_lists(
+            &mut world.interner,
+            &mut world.bridge_explosions,
+            &mut world.metallic_debris,
+            &rules,
+        );
         world
             .session
             .set_binary_frame_for_test(input["binary_frame"].as_u64().unwrap() as u32);
@@ -640,7 +696,17 @@ fn compare_native_smashing_tail(retired: bool, typed: bool) {
             ProjectileTarget::Entity,
         );
         let id = world.substrate.allocate_stable_id();
-        world.admit_projectile(
+        admit_projectile(
+            &mut world.substrate,
+            &mut world.terrain_objects,
+            &mut world.lifecycle_outputs,
+            &mut world.lifecycle_test_events,
+            &mut world.projectiles,
+            &mut world.waves,
+            world.resolved_terrain.as_ref(),
+            &world.shared_cell_dummy,
+            world.smudge_grid.as_ref(),
+            world.session.binary_frame(),
             id,
             ProjectileSpawn {
                 native_unique_id: row["bullet_native_id"].as_i64().unwrap() as i32,
@@ -1011,9 +1077,14 @@ fn original_fatal_mtnk_tires_precede_the_concrete_death_anim_identity() {
             );
         }
         let mut world = crate::sim::arena_fixture::rival_arena(&rules, 1);
-        world.intern_rule_type_ids(&rules);
-        world.resolve_type_handles(&rules);
-        world.resolve_rule_animation_lists(&rules);
+        intern_rule_type_ids(&mut world.interner, &rules);
+        resolve_type_handles(&mut world.interner, &mut world.rule_handles, &rules);
+        resolve_rule_animation_lists(
+            &mut world.interner,
+            &mut world.bridge_explosions,
+            &mut world.metallic_debris,
+            &rules,
+        );
         let coord = |axis: usize| prior["location"][axis].as_i64().unwrap() as i32;
         assert_eq!(coord(0).rem_euclid(256), 128);
         assert_eq!(coord(1).rem_euclid(256), 128);
@@ -1247,6 +1318,17 @@ fn original_fatal_mtnk_tires_precede_the_concrete_death_anim_identity() {
             actual_order, native_order,
             "{context}: constructor/admission order"
         );
-        world.debug_assert_logic_membership_consistent();
+        debug_assert_logic_membership_consistent(
+            &world.substrate.logic,
+            &world.substrate.entities,
+            &world.substrate.anims,
+            &world.substrate.voxel_anims,
+            &world.substrate.spotlights,
+            &world.substrate.particle_systems,
+            &world.terrain_objects,
+            &world.projectiles,
+            &world.waves,
+            world.smudge_grid.as_ref(),
+        );
     }
 }

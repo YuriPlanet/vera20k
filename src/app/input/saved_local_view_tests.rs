@@ -123,7 +123,7 @@ fn player_load_resets_q_producer_state_without_committing_incoming_commands() {
     let mut sounds = crate::audio::events::SoundEventQueue::default();
     source.planning.set_active(
         true,
-        Some(&sim),
+        Some(sim.client_world()),
         Some(&rules),
         &mut source.selection_state,
         &mut sounds,
@@ -152,7 +152,7 @@ fn player_load_resets_q_producer_state_without_committing_incoming_commands() {
     let mut outgoing = MatchInputState::new(Default::default());
     outgoing.planning.set_active(
         true,
-        Some(&sim),
+        Some(sim.client_world()),
         Some(&rules),
         &mut outgoing.selection_state,
         &mut sounds,
@@ -406,9 +406,8 @@ fn idle_saved_view_replaces_outgoing_building_placement_and_preview() {
         }],
         wall_autofill_cells: vec![],
     });
-    outgoing.submit_building_placement(
-        &mut crate::app::sidebar_projection::SidebarModel::default(),
-    );
+    outgoing
+        .submit_building_placement(&mut crate::app::sidebar_projection::SidebarModel::default());
     assert!(outgoing.begin_building_placement("UNIT", 3, owner));
 
     commit(

@@ -7,7 +7,7 @@
 use super::eva_producers;
 use crate::audio::events::{GameSoundEvent, SoundEventQueue, SoundSource};
 use crate::rules::ruleset::RuleSet;
-use crate::sim::world::{SimSoundEvent, Simulation};
+use crate::sim::world::{ClientWorld, SimSoundEvent, Simulation};
 
 #[cfg(all(test, tests_app_match))]
 #[path = "bridge_child_sound_tests.rs"]
@@ -144,7 +144,7 @@ fn collect_eva_text(
 /// (the switch off, tests, child bridges) builds no row.
 pub(super) fn dispatch_sim_sound_events(
     events: impl IntoIterator<Item = SimSoundEvent>,
-    sim: &Simulation,
+    sim: ClientWorld<'_>,
     rules: &RuleSet,
     local_owner_name: Option<&str>,
     admit_radar: &mut dyn FnMut(crate::sim::radar::RadarEventRequest) -> bool,
@@ -1168,6 +1168,10 @@ pub(super) fn dispatch_sim_sound_events(
                     type_override: None,
                 }
             }
+            // GAMESPEED plays nothing itself (`0x004C794B..0x004C79F4`): its
+            // line follows through `hud_messages`, and that AddMessage
+            // (`0x005D3BA0`, silent 0) plays the only sound.
+            SimSoundEvent::GameSpeedChanged { .. } => continue,
         };
         output.push(app_event);
     }
@@ -1177,7 +1181,7 @@ pub(super) fn dispatch_sim_sound_events(
 /// listener gates for one detection fact: the EVA line and, with Ares, the
 /// `Message.Detected` line its hook (100349D0) prints at the same point.
 fn super_weapon_detection_admitted(
-    sim: &crate::sim::world::Simulation,
+    sim: ClientWorld<'_>,
     rules: &crate::rules::ruleset::RuleSet,
     owner: crate::sim::intern::InternedId,
     sw_type: crate::sim::intern::InternedId,
@@ -1193,11 +1197,11 @@ fn super_weapon_detection_admitted(
     // lists, when the Rules were read the Ares way (`RuleSet::ares_form`), use
     // the same grant availability owner.
     let aux_satisfied = if rules.ares_form() {
-        crate::sim::superweapon::super_weapon_available(sim, rules, owner, &type_name)
+        sim.super_weapon_available(rules, owner, &type_name)
     } else {
-        rules.super_weapon(&type_name).is_none_or(|sw| {
-            crate::sim::superweapon::super_weapon_available(sim, rules, owner, &sw.id)
-        })
+        rules
+            .super_weapon(&type_name)
+            .is_none_or(|sw| sim.super_weapon_available(rules, owner, &sw.id))
     };
     eva_producers::super_weapon_detected_allowed(
         sim.house_alliances().as_map(),
@@ -1277,9 +1281,15 @@ pub(super) fn ares_superweapon_messages(
         .iter()
         .filter_map(|event| match *event {
             SimSoundEvent::SuperWeaponDetected { owner, sw_type } => {
-                super_weapon_detection_admitted(sim, rules, owner, sw_type, local_owner_name)
-                    .then(|| line(sw_type, M::Detected, Some(owner)))
-                    .flatten()
+                super_weapon_detection_admitted(
+                    sim.client_world(),
+                    rules,
+                    owner,
+                    sw_type,
+                    local_owner_name,
+                )
+                .then(|| line(sw_type, M::Detected, Some(owner)))
+                .flatten()
             }
             SimSoundEvent::SuperWeaponReady { owner, .. }
             | SimSoundEvent::SuperWeaponInsufficientFunds { owner, .. }
@@ -1362,7 +1372,7 @@ fn base_under_attack_siren(
 /// VoxClass::PlayEVA reads the listening client's defeated flag (A8B538).
 fn superweapon_activation_eva(
     line: Option<&str>,
-    sim: &Simulation,
+    sim: ClientWorld<'_>,
     local_owner_name: Option<&str>,
 ) -> Option<GameSoundEvent> {
     let line = line.filter(|_| local_owner_name.is_some() && !sim.local_player_defeated())?;
@@ -1613,6 +1623,11 @@ pub(super) fn hud_messages(
             // Both MPlayer_Defeated branches post the line; the sim already
             // left out the observer House.
             SimSoundEvent::PlayerDefeated { house } => Some(HudMessage::PlayerDefeated(house)),
+            // GAMESPEED names its House unless it is PlayerPtr (0x004C795B).
+            SimSoundEvent::GameSpeedChanged { house } => {
+                (!owner_is_local(interner, house, local_owner_name))
+                    .then_some(HudMessage::PlayerChangedSpeed(house))
+            }
             // Every client prints the line; the sim decided whether it is due.
             SimSoundEvent::AllianceChanged {
                 owner,
@@ -1720,7 +1735,7 @@ mod tests {
             let mut output = SoundEventQueue::new();
             dispatch_sim_sound_events(
                 events,
-                sim,
+                sim.client_world(),
                 &rules,
                 Some("Americans"),
                 &mut |_| true,
@@ -1841,7 +1856,7 @@ mod tests {
             dispatch_sim_sound_events(
                 [local, other]
                     .map(|owner| SimSoundEvent::SuperWeaponInsufficientFunds { owner, sw_type }),
-                &sim,
+                sim.client_world(),
                 &rules,
                 Some("Americans"),
                 &mut |_| panic!("money refusal must not create a radar event"),
@@ -1910,7 +1925,7 @@ mod tests {
             indices
                 .iter()
                 .map(|&index| SimSoundEvent::TriggerEva { index }),
-            &Simulation::new(),
+            Simulation::new().client_world(),
             &dispatch_rules(),
             None,
             &mut |_| panic!("original TAction21 does not create or gate on a radar event"),
@@ -2015,7 +2030,7 @@ mod tests {
             for event in events {
                 dispatch_sim_sound_events(
                     [event],
-                    &sim,
+                    sim.client_world(),
                     &rules,
                     Some(local_name),
                     &mut gate,
@@ -2097,7 +2112,7 @@ mod tests {
         let mut output = SoundEventQueue::new();
         dispatch_sim_sound_events(
             [event(remote), event(local), event(local)],
-            &sim,
+            sim.client_world(),
             &rules,
             Some("LOCAL"),
             &mut gate,
@@ -2144,7 +2159,7 @@ mod tests {
                     building_type,
                 },
             ],
-            &sim,
+            sim.client_world(),
             &rules,
             Some("LOCAL"),
             &mut |_| true,
@@ -2183,7 +2198,7 @@ mod tests {
                 owner: local,
                 building_type,
             }),
-            &sim,
+            sim.client_world(),
             &rules,
             Some("LOCAL"),
             &mut |_| true,
@@ -2221,7 +2236,7 @@ mod tests {
         let mut output = SoundEventQueue::new();
         dispatch_sim_sound_events(
             events.clone(),
-            &sim,
+            sim.client_world(),
             &rules,
             Some("LOCAL"),
             &mut |_| panic!("planning add is not a radar event"),
@@ -2232,7 +2247,7 @@ mod tests {
             [GameSoundEvent::UiSound { sound_id }] if sound_id.name_in(&rules) == expected));
         dispatch_sim_sound_events(
             events.clone(),
-            &sim,
+            sim.client_world(),
             &rules,
             None,
             &mut |_| panic!("planning add is not a radar event"),
@@ -2243,7 +2258,7 @@ mod tests {
         rules.general.add_planning_mode_command_sound = None;
         dispatch_sim_sound_events(
             events,
-            &sim,
+            sim.client_world(),
             &rules,
             Some("Local"),
             &mut |_| panic!("planning add is not a radar event"),
@@ -2324,7 +2339,7 @@ mod tests {
                 unit_lost(local, 99),
                 unit_lost(local, 5),
             ],
-            &sim,
+            sim.client_world(),
             &rules,
             Some("LOCAL"),
             &mut admit_radar,
@@ -2407,7 +2422,7 @@ mod tests {
                 repaired(local, 99, false),
                 repaired(local, 5, false),
             ],
-            &sim,
+            sim.client_world(),
             &rules,
             Some("LOCAL"),
             &mut |request| {
@@ -2471,7 +2486,7 @@ mod tests {
                     type_id: lost_type,
                     ares: lost_line,
                 }],
-                sim,
+                sim.client_world(),
                 &rules,
                 Some("Americans"),
                 &mut |_| {
@@ -2522,7 +2537,7 @@ mod tests {
             let mut output = SoundEventQueue::new();
             dispatch_sim_sound_events(
                 events,
-                &replayed.sim,
+                replayed.sim.client_world(),
                 &replayed.rules,
                 Some(local),
                 &mut |request| {
@@ -2583,7 +2598,7 @@ mod tests {
                     flags: 0,
                 },
             ],
-            &sim,
+            sim.client_world(),
             &rules,
             Some("DifferentListener"),
             &mut |_| panic!("these cues have no radar gate"),
@@ -2695,7 +2710,7 @@ mod tests {
                     message: true,
                 },
             ],
-            &sim,
+            sim.client_world(),
             &rules,
             Some("LOCAL"),
             &mut |_| true,
@@ -2747,7 +2762,7 @@ mod tests {
                 launched(remote),
                 launched(local),
             ],
-            &sim,
+            sim.client_world(),
             &rules,
             Some("LOCAL"),
             &mut |request| {
@@ -2920,7 +2935,7 @@ mod tests {
             let mut output = SoundEventQueue::new();
             dispatch_sim_sound_events(
                 events.iter().cloned(),
-                &sim,
+                sim.client_world(),
                 &rules,
                 Some(local),
                 &mut |_| true,
@@ -3042,7 +3057,7 @@ mod tests {
                 let mut output = SoundEventQueue::new();
                 dispatch_sim_sound_events(
                     launched,
-                    &sim,
+                    sim.client_world(),
                     &rules,
                     Some("LOCAL"),
                     &mut |_| true,
@@ -3137,7 +3152,7 @@ mod tests {
             let mut output = SoundEventQueue::new();
             dispatch_sim_sound_events(
                 [launched(remote), launched(local)],
-                &sim,
+                sim.client_world(),
                 &rules,
                 Some("LOCAL"),
                 &mut |_| true,
@@ -3304,7 +3319,7 @@ mod tests {
             let mut output = SoundEventQueue::new();
             dispatch_sim_sound_events(
                 [event],
-                &sim,
+                sim.client_world(),
                 rules,
                 Some("LOCAL"),
                 &mut |_| panic!("ForceShield sound has no radar admission"),
@@ -3480,7 +3495,7 @@ mod tests {
         let mut output = SoundEventQueue::new();
         dispatch_sim_sound_events(
             events.clone(),
-            &sim,
+            sim.client_world(),
             &dispatch_rules(),
             Some("Local"),
             &mut |_| panic!("a refusal is not a radar event"),
@@ -3488,6 +3503,22 @@ mod tests {
             None,
         );
         assert!(output.drain().is_empty());
+    }
+
+    /// GAMESPEED names its House unless it is PlayerPtr (`0x004C795B`).
+    #[test]
+    fn a_game_speed_names_its_house_unless_it_is_this_players() {
+        let mut sim = Simulation::new();
+        let local = sim.intern("Local");
+        let other = sim.intern("Other");
+        let events = [
+            SimSoundEvent::GameSpeedChanged { house: other },
+            SimSoundEvent::GameSpeedChanged { house: local },
+        ];
+        assert_eq!(
+            hud_messages(&events, sim.interner(), Some("Local")),
+            [HudMessage::PlayerChangedSpeed(other)]
+        );
     }
 
     /// MPlayer_Defeated posts its line in both branches (`0x004FC271`,
@@ -3514,7 +3545,7 @@ mod tests {
         let mut output = SoundEventQueue::new();
         dispatch_sim_sound_events(
             events,
-            &sim,
+            sim.client_world(),
             &dispatch_rules(),
             Some("Local"),
             &mut |_| panic!("a defeat is not a radar event"),
@@ -3566,7 +3597,7 @@ mod tests {
             let mut output = SoundEventQueue::new();
             dispatch_sim_sound_events(
                 events,
-                sim,
+                sim.client_world(),
                 rules,
                 Some("Americans"),
                 &mut |_| false,
@@ -3754,7 +3785,7 @@ mod tests {
             let mut output = SoundEventQueue::new();
             dispatch_sim_sound_events(
                 [SimSoundEvent::SuperWeaponDetected { owner, sw_type }],
-                sim,
+                sim.client_world(),
                 &rules,
                 Some("Americans"),
                 &mut |_| false,
@@ -3870,7 +3901,7 @@ mod tests {
             let mut sounds = SoundEventQueue::new();
             dispatch_sim_sound_events(
                 output.sound_events,
-                sim,
+                sim.client_world(),
                 &runtime.resources.rules,
                 Some("Americans"),
                 &mut |_| false,
@@ -3967,7 +3998,7 @@ mod tests {
         for local in [Some("Local"), None] {
             dispatch_sim_sound_events(
                 events.clone(),
-                &sim,
+                sim.client_world(),
                 &rules,
                 local,
                 &mut |_| panic!("the storm's lines are not radar events"),
@@ -4052,7 +4083,7 @@ mod tests {
         let mut admit = |_| true;
         dispatch_sim_sound_events(
             admitted_events,
-            &sim,
+            sim.client_world(),
             &rules,
             Some("Local"),
             &mut admit,
@@ -4087,7 +4118,7 @@ mod tests {
                 radar,
                 type_id: unit,
             }],
-            &sim,
+            sim.client_world(),
             &rules,
             Some("Local"),
             &mut refuse,
@@ -4148,7 +4179,7 @@ mod tests {
         let mut admit = |_| true;
         dispatch_sim_sound_events(
             events,
-            &sim,
+            sim.client_world(),
             &rules,
             Some("Local"),
             &mut admit,
@@ -4196,7 +4227,7 @@ mod tests {
                     type_id: building,
                 },
             ],
-            &sim,
+            sim.client_world(),
             &rules,
             Some("Local"),
             &mut refuse,
@@ -4229,7 +4260,7 @@ mod tests {
                 owner_admitted: false,
                 radar,
             }],
-            &sim,
+            sim.client_world(),
             &rules,
             Some("Local"),
             &mut allow,

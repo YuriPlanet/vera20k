@@ -3,6 +3,11 @@
 use super::*;
 use crate::rules::rule_policy::RulePolicy;
 use crate::sim::mission::MissionId;
+use crate::sim::mission::authority::mission_host_promote;
+use crate::sim::trigger_runtime::lifecycle::construct_trigger_tag;
+use crate::sim::world::house_by_country_index;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::rng_state;
 use crate::util::save_codec;
 
 fn corpus() -> &'static serde_json::Value {
@@ -44,7 +49,12 @@ fn wakeup_selection_and_deferred_mission_state_match_original_controls() {
         let tag_type = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
         let live: Vec<_> = (0..8)
             .map(|_| {
-                let tag = sim.construct_trigger_tag(tag_type);
+                let tag = construct_trigger_tag(
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.trigger_runtime,
+                    tag_type,
+                );
                 sim.trigger_runtime.tag(tag).unwrap().triggers[0]
             })
             .collect();
@@ -137,7 +147,7 @@ fn wakeup_selection_and_deferred_mission_state_match_original_controls() {
                 sim.substrate.entities.insert(entity);
             }
         }
-        let rng = sim.rng_state();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         let result = sim.apply_live_trigger_action(
             &action,
             TriggerActionContext {
@@ -175,7 +185,11 @@ fn wakeup_selection_and_deferred_mission_state_match_original_controls() {
                 "{name} actor{index}"
             );
         }
-        assert_eq!(sim.rng_state(), rng, "{name}");
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng,
+            "{name}"
+        );
         assert_eq!(control["rng_before"], control["rng_after_read"], "{name}");
         assert_eq!(control["rng_before"], control["rng_after"], "{name}");
         assert!(control["rng_calls"].as_array().unwrap().is_empty());
@@ -276,14 +290,16 @@ fn retail_all02_prisoner_damage_enable_elapsed_wakeup_survives_restore() {
         &rules,
         Some(&map.ini),
     );
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(false));
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     for row in native["houses"].as_array().unwrap() {
         assert_eq!(
-            sim.house_by_country_index(
+            house_by_country_index(
+                &sim.interner,
+                &sim.houses,
                 crate::rules::ruleset::CountryIdx(row["native_country"].as_u64().unwrap() as u16),
                 &rules,
             ),
@@ -291,10 +307,37 @@ fn retail_all02_prisoner_damage_enable_elapsed_wakeup_survives_restore() {
         );
     }
     let cropped = super::tests::trigger_fixture_map(&body);
-    sim.initialize_trigger_definitions(&cropped, &teams, None, None, None);
-    sim.install_team_ai_registry(&teams, &rules);
-    sim.install_authored_cell_trigger_tags(&cropped);
-    sim.classify_map_triggers(&rules);
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &cropped,
+        &teams,
+        None,
+        None,
+        None,
+    );
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &teams,
+        &rules,
+    );
+    install_authored_cell_trigger_tags(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.resolved_terrain,
+        &mut sim.trigger_runtime,
+        &cropped,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
 
     for id in [chain[0], chain[1]] {
         for raw in native["routes"][id]["attachments"].as_array().unwrap() {
@@ -446,7 +489,11 @@ fn retail_all02_prisoner_damage_enable_elapsed_wakeup_survives_restore() {
                     .clone()
             })
             .collect();
-        let rng = candidate.rng_state();
+        let rng = rng_state(
+            &candidate.scenario_rng,
+            &candidate.main_rng,
+            &candidate.mapgen_rng,
+        );
         poll(candidate);
         assert_eq!(
             candidate
@@ -470,7 +517,14 @@ fn retail_all02_prisoner_damage_enable_elapsed_wakeup_survives_restore() {
                     .contains_key(&TagAttachment::Object(id))
             );
         }
-        assert_eq!(candidate.rng_state(), rng);
+        assert_eq!(
+            rng_state(
+                &candidate.scenario_rng,
+                &candidate.main_rng,
+                &candidate.mapgen_rng
+            ),
+            rng
+        );
         candidate.process_pending_delete_with(&rules, &mut FrameEffects::default(), 1, false);
         assert!(!candidate.trigger_runtime.has_live_tag(source_tag));
         assert!(!candidate.trigger_runtime.has_live_tag(wake_tag));
@@ -478,7 +532,17 @@ fn retail_all02_prisoner_damage_enable_elapsed_wakeup_survives_restore() {
         assert!(candidate.trigger_runtime.trigger(wake_live).is_none());
         candidate.session.set_binary_frame_for_test(1);
         for &id in &prisoners {
-            candidate.mission_host_promote(id, 1, &rules);
+            mission_host_promote(
+                &candidate.substrate.occupancy,
+                &mut candidate.substrate.entities,
+                &candidate.interner,
+                &candidate.houses,
+                candidate.resolved_terrain.as_ref(),
+                candidate.session.binary_frame(),
+                id,
+                1,
+                &rules,
+            );
             let mission = candidate
                 .substrate
                 .entities

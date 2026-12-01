@@ -17,9 +17,15 @@ use crate::sim::command::Command;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::movement::foot_navigation_coordinate;
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::Simulation;
+use crate::sim::world::greatest_threat_represented;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::order_actor_admits;
+use crate::sim::world::order_object_token_admits;
+use crate::sim::world::path_grid_snapshot;
 
 const OWNER: &str = "Americans";
 
@@ -74,7 +80,7 @@ fn arena(rules: &RuleSet) -> (Simulation, PathGrid) {
             .register(HouseState::new(id, side, None, true, 0, 10));
     }
     let grid = crate::sim::arena_fixture::flat_arena(&mut sim, rules);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     (sim, grid)
 }
@@ -122,8 +128,12 @@ fn spawn_and_board(sim: &mut Simulation, rules: &RuleSet, passenger_type: &str) 
         sim.object_type(entity(sim, passenger).type_ref(), rules)
             .is_some()
     );
-    assert!(sim.order_actor_admits(passenger));
-    assert!(sim.order_object_token_admits(ifv));
+    assert!(order_actor_admits(&sim.substrate.entities, passenger));
+    assert!(order_object_token_admits(
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        ifv
+    ));
     assert!(sim.apply_command(
         OWNER,
         &Command::clicked_mission(
@@ -139,7 +149,7 @@ fn spawn_and_board(sim: &mut Simulation, rules: &RuleSet, passenger_type: &str) 
         Some(ifv)
     );
     // Walk to the occupied transport cell through the production entry path.
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     for _ in 0..240 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 33);
         if entity(sim, passenger)
@@ -183,7 +193,8 @@ fn unload_at_clear_exit(sim: &mut Simulation, rules: &RuleSet, ifv: u64, passeng
                 // FootClass::RemoveFirstPassenger 4DE710 resets the gunner before
                 // UnitClass::Mission_Unload attempts the passenger's Unlimbo.
                 assert_selection(sim, ifv, (0, 0));
-                let position = exit_cell_position(sim, departing, exit.0, exit.1, 0);
+                let position =
+                    exit_cell_position(&sim.substrate.entities, departing, exit.0, exit.1, 0);
                 reveal_unloaded_passenger(
                     sim,
                     rules,
@@ -392,7 +403,18 @@ fn retail_vehicle_enter_keeps_live_transport_target() {
             .spawn_object(passenger_type, OWNER, 16, 14, 64, rules)
             .unwrap();
         assert!(crate::sim::passenger::can_enter_transport(
-            &sim, rules, passenger, transport
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            rules,
+            passenger,
+            transport
         ));
         assert!(sim.apply_command(
             OWNER,
@@ -466,7 +488,18 @@ fn retail_tanks_scatter_after_their_transport_is_destroyed() {
     for _ in 0..2 {
         let passenger = sim.spawn_object("MTNK", OWNER, 16, 14, 64, rules).unwrap();
         assert!(crate::sim::passenger::can_enter_transport(
-            &sim, rules, passenger, transport
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            rules,
+            passenger,
+            transport
         ));
         assert!(sim.apply_command(
             OWNER,
@@ -577,7 +610,18 @@ fn retail_loaded_ifv_survives_transport_snapshot_unload_and_reentry() {
         serde_json::to_value(entity(&sim, ifv).passenger_role().cargo().unwrap()).unwrap();
     let boat = sim.spawn_object("LCRF", OWNER, 16, 19, 64, rules).unwrap();
     assert!(crate::sim::passenger::can_enter_transport(
-        &sim, rules, ifv, boat
+        sim.playfield_bounds(),
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.ares_tunnels,
+        rules,
+        ifv,
+        boat
     ));
     assert!(sim.apply_command(
         OWNER,
@@ -639,7 +683,7 @@ fn retail_loaded_ifv_survives_transport_snapshot_unload_and_reentry() {
             DepartureRoute::Vehicle,
             |sim, departing, _| {
                 assert_eq!(departing, ifv);
-                let position = exit_cell_position(sim, departing, 16, 20, 0);
+                let position = exit_cell_position(&sim.substrate.entities, departing, 16, 20, 0);
                 reveal_unloaded_passenger(
                     sim,
                     rules,
@@ -676,7 +720,7 @@ fn retail_loaded_ifv_survives_transport_snapshot_unload_and_reentry() {
         ),
         Some(rules)
     ));
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     for _ in 0..240 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
         if entity(&sim, engineer)
@@ -923,9 +967,32 @@ fn retail_sniper_ifv_guard_scan_uses_its_boarded_weapon_range() {
         crate::sim::arena_fixture::discover(&mut sim, target);
         let owner = entity(&sim, ifv).owner();
         sim.fog.reveal_all_for_owner(owner);
-        let pick = sim
-            .greatest_threat_represented(rules, None, ifv, ScanMission::Guard, None)
-            .and_then(crate::sim::combat::TargetKind::object_id);
+        let pick = greatest_threat_represented(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            rules,
+            None,
+            ifv,
+            ScanMission::Guard,
+            None,
+        )
+        .and_then(crate::sim::combat::TargetKind::object_id);
         assert_eq!(
             pick,
             expected_pick.then_some(target),
@@ -938,8 +1005,32 @@ fn retail_sniper_ifv_guard_scan_uses_its_boarded_weapon_range() {
         // accepting the distant infantry once its longer-range gunner leaves.
         unload_at_clear_exit(&mut sim, rules, ifv, passenger);
         assert_eq!(
-            sim.greatest_threat_represented(rules, None, ifv, ScanMission::Guard, None)
-                .and_then(crate::sim::combat::TargetKind::object_id),
+            greatest_threat_represented(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                rules,
+                None,
+                ifv,
+                ScanMission::Guard,
+                None
+            )
+            .and_then(crate::sim::combat::TargetKind::object_id),
             None,
             "empty IFV Guard scan at {distance} cells"
         );
@@ -1157,7 +1248,7 @@ fn retail_an_amphibious_transport_comes_ashore_for_its_passenger() {
         32,
         (0..32).flat_map(|y| (19..32).map(move |x| (x, y))),
     );
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     let boat = sim.spawn_object("LCRF", OWNER, 23, 16, 64, rules).unwrap();
     let gi = sim.spawn_object("E1", OWNER, 15, 16, 64, rules).unwrap();
     assert!(sim.apply_command(
@@ -1414,12 +1505,26 @@ fn retail_a_refused_move_here_breaks_the_passengers_contact() {
         crate::sim::radio::RadioResponse::Roger
     );
     let at = crate::sim::movement::ground_pose::position_world_coord(&entity(&sim, ifv).position);
-    sim.foot_set_location_marked(
+    foot_set_location_marked(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         gi,
         at,
         rules,
         None,
-        &mut crate::sim::world::FrameEffects::default(),
     );
 
     crate::sim::world::dispatch_foot_mission(
@@ -1464,7 +1569,7 @@ fn retail_a_vehicle_gives_up_on_a_transport_at_sea_that_comes_for_it() {
         32,
         (0..32).flat_map(|y| (19..32).map(move |x| (x, y))),
     );
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     let boat = sim.spawn_object("SAPC", OWNER, 23, 16, 64, rules).unwrap();
     let tank = sim.spawn_object("HTNK", OWNER, 15, 16, 64, rules).unwrap();
     assert!(sim.apply_command(

@@ -4,9 +4,12 @@ use crate::rules::retail_ini_fixture::{retail_battle_rules_for_map, retail_ini};
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::sim::components::NavTargetRef;
+use crate::sim::find_nearby_cell::foot_nearby_location;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::retain_process_state_for_load;
 use serde_json::Value;
 
 /// The stock six-member Allied base guard loses four members, then reaches
@@ -44,7 +47,13 @@ fn retail_guard_retreat(ramp: bool) {
         .insert_for_test(crate::sim::house_state::HouseState::new(
             owner, 0, None, false, 0, 10,
         ));
-    sim.install_team_ai_registry(&registry, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     sim.session.set_binary_frame_for_test(100);
     sim.spawn_object("GAPOWR", "Americans", 5, 5, 0, &rules)
         .unwrap();
@@ -63,7 +72,20 @@ fn retail_guard_retreat(ramp: bool) {
         .unwrap();
     }
     let definition = sim.interner.get("08DA30EC-G").unwrap();
-    let team = sim.create_team(definition, Some(owner), &rules).unwrap();
+    let team = create_team(
+        sim.object_placement_scope_depth(),
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.trigger_runtime,
+        definition,
+        Some(owner),
+        &rules,
+    )
+    .unwrap();
     for _ in 0..6 {
         sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
         let state = &sim.team_script_vm.teams[&team];
@@ -161,7 +183,15 @@ fn snapshot_copy(
     let mut restored = GameSnapshot::load_validated(&bytes, 0, 0, sim.session.map_name())
         .unwrap()
         .sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(sim),
+    );
     restored.restore_after_snapshot_load().unwrap();
     restored.rebuild_caches_after_load(
         sim.resolved_terrain.as_ref().unwrap().clone(),
@@ -242,7 +272,23 @@ fn foot_nearby_matches_original_whole_infantry_and_unit_admission() {
             .unwrap();
         set_slopes(&mut sim, row["slope"].as_u64().unwrap() as u8);
         let before_rng = rng(&sim);
-        let result = sim.foot_nearby_location(
+        let result = foot_nearby_location(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
             member,
             pair(&row["source"]),
             pair(&row["target"]),
@@ -334,7 +380,14 @@ fn retreat_building_selection_matches_original_controls() {
             if building["limbo"] == true {
                 entity.lifecycle.set_in_limbo_for_test(true);
             }
-            let actual = sim.team_target_coord(TeamTarget::Object(id)).unwrap();
+            let actual = team_target_coord(
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                TeamTarget::Object(id),
+            )
+            .unwrap();
             assert_eq!(
                 [actual.x, actual.y, actual.z],
                 coords.as_slice(),

@@ -3,6 +3,7 @@
 //! Building hit latch for AI repair.
 
 use super::*;
+use crate::sim::world::greatest_threat_represented;
 
 fn gsi_04_05_attack_frame_rules() -> RuleSet {
     let ini = IniFile::from_str(
@@ -1109,8 +1110,32 @@ fn retail_berserk_gi_targets_its_own_house() {
         .spawn_object("E1", "Russians", 11, 10, 0, &rules)
         .unwrap();
     let scan = |sim: &mut Simulation, mask| {
-        sim.greatest_threat_represented(&rules, None, gi, mask, None)
-            .and_then(crate::sim::combat::TargetKind::object_id)
+        greatest_threat_represented(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            &rules,
+            None,
+            gi,
+            mask,
+            None,
+        )
+        .and_then(crate::sim::combat::TargetKind::object_id)
     };
     let masks = [ScanMission::Guard, ScanMission::Hunt];
     for mask in masks {
@@ -1160,8 +1185,32 @@ fn retail_gi_scan_asks_only_its_own_house_about_allies() {
         );
     };
     let scan = |sim: &mut Simulation, mask| {
-        sim.greatest_threat_represented(&rules, None, gi, mask, None)
-            .and_then(crate::sim::combat::TargetKind::object_id)
+        greatest_threat_represented(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            &rules,
+            None,
+            gi,
+            mask,
+            None,
+        )
+        .and_then(crate::sim::combat::TargetKind::object_id)
     };
     let masks = [ScanMission::Guard, ScanMission::Hunt];
     one_way(&mut sim, "Americans", "Russians");

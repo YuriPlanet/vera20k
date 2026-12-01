@@ -9,6 +9,7 @@ use super::*;
 use crate::rules::sound_ini::SoundRegistry;
 use crate::sim::components::DriveCoord;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
 
 fn boundary<'a>(row: &'a Value, phase: &str, stream: &str) -> &'a str {
@@ -69,7 +70,7 @@ fn stock_e1_feedback_matches_whole_native_receiver_before_audio_service() {
         let mut sim = Simulation::new();
         sim.fog.set_width_for_test(128);
         sim.fog.set_height_for_test(128);
-        sim.intern_rule_type_ids(rules);
+        intern_rule_type_ids(&mut sim.interner, rules);
         let owner = sim.interner.intern("Americans");
         let mut house = HouseState::new(owner, 0, None, true, 0, 10);
         house.set_player_control_for_test(true);

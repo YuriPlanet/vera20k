@@ -8,6 +8,9 @@ use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::sim::ore_growth::{OreGrowthConfig, OreGrowthState};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::team_script_vm::TeamScriptRefusal;
+use crate::sim::trigger_runtime::install_team_ai_registry;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::take_looks;
 
 const DRIVE: &str = "{4A582741-9839-11d1-B709-00A024DDAFD1}";
 
@@ -37,7 +40,7 @@ fn scene_with(scripts: &str, rules: &str) -> (Simulation, RuleSet, InternedId) {
     *sim.ore_growth_state = OreGrowthState::new(32, 32);
     sim.fog.set_width_for_test(32);
     sim.fog.set_height_for_test(32);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("Americans");
     sim.session.set_current_house_for_test(Some(owner));
@@ -50,7 +53,13 @@ fn scene_with(scripts: &str, rules: &str) -> (Simulation, RuleSet, InternedId) {
     ));
     let registry =
         TeamAiIniRegistry::from_sources(&IniFile::from_str(""), &map, RulePolicy::stock_campaign());
-    sim.install_team_ai_registry(&registry, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     (sim, rules, owner)
 }
 
@@ -142,12 +151,12 @@ fn script44_swaps_the_truck_type_only_and_script29_starts_production() {
         .set_for_test(77);
     let team = team(&mut sim, owner, &[loaded, tank]);
     assert!(sim.entities().get(loaded).unwrap().is_voxel());
-    sim.take_looks();
+    take_looks(&mut sim.substrate.entities, &mut sim.substrate.anims);
 
     run(&mut sim, &rules, team);
 
     assert_eq!(
-        sim.take_looks().entities,
+        take_looks(&mut sim.substrate.entities, &mut sim.substrate.anims).entities,
         crate::sim::Touched::Ids(vec![loaded])
     );
     let truck = sim.entities().get(loaded).unwrap();

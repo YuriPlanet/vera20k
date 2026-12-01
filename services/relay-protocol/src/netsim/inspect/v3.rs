@@ -203,6 +203,14 @@ pub fn client_datagram(bytes: &[u8]) -> Result<Datagram, String> {
                 detail = Detail::Uplink(uplink(payload)?);
                 "UPLINK"
             }
+            // VERA: [9][request_id varint][fps u16] (relay README "Speed").
+            9 => {
+                let mut reader = Reader::new(payload, 1);
+                reader.varint("SPEED request_id")?;
+                reader.u16("SPEED fps")?;
+                reader.end("SPEED")?;
+                "SPEED"
+            }
             request => return Err(format!("v3 client request {request} length {length}")),
         },
         kind => {
@@ -403,6 +411,15 @@ pub fn server_datagram(bytes: &[u8]) -> Result<Datagram, String> {
                     reader.end("PAUSE_STATUS v3")?;
                     "PAUSE_STATUS"
                 }
+                // VERA: [16][supported u32][active u32][request_id varint]
+                // (relay README "Speed").
+                16 => {
+                    reader.u32("supported")?;
+                    reader.u32("active")?;
+                    reader.varint("request_id")?;
+                    reader.end("SPEED_STATUS")?;
+                    "SPEED_STATUS"
+                }
                 12 => {
                     let (base, count, records) = decode_pack(payload)?;
                     detail = Detail::Pack {
@@ -475,6 +492,8 @@ const DEPARTURE: u8 = 5;
 const PAUSE: u8 = 9;
 const RATE: u8 = 10;
 const DESYNC: u8 = 11;
+// VERA (relay README "Speed").
+const SPEED: u8 = 13;
 
 /// PACK v2 by §5.2 under every §5.3 rule (1-7, rule 6's four
 /// non-shortest forms included), each record rebuilt into its canonical
@@ -585,7 +604,7 @@ pub fn decode_pack(payload: &[u8]) -> Result<(u64, u8, Vec<PackRecord>), String>
                 canonical.push(paused);
                 canonical.push(reader.u8("source")?);
             }
-            RATE => {
+            RATE | SPEED => {
                 canonical.extend_from_slice(&reader.u16("fps")?.to_le_bytes());
                 canonical.push(reader.u8("source")?);
             }

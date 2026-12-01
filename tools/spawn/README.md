@@ -58,8 +58,9 @@ directories (docs/spawn.md). Nothing here is used by ordinary play.
   ACT seconds into the match (source 1; the others ACT+BOUND). Logs:
   `OUT/pN/browser.log` (console), `OUT/pN/events.jsonl` (lifecycle events,
   whose `match-ended` carries `network_quality`), `OUT/gateway.log`. Exit
-  status 0 means every page ended its match and exited. A `--threads`
-  package is served cross-origin isolated and starts its worker pool;
+  status 0 means every page ended its match and exited. Pages are served
+  cross-origin isolated, since the engine reads the retail files through
+  shared memory; a `--threads` package also starts its worker pool;
   `SIM_THREAD=1|always`, or one value per source (`always,0`), turns on its
   pages' simulation worker (`set_simulation_thread`, docs/sim-thread.md
   "The browser"); it is off by default.

@@ -150,7 +150,11 @@ impl HuntHost for WorldHunt<'_> {
 
     fn target(&mut self) -> bool {
         let entity = self.sim.substrate.entities.get(self.id).unwrap();
-        crate::sim::combat::target_present(entity.attack_target.target(), self.sim)
+        crate::sim::combat::target_present(
+            entity.attack_target.target(),
+            &self.sim.substrate.entities,
+            &self.sim.terrain_objects,
+        )
     }
 
     fn greatest_threat(&mut self, mask: u32) -> Option<TargetKind> {
@@ -162,7 +166,25 @@ impl HuntHost for WorldHunt<'_> {
             },
         };
         crate::sim::world::direct_greatest_threat(
-            self.sim,
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            &mut self.sim.substrate,
+            &self.sim.interner,
+            &self.sim.type_tech_levels,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &self.sim.fog,
+            &self.sim.house_alliances,
+            &self.sim.active_wave_links,
+            &self.sim.team_script_vm,
+            &self.sim.houses,
+            &mut self.sim.scan_batch,
+            self.sim.zone_grid.as_ref(),
+            self.sim.path_grid.as_deref(),
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.overlay_grid.as_ref(),
+            &self.sim.power_states,
             self.rules,
             self.ctx.overlay_registry,
             self.id,
@@ -182,7 +204,11 @@ impl HuntHost for WorldHunt<'_> {
     }
 
     fn queue(&mut self, mission: MissionType) {
-        super::queue_mission(&mut self.sim.substrate, self.id, mission);
+        crate::sim::mission::authority::queue_mission(
+            &mut self.sim.substrate.entities,
+            self.id,
+            mission,
+        );
     }
 
     fn enter_idle_mode(&mut self) {

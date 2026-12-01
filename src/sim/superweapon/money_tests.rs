@@ -8,6 +8,7 @@ use crate::sim::command::Command;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::superweapon;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 use crate::util::save_codec;
 
@@ -40,7 +41,7 @@ fn bound_rules(processed: &ProcessedRulesLayers) -> RuleSet {
 
 fn world(rules: &RuleSet, credits: i32, human: bool) -> (Simulation, InternedId) {
     let mut sim = Simulation::with_seed(0x4D4F_4E45);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.session.set_binary_frame_for_test(100);
     let owner = sim.interner.intern("Americans");
@@ -49,7 +50,15 @@ fn world(rules: &RuleSet, credits: i32, human: bool) -> (Simulation, InternedId)
     sim.session.set_current_house_for_test(Some(owner));
     sim.session.game_options_mut_for_test().super_weapons = true;
     crate::sim::arena_fixture::flat_ground(&mut sim, rules);
-    superweapon::construct_house_supers(&mut sim, rules, owner, false);
+    superweapon::construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        rules,
+        owner,
+        false,
+    );
     (sim, owner)
 }
 
@@ -105,7 +114,8 @@ fn fire(
         rules,
         None,
         &mut FrameEffects::default(),
-    )).is_ok()
+    ))
+    .is_ok()
 }
 
 #[test]
@@ -288,7 +298,26 @@ fn superweapon_money_busy_storm_refuses_without_a_second_charge() {
     let rules = rules("[Storm]\nMoney.Amount=-500\n");
     let (mut sim, owner) = world(&rules, 1000, true);
     let id = ready(&mut sim, &rules, owner, "Storm", false);
-    superweapon::lightning_storm::start(&mut sim, &rules, 180, 250, (3, 3), Some(owner));
+    superweapon::lightning_storm::start(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.interner,
+        &mut sim.session,
+        &mut sim.scenario_rng,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.lighting_sources,
+        &mut sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.power_states,
+        &mut sim.lightning_storm,
+        &sim.psychic_dominator,
+        &rules,
+        180,
+        250,
+        (3, 3),
+        Some(owner),
+    );
     sim.sound_events.clear_for_test();
     let before = sim.state_hash();
     assert!(!fire(&mut sim, &rules, owner, id, (10, 10)));

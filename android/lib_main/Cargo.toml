@@ -24,8 +24,10 @@ default = ["dev-overlays"]
 dev-overlays = ["vera20k/dev-overlays"]
 
 [target.'cfg(target_os = "android")'.dependencies]
-# The client, for entry::run_with_loop and the App it drives.
-vera20k = { path = "..", default-features = false }
+# The client, for entry::run_with_loop and the App it drives, with the
+# fallback fonts the map-picture helper leaves out. Named here rather than in
+# `default`, so a shipped `--no-default-features` build keeps them.
+vera20k = { path = "../..", default-features = false, features = ["ui-fonts"] }
 # The JNI-facing activity type winit takes from the loader.
 android-activity = { version = "=0.6.0", default-features = false, features = ["game-activity"] }
 # Same version and default-feature set as the client's dependency; the Android

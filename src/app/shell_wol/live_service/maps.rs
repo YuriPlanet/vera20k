@@ -15,7 +15,6 @@ use crate::util::time::{Duration, Instant};
 use anyhow::{Result, anyhow, ensure};
 use std::path::PathBuf;
 use std::sync::Arc;
-use winit::window::Window;
 /// The lobby's map transfer chunk (docs/lobby-protocol.md, `map_upload`):
 /// each chunk but a transfer's last holds exactly this many bytes, which
 /// [`Transfer::append_chunk`] alone checks.
@@ -149,7 +148,7 @@ pub(super) fn watch(service: &mut LiveService, match_id: String) {
 
 pub(super) fn cancel(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     session: &MatchSession,
     service: &mut LiveService,
 ) {
@@ -231,7 +230,7 @@ impl Transfers {
     fn fail(
         &mut self,
         frontend: &mut FrontendState,
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         renderer: &RendererState,
@@ -598,7 +597,7 @@ impl Transfers {
     fn heard_available(
         &mut self,
         frontend: &mut FrontendState,
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
         renderer: &RendererState,
@@ -634,7 +633,7 @@ impl Transfers {
     fn finish_resource(
         &mut self,
         frontend: &mut FrontendState,
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
         renderer: &RendererState,
@@ -926,7 +925,7 @@ pub(super) fn response(
 }
 pub(super) fn available(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,

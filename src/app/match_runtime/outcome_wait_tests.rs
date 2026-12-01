@@ -6,7 +6,8 @@ use crate::sim::intern::InternedId;
 use crate::sim::runtime::SimRuntime;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::world::{
-    FrameClient, FrameEffects, OutcomeWaitBoundary, Simulation, SoundBoundary, TickLane,
+    ClientWorld, FrameClient, FrameEffects, OutcomeWaitBoundary, Simulation, SoundBoundary,
+    TickLane,
 };
 use std::cell::{Cell, RefCell};
 
@@ -29,7 +30,7 @@ impl FrameClient for PausedOutcome<'_, '_> {
 impl crate::sim::world::SoundBoundary for PausedOutcome<'_, '_> {
     fn consume(
         &mut self,
-        sim: &Simulation,
+        sim: ClientWorld<'_>,
         rules: &crate::rules::ruleset::RuleSet,
         events: &[crate::sim::world::SimSoundEvent],
     ) {

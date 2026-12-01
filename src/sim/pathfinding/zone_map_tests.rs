@@ -16,6 +16,8 @@ use crate::rules::locomotor_type::MovementZone;
 use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind, BridgeRuntimeState};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::pathfinding::PathGrid;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::rebuild_zone_grid;
 
 fn tiny_hierarchy() -> ZoneHierarchy {
     let mut level2 = ZoneLevelGraph::new(1);
@@ -413,7 +415,15 @@ fn gsi_04_06_simulation_rebuild_initializes_zone_grid() {
     let mut sim = crate::sim::world::Simulation::new();
     *sim.resolved_terrain = Some(terrain);
 
-    sim.rebuild_zone_grid(&path_grid);
+    rebuild_zone_grid(
+        sim.playfield_bounds(),
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &path_grid,
+    );
 
     let normal = sim
         .zone_grid
@@ -469,7 +479,15 @@ fn gsi_04_06_simulation_detects_class_only_change_with_identical_pathgrid() {
     let path_grid = PathGrid::from_resolved_terrain(&terrain);
     let mut sim = crate::sim::world::Simulation::new();
     *sim.resolved_terrain = Some(terrain);
-    sim.rebuild_zone_grid(&path_grid);
+    rebuild_zone_grid(
+        sim.playfield_bounds(),
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &path_grid,
+    );
     assert_ne!(
         sim.zone_grid
             .as_ref()
@@ -482,7 +500,15 @@ fn gsi_04_06_simulation_detects_class_only_change_with_identical_pathgrid() {
 
     sim.resolved_terrain.as_mut().unwrap().cells_mut_for_test()[0].zone_type =
         zone_class::CRUSHABLE;
-    sim.rebuild_zone_grid(&path_grid);
+    rebuild_zone_grid(
+        sim.playfield_bounds(),
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &path_grid,
+    );
 
     let zones = sim.zone_grid.as_ref().unwrap();
     assert_eq!(

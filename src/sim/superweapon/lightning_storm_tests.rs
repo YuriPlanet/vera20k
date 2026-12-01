@@ -32,6 +32,7 @@ use crate::sim::power_system::PowerState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioLightingProfile;
 use crate::sim::superweapon::cell_receiver_tests::test_terrain_cell;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use serde_json::Value;
 
@@ -163,7 +164,7 @@ fn fixture_world(
     player: Option<usize>,
 ) -> (Simulation, Vec<InternedId>) {
     let mut sim = Simulation::with_seed(17);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.resolve_rule_animation_lists(rules);
     *sim.scenario_rng = SimRng::new(seed as u64);
@@ -498,7 +499,19 @@ fn storm_start_matches_native_rows() {
             None,
         );
         lightning_storm::start(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.interner,
+            &mut sim.session,
+            &mut sim.scenario_rng,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.power_states,
+            &mut sim.lightning_storm,
+            &sim.psychic_dominator,
             &rules,
             int(&row["duration"]),
             int(&row["deferment"]),
@@ -541,12 +554,59 @@ fn storm_cloud_matches_native_rows() {
         );
         let existing: Vec<AnimId> = (0..int(&row["present"]))
             .map(|_| {
-                super::spawn_super_anim(&mut sim, &rules, "WCCLOUD1", [1000, 1000, 0]).unwrap()
+                super::spawn_super_anim(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    &mut sim.overlay_grid,
+                    &mut sim.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
+                    &rules,
+                    "WCCLOUD1",
+                    [1000, 1000, 0],
+                )
+                .unwrap()
             })
             .collect();
         sim.lightning_storm
             .set_clouds_for_test(existing.clone(), existing.clone());
-        lightning_storm::create_cloud_bolt(&mut sim, &rules, cell);
+        lightning_storm::create_cloud_bolt(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.lightning_storm,
+            &mut sim.alpha_shapes,
+            &rules,
+            cell,
+        );
         assert_globals(&sim, &houses, &row["storm"], row);
         let anims: Vec<AnimId> = sim.anims().map(|(&id, _)| id).collect();
         assert_eq!(lists(&sim, &anims), expected_lists(&row["storm"]), "{row}");
@@ -785,7 +845,25 @@ fn storm_process_matches_native_rows() {
         let mut anims = Vec::new();
         for anim in row["anims_before"].as_array().unwrap() {
             let id = super::spawn_super_anim(
-                &mut sim,
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
                 &rules,
                 anim[0].as_str().unwrap(),
                 triple(&anim[1]),
@@ -890,7 +968,26 @@ fn launched(event: &SimSoundEvent) -> bool {
 fn launch(sim: &mut Simulation, rules: &RuleSet) -> InternedId {
     let owner = sim.interner.intern("Americans");
     let sw_type = charge_super(sim, owner, STORM);
-    assert!(lightning_storm::launch(sim, rules, owner, sw_type, (8, 9)));
+    assert!(lightning_storm::launch(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.interner,
+        &mut sim.session,
+        &mut sim.scenario_rng,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.lighting_sources,
+        &mut sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.power_states,
+        &sim.super_weapons,
+        &mut sim.lightning_storm,
+        &sim.psychic_dominator,
+        rules,
+        owner,
+        sw_type,
+        (8, 9)
+    ));
     owner
 }
 
@@ -1502,12 +1599,15 @@ fn retail_storm_strikes_through_production_frames() {
     click(&mut sim, &rules, americans, STORM, target);
     assert!(!sim.super_weapons[&americans][&sw_type].is_ready);
     assert!(sim.sound_events.iter().any(launched));
-    assert!(lightning_storm::has_deferment(&sim) && !lightning_storm::raging(&sim));
+    assert!(
+        lightning_storm::has_deferment(&sim.lightning_storm)
+            && !lightning_storm::raging(&sim.lightning_storm)
+    );
 
     // The app drains each frame's events; so does this loop.
     let mut warnings = Vec::new();
     let mut frames = 0;
-    while !lightning_storm::raging(&sim) {
+    while !lightning_storm::raging(&sim.lightning_storm) {
         sim.sound_events.clear_for_test();
         step(&mut sim, &rules);
         frames += 1;
@@ -1534,7 +1634,7 @@ fn retail_storm_strikes_through_production_frames() {
     assert!(outage(americans).is_none_or(|(_, duration)| duration == 0));
 
     let mut strikes = 0;
-    while lightning_storm::raging(&sim) {
+    while lightning_storm::raging(&sim.lightning_storm) {
         sim.sound_events.clear_for_test();
         step(&mut sim, &rules);
         frames += 1;
@@ -1791,7 +1891,7 @@ fn ares_storm_starts_with_its_type_keys() {
     sim.lightning_storm
         .set_clouds_for_test(Vec::new(), Vec::new());
     process(&mut sim, 1032);
-    assert!(!lightning_storm::raging(&sim));
+    assert!(!lightning_storm::raging(&sim.lightning_storm));
     assert_eq!(sim.lightning_storm.ares_light(), None);
     assert_eq!(
         sim.session.lighting().selected_profile(),
@@ -1871,7 +1971,25 @@ fn ares_storm_lists_strike_from_half_front_to_back() {
         .into_iter()
         .map(|(x, y)| {
             let id = super::spawn_super_anim(
-                &mut sim,
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
                 &rules,
                 "WCCLOUD1",
                 [x * 256 + 128, y * 256 + 128, 1320],
