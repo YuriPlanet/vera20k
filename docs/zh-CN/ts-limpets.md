@@ -47,14 +47,14 @@ IsLimpetDrone=yes
 - 车辆可以驶入帽贝地雷的牢房，玩家不能命令地雷进行攻击：它会选择自己的目标。
 - `IsLimpetDrone=yes` 车辆将其车身绘制为十帧循环，每个游戏帧一帧，无论它面向哪个方向，并且不绘制炮塔。
 
-Firestorm 2.0证据：`TechnoClass::Fire_At` `0x006301A0`（手臂`0x006301EB..0x0063032A`）； `UnitClass::Get_Max_Speed` `0x00659710` 及其读取器，即gamemd 的 vt+0x38C 读取器（`FootClass::GetCurrentSpeed` `0x004DB1C3`、驱动制动`0x004B10AC`、基地防御威胁分数`0x004D985F`）； `TechnoClass::Look` `0x00638160` (`0x0063829A..0x006382B8`); `TechnoClass::Take_Damage` `0x006325A0` (`0x006326E1`); `TechnoClass::Receive_Message` RADIO_REPAIR (`0x0062ABE1`);车厂入场、`BuildingClass::Receive_Message`（`0x00426B4A`）和`UnitClass::Assign_Destination`（`0x00657EA5`），以及`UnitClass::What_Action`（`0x00656127`）维修车辆的点击测试； `UnitClass::Unlimbo` (`0x0064F83D`)、`UnitClass::AI` (`0x0064E205`) 和无人机的单位 SHP 抽签 (`0x00652F2D`)； `UnitClass::Try_To_Deploy` (`0x00650D9E`) 和`BuildingClass::Mission_Deconstruction` (`0x004309E1`)； `UnitClass::Can_Enter_Cell` (`0x0065570A`); `BuildingClass::What_Action` (`0x0042ECC6`, `0x0042EF65`); `WeaponTypeClass::Allowable_Threat``0x00681150`;读者`WarheadTypeClass::Read_INI` `0x0066EE30`、`BulletTypeClass::Read_INI` (`0x00448027`)、`BuildingTypeClass::Read_INI` `0x00440A40` 和`UnitTypeClass::Read_INI` `0x0065BBA0`。代码：`sim::limpet`。
+Firestorm 2.0证据：`TechnoClass::Fire_At` `0x006301A0`（分支`0x006301EB..0x0063032A`）； `UnitClass::Get_Max_Speed` `0x00659710` 及其读取器，即gamemd 的 vt+0x38C 读取器（`FootClass::GetCurrentSpeed` `0x004DB1C3`、驱动制动`0x004B10AC`、基地防御威胁分数`0x004D985F`）； `TechnoClass::Look` `0x00638160` (`0x0063829A..0x006382B8`); `TechnoClass::Take_Damage` `0x006325A0` (`0x006326E1`); `TechnoClass::Receive_Message` RADIO_REPAIR (`0x0062ABE1`);车厂入场、`BuildingClass::Receive_Message`（`0x00426B4A`）和`UnitClass::Assign_Destination`（`0x00657EA5`），以及`UnitClass::What_Action`（`0x00656127`）维修车辆的点击测试； `UnitClass::Unlimbo` (`0x0064F83D`)、`UnitClass::AI` (`0x0064E205`) 和无人机的单位 SHP 抽签 (`0x00652F2D`)； `UnitClass::Try_To_Deploy` (`0x00650D9E`) 和`BuildingClass::Mission_Deconstruction` (`0x004309E1`)； `UnitClass::Can_Enter_Cell` (`0x0065570A`); `BuildingClass::What_Action` (`0x0042ECC6`, `0x0042EF65`); `WeaponTypeClass::Allowable_Threat``0x00681150`;读者`WarheadTypeClass::Read_INI` `0x0066EE30`、`BulletTypeClass::Read_INI` (`0x00448027`)、`BuildingTypeClass::Read_INI` `0x00440A40` 和`UnitTypeClass::Read_INI` `0x0065BBA0`。代码：`sim::limpet`。
 
 VERA 如何映射它：
 
 - Firestorm 每栋阵营保留 1 位，超过 32 栋阵营就用完；维拉负责保管阵营。
 - Firestorm 有一张地图，是本地玩家的。 VERA 让每个玩家的地图都能看到该玩家的阵营所覆盖的东西，并在帽盖脱落时收回视线。
 - 在新对象出现之前，部署或取消部署会携带帽贝，因此其第一次显示已经包括帽贝玩家。火焰风暴随后复制了它们，并且该玩家在下一次视野更新中看到了新对象。
-- 帽贝手臂在 gamemd 在 FireAt 中进行的第一次测试后运行，因此处于边缘状态的目标不会采取帽贝。普通命令不会向任何人开火。
+- 帽贝分支在 gamemd 在 FireAt 中进行的第一次测试后运行，因此处于边缘状态的目标不会采取帽贝。普通命令不会向任何人开火。
 
 未移植：
 

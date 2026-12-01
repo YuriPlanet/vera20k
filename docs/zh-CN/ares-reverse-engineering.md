@@ -12,17 +12,17 @@ lang: zh-CN
 
 ## 逆向工程
 
-`ReverseEngineersVictims=yes` 建筑物 (BuildingExt::ExtData::ReverseEngineer `10012E00`) 上的受害者地面，其类型在研磨机所有者的 HouseExt `ReverseEngineered` 列表（`+0x34`、HouseExt::ExtData::ReverseEngineer `10022360`）中具有 `CanBeReversed=yes`（默认）记录 `ReversedAs=`（或其自己的类型）：`sim/reverse_engineering.rs`，在 `HouseState::ares_reverse_engineered` 中注明（保存，非空时散列）。当类型之前不可构建时（PrereqValidate `10021B00`、`production::can_build`），将设置 House+1FC。这两个钩子首先在 PerCellProcess Grinding 臂 (`building_entry::foot_per_cell_eaten`) 中运行：
+`ReverseEngineersVictims=yes` 建筑物 (BuildingExt::ExtData::ReverseEngineer `10012E00`) 上的受害者地面，其类型在研磨机所有者的 HouseExt `ReverseEngineered` 列表（`+0x34`、HouseExt::ExtData::ReverseEngineer `10022360`）中具有 `CanBeReversed=yes`（默认）记录 `ReversedAs=`（或其自己的类型）：`sim/reverse_engineering.rs`，在 `HouseState::ares_reverse_engineered` 中注明（保存，非空时散列）。当类型之前不可构建时（PrereqValidate `10021B00`、`production::can_build`），将设置 House+1FC。这两个钩子首先在 PerCellProcess Grinding 分支 (`building_entry::foot_per_cell_eaten`) 中运行：
 
-- `0x5198AD` / `100498D0`（步兵）和`0x73A1BC` / `1004C460`（车辆）：逆向工程；录制时，受害者所有者的玩家会听到`EVA_ReverseEngineeredInfantry`（或`...Vehicle`）和`EVA_NewTechnologyAcquired`，并且研磨机的标签引发事件80（来源受害者），然后是79。然后车辆臂将其劫持者（捕获者InfantryType，Techno `+0x338`）退还给研磨机的所有者（＃368）。
+- `0x5198AD` / `100498D0`（步兵）和`0x73A1BC` / `1004C460`（车辆）：逆向工程；录制时，受害者所有者的玩家会听到`EVA_ReverseEngineeredInfantry`（或`...Vehicle`）和`EVA_NewTechnologyAcquired`，并且研磨机的标签引发事件80（来源受害者），然后是79。然后车辆分支将其劫持者（捕获者InfantryType，Techno `+0x338`）退还给研磨机的所有者（＃368）。
 - requirementsMet (`10021FF0`) 回答对于列出的类型被覆盖：该类型跳过其先决条件、技术水平和阵营列表，但仍然需要工厂和构建限制（`production::requirements_met`，`production::can_build` 询问）。
 - 触发事件78询问触发者之家的列表（`trigger_runtime_ares`）； `SpyEffect.UndoReverseEngineer` (`10012000`) 清空它并设置 House+1FC (`spy_infiltration`)。
 
 ## 仓库单位销售
 
 - FootClass::CanBeSold (`0x004D9E70`) 是 `production::foot_can_be_sold`：一个单位或飞机，其第一个无线电联系是带有 `UnitSell.Get(UnitRepair)` 的建筑物，并且其类型缺少 `Unsellable.Get([General] UnitsUnsellable)` (钩子 `0x4D9EBD`, `10048FD0`)，在该建筑物的停靠坐标的 0x80 轻子内 (钩子 `0x4D9EE1`, `1005CA30`)。
-- 这样一个自己的对象上的销售模式显示 SellUnit（钩子 `0x6929FC`、`10057E70`、`app/input/cursor.rs`），并且单击将 SELL 事件排队（`app/input/commands.rs`、BandBox_LeftUp 的操作 0xD 臂）。
-- 当建筑物位于单位单元格中时，SELL 事件的单位臂（`0x004C6F5A..0x004C6F96`、`world_commands`）调用 On_Sold（`0x004D9F70`、`production::foot_on_sold`，与仓库的计算机销售共享）：`EVA_UnitSold` 和 `SellSound` 用于所有者的玩家、退款、Stun、Limbo、UnInit。
+- 这样一个自己的对象上的销售模式显示 SellUnit（钩子 `0x6929FC`、`10057E70`、`app/input/cursor.rs`），并且单击将 SELL 事件排队（`app/input/commands.rs`、BandBox_LeftUp 的操作 0xD 分支）。
+- 当建筑物位于单位单元格中时，SELL 事件的单位分支（`0x004C6F5A..0x004C6F96`、`world_commands`）调用 On_Sold（`0x004D9F70`、`production::foot_on_sold`，与仓库的计算机销售共享）：`EVA_UnitSold` 和 `SellSound` 用于所有者的玩家、退款、Stun、Limbo、UnInit。
 
 ## 产生现金
 
@@ -50,7 +50,7 @@ Place 钩子（`0x445F80` / `100100B0`，在 `Simulation::grand_opening` 的入�
 | `0x73A1BC` | `1004C460` | UnitClass_UpdatePosition_EnteredGrinder | 移植：`reverse_engineering` |
 | `0x4D9EBD` | `10048FD0` | FootClass_CanBeSold_SellUnit | ported: `production::foot_can_be_sold` |
 | `0x4D9EE1` | `1005CA30` | FootClass_CanBeSold_Dock | ported: `production::foot_can_be_sold` |
-| `0x6929FC` | `10057E70` | DisplayClass_ChooseAction_CanSell | 移植：单位/飞机臂；建筑手臂就是标准答案 |
+| `0x6929FC` | `10057E70` | DisplayClass_ChooseAction_CanSell | 移植：单位/飞机分支；建筑分支就是标准答案 |
 | `0x43FD2C` | `100146E0` | BuildingClass_Update_ProduceCash | ported: `credit_income::produce_cash_step` |
 | `0x4482BD` | `10013D40` | BuildingClass_ChangeOwnership_ProduceCash | ported: `credit_income::produce_cash_on_owner_change` |
 | `0x445F80` | `100100B0` | BuildingClass_Place (UpdateSecretLab `10013700`) | ported: `secret_lab::ares_update_secret_lab` |
@@ -60,4 +60,4 @@ Place 钩子（`0x445F80` / `100100B0`，在 `Simulation::grand_opening` 的入�
 - 移植了RequirementMet的Unbuildable（`Prerequisite.RequiredTheaters`）、`Prerequisite.Negative`（禁止）和`Prerequisite.StolenTechs`（不完整）答案（`docs/ares-prerequisites.md`）；逆向工程复查现在会在记录后询问RequirementsMet，并跳过Incomplete 下面的House+1FC，就像`10022360` 所做的那样。
 - UpdateSecretLab 的三个调试日志行未移植。
 - `ReverseEngineered` 保存类型标识作为类别和规则 ID； Ares 持有类型指针。相当于一个规则注册表中的内容。
-- UpdateSecretLab 是该链的一次 RNG 抽签（上图）；没有手臂脱离。 ProduceCash 计时器是链的计时器写入，并且grinder 的标签事件可以运行触发操作。
+- UpdateSecretLab 是该链的一次 RNG 抽签（上图）；没有分支脱离。 ProduceCash 计时器是链的计时器写入，并且grinder 的标签事件可以运行触发操作。

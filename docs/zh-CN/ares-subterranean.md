@@ -57,12 +57,12 @@ DigOut=...        ; replaces Dig while digging out
 ## VERA20K 拥有它的地方
 
 - `rules/locomotor_type.rs`：隧道 CLSID (`0x007E9A50`) 和 Phobos 别名。 `rules/ruleset.rs`、`rules/rules_type_references.rs`：`TunnelSpeed`（`0x0066EDA9`，构造函数 1.0）和`Dig`（`0x0066A59B`）。 `map/theater.rs`：`AllowBurrowing` (`0x00546177`)。
-- `sim/movement/tunnel_movement.rs`：类状态、计时器、算术和两个绘制查询 — `Draw_Matrix 0x00729B40` (`draw_tilt`) 和 `Z_Adjust 0x00729E50`（`draw_z_adjust`：全深度的 45 个本机 Z 行加上屏幕行中地板下方的所有者深度）。 `app/presentation/instances/foot_depth.rs`将后者输入`FootClass::GetZAdjustment`的运动项，`app/presentation/instances/units.rs`将前者输入`GroundPose`。 `sim/movement/tunnel_process.rs`：Process (`0x00728E30`)、Move_To (`0x00728AF0`)、Stop_Moving (`0x00728C00`)、CellClass 的洞穴测试 (`0x00486FF0`)、Unit setter 的隧道臂 (`0x007427C0`) 和 `AStarAttempt` (`0x00746000`)。
-- 消费者：地下层（`sim/world/display_registry.rs`、`In_Which_Layer 0x0072A1A0`）、视觉角色（`sim/game_entity.rs`、`0x007291D0`）、FIRE_MOVING（`sim/combat/fire_error_world.rs`、`0x0072A1C0`）、地面导航队列臂（`sim/movement/track_path.rs`、`0x007422F7`）、战厂出口（`0x0044DEDD`）和全隧道增援小队抵达地下（`sim/team_script_vm/reinforcements.rs`、`0x0065E2D3..0x0065E404`）。
+- `sim/movement/tunnel_movement.rs`：类状态、计时器、算术和两个绘制查询 — `Draw_Matrix 0x00729B40` (`draw_tilt`) 和 `Z_Adjust 0x00729E50`（`draw_z_adjust`：全深度的 45 个本机 Z 行加上屏幕行中地板下方的所有者深度）。 `app/presentation/instances/foot_depth.rs`将后者输入`FootClass::GetZAdjustment`的运动项，`app/presentation/instances/units.rs`将前者输入`GroundPose`。 `sim/movement/tunnel_process.rs`：Process (`0x00728E30`)、Move_To (`0x00728AF0`)、Stop_Moving (`0x00728C00`)、CellClass 的洞穴测试 (`0x00486FF0`)、Unit setter 的隧道分支 (`0x007427C0`) 和 `AStarAttempt` (`0x00746000`)。
+- 消费者：地下层（`sim/world/display_registry.rs`、`In_Which_Layer 0x0072A1A0`）、视觉角色（`sim/game_entity.rs`、`0x007291D0`）、FIRE_MOVING（`sim/combat/fire_error_world.rs`、`0x0072A1C0`）、地面导航队列分支（`sim/movement/track_path.rs`、`0x007422F7`）、战厂出口（`0x0044DEDD`）和全隧道增援小队抵达地下（`sim/team_script_vm/reinforcements.rs`、`0x0065E2D3..0x0065E404`）。
 - Ares：`rules/ares_techno_type.rs`读取四个键； `sim/movement/tunnel_process.rs` 播放它们（`PlayDigEffects`、Ares.dll `0x100443E0`、钩子`0x728EF0`、`0x7292CF`、`0x7297C4`、`0x7299A9`）并移植空目标修复（`0x1005D500`、钩子`0x72920C`）。第五个钩子 `0x7293DA` 位于 `ProcessDiggingIn` (`0x00729370`) 中，没有任何调用。
 
 ## 未涵盖
 
 - 一名隧道步兵的行动命令。
-- `Draw_Matrix 0x00729B40` 的空闲臂将单位的斜率矩阵 (`0x007559B0`) 乘以面值； VERA 在坡道上绘制一个空闲隧道单位标高。新的驱动器`Force_New_Slope` (`0x00742BE3`)。
+- `Draw_Matrix 0x00729B40` 的空闲分支将单位的斜率矩阵 (`0x007559B0`) 乘以面值； VERA 在坡道上绘制一个空闲隧道单位标高。新的驱动器`Force_New_Slope` (`0x00742BE3`)。
 - 定时挖掘阶段期间的保存会恢复本机加载重新启动它的阶段（`0x0072A150`）。

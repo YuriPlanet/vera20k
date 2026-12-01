@@ -23,12 +23,12 @@ lang: zh-CN
 这是一个有界的发射和初始捕获端口，加上飞行的三个钩子（`Ext/Techno/Hooks.HunterSeeker.cpp`）：
 
 - 高度步长（`FlyRuntime::step_height`）：不是运输船的`HunterSeeker=` Fly在起飞时在`HunterSeeker.EmergeSpeed`爬升，否则在`.AscentSpeed`爬升（1004D930，钩子0x4CDE64），并在`.DescentSpeed`（1004DA20，钩子0x4CDF54）下降，每个都由剩余距离限制。 TechnoType 键（Nullable<int>、`rules::ares_techno_type`）回退到`[General] HunterSeekerAscentSpeed`、`DescentSpeed` 和`EmergeSpeed`（Valueable<int>、0、LoadAfterTypeData 1002A800）。
-- 着陆（1004D8A0，钩子 0x4CE85A，`sim::world::fly_landing`）：HunterSeeker 永远不会着陆。如果没有目标，其着陆回调将运行上面的获取；成功后，苍蝇停止着陆并恢复该类型的飞行高度，猎人断开其第一个无线电联系，排队攻击并开始攻击。
+- 着陆（1004D8A0，钩子 0x4CE85A，`sim::world::fly_landing`）：HunterSeeker 永远不会着陆。如果没有目标，其着陆回调将运行上面的获取；成功后，飞行停止着陆并恢复该类型的飞行高度，猎人断开其第一个无线电联系，排队攻击并开始攻击。
 
 其余航班（`Ext/Techno/Hooks.HunterSeeker.cpp`、`sim::hunter_seeker`）：
 
 - 进程（1004D7A0，钩子0x4CCB84，在排队任务检查之前）：猎人放下一个离开游戏场、被铁幕或正在扭曲的技术目标（Assign_Target（NULL）），并且在没有目标的情况下运行着陆回调的重新获取块。
-- 目标更新（1004DA90，钩子 0x4CD9C8，在 UpdateFlightMotion 中）：苍蝇的目的地跟随目标的 GetCoords 上升到单位地板，并且机身和炮塔面向它。未表示隧道中目标的管坐标。
+- 目标更新（1004DA90，钩子 0x4CD9C8，在 UpdateFlightMotion 中）：飞行的目的地跟随目标的 GetCoords 上升到单位地板，并且机身和炮塔面向它。未表示隧道中目标的管坐标。
 - 水平步骤（1004DC30，挂钩0x4CF3D0）：在其目的地的`HunterSeeker.DetonateProximity`（否则`[General]`）内，带有技术目标的猎人引爆：目标，然后是猎人，获得武器0的伤害和弹头（ReceiveDamage，IgnoreDefenses），然后C4闪光并在猎人处Apply_area_damage，步骤返回0。 `.DescendProximity` FlightLevel 从类型的飞行高度混合到目标的 Z（至少 10）；再往远处看，它会沿着它的正面向前看 10 个格，然后爬回到更高地面上的飞行高度。面向角度使用引擎的面向坐标内核（`facing16_between`），它可能与 YRpp 的 DirStruct 转换存在一个二进制角度单位的差异。
 - 离开地图（1004E050，钩子 0x4D8D95，PerCellProcess 的退出）：猎人在 UnInit 之前用武器 0 击中其技术目标。
 

@@ -66,7 +66,7 @@ PlayerAutoRepel=no               ; the same for a human player
 
 ## 弹药、加特林机枪和战斗
 
-重新加载将`ReloadAmount`（或`EmptyReloadAmount`到空计数）添加到零和`Ammo=`（10047A70，挂钩0x6FB05B），用于单位和步兵重新加载。 `NoAmmoWeapon` 在其顶部开口的手臂（10047AE0，0x6F3410）之后立即回答What_Weapon_Should_I_Use。 Ares 的加特林钩子（1004B6C0，0x70DEBA）使阶段测试读取充电值，因此在玩Ares的游戏中，每个加特林都会提前一次充电，并在上限处重新启动 `Gattling.Cycle` 类型。粉碎 Techno 会使粉碎机收到 `CrushDamage` (1004BCE0, 0x7418AA)。狂暴射击者的重新武装是`ftol(ROF * multiplier)`（1004A3D0，0x6FF28F）。对于人类玩家的 Foot on Guard，`CanPassiveAquire.*` 未从 Foot 的 Greatest_Threat 条目返回任何目标（100491E0，0x4D9920）； `CivilianEnemy` 和`AutoRepel` 跳过Evaluate_Candidate 的passive-house 和Insignificant 门（10049D00、0x6F826E）。飞机烟雾（10047B60，0x415085），损坏火花（1004B760，0x6FACD9），坠毁旋转（10049050，0x4DECAE）和乘客炮塔（1004B320，0x6F9E50）跟随他们的钥匙。
+重新加载将`ReloadAmount`（或`EmptyReloadAmount`到空计数）添加到零和`Ammo=`（10047A70，挂钩0x6FB05B），用于单位和步兵重新加载。 `NoAmmoWeapon` 在其顶部开口的分支（10047AE0，0x6F3410）之后立即回答What_Weapon_Should_I_Use。 Ares 的加特林钩子（1004B6C0，0x70DEBA）使阶段测试读取充电值，因此在玩Ares的游戏中，每个加特林都会提前一次充电，并在上限处重新启动 `Gattling.Cycle` 类型。粉碎 Techno 会使粉碎机收到 `CrushDamage` (1004BCE0, 0x7418AA)。狂暴射击者的重新武装是`ftol(ROF * multiplier)`（1004A3D0，0x6FF28F）。对于人类玩家的 Foot on Guard，`CanPassiveAquire.*` 未从 Foot 的 Greatest_Threat 条目返回任何目标（100491E0，0x4D9920）； `CivilianEnemy` 和`AutoRepel` 跳过Evaluate_Candidate 的passive-house 和Insignificant 门（10049D00、0x6F826E）。飞机烟雾（10047B60，0x415085），损坏火花（1004B760，0x6FACD9），坠毁旋转（10049050，0x4DECAE）和乘客炮塔（1004B320，0x6F9E50）跟随他们的钥匙。
 
 ## VERA20K 拥有它的地方
 
@@ -112,11 +112,11 @@ GetSelfHealAmount (10044E80) 替换了 AI_Update 中的资格虚拟（钩子 0x7
 
 ## 跌倒和运输
 
-ObjectClass_Update_MaxFallRate（10049BA0，钩子 0x5F3FB2）通过 `FallRate.*`（默认 1，也是自由落体）步进每个下落的 Techno，并通过降落伞指针 (+0x88) 而不是 +84 选择手臂；一个没有 TechnoType 的对象（一个燃烧的家伙）无论哪种方式都步骤 1；原版自由落体回放（`drop_as_bomb_oracle_tests`）仅在没有Ares的情况下运行。 `AirRate`单独决定一个空中Foot的身体计数器（100493D0，钩子0x4DA8B2）。 `NoManualUnload` 使单位运输和飞机的自点击不执行任何操作（1004BEF0，0x740031；10048A90，0x417DD2），并拒绝 CanDeploySlashUnload 中的未掩埋运输（10049E70，0x700EEC）； `NoManualEnter` 拒绝乘客行（1004BEA0，0x74031A；100176E0，0x51ED8E）。
+ObjectClass_Update_MaxFallRate（10049BA0，钩子 0x5F3FB2）通过 `FallRate.*`（默认 1，也是自由落体）步进每个下落的 Techno，并通过降落伞指针 (+0x88) 而不是 +84 选择分支；一个没有 TechnoType 的对象（一个燃烧的家伙）无论哪种方式都步骤 1；原版自由落体回放（`drop_as_bomb_oracle_tests`）仅在没有Ares的情况下运行。 `AirRate`单独决定一个空中Foot的身体计数器（100493D0，钩子0x4DA8B2）。 `NoManualUnload` 使单位运输和飞机的自点击不执行任何操作（1004BEF0，0x740031；10048A90，0x417DD2），并拒绝 CanDeploySlashUnload 中的未掩埋运输（10049E70，0x700EEC）； `NoManualEnter` 拒绝乘客行（1004BEA0，0x74031A；100176E0，0x51ED8E）。
 
 ## 类型角色
 
-`IsDesolator` 替换部署的 Guard shim 中的`ImmuneToRadiation=`（100497C0/100497F0，钩子 0x5215F9/0x52138C）和步兵 Mission_Unload 中的 `DESO` ID（10049790，0x51F76D）； `IsCow` 替换了空闲卷中的 `COW` ID（10049740，0x51CE9A），其 EMP 臂不采取任何偏置，并让卷寄存器保持框架。 `IsBomb` 在伞降座舱盖上引发 IsABomb（10047C60，0x5F5ADD）。 `Drain.Local` 植物或排水器从 House 输出中减去有限排水量，而不是将其归零，然后永远不会保持负值（10024690/10024760，挂钩 0x508D32/0x508D4A）。医院或军械库以外的建筑物通过 TechnoClass::Reload（100478E0，钩子 0x43FE8E）重新加载，因此 `ReloadAmount` 和重新加载时钟到达原版访问立即重新填充空弹匣的位置。
+`IsDesolator` 替换部署的 Guard shim 中的`ImmuneToRadiation=`（100497C0/100497F0，钩子 0x5215F9/0x52138C）和步兵 Mission_Unload 中的 `DESO` ID（10049790，0x51F76D）； `IsCow` 替换了空闲卷中的 `COW` ID（10049740，0x51CE9A），其 EMP 分支不采取任何偏置，并让卷寄存器保持框架。 `IsBomb` 在伞降座舱盖上引发 IsABomb（10047C60，0x5F5ADD）。 `Drain.Local` 植物或排水器从 House 输出中减去有限排水量，而不是将其归零，然后永远不会保持负值（10024690/10024760，挂钩 0x508D32/0x508D4A）。医院或军械库以外的建筑物通过 TechnoClass::Reload（100478E0，钩子 0x43FE8E）重新加载，因此 `ReloadAmount` 和重新加载时钟到达原版访问立即重新填充空弹匣的位置。
 
 ## VERA20K 拥有第 2 部分
 

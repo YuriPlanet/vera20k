@@ -145,4 +145,4 @@ AttachEffect.SameSourceOnly=no            ; match only same-source instances
 - `LaserTrail.Type` 保留为原始关键文本：VERA20K 还没有 LaserTrail 目录或路径所有者，因此不会绘制任何路径。
 - `AllowTransfer` 被保留（`Nullable<bool>`、`AllowTransfer.Convert` 并列），但还没有传输站点消耗它。
 - `Duration.ApplyFirepowerMult`按照读者存储它的方式将火力乘数折叠到持续时间中； `ArmorMultiplier` 折叠到目标的装甲上，共享战斗统计数据所有者已经折叠了Ares附件。
-- 按目标传递仅在子弹爆炸和`DamageArea`的普通伤害臂中运行；特殊手臂上的弹头（伊万炸弹、精神控制、时间、运动……）会跳过其针对每个目标的效果和前缀绘制。
+- 按目标传递仅在子弹爆炸和`DamageArea`的普通伤害分支中运行；特殊分支上的弹头（伊万炸弹、精神控制、时间、运动……）会跳过其针对每个目标的效果和前缀绘制。

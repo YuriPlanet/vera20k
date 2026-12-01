@@ -177,7 +177,7 @@ SuperWeapon=EMPulseSpecial
 Primary=EMPulseShell
 ```
 
-**原版电磁脉冲炮。** gamemd 仍然拥有泰伯利亚之阳的电磁脉冲炮作为导弹任务的另一支武器。对于射击类型，建筑物首先向阵营的 NukeTarget 发射武器 0 并排队守卫。然后`EMPulseCannon=`建筑物将其身体转向阵营的EMP目标，并将其枪管转向炮弹的弹道俯仰，在其射击坐标处显示`PULSBALL`，等待32帧，并从其炮塔枢轴发射武器0的炮弹。炮弹以重力给出的距离的发射速度的四分之三开始；以该速度的 1.25 倍重试电弧，否则节距为 0xFA00。然后炮塔=类型的反冲臂和一个主抽选`Report=`声音。最后，桶水平，建筑物回到警卫队。原版数据永远不会到达那里：只有多导弹发射队列导弹，在筒仓上，并且没有原版类型集`EMPulseCannon=`。
+**原版电磁脉冲炮。** gamemd 仍然拥有泰伯利亚之阳的电磁脉冲炮作为导弹任务的另一支武器。对于射击类型，建筑物首先向阵营的 NukeTarget 发射武器 0 并排队守卫。然后`EMPulseCannon=`建筑物将其身体转向阵营的EMP目标，并将其枪管转向炮弹的弹道俯仰，在其射击坐标处显示`PULSBALL`，等待32帧，并从其炮塔枢轴发射武器0的炮弹。炮弹以重力给出的距离的发射速度的四分之三开始；以该速度的 1.25 倍重试电弧，否则节距为 0xFA00。然后炮塔=类型的反冲分支和一个主抽选`Report=`声音。最后，桶水平，建筑物回到警卫队。原版数据永远不会到达那里：只有多导弹发射队列导弹，在筒仓上，并且没有原版类型集`EMPulseCannon=`。
 
 **类型 = EMPulse。** 处理程序以 `SW.MaxCount` 1、`SW.RangeMinimum` 0 和 `SW.RangeMaximum` -1、攻击光标和无 AI 模式开始。发射场是 `EMPulse.Cannons` 中列出的类型的建筑物，无论它提供什么，它都是有活力和有动力的。如果没有这份清单，它就是一座提供`EMPulseCannon=` 的建筑。每个站点的范围是类型的范围，负的最大值或最小值取自武器 0 的 `Range=` 或 `MinimumRange=` 的整个单元格。在`EMPulse.TargetSelf`下不需要目标（不需要操作），并且范围内不需要有任何站点。这次发射设定了阵营的电磁脉冲目标，并在阵营的建筑物中行走。范围内直至`SW.MaxCount`站点（负数：全部），或`EMPulse.Linked`下的任何站点，每个站点都会记住超级和单元格并通过导弹任务进行射击。在`EMPulse.TargetSelf`下，每个武器都在自己的坐标处引爆武器0的子弹。一座非 `EMPulseCannon=` 的登记建筑只会向牢房发射武器 0，然后返回警卫。一门大炮显示超级的`EMPulse.PulseBall`（不允许）并等待它的`EMPulse.PulseDelay`。常见的启动、金钱和触发事件 75/77 与其他新类型一样工作。
 
@@ -186,7 +186,7 @@ Primary=EMPulseShell
 ### 第 4 部分之后仍未包含在内
 
 - `Type=DropPod` 的发布：参见第 5 部分。
-- 一门武器为 0 为 `IsLaser=` 的电磁脉冲炮通过 vt+0x2C8 的激光臂 (`0x0043E968`) 瞄准其炮管； VERA 使用 EMP 臂。当没有电弧到达单位时，原版桶会接受一个未初始化的字；维拉的枪管算作瞄准。
+- 一门武器为 0 为 `IsLaser=` 的电磁脉冲炮通过 vt+0x2C8 的激光分支 (`0x0043E968`) 瞄准其炮管； VERA 使用 EMP 分支。当没有电弧到达单位时，原版桶会接受一个未初始化的字；维拉的枪管算作瞄准。
 - 没有武器0的大炮使原版游戏崩溃（`0x0043E95A`）；维拉把车停了下来。不存在的原版`PULSBALL` 被读取越界；维拉什么也没表现出来。没有`Report=`的原版武器除以零； VERA 不播放任何内容（就像 Ares 的钩子 44D4CA 一样）。
 - 被占用的大炮的炮塔枢轴占据未被占用的武器：不会读取占用者的端口。
 - 建筑施工人员的桶组（`0x0043BA5E`、`0x0043BACB`）未移植；桶从 Unlimbo 离开的地方开始。
@@ -232,6 +232,6 @@ CreateWithDroppod 提供了 Foot gamemd 的 DropPod 运动，搭载在它自己�
 ### 第 5 部分之后仍未包含在内
 
 - 负的 DropPod 计数本机会循环约 2^32 次尝试；维拉什么也没做。
-- CreateWithDroppod 的 SetDestination 仅运行 Foot tail（NavCom 和 pod 的 Move_To），而不运行类 setter 的序言； `Teleporter=` 单位的设定臂未被占用。它的 See(0, 0) 重复了 Unlimbo 的揭示。
+- CreateWithDroppod 的 SetDestination 仅运行 Foot tail（NavCom 和 pod 的 Move_To），而不运行类 setter 的序言； `Teleporter=` 单位的设定分支未被占用。它的 See(0, 0) 重复了 Unlimbo 的揭示。
 - 当吊舱飞行时，Is_Moving、层和任务的 Move_To 到达脚自己的Locomotor，该Locomotor本身保持悬浮状态并且未被询问；发现空中目标的守卫可以留下驾驶目的地。
 - 超过 `DropPod=` 末尾的着陆（没有项目 0，或者远端条目没有项目 1）本身读取超出范围； VERA 显示没有 pod。

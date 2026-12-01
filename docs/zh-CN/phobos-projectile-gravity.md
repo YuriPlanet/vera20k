@@ -36,5 +36,5 @@ Retail 会在弹道弹需要的地方加载整数`[General] Gravity=` (`Rules+0x
 ## 残差
 
 - `TechnoClass_FireAngle_6FDA00_ApplyGravity` (`0x006FDAA6`)：VERA20K 不会移植`TechnoClass` 虚拟`+0x2C8` (`0x006FDA00`)，因此该站点没有自身的重力。
-- `BuildingClass_Mission_Missile_ApplyGravity`（`0x0044D074`、`0x0044D264`、`0x0044D2AE`）：这些位于 Mission_Missile 的非发射井臂中，VERA20K 不移植（`sim/world/techno_ai/building_missile.rs`）。
+- `BuildingClass_Mission_Missile_ApplyGravity`（`0x0044D074`、`0x0044D264`、`0x0044D2AE`）：这些位于 Mission_Missile 的非发射井分支中，VERA20K 不移植（`sim/world/techno_ai/building_missile.rs`）。
 - `Gravity=` 浮点解析使无限（例如 `1e39`）计数为未设置。 Phobos 将通过其 x87 算法计算无穷大。

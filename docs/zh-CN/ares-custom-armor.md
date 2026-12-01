@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-在每个版本 ([Ares](ares.md)) 中，发布 `ares.mix` 的游戏会注册 `[ArmorTypes]`、绑定对象 `Armor` 名称，并读取弹头 `Versus.<name>` 及其 `.ForceFire`、`.Retaliate` 和 `.PassiveAcquire` 开关。其他游戏保留了原来的十一个盔甲名称和原始的本地诗篇阅读器。
+在每个版本 ([Ares](ares.md)) 中，发布 `ares.mix` 的游戏会注册 `[ArmorTypes]`、绑定对象 `Armor` 名称，并读取弹头 `Versus.<name>` 及其 `.ForceFire`、`.Retaliate` 和 `.PassiveAcquire` 开关。其他游戏保留了原来的十一个盔甲名称和原始的本地Verses阅读器。
 
 保留的规则注册表拥有排序的装甲目录。每种加工类型都有自己的护甲指数；每个弹头都拥有其独立的Ares向量。规则集公开了不可变的预测，普通伤害、估计、武器选择、火力准入、报复、威胁评分和地形接收器读取相同的有效弹头/装甲记录。原始的原始弹头阵列不是由Ares的独立矢量填充的。
 

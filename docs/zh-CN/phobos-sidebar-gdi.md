@@ -21,7 +21,7 @@ Sidebar.GDIPositions=         ; boolean
 
 ## 雷达
 
-`RadarClass::Init_For_House @ 0x00652E90` 读取相同的标志并在 `0x00652EB9` 处分支。双臂写入MapAreaX 16（`0x00652ECF`，`0x00652F13`）；它们的区别仅在于两个顶部按钮，形状 X + `0xB` / `0xE` 处的 DIPLOBTN 和形状 X + `0x53` / `0x56` 处的 OPTBTN，顶部形状 Y + `4` / `5`。两个表的雷达孔径（来自 `One_Time @ 0x00652CF0` 的 MapAreaX 16、MapAreaY 49）相同； `RebuildRadarSurfaces` (`0x006546FD`) 和`RadarClass::Draw` (`0x00653427`) 放置其中的图片。
+`RadarClass::Init_For_House @ 0x00652E90` 读取相同的标志并在 `0x00652EB9` 处分支。双分支写入MapAreaX 16（`0x00652ECF`，`0x00652F13`）；它们的区别仅在于两个顶部按钮，形状 X + `0xB` / `0xE` 处的 DIPLOBTN 和形状 X + `0x53` / `0x56` 处的 OPTBTN，顶部形状 Y + `4` / `5`。两个表的雷达孔径（来自 `One_Time @ 0x00652CF0` 的 MapAreaX 16、MapAreaY 49）相同； `RebuildRadarSurfaces` (`0x006546FD`) 和`RadarClass::Draw` (`0x00653427`) 放置其中的图片。
 
 ## VERA20K 拥有它的地方
 

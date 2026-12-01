@@ -27,10 +27,10 @@ lang: zh-CN
 |---|---|---|
 | `CanMakeStuffUp` | 规则绘制和 90 帧步兵恐慌被移植，写入的值保存在 `AresMadeUpRules` 中，但还没有读取它们：28 个规则字段，大约 110 个读取站点，其中许多是没有模拟的免费功能 | [ares-warhead-residuals.md](ares-warhead-residuals.md) |
 | 电磁脉冲 | LaserFencePost 的栅栏重新计算（0x4533A0，VERA 不构建栅栏部分） | [ares-emp.md](ares-emp.md) |
-| 炼油厂储存 | Weeder 商店、Removed_From_Game 的 keepTiberium 臂、第五个泰矿槽、存储点（0x44D755、0x709B4E）和 `Message.SilosNeeded` 文本（需要 sim-to-client 消息事件） | [ares-tiberium.md](ares-tiberium.md) |
+| 炼油厂储存 | Weeder 商店、Removed_From_Game 的 keepTiberium 分支、第五个泰矿槽、存储点（0x44D755、0x709B4E）和 `Message.SilosNeeded` 文本（需要 sim-to-client 消息事件） | [ares-tiberium.md](ares-tiberium.md) |
 | 壕沟穿越 | 只有仅选择建筑物才能获得光标并单击； Ctrl+Alt 在友方战壕上保持其默认答案； `GarrisonedIn` 未保留 | [ares-building-hooks.md](ares-building-hooks.md) |
 | 风暴区 | 除了切换（覆盖更改，触发操作 40）之外的重新计算写入器以及在风暴期间放置一个部分时，请保留旧的区域类 | [ares-firestorm.md](ares-firestorm.md) |
-| DropPod | 负计数（本机循环约 2^32 次尝试）、SetDestination 的序言和传送器臂、脚自身的Locomotor在吊舱飞行时进行应答、着陆超过 `DropPod=` | 的末端[ares-superweapon-types.md](ares-superweapon-types.md) |
+| DropPod | 负计数（本机循环约 2^32 次尝试）、SetDestination 的序言和传送器分支、脚自身的Locomotor在吊舱飞行时进行应答、着陆超过 `DropPod=` | 的末端[ares-superweapon-types.md](ares-superweapon-types.md) |
 | 猎人探索者 | 隧道内目标的管坐标；面向转换可能会相差一个二进制角度单位 | [ares-hunter-seeker.md](ares-hunter-seeker.md) |
 | 地形火灾 | Finish_Fire_Death 的零生命值树崩溃（致命一击首先移除树），在动画步骤之后运行传播 | [ares-combat-sim-hooks.md](ares-combat-sim-hooks.md) |
 
@@ -70,7 +70,7 @@ Open：一对，其两种类型的 TurretCount 或 IsGattling 不同。 Native �
 
 - 单位艺术仍然需要上面的混合索引枪图。 `Turret=yes` NoSpawnAlt 单位在其 WO 机体 (`0x73B6E3`) 上的炮塔是 [ares-techno-hooks.md](ares-techno-hooks.md) 中的残留物。
 - 技术：伤害火花和烟雾粒子系统列表（`DamageSparksParticleSystems`、`DamageSmokeParticleSystems`；`0x6FAD49`、`0x702894`）。请参阅[ares-techno-hooks.md](ares-techno-hooks.md)。
-- 侧边栏和屏幕：观察者条形艺术（`0x6AA0CA`、`0x6AA164`；[ares-country-presentation.md](ares-country-presentation.md)）、金钱超级武器工具提示（`0x6A932B`）。
+- 侧边栏和屏幕：观战者条形艺术（`0x6AA0CA`、`0x6AA164`；[ares-country-presentation.md](ares-country-presentation.md)）、金钱超级武器工具提示（`0x6A932B`）。
 - 调色板：ParticleType 的 `Palette` (`0x62D015`)。请参阅[ares-anim-particles.md](ares-anim-particles.md) 和[ares-bugfixes.md](ares-bugfixes.md)。
 - 音频：磁控管下的移动声音（`0x4DAA68`、`0x7101CF`）、两栖水声（`0x51D799`）以及松散的 WAV 样本和额外的音频包（`0x4016F0`）。
 - Ares 战役菜单（uimd.ini `[UISettings]` `CampaignList`、`Campaign1`..`Campaign4`、战役键 `DebugOnly`/`HoverSound`/`Summary`）和无限的玩家颜色（`[Colors] Count` 以上 8）。 Ares 的默认设置与引擎匹配。请参阅[ares-sidebar-ui-hooks.md](ares-sidebar-ui-hooks.md)。

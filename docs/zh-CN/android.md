@@ -23,7 +23,7 @@ Android 特定的所有内容都位于 `android/` 中：它既是 `vera20k-andro
 | `android/app/src/main/jniLibs/` | 其中`cargo ndk -o` 写为`libvera20k_android.so`。已生成，git 忽略。 |
 | `src/entry.rs` | 启动与桌面二进制文件共享：日志记录、恐慌挂钩、横幅、事件循环、退出状态。 `main.rs` 现在只是 CLI 开关加上对其的调用。 |
 
-库名称必须保持同步：板条箱是`vera20k-android`，因此工件是`libvera20k_android.so`，清单的`android.app.lib_name` 是`vera20k_android`。
+库名称必须保持同步：crate是`vera20k-android`，因此工件是`libvera20k_android.so`，清单的`android.app.lib_name` 是`vera20k_android`。
 
 ## 建筑
 

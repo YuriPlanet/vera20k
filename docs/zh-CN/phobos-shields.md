@@ -77,7 +77,7 @@ Phobos安装的钩子`0x701900+0x6`运行在`TechnoClass::ReceiveDamage`的入�
 
 - 盾牌只有在有点数并且在线时才会吸收；扭曲的物体、零数据包、`Immune`/`TypeImmune` 目标和活动的铁幕/力盾保持命中不变。 VERA 没有 Ares `PenetratesIronCurtain` 阅读器，因此任何活动窗帘都会阻止吸收。
 - `Shield.Penetrate=yes`（受`Shield.Penetrate.Types`约束）会传递整个命中，就像迷幻弹头一样，除非护盾类型设置了`ImmuneToBerserk=yes`。
-- 护盾的伤害使用其自己的装甲：带有允许/禁止名称门的`InheritArmorFromTechno`，否则类型为`Armor=`。 `ApplyArmorMult` 首先除以技术的装甲乘数，就像原生 `GetCurrentArmorMultiplier` 路径一样，然后共享弹头内核应用衰减和护盾装甲的诗句。
+- 护盾的伤害使用其自己的装甲：带有允许/禁止名称门的`InheritArmorFromTechno`，否则类型为`Armor=`。 `ApplyArmorMult` 首先除以技术的装甲乘数，就像原生 `GetCurrentArmorMultiplier` 路径一样，然后共享弹头内核应用衰减和护盾装甲的Verses。
 - `AbsorbPercent`受到护盾的伤害； `PassPercent` 从健康状况中获取它，根据原始接收器值（而不是盾甲内核）进行测量。两个标志都使用这些系数和匹配的弹头覆盖。
 - `ReceivedDamage.Minimum/Maximum`和弹头倍增器夹紧护盾包。
 - 超过剩余点的数据包会破坏护盾。使用`AbsorbOverDamage`，盈余被丢弃；否则，超出点数的原始数据包份额将转换回技术损坏。
@@ -110,7 +110,7 @@ Phobos安装的钩子`0x701900+0x6`运行在`TechnoClass::ReceiveDamage`的入�
 - `sim/combat/world_receiver.rs` / `receiver_call.rs` — 接收器前置级。
 - `sim/world/world_spawn/construction.rs` — 在 techno 构造函数中创建。
 - `app/presentation/ui_overlays.rs` — 屏蔽条命令； `render/selection_overlay.rs` 提供 PIPS/PIPBRD 帧。
-- `app/presentation/lighting.rs` — SHP 体上的屏蔽 `Tint.Color`/`Tint.Intensity` 字和强度，构建绘图/动画和体素体，像 `ApplyCustomTintValues` 一样为观众提供，并由 `Tint.VisibleToHouses` 进行门控。
+- `app/presentation/lighting.rs` — SHP 体上的屏蔽 `Tint.Color`/`Tint.Intensity` 字和强度，构建绘图/动画和体素体，像 `ApplyCustomTintValues` 一样为观战者提供，并由 `Tint.VisibleToHouses` 进行门控。
 
 屏蔽状态被保存，在`phobos-shield-v1`下进行散列，并且保存记录构建能力。没有绑定条目的目录会使对象无屏蔽。
 
@@ -121,7 +121,7 @@ Phobos安装的钩子`0x701900+0x6`运行在`TechnoClass::ReceiveDamage`的入�
 - 自定义`Pips.Background`/每个类型背景名称：仅绘制原版 PIPBRD 条带。
 - 类型缺少 `ShouldUseCellDrawer=` 的建筑槽动画在没有防护罩 `Tint.Intensity` 的情况下保持其单元格发光；它的颜色词仍然带有`Tint.Color`。
 - `IsBrokenAndNonRespawning` 仅从屏蔽类型的 `Respawn=` 门控栏；无法读取可以覆盖它的弹头`Respawn`计时器修改器。
-- 对盾牌的负面打击不会消除攻击者的寄生虫（`ShieldClass.cpp` `ParasiteEatingMe` 手臂）。
+- 对盾牌的负面打击不会消除攻击者的寄生虫（`ShieldClass.cpp` `ParasiteEatingMe` 分支）。
 - `BreakAnim`、`HitAnim`、`HitFlash*`、`IdleAnim*`、`Respawn.Anim` 和 `BreakWeapon`/`Respawn.Weapon` 爆炸：不会产生动画或自火。
 - `SelfHealing.EnabledBy` 和`AllowTransfer`/`AllowTransfer.Convert` 被读取但不被消耗。
 - 类型转换/部署转移（`SyncShieldToAnother`、`ConvertCheck`）和弹头`Shield.Break`、`Shield.BreakAnim`、`Shield.BreakWeapon`、`Shield.HitAnim`、`Shield.SkipHitAnim`、`Shield.HitFlash`、`Shield.AttachTypes`/`RemoveTypes`效果未移植。

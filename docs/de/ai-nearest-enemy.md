@@ -32,4 +32,4 @@ Wenn der Modus Allianzen zulässt (`AlliesAllowed=yes`, wie im Kampf) oder im ko
 - **Die Suche.** Das Haus, das kein Verbündeter, nicht besiegt und nicht passiv ist und dessen Basiszentrum dem des suchenden Hauses am nächsten liegt, erhält den Wutpunkt. Ebenso nahegelegene Häuser werden in Hausreihenfolge übernommen. Wenn jeder Kandidat ein Verbündeter ist, bleibt die Wahl des Originals bestehen.
 - **Gleicher Zorn.** Wenn mehrere Häuser den gleichen höchsten Zorn haben, wird dasjenige mit der näheren Basismitte zum Feind und nicht das frühere.
 
-Höhere Wut gewinnt immer noch: Ein Computerspieler wendet sich gegen denjenigen, der ihn am meisten verletzt, und kehrt zu seinem nächsten Feind zurück, wenn die Wut nachlässt. Als am weitesten entfernt gilt ein Haus ohne Basiszentrum. Es wird keine zufällige Ziehung ausgegeben.
+Höhere Wut gewinnt immer noch: Ein Computerspieler wendet sich gegen denjenigen, der ihn am meisten verletzt, und kehrt zu seinem nächsten Feind zurück, wenn die Wut nachlässt. Als am weitesten entfernt gilt ein Haus ohne Basiszentrum. Es wird kein Zufallszug verbraucht.

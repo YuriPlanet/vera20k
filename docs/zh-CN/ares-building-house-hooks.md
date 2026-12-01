@@ -94,7 +94,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `459C03` | BuildingClass_CanBeSelectedNow_MassSelectable | `10013CF0` | ported: `MassSelectable` band selection (`ObjectType::band_selectable`) |
 | `4A8FF5` | MapClass_CanBuildingTypeBePlacedHere_Ignore | `10014890` | 移植：NoBaseNormal 交付仍然服务于 BuildOffAlly (`is_within_build_area`) |
 | `51E4ED` | InfantryClass_GetActionOnObject_EngineerRepairable | `10014850` | 较早移植 |
-| `51FA82` | InfantryClass_GetActionOnCell_EngineerRepairable | `10014810` | 不适用：What_Action_OnCell (0x51F953..0x51FAAB) 的雾化构建臂未移植 |
+| `51FA82` | InfantryClass_GetActionOnCell_EngineerRepairable | `10014810` | 不适用：What_Action_OnCell (0x51F953..0x51FAAB) 的雾化构建分支未移植 |
 | `709B4E` | TechnoClass_DrawPipscale_SkipSkipTiberium | `100148B0` | 剩余：存储点数 (ares-tiberium.md) |
 | `7376D9` | UnitClass_ReceivedRadioCommand_DockUnload_Facing | `10014970` | 较早移植 |
 | `73DF66` | UnitClass_Mi_Unload_DockUnload_Facing | `10014910` | 较早移植 |
@@ -241,8 +241,8 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `553D06` | LoadProgressMgr_Draw_LSBrief | `1001DF70` | 较早移植 |
 | `69B670` | HTExt_PickRandom_AI | `1001DD30` | 等价：加权AI随机国家 |
 | `69B774` | HTExt_PickRandom_Human | `1001DD50` | 等效：加权人类随机国家 (`skirmish_session`) |
-| `6AA0CA` | StripClass_Draw_DrawObserverBackground | `1001E160` | 剩余：观察者脱衣舞艺术（ares-country-presentation.md：仅限原版图片） |
-| `6AA164` | StripClass_Draw_DrawObserverFlag | `1001E1E0` | 残差：观察者带标志（相同） |
+| `6AA0CA` | StripClass_Draw_DrawObserverBackground | `1001E160` | 剩余：观战者脱衣舞艺术（ares-country-presentation.md：仅限原版图片） |
+| `6AA164` | StripClass_Draw_DrawObserverFlag | `1001E1E0` | 残差：观战者带标志（相同） |
 | `72B690` | LoadScreenPal_Load | `1001E0E0` | 较早移植 |
 | `752B70` | 玩嘲讽 | `1001E130` | 先前移植（File.Taunt） |
 
@@ -338,6 +338,6 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `6CC2B0` | SuperClass_NameReadiness | `100356A0` | 较早移植 |
 | `6CC390` | SuperClass_Launch | `100355C0` | 较早移植 |
 | `6CEE96` | SuperWeaponTypeClass_FindIndex | `10035A20` | 等效：自定义 SW `Type=` 名称在 SuperWeaponType 读取器中解析 |
-| `6CEEB0` | SuperWeaponTypeClass_FindFirstOfAction | `100359A0` | 剩余：ICBM 板条箱还带有Ares核型 SW（休眠：原版 NukeSpecial 具有 Action=Nuke） |
+| `6CEEB0` | SuperWeaponTypeClass_FindFirstOfAction | `100359A0` | 剩余：ICBM 木箱还带有Ares核型 SW（休眠：原版 NukeSpecial 具有 Action=Nuke） |
 | `6CEF84` | SuperWeaponTypeClass_GetAction | `10035A40` | 较早移植 |
 | `6D49D1` | TacticalClass_Draw_TimerVisibility | `10035A80` | ported: `SW.TimerVisibility` (`AresSuperWeaponPresentation`) through IsTimerVisible `10032E80` (`sim::superweapon::ares_timer_visible`), asked before the timer lines (`app/presentation/super_timers.rs`) |

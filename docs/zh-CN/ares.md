@@ -39,7 +39,7 @@ Ares=yes
 
 Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在编译时都必须保持工作状态。两个扩展接触一个本机站点的规则和模式位于 [NPatch placeholder](npatch.md#cross-extension-compatibility) 中。
 
-对于普通的选定地图离线加载，Ares Country 加载字段是从保留的 Country 标识中读取的。 `File.LoadScreenPAL`和加载文本颜色在Full_Init之前绑定；后台文件名和 `LoadScreenText` 标签在读取第二个主要国家/地区之后和类型重置之前绑定。加载尝试会保留已解析的调色板直至其退出，而不是重新打开稍后的国家/地区调色板。 CnCNet 的离线路线允许通过同一读取器接收国家/地区，而无需回放缓存的 shell 设置或消耗 PortPool RNG 抽签。活动、观察者和生成地图呈现保留其现有路径；国家/地区行标志和状态使用国家/地区表示链，并且此支持不保证整个框架奇偶性。
+对于普通的选定地图离线加载，Ares Country 加载字段是从保留的 Country 标识中读取的。 `File.LoadScreenPAL`和加载文本颜色在Full_Init之前绑定；后台文件名和 `LoadScreenText` 标签在读取第二个主要国家/地区之后和类型重置之前绑定。加载尝试会保留已解析的调色板直至其退出，而不是重新打开稍后的国家/地区调色板。 CnCNet 的离线路线允许通过同一读取器接收国家/地区，而无需回放缓存的 shell 设置或消耗 PortPool RNG 抽签。活动、观战者和生成地图呈现保留其现有路径；国家/地区行标志和状态使用国家/地区表示链，并且此支持不保证整个框架奇偶性。
 
 对于离线 CnCNet 活动启动，每个游戏都会独立于活动记录 0 传递客户端的显式 `Scenario`，就像上游生成器的 `StartScenario(ScenarioName, 1, 0)` 调用所做的那样。即使其创作的场景不同，保留的第一张唱片也提供了其真实的 CD、最终电影和续集身份。 `CampaignID` 和 `Side` 不选择原版数组条目；空目录在读取种子之前失败。以 Ares 方式读取的游戏也接受字节范围的活动 `Side` 元数据，而任何其他游戏则保留 Side 0/1 准入。这不会更改 VERA 菜单中的指定营销活动。 [native prefix controls](../../tools/input_oracle/campaign_start_prefix.md) 演示文件名/索引/CD 独立性；他们不验证已安装的旧版模组生成器、完整的任务加载或所有下游战役扩展。
 
@@ -59,7 +59,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 - [Finite infantry ammo](../../src/sim/ammo.rs)：Ares的步兵重装调度在分散/射击后缀之前通过共享的技术重装所有者运行，并且每种武器`Ammo`在入场、借记和重装中共享一个计数（`Update_Reload 0x10047980`，`Fire_Ammo 0x10047910`，`CanFire_Ammo 0x100479B0`，借记`0x100441F0`）。
 - 弹头室过滤：`AffectsOwner`（可为空）和`AffectsEnemies`将共享接收器的盟友门扩展到仅动画伤害和普通命中（[reader](../../src/rules/ares_warhead.rs)，安装了Ares `TechnoClass_ReceiveDamage_Abilities 0x1004A950`，`CanTargetHouse 0x10051B70`）。
 - [Fourth and later Side defaults](ares-side-defaults.md)：机组人员、工程师、技术员、伪装、幸存者除数、AI基地防御和计数、伞降列表/飞机、降落伞动画、工具提示和消息颜色以及注册端AI触发令牌。得分屏幕、对话背景和猎人探索者启动保持独立。
-- [Country presentation](ares-country-presentation.md)：`File.Flag`、`MenuText.Status`、`File.Taunt`、`ListIndex`、随机/AI 选择权重、ParentCountry 继承以及 shell/Co-Op 标志和状态消费者。观察者艺术被保留，但还没有渲染器。
+- [Country presentation](ares-country-presentation.md)：`File.Flag`、`MenuText.Status`、`File.Taunt`、`ListIndex`、随机/AI 选择权重、ParentCountry 继承以及 shell/Co-Op 标志和状态消费者。观战者艺术被保留，但还没有渲染器。
 - [Paradrop overrides](ares-country-paradrop.md)：超级武器自己的`ParaDrop.*` 飞机（也包括车辆），然后是国家的`ParaDrop.Types`、`.Num`、`.Aircraft` 和`Parachute.Anim` 在SideExt 值前面。
 - [Country AI power plants](ares-country-powerplants.md)：`AI.PowerPlants=`以及人工智能在拼接一株植物时可以构建的植物之间的绘制。
 - [Generic production prerequisites](ares-prerequisites.md)、`Prerequisite.Lists`、`Prerequisite.Negative`、`Prerequisite.RequiredTheaters` 和 `Prerequisite.StolenTechs`。
@@ -114,7 +114,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 
 Rust 移植是个人 VERA20K 的贡献； GitHub 用户名命名承载每个链的合并拉取请求：
 
-- **zzzzzzzh123** - 选择加入构建功能本身、EMP（及其动力防御臂）、水/陆类型转换和脚本 68、自定义装甲、补充字符串表、每种类型的建筑调色板、EVA 语音标签、国家/地区加载艺术和文本、通用生产先决条件、`FactoryOwners`、车辆驾驶员和 KillDriver、扩展 IFV 模式、类型选择组、NoManualFire、Ares AttachEffect 链（地面弹头效果、附加装甲/火力/速度/重装、自附加斗篷效果、强制隐形、动画弹头和资产、弹头阵营过滤）、猎手、阵营生存、零费用和初始/虚拟超级武器充电、扩展阵营盟友列表、步兵重装和每种武器弹药成本、每种类型的促销声音和击杀赏金。
+- **zzzzzzzh123** - 选择加入构建功能本身、EMP（及其动力防御分支）、水/陆类型转换和脚本 68、自定义装甲、补充字符串表、每种类型的建筑调色板、EVA 语音标签、国家/地区加载艺术和文本、通用生产先决条件、`FactoryOwners`、车辆驾驶员和 KillDriver、扩展 IFV 模式、类型选择组、NoManualFire、Ares AttachEffect 链（地面弹头效果、附加装甲/火力/速度/重装、自附加斗篷效果、强制隐形、动画弹头和资产、弹头阵营过滤）、猎手、阵营生存、零费用和初始/虚拟超级武器充电、扩展阵营盟友列表、步兵重装和每种武器弹药成本、每种类型的促销声音和击杀赏金。
 - **baixiong443** — GenericWarhead、超级武器建造门、单级和两级超级武器费用和奖励、UnitDelivery 和 INI 包含和继承（带有 ra2-mono 的 `IniFile` 改编）。
 - **1372704087** — 第四方通过 SideExt、国家/地区演示、国家/地区空降覆盖和国家/地区 AI 发电厂以及继承的 INI 扩展预算进行默认设置。
 - **hrusten** — Ares超级武器面具/AI 模式本机读者遍历、赏金标签的本机插槽以及在加载游戏后仍能保存的辐射衰变时钟修复。

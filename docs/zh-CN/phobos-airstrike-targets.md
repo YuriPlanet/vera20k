@@ -37,7 +37,7 @@ AirstrikeTargets=buildings    ; none|infantry|units|buildings|aircraft|all
 - `rules/airstrike_targets.rs` — 位设置、其名称列表和飞机读取单位规则。
 - `rules/warhead_type.rs` — `AirstrikeTargets=` 读取。
 - `rules/object_type.rs` — `AllowAirstrike=` 读取及其两个解析助手（光标和武器选择）。
-- `sim/combat/combat_weapon.rs` — 武器选择的手臂 I。
+- `sim/combat/combat_weapon.rs` — 武器选择的分支 I。
 - `sim/combat/fire_error.rs` — `CanFire` 门。
 - `sim/world/airstrike_aircraft.rs` — 对象与单位的目标。
 - `sim/airstrike.rs` — 指定线的大楼大门。

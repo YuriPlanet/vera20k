@@ -52,7 +52,7 @@ EngineerAlwaysCaptureTech=yes
 ## 未涵盖
 
 - 一对具有不同基础的瓦砾阻止了Ares，导致了致命的错误； VERA 记录它并删除链接。
-- `EngineerRepairable` (`0x51FA82`) 的雾状建筑单元格臂没有 VERA 对应物。 RepairTrench (`0x5E`) 和 EngineerDamage (`0x57`) 光标位于 [ares-cursors.md](ares-cursors.md) 中。
+- `EngineerRepairable` (`0x51FA82`) 的雾状建筑单元格分支没有 VERA 对应物。 RepairTrench (`0x5E`) 和 EngineerDamage (`0x57`) 光标位于 [ares-cursors.md](ares-cursors.md) 中。
 - 居住者的TechnoExt `GarrisonedIn`（只有Ares战壕可以读取）。
 - `SolidHeight`、`SolidLevel`、`SubjectToBuildings` 和`AlliedSolidTransparency` 属于[line-of-fire chain](ares-line-of-fire.md)。
 - 销售、捕获、降级和电源键：下面的第 2 部分。

@@ -43,5 +43,5 @@ DeactivateDimOperator=0.65 ; ... while missing its Operator
 
 - `EVA_CloakedUnitDetected`/`EVA_SubterraneanUnitDetected` 线和 `[AudioVisual]StealthSpeakDelay`/`SubterraneanSpeakDelay` 线：雷达跟踪器没有 EVA 通道。读取按键；没有台词播放。
 - 声纳脉冲的 TechnoExt SonarTimer 术语 CloakDisallowed。
-- 停用的光标和单击操作（`10044AD0`、What_Action 挂钩和 Building ClickedAction `10016F60` 的停用臂）位于 [ares-techno-hooks.md](ares-techno-hooks.md) 中。
+- 停用的光标和单击操作（`10044AD0`、What_Action 挂钩和 Building ClickedAction `10016F60` 的停用分支）位于 [ares-techno-hooks.md](ares-techno-hooks.md) 中。
 - 捕获时保留棱镜转发的干扰器。 （PoweredBy 的团队解放、静默重选以及 EnableEMPEffect2 `10062980`、DisableEMPEffect2 `10062650` 和 updateSpawnManager `10063070` 的生成/从属管理器更新位于 `sim/powered_by.rs` 中。）

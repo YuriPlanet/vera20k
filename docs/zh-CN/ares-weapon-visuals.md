@@ -63,7 +63,7 @@ IsDetachedRailgun=yes            ; railgun line and system on every shot
 - `sim/combat/electric_bolt.rs`、`render/electric_bolt.rs`：CreateBolt 以及螺栓颜色和粒子挂钩（`10056350`、`100561F0`..`100562C0`）。
 - `sim/combat/world_fire.rs`：分离轨道炮（`1004D0C0`/`1004D0F0`）。
 - `sim/world/mod.rs`、`sim/world/techno_ai.rs`、`sim/wave.rs`：CreateWave (`10055160`)、WaveClass_Update (`100571A0`)、Update_Beam (`10057290`) 和 DamageCell (`10056FA0`)；拥有者的波槽是实体上的TechnoExt+8。
-- `sim/combat/world_fire.rs`：TechnoClass_Fire_OtherWaves (`10056E60`) 的激光臂； `sim/wave.rs` 保存激光类型的构造函数和 Draw_NonMagnetic 几何形状（`0x75E950`、`0x761640`）。
+- `sim/combat/world_fire.rs`：TechnoClass_Fire_OtherWaves (`10056E60`) 的激光分支； `sim/wave.rs` 保存激光类型的构造函数和 Draw_NonMagnetic 几何形状（`0x75E950`、`0x761640`）。
 - `app/presentation/fire_effects.rs`、`render/wave_geometry.rs`、`render/terrain_surface_lines.wgsl`：GetWaveColorData (`10055270`) 和ModifyWaveColor (`10055920`) 作为表面线模式11，以及89999 工作台夹具(`100570B0`)。激光器：Draw_Laser (`0x7609E0`) 为 `WavePolygon::Laser`，带有 WaveClass_Draw_Colors/Draw2/Draw3 (`10057080`/`10057000`/`10057040`) 和 Draw_NodLaser_Details (`10057120`)。
 
 ## 未移植

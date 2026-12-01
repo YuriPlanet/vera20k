@@ -14,7 +14,7 @@ lang: zh-CN
 
 |关键|效果|
 | --- | --- |
-| `File.Flag=` | 每个`Game_GetFlagSurface`（`0x1001DCE0`，补丁站点`0x4E3562`，5字节）消费者的徽章表面：遭遇战/LAN/WOL玩家和对手行，合作得分屏幕，外交行和加载进度行。原版 ID 保留 `usai.pcx` … `yrii.pcx` 和其他 ID `rani.pcx`。名称小写并缩减为 31 字节；空值保留当前文件，`none`/`<none>` 清除它，这会回答`0x4E3567` 处钩子的空表面分支，因此该行显示`rani.pcx`。 HouseType 数组外部的国家/地区索引（观察者或随机行）将选股链保持在`0x4E3579`。 |
+| `File.Flag=` | 每个`Game_GetFlagSurface`（`0x1001DCE0`，补丁站点`0x4E3562`，5字节）消费者的徽章表面：遭遇战/LAN/WOL玩家和对手行，合作得分屏幕，外交行和加载进度行。原版 ID 保留 `usai.pcx` … `yrii.pcx` 和其他 ID `rani.pcx`。名称小写并缩减为 31 字节；空值保留当前文件，`none`/`<none>` 清除它，这会回答`0x4E3567` 处钩子的空表面分支，因此该行显示`rani.pcx`。 HouseType 数组外部的国家/地区索引（观战者或随机行）将选股链保持在`0x4E3579`。 |
 | `MenuText.Status=` | 国家/地区下拉列表中的状态帮助 CSF 键。原版ID保留`STT:PlayerSide*`；其他ID保留`GUI:Unknown`。 |
 | `File.Taunt=` | 嘲讽路径（31 字节；`none` 清除它），用 `~~`（Ares 文档）或 `%02i`（原版默认值）替换为两位数的嘲讽编号。 |
 | `ListIndex=` | 下拉位置；领带保持`[Countries]`秩序。负值会隐藏该行。默认 100。 |
@@ -22,7 +22,7 @@ lang: zh-CN
 | `AIRandomSelectionWeight=` | AI“随机”国家权重。可选：在读取设置它之前，AI 行使用 `RandomSelectionWeight`。 `ParentCountry` 不会复制它。 |
 | `File.ObserverFlag=`, `File.ObserverBackground=`, `File.ObserverFlagAltPalette=` | Retained observer-strip art. Its only consumers are `StripClass_Draw_DrawObserverBackground @ 0x6AA0CA` and `StripClass_Draw_DrawObserverFlag @ 0x6AA164`; VERA's observer strip (`app::presentation::observer_strip`) does not read it yet. |
 
-`ParentCountry=` 在主规则块 (`0x1001C770`) 读取子级的 `File.*` 和 `MenuText.Status` 键后运行一次性副本 (`0x1001BDC0`)，因此父级的旗帜、状态、嘲讽和观察者艺术会覆盖它们。只有复制后读取的公共键（`RandomSelectionWeight`、`AIRandomSelectionWeight`、`ListIndex`）覆盖它； `ListIndex` 成为父级 + 1，除非子级设置它。相同的副本适用于加载屏幕字段。
+`ParentCountry=` 在主规则块 (`0x1001C770`) 读取子级的 `File.*` 和 `MenuText.Status` 键后运行一次性副本 (`0x1001BDC0`)，因此父级的旗帜、状态、嘲讽和观战者艺术会覆盖它们。只有复制后读取的公共键（`RandomSelectionWeight`、`AIRandomSelectionWeight`、`ListIndex`）覆盖它； `ListIndex` 成为父级 + 1，除非子级设置它。相同的副本适用于加载屏幕字段。
 
 常用和未知的默认值是 `HouseTypeExt::Initialize` (`0x1001C0F0`) 处 3.0 DLL 的初始化表，从扩展构造函数调用并以存储的国家/地区 ID 为键； VERA 将其保存在共享`country_loading` 表中。 `0x1001C413` 处的未知分支是 `rani.pcx`、`GUI:Unknown`、`taunts\tauam%02i.wav`、`ls%sobs.shp` 和 `mplsobs.pal`。国家/地区下拉钩子是`hWnd_PopulateWithCountryNames @ 0x4E3A6A`（`.inj`条目后面的Ares函数）：它过滤`Multiplay=yes` +非空`UIName`，删除负`ListIndex`，按`ListIndex`然后`ArrayIndex2`排序，并首先插入`GUI:Random`。
 
@@ -33,12 +33,12 @@ lang: zh-CN
 - `RuleSet::country_flag`、`country_status_key`、`country_taunt_pattern`、`country_list_index`、`country_random_weight`、`country_ai_random_weight` 项目保留的 CountryExt 值。
 - `ui::skirmish_shell::country_choices` 排序/隐藏； `CountryMenuCatalog` 在每个可见国家旁边都有国旗和状态。
 - `SkirmishShellChromeAtlas` 预加载原版标志以及启动规则中的每个自定义`File.Flag`；遭遇战/合作行使用目录名称。
-- `app::loading::pump::loading_row_insignia` 从其自己的 HouseType 索引解析每个加载进度行，`render::loading_screen_chrome` 将该名称解码到尝试的图集中。指数超过 9 的国家/地区的行现在会在原版链没有条目的地方绘制自己的标志；观察者行保留`obsi.pcx`。
+- `app::loading::pump::loading_row_insignia` 从其自己的 HouseType 索引解析每个加载进度行，`render::loading_screen_chrome` 将该名称解码到尝试的图集中。指数超过 9 的国家/地区的行现在会在原版链没有条目的地方绘制自己的标志；观战者行保留`obsi.pcx`。
 - `app::input::taunt`和`SfxPlayer::play_taunt`将嘲讽号码替换为国家模式；缺少的自定义模式仅针对索引 0..9 回退到原版字节映射。
 
 ## 残差
 
-- **观察者艺术**（`File.ObserverFlag`、`File.ObserverBackground`、`File.ObserverFlagAltPalette`）被解析、默认和继承，但没有渲染器使用它。安装的DLL将`StripClass::Draw`内的两个绘图站点挂钩：`0x6AA0CA`（6字节）替代国家的观察者背景SHP，或将PCX位块传输到行原点大小为121x96的侧边栏中；当 `File.ObserverFlagAltPalette` 设置时，`0x6AA164`（6 字节）用调色板索引 9 替换观察者标志 SHP，否则为 0，或者在行原点 + (70, 70) 处位块传输 PCX 45x21。 VERA 的观察带绘制了每个国家的原版图片 (`render::sidebar_chrome` `ObserverArt`)；一个国家/地区自己的 SHP 或 PCX 及其调色板选择，需要在该地图集旁边加载每个国家/地区的图片。只有在 LAN 或有观察者的在线游戏中设置这些键的 Ares mod 才能看到差异。
+- **观战者艺术**（`File.ObserverFlag`、`File.ObserverBackground`、`File.ObserverFlagAltPalette`）被解析、默认和继承，但没有渲染器使用它。安装的DLL将`StripClass::Draw`内的两个绘图站点挂钩：`0x6AA0CA`（6字节）替代国家的观战者背景SHP，或将PCX位块传输到行原点大小为121x96的侧边栏中；当 `File.ObserverFlagAltPalette` 设置时，`0x6AA164`（6 字节）用调色板索引 9 替换观战者标志 SHP，否则为 0，或者在行原点 + (70, 70) 处位块传输 PCX 45x21。 VERA 的观察带绘制了每个国家的原版图片 (`render::sidebar_chrome` `ObserverArt`)；一个国家/地区自己的 SHP 或 PCX 及其调色板选择，需要在该地图集旁边加载每个国家/地区的图片。只有在 LAN 或有观战者的在线游戏中设置这些键的 Ares mod 才能看到差异。
 - PCX 丢失或无法解析的`File.Flag` 离开该行时在 VERA 中没有徽章。当加载失败时，Ares 会清除名称 (`0x1001C7CA..0x1001C7E5`)，因此 gamemd 会看到空表面并回答 `0x4E3567` `rani.pcx` 分支。只有 `none` 键到达此处的该分支。
 - LAN 大厅自己的对等行保留`side_icon: None`，因此这些行函数中剩余的三个`Game_GetFlagSurface` 调用站点（`0x5DB239`、`0x5EA41C`、`0x5EA697`）没有可覆盖的VERA 对应项。
 - 加载行测量调用仍然保留索引0的图标大小（`insignia_measure_size`）；本地路由通过同一个钩子调用，因此清除 America 的 `File.Flag` 的 mod 会改为测量 `rani.pcx`。标签最多移动 1-2 像素。

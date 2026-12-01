@@ -30,7 +30,7 @@ DeformDepth=3    ; levels the middle of a crater sinks, default 1
 DeformRadius=10  ; cells around the hit cell that sink, default 0
 ```
 
-Wenn die Option ausgeschaltet ist, wird keine zusätzliche zufällige Ziehung ausgegeben, es werden keine zusätzlichen Kacheln geladen, dem gespeicherten Spiel oder seinen Prüfungen wird nichts hinzugefügt und Zonen lesen Zellenebenen wie gamemd.
+Wenn die Option ausgeschaltet ist, wird kein zusätzlicher Zufallszug verbraucht, es werden keine zusätzlichen Kacheln geladen, dem gespeicherten Spiel oder seinen Prüfungen wird nichts hinzugefügt und Zonen lesen Zellenebenen wie gamemd.
 
 ## Wie eine Delle entsteht
 

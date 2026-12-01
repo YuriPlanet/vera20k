@@ -18,9 +18,9 @@ InfantryAutoDeploy=false  ; boolean, default no
 InfantryAutoDeploy=       ; boolean, defaults to [General]
 ```
 
-`InfantryClass::Approach_Target @ 0x00522340` 在当前 Doing 上进行拆分：27..30 在 `0x00522378` 处获取部署的手臂，每隔一个值在 `0x0052236E` 处运行脚体并在 `0x00522373` 处返回。那次返回是 RA2 部署检查的位置，这就是尤里的复仇 AI 步兵停止部署的原因。钩`InfantryClass_ApproachTarget_InfantryAutoDeploy` 将其替换为跳回`0x00522378`，因此，一旦脚体完成，未部署的人就会在`0x00522434` 处运行手臂。
+`InfantryClass::Approach_Target @ 0x00522340` 在当前 Doing 上进行拆分：27..30 在 `0x00522378` 处获取部署的分支，每隔一个值在 `0x0052236E` 处运行脚体并在 `0x00522373` 处返回。那次返回是 RA2 部署检查的位置，这就是尤里的复仇 AI 步兵停止部署的原因。钩`InfantryClass_ApproachTarget_InfantryAutoDeploy` 将其替换为跳回`0x00522378`，因此，一旦脚体完成，未部署的人就会在`0x00522434` 处运行分支。
 
-该手臂保持本地人的大门不变：一个电脑阵营（`0x00522378..0x00522386`），`Deployer=`/`DeployFire=`，`DeployFireWeapon=`插槽中的非`AreaFire=`武器，一个触手可及的CanFireAt及其调用者的零无移动参数。移动的Locomotor停止（`ILocomotion+0x48`，其自己的`+0x54C`回调首先运行），步兵`+0x6E4`待部署已武装，并且绘制并丢弃一个场景`RandomRanged(0, 2)`（`0x0052249C..0x005224C1`）； a 停止了一个请求非强制`Do_Action(27)`。对于空目标 (`0x006F77BB`)，CanFireAt 的答案为真，因此脚部身体刚刚清除了目标的人也会通过到达门。
+该分支保持本地人的大门不变：一个电脑阵营（`0x00522378..0x00522386`），`Deployer=`/`DeployFire=`，`DeployFireWeapon=`插槽中的非`AreaFire=`武器，一个触手可及的CanFireAt及其调用者的零无移动参数。移动的Locomotor停止（`ILocomotion+0x48`，其自己的`+0x54C`回调首先运行），步兵`+0x6E4`待部署已武装，并且绘制并丢弃一个场景`RandomRanged(0, 2)`（`0x0052249C..0x005224C1`）； a 停止了一个请求非强制`Do_Action(27)`。对于空目标 (`0x006F77BB`)，CanFireAt 的答案为真，因此脚部身体刚刚清除了目标的人也会通过到达门。
 
 资料来源：`src/Ext/Infantry/Hooks.cpp`、`src/Ext/InfantryType/Body.cpp` 和 `src/Ext/Rules/Body.cpp`（作者：TaranDahl）。
 
@@ -32,6 +32,6 @@ InfantryAutoDeploy=       ; boolean, defaults to [General]
 
 ## 残差
 
-- 部署请求本身属于现有的`Do_Action(27)`所有者；手臂只决定何时询问。
-- 原版规则测试推动静态计算机 GI 的部署；移动臂（停止、待部署、随机范围）遵循引用的指令，无需测试。
+- 部署请求本身属于现有的`Do_Action(27)`所有者；分支只决定何时询问。
+- 原版规则测试推动静态计算机 GI 的部署；移动分支（停止、待部署、随机范围）遵循引用的指令，无需测试。
 - `Get_MissionControl` 和`0x005224A8` 只提供一个被arm 丢弃的指针，因此它没有端口。

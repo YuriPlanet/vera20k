@@ -78,7 +78,7 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x6B7D50` | `1005D0A0` | CountDockedSpawns 使用已完成的停止计时器对死节点进行计数 | 演示：只有点数、NoSpawnAlt 和数字显示屏读取它 |
 | `0x6E20D8` | `1005D150` | DestroyAttached 传递存活下来的接收器而不是循环 | 移植：`trigger_runtime` 操作 32（由`destroy_attached_*` 测试覆盖） |
 | `0x6F661D` | `1005D280` | 一座死建筑的最后一个生命值呈红色 | 介绍 |
-| `0x6F7561` | `1005C450` | InRange 的飞机发射器平面臂（经过普通测试的 AircraftType） | ported: `in_range::direct_reaches` |
+| `0x6F7561` | `1005C450` | InRange 的飞机发射器平面分支（经过普通测试的 AircraftType） | ported: `in_range::direct_reaches` |
 | `0x6FA2C7` | `1005D330` | 敞篷交通工具的乘客不会被动画所吸引 | 介绍 |
 | `0x6FC339` | `1005D200` | 炮手 OpenToppped 运输机的 Temporal 射击需要自己的 TemporalImUsing | 移植：`fire_error` T22（无测试：需要火灾查询装置） |
 | `0x6FCA30` | `1005D2B0` | DecloakToFire：隐形交通工具的乘客回答“隐形” | 移植：`fire_error` T48（未测试） |

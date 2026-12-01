@@ -43,11 +43,11 @@ pTypeExt->ProneSpeed.Get(pType->Crawls ? RulesExt::Global()->ProneSpeed_Crawls
 
 - `rules/ruleset.rs` — `GeneralRules::prone_speed_crawls` / `prone_speed_no_crawls` 和 `RuleSet::prone_speed_for`，首先解析类型值，然后解析标志选择的全局值。
 - `rules/object_type.rs` — `ObjectType::prone_speed`，只读`[InfantryTypes]` 部分，如`InfantryTypeExt` 一样。
-- `sim/infantry.rs` — `apply_prone_speed` 采用解析后的乘数； `None` 逐字节保存原版整数臂。
+- `sim/infantry.rs` — `apply_prone_speed` 采用解析后的乘数； `None` 逐字节保存原版整数分支。
 - `sim/movement/walk_step.rs` — 将其应用于支付脚步的地方，并且 `sim/movement/movement_tick.rs` 从爬行字节使用的同一个 `is_prone_for_damage` 门中为每个俯卧步兵解析一次。
 
 ## 残差
 
 - 乘数应用于 VERA20K 支付一步的地方，而不是在单个本机 `GetMovementSpeed` 端口内；每个询问俯卧步兵步速的消费者都会看到配置的值，但不步行读取该类型速度的调用者却看不到。
-- 非正速度返回不变，保持现有原版臂的警惕；钩子本身会使它们倍增。
+- 非正速度返回不变，保持现有原版分支的警惕；钩子本身会使它们倍增。
 - 速度是整个轻子，就像本地 `int` 当前速度一样。

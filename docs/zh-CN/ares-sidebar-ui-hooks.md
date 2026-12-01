@@ -22,7 +22,7 @@ lang: zh-CN
 ## 残差
 
 - **R1，Ares 战役菜单配置。** 触发器：uimd.ini `[UISettings]` `CampaignList`、`CampaignListSize`、`ShowSummary`、`ShowDebugCampaigns`、`Campaign1` 到 `Campaign4` 以及 `.Image`、`.Palette`、`.Subline`、`.Tooltip` 和规则战役键`DebugOnly`、`HoverSound`、`Summary`。效果：最多四个带有自己的艺术、标题和战役的徽章（Ares默认为盟军和苏联，如引擎中所示，徽章击中区域的宽度为五分之四），或者每个战役的列表，带有摘要、悬停声音和播放按钮。为什么开放：它需要一个uimd.ini `[UISettings]` 阅读器、一个活动扩展、四个标志的 shell 状态（`CampaignSide` 通过七个文件有两个固定变体，包括捕获诊断）和一个列表页面；目前还不存在。
-- **R2，无限的玩家颜色。** 触发：uimd.ini `[Colors]` `Count` 以上 8 个（最多 16 个）、`Slot%d.ColorScheme`、`.Tooltip`、`.DisplayColor` 和 `Observer.*` 键。效果：大厅提供按方案名称选择的`Count`颜色，从`Count`中随机抽取颜色，观察者采用颜色`Count`，`SessionClass`按名称将颜色槽映射到`[Colors]`方案。为什么打开：不存在uimd.ini阅读器，并且引擎自己的列表与Ares的编号不同。 VERA 的大厅从规则 `[SkirmishColors]` ([lobby player colours](skirmish-colors.md)) 中列出最多三十种颜色：前八种保留优先级 0..=7，观察者保留 8，其他采用 9..=30，并且随机颜色保留在前八种，而一种是空闲的。 Ares 将其插槽编号为 0..`Count`-1，为观察者提供 `Count` 并从所有插槽中绘制随机颜色。如果没有 uimd.ini `[Colors]` 部分，Ares 的默认值等于引擎的前八种颜色，下面的每个颜色行都适用它们。
+- **R2，无限的玩家颜色。** 触发：uimd.ini `[Colors]` `Count` 以上 8 个（最多 16 个）、`Slot%d.ColorScheme`、`.Tooltip`、`.DisplayColor` 和 `Observer.*` 键。效果：大厅提供按方案名称选择的`Count`颜色，从`Count`中随机抽取颜色，观战者采用颜色`Count`，`SessionClass`按名称将颜色槽映射到`[Colors]`方案。为什么打开：不存在uimd.ini阅读器，并且引擎自己的列表与Ares的编号不同。 VERA 的大厅从规则 `[SkirmishColors]` ([lobby player colours](skirmish-colors.md)) 中列出最多三十种颜色：前八种保留优先级 0..=7，观战者保留 8，其他采用 9..=30，并且随机颜色保留在前八种，而一种是空闲的。 Ares 将其插槽编号为 0..`Count`-1，为观战者提供 `Count` 并从所有插槽中绘制随机颜色。如果没有 uimd.ini `[Colors]` 部分，Ares 的默认值等于引擎的前八种颜色，下面的每个颜色行都适用它们。
 
 ## 处置
 
@@ -72,7 +72,7 @@ lang: zh-CN
 | `0x734E83` | `10060E80` | CSF_LoadString_1 | `Misc/CSFLoader.cpp` | 移植 | a label starting `NOSTR:` shows the rest of itself, before the table search; `CsfFile::get`/`text` (`ares_literal`), `src/assets/csf_file.rs` |
 | `0x734EC2` | `10060EC0` | CSF_LoadString_2 | `Misc/CSFLoader.cpp` | 移植 | the `MISSING:'label'` text becomes a dynamic string per label instead of a fresh buffer per call; same text, kept to 101 characters (`ares_dynamic_text`, `CsfFile::text`) |
 | `0x6AB773` | `10064520` | SelectClass_ProcessInput_ProduceUnsuspended | `Misc/Gadgets.cpp` | 移植 | `produce_copies`、`src/app/input/sidebar_eva.rs`，由 `sidebar_cameo_press`、`src/app/input/dispatch.rs` 调用：轮班队列五个 PRODUCE 事件 |
-| `0x4E42A0` | `10067000` | GameSetup_GetColorTooltip | `Misc/Interface.PlayerColors.cpp` | 同等 | 八种颜色和观察者的工具提示是`STT:PlayerColor*` (`src/ui/skirmish_shell/state/hit_test.rs`)； `Slot%d.Tooltip` 是残差 R2 |
+| `0x4E42A0` | `10067000` | GameSetup_GetColorTooltip | `Misc/Interface.PlayerColors.cpp` | 同等 | 八种颜色和观战者的工具提示是`STT:PlayerColor*` (`src/ui/skirmish_shell/state/hit_test.rs`)； `Slot%d.Tooltip` 是残差 R2 |
 | `0x4E4556` | `10067200` | hWnd_GetSlotColorIndex | `Misc/Interface.PlayerColors.cpp` | Not applicable | Win32彩色组合框记账； shell 跟踪每一行本身的声明 (`available_color_choices`, `color_claimed_by_other_row`, `src/ui/skirmish_shell/state/combos.rs`) |
 | `0x4E4580` | `10067250` | hWnd_IsAvailableColor | `Misc/Interface.PlayerColors.cpp` | Not applicable | Win32彩色组合框记账； shell 跟踪每一行本身的声明 (`available_color_choices`, `color_claimed_by_other_row`, `src/ui/skirmish_shell/state/combos.rs`) |
 | `0x4E46BB` | `10067270` | hWnd_PopulateWithColors | `Misc/Interface.PlayerColors.cpp` | Not applicable | Win32彩色组合框记账； shell 跟踪每一行本身的声明 (`available_color_choices`, `color_claimed_by_other_row`, `src/ui/skirmish_shell/state/combos.rs`) |
@@ -83,7 +83,7 @@ lang: zh-CN
 | `0x69B69B` | `10066FC0` | GameModeClass_PickRandomColor_Unlimited | `Misc/Interface.PlayerColors.cpp` | 同等 | `ColorCount` 是 8，除非 uimd.ini 说更多，所以平局是 `RandomRanged(0, 7)` 作为 `draw_collision_free_color`，`src/skirmish_launch.rs`；计数 > 8 为残差 R2 |
 | `0x69B7FF` | `100671D0` | Session_SetColor_Unlimited | `Misc/Interface.PlayerColors.cpp` | 同等 | 相同抽签，`resolve_local_color` -> `draw_collision_free_color`，`src/skirmish_launch.rs`；计数 > 8 为残差 R2 |
 | `0x69B949` | `10067090` | Game_ProcessRandomPlayers_ColorsA | `Misc/Interface.PlayerColors.cpp` | 同等 | 人类排的抽签相同，`resolve_human_color`，`src/skirmish_launch.rs`；计数 > 8 为残差 R2 |
-| `0x69B97D` | `100670F0` | Game_ProcessRandomPlayers_ObserverColor | `Misc/Interface.PlayerColors.cpp` | 同等 | 观察者的颜色为 8 = `ColorCount` (`human.slot.color_index = 8`, `src/skirmish_launch.rs`)；计数 > 8 为残差 R2 |
+| `0x69B97D` | `100670F0` | Game_ProcessRandomPlayers_ObserverColor | `Misc/Interface.PlayerColors.cpp` | 同等 | 观战者的颜色为 8 = `ColorCount` (`human.slot.color_index = 8`, `src/skirmish_launch.rs`)；计数 > 8 为残差 R2 |
 | `0x69BA13` | `100670C0` | Game_ProcessRandomPlayers_ColorsB | `Misc/Interface.PlayerColors.cpp` | 同等 | AI 行同样抽签，`src/skirmish_launch.rs`；计数 > 8 为残差 R2 |
 | `0x52EC18` | `10066CF0` | CampaignMenu_hDlg_PreHandleGeneral | `Misc/Interface.cpp` | 剩余 | R1：活动列表模式（[UISettings] CampaignList），选择更改和摘要文本 |
 | `0x52ED21` | `10066BA0` | CampaignMenu_hDlg_ClickedPlay | `Misc/Interface.cpp` | 剩余 | R1：活动列表模式，播放开始选定的列表项 |
