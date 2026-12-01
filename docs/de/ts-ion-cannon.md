@@ -4,7 +4,7 @@ title: "Tiberianische Sonnenionenkanone"
 lang: de
 ---
 
-# Tiberianische Sonnenionenkanone
+# Tiberian-Sun-Ionenkanone
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 

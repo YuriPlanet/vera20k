@@ -41,8 +41,6 @@ BuildingProductionQueue=no ; boolean
 - 结构取消命令来自`0x004FAAC4..0x004FAB2F`的静态解码。 `factory::tests` 现在执行结构 ABANDON_ALL 先漏后放弃序列（`cancel_all_structures_drain_the_queue_then_the_held_product` 和 `building_queue_option_drains_copies_in_a_default_build`），因此它不再仅受指令支持。
 - 按住 Shift 键并单击对建筑物进行批处理是 VERA 的便利，而不是本机行为；它仍然受`[VERA] ShiftQueue=` 和`[General] MaximumQueuedObjects=` 管辖。
 
-## 设计立场 / 设计立场
+## 设计立场
 
-建筑生产队列起源于 Phobos，但 VERA20K 将其提升为**每个**构建中可用的第一方播放器选项 - 没有功能标志，也不依赖于 Phobos 规则集。它改变了制作的方式，因此它可以将模拟作为每个同行、保存和回放读取的场景的规则，而不是作为某个客户的偏好。它极大地改善了游戏体验。网络房间播放主机的选择，就像播放主机的地形变形一样。这遵循了 VERA 的 Shift-Click 批处理队列的先例，该队列是从 Ares 中采用的，并且同样升级为正常的、始终可用的便利。
-
-生产建筑线虽然继承了Phobos，但我们把它转正为所有构建都可用的一方玩家功能：不依赖Phobos编译开关，也不依赖Phobos规则集。它会改变生产的玩法，所以以场景规则的形式进入模拟，所有玩家、文件和录像到的都一样，而不是某些客户端自己的偏好。它能显着改善玩家体验。连接房间使用房主的设置，与变形一样。这与VERA从Ares引入Shift-Click 批量队列、并将其转变成普通可用功能的先例一致。
+建筑生产队列源自 Phobos，但 VERA20K 把它提升为**每个**构建都可用的第一方玩家选项——没有编译开关，也不依赖 Phobos 规则集。它会改变生产的玩法，因此以场景规则的形式进入模拟，所有对端、存档和录像读到的都一致，而不是某个客户端自己的偏好。它显著改善游戏体验。联机房间采用房主的设置，与地形变形一样。这延续了 VERA 的先例：从 Ares 引入 Shift-Click 批量队列，并同样转为常规、始终可用的便利功能。

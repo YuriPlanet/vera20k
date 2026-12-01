@@ -60,7 +60,7 @@ The map can also write a segment with the same name, `File=` is relative to the 
 ident      := [A-Za-z_][A-Za-z0-9_]*
 int_lit    := dec | "0x" hex
 fixed_lit  := dec "." dec "f"
-string_lit := '"' (任何非引号字符，允许 \\" 与 \\\\ 转义) '"'
+string_lit := '"' (any non-quote character; \\" and \\\\ escapes allowed) '"'
 keyword    := script | version | void | decide | if | else | for | in | while
             | return | break | continue | true | false | null | int | Fixed
             | bool | Unit | House | Cell | Type | Weapon
@@ -109,7 +109,7 @@ The name and signature of each handler are fixed; writing unimplemented names �
 | `OnBuilt` | `Unit building, House owner` | After the construction is completed and submitted | |
 | `OnUnitComplete` | `Unit unit, House owner` | After the unit is delivered from the factory | |
 | `decide bool OnProductionAllowed` | `House house, Type type` | Production license determination, synchronization | `false` means rejection, the engine will reject it as usual and record the account |
-| `OnSuperWeaponReady` | `House house, Type sw` | After Chaowu is ready and submitted | |
+| `OnSuperWeaponReady` | `House house, Type sw` | After the superweapon is ready and submitted | |
 
 Timing rules (consistent with the wasm module to avoid future conflicts between the two sets of semantics):
 
@@ -184,8 +184,8 @@ ScriptState {
 ## 13. Certainty
 
 - The rounding rules for integer wrapping, `Fixed` saturation, and `util::fixed_math` are frozen in this document; cross-platform relies only on these rules and does not use any `f32/f64`.
-- Sequence: script loading order → same as file declaration order → queue FIFO; cross-object events are created by creation serial; queries are broken by `(距离, creation serial)`.
-- Random: `Random` takes the value from an independent substream derived from `(scenario seed, script slot, frame, handler, 调用序号)`, and the domain label is separated from the native and wasm streams; scripts that do not call `Random` have zero impact on the native random sequence.
+- Sequence: script loading order → same as file declaration order → queue FIFO; cross-object events are created by creation serial; queries are broken by `(distance, creation serial)`.
+- Random: `Random` takes the value from an independent substream derived from `(scenario seed, script slot, frame, handler, call sequence number)`, and the domain label is separated from the native and wasm streams; scripts that do not call `Random` have zero impact on the native random sequence.
 - Does not read wall clocks, does not read environment variables, does not rely on `HashMap` iteration order; the host scans through indexes instead of hash traversal.
 
 ## 14. Relationship with wasm

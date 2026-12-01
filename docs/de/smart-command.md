@@ -14,19 +14,13 @@ Der Schlüssel gibt immer nur gewöhnliche `Command`s aus – die gleichen, die 
 
 **Nur Einzelspieler.** In der Kampagne und im Gefecht (`session_mode().is_single_player()`) funktioniert der Schlüssel; Im LAN/WOL macht es nichts. Die Zielsuche und die „分散“-Zuweisung sind praktische Heuristiken, deren Ausgewogenheit für das Spielen im Netzwerk nicht berücksichtigt wurde.
 
-## Designhaltung und zukünftiger Spielraum / 设计立场与未来扩展
+## Designhaltung und zukünftiger Spielraum
 
 Unsere Position zu dieser Taste ist bewusst und es lohnt sich, darauf hinzuweisen, da ein Ein-Tasten-Befehl „Tu das Offensichtliche“ andernfalls wie ein unfairer Vorteil aussehen kann:
 
 - **Im Einzelspielermodus ist es eine reine Annehmlichkeit.** In Kampagnen und Scharmützeln befehligt ein Spieler große Gruppen; Durch das Zusammenfassen von neun sich wiederholenden Mikroaktionen in einer Taste entfällt die Plackerei, nicht das Geschick. Es gibt nur die gewöhnlichen Befehle aus, die ein Mausklick ausführen würde, gewährt also keine Fähigkeit, die das Spiel nicht bereits zulässt.
 - **Im Mehrspielermodus sollte es sich um einen Opt-In-Schalter und nicht um eine stille Regel handeln.** Die Tür wird absichtlich offen gelassen: Wenn sie aktiviert ist, können verbündete Spieler im PVE zusammenarbeiten (gemeinsames Laden, Garnisonieren, Reaktorspeisung, gegenseitiges Laden der Spulen); deaktiviert, bleibt es aus PVP heraus, wo ein Batch-Mikrobefehl das Gleichgewicht beeinträchtigen könnte. Der aktuelle Build ist nur für Einzelspieler verfügbar. Der Multiplayer-Wechsel ist eine zukünftige, explizite Spieler/Server-Wahl – niemals etwas, das hinter dem Rücken eines Spielers aktiviert wird.
 - **Die neun Modi sind ein Startsatz, keine Obergrenze.** Da jeder Modus nur eine Auswahl gewöhnlicher `Command`s ist, kann derselbe Versand erweitert werden, um Ares- und Phobos-Fähigkeiten (ihre eigene Garnison, Angriff, Lieferung und Infiltrationsverhalten) abzudecken, ohne die Architektur zu ändern. Neue Modi werden als separate, sich gegenseitig ausschließende Rollen in `role_of` / `plan_mode` hinzugefügt.
-
-我们的立场是明确的,值得写下来——因为一个"一键做显然之事"的命令,若不加说明,很容易被看成不公平的优势:
-
-- **单人游戏里它是纯粹的便利性.** 战役与遭遇战正是玩家指挥大群单位的场合,把九种重复微操作收进一个键,省掉的是繁琐,而不是技巧.它发出的都是鼠标点击本就会产生的普通指令,没有赋予游戏本身不允许的任何能力.
-- **多人游戏里它应当是可选开关,而不是悄悄生效的规则.** 我们有意留了这个扩展点:开启时,队友可以合作打 PVE (互相装车、进驻、喂反应炉、给磁暴线圈).充能）；关闭时,它就不出现在 PVP 里,避免批量微操作影响平衡.当前构建仅在单人模式启用；多人开关是未来一个明确的玩家/服务器选项——绝不会在玩家不知情的情况下默认开启.
-- **九种模式是起点,不是上限.** 因为每种模式都只是挑选普通 `Command`，同一套分发机制可以继续扩展以支持 Ares und Phobos投送、渗透行为）,而无需改动架构。新模式以 `role_of` / `plan_mode` 中独立且 互斥的 Role 加入即可。
 
 ## Moduserkennung (gegenseitig ausschließend)
 

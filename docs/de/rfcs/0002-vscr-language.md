@@ -44,7 +44,7 @@ Die Karte kann auch ein Segment mit demselben Namen schreiben, `File=` ist relat
 | Geben Sie | ein Darstellung | Semantik |
 |---|---|---|
 | `int` | i64 | Zweierkomplement, Umbruch bei Überlauf (OK, keine Panik) |
-| `Fixed` | `SimFixed`（I16F16，见 `util::fixed_math`） | Simulation Fixpunkt; Multiplikation und Division verwenden die vorhandene Verpackung und Rundung dieses Moduls, Überlaufsättigung |
+| `Fixed` | `SimFixed` (I16F16, siehe `util::fixed_math`) | Simulation Fixpunkt; Multiplikation und Division verwenden die vorhandene Verpackung und Rundung dieses Moduls, Überlaufsättigung |
 | `bool` | 1 Bit | `true` / `false` |
 | `Unit` `House` `Cell` `Type` `Weapon` | i64-Handle mit Generation | Kann `null` sein; Vergleich verwendet nur `==`/`!=` |
 | `string` | Index der Symboltabelle | Nur Name und Aufforderungstext, nicht an Berechnung oder Zusammenfügung beteiligt |
@@ -60,7 +60,7 @@ Die Karte kann auch ein Segment mit demselben Namen schreiben, `File=` ist relat
 ident      := [A-Za-z_][A-Za-z0-9_]*
 int_lit    := dec | "0x" hex
 fixed_lit  := dec "." dec "f"
-string_lit := '"' (任何非引号字符，允许 \\" und \\\\ 转义) '"'
+string_lit := '"' (jedes Nicht-Anführungszeichen; \\" und \\\\ erlaubt) '"'
 keyword    := script | version | void | decide | if | else | for | in | while
             | return | break | continue | true | false | null | int | Fixed
             | bool | Unit | House | Cell | Type | Weapon
@@ -105,11 +105,11 @@ Der Name und die Unterschrift jedes Handlers sind festgelegt; Schreiben nicht im
 | `OnWeaponFire` | `Unit firer, Unit target, Type weapon` | Nach dem Brennen und Absenden | Das Ergebnis ist wirksam |
 | `OnDamage` | `Unit victim, int amount, Unit attacker` | Nach Verletzungseinreichung | Schreibgeschützte Benachrichtigung |
 | `decide int OnTakeDamage` | `Unit victim, int amount, Unit attacker, Type warhead` | Vor Schadensmeldung synchronisieren | Zurück zum endgültigen Blutabzug, eingeklemmt in `0..2*amount` |
-| `OnObjectDied` | `Unit victim, Unit killer` | Unterwerfung nach dem Tod | `killer` 可为 `null` |
-| `OnBuilt` | `Unit building, House owner` | 建筑完成提交后 |  |
-| `OnUnitComplete` | `Unit unit, House owner` | 单位出厂提交后 |  |
+| `OnObjectDied` | `Unit victim, Unit killer` | Nach der Todesübergabe | `killer` darf `null` sein |
+| `OnBuilt` | `Unit building, House owner` | Nach Abschluss der Konstruktion und Übergabe |  |
+| `OnUnitComplete` | `Unit unit, House owner` | Nach Auslieferung der Einheit aus der Fabrik |  |
 | `decide bool OnProductionAllowed` | `House house, Type type` | Ermittlung der Produktionslizenz, Synchronisierung | aufzeichnen |
-| `OnSuperWeaponReady` | `House house, Type sw` | 超武就绪提交后 |  |
+| `OnSuperWeaponReady` | `House house, Type sw` | Nach dem Bereitwerden der Superwaffe und Übergabe |  |
 
 Timing-Regeln (im Einklang mit dem Wasm-Modul, um zukünftige Konflikte zwischen den beiden Semantiksätzen zu vermeiden):
 
@@ -184,8 +184,8 @@ ScriptState {
 ## 13. Gewissheit
 
 - Die Rundungsregeln für Ganzzahlumbruch, `Fixed` Sättigung und `util::fixed_math` sind in diesem Dokument eingefroren; Cross-Platform verlässt sich nur auf diese Regeln und verwendet kein `f32/f64`.
-- Befehl: Skript-Ladereihenfolge → wie Dateideklarationsreihenfolge → Warteschlangen-FIFO; Objektübergreifende Ereignisse werden durch serielle Erstellung erstellt. Abfragen werden durch `(距离, creation serial)` unterbrochen.
-- Zufällig: `Random` übernimmt den Wert aus einem unabhängigen Substream, der von `(scenario seed, script slot, frame, handler, 调用序号)` abgeleitet ist, und die Domänenbezeichnung wird von den nativen und wasm-Streams getrennt; Skripte, die `Random` nicht aufrufen, haben keinen Einfluss auf die native Zufallssequenz.
+- Befehl: Skript-Ladereihenfolge → wie Dateideklarationsreihenfolge → Warteschlangen-FIFO; Objektübergreifende Ereignisse werden durch serielle Erstellung erstellt. Abfragen werden durch `(distance, creation serial)` unterbrochen.
+- Zufällig: `Random` übernimmt den Wert aus einem unabhängigen Substream, der von `(scenario seed, script slot, frame, handler, call sequence number)` abgeleitet ist, und die Domänenbezeichnung wird von den nativen und wasm-Streams getrennt; Skripte, die `Random` nicht aufrufen, haben keinen Einfluss auf die native Zufallssequenz.
 - Liest keine Wanduhren, liest keine Umgebungsvariablen, verlässt sich nicht auf die Iterationsreihenfolge von `HashMap`; Der Host durchsucht Indizes anstelle der Hash-Durchquerung.
 
 ## 14. Beziehung zu wasm

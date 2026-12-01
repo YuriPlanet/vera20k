@@ -4,7 +4,7 @@ title: "Tiberische Sonnenschnecken"
 lang: de
 ---
 
-# Tiberische Sonnenschnecken
+# Tiberian-Sun-Muscheln
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 

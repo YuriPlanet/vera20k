@@ -41,8 +41,6 @@ Quelle: `HouseClass_BeginProduction` Busy-Ablehnung wird bei `0x4FA520` überspr
 - Die Strukturaufhebungsreihenfolge ergibt sich aus der statischen Dekodierung von `0x004FAAC4..0x004FAB2F`. `factory::tests` führt jetzt die Struktur ABANDON_ALL Drain-then-Abandon-Sequenz (`cancel_all_structures_drain_the_queue_then_the_held_product` und `building_queue_option_drains_copies_in_a_default_build`) aus, sodass sie nicht mehr nur durch Anweisungen unterstützt wird.
 - Umschalt-Klick-Batching für Gebäude ist VERAs Komfort und kein natives Verhalten. es wird weiterhin durch `[VERA] ShiftQueue=` und `[General] MaximumQueuedObjects=` geregelt.
 
-## Design-Haltung / 设计立场
+## Design-Haltung
 
 Die Gebäudeproduktionswarteschlange stammt aus Phobos, aber VERA20K erhebt sie zu einer First-Party-Player-Option, die in **jedem** Build verfügbar ist – kein Feature-Flag und keine Abhängigkeit von einem Phobos-Regelsatz. Es verändert die Art und Weise, wie die Produktion abläuft, sodass die Simulation als eine Regel des Szenarios erreicht wird, das jeder Peer, jedes Speichern und jede Wiedergabe liest, und nicht als die Präferenz eines Kunden. Es verbessert das Spielerlebnis erheblich. Ein Netzwerkraum spielt die Wahl seines Gastgebers aus, ebenso wie die Geländeverformung des Gastgebers. Dies folgt dem Präzedenzfall der Shift-Click-Batch-Warteschlange von VERA, die von Ares übernommen und ebenfalls zu einem normalen, immer verfügbaren Komfort entwickelt wurde.
-
-建筑生产线虽源自 Phobos, 但我们把它转正为所有构建都可用的一方玩家功能: 不依赖 Phobos编译开关, 也不依赖 Phobos 规则集.它会改变生产的玩法,所以以场景规则的形式进入模拟, 所有玩家, 存档和录像读到的都一样, 而不是某个客户端自己的偏好.它能显著改善玩家体验。联机房间使用房主的设置,与地形变形一样.这与 VERA 从 Ares 引入 Shift-Click 批量 队列、并把它转成普通可用功能的先例一致。

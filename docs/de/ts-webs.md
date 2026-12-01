@@ -4,7 +4,7 @@ title: "Tiberianische Sonnennetze"
 lang: de
 ---
 
-# Tiberianische Sonnennetze
+# Tiberian-Sun-Netze
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
@@ -47,7 +47,7 @@ Struggle=0,6,0           ; the frames a webbed man plays, from WebbedInfantry's 
 - Ein Webby-Sprengkopf verursacht keinen Flächenschaden. Jede Zelle innerhalb von `WebRadius` des Einschlags (ein Kreis, `dx*dx + dy*dy <= WebRadius*WebRadius`) erhält das `Particle=` System des Gefechtskopfes. Dann erleidet jedes dort stehende Objekt einen Treffer ohne Schaden, bevor die nächste Zelle besucht wird. Eine Zelle, die mehr als drei Ebenen von der Einschlagshöhe entfernt ist, nutzt ihr Brückendeck anstelle des Bodens.
 - Ein Infanterist, der nicht `IsWebImmune` ist, wird mit `WebDuration` und einem zufälligen `-WebDurationVariation..WebDurationVariation` vernetzt. Ein neues Web ersetzt sein aktuelles nur, wenn es nicht kürzer ist als die verbleibende Zeit. Er erleidet keinen Schaden. Fahrzeuge, Gebäude und netzimmune Infanterie bleiben in Ruhe.
 - Ein Mann mit Schwimmhäuten spielt `Struggle` aus einem zufälligen Frame. Er kann sich nicht bewegen, feuern, aufstellen oder erneut tarnen, und der Spieler kann ihm keinen Befehle erteilen. Wenn er gelaufen ist, bleibt er dort stehen, wo er ist. Wenn das Netz aufgebraucht ist, legt er sich in `Prone` und macht weiter.
-- Kampf wird aus dem Bild von `WebbedInfantry` gezeichnet, wenn dieser Schlüssel gesetzt ist. Ohne sie wird das eigene Bild des Mannes verwendet. Ein Typ ohne `Struggle=` kann nicht kämpfen: Er wird immer noch festgehalten, egal was er tut.
+- `Struggle` wird aus dem Bild von `WebbedInfantry` gezeichnet, wenn dieser Schlüssel gesetzt ist. Ohne sie wird das eigene Bild des Mannes verwendet. Ein Typ ohne `Struggle=` kann nicht kämpfen: Er wird immer noch festgehalten, egal was er tut.
 - Eine Einheit mit einer Webby-Waffe und einer anderen Waffe feuert die Webby-Waffe nur auf Infanterie ab, die sie weben kann, und ihre andere Waffe auf alles andere: einen vernetzten oder webimmunen Mann, ein Fahrzeug, ein Gebäude, eine Brückenzelle. Eine Einheit, deren einzige Waffennetze auf alles feuern (siehe die Reste). Der Zielscan des Computers wählt keinen Mann aus, der bereits für mehr als ein Viertel der Dauer seiner eigenen Webpistole mit Schwimmhäuten bedeckt ist.
 - Ein Fahrzeug, dessen gewählte Waffe die Netzkanone ist und das auf einen Mann gerichtet ist, der mehr als ein Viertel der Wirkungsdauer dieser Waffe noch mit Schwimmhäuten bedeckt ist, lässt ihn fallen und kehrt zur Wache zurück, anstatt zu schießen. Ein Fahrzeug, dessen einzige Waffe eine Netzkanone ist, tut dies. Einer mit zwei Waffen entscheidet sich nicht für die Netzpistole gegen einen mit Schwimmhäuten versehenen Mann, also feuert er weiterhin seine andere Waffe auf ihn ab (siehe die Residuen).
 - `BehavesLike=Web` Partikel bleiben dort, wo sie sind und animieren bis `EndStateAI`. Ein Netzpartikel mit einem Webby `Warhead=` vernetzt die Männer in seiner Zelle in jedem Frame erneut. Jeder andere Sprengkopf macht dort nichts: Sein Treffer verursacht keinen Schaden, was Firestorm ignoriert. `[Web]` von Retail Firestorm hat `Warhead=none`.
@@ -56,7 +56,7 @@ Firestorm 2.0-Beweis: die Sprengkopfschlüssel in `WarheadTypeClass::Read_INI` `
 
 Restbestände:
 - Außerhalb der Karte besucht Firestorm immer noch die Zellen, die ein großer `WebRadius` erreicht, und installiert ein Websystem auf seiner Dummy-Zelle. VERA überspringt diese Zellen.
-- Der Kampf eines Mannes mit Schwimmhäuten beginnt in einem zufälligen Bild. Firestorm bezieht es von einem anderen Generator als dem des Szenarios (`0x0074BE20`, bei `0x004D6643`). VERAs einzige Portierung des Aktionsaufrufs verwendet die des Szenarios, wie dies auch bei Yuri's Revenge der Fall ist. Nur Spiele mit Netzen ziehen es.
+- Der `Struggle` eines Mannes mit Schwimmhäuten beginnt in einem zufälligen Bild. Firestorm bezieht es von einem anderen Generator als dem des Szenarios (`0x0074BE20`, bei `0x004D6643`). VERAs einzige Portierung des Aktionsaufrufs verwendet die des Szenarios, wie dies auch bei Yuri's Revenge der Fall ist. Nur Spiele mit Netzen ziehen es.
 - Die Websysteme gehören keinem Haus an, wie in Firestorm. Ein null `Particle=` erzeugt nichts. Bäume werden nicht getroffen, da ihnen null Schaden nichts zufügt.
 - Firestorm setzt das Netz eines Mannes zurück, wenn ein Spiel geladen wird. VERA behält es.
 - Feuersturm löst bei einem Mann mit Schwimmhäuten das Auslöseereignis 53 (Gelähmt) aus. Yuri's Revenge verwendet diese Zahl für ein anderes Ereignis, daher erhöht VERA sie nicht.
