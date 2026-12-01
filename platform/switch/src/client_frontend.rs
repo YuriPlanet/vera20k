@@ -29,6 +29,7 @@ unsafe extern "C" {
     fn platform_commit_user_save() -> u32;
     fn platform_unmount_user_save();
     fn platform_commit_sdmc() -> u32;
+    fn platform_console_line(text: *const std::ffi::c_char);
     fn ver20k_applet_guide() -> i32;
 }
 
@@ -71,6 +72,15 @@ fn run_mounted() -> Result<()> {
     std::fs::create_dir_all(DIRECTORY).context("create client data directory")?;
     std::env::set_current_dir(DIRECTORY).context("enter client data directory")?;
     import_legacy_saves()?;
+    // The save-data device caps one write at its 16 MiB journal, so saves move
+    // to the SD card once per account. The console still owns the screen here,
+    // which is the only place to show the progress before the GPU starts.
+    vera20k::i18n::init(None, None);
+    vera20k::app::startup_save_migration(|text| {
+        if let Ok(line) = std::ffi::CString::new(text) {
+            unsafe { platform_console_line(line.as_ptr()) };
+        }
+    });
     let log_path =
         vera20k::util::logging::init_file_logger("client").context("initialize client log")?;
     vera20k::util::logging::install_panic_hook(Some(&log_path), None);

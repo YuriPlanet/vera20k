@@ -98,6 +98,12 @@ pub(crate) mod new_mod;
 mod network_goodbye;
 pub(crate) mod movie_subtitles;
 pub(crate) mod persistence;
+/// Move this account's saved games from the save-data device to the SD card,
+/// reporting each step as a localized line. Runs before the GPU starts so the
+/// platform entry point can print progress on the console.
+pub fn startup_save_migration(report: impl FnMut(&str)) {
+    persistence::startup_save_migration(report);
+}
 /// The build description's native version metadata (`Phobos.version.h`).
 pub(crate) mod os_clipboard;
 pub(crate) mod phobos_version;

@@ -7,6 +7,7 @@
 
 pub(crate) mod account;
 pub(crate) mod autosave;
+mod container;
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod chat_hint;
 pub(crate) mod commands;
@@ -38,10 +39,19 @@ use crate::sim::world::Simulation;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 #[cfg(not(target_os = "horizon"))]
 const DEFAULT_SAVES_DIRECTORY: &str = "saves";
-#[cfg(target_os = "horizon")]
-const DEFAULT_SAVES_DIRECTORY: &str = "vera20k-user:/saves";
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 const DEFAULT_SAVES_DIRECTORY: &str = "/saves";
+
+/// Horizon's save data lives on NAND, where a 16 MiB journal caps one write
+/// while snapshots reach 20 MiB (`0x346402` ResultMappingTableFull). Saves
+/// therefore live on the SD card, one folder per account; the NAND save data
+/// keeps only the index that maps an account to its folder.
+#[cfg(target_os = "horizon")]
+const LEGACY_SAVES_DIRECTORY: &str = "vera20k-user:/saves";
+#[cfg(target_os = "horizon")]
+const SD_SAVES_ROOT: &str = "sdmc:/switch/vera20k/saves";
+#[cfg(target_os = "horizon")]
+const SAVE_INDEX_PATH: &str = "vera20k-user:/save-index.txt";
 
 /// Process-lifetime save-game state owned by the app persistence domain.
 pub(crate) struct PersistenceState {
@@ -510,14 +520,19 @@ impl SaveRepository {
     fn new() -> Self {
         #[cfg(target_os = "horizon")]
         {
+            let directory = horizon_saves_directory();
             static RECOVER: std::sync::Once = std::sync::Once::new();
             RECOVER.call_once(|| {
-                if let Err(error) = recover_horizon_saves(Path::new(DEFAULT_SAVES_DIRECTORY)) {
+                if let Err(error) = recover_horizon_saves(&directory) {
                     log::error!("Could not recover interrupted saves: {error}");
                 }
             });
+            Self::at(directory)
         }
-        Self::at(DEFAULT_SAVES_DIRECTORY)
+        #[cfg(not(target_os = "horizon"))]
+        {
+            Self::at(DEFAULT_SAVES_DIRECTORY)
+        }
     }
 
     pub(crate) fn at(directory: impl Into<PathBuf>) -> Self {
@@ -532,7 +547,17 @@ impl SaveRepository {
     }
 
     pub(crate) fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
-        crate::util::file_system::read(path)
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        {
+            container::unwrap(crate::util::file_system::read_shared(path)?)
+        }
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        {
+            use std::io::Read;
+            let mut contents = Vec::new();
+            container::open(path)?.read_to_end(&mut contents)?;
+            Ok(contents)
+        }
     }
 
     /// A slot's display description is stored verbatim. Only its generated
@@ -608,6 +633,12 @@ impl SaveRepository {
 
     /// New saves may not silently replace a timestamp-name collision. Remove
     /// only our newly created partial file if writing fails.
+    ///
+    /// The save-data journal is the real ceiling: it is a quarter of the
+    /// 64 MiB save data (16 MiB) and a commit can only drain what the journal
+    /// holds, so a snapshot larger than that fails with `0x346402`
+    /// `ResultMappingTableFull`, which libnx reports as `EIO`. Snapshots
+    /// outgrow it (20 MiB observed), so write and commit in chunks.
     fn create_new_file(&self, path: &Path, bytes: &[u8]) -> Result<(), SaveWriteError> {
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         {
@@ -615,15 +646,20 @@ impl SaveRepository {
         }
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         {
-            use std::io::Write;
+            // Deflate before writing: a snapshot is mostly terrain grids, so
+            // the SD card takes a few MiB instead of 20.
+            let packed = container::wrap(bytes).map_err(SaveWriteError::write_file)?;
+            let bytes = packed.as_slice();
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(path)
-                .map_err(SaveWriteError::write_file)?;
+                .map_err(|source| {
+                    log_save_failure("create_new open", path, bytes.len());
+                    SaveWriteError::write_file(source)
+                })?;
             // Horizon has no working fsync; its commit makes the save durable.
-            let result = file
-                .write_all(bytes)
+            let result = write_save_chunks(&mut file, path, bytes)
                 .and_then(|()| crate::util::file_system::sync_file(&file));
             drop(file);
             if let Err(source) = result {
@@ -795,9 +831,11 @@ impl SaveRepository {
 
     fn file_header(path: &Path) -> std::io::Result<GameSnapshotHeader> {
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let reader = std::fs::File::open(path)?;
+        let reader = container::open(path)?;
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let reader = std::io::Cursor::new(crate::util::file_system::read_shared(path)?);
+        let reader = std::io::Cursor::new(container::unwrap(
+            crate::util::file_system::read_shared(path)?,
+        )?);
         Self::read_browser_metadata(reader)
     }
 
@@ -898,6 +936,7 @@ fn replace_horizon_slot(
         .and_then(|()| validate(&backup))
         .and_then(|()| std::fs::rename(stage, target));
     if let Err(error) = result {
+        log_save_failure("replace_horizon_slot", target, 0);
         if let Err(restore_error) =
             std::fs::rename(&backup, target).and_then(|()| commit_save_storage(target))
         {
@@ -1956,6 +1995,52 @@ mod save_browser_tests;
 
 pub(crate) mod keyboard;
 
+/// Report what the save-data device itself said about a failed write.
+///
+/// libnx's `fsdev_translate_error` knows four FS results and returns EIO for
+/// every other one, so a journal that is full (`0x346402`
+/// `nn::fs::ResultMappingTableFull`) and a bad name both surface as
+/// "I/O error (os error 5)". The raw result, the device's free space and the
+/// folder's occupancy are what separate them. Horizon only: other platforms
+/// report the real `io::Error` and have no `fsdev` result to read.
+#[cfg(target_os = "horizon")]
+pub(crate) fn log_save_failure(what: &str, path: &Path, bytes: usize) {
+    unsafe extern "C" {
+        fn platform_fs_last_result() -> u32;
+        fn platform_save_space(free_bytes: *mut u64, total_bytes: *mut u64) -> bool;
+    }
+    let result = unsafe { platform_fs_last_result() };
+    let mut free = 0u64;
+    let mut total = 0u64;
+    let known = unsafe { platform_save_space(&mut free, &mut total) };
+    let directory = path.parent().unwrap_or_else(|| Path::new(""));
+    let (mut files, mut used) = (0usize, 0u64);
+    if let Ok(entries) = std::fs::read_dir(directory) {
+        for entry in entries.flatten() {
+            if let Ok(metadata) = entry.metadata() {
+                if metadata.is_file() {
+                    files += 1;
+                    used += metadata.len();
+                }
+            }
+        }
+    }
+    if known {
+        log::warn!(
+            "{what}: {} ({bytes} B) fs result {result:#010x}, free {free} B of {total} B, folder {files} file(s) {used} B",
+            path.display()
+        );
+    } else {
+        log::warn!(
+            "{what}: {} ({bytes} B) fs result {result:#010x}, space unknown, folder {files} file(s) {used} B",
+            path.display()
+        );
+    }
+}
+
+#[cfg(not(target_os = "horizon"))]
+pub(crate) fn log_save_failure(_what: &str, _path: &Path, _bytes: usize) {}
+
 /// libnx requires fsFsCommit after write/delete/rename operations, which
 /// newlib's std::fs does not expose. Match persistence to the user save device.
 #[cfg(target_os = "horizon")]
@@ -1986,5 +2071,203 @@ fn commit_save_storage(path: &Path) -> std::io::Result<()> {
 
 #[cfg(not(target_os = "horizon"))]
 fn commit_save_storage(_path: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Directory holding this account's saves: `sdmc:/switch/vera20k/saves/<uid>`
+/// once an account is selected, otherwise the old NAND location so an applet
+/// launch behaves exactly as before.
+#[cfg(target_os = "horizon")]
+fn horizon_saves_directory() -> PathBuf {
+    unsafe extern "C" {
+        fn platform_current_user_uid(uid: *mut u64) -> bool;
+    }
+    let mut uid = 0u64;
+    if !unsafe { platform_current_user_uid(&mut uid) } {
+        log::warn!("No selected account; keeping saves on the save-data device");
+        return PathBuf::from(LEGACY_SAVES_DIRECTORY);
+    }
+    let directory = PathBuf::from(format!("{SD_SAVES_ROOT}/{uid:016x}"));
+    // The files themselves were moved by `startup_save_migration` before the
+    // GPU started; this only resolves the folder and refreshes the index.
+    if !directory.exists() {
+        if let Err(error) = std::fs::create_dir_all(&directory) {
+            log::error!("Could not create {}: {error}", directory.display());
+            return PathBuf::from(LEGACY_SAVES_DIRECTORY);
+        }
+    }
+    if let Err(error) = write_save_index(uid, &directory) {
+        log::warn!("Could not update the save index: {error}");
+    }
+    directory
+}
+
+/// Move this account's saves from the save-data device to the SD card, then
+/// clear the device. Runs before the GPU starts, so the boot code can print
+/// each step as a localized progress line; a failure keeps the source files
+/// and is retried on the next launch.
+#[cfg(target_os = "horizon")]
+pub(crate) fn startup_save_migration(mut report: impl FnMut(&str)) {
+    use crate::i18n::{tr, tr_fill};
+
+    unsafe extern "C" {
+        fn platform_current_user_uid(uid: *mut u64) -> bool;
+    }
+    let mut uid = 0u64;
+    if !unsafe { platform_current_user_uid(&mut uid) } {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(LEGACY_SAVES_DIRECTORY) else {
+        return;
+    };
+    let sources: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|extension| extension.to_str()) == Some("sav"))
+        .collect();
+    if sources.is_empty() {
+        return;
+    }
+    let destination = PathBuf::from(format!("{SD_SAVES_ROOT}/{uid:016x}"));
+    if let Err(error) = std::fs::create_dir_all(&destination) {
+        log::error!("Could not create {}: {error}", destination.display());
+        report(&tr_fill("VERA:SaveMigrationFailed", &[("reason", &error)]));
+        return;
+    }
+    report(&tr("VERA:SaveMigrationTitle"));
+    let total = sources.len();
+    let mut failed = false;
+    for (index, source) in sources.iter().enumerate() {
+        let name = source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("save")
+            .to_string();
+        report(&tr_fill(
+            "VERA:SaveMigrationFile",
+            &[("done", &(index + 1)), ("total", &total), ("name", &name)],
+        ));
+        let source_len = source
+            .metadata()
+            .map(|metadata| metadata.len())
+            .unwrap_or(0);
+        let target = destination.join(&name);
+        let present = target
+            .metadata()
+            .map(|metadata| metadata.len() == source_len)
+            .unwrap_or(false);
+        if !present && source_len > 0 {
+            match std::fs::copy(source, &target) {
+                Ok(bytes) => log::info!("Migrated {} ({bytes} B) to {}", source.display(), target.display()),
+                Err(error) => {
+                    log::warn!("Could not migrate {}: {error}", source.display());
+                    failed = true;
+                    continue;
+                }
+            }
+        }
+        let verified = target
+            .metadata()
+            .map(|metadata| metadata.len() == source_len)
+            .unwrap_or(false);
+        if !verified {
+            log::warn!("Kept {}: the SD copy does not match its length", source.display());
+            failed = true;
+            continue;
+        }
+        if let Err(error) = std::fs::remove_file(source) {
+            log::warn!("Could not clear {}: {error}", source.display());
+            failed = true;
+        }
+    }
+    // Interrupted writes also leave staging files and backup folders behind.
+    if let Ok(entries) = std::fs::read_dir(LEGACY_SAVES_DIRECTORY) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if name.starts_with(".save-backup-") {
+                let _ = std::fs::remove_dir_all(entry.path());
+            } else if name.starts_with(".save-") && name.ends_with(".tmp") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    // The folder itself goes once the account's saves live on the card.
+    let _ = std::fs::remove_dir(LEGACY_SAVES_DIRECTORY);
+    let _ = commit_save_storage(Path::new(LEGACY_SAVES_DIRECTORY));
+    report(&if failed {
+        tr("VERA:SaveMigrationFailed")
+    } else {
+        tr("VERA:SaveMigrationDone")
+    });
+}
+
+#[cfg(not(target_os = "horizon"))]
+pub(crate) fn startup_save_migration(_report: impl FnMut(&str)) {}
+
+/// The mapping table the save-data device keeps: which account owns which SD
+/// folder and what is in it. Small enough to stay far inside the journal.
+#[cfg(target_os = "horizon")]
+fn write_save_index(uid: u64, directory: &Path) -> std::io::Result<()> {
+    let mut text = format!(
+        "# vera20k save index\nuid={uid:016x}\ndir={}\n",
+        directory.display()
+    );
+    let (mut files, mut bytes) = (0usize, 0u64);
+    let mut rows = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(directory) {
+        for entry in entries.flatten() {
+            let Ok(metadata) = entry.metadata() else { continue };
+            if !metadata.is_file() {
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if !name.ends_with(".sav") {
+                continue;
+            }
+            files += 1;
+            bytes += metadata.len();
+            rows.push(format!("file={name}|{}", metadata.len()));
+        }
+    }
+    rows.sort();
+    for row in rows {
+        text.push_str(&row);
+        text.push('\n');
+    }
+    text.push_str(&format!("files={files}\nbytes={bytes}\n"));
+    let stage = Path::new("vera20k-user:/save-index.tmp");
+    std::fs::write(stage, text.as_bytes())?;
+    let _ = std::fs::remove_file(SAVE_INDEX_PATH);
+    std::fs::rename(stage, SAVE_INDEX_PATH)?;
+    commit_save_storage(Path::new(SAVE_INDEX_PATH))
+}
+
+/// Snapshots reach 20 MiB while the save-data journal holds 16 MiB, so one
+/// `write_all` overruns it (`0x346402`). Write in slices this size and commit
+/// after each one: every pending set then fits, and the file is complete and
+/// durable before the final rename publishes it.
+const SAVE_WRITE_CHUNK: usize = 8 << 20;
+
+fn write_save_chunks(
+    file: &mut std::fs::File,
+    path: &Path,
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut written = 0;
+    while written < bytes.len() {
+        let end = (written + SAVE_WRITE_CHUNK).min(bytes.len());
+        if let Err(error) = file.write_all(&bytes[written..end]) {
+            log_save_failure("write_save_chunks", path, bytes.len());
+            return Err(error);
+        }
+        written = end;
+        if written < bytes.len() {
+            file.flush()?;
+            commit_save_storage(path)?;
+        }
+    }
     Ok(())
 }

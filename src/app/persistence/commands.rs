@@ -438,6 +438,7 @@ impl PreparedSave<'_> {
             Some(&self.resources),
         );
         let result = bytes.map_err(SaveCommandError::Encode).and_then(|bytes| {
+            log::info!("Save snapshot: {} bytes", bytes.len());
             match destination {
                 SaveDestination::Player(overwrite) => repository.write_player_slot(
                     overwrite,

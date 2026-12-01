@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #ifdef VERA_PERF
 #include "perf.h"
@@ -20,6 +21,8 @@ extern u32 __nx_applet_exit_mode;
 #endif
 static PadState pad;
 static bool user_save_mounted;
+static AccountUid selected_uid;
+static bool selected_uid_valid;
 typedef struct {
     uint32_t count;
     struct {
@@ -425,6 +428,18 @@ Result platform_commit_user_save(void) {
     return user_save_mounted ? fsdevCommitDevice("vera20k-user")
         : MAKERESULT(Module_Libnx, LibnxError_NotFound);
 }
+/* The FS result behind the last fsdev error. libnx translates only four FS
+   results and returns EIO for everything else, so a failed save shows
+   "I/O error (os error 5)" whether the journal is full (0x346402
+   ResultMappingTableFull) or the name is invalid. */
+Result platform_fs_last_result(void) { return fsdevGetLastResult(); }
+bool platform_save_space(uint64_t *free_bytes, uint64_t *total_bytes) {
+    struct statvfs vfs;
+    if (statvfs("vera20k-user:/", &vfs) != 0) return false;
+    if (free_bytes) *free_bytes = (uint64_t)vfs.f_bavail * (uint64_t)vfs.f_frsize;
+    if (total_bytes) *total_bytes = (uint64_t)vfs.f_blocks * (uint64_t)vfs.f_frsize;
+    return true;
+}
 void platform_unmount_user_save(void) {
     if (user_save_mounted) {
         fsdevUnmountDevice("vera20k-user");
@@ -450,11 +465,27 @@ Result platform_mount_user_save(void) {
             fsdevUnmountDevice("vera20k-user");
         } else {
             user_save_mounted = true;
+            selected_uid = uid;
+            selected_uid_valid = true;
         }
     }
     return result;
 }
+/* The account whose save data was mounted, so the engine can keep each
+   account's SD save folder separate. */
+bool platform_current_user_uid(uint64_t *uid) {
+    if (!selected_uid_valid || uid == NULL) return false;
+    *uid = ((uint64_t)selected_uid.uid[1] << 32) | selected_uid.uid[0];
+    return true;
+}
 void platform_present(void) { consoleUpdate(NULL); }
+/* Boot-time progress (the save-data migration) while the libnx console still
+   owns the screen; the GPU start clears it. */
+void platform_console_line(const char *text) {
+    if (text == NULL) return;
+    printf("%s\n", text);
+    consoleUpdate(NULL);
+}
 void platform_console_exit(void) { consoleExit(NULL); }
 extern const uint8_t _start[] __attribute__((visibility("hidden")));
 bool platform_is_nro(void) { return memcmp(_start + 0x10, "NRO0", 4) == 0; }

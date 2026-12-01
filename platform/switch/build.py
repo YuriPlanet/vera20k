@@ -27,7 +27,7 @@ WGPU_ARCHIVES = {
     "wgpu-hal": "b6b7fb58561a792bc237628ba0792e332de418fefe145f13b5ed8201e6d52f58",
     "wgpu-core-deps-windows-linux-android": "7586165fd5f6d881cb9ce4bb71f40d6caab2c0f1837e3fc1d9788a197fb6004f",
 }
-CLIENT_VERSION = "0.0.22"
+CLIENT_VERSION = "0.0.23"
 os.environ["VERA20K_SWITCH_VERSION"] = CLIENT_VERSION
 CLIENT_TITLE = "VER20K:红警2启动器"
 CLIENT_AUTHOR = "无言独上西楼"
