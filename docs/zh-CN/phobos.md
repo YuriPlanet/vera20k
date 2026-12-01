@@ -4,7 +4,7 @@ title: "可选的 Phobos 兼容性"
 lang: zh-CN
 ---
 
-# 可选的 Phobos 兼容性
+# Phobos 兼容性
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
@@ -13,14 +13,14 @@ VERA20K 可以为某些 Phobos 扩展构建部分 Rust 原生支持。它不加�
 <a id="the-phobos-switch"></a>
 ## Phobos开关
 
-其中四个扩展存在于每个版本中，发布版本中也是如此，并且在其规则、模式或地图持有其关键之一的游戏中进行游戏。这样的键会为该游戏打开 Phobos，就像加载 Phobos.dll 一样，并且游戏的日志将其命名为，例如`Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`。 `AllowParallelAIQueues`（Ares也读取该内容）不会打开这两个扩展。原版数据没有这样的密钥，因此原版游戏就像原始游戏一样进行。一次保存、一次回放以及在线比赛中的每个玩家都从相同的规则、模式和地图中得出相同的答案（[Networking](Networking.md)）。这四个是：
+每个受支持的扩展都属于每个构建，发布构建也不例外，并且在其规则、模式或地图持有其键之一的游戏中生效。这样的键会为该游戏打开 Phobos，就像加载 Phobos.dll 一样，并且游戏的日志将其命名为，例如`Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`。 `AllowParallelAIQueues`（Ares也读取该内容）不会打开这两个扩展。原版数据没有这样的密钥，因此原版游戏就像原始游戏一样进行。一次保存、一次回放以及在线比赛中的每个玩家都从相同的规则、模式和地图中得出相同的答案（[Networking](Networking.md)）。已经这样生效的链：
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
 - [AI spare power](phobos-power-surplus.md)
 - [Target zone scan](phobos-target-zone.md)
 
-其余的需要使用 `phobos` 功能进行构建，该功能在每场游戏中都会播放 Phobos：
+其余部分属于同一套支持。它们的代码在搬进每个构建的过程中仍位于 `phobos` 构建门之后；带着这道门，构建会在每场游戏中启用 Phobos：
 
 ```sh
 cargo run --release --bin vera20k --features phobos

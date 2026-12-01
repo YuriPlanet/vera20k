@@ -4,7 +4,7 @@ title: "Optionale Phobos-Kompatibilität"
 lang: de
 ---
 
-# Optionale Phobos-Kompatibilität
+# Phobos-Kompatibilität
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
@@ -13,14 +13,14 @@ VERA20K kann teilweise Rust-native Unterstützung für einige Phobos-Erweiterung
 <a id="the-phobos-switch"></a>
 ## Der Phobos-Schalter
 
-Vier dieser Erweiterungen sind in jedem Build enthalten, auch im Release-Build, und spielen in einem Spiel, dessen Regeln, Modus oder Karte einen ihrer Schlüssel enthalten. Ein solcher Schlüssel schaltet Phobos für dieses Spiel ein, wie es das Laden von Phobos.dll tun würde, und das Protokoll des Spiels benennt es, z. B. `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`. `AllowParallelAIQueues`, das auch Ares liest, schaltet keine der Erweiterungen ein. Retail-Daten enthalten keinen solchen Schlüssel, daher wird ein Retail-Spiel wie das Original abgespielt. Ein Speichern, eine Wiedergabe und jeder Spieler in einem Online-Spiel erreicht die gleiche Antwort mit den gleichen Regeln, dem gleichen Modus und der gleichen Karte ([Networking](Networking.md)). Die vier sind:
+Jede unterstützte Erweiterung gehört in jeden Build, auch in den Release-Build, und spielt in einem Spiel, dessen Regeln, Modus oder Karte einen ihrer Schlüssel enthalten. Ein solcher Schlüssel schaltet Phobos für dieses Spiel ein, wie es das Laden von Phobos.dll tun würde, und das Protokoll des Spiels benennt es, z. B. `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`. `AllowParallelAIQueues`, das auch Ares liest, schaltet keine der Erweiterungen ein. Retail-Daten enthalten keinen solchen Schlüssel, daher wird ein Retail-Spiel wie das Original abgespielt. Ein Speichern, eine Wiedergabe und jeder Spieler in einem Online-Spiel erreicht die gleiche Antwort mit den gleichen Regeln, dem gleichen Modus und der gleichen Karte ([Networking](Networking.md)). Bereits auf diesem Weg aktiv:
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
 - [AI spare power](phobos-power-surplus.md)
 - [Target zone scan](phobos-target-zone.md)
 
-Der Rest benötigt einen Build mit der `phobos`-Funktion, die Phobos in jedem Spiel spielt:
+Der Rest gehört zum selben Unterstützungsumfang. Sein Code liegt noch hinter dem `phobos`-Build-Gate, während er in jeden Build wandert; mit diesem Gate spielt ein Build Phobos in jedem Spiel:
 
 ```sh
 cargo run --release --bin vera20k --features phobos
