@@ -921,12 +921,53 @@ impl App {
         true
     }
 
+    /// Android: whether the screen takes BACK at all. A screen without a Back
+    /// (Launcher Options today, the loading and score cards) leaves the press to
+    /// the system, which finishes the activity as before.
+    #[cfg(target_os = "android")]
+    fn android_back_consumes(state: &AppState) -> bool {
+        if state.frontend.shell_message_box.is_some()
+            || state.frontend.screen == GameScreen::InGame
+        {
+            return true;
+        }
+        let layer = crate::app::input::precedence::input_layer(
+            &state.platform,
+            &state.renderer,
+            &state.frontend,
+            &state.match_state,
+            &state.persistence,
+        );
+        let crate::app::input::precedence::InputLayer::Screen(page) = layer else {
+            return false;
+        };
+        matches!(
+            page,
+            ScreenPage::MainMenu
+                | ScreenPage::SinglePlayer
+                | ScreenPage::MoviesAndCredits
+                | ScreenPage::MovieList
+                | ScreenPage::Mods
+                | ScreenPage::Campaign
+                | ScreenPage::LoadSavedGame
+                | ScreenPage::Skirmish
+                | ScreenPage::NetworkSetup
+                | ScreenPage::LanLobby
+                | ScreenPage::Wol
+                | ScreenPage::FullscreenMovie
+                | ScreenPage::CreditsRoll
+        )
+    }
+
     /// Android: one BACK press. A match takes it as Escape; a shell page takes
     /// it as the page's own Back (the sidebar's last row); the main menu asks
     /// Exit's confirmation; a movie or the credits roll take their Escape. The
     /// press is this frame's, so it can never carry into another page.
     #[cfg(target_os = "android")]
     fn android_back(state: &mut AppState) {
+        if !Self::android_back_consumes(state) {
+            return;
+        }
         // The shell's own box answers Back as its Cancel before any page.
         if state.frontend.shell_message_box.is_some() {
             Self::resolve_shell_message_box(state, 1);
@@ -1802,10 +1843,10 @@ fn pump_android_pointer(app: &mut App, event_loop: &ActiveEventLoop) {
     // side before it finishes the task (`VeraActivity.nativeBackPressed`), and
     // the answer is what this pump last saw. A press the match does not take is
     // dropped rather than carried into the next one.
-    crate::app::input::android_back::set_in_match(
+    crate::app::input::android_back::set_consumed(
         app.state
             .as_ref()
-            .is_some_and(|state| state.frontend.screen == GameScreen::InGame),
+            .is_some_and(App::android_back_consumes),
     );
     if crate::app::input::android_back::take()
         && let Some(state) = app.state.as_mut()

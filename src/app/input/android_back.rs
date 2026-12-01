@@ -1,10 +1,11 @@
 //! The Android activity's BACK key.
 //!
-//! The activity asks [`press`] before it finishes the task. A match takes the
-//! press, which the frame pump turns into the Escape key's press
-//! (`App::android_back_in_game`); everywhere else the system keeps the back and
-//! the activity does what it always did. A press that is still waiting when the
-//! match ends is dropped, never carried into the next one.
+//! The activity asks [`press`] before it finishes the task. A screen that takes
+//! BACK answers true and one request waits for the next event-loop turn, which
+//! routes it (`App::android_back`): the Escape key in a match, the page's own
+//! Back elsewhere. A screen with no Back leaves the press to the system, and a
+//! request that is still waiting when the screen changes is dropped, never
+//! carried into another page.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -12,37 +13,40 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// process-wide one.
 #[derive(Default)]
 struct Requests {
-    in_match: AtomicBool,
+    /// Whether the screen the last pump saw takes BACK at all.
+    consumed: AtomicBool,
     requested: AtomicBool,
 }
 
 impl Requests {
     const fn new() -> Self {
         Self {
-            in_match: AtomicBool::new(false),
+            consumed: AtomicBool::new(false),
             requested: AtomicBool::new(false),
         }
     }
 
-    /// The activity's back press: true when a match takes it (one press is
-    /// queued for the next event-loop turn), false when the system keeps it.
+    /// The activity's back press: true when the screen takes it (one press is
+    /// queued for the next event-loop turn), false when the system keeps it and
+    /// the activity finishes.
     fn press(&self) -> bool {
-        if !self.in_match.load(Ordering::Acquire) {
+        if !self.consumed.load(Ordering::Acquire) {
             return false;
         }
         self.requested.store(true, Ordering::Release);
         true
     }
 
-    /// Record whether a match is up; leaving one drops a press it never took.
-    fn set_in_match(&self, in_match: bool) {
-        self.in_match.store(in_match, Ordering::Release);
-        if !in_match {
+    /// Record whether the current screen takes BACK; leaving such a screen
+    /// drops a press it never took.
+    fn set_consumed(&self, consumed: bool) {
+        self.consumed.store(consumed, Ordering::Release);
+        if !consumed {
             self.requested.store(false, Ordering::Release);
         }
     }
 
-    /// Whether a press waits, clearing it: BACK toggles the menu once.
+    /// Whether a press waits, clearing it: BACK moves once.
     fn take(&self) -> bool {
         self.requested.swap(false, Ordering::AcqRel)
     }
@@ -50,15 +54,16 @@ impl Requests {
 
 static BACK: Requests = Requests::new();
 
-/// The activity's BACK press: true when a match takes it, false when the system
-/// keeps it and the activity finishes.
+/// The activity's BACK press: true when the current screen takes it, false when
+/// the system keeps it and the activity finishes.
 pub fn press() -> bool {
     BACK.press()
 }
 
-/// Record whether a match is up; the next press is taken only while one is.
-pub fn set_in_match(in_match: bool) {
-    BACK.set_in_match(in_match);
+/// Record whether the current screen takes BACK; the next press is taken only
+/// while one does.
+pub fn set_consumed(consumed: bool) {
+    BACK.set_consumed(consumed);
 }
 
 /// One queued press, clearing it.
@@ -71,27 +76,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_press_outside_a_match_stays_with_the_system() {
+    fn a_press_on_a_screen_with_no_back_stays_with_the_system() {
         let back = Requests::default();
         assert!(!back.press(), "the activity finishes as it always did");
         assert!(!back.take());
     }
 
     #[test]
-    fn a_press_in_a_match_is_one_escape() {
+    fn a_press_on_a_screen_with_back_is_one_move() {
         let back = Requests::default();
-        back.set_in_match(true);
+        back.set_consumed(true);
         assert!(back.press());
         assert!(back.take());
-        assert!(!back.take(), "one press is one toggle");
+        assert!(!back.take(), "one press is one move");
     }
 
     #[test]
-    fn a_press_left_over_when_the_match_ends_is_dropped() {
+    fn a_press_left_over_when_the_screen_changes_is_dropped() {
         let back = Requests::default();
-        back.set_in_match(true);
+        back.set_consumed(true);
         assert!(back.press());
-        back.set_in_match(false);
-        assert!(!back.take(), "never carried into the next match");
+        back.set_consumed(false);
+        assert!(!back.take(), "never carried into another screen");
     }
 }
