@@ -1205,7 +1205,7 @@ impl Simulation {
                             member,
                             rules,
                         ),
-                        61 => self.foot_enter_tank_bunker(member, rules),
+                        61 => self.foot_enter_tank_bunker(member, rules, frame_effects),
                         62 => foot_enter_bio_reactor(
                             &mut self.substrate,
                             &self.interner,

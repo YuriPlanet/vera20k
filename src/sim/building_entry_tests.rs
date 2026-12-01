@@ -273,9 +273,7 @@ fn whole_map_garrison_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bo
 }
 
 fn tank_bunker_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
-    let found = sim.foot_enter_tank_bunker(id, rules);
-    sim.apply_call_follow_ups_for_test(rules);
-    found
+    sim.foot_enter_tank_bunker(id, rules, &mut FrameEffects::default())
 }
 
 /// The bunker's native install status and its first radio contact.

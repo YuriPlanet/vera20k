@@ -2008,13 +2008,15 @@ fn hunt_march_on_player(sim: &mut Simulation, id: u64, rules: &RuleSet) {
         rules,
         false,
     );
-    let _ = sim.mission_queue_exact(
-        id,
-        MissionId::from_known(MissionType::Move),
-        1,
-        sim.session.binary_frame(),
-        &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-    );
+    // Queue_Mission(Move, 1) after the setter, which its note before this
+    // one makes.
+    sim.substrate
+        .call_follow_ups
+        .push(crate::sim::world::CallFollowUp::QueueMission {
+            id,
+            mission: MissionType::Move,
+            commence: true,
+        });
 }
 
 /// Whether Mission_Hunt scans (`0x004D5367`): its type is not `StupidHunt=`.

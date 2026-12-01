@@ -776,6 +776,11 @@ impl Simulation {
         let mut context = crate::sim::world::UninitContext::new(rules).with_effects(effects);
         // 0x004F9B9A. Its write adds `other` to `owner`'s mask. Of the live
         // tail only Paranoid and Assign_Target write state the walks read.
+        // Sim-scale deviation (notes wait for the world caller): the
+        // Assign_Target(NULL)s below are left as notes, so a make_ally nested
+        // in Paranoid reads TarComs they have not cleared yet: it may walk
+        // where it could skip (`may_drop_targets`) and leave the same clears
+        // again, which change nothing.
         let quiet = paranoid.is_some()
             && !self
                 .houses
@@ -873,11 +878,9 @@ impl Simulation {
             // 0x004F9C7F..0x004F9D48: in Logic order, each of the house's
             // Technos (As_Techno 0x0040DD70) out of limbo (+0x81) whose
             // target is a Techno of a house it now counts as friendly takes
-            // Assign_Target(NULL) (vt+0x3C8). Walked over a copy: the setter
-            // runs through the whole simulation, and its callbacks may change
-            // Logic, so the walk keeps the order the alliance change saw. It
-            // runs only per alliance change.
-            for id in self.logic_order().to_vec() {
+            // Assign_Target(NULL) (vt+0x3C8), left as a note for the world
+            // caller, so Logic stands still during the walk.
+            for &id in self.substrate.logic.as_slice() {
                 let Some(entity) = self.substrate.entities.get(id) else {
                     continue;
                 };

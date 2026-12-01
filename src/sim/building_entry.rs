@@ -854,20 +854,13 @@ impl Simulation {
             rules,
             false,
         );
-        let now = self.session.binary_frame();
-        let _ = mission_queue_exact(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.interner,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            id,
-            MissionId::from_known(MissionType::Capture),
-            1,
-            now,
-            &LiveReadyInputProvider { rules },
-        );
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::QueueMission {
+                id,
+                mission: MissionType::Capture,
+                commence: true,
+            });
         true
     }
 
@@ -881,7 +874,12 @@ impl Simulation {
     /// (vt+0x480(bunker, 1)), sends it HELLO (vt+0x278(2, bunker)) and
     /// queues Enter to commence now (vt+0x1E8(7, 1)); the answer is true.
     /// Unlike the other two seeks it keeps no latch and has no reissue test.
-    pub(crate) fn foot_enter_tank_bunker(&mut self, id: u64, rules: &RuleSet) -> bool {
+    pub(crate) fn foot_enter_tank_bunker(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool {
         if !can_auto_deploy_here(&self.substrate.entities, &self.interner, id, rules) {
             return false;
         }
@@ -908,21 +906,11 @@ impl Simulation {
         let Some(best) = best else {
             return false;
         };
-        let _ = crate::sim::mission::authority::leave_destination_represented(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
+        let _ = self.assign_destination_represented(
             id,
             Some(NavTargetRef::object(best)),
             rules,
-            false,
+            effects,
         );
         crate::sim::radio::transmit_object_message(
             &mut self.substrate,

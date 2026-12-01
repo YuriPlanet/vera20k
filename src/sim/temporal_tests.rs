@@ -2228,10 +2228,9 @@ fn chronosphere_under_beam() -> (RuleSet, Simulation, u64, u64) {
     let mut ctx = crate::sim::world::ObjectAiCtx::default();
     let destination = crate::sim::components::DriveCoord::cell(14, 10, 0);
     assert!(
-        sim.foot_chrono_warp_to(tank, destination, &rules, None)
+        sim.foot_chrono_warp_to(tank, destination, &rules, None, &mut ctx.effects)
             .unwrap()
     );
-    sim.apply_call_follow_ups_for_test(&rules);
     sim.process_chrono_warp(tank, &rules, &mut ctx).unwrap();
     assert!(entity(&sim, tank).is_warped_out());
     sim.temporal_detonation(

@@ -768,7 +768,6 @@ impl Simulation {
     /// 0x4D55C0; the Unit's and the Aircraft's slot IS 0x4D55C0, which only
     /// calls the active locomotor's Stop_Moving (+0x48,
     /// [`crate::sim::movement::navcom::locomotor_stop_moving`]).
-    #[cfg(test)]
     pub(crate) fn foot_stop_driver(&mut self, id: u64, rules: &RuleSet) -> Result<(), String> {
         foot_stop_driver(
             self.playfield_bounds(),
@@ -1631,9 +1630,11 @@ impl Simulation {
             rules,
         );
         // Sim-scale deviation (notes wait for the world caller): the null
-        // setter's notes apply after Assign_Target(NULL), the queued mission
-        // and the post below (0x4D4149..0x4D41D6); of them only a Wasm
-        // `DeployAllowed` deploy reads what those change.
+        // setter's notes and Assign_Target(NULL) apply, in that order, after
+        // the queued mission and the post's search below (0x4D4149..0x4D41D6)
+        // and before the post. Of them only a Wasm `DeployAllowed` deploy
+        // reads what those change, and only a Boris airstrike's attack cell
+        // draws after the search instead of before it.
         //4D4149 dispatches the concrete target setter, including an owned
         //Airstrike's cancellation before its TarCom changes.
         crate::sim::mission::authority::leave_target_represented(

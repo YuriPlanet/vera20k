@@ -165,9 +165,10 @@ impl Simulation {
             rules,
         );
         // Sim-scale deviation (notes wait for the world caller): the null
-        // setter's notes (a Fly stop's re-target, a Wasm deploy) apply after the
-        // Target and ArchiveTarget clears and Guard (0x0070F865..0x0070F87B),
-        // where gamemd makes them first.
+        // setter's notes (a Fly stop's re-target, a Wasm deploy), then the
+        // Target clear, apply after the ArchiveTarget clear and Guard
+        // (0x0070F865..0x0070F87B), which gamemd makes last; the Target clear
+        // reads neither.
         let _ = crate::sim::mission::authority::leave_target_represented(
             &self.substrate.entities,
             &mut self.substrate.call_follow_ups,

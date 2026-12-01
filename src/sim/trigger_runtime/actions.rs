@@ -1582,7 +1582,8 @@ impl Simulation {
                 let Some(cell) = self.session.waypoint_cell(waypoint as i32) else {
                     return false;
                 };
-                let shifted = self.chronoshift_house_to(owner, cell, rules, overlay_registry);
+                let shifted =
+                    self.chronoshift_house_to(owner, cell, rules, overlay_registry, frame_effects);
                 self.apply_call_follow_ups(rules, frame_effects);
                 return shifted.map_or_else(
                     |error| {

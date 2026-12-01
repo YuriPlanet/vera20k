@@ -194,8 +194,9 @@ impl Simulation {
 /// hospital's or armory's exit, a team removal or rejoin and the rest of a
 /// removal, a bullet's Fire, a parasite's exit, a Guard reset, an
 /// open-topped rider's logic entry, a building's stuff, a lifted object's
-/// release, a Tesla charge, a Track zone drop's stop and a navigation
-/// queue's shift.
+/// release, a Tesla charge, a Track zone drop's stop, a navigation
+/// queue's shift, a navigation list's rotation and a deactivated Unit's
+/// driver stop.
 /// A callee that leaves two keeps their native order. A function that
 /// takes the owners it uses leaves what its callees left for its own
 /// caller; the first caller holding the world applies them when its call
@@ -550,6 +551,20 @@ pub(crate) enum CallFollowUp {
     /// the count (`+0x598`) again, since the UnitRepair arm's NULL
     /// (`0x007423CA`) may have emptied the queue.
     NavQueuePop { id: u64 },
+    /// The rotation of `id`'s navigation list after the setter its note
+    /// before this one makes sent it to `head`, as its callee's last act:
+    /// Handle_Navigation_List's RemoveIndex (`0x004DA068..0x004DA0D8`) and
+    /// Mission_Area_Guard's list head (`0x004D6B23..0x004D6B8D`)
+    /// ([`crate::sim::movement::navcom::NavigationState::rotate_nav_list`]).
+    /// It runs on the list the setter left, as RemoveIndex(0) does.
+    NavListRotate {
+        id: u64,
+        head: crate::sim::components::NavTargetRef,
+    },
+    /// The driver stop (vt+0x500, [`crate::sim::movement::foot_stop_driver`])
+    /// Ares' Deactivated Unit block (TechnoClass_Update1004B320) makes on
+    /// `id` after its destination drop, whose answer it does not read.
+    StopDriver { id: u64 },
     /// The rest of a failed `Find_Path` (from `0x4D4134`,
     /// [`Simulation::find_path_failure_tail`]): for an actor that
     /// `left_team`, it follows the idle and team tail its Remove_Member
@@ -745,6 +760,8 @@ impl CallFollowUp {
             | Self::BuildingStuff { id, .. }
             | Self::ReleaseLift { id }
             | Self::NavQueuePop { id }
+            | Self::NavListRotate { id, .. }
+            | Self::StopDriver { id }
             | Self::FindPathFailureTail { id, .. }
             | Self::Limbo { id }
             | Self::ChangeOwner { id, .. }
@@ -1384,6 +1401,17 @@ impl Simulation {
                     };
                     if let Err(error) = set {
                         log::warn!("left destination setter for {id}: {error}");
+                    }
+                }
+                CallFollowUp::StopDriver { id } => {
+                    if let Err(cause) = self.foot_stop_driver(id, rules) {
+                        log::warn!("Driver stop of {id}: {cause}");
+                    }
+                }
+                CallFollowUp::NavListRotate { id, head } => {
+                    if let Some(entity) = self.substrate.entities.get_mut(id) {
+                        let note = entity.note_names();
+                        entity.navigation.rotate_nav_list(head, note);
                     }
                 }
                 CallFollowUp::NavQueuePop { id } => {

@@ -1662,8 +1662,8 @@ impl Simulation {
             }
         }
         // Sim-scale deviation (notes wait for the world caller): what the
-        // null setters above leave applies after the scold, the target drop,
-        // the head and Stop_Moving (516822..5168C3).
+        // null setters above leave, then the target drop below, apply after
+        // the scold, the head and Stop_Moving (516822..5168C3).
         //516822..5168C3: a stopped Foot drops a target it cannot fire at;
         //then the head and Stop_Moving.
         if !hover_is_moving(&self.substrate.entities, id) {

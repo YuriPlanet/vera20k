@@ -320,14 +320,13 @@ pub(crate) fn unit_ai_nudge_off_refinery_pad(sim: &mut Simulation, id: u64, rule
         );
     }
     drive_off_refinery(sim, rules, id, refinery);
-    let now = sim.session.binary_frame();
-    let _ = sim.mission_queue_exact(
-        id,
-        MissionId::from_known(MissionType::Move),
-        1,
-        now,
-        &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-    );
+    sim.substrate
+        .call_follow_ups
+        .push(crate::sim::world::CallFollowUp::QueueMission {
+            id,
+            mission: MissionType::Move,
+            commence: true,
+        });
 }
 
 pub(super) fn process_miner(
@@ -1208,16 +1207,15 @@ fn handle_going_to_idle(sim: &mut Simulation, rules: &RuleSet, snap: &mut MinerS
     {
         drive_off_refinery(sim, rules, snap.entity_id, refinery_sid);
     }
-    queue_guard_from_harvest(
-        &sim.substrate.occupancy,
-        &mut sim.substrate.entities,
-        &sim.interner,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        sim.session.binary_frame(),
-        snap,
-        rules,
-    );
+    // Queue_Mission(Guard, 0) after the pad exit's setter, which its note
+    // before this one makes.
+    sim.substrate
+        .call_follow_ups
+        .push(crate::sim::world::CallFollowUp::QueueMission {
+            id: snap.entity_id,
+            mission: MissionType::Guard,
+            commence: false,
+        });
 }
 
 /// vt+0x480(cell, 1) to the Cell NearbyLocation finds near `refinery`

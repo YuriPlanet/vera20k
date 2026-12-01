@@ -1500,9 +1500,13 @@ impl Run<'_, '_, '_, '_> {
             rules,
         )
         .and_then(|coord| {
-            let warped = self
-                .sim
-                .foot_chrono_warp_to(id, coord, rules, self.ctx.overlay_registry);
+            let warped = self.sim.foot_chrono_warp_to(
+                id,
+                coord,
+                rules,
+                self.ctx.overlay_registry,
+                self.ctx.frame_effects,
+            );
             self.sim
                 .apply_call_follow_ups(rules, self.ctx.frame_effects);
             warped

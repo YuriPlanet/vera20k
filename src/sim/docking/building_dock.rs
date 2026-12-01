@@ -1667,7 +1667,14 @@ fn idle_service_art(
 /// State1 clears ArchiveTarget unconditionally after a successful release;
 /// state2 clears it only in the AI archive arm. An unavailable exit holds the
 /// contact for a later dispatch. Foundation waiting #937 remains separate.
-fn release_contact(sim: &mut Simulation, rules: &RuleSet, depot: u64, unit: u64, state1: bool) {
+fn release_contact(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    depot: u64,
+    unit: u64,
+    state1: bool,
+    frame_effects: &mut FrameEffects<'_>,
+) {
     let Some(contact) = sim.substrate.entities.get(unit) else {
         return;
     };
@@ -1728,22 +1735,7 @@ fn release_contact(sim: &mut Simulation, rules: &RuleSet, depot: u64, unit: u64,
         sim.session.binary_frame(),
         &LiveReadyInputProvider { rules },
     );
-    let _ = crate::sim::mission::authority::leave_destination_represented(
-        &sim.substrate.entities,
-        &mut sim.substrate.call_follow_ups,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.house_alliances,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        unit,
-        Some(destination),
-        rules,
-        false,
-    );
+    let _ = sim.assign_destination_represented(unit, Some(destination), rules, frame_effects);
     if (state1 || ai_archive.is_some())
         && let Some(contact) = sim.substrate.entities.get_mut(unit)
     {
@@ -2308,8 +2300,7 @@ pub(crate) fn mission_repair(
                 Ordering::Equal | Ordering::Unordered
             ) && contact.locomotor.as_ref().is_some_and(|l| !l.is_powered())
             {
-                release_contact(sim, rules, depot, unit, true);
-                sim.apply_call_follow_ups(rules, frame_effects);
+                release_contact(sim, rules, depot, unit, true, frame_effects);
             }
         }
         return Some(rate);
@@ -2436,8 +2427,7 @@ pub(crate) fn mission_repair(
                     .get_mut(depot)?
                     .mission
                     .set_handler_state(1);
-                release_contact(sim, rules, depot, unit, false);
-                sim.apply_call_follow_ups(rules, frame_effects);
+                release_contact(sim, rules, depot, unit, false, frame_effects);
             }
         }
         return Some(1);
@@ -2930,8 +2920,14 @@ mod tests {
 
         // Supplied completed-service boundary; execute the shared original
         // release suffix, without resurrecting the removed depot FSM.
-        release_contact(&mut sim, &rules, DEPOT, 1, false);
-        sim.apply_call_follow_ups_for_test(&rules);
+        release_contact(
+            &mut sim,
+            &rules,
+            DEPOT,
+            1,
+            false,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
 
         let unit = sim.substrate.entities.get(1).unwrap();
         assert_eq!(unit.navigation.nav_com(), Some(NavTargetRef::cell(9, 11)));
@@ -3058,8 +3054,14 @@ mod tests {
         )
         .expect("an exit cell for the aircraft");
 
-        release_contact(&mut sim, &rules, depot, aircraft, false);
-        sim.apply_call_follow_ups_for_test(&rules);
+        release_contact(
+            &mut sim,
+            &rules,
+            depot,
+            aircraft,
+            false,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
 
         let released = sim.substrate.entities.get(aircraft).unwrap();
         assert_eq!(

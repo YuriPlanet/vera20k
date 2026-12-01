@@ -14,8 +14,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::houses::Houses;
-use crate::sim::mission::authority::LiveReadyInputProvider;
-use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::mission::MissionType;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::production::ProductionState;
@@ -492,7 +491,6 @@ impl Simulation {
             return;
         };
         let destination = NavTargetRef::cell(x.wrapping_add(1), y.wrapping_add(1));
-        let move_mission = MissionId::from_known(MissionType::Move);
         for index in 0..count {
             let Some(id) = self.substrate.entities.techno_registry_at(index) else {
                 continue;
@@ -523,7 +521,8 @@ impl Simulation {
             }
             // Assign_Destination(cell, 1) (vt+0x480, 0x0050CA93), a plain
             // archive clear (0x0070C610 at 0x0050CA9D), then
-            // Queue_Mission(Move, 0) (vt+0x1E8, 0x0050CAAA) without commencing.
+            // Queue_Mission(Move, 0) (vt+0x1E8, 0x0050CAAA) without commencing,
+            // all three left as notes in that order.
             let _ = crate::sim::mission::authority::leave_destination_represented(
                 &self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
@@ -540,16 +539,16 @@ impl Simulation {
                 rules,
                 false,
             );
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                entity.set_archive_target(None);
-            }
-            let _ = self.mission_queue_exact(
-                id,
-                move_mission,
-                0,
-                self.session.binary_frame(),
-                &LiveReadyInputProvider { rules },
-            );
+            self.substrate
+                .call_follow_ups
+                .push(CallFollowUp::ArchiveTarget { id, target: None });
+            self.substrate
+                .call_follow_ups
+                .push(CallFollowUp::QueueMission {
+                    id,
+                    mission: MissionType::Move,
+                    commence: false,
+                });
         }
     }
 }
@@ -1382,6 +1381,7 @@ mod tests {
     use super::*;
     use crate::sim::combat::Health;
     use crate::sim::game_entity::GameEntity;
+    use crate::sim::mission::MissionId;
 
     /// The oracle's supplied physical MapClass: Size8x8, LocalSize0,0,8,8,
     /// flat allocated cells0..16, native frame100 and an empty occupation plane.

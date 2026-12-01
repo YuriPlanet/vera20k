@@ -25,8 +25,10 @@ use crate::util::native_x87::{
 impl Simulation {
     /// TechnoClass_Update1004B65D..1004B6A6 keeps a driverless hull harmless
     /// on every AI visit. Foot+6AD is the locomotor swap, not ordinary motion.
+    /// Assign_Target(NULL), Assign_Destination(NULL) and
+    /// Queue_Mission(Harmless, 1) are left as notes, in that order.
     pub(crate) fn update_ares_driver_killed_mission(&mut self, target: u64, rules: &RuleSet) {
-        use crate::sim::mission::{MissionId, MissionType};
+        use crate::sim::mission::MissionType;
         let Some(actor) = self.substrate.entities.get(target) else {
             return;
         };
@@ -68,13 +70,13 @@ impl Simulation {
             rules,
             false,
         );
-        let _ = self.mission_queue_exact(
-            target,
-            MissionId::from_known(MissionType::Harmless),
-            1,
-            self.session.binary_frame(),
-            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-        );
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::QueueMission {
+                id: target,
+                mission: MissionType::Harmless,
+                commence: true,
+            });
     }
 
     /// ReceiveDamage_Aftermath1004AB50, after protected-Techno responses and

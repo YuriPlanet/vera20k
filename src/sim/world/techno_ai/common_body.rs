@@ -1990,6 +1990,8 @@ pub(crate) fn object_seen_by(
 ///
 /// IsAlliedWith on an object asks its owner; a Cell or an ownerless object is
 /// never allied. Both alliance arms ask the object's own house (+0x21C).
+/// A drop clears the target the later arms re-read, so they find none; the
+/// drop is left as a note, and the Rust returns after it.
 pub(super) fn healer_target_drop_step(sim: &mut Simulation, id: u64, rules: &RuleSet) {
     use crate::sim::combat::{TargetKind, combat_weapon};
     let healer = |sim: &Simulation| {
@@ -2051,6 +2053,7 @@ pub(super) fn healer_target_drop_step(sim: &mut Simulation, id: u64, rules: &Rul
         && healer(sim)
     {
         drop(sim);
+        return;
     }
     if let Some(current) = target(sim)
         && sim.session.game_mode_nonzero()
@@ -2059,6 +2062,7 @@ pub(super) fn healer_target_drop_step(sim: &mut Simulation, id: u64, rules: &Rul
         && !allied(sim, current)
     {
         drop(sim);
+        return;
     }
     let Some(TargetKind::Entity(target_id)) = target(sim) else {
         return;

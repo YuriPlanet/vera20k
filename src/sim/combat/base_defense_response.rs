@@ -251,6 +251,12 @@ impl ResponseSelection {
                 };
                 queue_entity_mission_deferred(responder_entity, MissionId::from_known(mission));
                 responder_entity.set_archive_target(Some(TargetKind::Entity(victim_id)));
+                // Sim-scale deviation (notes wait for the world caller): the
+                // responders' Target setters apply after the loop, so a
+                // setter's own Scenario draw (a Boris responder's airstrike
+                // picking an attack cell, a Wasm module) follows the later
+                // responders' draws above (0x007086DB) instead of preceding
+                // them. Rare: no other setter arm draws.
                 crate::sim::mission::authority::leave_target_represented(
                     &world.substrate.entities,
                     &mut world.substrate.call_follow_ups,

@@ -127,7 +127,8 @@ impl Simulation {
 
     /// The send both consumers make: vt+0x480(head, 1) (`0x004DA062`,
     /// `0x004D6B65`), then the list rotates
-    /// ([`NavigationState::rotate_nav_list`]).
+    /// ([`NavigationState::rotate_nav_list`]), both left for the world
+    /// caller in that order.
     ///
     /// [`NavigationState::rotate_nav_list`]: super::navcom::NavigationState::rotate_nav_list
     fn send_to_navigation_head(&mut self, id: u64, head: NavTargetRef, rules: &RuleSet) {
@@ -149,10 +150,9 @@ impl Simulation {
         ) {
             log::debug!("Foot {id} navigation list head: {cause}");
         }
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            let note = entity.note_names();
-            entity.navigation.rotate_nav_list(head, note);
-        }
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::NavListRotate { id, head });
     }
 }
 
