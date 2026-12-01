@@ -21,7 +21,9 @@ import android.provider.DocumentsContract
 import android.provider.Settings
 import android.text.InputType
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PointerIcon
 import android.view.RoundedCorner
@@ -132,9 +134,15 @@ class VeraActivity : GameActivity() {
         )
         window.decorView.setOnApplyWindowInsetsListener { _, insets ->
             updateDisplayInsets(insets)
+            updateGestureExclusion()
             insets
         }
         window.decorView.requestApplyInsets()
+        // A palm or a pen stroke along an edge must not leave the match: keep
+        // the system's back/home gestures off the game surface. The system
+        // clamps each edge to 200 dp, so `dispatchKeyEvent` below drops the
+        // BACK keys hardware pointers produce as well.
+        updateGestureExclusion()
         window.decorView.setOnHoverListener { _, event ->
             if (stylusInput.isHardwarePointer(event)) {
                 stylusInput.forward(event)
@@ -491,6 +499,43 @@ class VeraActivity : GameActivity() {
         touchHudForeground = true
         touchHud?.setForeground(true)
         stylusInput.register()
+        updateGestureExclusion()
+    }
+
+    /**
+     * Keeps the system's edge gestures off the game surface: the whole window
+     * is the match, so a palm or a pen stroke along an edge must not leave it.
+     * The system clamps each edge to 200 dp; [dispatchKeyEvent] covers the rest.
+     */
+    private fun updateGestureExclusion() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val view = window?.decorView ?: return
+        val width = view.width
+        val height = view.height
+        if (width <= 0 || height <= 0) return
+        view.systemGestureExclusionRects = listOf(Rect(0, 0, width, height))
+    }
+
+    /**
+     * BACK that a mouse, pen or touchpad produced is that device's own button,
+     * not navigation: the pointer bridge already handled it, and Android also
+     * raises one for a mouse's right click. Consume it so neither opens the
+     * pause menu. The navigation bar's BACK is untouched.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && event.isFromHardwarePointer()) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun KeyEvent.isFromHardwarePointer(): Boolean {
+        val pointerMask = InputDevice.SOURCE_MOUSE or
+            InputDevice.SOURCE_STYLUS or
+            InputDevice.SOURCE_TOUCHPAD
+        if (source and pointerMask != 0) return true
+        val device = InputDevice.getDevice(deviceId) ?: return false
+        return device.sources and pointerMask != 0
     }
 
     override fun onPause() {
