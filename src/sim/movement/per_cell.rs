@@ -1150,7 +1150,8 @@ impl Simulation {
                 return;
             };
             if !human && contact.is_some_and(|contact| self.is_weapons_factory(contact, rules)) {
-                self.unit_factory_post(id, unit.owner(), rules, effects);
+                self.unit_factory_post(id, unit.owner(), rules);
+                self.apply_call_follow_ups(rules, effects);
             } else if let Some(archive) = unit.archive_target().filter(|archive| {
                 Some(*archive) != nav_com.map(crate::sim::combat::TargetKind::from)
             }) {
@@ -1233,7 +1234,13 @@ impl Simulation {
     /// (`0x0070C610`, `0x0073AA88`) and AreaGuard is queued (`0x0073AA96`).
     /// With no post (the packed zero Cell at `0x00B1CFB8`, which only the
     /// static initializer `0x00735320` writes) the archive clears
-    /// (`0x0073AB43`).
+    /// (`0x0073AB43`). The destination, Commence, archive and AreaGuard
+    /// queue are left for the caller in that order
+    /// ([`crate::sim::world::CallFollowUp::UnitDestination`],
+    /// [`crate::sim::world::CallFollowUp::Commence`],
+    /// [`crate::sim::world::CallFollowUp::ArchiveTarget`],
+    /// [`crate::sim::world::CallFollowUp::QueueMission`]), which makes them
+    /// right after this returns.
     ///
     /// A product reaches this on the factory's Move with nothing queued, so
     /// the Queue and Commence of Move change nothing. The Ready/Commence that
@@ -1250,7 +1257,6 @@ impl Simulation {
         id: u64,
         owner: crate::sim::intern::InternedId,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
     ) {
         let Some(post) = house_return_cell(
             self.playfield_bounds(),
@@ -1289,25 +1295,22 @@ impl Simulation {
             now,
             &readiness,
         );
-        let _ =
-            self.set_unit_destination(id, NavTargetRef::cell(post.0, post.1), rules, true, effects);
-        let _ = self.substrate.mission_commence_exact(id, now);
-        if let Some(unit) = self.substrate.entities.get_mut(id) {
-            unit.set_archive_target(Some(crate::sim::combat::TargetKind::Cell(post.0, post.1)));
-        }
-        let _ = mission_queue_exact(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.interner,
-            &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
+        let notes = &mut self.substrate.call_follow_ups;
+        notes.push(crate::sim::world::CallFollowUp::UnitDestination {
             id,
-            MissionId::from_known(MissionType::AreaGuard),
-            0,
-            now,
-            &readiness,
-        );
+            target: NavTargetRef::cell(post.0, post.1),
+            clear_queue: true,
+        });
+        notes.push(crate::sim::world::CallFollowUp::Commence { id });
+        notes.push(crate::sim::world::CallFollowUp::ArchiveTarget {
+            id,
+            target: Some(crate::sim::combat::TargetKind::Cell(post.0, post.1)),
+        });
+        notes.push(crate::sim::world::CallFollowUp::QueueMission {
+            id,
+            mission: MissionType::AreaGuard,
+            commence: false,
+        });
     }
 
     /// `InfantryClass::Per_Cell_Process @ 0x00519630`: for reason 2 its
@@ -1499,7 +1502,8 @@ impl Simulation {
                 }
             }
             if reason == PerCellReason::Arrival {
-                self.infantry_per_cell_idle_commence(id, rules, registry, effects);
+                self.infantry_per_cell_idle_commence(id);
+                self.apply_call_follow_ups(rules, effects);
             }
             // 0x0051A8CB..0x0051A925: ReReveal, UpdateReveal and the
             // current-XYZ/cached-radius+3 Map567DA0 border, before the water
@@ -1629,14 +1633,11 @@ impl Simulation {
     /// the Formation arm); then `MissionClass::Commence @ 0x005B3570`
     /// (vt+0x1EC) with no Ready_To_Commence, so whatever is queued becomes
     /// current at the arrival, before the next AI's Ready check
-    /// (`0x0051BC51`).
-    fn infantry_per_cell_idle_commence(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    /// (`0x0051BC51`). Both are left for the caller
+    /// ([`crate::sim::world::CallFollowUp::Idle`],
+    /// [`crate::sim::world::CallFollowUp::Commence`]), which makes them right
+    /// after this returns.
+    fn infantry_per_cell_idle_commence(&mut self, id: u64) {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
@@ -1644,11 +1645,11 @@ impl Simulation {
             && entity.navigation.nav_com().is_none()
             && entity.attack_target.target().is_none()
             && entity.seldom.radio_contacts.is_empty();
+        let notes = &mut self.substrate.call_follow_ups;
         if idle {
-            self.infantry_enter_idle_mode(id, rules, registry, effects);
+            notes.idle(id);
         }
-        let now = self.session.binary_frame();
-        let _ = self.substrate.mission_commence_exact(id, now);
+        notes.push(crate::sim::world::CallFollowUp::Commence { id });
     }
 }
 

@@ -135,7 +135,8 @@ impl Simulation {
         }
         // TeamClass::LiberateMember (0x006EA870).
         if let Some(team) = self.team_script_vm.team_of(target) {
-            self.team_remove_member(team, target, false, rules, context.effects());
+            self.team_remove_member(team, target, false);
+            self.apply_call_follow_ups(rules, context.effects());
         }
         if let Some(controller) = self
             .substrate

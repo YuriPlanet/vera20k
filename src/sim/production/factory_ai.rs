@@ -231,13 +231,8 @@ fn exit_finished_object(
             if naval_building && let Some(house) = sim.houses.get_mut(&owner) {
                 house.ai_production_mut().forbid_naval();
             }
-            abandon_production(
-                sim,
-                rules,
-                FactoryHolder::Building(building),
-                owner,
-                effects,
-            );
+            abandon_production(sim, FactoryHolder::Building(building), owner);
+            sim.apply_call_follow_ups(rules, effects);
         }
     }
 }
@@ -264,13 +259,8 @@ fn abandon_stopped_factory(
         .building_factory(building)
         .is_some_and(|factory| !factory.view().is_running());
     if stopped {
-        abandon_production(
-            sim,
-            rules,
-            FactoryHolder::Building(building),
-            owner,
-            effects,
-        );
+        abandon_production(sim, FactoryHolder::Building(building), owner);
+        sim.apply_call_follow_ups(rules, effects);
     }
 }
 
@@ -581,13 +571,8 @@ pub(crate) fn detach_all(
         return;
     };
     let owner = factory.owner();
-    abandon_production(
-        sim,
-        rules,
-        FactoryHolder::Building(building),
-        owner,
-        effects,
-    );
+    abandon_production(sim, FactoryHolder::Building(building), owner);
+    sim.apply_call_follow_ups(rules, effects);
 }
 
 #[cfg(all(test, tests_sim_production))]

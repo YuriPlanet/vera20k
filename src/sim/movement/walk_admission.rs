@@ -587,7 +587,7 @@ impl Simulation {
                 destination,
                 rules,
             )? {
-                self.walk_failed_path_receiver(id, rules, frame_effects)?;
+                self.walk_failed_path_receiver(id, rules)?;
                 self.apply_call_follow_ups(rules, frame_effects);
             } else {
                 assign_null_destination(
@@ -858,15 +858,15 @@ impl Simulation {
     /// Foot4DC030 (Infantry521DD0 prefix, Unit+4F4): Hunt alone clears
     /// TarCom then calls the class NULL destination setter. Original gamemd.exe
     /// InfantryClass +4F4 @00521DD0 only queries and discards the locomotor's
-    /// GetClassID afterward; it adds no conversion, RNG or timer writes. The
-    /// setter is the receiver's last act: left for the caller
-    /// ([`crate::sim::world::CallFollowUp::NullDestination`]), which makes it
-    /// right after this returns.
+    /// GetClassID afterward; it adds no conversion, RNG or timer writes.
+    /// Both setters are the receiver's last acts: left for the caller
+    /// ([`crate::sim::world::CallFollowUp::Target`], whose preflight answers
+    /// here, then [`crate::sim::world::CallFollowUp::NullDestination`]),
+    /// which makes them right after this returns.
     pub(super) fn walk_failed_path_receiver(
         &mut self,
         id: u64,
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
         let actor = self
             .substrate
@@ -874,8 +874,23 @@ impl Simulation {
             .get(id)
             .ok_or("retired Walk failed-path receiver")?;
         if actor.mission.effective().raw() == 15 {
-            self.assign_target_represented(id, None, rules, frame_effects)
-                .map_err(|error| format!("{error:?}"))?;
+            crate::sim::mission::authority::leave_target_represented(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                id,
+                None,
+                rules,
+                false,
+            )
+            .map_err(|error| format!("{error:?}"))?;
             self.substrate.call_follow_ups.null_destination(id);
         }
         Ok(())

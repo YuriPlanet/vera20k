@@ -508,7 +508,7 @@ fn publish_cameo_factory_link(
 /// choice of `sim::ai_base_building`, or a choice of `sim::ai_unit_choice`);
 /// then the held limbo object is destroyed without rewinding RNG
 /// (`0x004CA0E0`).
-pub(super) fn settle_abandoned(
+pub(crate) fn settle_abandoned(
     sim: &mut Simulation,
     rules: &RuleSet,
     owner_id: InternedId,
@@ -598,24 +598,28 @@ pub(crate) fn abandon_house_factories(
     effects: &mut FrameEffects<'_>,
 ) {
     for holder in sim.production.factories().owner_holders_last_first(owner) {
-        abandon_production(sim, rules, holder, owner, effects);
+        abandon_production(sim, holder, owner);
+        sim.apply_call_follow_ups(rules, effects);
     }
 }
 
 /// `FactoryClass::AbandonProduction @ 0x004C9FF0` and the delete (`vt+0x20`)
 /// of `holder`'s factory, whose house (`+0x6C`) is `owner`: the object it
-/// holds is settled ([`settle_abandoned`]).
-pub(super) fn abandon_production(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    holder: FactoryHolder,
-    owner: InternedId,
-    effects: &mut FrameEffects<'_>,
-) {
+/// holds is settled ([`settle_abandoned`]), then the factory is deleted, as
+/// the caller's last acts: left for it
+/// ([`crate::sim::world::CallFollowUp::SettleAbandoned`],
+/// [`crate::sim::world::CallFollowUp::DeleteFactory`]), which makes them
+/// right after this returns.
+pub(super) fn abandon_production(sim: &mut Simulation, holder: FactoryHolder, owner: InternedId) {
+    let notes = &mut sim.substrate.call_follow_ups;
     if let Some(abandoned) = sim.production.factories().pending_abandonment(holder) {
-        settle_abandoned(sim, rules, owner, holder, abandoned, effects);
+        notes.push(crate::sim::world::CallFollowUp::SettleAbandoned {
+            owner,
+            holder,
+            abandoned,
+        });
     }
-    sim.production.edit_factories().remove_factory(holder);
+    notes.push(crate::sim::world::CallFollowUp::DeleteFactory { holder });
 }
 
 /// `FactoryClass_AbandonProduction` at `0x4CA07A`, after the refund: the

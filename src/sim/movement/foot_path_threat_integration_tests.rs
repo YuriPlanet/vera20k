@@ -199,13 +199,7 @@ fn live_avoid_threats_membership_reads_admitted_house_grid_through_search_and_sn
         positive,
         "restored retained map/cache/team membership produces the same finished path"
     );
-    sim.team_remove_member(
-        team,
-        mover,
-        true,
-        &rules,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    sim.team_remove_member_for_test(team, mover, true, &rules);
     assert!(!sim.team_script_vm.member_avoids_threats(mover));
     assert_eq!(
         sim.substrate

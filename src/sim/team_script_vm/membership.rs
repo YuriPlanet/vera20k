@@ -365,7 +365,8 @@ impl Simulation {
             return false;
         };
         if let Some(old_team) = self.team_script_vm.member_team.get(&entity_id).copied() {
-            self.team_remove_member(old_team, entity_id, false, rules, frame_effects);
+            self.team_remove_member(old_team, entity_id, false);
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         let vm = &mut self.team_script_vm;
         let (recruitable, on_trans_only) = vm
@@ -465,15 +466,12 @@ impl Simulation {
     /// unless `no_idle`, enters its idle mode (`vt+0x484(0, 1)`), which an
     /// object-placement scope skips: `0x006EAA1E` tests `[0x00A8E7AC]` first.
     /// If no member left is initiated, the head is, and the team loses its
-    /// centre. The team is marked altered.
-    pub(crate) fn team_remove_member(
-        &mut self,
-        team_id: u64,
-        entity_id: u64,
-        no_idle: bool,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    /// centre. The team is marked altered. The idle entry and the rest after
+    /// it are the removal's last acts: left for the caller
+    /// ([`crate::sim::world::CallFollowUp::Idle`],
+    /// [`crate::sim::world::CallFollowUp::TeamRemoveTail`]), which makes them
+    /// right after this returns.
+    pub(crate) fn team_remove_member(&mut self, team_id: u64, entity_id: u64, no_idle: bool) {
         if self.team_script_vm.member_team.get(&entity_id) != Some(&team_id) {
             return;
         }
@@ -524,23 +522,29 @@ impl Simulation {
                     && !entity.crash.is_crashing()
                     && !entity.lifecycle.in_limbo()
             });
-        if idles && !no_idle && !self.object_placement_scope_active() {
-            crate::sim::world::enter_idle_mode(
-                self,
-                entity_id,
-                rules,
-                Some(rules.overlay_registry()),
-                frame_effects,
-            );
+        let scoped = self.object_placement_scope_active();
+        let notes = &mut self.substrate.call_follow_ups;
+        if idles && !no_idle && !scoped {
+            notes.idle(entity_id);
         }
-        if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
-            if !other_initiated && let Some(head) = team.members.first_mut() {
-                head.initiated = true;
-                team.zone = None;
-            }
-            team.just_altered = true;
-            team.altered = true;
-        }
+        notes.push(crate::sim::world::CallFollowUp::TeamRemoveTail {
+            team: team_id,
+            other_initiated,
+        });
+    }
+
+    /// [`Self::team_remove_member`] with what it leaves applied, as its world
+    /// callers do.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn team_remove_member_for_test(
+        &mut self,
+        team_id: u64,
+        entity_id: u64,
+        no_idle: bool,
+        rules: &RuleSet,
+    ) {
+        self.team_remove_member(team_id, entity_id, no_idle);
+        self.apply_call_follow_ups_for_test(rules);
     }
 }
 
@@ -571,7 +575,8 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) {
         if let Some(team_id) = self.team_script_vm.member_team.get(&entity_id).copied() {
-            self.team_remove_member(team_id, entity_id, no_idle, rules, frame_effects);
+            self.team_remove_member(team_id, entity_id, no_idle);
+            self.apply_call_follow_ups(rules, frame_effects);
         }
     }
 
@@ -591,7 +596,8 @@ impl Simulation {
             .and_then(|team| team.members.first())
             .map(|member| member.id)
         {
-            self.team_remove_member(team_id, head, false, rules, frame_effects);
+            self.team_remove_member(team_id, head, false);
+            self.apply_call_follow_ups(rules, frame_effects);
             // The member index and the lists change together, so the head
             // left; a stale head would otherwise stop this loop.
             let vm = &mut self.team_script_vm;

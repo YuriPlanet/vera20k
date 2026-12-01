@@ -823,6 +823,43 @@ pub(crate) fn leave_destination_represented(
     Ok(())
 }
 
+/// [`Simulation::assign_destination_keeping_queue`] (vt+0x480 with mode 0,
+/// which keeps NavQueue) as its caller's last act or before the notes it
+/// then leaves, as [`leave_destination_represented`] leaves the mode-1
+/// setter: the preflight reads no queue mode.
+pub(crate) fn leave_destination_keeping_queue(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    receiver: u64,
+    requested: Option<NavTargetRef>,
+    rules: &RuleSet,
+) -> Result<(), MissionAuthorityError> {
+    preflight_represented(
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
+        receiver,
+        ConcreteSetterRequest::Destination { requested },
+        rules,
+    )?;
+    call_follow_ups.destination_keeping_queue(receiver, requested);
+    Ok(())
+}
+
 /// The represented setters' read-only preflight: the receiver, then
 /// whether the class setters take the request.
 fn preflight_represented(

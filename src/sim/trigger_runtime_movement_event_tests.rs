@@ -402,7 +402,7 @@ fn team(
         sim.team_script_vm.mark_member_team_leaving_map(actor);
     }
     if !head {
-        sim.team_remove_member(id, actor, true, rules, &mut FrameEffects::default());
+        sim.team_remove_member_for_test(id, actor, true, rules);
     }
     id
 }
@@ -767,13 +767,7 @@ fn infantry_ai_enables_empty_team_map_action() {
     );
     let unvisited_team = add_infantry_map_event_team(&mut sim, &rules, unvisited);
     sim.run_team_ai_pass(&rules, Some(&registry), &mut FrameEffects::default());
-    sim.team_remove_member(
-        unvisited_team,
-        unvisited,
-        true,
-        &rules,
-        &mut FrameEffects::default(),
-    );
+    sim.team_remove_member_for_test(unvisited_team, unvisited, true, &rules);
     sim.run_team_ai_pass(&rules, Some(&registry), &mut FrameEffects::default());
     assert!(sim.team_script_vm.team(unvisited_team).is_none());
     assert!(!sim.trigger_runtime.globals_set.contains(&7));
@@ -788,7 +782,7 @@ fn infantry_ai_enables_empty_team_map_action() {
     assert!(!sim.trigger_runtime.globals_set.contains(&7));
     sim.infantry_action_turn(actor, &rules, Some(&registry), &mut FrameEffects::default())
         .unwrap();
-    sim.team_remove_member(id, actor, true, &rules, &mut FrameEffects::default());
+    sim.team_remove_member_for_test(id, actor, true, &rules);
     sim.run_team_ai_pass(&rules, Some(&registry), &mut FrameEffects::default());
     assert!(
         sim.trigger_runtime.globals_set.contains(&7),

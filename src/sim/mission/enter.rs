@@ -122,22 +122,26 @@ pub(crate) fn mission_enter(
                 // 0x004D92CE..0x004D92E8.
                 radio::transmit_to_contact(sim, id, RadioMessage::Break, rules, effects);
                 crate::sim::world::enter_idle_mode(sim, id, rules, registry, effects);
-            } else if !pop_nav_queue(sim, rules, id, effects) {
-                teleporter_reassign(
-                    &mut sim.substrate.entities,
-                    &mut sim.substrate.call_follow_ups,
-                    &sim.substrate.voxel_anims,
-                    &sim.interner,
-                    &sim.terrain_objects,
-                    &sim.session,
-                    &sim.house_alliances,
-                    &sim.houses,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
-                    rules,
-                    id,
-                );
+            } else {
+                let popped = pop_nav_queue(sim, rules, id);
                 sim.apply_call_follow_ups(rules, effects);
+                if !popped {
+                    teleporter_reassign(
+                        &mut sim.substrate.entities,
+                        &mut sim.substrate.call_follow_ups,
+                        &sim.substrate.voxel_anims,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.house_alliances,
+                        &sim.houses,
+                        sim.resolved_terrain.as_ref(),
+                        sim.overlay_grid.as_ref(),
+                        rules,
+                        id,
+                    );
+                    sim.apply_call_follow_ups(rules, effects);
+                }
             }
         }
     }
@@ -155,14 +159,12 @@ pub(crate) fn mission_enter(
 /// `0x004D92ED..0x004D93E3`: with no NavCom and a waypoint queued, a
 /// piggyback that `Is_Ok_To_End` allows ends first (`0x004D9309..0x004D937C`,
 /// no `Is_Piggybacking` test), then the class setter takes `NavQueue[0]` with
-/// the flag 0 (the queue is kept) and the first entry is deleted. Returns
-/// whether this arm ran.
-fn pop_nav_queue(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    id: u64,
-    effects: &mut FrameEffects<'_>,
-) -> bool {
+/// the flag 0 (the queue is kept) and the first entry is deleted, both as
+/// the caller's last acts: left for it
+/// ([`crate::sim::world::CallFollowUp::Destination`], whose preflight
+/// answers here, then [`crate::sim::world::CallFollowUp::NavQueuePop`]),
+/// which makes them right after this returns. Returns whether this arm ran.
+fn pop_nav_queue(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
     let Some(entity) = sim.substrate.entities.get(id) else {
         return false;
     };
@@ -184,14 +186,26 @@ fn pop_nav_queue(
     };
     let first = entity.navigation.nav_queue()[0];
     // 0x004D939A: vt+0x480(NavQueue[0], 0).
-    let _ = sim.assign_destination_keeping_queue(id, Some(first), rules, effects);
+    let _ = crate::sim::mission::authority::leave_destination_keeping_queue(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        id,
+        Some(first),
+        rules,
+    );
     // The shift deletes the first entry of the queue the setter left; the
     // UnitRepair arm's modified NULL (`0x007423CA`) may have emptied it.
-    if let Some(entity) = sim.substrate.entities.get_mut(id)
-        && !entity.navigation.nav_queue().is_empty()
-    {
-        entity.navigation.pop_nav_queue_front();
-    }
+    sim.substrate
+        .call_follow_ups
+        .push(crate::sim::world::CallFollowUp::NavQueuePop { id });
     true
 }
 

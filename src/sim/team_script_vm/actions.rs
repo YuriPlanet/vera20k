@@ -616,7 +616,8 @@ impl Simulation {
                             .set_vehicle_seek(action.action_id != 64);
                     }
                     if self.foot_enter_nearest_occupiable(current, rules, frame_effects) {
-                        self.team_remove_member(team_id, current, true, rules, frame_effects);
+                        self.team_remove_member(team_id, current, true);
+                        self.apply_call_follow_ups(rules, frame_effects);
                     }
                     member = next;
                 }
@@ -1115,7 +1116,8 @@ impl Simulation {
                     };
                     self.apply_call_follow_ups(rules, frame_effects);
                     if found {
-                        self.team_remove_member(team_id, member, true, rules, frame_effects);
+                        self.team_remove_member(team_id, member, true);
+                        self.apply_call_follow_ups(rules, frame_effects);
                     }
                 }
                 if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
@@ -1334,7 +1336,8 @@ impl Simulation {
             .get(&team_id)
             .and_then(|team| team.members().next())
         {
-            self.team_remove_member(team_id, member, false, rules, frame_effects);
+            self.team_remove_member(team_id, member, false);
+            self.apply_call_follow_ups(rules, frame_effects);
             if self
                 .team_script_vm
                 .teams
@@ -2446,7 +2449,8 @@ impl Simulation {
                     continue;
                 }
                 if transport && returns {
-                    self.team_remove_member(team_id, member, false, rules, frame_effects);
+                    self.team_remove_member(team_id, member, false);
+                    self.apply_call_follow_ups(rules, frame_effects);
                     team_member_clear_target(
                         &self.substrate.entities,
                         &mut self.substrate.call_follow_ups,
@@ -2508,7 +2512,8 @@ impl Simulation {
                 } else if (transport && matches!(argument, 2 | 3))
                     || (!transport && matches!(argument, 1 | 3))
                 {
-                    self.team_remove_member(team_id, member, false, rules, frame_effects);
+                    self.team_remove_member(team_id, member, false);
+                    self.apply_call_follow_ups(rules, frame_effects);
                     team_member_clear_target(
                         &self.substrate.entities,
                         &mut self.substrate.call_follow_ups,

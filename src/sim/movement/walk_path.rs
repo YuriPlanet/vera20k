@@ -501,7 +501,7 @@ impl Simulation {
             //75AFEE..75B083: +4F4 precedes a fresh read of physical+48 and
             //the live destination. CloseEnough is independent from code6's
             //radio/height/land guards; this arm tests Techno+418 tether only.
-            self.walk_failed_path_receiver(id, rules, frame_effects)?;
+            self.walk_failed_path_receiver(id, rules)?;
             self.apply_call_follow_ups(rules, frame_effects);
             let actor = self
                 .substrate
