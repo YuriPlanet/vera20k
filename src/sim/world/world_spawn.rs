@@ -3184,7 +3184,22 @@ impl Simulation {
             && !owner_is_human(&self.session, &self.houses, owner_id)
             && let Some(yard) = yard
         {
-            crate::sim::build_site::flush_for_placement(self, rules, yard, origin, owner_id);
+            crate::sim::build_site::flush_for_placement(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.terrain_objects,
+                &self.house_alliances,
+                &self.houses,
+                self.overlay_grid.as_ref(),
+                rules,
+                yard,
+                origin,
+                owner_id,
+            );
             self.apply_call_follow_ups(rules, frame_effects);
         }
         locomotor_mark_all_occupation_bits(

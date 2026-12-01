@@ -32,6 +32,7 @@ use crate::sim::cell_rect::PlayfieldBounds;
 #[cfg(feature = "debug-tools")]
 use crate::sim::cheats::debug_flags_for;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
@@ -46,12 +47,13 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::Simulation;
 use crate::sim::world::cell_objects;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::map_cell_in_bounds;
-use crate::sim::world::{FrameEffects, Simulation};
 
 /// CellClass+0x140 bit tested beside `0x400` by both the overlay and the
 /// terrain arms: a high bridge over the cell.
@@ -382,7 +384,16 @@ pub(crate) enum Flush {
 /// the next cell; a Scatter changes only its own cell's units, which the scan
 /// has passed.
 pub(crate) fn flush_for_placement(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     ty: &ObjectType,
     origin: (i16, i16),
@@ -400,48 +411,32 @@ pub(crate) fn flush_for_placement(
     let mut scattered = false;
     for (dx, dy) in ty.foundation.cell_offsets() {
         let cell = (origin.0.wrapping_add(dx), origin.1.wrapping_add(dy));
-        if !map_cell_in_bounds(sim.playfield_bounds(), sim.playfield_size_height(), cell) {
+        if !map_cell_in_bounds(playfield_bounds, playfield_size_height, cell) {
             continue;
         }
         let (Ok(rx), Ok(ry)) = (u16::try_from(cell.0), u16::try_from(cell.1)) else {
             continue;
         };
-        let overlay = sim
-            .overlay_grid
-            .as_ref()
-            .and_then(|grid| grid.cell(rx, ry).overlay_id);
+        let overlay = overlays.and_then(|grid| grid.cell(rx, ry).overlay_id);
         if overlay.is_some_and(|overlay| !(wall_tower && overlay == OVERLAY_GAWALL)) {
             return Flush::Blocked;
         }
-        let Some(first) = cell_objects(
-            &sim.substrate.occupancy,
-            &sim.terrain_objects,
-            (rx, ry),
-            MovementLayer::Ground,
-        )
-        .next() else {
+        let Some(first) =
+            cell_objects(occupancy, terrain_objects, (rx, ry), MovementLayer::Ground).next()
+        else {
             continue;
         };
         let CellObjectMember::Entity(id) = first else {
             return Flush::Blocked;
         };
-        let Some(object) = sim.substrate.entities.get(id) else {
+        let Some(object) = entities.get(id) else {
             continue;
         };
-        let allied = sim
-            .house_alliances
-            .is_allied(&sim.interner, object.owner(), house);
+        let allied = alliances.is_allied(interner, object.owner(), house);
         if object.category() == EntityCategory::Structure {
             // Flush45EF68..45EF7B skips this host, then scans the remaining
             // foundation cells. Overlay admission above still applies.
-            if can_install_building_upgrade(
-                &sim.substrate.entities,
-                &sim.interner,
-                id,
-                ty,
-                house,
-                rules,
-            ) {
+            if can_install_building_upgrade(entities, interner, id, ty, house, rules) {
                 continue;
             }
             return Flush::Blocked;
@@ -460,11 +455,11 @@ pub(crate) fn flush_for_placement(
             continue;
         }
         scatter_cell_contacts(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            &sim.interner,
-            &sim.houses,
+            occupancy,
+            entities,
+            &mut *call_follow_ups,
+            interner,
+            houses,
             cell,
             false,
             true,

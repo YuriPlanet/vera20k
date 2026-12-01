@@ -20,6 +20,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::limpet::wrap_drone_stage;
 use crate::sim::movement::assign_null_destination;
+use crate::sim::movement::begin_track_end_continuation;
 use crate::sim::movement::complete_pending_order;
 use crate::sim::movement::foot_idle_scatter;
 use crate::sim::movement::foot_mark::foot_mark_put;
@@ -1184,8 +1185,21 @@ impl Simulation {
             if retry || !invocation.active_gate {
                 break;
             }
-            let continued =
-                sim.begin_track_end_continuation(invocation.entity_id, invocation.family, rules);
+            let continued = begin_track_end_continuation(
+                &mut sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                invocation.entity_id,
+                invocation.family,
+                rules,
+            );
             sim.apply_call_follow_ups(rules, effects);
             if !continued.map_err(|cause| frame_error(sim, cause))? {
                 break;

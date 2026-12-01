@@ -139,7 +139,9 @@ fn techno_curtain_scales_by_the_type_modifier() {
     let rules = rules("", "IronCurtain.Modifier=1.5\n", "");
     let (mut sim, _, target) = scene(&rules);
     crate::sim::superweapon::iron_curtain::curtain_object(
-        &mut sim,
+        &mut sim.substrate,
+        &mut sim.interner,
+        sim.session.binary_frame(),
         &rules,
         target,
         EntityCategory::Unit,

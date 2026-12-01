@@ -56,6 +56,7 @@ use crate::sim::pathfinding::{CODE2_CHAIN_MAX_HOPS, TrainSearchPose};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
 use crate::sim::team_script_vm::team_stray;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -666,7 +667,29 @@ impl Simulation {
             self.substrate.clear_path_head(id);
             return Ok(FindPathResult::Failed);
         };
-        let goal = self.find_path_goal_for_answer(id, request.destination, answer, rules);
+        let goal = find_path_goal_for_answer(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            id,
+            request.destination,
+            answer,
+            rules,
+        );
         self.apply_call_follow_ups(rules, frame_effects);
         let goal = goal?;
         match self.search_foot_path(request, goal, rules, registry, frame_effects)? {
@@ -1498,7 +1521,17 @@ impl Simulation {
                 }
             };
             drive_end(self, false);
-            self.leave_team(id, false);
+            leave_team(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                id,
+                false,
+            );
             drive_end(self, true);
         }
         //0x4D413A: the class SetDestination(NULL, true): Infantry 0x51AA40 ->
@@ -1673,6 +1706,7 @@ impl Simulation {
     /// raw target `Can_Enter_Cell` code: 6 and 7 have arms, every other code
     /// keeps the target. A redirect's `SetDestination(cell, 1)` runs before
     /// the search.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn find_path_goal_for_answer(
         &mut self,
         id: u64,
@@ -1680,30 +1714,11 @@ impl Simulation {
         answer: u8,
         rules: &RuleSet,
     ) -> Result<DriveCoord, String> {
-        let Some(near) = find_path_redirect(
+        find_path_goal_for_answer(
             self.playfield_bounds(),
             self.playfield_size_height(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            &self.team_script_vm,
-            &self.houses,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            self.session.binary_frame(),
-            id,
-            destination,
-            answer,
-            rules,
-        )?
-        else {
-            return Ok(destination);
-        };
-        let redirected = redirect_find_path_destination(
             &self.substrate.entities,
             &mut self.substrate.call_follow_ups,
             &self.substrate.voxel_anims,
@@ -1711,16 +1726,87 @@ impl Simulation {
             &self.terrain_objects,
             &self.session,
             &self.house_alliances,
+            &self.team_script_vm,
             &self.houses,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
             self.resolved_terrain.as_ref(),
             self.overlay_grid.as_ref(),
             id,
-            near,
+            destination,
+            answer,
             rules,
-        );
-        redirected?;
-        Ok(DriveCoord::from(cell_center(near.into(), 0)))
+        )
     }
+}
+
+/// The redirect selection of 0x4D3A92..0x4D3E0A for an already computed
+/// raw target `Can_Enter_Cell` code: 6 and 7 have arms, every other code
+/// keeps the target. A redirect's `SetDestination(cell, 1)` runs before
+/// the search.
+pub(crate) fn find_path_goal_for_answer(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&crate::sim::pathfinding::PathGrid>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    destination: DriveCoord,
+    answer: u8,
+    rules: &RuleSet,
+) -> Result<DriveCoord, String> {
+    let Some(near) = find_path_redirect(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        teams,
+        houses,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        session.binary_frame(),
+        id,
+        destination,
+        answer,
+        rules,
+    )?
+    else {
+        return Ok(destination);
+    };
+    let redirected = redirect_find_path_destination(
+        entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
+        id,
+        near,
+        rules,
+    );
+    redirected?;
+    Ok(DriveCoord::from(cell_center(near.into(), 0)))
 }
 
 /// The cell [`Self::find_path_goal_for_answer`] retargets the search to,

@@ -830,7 +830,17 @@ mod receiver {
                 );
             }
             if category.is_foot() {
-                self.leave_team(target, false);
+                crate::sim::team_script_vm::leave_team(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.session,
+                    &mut self.team_script_vm,
+                    &self.houses,
+                    &mut self.trigger_runtime,
+                    target,
+                    false,
+                );
                 self.apply_call_follow_ups(rules, effects);
             }
             if self
@@ -851,7 +861,14 @@ mod receiver {
             {
                 self.free_all_captures(target, rules, Some(rules.overlay_registry()), effects);
             }
-            self.ares_update_spawn_manager(target, source, rules);
+            crate::sim::powered_by::ares_update_spawn_manager(
+                &mut self.substrate,
+                &mut self.interner,
+                self.session.binary_frame(),
+                target,
+                source,
+                rules,
+            );
             self.apply_call_follow_ups(rules, effects);
             self.substrate
                 .update_slave_manager(target, SlaveManager::suspend_work);
@@ -1063,7 +1080,14 @@ mod receiver {
             }
             // LAB_1006288A: updateSpawnManager (10063070, NULL Source)
             // resumes the spawn timers, then the inlined ResumeWork.
-            self.ares_update_spawn_manager(target, None, rules);
+            crate::sim::powered_by::ares_update_spawn_manager(
+                &mut self.substrate,
+                &mut self.interner,
+                self.session.binary_frame(),
+                target,
+                None,
+                rules,
+            );
             self.apply_call_follow_ups(rules, effects);
             let frame = self.session.binary_frame() as i32;
             self.substrate

@@ -85,6 +85,7 @@ use crate::sim::production::production_spawn::is_weapons_factory;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::team_scan_limit;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -542,7 +543,23 @@ impl Simulation {
                 .mark_stopped_cannot_fire();
         }
         if let Some((team_id, _)) = self.team_script_vm.team_for_member(id) {
-            self.team_scan_limit(team_id, rules);
+            team_scan_limit(
+                self.playfield_bounds(),
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &mut self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                team_id,
+                rules,
+            );
         }
         let _ = self.assign_target_represented(id, None, rules, frame_effects);
     }

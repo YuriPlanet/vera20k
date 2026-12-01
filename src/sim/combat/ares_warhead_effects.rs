@@ -164,7 +164,9 @@ impl Simulation {
                 continue;
             };
             crate::sim::superweapon::iron_curtain::curtain_object(
-                self,
+                &mut self.substrate,
+                &mut self.interner,
+                self.session.binary_frame(),
                 rules,
                 target,
                 category,

@@ -100,6 +100,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
+use crate::sim::temporal::temporal_release_chain_no_idle;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
@@ -1414,7 +1415,7 @@ impl Simulation {
                 .get(id)
                 .and_then(|entity| entity.temporal.chain_head())
             {
-                self.temporal_release_chain_no_idle(head, rules, frame_effects);
+                temporal_release_chain_no_idle(&mut self.substrate, head, rules, frame_effects);
                 self.apply_call_follow_ups(rules, frame_effects);
             }
             let event = EntityDamageEvent::direct_receiver(

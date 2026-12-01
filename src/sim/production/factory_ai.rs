@@ -71,6 +71,8 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_claims;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::production::ProductionState;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::cost_of;
 use crate::sim::world::entity_object_type;
 
@@ -116,7 +118,14 @@ pub(crate) fn factory_ai(
         .building_factory(building)
         .is_some()
     {
-        abandon_stopped_factory(sim, building, owner);
+        abandon_stopped_factory(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.production,
+            sim.session.binary_frame(),
+            building,
+            owner,
+        );
         sim.apply_call_follow_ups(rules, effects);
         return;
     }
@@ -245,23 +254,25 @@ fn exit_finished_object(
 
 /// `0x00450292..0x004502E7`: a factory whose wait is over with no rate or
 /// stopped (`+0x38`, `+0x70`) is abandoned.
-fn abandon_stopped_factory(sim: &mut Simulation, building: u64, owner: InternedId) {
-    if !placement_wait_over(
-        &sim.substrate.entities,
-        sim.session.binary_frame(),
-        building,
-    ) {
+fn abandon_stopped_factory(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    production: &ProductionState,
+    binary_frame: u32,
+    building: u64,
+    owner: InternedId,
+) {
+    if !placement_wait_over(entities, binary_frame, building) {
         return;
     }
-    let stopped = sim
-        .production
+    let stopped = production
         .factories()
         .building_factory(building)
         .is_some_and(|factory| !factory.view().is_running());
     if stopped {
         abandon_production(
-            &mut sim.substrate.call_follow_ups,
-            &sim.production,
+            &mut *call_follow_ups,
+            production,
             FactoryHolder::Building(building),
             owner,
         );
@@ -565,14 +576,18 @@ impl AiPlacementTimer {
 /// (`0x0044EC01..0x0044EC21`) and `BuildingClass::ChangeOwner`'s
 /// (`0x004486DF..0x00448701`): the building's factory is abandoned, its
 /// object refunded and destroyed, and deleted.
-pub(crate) fn detach_all(sim: &mut Simulation, building: u64) {
-    let Some(factory) = sim.production.factories().building_factory(building) else {
+pub(crate) fn detach_all(
+    call_follow_ups: &mut CallFollowUps,
+    production: &ProductionState,
+    building: u64,
+) {
+    let Some(factory) = production.factories().building_factory(building) else {
         return;
     };
     let owner = factory.owner();
     abandon_production(
-        &mut sim.substrate.call_follow_ups,
-        &sim.production,
+        call_follow_ups,
+        production,
         FactoryHolder::Building(building),
         owner,
     );

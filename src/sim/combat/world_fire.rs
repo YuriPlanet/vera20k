@@ -34,6 +34,8 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
+use crate::sim::team_script_vm::leave_team;
+use crate::sim::team_script_vm::team_fire_once_complete;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 #[cfg(all(test, tests_sim_combat_d_z))]
@@ -43,6 +45,7 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::DiscoveryFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -3277,7 +3280,23 @@ fn fireat_tail(
     if weapon.fire_once {
         // Native Abstract+0x14 bit 4 admits Foot receivers, not buildings.
         if snap.category != EntityCategory::Structure {
-            world.team_fire_once_complete(snap.stable_id, rules);
+            team_fire_once_complete(
+                world.playfield_bounds(),
+                &world.substrate.occupancy,
+                &mut world.substrate.entities,
+                &mut world.substrate.call_follow_ups,
+                &world.substrate.voxel_anims,
+                &world.interner,
+                &world.terrain_objects,
+                &world.session,
+                &world.house_alliances,
+                &mut world.team_script_vm,
+                &world.houses,
+                world.resolved_terrain.as_ref(),
+                world.overlay_grid.as_ref(),
+                snap.stable_id,
+                rules,
+            );
             world.apply_call_follow_ups(rules, effects);
         }
         world
@@ -3450,7 +3469,17 @@ fn commit_fire_bookkeeping(
                 drainer_id,
                 rules,
             );
-            world.leave_team(drainer_id, true);
+            leave_team(
+                world.object_placement_scope_depth(),
+                &mut world.substrate.entities,
+                &mut world.substrate.call_follow_ups,
+                &world.session,
+                &mut world.team_script_vm,
+                &world.houses,
+                &mut world.trigger_runtime,
+                drainer_id,
+                true,
+            );
             world.apply_call_follow_ups(rules, effects);
         }
         let before = module_target_before(
@@ -3626,45 +3655,44 @@ pub enum FireVisit {
 /// `0x00520A68`) is slower (`+0xA8`, signed) than `[CombatDamage] Incoming=`,
 /// the Target's cell objects scatter away from the infantryman
 /// ([`Simulation::scatter_target_cell_from`]).
-fn infantry_fire_tail(world: &mut Simulation, id: u64, rules: &RuleSet) {
-    let Some(actor) = world.substrate.entities.get(id) else {
+fn infantry_fire_tail(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    houses: &Houses,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(actor) = entities.get(id) else {
         return;
     };
-    let Some(target) = actor.attack_target.target().filter(|&target| {
-        target_present(
-            Some(target),
-            &world.substrate.entities,
-            &world.terrain_objects,
-        )
-    }) else {
+    let Some(target) = actor
+        .attack_target
+        .target()
+        .filter(|&target| target_present(Some(target), entities, terrain_objects))
+    else {
         return;
     };
-    let slow = world
-        .interner
+    let slow = interner
         .object_type(actor.type_ref(), rules)
-        .and_then(|obj| {
-            combat_weapon::get_weapon(
-                actor,
-                obj,
-                0,
-                &world.substrate.entities,
-                rules,
-                &world.interner,
-            )
-        })
+        .and_then(|obj| combat_weapon::get_weapon(actor, obj, 0, entities, rules, interner))
         .is_some_and(|weapon| weapon.speed < rules.combat_damage.incoming);
     if !slow {
         return;
     }
     scatter_target_cell_from(
-        &world.substrate.occupancy,
-        &world.substrate.entities,
-        &mut world.substrate.call_follow_ups,
-        &world.substrate.voxel_anims,
-        &world.interner,
-        &world.terrain_objects,
-        &world.houses,
-        &world.resolved_terrain,
+        occupancy,
+        entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        houses,
+        resolved_terrain,
         id,
         target,
         rules,
@@ -3835,7 +3863,18 @@ pub(crate) fn visit_fire(
             .expect("FireAt target receiver remains retained");
     }
     if let Some(id) = infantry_tail {
-        infantry_fire_tail(world, id, rules);
+        infantry_fire_tail(
+            &world.substrate.occupancy,
+            &world.substrate.entities,
+            &mut world.substrate.call_follow_ups,
+            &world.substrate.voxel_anims,
+            &world.interner,
+            &world.terrain_objects,
+            &world.houses,
+            &world.resolved_terrain,
+            id,
+            rules,
+        );
         world.apply_call_follow_ups(rules, run.effects());
     }
     if let Some((id, fire_error, fire_hull)) = unit_tail {

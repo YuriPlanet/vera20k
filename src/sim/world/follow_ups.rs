@@ -1366,3 +1366,7 @@ impl Simulation {
         }
     }
 }
+
+#[cfg(all(test, tests_sim_world_c_o))]
+#[path = "follow_ups_tests.rs"]
+mod tests;

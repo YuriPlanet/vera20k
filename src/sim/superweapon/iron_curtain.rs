@@ -177,7 +177,9 @@ pub(crate) fn launch(
                 #[cfg(any(test, feature = "test-support"))]
                 observe(Observed::Curtain((x, y), id));
                 curtain_object(
-                    sim,
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    sim.session.binary_frame(),
                     rules,
                     id,
                     category,
@@ -286,7 +288,9 @@ pub(crate) fn at_waypoint(
                 #[cfg(any(test, feature = "test-support"))]
                 observe(Observed::Curtain((x, y), id));
                 curtain_object(
-                    sim,
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    sim.session.binary_frame(),
                     rules,
                     id,
                     category,
@@ -313,7 +317,9 @@ pub(crate) fn at_waypoint(
 /// WarheadTypeExt::applyIronCurtain10052890 its capped one. All enter the
 /// same Infantry522600 / Foot4DEAE0 / Building457C90 overrides.
 pub(crate) fn curtain_object(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    binary_frame: u32,
     rules: &RuleSet,
     id: u64,
     category: EntityCategory,
@@ -326,20 +332,19 @@ pub(crate) fn curtain_object(
             // and lets `IronCurtain.Effect` decide: kill, curtain or nothing.
             #[cfg(feature = "phobos")]
             {
-                let Some(object) = sim
-                    .substrate
+                let Some(object) = substrate
                     .entities
                     .get(id)
-                    .and_then(|entity| sim.interner.object_type(entity.type_ref(), rules))
+                    .and_then(|entity| interner.object_type(entity.type_ref(), rules))
                 else {
                     return;
                 };
                 match organic_curtain_outcome(rules, object, InvulnKind::IronCurtain) {
                     (crate::rules::invulnerability_rules::IronCurtainEffect::Ignore, _) => {}
                     (crate::rules::invulnerability_rules::IronCurtainEffect::Invulnerable, _) => {
-                        let frame = sim.session.binary_frame();
-                        if let Some(entity) = sim.substrate.entities.get_mut(id) {
-                            let object = sim.interner.object_type(entity.type_ref(), rules);
+                        let frame = binary_frame;
+                        if let Some(entity) = substrate.entities.get_mut(id) {
+                            let object = interner.object_type(entity.type_ref(), rules);
                             techno_iron_curtain(
                                 entity,
                                 object,
@@ -352,8 +357,8 @@ pub(crate) fn curtain_object(
                     }
                     (crate::rules::invulnerability_rules::IronCurtainEffect::Kill, warhead) => {
                         receive_strength_as_c4(
-                            &mut sim.substrate,
-                            &mut sim.interner,
+                            &mut *substrate,
+                            &mut *interner,
                             rules,
                             id,
                             warhead.as_deref(),
@@ -365,8 +370,8 @@ pub(crate) fn curtain_object(
             }
             #[cfg(not(feature = "phobos"))]
             receive_strength_as_c4(
-                &mut sim.substrate,
-                &mut sim.interner,
+                &mut *substrate,
+                &mut *interner,
                 rules,
                 id,
                 None,
@@ -375,12 +380,12 @@ pub(crate) fn curtain_object(
             )
         }
         EntityCategory::Unit | EntityCategory::Aircraft => {
-            foot_iron_curtain(sim, rules, id, duration)
+            foot_iron_curtain(substrate, interner, binary_frame, rules, id, duration)
         }
         _ => {
-            let frame = sim.session.binary_frame();
-            if let Some(entity) = sim.substrate.entities.get_mut(id) {
-                let object = sim.interner.object_type(entity.type_ref(), rules);
+            let frame = binary_frame;
+            if let Some(entity) = substrate.entities.get_mut(id) {
+                let object = interner.object_type(entity.type_ref(), rules);
                 techno_iron_curtain(
                     entity,
                     object,
@@ -403,12 +408,18 @@ pub(crate) fn curtain_object(
 /// drone or releases a squid. Then the paralysis timer (`+0x6A0`) restarts
 /// at the frame with no time (`0x004DEB73..0x004DEB8D`), and
 /// TechnoClass::IronCurtain `0x0070E2B0` applies (`0x004DEB9D`).
-fn foot_iron_curtain(sim: &mut Simulation, rules: &RuleSet, id: u64, duration: i32) {
-    let Some(organic) = sim
-        .substrate
+fn foot_iron_curtain(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    binary_frame: u32,
+    rules: &RuleSet,
+    id: u64,
+    duration: i32,
+) {
+    let Some(organic) = substrate
         .entities
         .get(id)
-        .and_then(|entity| sim.interner.object_type(entity.type_ref(), rules))
+        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
         .map(|object| object.organic)
     else {
         return;
@@ -416,11 +427,10 @@ fn foot_iron_curtain(sim: &mut Simulation, rules: &RuleSet, id: u64, duration: i
     if organic {
         #[cfg(feature = "phobos")]
         {
-            let Some(object) = sim
-                .substrate
+            let Some(object) = substrate
                 .entities
                 .get(id)
-                .and_then(|entity| sim.interner.object_type(entity.type_ref(), rules))
+                .and_then(|entity| interner.object_type(entity.type_ref(), rules))
             else {
                 return;
             };
@@ -428,8 +438,8 @@ fn foot_iron_curtain(sim: &mut Simulation, rules: &RuleSet, id: u64, duration: i
                 (crate::rules::invulnerability_rules::IronCurtainEffect::Ignore, _) => return,
                 (crate::rules::invulnerability_rules::IronCurtainEffect::Kill, warhead) => {
                     receive_strength_as_c4(
-                        &mut sim.substrate,
-                        &mut sim.interner,
+                        &mut *substrate,
+                        &mut *interner,
                         rules,
                         id,
                         warhead.as_deref(),
@@ -446,8 +456,8 @@ fn foot_iron_curtain(sim: &mut Simulation, rules: &RuleSet, id: u64, duration: i
         #[cfg(not(feature = "phobos"))]
         {
             receive_strength_as_c4(
-                &mut sim.substrate,
-                &mut sim.interner,
+                &mut *substrate,
+                &mut *interner,
                 rules,
                 id,
                 None,
@@ -457,8 +467,7 @@ fn foot_iron_curtain(sim: &mut Simulation, rules: &RuleSet, id: u64, duration: i
             return;
         }
     }
-    if let Some(eater) = sim
-        .substrate
+    if let Some(eater) = substrate
         .entities
         .get(id)
         .and_then(|entity| entity.parasite.eater())
@@ -466,17 +475,17 @@ fn foot_iron_curtain(sim: &mut Simulation, rules: &RuleSet, id: u64, duration: i
         #[cfg(any(test, feature = "test-support"))]
         observe(Observed::ExitUnit(eater));
         crate::sim::combat::parasite::parasite_force_release(
-            &mut sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            sim.session.binary_frame(),
+            &mut substrate.entities,
+            &mut substrate.call_follow_ups,
+            binary_frame,
             eater,
             crate::sim::combat::parasite::FORCED_RELEASE_SUPPRESSION_FRAMES,
         );
     }
-    let frame = sim.session.binary_frame();
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
+    let frame = binary_frame;
+    if let Some(entity) = substrate.entities.get_mut(id) {
         entity.parasite.end_paralysis(frame);
-        let object = sim.interner.object_type(entity.type_ref(), rules);
+        let object = interner.object_type(entity.type_ref(), rules);
         techno_iron_curtain(
             entity,
             object,

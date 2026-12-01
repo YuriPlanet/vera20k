@@ -1394,7 +1394,22 @@ pub(crate) fn exit_building(
         ty,
         node,
     );
-    let flush = flush_for_placement(sim, rules, ty, site, owner);
+    let flush = flush_for_placement(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.overlay_grid.as_ref(),
+        rules,
+        ty,
+        site,
+        owner,
+    );
     sim.apply_call_follow_ups(rules, effects);
     match flush {
         Flush::Scattered => {

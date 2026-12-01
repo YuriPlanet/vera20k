@@ -22,6 +22,7 @@ use crate::sim::movement::assign_null_destination;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::radio::RadioMessage;
 use crate::sim::slave_manager::reset_slave_manager;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
@@ -96,7 +97,17 @@ impl Simulation {
         // Native4C735D..4C7380: Foot membership removal without an idle
         // order, except Unload. The existing Team owner checks membership.
         if foot && mission != MissionType::Unload {
-            self.leave_team(id, true);
+            leave_team(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                id,
+                true,
+            );
             self.apply_call_follow_ups(rules, frame_effects);
         }
         foot_assign_target_command(
