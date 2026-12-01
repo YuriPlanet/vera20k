@@ -227,7 +227,7 @@ impl SlaveNode {
 /// `SlaveManagerClass`, held by its master (Techno+0x2D8). Its owner (`+0x24`)
 /// is the entity holding it; FreeSlaves takes it off the master, which stands
 /// for the owner's release (`0x006B0C67`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SlaveManager {
     /// `+0x28`: the `Enslaves=` type.
     slave_type: InternedId,
@@ -243,6 +243,24 @@ pub struct SlaveManager {
     state: ManagerState,
     /// `+0x60`: the frame stamp the unit-owner states keep.
     frame: i32,
+}
+
+// `clone_from` keeps the target's node buffer: an AI pass restarts the AI
+// timer and steps every node, and the entity cache copy
+// (`ObjectSubstrate::update_slave_manager`) follows each of those writes.
+impl Clone for SlaveManager {
+    fn clone(&self) -> Self {
+        Self {
+            nodes: self.nodes.clone(),
+            ..*self
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        let mut nodes = std::mem::take(&mut self.nodes);
+        nodes.clone_from(&source.nodes);
+        *self = Self { nodes, ..*source };
+    }
 }
 
 impl SlaveManager {
@@ -2679,6 +2697,60 @@ mod tests {
                 .get(master)
                 .and_then(|entity| entity.slave_manager())
                 .is_none()
+        );
+    }
+
+    /// An AI pass restarts the AI timer and steps every node, and the entity
+    /// cache copy follows each of those writes; it writes into the cached
+    /// node buffer.
+    #[test]
+    fn a_manager_write_copies_into_the_cached_node_buffer() {
+        let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
+        let master = sim
+            .construct_object_limbo_at_height(
+                "ENGINEER",
+                "Americans",
+                15,
+                15,
+                0,
+                0,
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .unwrap();
+        let slave_type = sim.interner.intern("ENGINEER");
+        sim.substrate.install_slave_manager_record(
+            master,
+            SlaveManager::new(slave_type, [None, None], 10, 20, 30),
+        );
+        let cached_nodes = |sim: &crate::sim::world::Simulation| {
+            sim.substrate
+                .entities
+                .get(master)
+                .and_then(|entity| entity.slave_manager())
+                .expect("derived cache")
+                .nodes
+                .as_ptr()
+        };
+        let before = cached_nodes(&sim);
+
+        sim.substrate
+            .update_slave_manager(master, |manager| manager.ai_timer.start(40, 10));
+
+        let cached = sim
+            .substrate
+            .entities
+            .get(master)
+            .and_then(|entity| entity.slave_manager());
+        assert_eq!(
+            cached.map(|manager| manager.ai_timer),
+            Some(CdTimer::started(40, 10))
+        );
+        assert_eq!(sim.substrate.slave_manager(master), cached);
+        assert_eq!(
+            cached_nodes(&sim),
+            before,
+            "the copy reuses the node buffer"
         );
     }
 }

@@ -1874,6 +1874,58 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
     );
 }
 
+/// A Mastermind's update counts its overload check down every frame, so the
+/// entity cache copy runs every frame; it writes into the cached node buffer.
+#[test]
+fn a_mastermind_frame_copies_into_the_cached_node_buffer() {
+    let rules = rules();
+    let mut sim = sim(20);
+    let mind = spawn(&mut sim, &rules, "MIND", "YuriCountry", 10, 10);
+    let gi = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
+    assert!(sim.capture_unit(
+        mind,
+        gi,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    sim.substrate
+        .update_capture_manager(mind, |manager| manager.overload_countdown = 5);
+    let cached_nodes = |sim: &Simulation| {
+        sim.substrate
+            .entities
+            .get(mind)
+            .and_then(|entity| entity.capture_manager())
+            .expect("the derived cache remains installed")
+            .nodes
+            .as_ptr()
+    };
+    let before = cached_nodes(&sim);
+
+    sim.capture_manager_update(
+        mind,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+
+    let manager = sim.substrate.capture_manager(mind).expect("manager");
+    assert_eq!(manager.overload_countdown, 4);
+    assert_eq!(manager.victims().collect::<Vec<_>>(), [gi]);
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(mind)
+            .and_then(|entity| entity.capture_manager()),
+        Some(manager)
+    );
+    assert_eq!(
+        cached_nodes(&sim),
+        before,
+        "the copy reuses the node buffer"
+    );
+}
+
 /// Declared retained-field controls for the original Infinite gate and the
 /// positive-only decrement before both quiet and non-damaging returns.
 #[test]
