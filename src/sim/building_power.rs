@@ -211,34 +211,38 @@ impl Simulation {
         }
         true
     }
+}
 
-    /// The Ares temporal factory refreshes
-    /// ([`ObjectSubstrate::set_building_online_for_temporal`]), in the order
-    /// the latch changed, before the factory sweep. A building already gone
-    /// from storage is skipped: its Limbo has refreshed the queues since.
-    ///
-    /// Residual (sim order): natively the refresh runs inside the warp or
-    /// release. Trigger: a factory warped or released by a Temporal weapon
-    /// or an Ares ChronoWarp. Effect: until this sweep, the factory's
-    /// queue keeps its hold state from before; the sweep itself sees the
-    /// refreshed one. Frequency: each such warp and release. Risk: a
-    /// queue order or another refresh in between reads the old hold.
-    ///
-    /// The refreshes are left for the world caller, which applies them, in
-    /// this order, when the call returns: each building's read sees only
-    /// that building, which no queue refresh changes.
-    ///
-    /// [`ObjectSubstrate::set_building_online_for_temporal`]: crate::sim::world::ObjectSubstrate::set_building_online_for_temporal
-    pub(crate) fn ares_refresh_temporal_factories(&mut self, rules: &RuleSet) {
-        for id in self.substrate.take_ares_temporal_factory_refresh() {
-            ares_update_factory_queues(
-                &self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.interner,
-                id,
-                rules,
-            );
-        }
+/// The Ares temporal factory refreshes
+/// ([`ObjectSubstrate::set_building_online_for_temporal`]), in the order
+/// the latch changed, before the factory sweep. A building already gone
+/// from storage is skipped: its Limbo has refreshed the queues since.
+///
+/// Residual (sim order): natively the refresh runs inside the warp or
+/// release. Trigger: a factory warped or released by a Temporal weapon
+/// or an Ares ChronoWarp. Effect: until this sweep, the factory's
+/// queue keeps its hold state from before; the sweep itself sees the
+/// refreshed one. Frequency: each such warp and release. Risk: a
+/// queue order or another refresh in between reads the old hold.
+///
+/// The refreshes are left for the world caller, which applies them, in
+/// this order, when the call returns: each building's read sees only
+/// that building, which no queue refresh changes.
+///
+/// [`ObjectSubstrate::set_building_online_for_temporal`]: crate::sim::world::ObjectSubstrate::set_building_online_for_temporal
+pub(crate) fn ares_refresh_temporal_factories(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    rules: &RuleSet,
+) {
+    for id in substrate.take_ares_temporal_factory_refresh() {
+        ares_update_factory_queues(
+            &substrate.entities,
+            &mut substrate.call_follow_ups,
+            interner,
+            id,
+            rules,
+        );
     }
 }
 
@@ -286,7 +290,7 @@ impl crate::sim::world::ObjectSubstrate {
     /// BuildingExt::UpdateFactoryQueues `10013250` runs the owner's
     /// `HouseClass::Update_FactoriesQueues @ 0x00509140` for the building's
     /// `Factory=` type. VERA-only: the building is queued for the next
-    /// factory sweep ([`Simulation::ares_refresh_temporal_factories`]), as
+    /// factory sweep ([`ares_refresh_temporal_factories`]), as
     /// TemporalClass::LetGo's callers hold the substrate apart from the
     /// Simulation, so they pass `ares`, the game's `RuleSet::ares_form`.
     ///

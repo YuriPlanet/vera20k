@@ -595,14 +595,13 @@ pub(crate) fn settle_abandoned(
 /// which makes them, in this order, when the call returns: each factory's
 /// read sees only that factory, which no other factory's settle or delete
 /// changes.
-pub(crate) fn abandon_house_factories(sim: &mut Simulation, owner: InternedId) {
-    for holder in sim.production.factories().owner_holders_last_first(owner) {
-        abandon_production(
-            &mut sim.substrate.call_follow_ups,
-            &sim.production,
-            holder,
-            owner,
-        );
+pub(crate) fn abandon_house_factories(
+    call_follow_ups: &mut CallFollowUps,
+    production: &ProductionState,
+    owner: InternedId,
+) {
+    for holder in production.factories().owner_holders_last_first(owner) {
+        abandon_production(&mut *call_follow_ups, production, holder, owner);
     }
 }
 
@@ -1213,7 +1212,7 @@ pub(in crate::sim) fn construct_active_factory_fixture(
 /// A retained head with only offline factories enters Suspend(0); a later
 /// callback with an online factory resumes only a system hold (+70 && !+71).
 /// Temporal start/stop has no native509140 callback; Ares adds one (hooks
-/// `0x004521C8`, `0x00452218`: `Simulation::ares_refresh_temporal_factories`).
+/// `0x004521C8`, `0x00452218`: `building_power::ares_refresh_temporal_factories`).
 /// The independent GoOnline/GoOffline owner calls here at452337/452403.
 pub(in crate::sim) fn update_factory_queue(
     sim: &mut Simulation,

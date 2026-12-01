@@ -17,6 +17,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::anim_class::destroy_anim;
 use crate::sim::anim_class::presentation_anim_orphaned;
 use crate::sim::ares_make_stuff_up::ares_make_stuff_up_logic;
+use crate::sim::building_power::ares_refresh_temporal_factories;
 use crate::sim::combat::CombatLightRequest;
 use crate::sim::combat::ScreenShakeUpdate;
 use crate::sim::light_sources::LightingSources;
@@ -898,7 +899,7 @@ impl Simulation {
                 // object's repair. The tank-bunker install runs in the
                 // bunker's Repair mission.
                 if rules.ares() {
-                    self.ares_refresh_temporal_factories(rules);
+                    ares_refresh_temporal_factories(&mut self.substrate, &self.interner, rules);
                     // The queue refreshes it left (BuildingExt::
                     // UpdateFactoryQueues `10013250`), before the sweep.
                     self.apply_call_follow_ups(rules, effects);

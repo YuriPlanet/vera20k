@@ -231,7 +231,7 @@ impl MegaMissionExecution {
 
 /// `ObjectClass+0x83`, IsSelected: the object is in the player's current
 /// selection. It lives with its owners: `ObjectClass::Select @ 0x005F4520`
-/// sets it ([`Simulation::techno_select`], [`Simulation::try_select_object`]),
+/// sets it ([`Simulation::techno_select`], `selection::try_select_object`),
 /// `ObjectClass::Deselect @ 0x005F44A0` clears it
 /// ([`Simulation::object_deselect`]), and `Command::Select` commits a
 /// snapshot through `apply_selection_snapshot`. VERA keeps the
