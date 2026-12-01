@@ -94,7 +94,7 @@ VERA20K는 기본적으로 Yuri's Revenge 원작의 규칙을 사용합니다. *
 - **HD 아트:** [HD 아트 팩](docs/hd-art.md)은 MOD와 같은 방식으로 설치하고 선택합니다. 그다음 **Options**에서 **HD art**를 켭니다.
 - **언어:** `vera20k.<language>.ini` 파일로 언어를 추가하거나 게임 문구를 변경할 수 있습니다. [번역 안내](src/i18n/README.md)를 참고하세요.
 
-로비 설정, MOD, 맵에 따라 대전 규칙이 달라질 수 있습니다. MOD와 맵은 자체 INI 파일로 VERA20K가 지원하는 [Ares](docs/ares.md), [Phobos](docs/phobos.md), [Kratos](docs/kratos.md) 기능을 활성화할 수 있습니다. MOD에 `ares.mix`를 포함해도 Ares가 활성화됩니다. 일부 Phobos 기능은 여전히 `--features phobos` 옵션으로 빌드해야 합니다.
+로비 설정, MOD, 맵에 따라 대전 규칙이 달라질 수 있습니다. MOD와 맵은 자체 INI 파일로 VERA20K가 지원하는 [Ares](docs/ares.md), [Phobos](docs/phobos.md), [Kratos](docs/kratos.md) 기능을 활성화할 수 있습니다. MOD에 `ares.mix`를 포함해도 Ares가 활성화됩니다. 일부 Phobos 기능은 아직 이식되지 않아 게임에 포함되어 있지 않습니다.
 
 MOD를 만들려면 [MOD 제작 가이드](docs/modding.md)부터 시작하세요.
 

@@ -1,9 +1,9 @@
 # Optional Phobos custom ore spawners
 
-Build with `--features phobos` to read Phobos `TerrainTypeExt`'s five
-`SpawnsTiberium.*` keys on a `TerrainTypes` entry. Default builds keep the
-stock spawner: one density-3 cell of the source's own resource type in one of
-the eight neighbours.
+This Phobos feature is not ported yet, so no build has it. Once ported, it will
+read Phobos `TerrainTypeExt`'s five `SpawnsTiberium.*` keys on a `TerrainTypes`
+entry. Default builds keep the stock spawner: one density-3 cell of the source's
+own resource type in one of the eight neighbours.
 
 In `rulesmd.ini`:
 

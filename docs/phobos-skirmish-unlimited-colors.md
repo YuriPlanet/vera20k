@@ -1,10 +1,11 @@
 # Optional Phobos unlimited skirmish colours
 
-Build with `--features phobos` and set `[General] SkirmishUnlimitedColors=yes`
-to let a spawner address any `[Colors]` entry as a player colour. The feature is
-Phobos `Phobos.INI.cpp`, hook `InitRules_ThingsThatShouldntBeSerailized` at
-`0x0052D21F` (6 bytes), which reads the key with `CCINIClass::ReadBool` and then
-patches `Game_GetLinkedColor` (`0x0069A310`) for the rest of the process.
+This Phobos feature is not ported yet, so no build has it. Once ported, setting
+`[General] SkirmishUnlimitedColors=yes` will let a spawner address any
+`[Colors]` entry as a player colour. The feature is Phobos `Phobos.INI.cpp`,
+hook `InitRules_ThingsThatShouldntBeSerailized` at `0x0052D21F` (6 bytes), which
+reads the key with `CCINIClass::ReadBool` and then patches `Game_GetLinkedColor`
+(`0x0069A310`) for the rest of the process.
 
 ```ini
 [General]

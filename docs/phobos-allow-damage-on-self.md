@@ -1,7 +1,8 @@
 # Optional Phobos warhead self-damage
 
-Build with `--features phobos` to let a warhead damage the object that fired
-it even when that object's type keeps `DamageSelf=no`.
+This Phobos feature is not ported yet, so no build has it. Once ported, it will
+let a warhead damage the object that fired it even when that object's type keeps
+`DamageSelf=no`.
 
 ```ini
 [General]                     ; rulesmd.ini
