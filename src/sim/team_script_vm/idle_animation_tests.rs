@@ -152,7 +152,8 @@ fn idle_request_respects_action_refusal_and_other_foot_classes_are_empty_receive
         let actor = sim.entities().get(id).unwrap();
         let prior = (actor.mission_leaf, *actor.native_stage());
         let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-        sim.foot_play_idle_animation(id, 1, rules, &mut FrameEffects::default());
+        sim.foot_play_idle_animation(id, 1, rules);
+        sim.apply_call_follow_ups_for_test(rules);
         let actor = sim.entities().get(id).unwrap();
         assert_eq!((actor.mission_leaf, *actor.native_stage()), prior);
         assert_eq!(

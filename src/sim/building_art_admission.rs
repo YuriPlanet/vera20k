@@ -148,7 +148,6 @@ impl Simulation {
                 false,
                 rules,
             );
-            self.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         }
     }
 }

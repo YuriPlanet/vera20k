@@ -45,7 +45,7 @@ use crate::sim::world::SimSoundEvent;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::announce_building_capture;
 use crate::sim::world::control_scope_for_source;
-use crate::sim::world::{CallFollowUp, FrameEffects, Simulation};
+use crate::sim::world::{CallFollowUp, Simulation};
 
 /// A building's `OwnerBeforeRaid` (BuildingExt `+0x8`): the house it
 /// belonged to before an occupier of another house raided it. Only this
@@ -265,17 +265,11 @@ impl Simulation {
     /// `source_id`'s occupants move, in order, to the end of `target_id`'s;
     /// the source's firing index restarts at 0 once it reaches the count,
     /// and an emptied raided source goes back to its house (evalRaidStatus
-    /// `100136C0`, inlined). Nothing is announced or refreshed: native
+    /// `100136C0`, inlined; left for the world caller, which applies it when
+    /// the call returns). Nothing is announced or refreshed: native
     /// leaves the cell threat (`0x0070F6E0`) and the target's raid state as
     /// they were.
-    fn ares_do_traverse_to(
-        &mut self,
-        source_id: u64,
-        target_id: u64,
-        moved: usize,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    fn ares_do_traverse_to(&mut self, source_id: u64, target_id: u64, moved: usize) -> bool {
         for _ in 0..moved {
             if !self.substrate.transfer_garrison_head(source_id, target_id) {
                 break;
@@ -293,7 +287,6 @@ impl Simulation {
             &self.houses,
             source_id,
         );
-        self.apply_call_follow_ups(rules, effects);
         true
     }
 }
@@ -367,7 +360,6 @@ impl Simulation {
         sender: Option<i8>,
         event: &AresTrenchRedirectRecord,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some((source, target, moved)) = ares_trench_redirect_transfer(
             &self.substrate.occupancy,
@@ -382,7 +374,7 @@ impl Simulation {
         ) else {
             return false;
         };
-        self.ares_do_traverse_to(source, target, moved, rules, effects)
+        self.ares_do_traverse_to(source, target, moved)
     }
 }
 

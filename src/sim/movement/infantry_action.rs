@@ -238,13 +238,7 @@ impl Simulation {
     /// force0/random-stage0. Do_Action owns admission and the retained clock.
     /// Unit/Aircraft inherit the empty Foot41C120 receiver. No idle-action
     /// timer rearm or VoiceComment selection belongs to this receiver.
-    pub(crate) fn foot_play_idle_animation(
-        &mut self,
-        id: u64,
-        variant: i32,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    pub(crate) fn foot_play_idle_animation(&mut self, id: u64, variant: i32, rules: &RuleSet) {
         if !self
             .substrate
             .entities
@@ -282,7 +276,6 @@ impl Simulation {
             false,
             rules,
         );
-        self.apply_call_follow_ups(rules, effects);
         if let Err(cause) = answer {
             log::debug!("infantry {id} PlayIdleAnim: {cause}");
         }
@@ -1482,7 +1475,6 @@ impl Simulation {
             true,
             rules,
         );
-        self.apply_call_follow_ups(rules, effects);
         if let Err(cause) = answer {
             log::debug!("infantry {id} AirDeathFinish: {cause}");
         }
@@ -1836,7 +1828,6 @@ impl Simulation {
             .set_foot_firing_sequence(0);
         // This target receiver admits only positive Health above, so the
         // health-zero Stop_Driver callback cannot run here.
-        let mut effects = crate::sim::world::FrameEffects::default();
         let answer = infantry_do_action(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -1865,7 +1856,6 @@ impl Simulation {
             false,
             rules,
         );
-        self.apply_call_follow_ups(rules, &mut effects);
         if let Err(cause) = answer {
             log::debug!("infantry {id} target change action: {cause}");
         }

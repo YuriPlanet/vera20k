@@ -424,6 +424,8 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
         // current Doing must survive until Do_Action tests interruptibility.
         if changes {
             sim.infantry_target_change_action(prepared.receiver, self.rules);
+            // What the idle action left, with effects of its own as before.
+            sim.apply_call_follow_ups(self.rules, &mut crate::sim::world::FrameEffects::default());
         }
         let entity = sim
             .substrate

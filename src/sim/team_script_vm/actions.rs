@@ -558,7 +558,8 @@ impl Simulation {
                     .get(&team_id)
                     .and_then(|team| team.members().next());
                 while let Some(current) = member {
-                    self.foot_play_idle_animation(current, action.argument, rules, frame_effects);
+                    self.foot_play_idle_animation(current, action.argument, rules);
+                    self.apply_call_follow_ups(rules, frame_effects);
                     member = self
                         .team_script_vm
                         .teams
@@ -3081,7 +3082,8 @@ impl Simulation {
             let seed = regroup_seed_cell(own, enemy, distance, || {
                 self.scenario_rng.next_range_i32_inclusive(0, 255)
             });
-            self.team_assign_gather_cell(team_id, seed, speed_type, rules, frame_effects);
+            self.team_assign_gather_cell(team_id, seed, speed_type, rules);
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         self.team_coordinate_move(team_id, rules, registry, frame_effects);
     }
@@ -3155,7 +3157,8 @@ impl Simulation {
             }
             return;
         };
-        self.team_assign_gather_cell(team_id, seed, speed_type, rules, frame_effects);
+        self.team_assign_gather_cell(team_id, seed, speed_type, rules);
+        self.apply_call_follow_ups(rules, frame_effects);
         self.team_coordinate_move(team_id, rules, registry, frame_effects);
     }
 
@@ -3169,7 +3172,6 @@ impl Simulation {
         seed: (i32, i32),
         speed_type: Option<crate::rules::locomotor_type::SpeedType>,
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) {
         let cell = speed_type
             .and_then(|speed_type| {
@@ -3221,7 +3223,6 @@ impl Simulation {
             Some(target),
             rules,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
     }
 
     /// Script action 58 (`0x006EE5C0`), move to own building: on its first

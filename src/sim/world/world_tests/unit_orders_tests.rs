@@ -118,6 +118,7 @@ fn item83_fresh_selection_rejects_warp_out_but_keeps_preexisting_selection() {
         .spawn_object("MTNK", "Americans", 21, 22, 0, &rules)
         .expect("spawn second MTNK");
     assert!(sim.try_select_object(tank, UninitContext::new(&rules)));
+    sim.apply_call_follow_ups_for_test(&rules);
     // BeingWarpedOut (`+0x270`): a Temporal chain's head.
     sim.substrate
         .entities
@@ -183,6 +184,7 @@ fn item83_fresh_selection_rejects_warp_out_but_keeps_preexisting_selection() {
         "an ordinary replacement still deselects an omitted warp-out member"
     );
     assert!(!sim.try_select_object(tank, UninitContext::new(&rules)));
+    sim.apply_call_follow_ups_for_test(&rules);
 }
 
 #[test]

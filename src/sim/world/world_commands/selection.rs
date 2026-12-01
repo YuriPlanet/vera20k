@@ -209,6 +209,7 @@ impl Simulation {
         // authoritative even though this sim layer stores only selected bits.
         for &stable_id in stable_ids {
             self.try_select_object(stable_id, context.reborrow());
+            self.apply_call_follow_ups(context.rules(), context.effects());
         }
         true
     }
@@ -335,7 +336,6 @@ impl Simulation {
             false,
             context.reborrow(),
         );
-        self.apply_call_follow_ups(context.rules(), context.effects());
         selected
     }
 

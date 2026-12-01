@@ -797,6 +797,7 @@ impl Simulation {
                     }
                 }
                 sim.finish_authored_building_enable(stable_id, rules);
+                sim.apply_call_follow_ups(rules, &mut FrameEffects::default());
                 count += 1;
 
                 if map_ent.category == EntityCategory::Structure {

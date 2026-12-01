@@ -519,6 +519,7 @@ impl Simulation {
             // to the sequencer and locomotion actions.
             self.substrate.aircraft_tracker_remove(stable_id);
             self.infantry_crash_impact(stable_id, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
             return Ok(process);
         }
         // The impact UnInits the object; `FootClass::AI` returns on the

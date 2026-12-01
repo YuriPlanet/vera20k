@@ -103,6 +103,7 @@ fn combatant_selection_ingress_precedes_destroy_and_is_not_replayed_at_tail() {
         1,
         UninitContext::new(crate::rules::ruleset::RuleSet::empty_for_test())
     ));
+    sim.apply_call_follow_ups_for_test(crate::rules::ruleset::RuleSet::empty_for_test());
     assert!(
         sim.entities()
             .get(1)

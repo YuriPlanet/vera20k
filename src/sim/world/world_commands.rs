@@ -673,12 +673,15 @@ impl Simulation {
                     && let Some(event) =
                         crate::sim::command::AresTrenchRedirectRecord::decode(record)
                 {
-                    return CommandRefusal::Other.unless(self.ares_respond_to_trench_redirect(
+                    let moved = self.ares_respond_to_trench_redirect(
                         granted_source.map(|(source, _)| source),
                         &event,
                         rules,
-                        frame_effects,
-                    ));
+                    );
+                    // An emptied raided source's return to its house, which
+                    // the move leaves for its world caller (evalRaidStatus).
+                    self.apply_call_follow_ups(rules, frame_effects);
+                    return CommandRefusal::Other.unless(moved);
                 }
                 self.apply_production_record(record, rules, overlay_registry, frame_effects)
             }
