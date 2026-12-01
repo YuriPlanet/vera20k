@@ -556,6 +556,13 @@ impl App {
             profile.skirmish_cheats = rules.skirmish_cheats;
             crate::app::persistence::options::persist_options_profile(platform, options_profile);
         }
+        // The pointer still reads as over the box's opener (its release may not
+        // have reached the page), so clear the help line directly rather than
+        // through the page's hover test.
+        frontend
+            .skirmish_shell_state
+            .statics
+            .hover("", std::time::Instant::now());
         platform.window.request_redraw();
     }
 
