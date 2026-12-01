@@ -55,7 +55,7 @@ pub(crate) fn aircraft_begin_attack(
 ///418031..41809C, after enter_attack_state consumes pending ammo/clears
 /// readiness, up to its destination setter, which is left for the world
 /// caller ([`CallFollowUp::AircraftDestination`]): whether it was.
-/// [`Self::aircraft_reengage_state`] is the rest. A refused void
+/// [`aircraft_reengage_state`] is the rest. A refused void
 /// destination setter can retain the OLD NavCom; neither
 /// FindFireLocation's result nor Fly MoveTo's adapter bool decides
 /// whether state3 is entered. Executable corpus: aircraft_reengagement.*.
@@ -109,7 +109,7 @@ pub(crate) fn aircraft_reengage(
 }
 
 /// The rest of the re-engagement after its destination setter
-/// ([`Self::aircraft_reengage`] answers whether it ran): state 3 while a
+/// ([`aircraft_reengage`] answers whether it ran): state 3 while a
 /// NavCom stands, else 10, and the visit's epilogue.
 pub(crate) fn aircraft_reengage_state(
     entities: &EntityStore,
@@ -141,7 +141,7 @@ pub(crate) fn aircraft_reengage_state(
 ///4180A1..4182A2 after the shared entry prefix, up to the strafe
 /// re-target, which is left for the world caller
 /// ([`CallFollowUp::AircraftDestination`]): the visit's state, or the
-/// Target [`Self::aircraft_approach_face`] faces after it. Strafe
+/// Target [`aircraft_approach_face`] faces after it. Strafe
 /// classification wins over Fighter. Other aircraft approach their
 /// retained firing position, not a freshly substituted target cell.
 /// Corpus: aircraft_approach.*.
@@ -204,7 +204,7 @@ pub(crate) fn aircraft_approach(
 }
 
 /// The rest of the approach after its strafe re-target
-/// ([`Self::aircraft_approach`]): the barrel turns toward `target`, or
+/// ([`aircraft_approach`]): the barrel turns toward `target`, or
 /// toward the NavCom from the muzzle beyond 512 leptons, and within 16
 /// leptons of the NavCom the destination is cleared, which is left for
 /// the world caller ([`CallFollowUp::AircraftDestination`]).

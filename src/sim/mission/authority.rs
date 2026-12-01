@@ -113,6 +113,15 @@ pub(crate) fn queue_entity_mission_deferred(
     verb::queue_base(&mut entity.mission, requested) == QueueContinuation::Continue
 }
 
+/// `Queue_Mission(mission, 0)` (vt+0x1E8: Aircraft `0x0041BA90`, any other
+/// receiver `MissionClass::Queue_Mission @ 0x005B35E0`) of `id`, for an
+/// object still stored ([`queue_entity_mission_deferred`]).
+pub(crate) fn queue_mission(entities: &mut EntityStore, id: u64, mission: super::MissionType) {
+    if let Some(entity) = entities.get_mut(id) {
+        queue_entity_mission_deferred(entity, MissionId::from_known(mission));
+    }
+}
+
 const AIRCRAFT_ACTION_EXCEPTION: MissionId = MissionId::from_raw(0x1e);
 const MISSION_GUARD: MissionId = MissionId::from_raw(5);
 /// Mission id 1, the `[Attack]` control entry. The selector every ground

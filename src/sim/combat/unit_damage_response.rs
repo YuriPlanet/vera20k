@@ -189,7 +189,7 @@ impl Simulation {
 /// `0x007384BB`). A unit in no team (`+0x5D4`), hit by a source, not
 /// tethered (`+0x418`), whose owner is not allied to the source
 /// (`0x004F9A90`) and is no human's (`0x0050B730`):
-/// - charges a source it should crush ([`Self::unit_should_crush`]):
+/// - charges a source it should crush ([`unit_should_crush`]):
 ///   `SetDestination(source, 1)` (vt+0x480, `0x00741970`) and
 ///   `Queue_Mission(Move, 0)` (vt+0x1E8);
 /// - otherwise, as a `Harvester=` (`+0xE0E`) or `Weeder=` (`+0xE0F`) with

@@ -3434,7 +3434,7 @@ fn ares_damage_occupants(
             .repair_fire_index();
     }
     ares_eval_raid_status(
-        &mut world.substrate.entities,
+        &world.substrate.entities,
         &mut world.substrate.call_follow_ups,
         &world.houses,
         building_id,

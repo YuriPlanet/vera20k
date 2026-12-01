@@ -132,13 +132,11 @@ pub(crate) fn ares_occupier_entered(
 /// `BuildingExt::ExtData::evalRaidStatus @ 100136C0`: an empty raided
 /// building goes back to its house without an announcement
 /// (`SetOwningHouse(owner, false)`), unless that house is defeated; it
-/// is no longer raided either way. The owner change is left for the world
-/// caller ([`CallFollowUp::ChangeOwner`]), so OwnerBeforeRaid is cleared
-/// before it applies: nothing the change runs reads it (its readers are
-/// the occupier's raid test above and the sell check, `10017200`), so
-/// the order is invisible.
+/// is no longer raided either way. The owner change and the raid's end are
+/// left for the world caller, in that order ([`CallFollowUp::ChangeOwner`],
+/// [`CallFollowUp::RaidOver`]).
 pub(crate) fn ares_eval_raid_status(
-    entities: &mut EntityStore,
+    entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,
     houses: &Houses,
     building_id: u64,
@@ -158,7 +156,15 @@ pub(crate) fn ares_eval_raid_status(
             owner,
         });
     }
-    if let Some(building) = entities.get_mut(building_id) {
+    call_follow_ups.push(CallFollowUp::RaidOver {
+        building: building_id,
+    });
+}
+
+/// evalRaidStatus's last write (`100136C0`): `building` is no longer raided
+/// (OwnerBeforeRaid cleared).
+pub(crate) fn end_raid(entities: &mut EntityStore, building: u64) {
+    if let Some(building) = entities.get_mut(building) {
         building.seldom.ares.ares_raid.owner_before_raid = None;
     }
 }
@@ -282,7 +288,7 @@ impl Simulation {
                 .repair_fire_index();
         }
         ares_eval_raid_status(
-            &mut self.substrate.entities,
+            &self.substrate.entities,
             &mut self.substrate.call_follow_ups,
             &self.houses,
             source_id,

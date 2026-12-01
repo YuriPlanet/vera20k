@@ -187,13 +187,13 @@ impl Simulation {
 /// makes as its last act without reading their answer: a scatter, an idle
 /// entry, a destination, a queued mission, a mission state, a Stun, a
 /// Limbo, a slave reset, a (de)activation, a house's tech recheck, an owner
-/// change, a hospital's or armory's exit, a team removal, a bullet's Fire,
-/// a parasite's exit, a Guard reset, an open-topped rider's logic entry, a
-/// building's stuff and a lifted object's release.
-/// A callee that leaves two keeps their native order. Every function holding the world applies them
-/// right after its call into such a chain returns
-/// ([`Simulation::apply_call_follow_ups`]), before it reads the owner
-/// again: a unit its stop destroys is dead when the caller looks.
+/// change and a raid's end, a hospital's or armory's exit, a team removal,
+/// a bullet's Fire, a parasite's exit, a Guard reset, an open-topped
+/// rider's logic entry, a building's stuff and a lifted object's release.
+/// A callee that leaves two keeps their native order. Every function
+/// holding the world applies them right after its call into such a chain
+/// returns ([`Simulation::apply_call_follow_ups`]), before it reads the
+/// owner again: a unit its stop destroys is dead when the caller looks.
 /// Sim-scale deviation (the stops): gamemd runs each inside its stop; here what the
 /// chain does after the stop on its way out runs first. Foot's null
 /// destination and Fly's Power_Off leave their own tails behind the stop's
@@ -238,9 +238,8 @@ pub(crate) enum CallFollowUp {
         id: u64,
         target: Option<NavTargetRef>,
     },
-    /// `Queue_Mission(mission, 0)` (vt+0x1E8: `MissionClass::Queue_Mission
-    /// @ 0x005B35E0`, Aircraft `0x0041BA90`;
-    /// [`queue_entity_mission_deferred`](crate::sim::mission::authority::queue_entity_mission_deferred))
+    /// `Queue_Mission(mission, 0)` (vt+0x1E8,
+    /// [`crate::sim::mission::authority::queue_mission`])
     /// of `id`, which its callee made after the call its note before this
     /// one makes, as its last act: Paradrop's Approach queues Retreat after
     /// `Assign_Destination(NULL)` (`0x004158ED..0x00415901`), a computer
@@ -356,15 +355,21 @@ pub(crate) enum CallFollowUp {
     /// its Reactivate, as its last act.
     TechRecheck { house: InternedId },
     /// `ChangeOwner(owner)` ([`Simulation::change_owner_with_rules`]) its
-    /// callee made on `id` as its last act, after any announcement of its
-    /// own: Ares's SetOwningHouse when an occupier raids a garrisoned
-    /// building (`10017240`) and when the emptied building goes back
-    /// (`100136C0`).
+    /// callee made on `id` after any announcement of its own, as its last
+    /// act or before the raid's end it then makes ([`CallFollowUp::RaidOver`]):
+    /// Ares's SetOwningHouse when an occupier raids a garrisoned building
+    /// (`10017240`) and when the emptied building goes back (`100136C0`).
     ChangeOwner { id: u64, owner: InternedId },
+    /// The raid's end ([`crate::sim::ares_garrison::end_raid`], OwnerBeforeRaid
+    /// cleared) that Ares's evalRaidStatus (`100136C0`) makes on `building`
+    /// after the owner change its note before this one makes, if any, as
+    /// its last act.
+    RaidOver { building: u64 },
     /// Cargo's head popped and kicked out through ExitObject (vt+0x100,
     /// `0x00443C60`) at the empty cell, its answer ignored
     /// ([`crate::sim::passenger::depart_cargo_head`] with the Hospital
-    /// route), as its callee's last act on `building`: Ares's
+    /// route) on `building`, as its callee's last act or before the Guard it
+    /// then queues ([`CallFollowUp::QueueMission`]): Ares's
     /// KickOutHospitalArmory (`10012920`) and the Armory's promotion, whose
     /// trainee turns elite first (`promote`).
     HospitalExit { building: u64, promote: bool },
@@ -673,12 +678,11 @@ impl Simulation {
                     }
                 }
                 CallFollowUp::QueueMission { id, mission } => {
-                    if let Some(entity) = self.substrate.entities.get_mut(id) {
-                        crate::sim::mission::authority::queue_entity_mission_deferred(
-                            entity,
-                            crate::sim::mission::MissionId::from_known(mission),
-                        );
-                    }
+                    crate::sim::mission::authority::queue_mission(
+                        &mut self.substrate.entities,
+                        id,
+                        mission,
+                    );
                 }
                 CallFollowUp::FootNullTail { id } => {
                     let timing = DestinationTiming::from_rules(self.session.binary_frame(), rules);
@@ -858,6 +862,9 @@ impl Simulation {
                         Some(rules.overlay_registry()),
                         frame_effects,
                     );
+                }
+                CallFollowUp::RaidOver { building } => {
+                    crate::sim::ares_garrison::end_raid(&mut self.substrate.entities, building);
                 }
                 CallFollowUp::HospitalExit { building, promote } => {
                     let registry = Some(rules.overlay_registry());

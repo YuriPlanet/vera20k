@@ -524,7 +524,7 @@ pub(crate) fn kill_building_occupants(
                 // vector still holds every occupant here, so it returns
                 // nothing yet.
                 ares_eval_raid_status(
-                    &mut sim.substrate.entities,
+                    &sim.substrate.entities,
                     &mut sim.substrate.call_follow_ups,
                     &sim.houses,
                     building_id,
@@ -566,7 +566,7 @@ pub(crate) fn kill_building_occupants(
     // Ares 3.0 100136C0 (hook 0x458729): an emptied raided building goes back.
     if ares {
         ares_eval_raid_status(
-            &mut sim.substrate.entities,
+            &sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
             &sim.houses,
             building_id,
@@ -641,7 +641,7 @@ pub(crate) fn sell_building_occupants(
     // Ares 3.0 100136C0 (hook 0x4581CD): an emptied raided building goes back.
     if rules.ares_form() {
         ares_eval_raid_status(
-            &mut sim.substrate.entities,
+            &sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
             &sim.houses,
             building_id,

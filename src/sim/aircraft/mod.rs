@@ -375,20 +375,6 @@ fn nav_com_absent(entities: &EntityStore, id: u64) -> bool {
         .is_some_and(|plane| plane.navigation.nav_com().is_none())
 }
 
-/// `Queue_Mission(mission, 0)` (vt+0x1E8 = `0x0041BA90`) of the aircraft `id`.
-pub(crate) fn queue_mission(
-    substrate: &mut crate::sim::world::ObjectSubstrate,
-    id: u64,
-    mission: MissionType,
-) {
-    if let Some(plane) = substrate.entities.get_mut(id) {
-        crate::sim::mission::authority::queue_entity_mission_deferred(
-            plane,
-            MissionId::from_known(mission),
-        );
-    }
-}
-
 /// Mission+0xBC after a Mission_Move or Mission_Attack visit that read
 /// `read` and left `next`. Those handlers write it only where it changes,
 /// and never after their `Enter_Idle_Mode(0, 1)` (vt+0x484), whose Commence
