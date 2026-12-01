@@ -1889,6 +1889,20 @@ impl ApplicationHandler for App {
         pump_android_pointer(self, _event_loop);
     }
 
+    /// The activity's pointer and BACK wakes. `new_events` does not run for a
+    /// user event, and an idle shell draws no frame of its own, so the pump must
+    /// run here or a BACK press waits for unrelated input.
+    #[cfg(target_os = "android")]
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, (): ()) {
+        pump_android_pointer(self, event_loop);
+        if let Some(state) = self.state.as_ref() {
+            state.platform.window.request_redraw();
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, (): ()) {}
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.pending_initialization.is_some() {
             return;

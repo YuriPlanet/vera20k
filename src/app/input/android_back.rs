@@ -35,10 +35,12 @@ impl Requests {
         true
     }
 
-    /// Record whether a match is up; leaving one drops a press it never took.
+    /// Record whether a match is up; the match's End drops a press it never
+    /// took. A shell pump calls this every turn, so only the true → false
+    /// change may clear the press, or every shell press would be dropped.
     fn set_in_match(&self, in_match: bool) {
-        self.in_match.store(in_match, Ordering::Release);
-        if !in_match {
+        let was = self.in_match.swap(in_match, Ordering::AcqRel);
+        if was && !in_match {
             self.requested.store(false, Ordering::Release);
         }
     }
@@ -96,6 +98,17 @@ mod tests {
         assert!(back.press());
         back.set_in_match(false);
         assert!(!back.take(), "never carried into the shell");
+    }
+
+    #[test]
+    fn a_shell_pump_keeps_a_waiting_press() {
+        let back = Requests::default();
+        assert!(back.press());
+        back.set_in_match(false);
+        assert!(
+            back.take(),
+            "the pump's own shell turn must not drop the press"
+        );
     }
 
     #[test]

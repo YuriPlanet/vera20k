@@ -128,11 +128,7 @@ class VeraActivity : GameActivity() {
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    android.util.Log.i("VERA20K", "back: inMatch=${nativeInMatch()}")
-                    if (nativeBackPressed()) return
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
-                    isEnabled = true
+                    nativeBackPressed()
                 }
             },
         )
@@ -519,9 +515,6 @@ class VeraActivity : GameActivity() {
         val width = view.width
         val height = view.height
         if (width <= 0 || height <= 0) return
-        if (gestureExcluded != excluded) {
-            android.util.Log.i("VERA20K", "gesture exclusion -> $excluded")
-        }
         gestureExcluded = excluded
         view.systemGestureExclusionRects =
             if (excluded) listOf(Rect(0, 0, width, height)) else emptyList()
@@ -539,13 +532,17 @@ class VeraActivity : GameActivity() {
     }
 
     /**
-     * BACK that a mouse, pen or touchpad produced is that device's own button,
-     * not navigation: the pointer bridge already handled it, and Android also
-     * raises one for a mouse's right click. Consume it so neither opens the
-     * pause menu. The navigation bar's BACK is untouched.
+     * In a match, BACK that a mouse, pen or touchpad produced is that device's
+     * own button, not navigation: the pointer bridge already handled it, and
+     * Android also raises one for a mouse's right click, which must not open the
+     * pause menu. A menu keeps such a key, so a mouse's back button or right
+     * click still leaves the page. The navigation bar's BACK is untouched.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.keyCode == KeyEvent.KEYCODE_BACK && event.isFromHardwarePointer()) {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK &&
+            event.isFromHardwarePointer() &&
+            nativeInMatch()
+        ) {
             return true
         }
         return super.dispatchKeyEvent(event)
