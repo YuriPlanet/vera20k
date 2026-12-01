@@ -19,7 +19,7 @@ Das `rulesmd.ini` eines Mods oder eine Karte kann es festlegen. In einem Online-
 
 ## Was das Original macht
 
-Ein Computerhaus ohne Feind sucht nach einem (`HouseClass::AI_Building_Strategy`, `0x004FD538..0x004FD71E`). Die Suche bedeutet, das nächstgelegene Haus zu nehmen, liest aber das Basiszentrum jedes Kandidaten aus dem suchenden Haus selbst (`0x004FD635..0x004FD657`), sodass alle Abstände Null sind und das erste Haus in der Häuserliste gewinnt. In dieser Liste stehen die menschlichen Spieler an erster Stelle, sodass jeder Computerspieler in einem Wettkampf mit dem Menschen als Feind beginnt.
+Ein Computerhaus ohne Feind sucht nach einem (`HouseClass::AI_Building_Strategy`, `0x004FD538..0x004FD71E`). Die Suche bedeutet, das nächstgelegene Haus zu nehmen, liest aber das Basiszentrum jedes Kandidaten aus dem suchenden Haus selbst (`0x004FD635..0x004FD657`), sodass alle Abstände Null sind und das erste Haus in der Häuserliste gewinnt. In dieser Liste stehen die menschlichen Spieler an erster Stelle, sodass jeder Computerspieler in einem Jeder-gegen-jeden-Spiel mit dem Menschen als Feind beginnt.
 
 Die Wut wächst dann nur bei einem Haus, das Schaden verursacht, sinkt alle 100 Frames um eins auf eins, und die gleiche Wut geht wieder auf das frühere Haus (`HouseClass::UpdateAngerNodes`, `0x00504790`) über. Die Computerspieler gehen selten aufeinander los und der Mensch, der zurückschießt, behält die Führung.
 
@@ -30,6 +30,6 @@ Wenn der Modus Allianzen zulässt (`AlliesAllowed=yes`, wie im Kampf) oder im ko
 - **Kein Zusammenschluss.** `Computer_Paranoid` macht nichts, also bleiben die Computerspieler Feinde untereinander und nehmen dadurch keine Wut gegen die Menschen auf.
 
 - **Die Suche.** Das Haus, das kein Verbündeter, nicht besiegt und nicht passiv ist und dessen Basiszentrum dem des suchenden Hauses am nächsten liegt, erhält den Wutpunkt. Ebenso nahegelegene Häuser werden in Hausreihenfolge übernommen. Wenn jeder Kandidat ein Verbündeter ist, bleibt die Wahl des Originals bestehen.
-- **Gleicher Zorn.** Wenn mehrere Häuser den gleichen höchsten Zorn haben, wird dasjenige mit der näheren Basismitte zum Feind und nicht das frühere.
+- **Gleicher Wut.** Wenn mehrere Häuser den gleichen höchsten Wut haben, wird dasjenige mit der näheren Basismitte zum Feind und nicht das frühere.
 
 Höhere Wut gewinnt immer noch: Ein Computerspieler wendet sich gegen denjenigen, der ihn am meisten verletzt, und kehrt zu seinem nächsten Feind zurück, wenn die Wut nachlässt. Als am weitesten entfernt gilt ein Haus ohne Basiszentrum. Es wird kein Zufallszug verbraucht.
