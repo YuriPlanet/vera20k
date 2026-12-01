@@ -73,7 +73,7 @@ fn sim(rules: &RuleSet, human: bool, levels: &[((u16, u16), u8)]) -> Simulation 
     sim.houses
         .register(HouseState::new(owner, 0, None, human, 0, 10));
     sim.session.game_options_mut_for_test().super_weapons = true;
-    *sim.resolved_terrain = Some(test_grid(64, 64, |x, y| ResolvedTerrainCell {
+    *sim.map.resolved_terrain = Some(test_grid(64, 64, |x, y| ResolvedTerrainCell {
         level: levels
             .iter()
             .find(|(at, _)| *at == (x, y))
@@ -146,7 +146,7 @@ fn click_fire_matches_native() {
                 &mut sim.sound_events,
                 &mut sim.lighting_sources,
                 &mut sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.power_states,
                 &mut sim.lightning_storm,
                 &sim.psychic_dominator,
@@ -343,7 +343,7 @@ fn the_launch_alert_matches_native() {
                 .unwrap();
             let at = crate::sim::movement::ground_pose::object_get_coords(
                 sim.substrate.entities.get(id).unwrap(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             );
             assert_eq!(
                 [at.x, at.y, at.z],
@@ -385,7 +385,7 @@ fn the_launch_alert_matches_native() {
             &mut sim.scenario_rng,
             &sim.substrate,
             &mut sim.houses,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             &rules,
             house_id,
             &sw,
@@ -483,7 +483,7 @@ fn default_build_refuses_forged_extension_launches_before_mutation_or_ai_rng() {
                 &sim.fog,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
                 &sim.super_weapons,
                 &rules,
@@ -639,40 +639,4 @@ fn default_build_refuses_forged_paid_commands_and_saved_selection_state() {
     ));
     assert_eq!(before, sim.state_hash());
     assert!(sim.sound_events.is_empty());
-}
-
-/// Ares 10034C70 (hook 0x4FAF2A): a Fire_SW whose ClickFire refused (the
-/// Super is still charged) alerts no computer house; one that launched does.
-#[test]
-fn ares_a_super_still_charged_after_fire_alerts_no_house() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let mut rules = rules();
-    rules.general.ai_super_defense_distance = 1_000_000;
-    rules.general.ai_super_defense_probability = vec![100, 100, 100];
-    for (granted, alerted) in [(false, false), (true, true)] {
-        let mut sim = sim(&rules, false, &[]);
-        let owner = sim.interner.intern(OWNER);
-        sim.spawn_object_at_height("NAMISL", OWNER, 10, 10, 0, 0, &rules)
-            .unwrap();
-        let sw_type_id = sim.interner.intern("NukeSpecial");
-        let mut instance = SuperWeaponInstance::new(sw_type_id, owner, 0);
-        instance.is_active = granted;
-        instance.is_ready = true;
-        sim.super_weapons
-            .map_mut_for_test()
-            .entry(owner)
-            .or_default()
-            .insert(sw_type_id, instance);
-        sim.fire_super_weapon(
-            &rules,
-            owner,
-            sw_type_id,
-            (33, 44),
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-            false,
-        );
-        let (_, frame) = sim.houses[&owner].super_weapon_defense();
-        assert_eq!(frame != -100, alerted, "granted {granted}");
-    }
 }

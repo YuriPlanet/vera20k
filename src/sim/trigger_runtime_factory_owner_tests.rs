@@ -189,6 +189,7 @@ fn stock_world(with_plant: bool) -> Option<(Simulation, RuleSet, InternedId, Int
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn transferred_held_infantry_uses_its_owner_for_rates_and_survives_restore() {
     let Some((mut sim, rules, owner, target)) = stock_world(false) else {
         return;
@@ -266,8 +267,8 @@ fn transferred_held_infantry_uses_its_owner_for_rates_and_survives_restore() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
     restored.restore_after_snapshot_load().unwrap();
@@ -402,6 +403,7 @@ fn transfer(sim: &mut Simulation, rules: &RuleSet, owner: InternedId, target: In
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn transferred_held_tank_refund_values_its_owner_but_credits_factory_house() {
     let Some((mut sim, rules, owner, target)) = stock_world(true) else {
         return;
@@ -531,10 +533,10 @@ fn production_commands_and_named_anims_keep_the_interned_names_in_order() {
         &mut sim.sound_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         &rules,
@@ -558,10 +560,10 @@ fn production_commands_and_named_anims_keep_the_interned_names_in_order() {
         &mut sim.sound_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         &rules,
@@ -593,10 +595,10 @@ fn production_commands_and_named_anims_keep_the_interned_names_in_order() {
         &mut sim.sound_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         &rules,

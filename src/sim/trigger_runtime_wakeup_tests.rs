@@ -199,6 +199,7 @@ fn wakeup_selection_and_deferred_mission_state_match_original_controls() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_all02_prisoner_damage_enable_elapsed_wakeup_survives_restore() {
     use crate::map::{entities::EntityCategory, map_file::MapFile};
     use crate::rules::{process_owner::NativeScenarioRulesPrefix, team_ai_ini::TeamAiIniRegistry};
@@ -326,7 +327,7 @@ fn retail_all02_prisoner_damage_enable_elapsed_wakeup_survives_restore() {
     install_authored_cell_trigger_tags(
         &sim.session,
         &mut sim.scenario_rng,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         &mut sim.trigger_runtime,
         &cropped,
     );
@@ -537,7 +538,7 @@ fn retail_all02_prisoner_damage_enable_elapsed_wakeup_survives_restore() {
                 &mut candidate.substrate.entities,
                 &candidate.interner,
                 &candidate.houses,
-                candidate.resolved_terrain.as_ref(),
+                candidate.map.resolved_terrain.as_ref(),
                 candidate.session.binary_frame(),
                 id,
                 1,

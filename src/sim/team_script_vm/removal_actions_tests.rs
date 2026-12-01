@@ -59,6 +59,7 @@ fn self_destruct_scene() -> Option<(Simulation, RuleSet, InternedId)> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn script31_uses_fatal_damage_and_finishes_the_death_weapon_chain() {
     let Some((mut sim, rules, owner)) = self_destruct_scene() else {
         return;
@@ -104,6 +105,7 @@ fn script31_uses_fatal_damage_and_finishes_the_death_weapon_chain() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn script31_skips_unmarked_and_limbo_members_and_still_advances() {
     let Some((mut sim, rules, owner)) = self_destruct_scene() else {
         return;
@@ -351,6 +353,7 @@ fn first_unit_limbo_uses_shared_stop_driver_before_hiding_the_actor() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_all01_return_programs_bind_script37_and_their_locomotor_types() {
     use crate::rules::locomotor_type::LocomotorKind;
     use crate::rules::process_owner::NativeScenarioRulesPrefix;

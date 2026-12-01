@@ -313,7 +313,7 @@ impl Simulation {
         !(threshold != 0
             && crate::sim::movement::air_movement::is_high_flying(
                 entity,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 Some((rules, &self.interner)),
             ))
     }
@@ -441,7 +441,7 @@ impl Simulation {
                     &mut self.lifecycle_outputs,
                     &mut self.lighting_sources,
                     &self.houses,
-                    &self.resolved_terrain,
+                    &self.map.resolved_terrain,
                     &self.power_states,
                     id,
                     false,
@@ -456,7 +456,7 @@ impl Simulation {
                 // A flying aircraft crashes unless a Magnetron holds it.
                 if crate::sim::movement::air_movement::current_fly_height(
                     entity,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                 ) > 0
                     && !entity.lift.may_end()
                     && !entity.lift.swap_active()
@@ -584,7 +584,7 @@ impl Simulation {
                     &mut self.lifecycle_outputs,
                     &mut self.lighting_sources,
                     &self.houses,
-                    &self.resolved_terrain,
+                    &self.map.resolved_terrain,
                     &self.power_states,
                     id,
                     true,
@@ -638,7 +638,7 @@ impl Simulation {
             &self.interner,
             &self.session,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
             MissionType::Hunt,
             rules,

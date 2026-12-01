@@ -60,9 +60,9 @@ impl Simulation {
             &self.terrain_objects,
             &self.session,
             &self.houses,
-            self.zone_grid.as_ref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             id,
             clicked,
             rules,
@@ -132,9 +132,9 @@ impl Simulation {
             &self.terrain_objects,
             &self.session,
             &self.houses,
-            self.zone_grid.as_ref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             control,
             id,
             clicked,
@@ -282,10 +282,10 @@ impl Simulation {
             &self.terrain_objects,
             &self.session,
             &self.houses,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            self.map.path_grid.as_deref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &mut self.pending_commands,
             &mut self.local_commands,
             &self.dispatch_reserved_slots,
@@ -567,8 +567,8 @@ mod tests {
             actor.position.set_sub_y_for_test(SimFixed::from_num(64));
             actor.set_archive_target(Some(TargetKind::Cell(6, 5)));
             sim.substrate.entities.insert(actor);
-            *sim.resolved_terrain = Some(terrain);
-            *sim.zone_grid = Some(zones.into());
+            *sim.map.resolved_terrain = Some(terrain);
+            *sim.map.zone_grid = Some(zones.into());
             *sim.substrate.raw_cell_occupation = raw;
             *sim.playfield_bounds = Some(bounds());
             *sim.playfield_size_height = Some(8);
@@ -584,9 +584,9 @@ mod tests {
                 &sim.terrain_objects,
                 &sim.session,
                 &sim.houses,
-                sim.zone_grid.as_ref(),
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 1,
                 (11, 5),
                 &rules,
@@ -599,7 +599,8 @@ mod tests {
                 Some(TargetKind::Cell(6, 5))
             );
             assert_eq!(
-                sim.resolved_terrain
+                sim.map
+                    .resolved_terrain
                     .as_ref()
                     .unwrap()
                     .dummy_cell_requested_coord(),

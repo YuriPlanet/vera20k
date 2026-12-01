@@ -118,6 +118,13 @@ CAPABILITIES: tuple[Capability, ...] = (
         focus=("perf_recorder",),
     ),
     Capability(
+        "video",
+        ("video",),
+        "Replay to MP4: the hidden --replay-video run, its ffmpeg encoder, "
+        "watermark and audio capture (docs/replay-video.md).",
+        focus=("replay_video",),
+    ),
+    Capability(
         "wasm",
         ("wasm",),
         "Browser host support; desktop feature-isolation compilation. The "

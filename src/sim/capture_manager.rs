@@ -147,7 +147,7 @@ pub struct ControlNode {
 
 /// Retained `CaptureManagerClass` fields; the owner (`+0x48`) is the entity
 /// storing this value.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CaptureManagerState {
     /// `+0x3C` weapon 0's signed `Damage=`: the link limit.
     max_control: i32,
@@ -164,6 +164,24 @@ pub struct CaptureManagerState {
     /// Constructors `0x00471832` / `0x004718EA` initialize it to zero.
     /// This is distinct from TechnoClass's hull-flash countdown.
     overload_pip_countdown: i32,
+}
+
+// `clone_from` keeps the target's node buffer: an infinite manager counts its
+// overload check down every frame, and the entity cache copy
+// (`CaptureManagerStore::update`) follows each count.
+impl Clone for CaptureManagerState {
+    fn clone(&self) -> Self {
+        Self {
+            nodes: self.nodes.clone(),
+            ..*self
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        let mut nodes = std::mem::take(&mut self.nodes);
+        nodes.clone_from(&source.nodes);
+        *self = Self { nodes, ..*source };
+    }
 }
 
 /// World-owned controller managers. The entity's manager box is a derived
@@ -455,8 +473,8 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
-            &self.shared_cell_dummy,
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
             self.session.binary_frame(),
             id,
             rules,
@@ -503,8 +521,8 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
-            &self.shared_cell_dummy,
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
             self.session.binary_frame(),
             id,
             rules,
@@ -785,15 +803,6 @@ impl MindControlLink {
         Self {
             house_controller: Some(controller),
             house_original_owner: Some(original),
-            ..Self::default()
-        }
-    }
-
-    /// The Dominator's hold (`+0x2C4`) with no controller or ring.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn permanent_for_test() -> Self {
-        Self {
-            permanent: true,
             ..Self::default()
         }
     }
@@ -1161,7 +1170,7 @@ impl Simulation {
             &self.substrate.entities,
             &self.terrain_objects,
             &self.projectiles,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         if distance.is_some_and(|distance| distance > limit) {
             self.free_unit(controller_id, id, rules, registry, frame_effects);
@@ -1452,10 +1461,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 target_id,
@@ -1548,10 +1557,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 id,
@@ -1623,10 +1632,10 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &mut self.expiry_listeners,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &self.power_states,
                 &mut self.alpha_shapes,
@@ -1649,10 +1658,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 id,
@@ -1711,10 +1720,10 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &mut self.expiry_listeners,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &self.power_states,
                 &mut self.alpha_shapes,
@@ -1737,10 +1746,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 id,
@@ -1931,7 +1940,7 @@ impl Simulation {
             ProjectileTarget::Entity(id) => self.substrate.entities.get(id).map(|target| {
                 let location = crate::sim::movement::ground_pose::object_location(
                     target,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                 );
                 AnimWorldCoord {
                     x: location.x,
@@ -2197,10 +2206,10 @@ impl Simulation {
                     &mut self.projectiles,
                     &mut self.waves,
                     &mut self.expiry_listeners,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &self.power_states,
                     &mut self.alpha_shapes,
@@ -2360,7 +2369,7 @@ impl Simulation {
                 &mut self.substrate.entities,
                 &self.interner,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 self.session.binary_frame(),
                 unit_id,
                 MissionId::from_known(MissionType::Guard),
@@ -2437,8 +2446,8 @@ impl Simulation {
                 &self.session,
                 &self.house_alliances,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 unit_id,
                 rules,
             );
@@ -2460,8 +2469,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 &self.ares_tunnels,
                 unit_id,
                 rules,
@@ -2477,7 +2486,7 @@ impl Simulation {
             &mut self.substrate.entities,
             &self.interner,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             unit_id,
             MissionId::from_known(MissionType::Hunt),
@@ -2659,8 +2668,8 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    self.resolved_terrain.as_ref(),
-                    self.smudge_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.smudge_grid.as_ref(),
                     &mut self.alpha_shapes,
                     system_type,
                     glam::IVec3::new(

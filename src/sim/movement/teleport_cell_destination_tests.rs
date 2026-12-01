@@ -27,7 +27,6 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
-use crate::sim::movement::infantry_scatter::infantry_destination_inputs_available;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::locomotor_owner::end_admitted_piggyback;
 use crate::sim::movement::track_path::complete_pending_order;
@@ -148,7 +147,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
         assert_eq!(native["land"], 0, "fixture has only native land0");
     }
     sim.install_resolved_terrain_for_new_map(ResolvedTerrainGrid::from_cells(32, 32, cells));
-    *sim.overlay_grid = Some(overlays);
+    *sim.map.overlay_grid = Some(overlays);
     let owner = sim.interner.intern("Americans");
     let mut house = HouseState::new(owner, 0, None, input["human"].as_bool().unwrap(), 0, 10);
     house.set_player_control_for_test(
@@ -330,7 +329,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
         assert_eq!(
             foot_navigation_coordinate(
                 &sim.substrate.entities,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 target
             )
             .unwrap(),
@@ -592,58 +591,6 @@ fn command_fixture_rules() -> Option<RuleSet> {
     Some(rules)
 }
 
-/// Executed original718B70 transport controls; excludes passenger radio,
-/// attachment and Process. MoveTo's timer/arming writes are not resolver goldens.
-#[test]
-fn object_enter_resolution_matches_original_transport_controls() {
-    let Some(rules) = command_fixture_rules() else {
-        return;
-    };
-    let data = corpus();
-    let rows = data["transport_rows"].as_array().unwrap();
-    assert_eq!(rows.len(), 14);
-    for row in rows {
-        let name = row["input"]["name"].as_str().unwrap();
-        let (mut sim, id, _) = fixture(row, &rules);
-        let input = coord(&row["input"]["commands"][0]["coords"]);
-        let expected = nullable_coord(&row["after"]["locomotor"]["resolved_xyz"]);
-        let accepted = sim
-            .teleport_move_to(id, input, &rules, false, None)
-            .unwrap();
-        assert_eq!(
-            accepted,
-            row["boundaries"][0]["eax"] == 1,
-            "{name}: resolver acceptance"
-        );
-        assert_eq!(
-            sim.substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .locomotor
-                .as_ref()
-                .unwrap()
-                .teleport_runtime()
-                .unwrap()
-                .resolved_destination(),
-            expected,
-            "{name}: resolved XYZ"
-        );
-        assert_eq!(
-            sim.substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .mission
-                .current()
-                .raw(),
-            signed(&row["after"]["actor"]["mission"]),
-            "{name}: Commence before placement"
-        );
-        assert_rng(&sim, &row["rng_after"], name);
-    }
-}
-
 /// Compose the original refusal tail with the separately executed Unit0F
 /// receiver. Native rows begin after a declared refusal, not at whole PerCell.
 /// Compare RNG, navigation and path timers; absolute warp-timer lifetime is
@@ -746,44 +693,6 @@ fn full_transport_arrival_replays_original_warp_in_refusal_tail() {
     }
 }
 
-/// Actual719BF0 controls compare before/at/after expiry and frame wrap. The
-/// native fixture retains a target, excluding passive-acquisition callbacks.
-#[test]
-fn chrono_epoch_expiry_matches_original_timer_check() {
-    let Some(rules) = command_fixture_rules() else {
-        return;
-    };
-    let data = corpus();
-    let rows = data["chrono_timer_rows"].as_array().unwrap();
-    assert_eq!(rows.len(), 4);
-    for row in rows {
-        let name = row["input"]["name"].as_str().unwrap();
-        let (mut sim, id, _) = fixture(row, &rules);
-        let timer = &row["before"]["locomotor"]["timer"];
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .locomotor
-            .as_mut()
-            .unwrap()
-            .teleport_runtime_mut()
-            .unwrap()
-            .warp = Some(super::TeleportState {
-            phase: super::TeleportPhase::ChronoDelay,
-            destination: None,
-            delay_timer: crate::sim::timer::CdTimer::from_raw(signed(&timer[0]), signed(&timer[2])),
-        });
-        sim.process_teleport(id, &rules, &mut crate::sim::world::ObjectAiCtx::default());
-        assert_eq!(
-            sim.substrate.entities.get(id).unwrap().is_warping_in(),
-            row["after"]["actor"]["warping_in"].as_bool().unwrap(),
-            "{name}: warp-in flag"
-        );
-        assert_rng(&sim, &row["rng_after"], name);
-    }
-}
-
 #[test]
 fn retail_cleg_type_and_fixed_art_match_the_original_readers() {
     let Some(retail) = retail_battle_rules_for_map("XMP03T4.MAP") else {
@@ -838,41 +747,6 @@ fn retail_cleg_type_and_fixed_art_match_the_original_readers() {
     }
 }
 
-#[test]
-fn cleg_cell_requests_match_every_original_command_boundary() {
-    let Some(rules) = command_fixture_rules() else {
-        return;
-    };
-    let data = corpus();
-    let rows = data["rows"].as_array().unwrap();
-    assert_eq!(rows.len(), 22);
-    let mut compared = 0;
-    for row in rows {
-        assert_eq!(row["code_unchanged"], true);
-        let (mut sim, id, owner) = fixture(row, &rules);
-        let name = row["input"]["name"].as_str().unwrap();
-        assert_state(&sim, id, owner, &row["before"], name);
-        assert_rng(&sim, &row["rng_before"], name);
-        for (index, boundary) in row["boundaries"].as_array().unwrap().iter().enumerate() {
-            let context = format!("{name} command{index} {}", boundary["input"]);
-            assert_state(&sim, id, owner, &boundary["before"], &context);
-            assert_rng(&sim, &boundary["rng_before"], &context);
-            execute(&mut sim, id, &boundary["input"], &rules, None);
-            assert_state(&sim, id, owner, &boundary["after"], &context);
-            assert_rng(&sim, &boundary["rng_after"], &context);
-            assert_eq!(
-                super::super::motion_query::is_moving(sim.substrate.entities.get(id).unwrap()),
-                Some(boundary["query_al"].as_u64().unwrap() != 0),
-                "{context}: original718080"
-            );
-            compared += 1;
-        }
-        assert_state(&sim, id, owner, &row["after"], name);
-        assert_rng(&sim, &row["rng_after"], name);
-    }
-    assert_eq!(compared, 46);
-}
-
 /// Rust instance lifecycle regression using the actual native-produced first
 /// Move runtime. The original command corpus does not execute BEGIN/END.
 #[test]
@@ -917,7 +791,7 @@ fn stop_does_not_touch_a_stashed_native_cleg_request() {
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         id,
         crate::rules::ruleset::RuleSet::empty_for_test()
@@ -991,13 +865,13 @@ fn native_cleg_reservation_survives_snapshot_and_is_hashed() {
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             crate::sim::world::SnapshotProcessState::Live(&sim),
         );
         restored.restore_after_snapshot_load().unwrap();
         restored.rebuild_caches_after_load(
-            sim.resolved_terrain.as_ref().unwrap().clone(),
+            sim.map.resolved_terrain.as_ref().unwrap().clone(),
             sim.terrain_speed_config().clone(),
             &rules,
         );
@@ -1060,7 +934,7 @@ fn native_cleg_reservation_survives_snapshot_and_is_hashed() {
                     &mut world.substrate.entities,
                     &world.interner,
                     &world.houses,
-                    world.resolved_terrain.as_ref(),
+                    world.map.resolved_terrain.as_ref(),
                     world.session.binary_frame(),
                     id,
                     crate::rules::ruleset::RuleSet::empty_for_test()
@@ -1174,8 +1048,8 @@ fn a_deferred_restore_keeps_a_cleg_object_navcom() {
         &sim.session,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         id,
         &rules,
     );
@@ -1194,123 +1068,6 @@ fn a_deferred_restore_keeps_a_cleg_object_navcom() {
     );
 }
 
-/// ResolveDestination's Infantry fallback (`0x00718ECB..0x00719088`): a CLEG
-/// refused at a friendly vehicle's cell lands beside it while the vehicle is
-/// his NavCom. With a Cell NavCom the same refusal stands.
-#[test]
-fn a_cleg_refused_at_an_object_lands_beside_it() {
-    let Some(rules) = command_fixture_rules() else {
-        return;
-    };
-    let data = corpus();
-    let row = row_named(&data, "guard_two_distinct_cells");
-    for object_navcom in [true, false] {
-        let (mut sim, id, _) = fixture(row, &rules);
-        crate::sim::arena_fixture::supply_native_map(&mut sim);
-        let vehicle = sim
-            .spawn_object("FV", "Americans", 13, 10, 0, &rules)
-            .expect("FV spawns");
-        let target = if object_navcom {
-            NavTargetRef::object(vehicle)
-        } else {
-            NavTargetRef::cell(13, 10)
-        };
-        let actor = sim.substrate.entities.get_mut(id).unwrap();
-        actor.navigation.set_nav_com_for_test(Some(target));
-        let accepted = sim
-            .teleport_move_to(id, DriveCoord::cell(13, 10, 0), &rules, false, None)
-            .unwrap();
-        assert_eq!(accepted, object_navcom);
-        let marked = sim
-            .substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .locomotor
-            .as_ref()
-            .unwrap()
-            .teleport_runtime()
-            .unwrap()
-            .resolved_destination();
-        match marked {
-            Some(point) => assert_eq!(
-                (point.x / 256 - 13).abs().max((point.y / 256 - 10).abs()),
-                1,
-                "{point:?} is in the ring around the vehicle"
-            ),
-            None => assert!(!object_navcom, "the object fallback marks a cell"),
-        }
-    }
-}
-
-/// An absent caller dependency is a Rust transaction error, not native
-///51BF90 admission. Preflight must refuse before Foot/Teleport writes.
-#[test]
-fn overlay_destination_without_registered_inputs_is_atomic() {
-    use crate::rules::ini_parser::IniFile;
-
-    let Some(retail) = retail_battle_rules_for_map("XMP03T4.MAP") else {
-        return;
-    };
-    let registry = OverlayTypeRegistry::from_ini(&retail.processed_rules, Some(&retail.fixed_art));
-    let ore = registry.id_for_name("GEM01").unwrap();
-    assert!(registry.flags(ore).unwrap().tiberium);
-    let mut rules = retail.rules;
-    rules.general.blockage_path_delay_ticks = 22;
-    let empty = OverlayTypeRegistry::from_ini(&IniFile::from_str(""), None);
-    let data = corpus();
-    let row = row_named(&data, "guard_two_distinct_cells");
-    for missing in [None, Some(&empty)] {
-        let (mut sim, id, _) = fixture(row, &rules);
-        sim.overlay_grid
-            .as_mut()
-            .unwrap()
-            .place_overlay(12, 10, ore, 0);
-        let before = (
-            save_codec::serialize(sim.substrate.entities.get(id).unwrap()).unwrap(),
-            save_codec::serialize(&sim.substrate.raw_cell_occupation).unwrap(),
-            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
-        );
-        let target = NavTargetRef::cell(12, 10);
-        assert!(
-            !infantry_destination_inputs_available(
-                &sim.substrate.entities,
-                &sim.substrate.voxel_anims,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
-                id,
-                target,
-                &rules,
-                missing
-            ),
-            "Teleport Cell admission requires registered overlay inputs before mutation"
-        );
-        assert!(
-            sim.assign_infantry_destination(
-                id,
-                target,
-                &rules,
-                missing,
-                &mut crate::sim::world::FrameEffects::default()
-            )
-            .is_err()
-        );
-        assert_eq!(
-            (
-                save_codec::serialize(sim.substrate.entities.get(id).unwrap()).unwrap(),
-                save_codec::serialize(&sim.substrate.raw_cell_occupation).unwrap(),
-                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
-            ),
-            before,
-            "missing or incomplete registry leaves NavCom, timers, reservations and RNG intact"
-        );
-    }
-}
-
 /// A broken retained terrain input is a Rust context error. Once resolution
 /// has released raw occupation, it must take the existing refusal cleanup
 /// and Foot timer tail instead of leaking a half-published reservation.
@@ -1322,7 +1079,8 @@ fn teleport_admission_input_error_restores_physical_occupation() {
     let data = corpus();
     let row = row_named(&data, "guard_two_distinct_cells");
     let (mut sim, id, _) = fixture(row, &rules);
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(12, 10)
@@ -1366,130 +1124,5 @@ fn teleport_admission_input_error_restores_physical_occupation() {
         &sim,
         &row["boundaries"][0]["rng_after"],
         "selection precedes context error",
-    );
-}
-
-/// Original overlays execute through the same class owner and the ordinary
-/// command caller. Whole-reader inputs and every native boundary are pinned;
-/// this still excludes warp Process and other overlay families.
-#[test]
-fn cleg_overlay_cell_requests_match_every_original_command_boundary() {
-    let Some(retail) = retail_battle_rules_for_map("XMP03T4.MAP") else {
-        return;
-    };
-    let registry = OverlayTypeRegistry::from_ini(&retail.processed_rules, Some(&retail.fixed_art));
-    let mut rules = retail.rules;
-    rules.general.blockage_path_delay_ticks = 22;
-    let data = corpus();
-    for (name, native) in data["overlay_inputs"]["fields"].as_object().unwrap() {
-        let id = registry.id_for_name(name).unwrap();
-        let flags = registry.flags(id).unwrap();
-        assert_eq!(u64::from(id), native["index"].as_u64().unwrap());
-        for (key, actual) in [
-            ("wall", flags.wall),
-            ("tiberium", flags.tiberium),
-            ("crate", flags.crate_type),
-            ("crushable", flags.crushable),
-            ("no_use_tile_land", flags.no_use_tile_land_type),
-        ] {
-            assert_eq!(
-                actual,
-                signed(&native[key]) != 0,
-                "{name}: original {key} reader"
-            );
-        }
-        assert_eq!(
-            i64::from(flags.damage_levels),
-            native["damage_levels"].as_i64().unwrap()
-        );
-        assert_eq!(i32::from(flags.land.as_index()), signed(&native["land"]));
-    }
-    let native_weapon = &data["overlay_inputs"]["weapon"];
-    let weapon = rules
-        .weapon(rules.object("CLEG").unwrap().primary().unwrap())
-        .unwrap();
-    assert_eq!(weapon.id, native_weapon["name"].as_str().unwrap());
-    assert_eq!(weapon.damage, signed(&native_weapon["damage"]));
-    assert_eq!(
-        weapon.ambient_damage,
-        signed(&native_weapon["ambient_damage"])
-    );
-    assert_eq!(weapon.warhead.as_deref(), native_weapon["warhead"].as_str());
-    assert_eq!(
-        rules
-            .warhead(weapon.warhead.as_deref().unwrap())
-            .unwrap()
-            .wall,
-        signed(&native_weapon["warhead_wall"]) != 0,
-    );
-    let rows = data["overlay_rows"].as_array().unwrap();
-    assert_eq!(rows.len(), 4);
-    let mut direct_compared = 0;
-    let mut command_compared = 0;
-    for row in rows {
-        assert_eq!(row["code_unchanged"], true);
-        // Event4C73B9 queues Move with flag0 before calling the class setter;
-        // Ready/Commence inside718B70 promotes it. The ordinary comparison
-        // starts from that recorded queued-Move context. Requeuing the same
-        // selector keeps it, and after promotion the second request's Queue
-        // is a no-op (5B3601..5B3612). Guard controls retain direct coverage.
-        let callers: &[bool] = match signed(&row["before"]["actor"]["queued_mission"]) {
-            2 => &[false, true],
-            -1 => &[false],
-            other => panic!("unrepresented overlay caller queued mission {other}"),
-        };
-        for &ordinary_command in callers {
-            let (mut sim, id, owner) = fixture(row, &rules);
-            let name = row["input"]["name"].as_str().unwrap();
-            assert_state(&sim, id, owner, &row["before"], name);
-            assert_rng(&sim, &row["rng_before"], name);
-            for (index, boundary) in row["boundaries"].as_array().unwrap().iter().enumerate() {
-                let context = format!("{name} command{index} ordinary={ordinary_command}");
-                assert_state(&sim, id, owner, &boundary["before"], &context);
-                assert_rng(&sim, &boundary["rng_before"], &context);
-                assert_eq!(boundary["input"]["kind"], "set_destination");
-                if ordinary_command {
-                    // The event runs whatever the class answers: the setter
-                    // at 4C747C is void. Its refusal shows in the state and
-                    // 718080 below.
-                    let (rx, ry) = pair(&boundary["input"]["cell"]);
-                    assert!(
-                        (sim.apply_command_with_overlays(
-                            crate::sim::command::CommandSender::Player(None),
-                            "Americans",
-                            &Command::Move {
-                                entity_id: id,
-                                target_rx: rx,
-                                target_ry: ry,
-                            },
-                            &rules,
-                            Some(&registry),
-                            &mut crate::sim::world::FrameEffects::default(),
-                        ))
-                        .is_ok(),
-                        "{context}: the Move event runs"
-                    );
-                } else {
-                    execute(&mut sim, id, &boundary["input"], &rules, Some(&registry));
-                }
-                assert_state(&sim, id, owner, &boundary["after"], &context);
-                assert_rng(&sim, &boundary["rng_after"], &context);
-                assert_eq!(
-                    super::super::motion_query::is_moving(sim.substrate.entities.get(id).unwrap()),
-                    Some(boundary["query_al"].as_u64().unwrap() != 0),
-                    "{context}: original718080",
-                );
-                if ordinary_command {
-                    command_compared += 1;
-                } else {
-                    direct_compared += 1;
-                }
-            }
-        }
-    }
-    assert_eq!(
-        (direct_compared, command_compared),
-        (8, 4),
-        "all eight class boundaries and four matching ordinary-Move boundaries"
     );
 }

@@ -74,8 +74,8 @@ fn campaign_trigger_difficulty_uses_the_scenario_row() {
             &sim.debug_tools,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             &sim.trigger_runtime,
@@ -233,7 +233,7 @@ fn campaign_recruitment_fallback_checks_autocreate_flags_and_team_identity() {
         &mut sim.scenario_rng,
         &mut sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.trigger_runtime,
         team_type,
         Some(owner),
@@ -248,6 +248,7 @@ fn campaign_recruitment_fallback_checks_autocreate_flags_and_team_identity() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_all05_initiate_team_accepts_its_campaign_barracks() {
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
     let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {

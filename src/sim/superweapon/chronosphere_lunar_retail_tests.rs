@@ -156,12 +156,12 @@ fn placement(scene: &HeadlessScenario, name: &str, anchor: (u16, u16)) -> (u16, 
     let sim = scene.sim();
     let rules = &scene.runtime.resources.rules;
     let registry = scene.runtime.resources.rules.overlay_registry();
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let resources: Vec<_> = terrain
         .cells()
         .iter()
         .filter(|cell| {
-            sim.overlay_grid.as_ref().is_some_and(|grid| {
+            sim.map.overlay_grid.as_ref().is_some_and(|grid| {
                 grid.cell(cell.rx, cell.ry)
                     .overlay_id
                     .and_then(|id| registry.flags(id))
@@ -257,6 +257,7 @@ fn buy_building(scene: &mut HeadlessScenario, name: &str, anchor: (u16, u16)) ->
         if name == "GAWALL" {
             scene
                 .sim()
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -411,7 +412,7 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
     assert!(object.primary().is_none() && object.secondary().is_none());
 
     let sim = scene.sim();
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let mut sources: Vec<_> = terrain
         .cells()
         .iter()
@@ -451,8 +452,8 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
                     &sim.house_alliances,
                     &sim.team_script_vm,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     &sim.ares_firestorm,
                     mover,
                     terrain.native_cell_identity((at.0 as i16, at.1 as i16)),
@@ -499,7 +500,7 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
     assert!(isolated_source(sim, mover, source));
     let (output, drain) = power_balance_for_owner(sim, &scene.runtime.resources.rules, OWNER);
     assert!(output >= drain && output > 0);
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let query = NativeCellQuery::canonical(terrain);
     let target_cell = query.lookup((wall.0 as i16, wall.1 as i16));
     assert_eq!(terrain.cell(wall.0, wall.1).unwrap().final_tile_index, 0);
@@ -522,7 +523,7 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         .is_none(),
         "paid wall is overlay only; no Building/Terrain retarget blocker"
     );
-    let overlay = sim.overlay_grid.as_ref().unwrap().cell(wall.0, wall.1);
+    let overlay = sim.map.overlay_grid.as_ref().unwrap().cell(wall.0, wall.1);
     assert_eq!(overlay.wall_owner, Some(owner));
     let flags = scene
         .runtime
@@ -547,8 +548,8 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             mover,
             target_cell,
@@ -641,7 +642,8 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
     assert!(!sim.occupancy().contains_entity(wall.0, wall.1, mover));
     assert!(!sim.occupancy().contains_entity(source.0, source.1, mover));
     assert_eq!(
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_ref()
             .unwrap()
             .cell(wall.0, wall.1)

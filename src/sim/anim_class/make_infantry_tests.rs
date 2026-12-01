@@ -30,10 +30,10 @@ fn gsi_04_12_anim_make_infantry_marks_before_first_ai_and_clears_on_natural_end(
         &mut sim.sound_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         &rules,
@@ -98,10 +98,10 @@ fn gsi_04_12_anim_make_infantry_next_and_early_destroy_leave_destructive_mark_st
         &mut sim.sound_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         &rules,
@@ -149,10 +149,10 @@ fn gsi_04_12_anim_make_infantry_next_and_early_destroy_leave_destructive_mark_st
         &mut sim.projectiles,
         &mut sim.waves,
         &mut sim.expiry_listeners,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &sim.power_states,
         &mut sim.alpha_shapes,
@@ -245,9 +245,9 @@ fn make_infantry_occupation_reads_constructor_side_flags_without_sprite_state() 
             crate::sim::overlay_grid::OverlayGrid::new(terrain.width(), terrain.height());
         overlays.cell_mut_for_test(x, y).overlay_data = native["state"].as_u64().unwrap() as u8;
         let mut sim = Simulation::new();
-        *sim.resolved_terrain = Some(terrain);
-        *sim.overlay_grid = Some(overlays);
-        assert!(sim.bridge_state.is_none());
+        *sim.map.resolved_terrain = Some(terrain);
+        *sim.map.overlay_grid = Some(overlays);
+        assert!(sim.map.bridge_state.is_none());
         let world = AnimWorldCoord {
             x: i32::from(x) * 256 + 128,
             y: i32::from(y) * 256 + 128,
@@ -257,27 +257,28 @@ fn make_infantry_occupation_reads_constructor_side_flags_without_sprite_state() 
         // walk_head_occupation.json raw[94]/[98], deck8 -> deck9.
         Simulation::apply_make_infantry_raw_occupation(
             &mut sim.substrate,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             world,
             AnimOccupationOperation::Mark,
         );
         assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(x, y), 0);
         assert_eq!(sim.substrate.raw_cell_occupation.deck_bits(x, y), 0x01);
 
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .write_native_cell_flags(cell, flags & !0x100);
         Simulation::apply_make_infantry_raw_occupation(
             &mut sim.substrate,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             world,
             AnimOccupationOperation::Clear,
         );
         assert_eq!(sim.substrate.raw_cell_occupation.deck_bits(x, y), 0);
         Simulation::apply_make_infantry_raw_occupation(
             &mut sim.substrate,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             world,
             AnimOccupationOperation::Mark,
         );
@@ -294,7 +295,7 @@ fn make_infantry_occupation_reads_constructor_side_flags_without_sprite_state() 
 fn a_make_infantry_anim_left_of_the_map_edge_occupies_cell_zero() {
     const SIZE: u16 = 8;
     let mut sim = Simulation::new();
-    *sim.resolved_terrain = Some(
+    *sim.map.resolved_terrain = Some(
         crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(
             SIZE,
             SIZE,
@@ -313,25 +314,25 @@ fn a_make_infantry_anim_left_of_the_map_edge_occupies_cell_zero() {
     };
     Simulation::apply_make_infantry_raw_occupation(
         &mut sim.substrate,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         world,
         AnimOccupationOperation::Mark,
     );
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(0, 5), 0x01);
     Simulation::apply_make_infantry_raw_occupation(
         &mut sim.substrate,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         world,
         AnimOccupationOperation::Clear,
     );
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(0, 5), 0);
 
     assert_eq!(
-        Simulation::map_coord_cell(&sim.resolved_terrain, -128 - 256, world.y),
+        Simulation::map_coord_cell(&sim.map.resolved_terrain, -128 - 256, world.y),
         None
     );
     assert_eq!(
-        Simulation::map_coord_cell(&sim.resolved_terrain, 512 * 256 + 128, world.y),
+        Simulation::map_coord_cell(&sim.map.resolved_terrain, 512 * 256 + 128, world.y),
         Some((0, 6))
     );
 }
@@ -344,7 +345,7 @@ fn a_make_infantry_anim_left_of_the_map_edge_occupies_cell_zero() {
 fn a_make_infantry_anim_writes_owner_minus_one_on_a_real_or_dummy_cell() {
     const SIZE: u16 = 8;
     let mut sim = Simulation::new();
-    *sim.resolved_terrain = Some(
+    *sim.map.resolved_terrain = Some(
         crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(
             SIZE,
             SIZE,
@@ -369,7 +370,7 @@ fn a_make_infantry_anim_writes_owner_minus_one_on_a_real_or_dummy_cell() {
     };
     Simulation::apply_make_infantry_raw_occupation(
         &mut sim.substrate,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         on_map,
         AnimOccupationOperation::Mark,
     );
@@ -378,7 +379,7 @@ fn a_make_infantry_anim_writes_owner_minus_one_on_a_real_or_dummy_cell() {
     assert_eq!(raw.occupant_at(RawCellKey::Real(3, 3), ground).1, None);
     Simulation::apply_make_infantry_raw_occupation(
         &mut sim.substrate,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         on_map,
         AnimOccupationOperation::Clear,
     );
@@ -402,7 +403,7 @@ fn a_make_infantry_anim_writes_owner_minus_one_on_a_real_or_dummy_cell() {
     };
     Simulation::apply_make_infantry_raw_occupation(
         &mut sim.substrate,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         off_map,
         AnimOccupationOperation::Mark,
     );
@@ -411,7 +412,7 @@ fn a_make_infantry_anim_writes_owner_minus_one_on_a_real_or_dummy_cell() {
     assert_eq!(raw.occupant_at(RawCellKey::Dummy, ground).1, None);
     Simulation::apply_make_infantry_raw_occupation(
         &mut sim.substrate,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         off_map,
         AnimOccupationOperation::Clear,
     );

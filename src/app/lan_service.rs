@@ -2693,8 +2693,6 @@ use lobby::{
     accept_participant, active_game_name, cancel_join, chat_line, chat_packet, confirm_join,
     drain_requests, offer_join, project_games,
 };
-#[cfg(test)]
-pub(crate) use online::DirectAdmission;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) use online::begin_direct_spawn;
 use online::poll_direct_start;

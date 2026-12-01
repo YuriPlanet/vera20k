@@ -643,13 +643,13 @@ fn apply_projectile_step(
 impl Reader<'_> {
     /// A projectile's property (appendix 7.4).
     pub(super) fn projectile_property(&self, id: u64, name: &str) -> (i64, Status) {
-        let Some(projectile) = self.sim.projectiles.get(id) else {
+        let Some(projectile) = self.projectiles.get(id) else {
             return (0, Status::Gone);
         };
         let position = projectile.position();
         let [vx, vy, vz] = projectile.velocity().native().map(fixed_component);
         let value = match name {
-            "Type" => match projectile_type_index(&self.sim.interner, self.rules, projectile) {
+            "Type" => match projectile_type_index(self.interner, self.rules, projectile) {
                 -1 => return (0, Status::NotFound),
                 index => type_ref(NAME_PROJECTILE, index as u32),
             },
@@ -669,7 +669,7 @@ impl Reader<'_> {
             "VY" => vy,
             "VZ" => vz,
             "Source" => match projectile.source_id() {
-                source if self.sim.entities().get(source).is_some() => source as i64,
+                source if self.entities.get(source).is_some() => source as i64,
                 _ => 0,
             },
             "Target" => match projectile.target() {
@@ -677,8 +677,8 @@ impl Reader<'_> {
                 ProjectileTarget::Cell { rx, ry } => cell_ref(rx, ry),
                 _ => 0,
             },
-            "Data0" => self.sim.ext_modules.projectiles.data(id, 0),
-            "Data1" => self.sim.ext_modules.projectiles.data(id, 1),
+            "Data0" => self.ext_modules.projectiles.data(id, 0),
+            "Data1" => self.ext_modules.projectiles.data(id, 1),
             _ => return (0, Status::Unsupported),
         };
         (value, Status::Ok)

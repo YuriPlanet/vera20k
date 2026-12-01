@@ -118,10 +118,10 @@ impl Simulation {
                             &self.substrate.raw_cell_occupation,
                             &self.substrate.entities,
                             &self.terrain_objects,
-                            self.zone_grid.as_ref(),
-                            self.path_grid.as_deref(),
-                            self.resolved_terrain.as_ref(),
-                            self.overlay_grid.as_ref(),
+                            self.map.zone_grid.as_ref(),
+                            self.map.path_grid.as_deref(),
+                            self.map.resolved_terrain.as_ref(),
+                            self.map.overlay_grid.as_ref(),
                             self.session.binary_frame(),
                             seed,
                             NearbyArgs::plain(
@@ -136,7 +136,10 @@ impl Simulation {
                         )
                     });
                     let target = cell.filter(|&cell| cell != (0, 0)).map(|(x, y)| {
-                        canonical_team_cell(self.resolved_terrain.as_ref(), (x as i16, y as i16))
+                        canonical_team_cell(
+                            self.map.resolved_terrain.as_ref(),
+                            (x as i16, y as i16),
+                        )
                     });
                     team_assign_mission_target(
                         self.playfield_bounds(),
@@ -150,8 +153,8 @@ impl Simulation {
                         &self.house_alliances,
                         &mut self.team_script_vm,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         team_id,
                         target,
                         rules,

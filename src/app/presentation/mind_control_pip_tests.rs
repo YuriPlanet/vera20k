@@ -26,6 +26,7 @@ fn pip_frames(scene: &MindScene, hovered: Option<u64>) -> Vec<usize> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_selected_mastermind_submits_real_capture_count_and_overload_pips() {
     let Some(mut scene) = MindScene::retail() else {
         return;
@@ -112,6 +113,7 @@ fn stock_selected_mastermind_submits_real_capture_count_and_overload_pips() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ordinary_overload_pip_uses_ten_manager_visits_and_queries_preserve_rng() {
     let Some(mut scene) = MindScene::retail() else {
         return;
@@ -190,6 +192,7 @@ fn ordinary_overload_pip_uses_ten_manager_visits_and_queries_preserve_rng() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_captive_force_attack_death_reduces_overload_then_the_controller_settles() {
     let Some(mut scene) = MindScene::retail() else {
         return;
@@ -520,6 +523,7 @@ fn stock_fatal_overload_releases_real_captives_and_retires_rings_and_sparks() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn internal_snapshot_continues_real_overload_links_rocking_and_next_pulse() {
     let Some(mut scene) = MindScene::retail() else {
         return;

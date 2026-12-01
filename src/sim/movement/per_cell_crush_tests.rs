@@ -121,7 +121,7 @@ fn retail_crush_releases_captives_before_destroyed_tag_changes_house() {
     ));
     for _ in 0..180 {
         let commands = sim.take_due_commands();
-        let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+        let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
         sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
         if sim
             .substrate
@@ -252,7 +252,7 @@ fn retail_crush_releases_captives_before_destroyed_tag_changes_house() {
     ));
     for _ in 0..1200 {
         let commands = sim.take_due_commands();
-        let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+        let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
         sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
         if sim
             .substrate

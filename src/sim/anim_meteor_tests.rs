@@ -46,7 +46,7 @@ pub(in crate::sim) fn formed_sim(seed: u64, level: u8) -> Simulation {
     });
     terrain.shared_cell_dummy().set_level_slope(level as i8, 0);
     sim.install_resolved_terrain_for_new_map(terrain);
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(128, 128));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(128, 128));
     sim.session.set_map_width_for_test(128);
     sim.session.set_map_height_for_test(128);
     sim.session.set_binary_frame_for_test(1000);
@@ -104,10 +104,10 @@ fn original_meteor_shower_controls_preserve_signed_spread_and_interleaved_constr
                 &mut sim.sound_events,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
                 &mut sim.dirty_cells,
                 &mut sim.alpha_shapes,
                 &rules,
@@ -181,7 +181,7 @@ fn original_anim_ore_loop_keeps_direction_aliasing_density_and_constructor_refus
         for cell in expected["cells"].as_array().unwrap() {
             let x = cell["cell"][0].as_u64().unwrap() as u16;
             let y = cell["cell"][1].as_u64().unwrap() as u16;
-            let actual = sim.overlay_grid.as_ref().unwrap().cell(x, y);
+            let actual = sim.map.overlay_grid.as_ref().unwrap().cell(x, y);
             let overlay = cell["overlay"].as_i64().unwrap();
             assert_eq!(
                 actual.overlay_id,
@@ -234,6 +234,7 @@ fn meteor_landing_runs_children_without_expire_and_uses_last_water_splash() {
     );
     let mut water = formed_sim(31, 0);
     water
+        .map
         .resolved_terrain
         .as_mut()
         .unwrap()
@@ -362,10 +363,10 @@ fn meteor_flight_restores_native_rng_prior_and_cleans_up() {
         &mut sim.sound_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         &rules,
@@ -389,11 +390,11 @@ fn meteor_flight_restores_native_rng_prior_and_cleans_up() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
-    *restored.resolved_terrain = (*sim.resolved_terrain).clone();
+    *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(
         sim.live_object_order_snapshot(),

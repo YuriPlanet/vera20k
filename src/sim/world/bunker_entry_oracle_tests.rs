@@ -46,7 +46,7 @@ fn retail_bunker_rules() -> Option<RuleSet> {
 }
 
 fn advance(sim: &mut Simulation, rules: &RuleSet) {
-    let grid = path_grid_snapshot(&sim.path_grid);
+    let grid = path_grid_snapshot(&sim.map.path_grid);
     sim.advance_tick(&[], Some(rules), grid.as_deref(), None, 33);
 }
 
@@ -93,8 +93,8 @@ fn stock_tank_bunker_entry_contacts_before_arrival_then_installs() {
 
     // The snapshot owns the real contact/NavCom state during approach.
     // Reload it before any arrival, then use ordinary turns to finish.
-    let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
-    let path = path_grid_snapshot(&sim.path_grid);
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
+    let path = path_grid_snapshot(&sim.map.path_grid);
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "bunker approach", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
         .unwrap()
@@ -103,8 +103,8 @@ fn stock_tank_bunker_entry_contacts_before_arrival_then_installs() {
     rebuild_caches_after_load(
         &mut restored.interner,
         &restored.terrain_objects,
-        &mut restored.resolved_terrain,
-        &restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &restored.map.shared_cell_dummy,
         &mut restored.bridge_explosions,
         &mut restored.metallic_debris,
         &mut restored.terrain_speed_config,
@@ -112,7 +112,7 @@ fn stock_tank_bunker_entry_contacts_before_arrival_then_installs() {
         crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
         &rules,
     );
-    install_fixture_path_grid(&mut restored.path_grid, path.as_deref());
+    install_fixture_path_grid(&mut restored.map.path_grid, path.as_deref());
     sim = restored;
     assert_eq!(
         sim.substrate
@@ -414,7 +414,7 @@ impl NativeScene {
         sim.session.set_map_height_for_test(width as u16);
         let terrain = crate::map::resolved_terrain::test_flat_ground_grid(32);
         let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(&terrain);
-        *sim.zone_grid = Some(
+        *sim.map.zone_grid = Some(
             crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
                 &path,
                 &terrain,
@@ -424,17 +424,17 @@ impl NativeScene {
             )
             .into(),
         );
-        *sim.path_grid = Some(std::sync::Arc::new(path));
-        *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+        *sim.map.path_grid = Some(std::sync::Arc::new(path));
+        *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
         install_resolved_terrain_for_new_map(
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             terrain,
         );
         let owner = sim.interner.intern("Americans");
@@ -573,7 +573,7 @@ impl NativeScene {
         };
         let position = crate::sim::movement::ground_pose::object_get_coords(
             unit,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
         );
         let rng = self.sim.scenario_rng.logical_view();
         let path = unit.navigation.path_replay();
@@ -679,7 +679,7 @@ impl NativeScene {
                     &self.sim.substrate.entities,
                     self.bunker,
                     Some(self.unit),
-                    self.sim.resolved_terrain.as_ref(),
+                    self.sim.map.resolved_terrain.as_ref(),
                     &self.rules,
                     &self.sim.interner,
                 )
@@ -708,11 +708,11 @@ impl NativeScene {
                     &mut self.sim.sound_events,
                     &self.sim.team_script_vm,
                     &self.sim.houses,
-                    self.sim.zone_grid.as_ref(),
-                    &self.sim.path_grid,
-                    &self.sim.resolved_terrain,
-                    &self.sim.shared_cell_dummy,
-                    self.sim.overlay_grid.as_ref(),
+                    self.sim.map.zone_grid.as_ref(),
+                    &self.sim.map.path_grid,
+                    &self.sim.map.resolved_terrain,
+                    &self.sim.map.shared_cell_dummy,
+                    self.sim.map.overlay_grid.as_ref(),
                     &self.sim.ares_firestorm,
                     &self.sim.ares_tunnels,
                     &self.sim.trigger_runtime,
@@ -744,11 +744,11 @@ impl NativeScene {
                     &mut self.sim.sound_events,
                     &self.sim.team_script_vm,
                     &self.sim.houses,
-                    self.sim.zone_grid.as_ref(),
-                    &self.sim.path_grid,
-                    &self.sim.resolved_terrain,
-                    &self.sim.shared_cell_dummy,
-                    self.sim.overlay_grid.as_ref(),
+                    self.sim.map.zone_grid.as_ref(),
+                    &self.sim.map.path_grid,
+                    &self.sim.map.resolved_terrain,
+                    &self.sim.map.shared_cell_dummy,
+                    self.sim.map.overlay_grid.as_ref(),
                     &self.sim.ares_firestorm,
                     &self.sim.ares_tunnels,
                     &self.sim.trigger_runtime,

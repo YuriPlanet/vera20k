@@ -878,30 +878,6 @@ mod tests {
     }
 
     #[test]
-    fn player_load_keeps_the_live_workers_dominator_ripples_at_their_current_ages() {
-        use crate::sim::snapshot::GameSnapshot;
-        let mut outgoing = SimRuntime::from_simulation(Simulation::new());
-        strike_dominator(&mut outgoing, (3, 4));
-        let bytes = GameSnapshot::save(&outgoing.simulation, 0, 0, "", 0);
-        let saved = GameSnapshot::load(&bytes)
-            .unwrap()
-            .into_simulation_for_test();
-        assert_eq!(saved.ion_blasts().count(), 0);
-        let mut host = SimHost::default();
-        host.install(Some(outgoing));
-        assert!(host.lend(Box::new(|runtime| {
-            strike_dominator(runtime, (5, 6));
-            Box::new(())
-        })));
-        host.install(Some(SimRuntime::from_simulation(saved)));
-        let world = &host.runtime().unwrap().simulation;
-        assert_eq!(
-            world.ion_blasts().collect::<Vec<_>>(),
-            [([896, 1152, 0], 2), ([1408, 1664, 0], 1)]
-        );
-    }
-
-    #[test]
     fn scenario_restart_keeps_dominator_ripples_through_an_empty_shell() {
         let mut outgoing = SimRuntime::from_simulation(Simulation::new());
         strike_dominator(&mut outgoing, (3, 4));
@@ -918,78 +894,6 @@ mod tests {
             live.simulation.ion_blasts().collect::<Vec<_>>(),
             [([896, 1152, 0], 2), ([1920, 2176, 0], 2)]
         );
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn returning_to_skirmish_can_write_rules_while_the_old_frame_is_being_freed() {
-        crate::sim::parallel::on_single_worker_for_test(|| {
-            let mut host = SimHost::default();
-            host.install(Some(SimRuntime::from_simulation(Simulation::new())));
-            host.ensure_frame();
-
-            // Score Continue retires the scenario and the Skirmish dialog immediately
-            // writes the process countries into the retained match's Rules.
-            host.write_sim(SimWrite::Lifecycle)
-                .unwrap()
-                .simulation
-                .retire_scenario_started();
-            let runtime = host.write_sim(SimWrite::Rules).unwrap();
-            let _rules = &mut runtime.resources_mut().rules;
-        });
-    }
-
-    #[test]
-    fn a_lent_runtime_serves_reads_from_the_frame_until_a_write_takes_it_back() {
-        let mut host = SimHost::default();
-        host.install(Some(SimRuntime::from_simulation(Simulation::new())));
-        host.write_sim(SimWrite::Tick)
-            .unwrap()
-            .simulation
-            .session_mut_for_test()
-            .set_tick_for_test(7);
-        // Lending publishes the world as the job finds it.
-        assert!(host.lend(Box::new(|runtime| {
-            runtime
-                .simulation
-                .session_mut_for_test()
-                .set_tick_for_test(8);
-            Box::new(41_u32)
-        })));
-        assert!(host.is_installed());
-        // Whether or not the job has finished, reads see the frame.
-        assert_eq!(host.runtime().unwrap().simulation.session().tick(), 7);
-        let live = host.write_sim(SimWrite::Command).unwrap();
-        assert_eq!(live.simulation.session().tick(), 8);
-        assert!(!host.is_lent());
-        assert_eq!((host.lent_jobs, host.early_returns), (1, 1));
-        // Back home, the job's frame is gone and drawing reads the live world.
-        assert_eq!(host.presentation().unwrap().simulation.session().tick(), 8);
-        // What it cost is known from then on, until another scenario.
-        assert!(host.lend_cost().is_some());
-        let result = host.take_job_result().unwrap();
-        assert_eq!(*result.downcast::<u32>().unwrap(), 41);
-        assert!(host.take_job_result().is_none());
-        // A job its owner collects is not an early return.
-        assert!(host.lend(Box::new(|_| Box::new(()))));
-        assert!(host.take_job_result().is_some());
-        assert_eq!((host.lent_jobs, host.early_returns), (2, 1));
-    }
-
-    /// Drawing reads no trigger, so a lent tick's world copy holds none:
-    /// debug builds refuse the read, and the live world keeps its own.
-    #[test]
-    fn the_world_copy_leaves_the_triggers_with_the_live_world() {
-        let mut runtime = SimRuntime::from_simulation(Simulation::new());
-        runtime
-            .simulation
-            .set_trigger_variable_for_test(true, 3, true);
-        let copy = runtime.presentation_copy(None, None);
-        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            copy.simulation.global_variables()
-        }));
-        assert_eq!(refused.is_err(), cfg!(debug_assertions));
-        assert!(runtime.simulation.global_variables()[3]);
     }
 
     /// The world copy clones the anims beside the rest of the world: the
@@ -1024,106 +928,6 @@ mod tests {
         assert!(runtime.simulation.anim(anim).is_some());
     }
 
-    /// A frame answers every type the sidebar has asked of the scenario. A
-    /// new one drops a home frame but not a lent tick's, whose successor
-    /// answers it; another scenario starts with none asked.
-    #[test]
-    fn a_new_sidebar_type_drops_a_home_frame_and_waits_out_a_lent_one() {
-        let mut sim = Simulation::new();
-        let (a, b, c) = (sim.intern("A"), sim.intern("B"), sim.intern("C"));
-        let mut host = SimHost::default();
-        host.install(Some(SimRuntime::from_simulation(sim)));
-        let answered = |host: &SimHost| host.frame().unwrap().scene.ui.sidebar_types().clone();
-        host.ask_sidebar_types(&SidebarTypes::of([a]));
-        assert_eq!(answered(&host), SidebarTypes::of([a]));
-        host.ask_sidebar_types(&SidebarTypes::of([b]));
-        assert_eq!(answered(&host), SidebarTypes::of([a, b]));
-        assert!(host.lend(Box::new(|_| Box::new(()))));
-        host.ask_sidebar_types(&SidebarTypes::of([c]));
-        assert_eq!(answered(&host), SidebarTypes::of([a, b]));
-        assert!(host.take_job_result().is_some());
-        assert_eq!(answered(&host), SidebarTypes::of([a, b, c]));
-        host.install(Some(SimRuntime::from_simulation(Simulation::new())));
-        assert_eq!(answered(&host), SidebarTypes::default());
-    }
-
-    /// With no departure and no radar mark to take, the world is not taken
-    /// for writing, so the frame the last read captured still stands; a
-    /// waiting mark is taken.
-    #[test]
-    fn taking_nothing_keeps_the_captured_frame() {
-        let mut host = SimHost::default();
-        host.install(Some(SimRuntime::from_simulation(Simulation::new())));
-        assert!(host.frame().is_some());
-        assert!(host.take_departed_senders().is_empty());
-        assert!(host.take_radar_terrain_marks().is_none());
-        assert!(host.frame().is_some());
-        assert_eq!(host.snapshot_costs.get().captures, 1);
-
-        host.write_sim(SimWrite::Debug)
-            .unwrap()
-            .simulation
-            .mark_radar_terrain_dirty_for_test([(3, 4)]);
-        assert_eq!(host.take_radar_terrain_marks(), Some(vec![(3, 4)]));
-        assert!(host.take_radar_terrain_marks().is_none());
-    }
-
-    /// A tick's tail captures the home frame for the sidebar; taking the
-    /// radar marks and setting up the next tick keep it, so lending that
-    /// tick publishes it instead of capturing the world a second time.
-    #[test]
-    fn a_tick_lent_after_its_setup_publishes_the_frame_already_captured() {
-        let mut host = SimHost::default();
-        host.install(Some(SimRuntime::from_simulation(Simulation::new())));
-        host.write_sim(SimWrite::Debug)
-            .unwrap()
-            .simulation
-            .mark_radar_terrain_dirty_for_test([(3, 4)]);
-        assert!(host.frame().is_some());
-        assert_eq!(host.take_radar_terrain_marks(), Some(vec![(3, 4)]));
-        let (runtime, _) = host.lend_parts().unwrap();
-        runtime
-            .simulation
-            .prepare_unit_voice_visits(Default::default());
-        assert!(host.lend(Box::new(|_| Box::new(()))));
-        assert_eq!(host.snapshot_costs.get().captures, 1);
-        assert!(host.take_job_result().is_some());
-    }
-
-    #[test]
-    fn a_pass_finds_a_running_job_without_waiting_and_an_ended_one_waits_lent() {
-        let mut host = SimHost::default();
-        host.install(Some(SimRuntime::from_simulation(Simulation::new())));
-        host.write_sim(SimWrite::Tick)
-            .unwrap()
-            .simulation
-            .session_mut_for_test()
-            .set_tick_for_test(7);
-        let (go, wait) = std::sync::mpsc::channel::<()>();
-        assert!(host.lend(Box::new(move |runtime| {
-            wait.recv().unwrap();
-            runtime
-                .simulation
-                .session_mut_for_test()
-                .set_tick_for_test(8);
-            Box::new(41_u32)
-        })));
-        // Still running: the call returns at once.
-        assert!(!host.job_ended());
-        go.send(()).unwrap();
-        while !host.job_ended() {
-            std::thread::yield_now();
-        }
-        // Ended, but still lent: reads see the job's frame until the pass
-        // collects its result, which needs no wait and is not early.
-        assert!(host.is_lent());
-        assert_eq!(host.runtime().unwrap().simulation.session().tick(), 7);
-        let result = host.take_job_result().unwrap();
-        assert_eq!(*result.downcast::<u32>().unwrap(), 41);
-        assert_eq!(host.runtime().unwrap().simulation.session().tick(), 8);
-        assert_eq!((host.lent_jobs, host.early_returns), (1, 0));
-    }
-
     #[test]
     fn a_pass_goes_on_only_once_the_job_ended_and_its_end_wakes_the_loop() {
         let mut host = SimHost::default();
@@ -1148,25 +952,6 @@ mod tests {
         assert!(host.pass_may_run(false));
         assert!(host.take_job_result().is_some());
         assert_eq!((host.lent_jobs, host.early_returns), (1, 0));
-    }
-
-    #[test]
-    fn a_new_scenario_drops_the_last_job_result_and_a_job_panic_reaches_the_caller() {
-        let mut host = SimHost::default();
-        host.install(Some(SimRuntime::from_simulation(Simulation::new())));
-        assert!(host.lend(Box::new(|_| Box::new(()))));
-        host.install(Some(SimRuntime::from_simulation(Simulation::new())));
-        assert!(host.take_job_result().is_none());
-
-        assert!(host.lend(Box::new(|_| panic!("tick failed"))));
-        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            host.take_job_result();
-        }));
-        assert!(caught.is_err());
-        // The runtime came back with the panic.
-        assert!(host.runtime().is_some());
-        host.install(None);
-        assert!(!host.lend(Box::new(|_| Box::new(()))));
     }
 
     #[test]

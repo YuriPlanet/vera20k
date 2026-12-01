@@ -574,7 +574,8 @@ pub(crate) fn settle_abandoned(
     //4CA0E3..4CA109 brackets the scalar destructor AND final held=NULL.
     // The authoritative Factory remains registered/held through the nested
     // CanBuild/expiry callbacks; no constructor or RNG rewind occurs here.
-    sim.with_object_placement_scope(|sim| {
+    let bracket = sim.object_placement_scope.open();
+    {
         if let Some(entity_id) = abandoned.entity_id {
             let discarded = sim.discard_constructed_limbo(entity_id, rules, effects);
             debug_assert!(
@@ -583,7 +584,8 @@ pub(crate) fn settle_abandoned(
             );
         }
         sim.production.edit_factories().finish_abandon(holder);
-    });
+    }
+    sim.object_placement_scope.close(bracket);
 }
 
 /// `HouseClass::AI_Manage_Build_Queue`'s factory loop (`0x004FE04F..
@@ -591,7 +593,11 @@ pub(crate) fn settle_abandoned(
 /// each that house `owner` owns (`+0x6C`) is held (`Suspend(1) @
 /// 0x004C9E60`, whose writes the delete drops), abandoned and deleted
 /// ([`abandon_production`]; the destructor's own AbandonProduction finds no
-/// object left).
+/// object left). Each pass settles and deletes before the next reads its
+/// factory: discarding a product that is itself a factory building runs its
+/// Limbo's queue callback (`0x00445DF4..0x00445E14`, also on the
+/// already-limbo branch `0x004458CE`), which can abandon a later factory's
+/// object.
 pub(crate) fn abandon_house_factories(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -1216,7 +1222,7 @@ pub(in crate::sim) fn construct_active_factory_fixture(
 /// A retained head with only offline factories enters Suspend(0); a later
 /// callback with an online factory resumes only a system hold (+70 && !+71).
 /// Temporal start/stop has no native509140 callback; Ares adds one (hooks
-/// `0x004521C8`, `0x00452218`: `Simulation::ares_refresh_temporal_factories`).
+/// `0x004521C8`, `0x00452218`: `building_power::ares_refresh_temporal_factories`).
 /// The independent GoOnline/GoOffline owner calls here at452337/452403.
 pub(in crate::sim) fn update_factory_queue(
     sim: &mut Simulation,

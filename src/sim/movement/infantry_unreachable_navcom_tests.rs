@@ -55,7 +55,7 @@ fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
             target_ry: 10,
         };
         assert!(sim.apply_command("Americans", &order, Some(&rules)));
-        let path = path_grid_snapshot(&sim.path_grid);
+        let path = path_grid_snapshot(&sim.map.path_grid);
         for _ in 0..30 {
             let walking = crate::sim::movement::motion_query::is_moving(
                 sim.substrate.entities.get(id).unwrap(),

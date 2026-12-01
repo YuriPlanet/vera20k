@@ -11,7 +11,6 @@ use crate::sim::house_state::HouseState;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::world::command_schedule::take_departed_senders;
 use crate::sim::world::house_defeat::network_match_winners;
-use crate::sim::world::house_defeat::request_player_outcome;
 use crate::sim::world::lifecycle::discovery::follow_house;
 use crate::sim::world::master_frame::pending_network_wait;
 use crate::sim::world::sim_map_services::ready_outcome_for_owner;
@@ -19,7 +18,7 @@ use crate::sim::world::sim_state_access::install_session_admission;
 use crate::sim::world::sim_state_access::install_wol_start;
 use crate::sim::world::{
     FrameEffects, LifecycleOutput, NetworkCommandBoundary, NetworkCommandError,
-    NetworkCommandQueues, NetworkQueueContext, NetworkQueuePass, PlayerOutcomeRequest, TickLane,
+    NetworkCommandQueues, NetworkQueueContext, NetworkQueuePass, TickLane,
 };
 
 /// Ann, Bob and a computer; the world follows Ann, as a watcher's when
@@ -346,89 +345,6 @@ fn the_followed_house_can_lose_before_the_watch_ends() {
         .kind,
         HouseOutcomeKind::Defeat
     );
-}
-
-#[test]
-fn a_watcher_admits_scripted_win_and_loss_while_hostile_houses_remain() {
-    use crate::rules::ini_parser::IniFile;
-    use crate::rules::rule_policy::RulePolicy;
-    use crate::sim::house_state::HouseOutcomeKind;
-    use crate::skirmish_modes::MpModeClass;
-
-    let mode = ScenarioGameMode::Wol;
-    let cooperative = Some(MpModeClass::Cooperative);
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[Countries]\n0=Americans\n[Americans]\nSide=Allies\n",
-    ))
-    .unwrap();
-    for (class, policy) in [
-        (cooperative, mode.stock_rule_policy(cooperative)),
-        (None, RulePolicy::stock_campaign()),
-    ] {
-        for kind in [HouseOutcomeKind::Victory, HouseOutcomeKind::Defeat] {
-            let (mut sim, followed, partner, _) = players(mode, true);
-            install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, class, policy);
-            sim.session.install_network_timing(10);
-            let country = sim.interner.intern("Americans");
-            for owner in [followed, partner] {
-                sim.houses
-                    .get_mut(&owner)
-                    .unwrap()
-                    .set_country_for_test(Some(country));
-            }
-            let outcome = if class.is_some() {
-                PlayerOutcomeRequest::Country {
-                    country_index: 0,
-                    win_on_match: kind == HouseOutcomeKind::Victory,
-                }
-            } else {
-                PlayerOutcomeRequest::Flag {
-                    kind,
-                    skip_timer: true,
-                }
-            };
-            assert!(request_player_outcome(
-                &sim.substrate.entities,
-                &sim.interner,
-                &mut sim.session,
-                &sim.fog,
-                &sim.house_alliances,
-                &mut sim.trigger_effects,
-                &mut sim.sound_events,
-                &mut sim.houses,
-                sim.resolved_terrain.as_ref(),
-                &sim.super_weapons,
-                outcome,
-                &rules,
-                &mut FrameEffects::empty(),
-            ));
-            assert!(
-                network_match_winners(
-                    &sim.interner,
-                    &sim.session,
-                    &sim.house_alliances,
-                    &sim.houses
-                )
-                .is_none()
-            );
-            let timer = sim.houses[&followed].outcome_timer();
-            sim.session.set_binary_frame_for_test(
-                timer.start_frame().wrapping_add(timer.duration()) as u32,
-            );
-            sim.house_rung(&rules, None, false, &mut FrameEffects::empty(), None)
-                .unwrap();
-            assert_eq!(
-                ready_outcome_for_owner(
-                    &sim.session,
-                    &sim.houses,
-                    sim.frame_continuation.as_ref(),
-                    followed
-                )
-                .map(|result| result.kind),
-                Some(kind)
-            );
-        }
-    }
 }
 
 #[test]

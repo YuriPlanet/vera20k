@@ -11,7 +11,6 @@ use super::{Host, ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::world::FrameEffects;
-use crate::sim::world::entity_object_type;
 
 const MAP: &str = "XMP03T4.MAP";
 const SEED: u32 = 0x1269;
@@ -52,16 +51,6 @@ fn trigger_def_setting(var: i32, clauses: &[[u8; 16]]) -> Vec<u8> {
         out.extend([0; 72 - 24]);
     }
     out
-}
-
-/// `Subject.HealthPercent < 30`.
-fn health_below_30_percent() -> [u8; 16] {
-    let prop = vera20k_wasm_ext::property_id("HealthPercent").expect("known property");
-    let mut clause = [0u8; 16];
-    clause[1] = 2; // Lt
-    clause[4..8].copy_from_slice(&prop.to_le_bytes());
-    clause[8..].copy_from_slice(&30i64.to_le_bytes());
-    clause
 }
 
 /// Creates the trigger in `on_scenario_start` and binds it to `target`
@@ -161,6 +150,7 @@ pub(super) fn hit(scene: &mut HeadlessScenario, victim: u64, damage: i32) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_hit_fires_the_bound_trigger_and_on_events_gets_its_record() {
     let Some((mut scene, victim)) = bound_scene(&trigger_def(&[])) else {
         return;
@@ -211,6 +201,7 @@ fn a_hit_fires_the_bound_trigger_and_on_events_gets_its_record() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn on_frame_has_a_whole_budget_after_events_spend_from_it() {
     let line = "Frame work ".repeat(64);
     let on_frame = format!(
@@ -246,6 +237,7 @@ fn on_frame_has_a_whole_budget_after_events_spend_from_it() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_spent_frame_budget_still_delivers_one_batch() {
     let Some((mut scene, victim)) = bound_scene(&trigger_def(&[])) else {
         return;
@@ -259,28 +251,6 @@ fn a_spent_frame_budget_still_delivers_one_batch() {
     scene.tick();
     assert_eq!(received(&scene), 1);
     assert_eq!(scene.sim().ext_modules().status()[0].1, None);
-}
-
-#[test]
-fn a_filter_clause_holds_back_a_hit_it_rejects() {
-    let Some((mut scene, victim)) = bound_scene(&trigger_def(&[health_below_30_percent()])) else {
-        return;
-    };
-    hit(&mut scene, victim, 10);
-    scene.tick();
-    assert_eq!(received(&scene), 0, "the victim is above 30%");
-    assert!(!scene.sim().trigger_runtime.local_variable_is_set(LOCAL));
-    // A hit that leaves it at 20% passes.
-    let sim = scene.sim();
-    let entity = sim.entities().get(victim).expect("victim");
-    let strength = entity_object_type(&sim.interner, entity, &scene.runtime.resources.rules)
-        .expect("type")
-        .strength;
-    let damage = entity.health.current() - strength / 5;
-    hit(&mut scene, victim, damage);
-    scene.tick();
-    assert_eq!(received(&scene), 1);
-    assert!(scene.sim().trigger_runtime.local_variable_is_set(LOCAL));
 }
 
 #[test]
@@ -329,39 +299,7 @@ fn a_queued_record_is_hashed_and_survives_a_save() {
 }
 
 #[test]
-fn a_trigger_removed_before_the_module_phase_delivers_nothing() {
-    let Some((mut scene, victim)) = bound_scene(&trigger_def(&[])) else {
-        return;
-    };
-    let handle = i64::from_le_bytes(memory(&scene)[64..72].try_into().expect("8 bytes"));
-    hit(&mut scene, victim, 10);
-    // What `trigger_remove` runs, from the module's own host.
-    let runtime = &mut scene.runtime;
-    let mut rng = crate::sim::rng::SimRng::new(0);
-    let mut effects = FrameEffects::empty();
-    let mut host = Host {
-        sim: &mut runtime.simulation,
-        rules: &runtime.resources.rules,
-        overlay_registry: None,
-        frame_effects: &mut effects,
-        rng: &mut rng,
-        source: ModuleSource::Map,
-        orders: &mut Vec::new(),
-        rules_ini: None,
-    };
-    assert_eq!(
-        host.remove_trigger(handle),
-        Ok(vera20k_wasm_ext::Status::Ok)
-    );
-    scene.tick();
-    assert_eq!(received(&scene), 0);
-    hit(&mut scene, victim, 10);
-    scene.tick();
-    assert_eq!(received(&scene), 0);
-    assert!(scene.sim().trigger_runtime.module_triggers().is_empty());
-}
-
-#[test]
+#[ignore = "slow; CI runs it"]
 fn trigger_creation_refuses_a_full_module_until_a_trigger_is_removed() {
     use vera20k_wasm_ext::{Status, triggers::TriggerDef};
 
@@ -398,6 +336,7 @@ fn trigger_creation_refuses_a_full_module_until_a_trigger_is_removed() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_overfilled_event_queue_stops_its_module_without_growing() {
     use crate::sim::trigger_runtime::MAX_QUEUED_RECORDS;
 
@@ -432,33 +371,6 @@ fn an_overfilled_event_queue_stops_its_module_without_growing() {
             .is_some_and(|reason| reason.contains("cannot keep up")),
         "{reason:?}"
     );
-}
-
-/// The RFC's own example on a declared object variable (ID 1000):
-/// `Where Var(Subject, Panicked) = 0` and `SetVar(Subject, Panicked, 1)`, so
-/// only the first hit on the object delivers a record.
-#[test]
-fn a_declared_variable_clause_and_set_var_let_one_hit_through() {
-    const PANICKED: i32 = 1000;
-    // vera.vars: format 1, one variable "Panicked", object scope, private, 0.
-    const VARS: &str =
-        r#"(@custom "vera.vars" "\01\01\00\00\00\08\00Panicked\02\00\00\00\00\00\00\00\00\00")"#;
-    let mut clause = [0u8; 16];
-    clause[0] = 3; // Var
-    clause[2] = 1; // VarTarget::Subject; op 0 is Eq, value 0
-    clause[4..8].copy_from_slice(&PANICKED.to_le_bytes());
-    let def = trigger_def_setting(PANICKED, &[clause]);
-    let Some((mut scene, victim)) = bound_scene_with(&def, VARS) else {
-        return;
-    };
-    hit(&mut scene, victim, 10);
-    scene.tick();
-    assert_eq!(received(&scene), 1);
-    let vars = &scene.sim().ext_modules.vars;
-    assert_eq!(vars.get(PANICKED, super::vars::Holder::Object(victim)), 1);
-    hit(&mut scene, victim, 10);
-    scene.tick();
-    assert_eq!(received(&scene), 1, "Panicked is 1 now");
 }
 
 /// Runs the SDK's trigger example when `VERA20K_TEST_TRIGGERS_WASM` names

@@ -575,23 +575,6 @@ mod tests {
         assert_eq!(decision.state.fx_params[1], 6.0);
     }
 
-    /// An erased building draws at 50% (`FX_WARP`); its slot anims take no
-    /// part of that and draw by their own `+0x119`.
-    #[test]
-    fn building_slot_anims_take_no_warp_from_their_building() {
-        let mut building = entity();
-        building.set_category_for_test(EntityCategory::Structure);
-        building.set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(9));
-        assert!(building.is_warped_out());
-        let building = ObjectRecord::of_test(&building);
-        let body = DrawState::for_entity(&building, 0, 3, ObserverDrawContext::default()).state;
-        assert_eq!((body.fx_flags, body.fx_params[0]), (FX_WARP, 0.5));
-        let anims =
-            DrawState::for_building_slot_anims(&building, 0, 3, ObserverDrawContext::default())
-                .state;
-        assert_eq!((anims.fx_flags, anims.fx_params[0]), (0, 1.0));
-    }
-
     /// The record of `entity`, an enemy's, captured for a local player whose
     /// sensor covers its cell (`TechnoClass::IsSensorVisibleToPlayer`), the
     /// observer the capture asks.

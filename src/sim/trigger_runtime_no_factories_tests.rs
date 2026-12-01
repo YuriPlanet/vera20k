@@ -215,7 +215,7 @@ fn no_factories_event_matches_original_incoming_house_list_and_raw_class() {
                 &sim.session,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
                 &mut sim.trigger_runtime,
                 0,
@@ -342,6 +342,7 @@ fn fire_sale_action_matches_original_selector_state_and_unchanged_timer() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn no_factories_retail_sov02_delay_reaches_existing_sale_and_hunt_after_restore() {
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
     use crate::sim::{snapshot::GameSnapshot, world::UninitContext};

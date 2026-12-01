@@ -90,7 +90,7 @@ fn digest_checked_loose_map_uses_the_enabled_second_trigger_section() {
     install_authored_cell_trigger_tags(
         &sim.session,
         &mut sim.scenario_rng,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         &mut sim.trigger_runtime,
         &loaded.map,
     );

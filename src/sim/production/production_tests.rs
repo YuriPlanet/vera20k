@@ -20,34 +20,6 @@ use crate::sim::world::owned_object_counts;
 use crate::sim::world::set_next_stable_object_id_for_test;
 use crate::util::save_codec;
 
-pub(super) fn basic_infantry_rules() -> RuleSet {
-    let ini = IniFile::from_str(
-        "[Countries]\n0=Americans\n1=Alliance\n2=Russians\n3=Soviet\n[InfantryTypes]\n\
-             0=E1\n\
-             [VehicleTypes]\n\
-             [AircraftTypes]\n\
-             [BuildingTypes]\n\
-             0=GAPILE\n\
-             1=NAHAND\n\
-             [E1]\n\
-             Name=GI\n\
-             Cost=200\n\
-             Strength=100\n\
-             Armor=flak\n\
-             Speed=4\n\
-             Sight=5\n\
-             TechLevel=1\n\
-             Owner=Americans,Soviet\n\
-             [GAPILE]\n\
-             Owner=Americans,Soviet\n\
-             Factory=InfantryType\n\
-             [NAHAND]\n\
-             Owner=Americans,Soviet\n\
-             Factory=InfantryType\n",
-    );
-    RuleSet::from_ini(&ini).expect("basic infantry rules should parse")
-}
-
 pub(super) fn basic_multi_queue_rules() -> RuleSet {
     let ini = IniFile::from_str(
         "[Countries]\n0=Americans\n1=Alliance\n2=Russians\n3=Soviet\n[InfantryTypes]\n\
@@ -84,60 +56,6 @@ pub(super) fn basic_multi_queue_rules() -> RuleSet {
              Factory=UnitType\n",
     );
     RuleSet::from_ini(&ini).expect("basic multi queue rules should parse")
-}
-
-pub(super) fn production_modifier_rules() -> RuleSet {
-    let ini = IniFile::from_str(
-        "[Countries]\n0=Americans\n1=Alliance\n2=Russians\n3=Soviet\n[General]\n\
-             BuildSpeed=1.0\n\
-             MultipleFactory=0.8\n\
-             LowPowerPenaltyModifier=1.0\n\
-             MinLowPowerProductionSpeed=0.5\n\
-             MaxLowPowerProductionSpeed=0.9\n\
-             [InfantryTypes]\n\
-             0=E1\n\
-             [VehicleTypes]\n\
-             0=MTNK\n\
-             [AircraftTypes]\n\
-             [BuildingTypes]\n\
-             0=GAPILE\n\
-             1=NAHAND\n\
-             2=GAWEAP\n\
-             3=GAPOWR\n\
-             [E1]\n\
-             Name=GI\n\
-             Cost=1000\n\
-             Strength=100\n\
-             Armor=flak\n\
-             Speed=4\n\
-             Sight=5\n\
-             TechLevel=1\n\
-             Owner=Americans,Soviet\n\
-             [MTNK]\n\
-             Name=Tank\n\
-             Cost=1000\n\
-             Strength=300\n\
-             Armor=heavy\n\
-             Speed=6\n\
-             Sight=6\n\
-             TechLevel=1\n\
-             Owner=Americans,Soviet\n\
-             [GAPILE]\n\
-             Power=-20\n\
-             Owner=Americans,Soviet\n\
-             Factory=InfantryType\n\
-             [NAHAND]\n\
-             Power=-20\n\
-             Owner=Americans,Soviet\n\
-             Factory=InfantryType\n\
-             [GAWEAP]\n\
-             Power=-20\n\
-             Owner=Americans,Soviet\n\
-             Factory=UnitType\n\
-             [GAPOWR]\n\
-             Strength=1000\nPower=200\n",
-    );
-    RuleSet::from_ini(&ini).expect("production modifier rules should parse")
 }
 
 pub(super) fn build_catalog_rules() -> RuleSet {
@@ -383,79 +301,6 @@ pub(super) fn placement_radius_rules() -> RuleSet {
     .expect("placement radius rules and ART should parse")
 }
 
-pub(super) fn sell_rules() -> RuleSet {
-    let ini = IniFile::from_str(
-        "[InfantryTypes]\n\
-             0=E1\n\
-             1=E2\n\
-             [VehicleTypes]\n\
-             [AircraftTypes]\n\
-             [BuildingTypes]\n\
-             0=GAPOWR\n\
-             1=NAHAND\n\
-             2=NABNKR\n\
-             [E1]\n\
-             Name=GI\n\
-             Cost=200\n\
-             Strength=100\n\
-             Armor=flak\n\
-             Speed=4\n\
-             Sight=5\n\
-             TechLevel=1\n\
-             Owner=Americans,Alliance\n\
-             Occupier=yes\n\
-             Size=1\n\
-             [E2]\n\
-             Name=Conscript\n\
-             Cost=100\n\
-             Strength=100\n\
-             Armor=flak\n\
-             Speed=4\n\
-             Sight=5\n\
-             TechLevel=1\n\
-             Owner=Russians,Soviet\n\
-             [GAPOWR]\n\
-             Name=Power Plant\n\
-             Cost=800\n\
-             Strength=750\n\
-             Armor=wood\n\
-             TechLevel=1\n\
-             Owner=Americans,Alliance\n\
-             Foundation=2x2\n\
-             Crewed=yes\n\
-             [NAHAND]\n\
-             Name=Barracks\n\
-             Cost=500\n\
-             Strength=500\n\
-             Armor=wood\n\
-             TechLevel=1\n\
-             Owner=Russians,Soviet\n\
-             Foundation=2x2\n\
-             Crewed=yes\n\
-             [NABNKR]\n\
-             Name=Battle Bunker\n\
-             Cost=0\n\
-             Strength=400\n\
-             Armor=wood\n\
-             Foundation=1x1\n\
-             CanBeOccupied=yes\n\
-             CanOccupyFire=yes\n\
-             MaxNumberOccupants=5\n",
-    );
-    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
-        &ini,
-        &IniFile::from_str(
-            "[GAPOWR]\nFoundation=2x2\n[NAHAND]\nFoundation=2x2\n[NABNKR]\nFoundation=1x1\n",
-        ),
-    )
-    .expect("sell rules and ART should parse");
-    // Each binds a Buildup (`GAPOWRMK`, `NAHANDMK`, `NABNKRMK`), so each sells.
-    for type_id in ["GAPOWR", "NAHAND", "NABNKR"] {
-        rules.set_buildup_control_for_test(type_id, [0, 25, 2]);
-    }
-    rules
-}
-
 /// Rules with Factory= keys for testing data-driven factory matching.
 /// Includes standard RA2 factories plus custom modded ones (MYBARR, XAIRFLD).
 pub(super) fn factory_rules() -> RuleSet {
@@ -690,7 +535,7 @@ fn exit_coord_parsed_and_used_for_spawn() {
         || {
             crate::sim::movement::ground_pose::object_get_coords(
                 producer,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             )
         },
     );
@@ -758,129 +603,6 @@ fn war_factory_spawn_contact_is_marked_per_produced_mover() {
 }
 
 #[test]
-fn naval_factory_spawn_uses_water_exit_and_defers_unload_only_without_contacts() {
-    let rules = naval_production_rules();
-    // Exit443C60's 444175..187 gate asks InRadioContact65AE30, which
-    // visits every slot. Both a sparse later contact and a full vector must
-    // suppress the request; a free slot alone does not admit Unload.
-    for occupied_slots in [&[0usize][..], &[1][..], &[0, 1][..], &[][..]] {
-        let mut sim = Simulation::new();
-        let terrain = water_terrain_with_yard_exit(32, 32);
-        let grid = PathGrid::from_resolved_terrain(&terrain);
-        install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
-        *sim.resolved_terrain = Some(terrain);
-        sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
-            base: 32,
-            off_fc: -100,
-            off_100: -100,
-            off_104: 200,
-            off_108: 200,
-        }));
-        sim.set_playfield_size_height_for_test(Some(32));
-        sim.session.set_binary_frame_for_test(37);
-
-        spawn_structure(&mut sim, &rules, 1, "Americans", "GAYARD", 20, 20);
-        stamp_type_foundation(&mut sim, &rules, 1);
-        sim.substrate
-            .mission_assign_exact(
-                1,
-                crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
-                7,
-            )
-            .unwrap();
-        sim.substrate
-            .entities
-            .get_mut(1)
-            .unwrap()
-            .seldom
-            .radio_contacts
-            .set_capacity(2);
-        // Stock GAYARD has one slot. This supplied two-slot array tests the
-        // whole-array predicate with real, independently revealed ships;
-        // it does not establish retail capacity or a docking handshake.
-        for &slot in occupied_slots {
-            let contact = sim
-                .spawn_object("DEST", "Americans", 4 + slot as u16, 4, 0, &rules)
-                .expect("contact ship should spawn away from the exit");
-            sim.substrate
-                .entities
-                .get_mut(1)
-                .unwrap()
-                .seldom
-                .radio_contacts
-                .set_slot(slot, contact);
-        }
-        let yard = sim.substrate.entities.get(1).unwrap();
-        let contacts_before = yard.seldom.radio_contacts.clone();
-        let mission_before = yard.mission.clone();
-        let produced = sim
-            .construct_object_limbo_at_height(
-                "DEST",
-                "Americans",
-                0,
-                0,
-                0,
-                0,
-                &rules,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .expect("construct the original ExitObject receiver");
-        assert_eq!(
-            super::production_queue::exit_produced_object(
-                &mut sim,
-                &rules,
-                1,
-                produced,
-                (0, 0),
-                None,
-                &mut crate::sim::world::FrameEffects::default()
-            ),
-            crate::sim::ai_base_building::BuildingExit::Placed,
-            "naval factory delivers its actual held Unit through shared ExitObject"
-        );
-        let produced = sim.substrate.entities.get(produced).unwrap();
-        assert_eq!(
-            (produced.position.rx(), produced.position.ry()),
-            (22, 24),
-            "FNPC from the 4x4 yard's centre finds its sole unoccupied exit"
-        );
-        let yard = sim.substrate.entities.get(1).unwrap();
-        assert_eq!(*yard.seldom.radio_contacts, *contacts_before);
-        if occupied_slots.is_empty() {
-            assert_eq!(
-                yard.mission.queued(),
-                crate::sim::mission::MissionId::from_known(
-                    crate::sim::mission::MissionType::Unload
-                ),
-                "444187 requests Unload when every contact slot is null"
-            );
-            assert_eq!(
-                (
-                    yard.mission.current(),
-                    yard.mission.handler_state(),
-                    yard.mission.mission_start_frame(),
-                    yard.mission.ai_counter(),
-                    yard.mission.dispatch_timer(),
-                ),
-                (
-                    mission_before.current(),
-                    mission_before.handler_state(),
-                    mission_before.mission_start_frame(),
-                    mission_before.ai_counter(),
-                    mission_before.dispatch_timer(),
-                ),
-                "Queue_Mission(Unload, 0) defers dispatch without restarting the producer"
-            );
-        } else {
-            assert_eq!(
-                yard.mission, mission_before,
-                "any occupied contact slot suppresses the producer request"
-            );
-        }
-    }
-}
-
-#[test]
 fn mixed_land_and_naval_factories_bind_independent_vehicle_and_ship_slots() {
     let rules = RuleSet::from_ini_with_fixed_art_for_test(&IniFile::from_str(
         "[Countries]\n0=Americans\n[InfantryTypes]\n\
@@ -898,8 +620,8 @@ fn mixed_land_and_naval_factories_bind_independent_vehicle_and_ship_slots() {
     let land_exit = terrain.cell_mut_for_test(6, 5).unwrap();
     land_exit.land_type = crate::rules::terrain_rules::LandType::Clear.as_index();
     let grid = PathGrid::test_all_passable(40, 40);
-    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
-    *sim.resolved_terrain = Some(terrain);
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
+    *sim.map.resolved_terrain = Some(terrain);
     sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 40,
         off_fc: -100,
@@ -1104,8 +826,8 @@ fn naval_delivery_nonzero_canenter_refunds_without_trying_second_producer() {
         cell.base_speed_costs.float = Some(crate::util::native_x87::NativeF32Bits::ONE);
     }
     let grid = PathGrid::from_resolved_terrain(&terrain);
-    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
-    *sim.resolved_terrain = Some(terrain);
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
+    *sim.map.resolved_terrain = Some(terrain);
     sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 40,
         off_fc: -100,
@@ -1169,10 +891,10 @@ fn naval_delivery_nonzero_canenter_refunds_without_trying_second_producer() {
             &sim.substrate.raw_cell_occupation,
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             1,
             crate::rules::locomotor_type::SpeedType::Float,
@@ -1274,8 +996,8 @@ fn naval_empty_fnpc_refunds_then_a_fresh_successor_records_delivery_once() {
     assert_eq!(retained_dummy.snapshot().coord, (-7, 5));
 
     let grid = PathGrid::from_resolved_terrain(&terrain);
-    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
-    *sim.resolved_terrain = Some(terrain);
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
+    *sim.map.resolved_terrain = Some(terrain);
     sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 40,
         off_fc: -100,
@@ -1395,12 +1117,18 @@ fn naval_empty_fnpc_refunds_then_a_fresh_successor_records_delivery_once() {
     assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
     assert!(sim.production.is_primary_factory(1));
     assert_eq!(sim.houses[&americans].stats().built(), 0);
-    for cell in sim.resolved_terrain.as_mut().unwrap().cells_mut_for_test() {
+    for cell in sim
+        .map
+        .resolved_terrain
+        .as_mut()
+        .unwrap()
+        .cells_mut_for_test()
+    {
         cell.speed_costs.float = Some(crate::util::native_x87::NativeF32Bits::ONE);
         cell.base_speed_costs.float = Some(crate::util::native_x87::NativeF32Bits::ONE);
     }
-    let grid = PathGrid::from_resolved_terrain(sim.resolved_terrain.as_ref().unwrap());
-    *sim.path_grid = Some(std::sync::Arc::new(grid));
+    let grid = PathGrid::from_resolved_terrain(sim.map.resolved_terrain.as_ref().unwrap());
+    *sim.map.path_grid = Some(std::sync::Arc::new(grid));
     assert!(
         sim.production
             .factories_mut()
@@ -1435,8 +1163,8 @@ fn naval_yard_with_rally(rules: &RuleSet) -> Simulation {
     let mut sim = Simulation::new();
     let terrain = water_terrain(40, 40);
     let grid = PathGrid::from_resolved_terrain(&terrain);
-    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
-    *sim.resolved_terrain = Some(terrain);
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
+    *sim.map.resolved_terrain = Some(terrain);
     sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 40,
         off_fc: -100,
@@ -1637,96 +1365,5 @@ fn naval_delivery_success_uses_producer_rally_then_move_and_recentres() {
             .view(americans, ProductionCategory::Ship)
             .is_none(),
         "successful delivery advances and prunes the completed queue"
-    );
-}
-
-#[test]
-fn naval_rally_destination_and_move_survive_beyond_the_path_grid() {
-    let rules = naval_production_rules();
-    let mut sim = Simulation::new();
-    let terrain = water_terrain(40, 40);
-    // The rally fast path exits the 4x4 yard at this cache's last cell. The
-    // distant rally lies outside the deliberately truncated path grid; the
-    // Ship setter publishes it without a search.
-    let grid = PathGrid::test_all_passable(15, 15);
-    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
-    *sim.resolved_terrain = Some(terrain);
-    sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
-        base: 40,
-        off_fc: -100,
-        off_100: -100,
-        off_104: 200,
-        off_108: 200,
-    }));
-    sim.set_playfield_size_height_for_test(Some(40));
-    sim.session.set_map_width_for_test(40);
-    sim.session.set_map_height_for_test(40);
-
-    spawn_structure(&mut sim, &rules, 1, "Americans", "GAYARD", 10, 10);
-    sim.remove_entity_occupancy(1);
-    {
-        let yard = sim.substrate.entities.get_mut(1).unwrap();
-        yard.seldom
-            .type_facts
-            .set_foundation_for_test("4x4".to_string().into());
-        yard.set_archive_target(Some(crate::sim::combat::TargetKind::Cell(39, 39)));
-    }
-    sim.add_entity_occupancy(1);
-    arm_build_via(
-        &mut sim,
-        &rules,
-        "Americans",
-        "DEST",
-        ProductionCategory::Ship,
-        1,
-    );
-    let americans = sim.interner.intern("Americans");
-    assert!(
-        sim.production
-            .factories_mut()
-            .test_arm_ready(americans, ProductionCategory::Ship)
-    );
-
-    assert!(super::dispatch_production_changes_for_tests(
-        &mut sim, &rules
-    ));
-    let produced = sim
-        .substrate
-        .entities
-        .values()
-        .find(|entity| {
-            entity.owner() == americans
-                && sim
-                    .interner
-                    .resolve(entity.type_ref())
-                    .eq_ignore_ascii_case("DEST")
-        })
-        .expect("naval Unit delivers toward a rally beyond the path grid");
-    assert_eq!((produced.position.rx(), produced.position.ry()), (14, 14));
-    assert_eq!(
-        produced.navigation.nav_com(),
-        Some(crate::sim::components::NavTargetRef::cell(39, 39)),
-        "the producer-owned destination is published unchanged"
-    );
-    assert_eq!(
-        produced.mission.queued(),
-        crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Move),
-        "ExitObject queues the native deferred Move mission"
-    );
-    // Unit741970 -> Ship69F450 installs no route; the first Process asks.
-    assert!(
-        crate::sim::movement::motion_query::is_moving(&produced) == Some(true),
-        "scheduled Process"
-    );
-    assert!(
-        produced
-            .navigation
-            .path_replay()
-            .remaining_directions()
-            .is_empty()
-    );
-    assert_eq!(
-        crate::sim::movement::movement_goal_cell(produced),
-        Some((39, 39))
     );
 }

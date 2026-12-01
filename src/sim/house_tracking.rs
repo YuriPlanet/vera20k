@@ -313,15 +313,6 @@ impl TrackingFacts {
     pub(crate) fn set_dont_score_for_test(&mut self, value: bool) {
         self.dont_score = value;
     }
-
-    /// An `Insignificant=` object's facts.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn insignificant_for_test() -> Self {
-        Self {
-            insignificant: true,
-            ..Self::default()
-        }
-    }
 }
 
 /// The two object-owned latches that gate an Infantry's `HouseClass+0x2F4`

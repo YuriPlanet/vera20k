@@ -112,6 +112,7 @@ fn scene(rules: &RuleSet, input: &Value) -> (Simulation, AnimId) {
     for row in input["cells"].as_array().into_iter().flatten() {
         let (x, y) = xy(row);
         let cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -161,10 +162,10 @@ fn scene(rules: &RuleSet, input: &Value) -> (Simulation, AnimId) {
         &mut sim.sound_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         rules,
@@ -248,8 +249,8 @@ fn physical_flaming_guy_methods_and_full_ai_histories_match_original() {
                 assert_eq!(
                     flaming_guy_can_enter(
                         &sim.substrate.raw_cell_occupation,
-                        sim.resolved_terrain.as_ref(),
-                        sim.overlay_grid.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
+                        sim.map.overlay_grid.as_ref(),
                         sim.anim(id).unwrap().world_coord,
                         target,
                         None
@@ -265,8 +266,8 @@ fn physical_flaming_guy_methods_and_full_ai_histories_match_original() {
                     sim.playfield_bounds(),
                     &sim.substrate.raw_cell_occupation,
                     &mut sim.scenario_rng,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     coord,
                     None,
                 )
@@ -364,8 +365,9 @@ fn admission_reads_wall_flag_and_raw_plane_without_reserving_a_cell() {
         None,
     );
     let wall = overlays.id_for_name("FENCE").unwrap();
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(64, 64));
-    sim.overlay_grid
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(64, 64));
+    sim.map
+        .overlay_grid
         .as_mut()
         .unwrap()
         .place_overlay(33, 32, wall, 0);
@@ -373,8 +375,8 @@ fn admission_reads_wall_flag_and_raw_plane_without_reserving_a_cell() {
     let raw = (*sim.substrate.raw_cell_occupation).clone();
     assert!(!flaming_guy_can_enter(
         &sim.substrate.raw_cell_occupation,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         coord,
         (33, 32),
         Some(&overlays)
@@ -382,7 +384,8 @@ fn admission_reads_wall_flag_and_raw_plane_without_reserving_a_cell() {
     assert_eq!(*sim.substrate.raw_cell_occupation, raw);
     // The bridge branch precedes the wall/ground branch and uses alternate
     // occupation; a ground wall must not deny an otherwise clear high deck.
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(33, 32)
@@ -395,8 +398,8 @@ fn admission_reads_wall_flag_and_raw_plane_without_reserving_a_cell() {
     };
     assert!(flaming_guy_can_enter(
         &sim.substrate.raw_cell_occupation,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         high,
         (33, 32),
         Some(&overlays)
@@ -404,8 +407,8 @@ fn admission_reads_wall_flag_and_raw_plane_without_reserving_a_cell() {
     sim.substrate.raw_cell_occupation.mark_deck(33, 32, 0x20);
     assert!(!flaming_guy_can_enter(
         &sim.substrate.raw_cell_occupation,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         high,
         (33, 32),
         Some(&overlays)
@@ -484,6 +487,7 @@ fn runner_destination_progress_and_fall_survive_serde_and_affect_world_hash() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_oil_derrick_death_weapon_produces_a_running_flameguy_in_master_frames() {
     use crate::sim::command::{Command, CommandEnvelope};
     use crate::sim::world::TickLane;

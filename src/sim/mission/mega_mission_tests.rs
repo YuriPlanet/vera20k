@@ -417,7 +417,7 @@ fn mega_mission_bodies_match_the_original_rows() {
                     &mut sim.substrate,
                     &sim.interner,
                     &sim.terrain_objects,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     OWNER,
                     event_mission,
                     event_target,

@@ -43,8 +43,11 @@ fn projectile_trailer_launch_placement_matches_original_bullet_fire() {
         let sim = world(input);
         assert_eq!(
             bullet_unlimbo_coord(
-                sim.resolved_terrain.as_ref(),
-                &effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy),
+                sim.map.resolved_terrain.as_ref(),
+                &effective_shared_cell_dummy(
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.map.shared_cell_dummy
+                ),
                 point(&input["origin"]),
             ),
             point(&row["adjusted"]),

@@ -63,7 +63,7 @@ pub(super) fn tick_system(sys: &mut ParticleSystem, sim: &mut Simulation, rules:
             &mut sim.substrate,
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
             rules,
         ) {

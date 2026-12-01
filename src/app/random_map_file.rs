@@ -367,6 +367,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn selected_mode_rules_reach_generation_and_its_random_map_gate() {
         let Some((retail, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;

@@ -167,7 +167,7 @@ fn authored_placement_matches_eight_original_controls_and_all_rng_streams() {
             let speed_rules =
                 TerrainRules::from_ini(&crate::rules::ini_parser::IniFile::from_str(&text));
             let costs = speed_rules.semantics_for_land_type(2).unwrap().speed_costs;
-            let terrain = sim.resolved_terrain.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
             terrain.set_land_speed_rules_for_test(&speed_rules);
             for y in 0..33 {
                 for x in 0..33 {
@@ -182,7 +182,11 @@ fn authored_placement_matches_eight_original_controls_and_all_rng_streams() {
         if input["all_occupied"] == true {
             for y in 0..33 {
                 for x in 0..33 {
-                    sim.overlay_grid.as_mut().unwrap().place_overlay(x, y, 0, 0);
+                    sim.map
+                        .overlay_grid
+                        .as_mut()
+                        .unwrap()
+                        .place_overlay(x, y, 0, 0);
                 }
             }
         }
@@ -270,7 +274,7 @@ fn authored_placement_matches_eight_original_controls_and_all_rng_streams() {
         );
         if input["all_occupied"] != true {
             let mut cells = Vec::new();
-            let grid = sim.overlay_grid.as_ref().unwrap();
+            let grid = sim.map.overlay_grid.as_ref().unwrap();
             for y in 0..grid.height() {
                 for x in 0..grid.width() {
                     let c = grid.cell(x, y);
@@ -428,7 +432,7 @@ fn money_pickup_matches_original_reentrant_owner_alive_and_notification_controls
             cell_x: 10,
             cell_y: 10,
         };
-        sim.overlay_grid.as_mut().unwrap().place_overlay(
+        sim.map.overlay_grid.as_mut().unwrap().place_overlay(
             10,
             10,
             0,
@@ -470,7 +474,7 @@ fn money_pickup_matches_original_reentrant_owner_alive_and_notification_controls
             integer(&case["dirty34be"]),
             "{name}: notification"
         );
-        let cell = sim.overlay_grid.as_ref().unwrap().cell(10, 10);
+        let cell = sim.map.overlay_grid.as_ref().unwrap().cell(10, 10);
         assert_eq!(
             cell.overlay_id.map_or(-1, i32::from),
             integer(&case["overlay"]),
@@ -544,7 +548,7 @@ fn crate_predicates_match_all_original_controls_and_registration_classes() {
                 &sim.session,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
                 &mut sim.trigger_runtime,
                 0,
@@ -614,6 +618,7 @@ fn crate_logic_histories_reuse_native_lifecycle_driver_and_serialization() {
 /// translating AU/AV to nearby flat cells. This is production integration,
 /// not a whole-map, original-world or gameplay-animation parity claim.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_all07_elapsed_crates_and_money_survive_save_and_notify_logic() {
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
     use crate::sim::snapshot::GameSnapshot;
@@ -677,6 +682,7 @@ fn retail_all07_elapsed_crates_and_money_survive_save_and_notify_logic() {
     for y in 0..33 {
         for x in 0..33 {
             let cell = sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .unwrap()
@@ -690,7 +696,7 @@ fn retail_all07_elapsed_crates_and_money_survive_save_and_notify_logic() {
     // Terrain/path caches are deliberately not serialized. The app reattaches
     // its immutable map grid after every load; retain this explicitly cropped
     // flat template and exercise the same map-authority restore owners below.
-    let map_terrain = sim.resolved_terrain.as_ref().unwrap().clone();
+    let map_terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
     let id = retail["trigger_id"].as_str().unwrap();
     let mut body = String::new();
     // The notification consumer is an authored test observer, not an extra
@@ -855,7 +861,7 @@ fn retail_all07_elapsed_crates_and_money_survive_save_and_notify_logic() {
         .id_for_name(rules.crate_rules.wood_crate_img.as_deref().unwrap())
         .unwrap();
     for (x, y) in [(16, 15), (17, 15)] {
-        let cell = sim.overlay_grid.as_ref().unwrap().cell(x, y);
+        let cell = sim.map.overlay_grid.as_ref().unwrap().cell(x, y);
         assert_eq!(cell.overlay_id, Some(wood));
         assert_eq!(cell.overlay_data, 0);
     }
@@ -879,7 +885,12 @@ fn retail_all07_elapsed_crates_and_money_survive_save_and_notify_logic() {
     );
     assert!(sim.trigger_runtime.dirty[3]);
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(16, 15).overlay_id,
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(16, 15)
+            .overlay_id,
         None
     );
     // Save the notification between pickup and Logic, preserving the owner

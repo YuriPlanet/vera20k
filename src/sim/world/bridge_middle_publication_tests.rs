@@ -32,7 +32,13 @@ fn retail_middle_perpendicular_live_tiles_match_original_sequences() {
             Axis::EW
         };
         let input = coord(&case["input"]);
-        let initial = scenario.sim().resolved_terrain.as_ref().unwrap().clone();
+        let initial = scenario
+            .sim()
+            .map
+            .resolved_terrain
+            .as_ref()
+            .unwrap()
+            .clone();
         let runtime = &mut scenario.runtime;
         for step in case["steps"].as_array().unwrap() {
             let phase = match step["phase"].as_str().unwrap() {
@@ -66,7 +72,7 @@ fn retail_middle_perpendicular_live_tiles_match_original_sequences() {
                 let after = &change["after"];
                 let p = coord(&after["coord"]);
                 let cell = live.terrain().cell(p.0, p.1).unwrap();
-                let overlay = live.sim.overlay_grid.as_ref().unwrap().cell(p.0, p.1);
+                let overlay = live.sim.map.overlay_grid.as_ref().unwrap().cell(p.0, p.1);
                 let context = format!("{axis:?}/{phase:?}/{p:?}");
                 assert_eq!(
                     cell.final_tile_index,
@@ -118,13 +124,13 @@ fn retail_middle_perpendicular_live_tiles_match_original_sequences() {
                     );
                 }
                 assert_eq!(
-                    live.sim.dynamic_terrain_cells.get(&p),
+                    live.sim.map.dynamic_terrain_cells.get(&p),
                     Some(&DynamicTerrainCellState::capture(cell)),
                     "{context}: persist each completed scalar/metadata write"
                 );
             }
             let mut restored = initial.clone();
-            for (&p, state) in live.sim.dynamic_terrain_cells.iter() {
+            for (&p, state) in live.sim.map.dynamic_terrain_cells.iter() {
                 assert!(restored.apply_dynamic_cell_state(p.0, p.1, state));
                 assert_eq!(
                     DynamicTerrainCellState::capture(restored.cell(p.0, p.1).unwrap()),

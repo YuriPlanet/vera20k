@@ -166,11 +166,11 @@ impl<'a> SimView<'a> {
     pub fn resolved_terrain(
         &self,
     ) -> Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid> {
-        self.simulation.resolved_terrain.as_ref()
+        self.simulation.map.resolved_terrain.as_ref()
     }
 
     pub fn overlay_grid(&self) -> Option<&'a crate::sim::overlay_grid::OverlayGrid> {
-        self.simulation.overlay_grid.as_ref()
+        self.simulation.map.overlay_grid.as_ref()
     }
 
     /// Logic scheduling order, consumed separately by the radar pipeline.
@@ -669,11 +669,21 @@ mod tests {
             before_population.main
         );
         assert_eq!(
-            sim.overlay_grid.as_ref().unwrap().cell(40, 40).overlay_id,
+            sim.map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(40, 40)
+                .overlay_id,
             Some(ore)
         );
         assert_eq!(
-            sim.overlay_grid.as_ref().unwrap().cell(40, 40).overlay_data,
+            sim.map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(40, 40)
+                .overlay_data,
             7
         );
         assert_eq!(
@@ -731,7 +741,7 @@ mod tests {
         assert!(ids.iter().all(|(_, native)| native.is_some()));
         let cursor =
             crate::sim::native_identity::native_identity_cursor(sim.native_unique_ids.as_ref());
-        let template = sim.resolved_terrain.as_ref().unwrap().clone();
+        let template = sim.map.resolved_terrain.as_ref().unwrap().clone();
         let bytes = GameSnapshot::save(&sim, 0, rules.simulation_config_hash(), "Terrain IDs", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
         restored.restore_after_snapshot_load().unwrap();
@@ -887,10 +897,10 @@ pub fn spawn_terrain_tile_animations(
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             rules,
@@ -975,8 +985,8 @@ where
         &mut sim.ore_growth_config,
         &mut sim.ore_growth_state,
         &sim.session,
-        sim.resolved_terrain.as_ref(),
-        &mut sim.overlay_grid,
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.map.overlay_grid,
         rules,
         overlay_registry,
         &map_data.basic,
@@ -1093,7 +1103,7 @@ where
     // Keep this same grid and its Cell+122 history through post-map
     // finalization. Compatibility fixtures may have no overlays.
     if let Some(grid) = overlay_grid {
-        *sim.overlay_grid = Some(grid);
+        *sim.map.overlay_grid = Some(grid);
     }
     // Wire the cliff/slope coefficients from [General] into the live World config;
     // it otherwise holds compiled vanilla defaults and never sees a modded INI.
@@ -1105,7 +1115,7 @@ where
     install_authored_cell_trigger_tags(
         &sim.session,
         &mut sim.scenario_rng,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         &mut sim.trigger_runtime,
         map_data,
     );
@@ -1159,8 +1169,8 @@ where
             &mut sim.ore_growth_config,
             &mut sim.ore_growth_state,
             &sim.session,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &map_data.basic,
             rules,
             overlay_registry,
@@ -1175,7 +1185,7 @@ where
         }
     }
     let authored_entity_terrain =
-        authored_overlay_registry.and_then(|_| sim.resolved_terrain.as_ref().cloned());
+        authored_overlay_registry.and_then(|_| sim.map.resolved_terrain.as_ref().cloned());
     let entity_terrain = authored_entity_terrain.as_ref().unwrap_or(resolved_terrain);
     if !map_data.entities.is_empty() || generated_inits.is_some() {
         let _count: u32 = project_map_entities(
@@ -1210,9 +1220,16 @@ where
         );
         let bounds = crate::sim::scenario_bootstrap::NativeStartBounds::from_session(
             sim.session(),
-            sim.resolved_terrain.as_ref().expect("populated map cells"),
+            sim.map
+                .resolved_terrain
+                .as_ref()
+                .expect("populated map cells"),
         );
-        let terrain = sim.resolved_terrain.as_mut().expect("populated map cells");
+        let terrain = sim
+            .map
+            .resolved_terrain
+            .as_mut()
+            .expect("populated map cells");
         sim.trigger_runtime.initialize_cell_trigger_lines(
             bounds,
             terrain,
@@ -1425,6 +1442,7 @@ where
         .take_resolved_terrain_for_load()
         .expect("authored object population keeps the live terrain installed");
     let mut overlay_grid = sim
+        .map
         .overlay_grid
         .take()
         .expect("authored object population keeps the live overlay installed");
@@ -1455,7 +1473,7 @@ where
         &mut sim.projectiles,
         &mut sim.waves,
         &mut sim.expiry_listeners,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
     );
     if removed > 0 {
@@ -1530,8 +1548,8 @@ where
 
     let final_terrain = terrain.clone();
     sim.install_resolved_terrain_for_new_map(terrain);
-    *sim.overlay_grid = Some(overlay_grid);
-    install_bridge_runtime(&mut sim.bridge_state, bridge_state);
+    *sim.map.overlay_grid = Some(overlay_grid);
+    install_bridge_runtime(&mut sim.map.bridge_state, bridge_state);
     Ok(final_terrain)
 }
 
@@ -1617,8 +1635,9 @@ pub fn finalize_constructed_scenario(
     }
     // Reconstruct map walls on the populated grid. Starting-unit Unlimbo
     // may already have changed its Cell+122 neighbor counts.
-    if let Some(rt) = sim.resolved_terrain.as_ref() {
+    if let Some(rt) = sim.map.resolved_terrain.as_ref() {
         let overlay_grid = sim
+            .map
             .overlay_grid
             .as_mut()
             .ok_or(crate::sim::crates::RuntimeOverlayError::MissingPopulatedGrid)?;
@@ -1652,9 +1671,11 @@ pub fn finalize_constructed_scenario(
     // Seed smudge grid from map [Smudge] entries. Requires terrain +
     // overlay grids built above so placement gates (slope, overlay,
     // accepts_smudge) can reject invalid map entries at load.
-    if sim.smudge_grid.is_none()
-        && let (Some(rt), Some(overlay)) =
-            (sim.resolved_terrain.as_ref(), sim.overlay_grid.as_ref())
+    if sim.map.smudge_grid.is_none()
+        && let (Some(rt), Some(overlay)) = (
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+        )
     {
         let grid_width = rt.width();
         let grid_height = rt.height();
@@ -1666,7 +1687,7 @@ pub fn finalize_constructed_scenario(
             grid_width,
             grid_height,
         );
-        install_smudge_grid(&mut sim.smudge_grid, &mut sim.dirty_cells, smudges);
+        install_smudge_grid(&mut sim.map.smudge_grid, &mut sim.dirty_cells, smudges);
         log::info!(
             "Smudge grid initialized: {}x{}, {} entries",
             grid_width,
@@ -1718,19 +1739,21 @@ fn finalization_keeps_populated_neighbor_counts() {
     let rules = SimResources::empty().rules;
     let roster = crate::map::houses::parse_house_roster(&map.ini, &[], Some(&rules));
     let mut sim = Simulation::new();
-    *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(
+    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(
         8,
         8,
         (0..8)
             .flat_map(|y| (0..8).map(move |x| test_flat_cell(x, y)))
             .collect(),
     ));
-    *sim.overlay_grid = Some(OverlayGrid::new(8, 8));
-    sim.overlay_grid
+    *sim.map.overlay_grid = Some(OverlayGrid::new(8, 8));
+    sim.map
+        .overlay_grid
         .as_mut()
         .unwrap()
-        .adjust_foot_neighbor_source(sim.resolved_terrain.as_ref(), (3, 3), true);
+        .adjust_foot_neighbor_source(sim.map.resolved_terrain.as_ref(), (3, 3), true);
     let expected = sim
+        .map
         .overlay_grid
         .as_ref()
         .unwrap()
@@ -1747,7 +1770,8 @@ fn finalization_keeps_populated_neighbor_counts() {
     )
     .unwrap();
     assert_eq!(
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_ref()
             .unwrap()
             .retained_neighbor_counts(),

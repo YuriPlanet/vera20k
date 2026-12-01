@@ -249,11 +249,11 @@ fn scene(type_name: &str) -> (Simulation, RuleSet, u64) {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         test_flat_ground_grid(16),
     );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
@@ -567,7 +567,7 @@ fn turret_rotate_sound_matches_native_control_corpus() {
                 &sim.house_alliances,
                 &mut sim.sound_events,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.super_weapons,
                 id,
                 visit["sample"].as_u64().unwrap() != 0,
@@ -616,7 +616,7 @@ fn turret_rotate_sound_matches_native_control_corpus() {
                     let world = looping_sound_owner_coord(
                         &sim.substrate.entities,
                         &sim.substrate.anims,
-                        sim.resolved_terrain.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
                         turret_rotate_sound_owner(id),
                     )
                     .unwrap();
@@ -648,7 +648,7 @@ fn turret_rotate_sound_matches_native_control_corpus() {
             &sim.house_alliances,
             &mut sim.sound_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.super_weapons,
             id,
             &mut FrameEffects::default(),
@@ -698,6 +698,7 @@ fn retail_rules() -> Option<RuleSet> {
 /// Cannon's own turret facing — the `FacingClass` slot
 /// `BuildingClass::Mission_Attack` aims — is the whole rotation input.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_grand_cannon_starts_and_releases_its_retail_cue() {
     let Some(rules) = retail_rules() else {
         return;
@@ -707,11 +708,11 @@ fn retail_grand_cannon_starts_and_releases_its_retail_cue() {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         test_flat_ground_grid(32),
     );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
@@ -750,6 +751,7 @@ fn retail_grand_cannon_starts_and_releases_its_retail_cue() {
 /// and the target through its production setter. Everything the sound observes
 /// — the aim, the sample, the block, the handle effects — is production.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_retail_grand_cannons_mission_aim_starts_and_releases_the_retail_cue() {
     let Some(rules) = retail_rules() else {
         return;
@@ -759,11 +761,11 @@ fn a_retail_grand_cannons_mission_aim_starts_and_releases_the_retail_cue() {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         test_flat_ground_grid(32),
     );
     crate::sim::arena_fixture::supply_native_map(&mut sim);

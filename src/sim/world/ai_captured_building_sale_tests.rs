@@ -109,8 +109,8 @@ fn place_plant(scene: &mut HeadlessScenario, owner: InternedId) -> u64 {
         &runtime.simulation.session,
         &runtime.simulation.debug_tools,
         &runtime.simulation.houses,
-        runtime.simulation.resolved_terrain.as_ref(),
-        runtime.simulation.overlay_grid.as_ref(),
+        runtime.simulation.map.resolved_terrain.as_ref(),
+        runtime.simulation.map.overlay_grid.as_ref(),
         rules,
         Some(runtime.resources.rules.overlay_registry()),
         rules.object("GAPOWR").unwrap(),
@@ -286,7 +286,7 @@ fn stock_computer_capture_walks_then_sells_and_refunds_the_new_owner() {
 #[ignore = "physical retail capture history, validated save/load and computer recapture"]
 fn stock_computer_recapture_after_load_keeps_its_original_building() {
     let (mut scene, human, computer) = stock_scene();
-    let restore_terrain = scene.sim().resolved_terrain.as_ref().unwrap().clone();
+    let restore_terrain = scene.sim().map.resolved_terrain.as_ref().unwrap().clone();
     let plant = place_plant(&mut scene, computer);
     let credits_before =
         [human, computer].map(|owner| scene.sim().houses[&owner].economy().credits());
@@ -327,16 +327,16 @@ fn stock_computer_recapture_after_load_keeps_its_original_building() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         SnapshotProcessState::Live(&runtime.simulation),
     );
     restored.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
     reconstruct_cellclass_dummy_for_map_resize(
         &mut restored.substrate.raw_cell_occupation,
         &mut restored.substrate.base_reservations,
-        restored.resolved_terrain.as_ref(),
-        &restored.shared_cell_dummy,
+        restored.map.resolved_terrain.as_ref(),
+        &restored.map.shared_cell_dummy,
         &mut restored.trigger_runtime,
     );
     restored.restore_after_snapshot_load().unwrap();
@@ -350,8 +350,8 @@ fn stock_computer_recapture_after_load_keeps_its_original_building() {
     rebuild_caches_after_load(
         &mut restored.interner,
         &restored.terrain_objects,
-        &mut restored.resolved_terrain,
-        &restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &restored.map.shared_cell_dummy,
         &mut restored.bridge_explosions,
         &mut restored.metallic_debris,
         &mut restored.terrain_speed_config,
@@ -378,12 +378,12 @@ fn stock_computer_recapture_after_load_keeps_its_original_building() {
     // PreparedLoad commits the candidate's dummy fields onto the retained
     // identity, then resumes Main and publishes the scenario-started latch.
     let live_dummy = effective_shared_cell_dummy(
-        runtime.simulation.resolved_terrain.as_ref(),
-        &runtime.simulation.shared_cell_dummy,
+        runtime.simulation.map.resolved_terrain.as_ref(),
+        &runtime.simulation.map.shared_cell_dummy,
     );
     live_dummy.adopt_prepared_load_state(&effective_shared_cell_dummy(
-        restored.resolved_terrain.as_ref(),
-        &restored.shared_cell_dummy,
+        restored.map.resolved_terrain.as_ref(),
+        &restored.map.shared_cell_dummy,
     ));
     restored.bind_shared_cell_dummy(live_dummy);
     // No app process cell here: the install writes a stand-in nothing reads.

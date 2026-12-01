@@ -10,6 +10,7 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::world::Simulation;
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_healing_infantry_ctrl_cell_guards_the_clicked_post() {
     let patch = IniFile::from_str("[E1]\nPrimary=RepairBullet\n");
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(

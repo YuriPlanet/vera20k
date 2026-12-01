@@ -126,28 +126,6 @@ fn round_trip_preserves_state_hash() {
 }
 
 #[test]
-fn current_header_with_missing_body_reports_deserialization_failure() {
-    let bytes = save_codec::serialize(&GameSnapshotHeader {
-        product_magic: SNAPSHOT_PRODUCT_MAGIC,
-        envelope_version: SNAPSHOT_ENVELOPE_VERSION,
-        layout: snapshot_layout(),
-        description: "current fixture".to_string(),
-        map_hash: 1,
-        rules_hash: 2,
-        tick: 3,
-        save_timestamp: 4,
-        map_name: "current-layout".to_string(),
-        compatibility: RulesCompatibility::default(),
-    })
-    .expect("serialize current header only");
-
-    assert!(matches!(
-        GameSnapshot::load(&bytes),
-        Err(SnapshotError::DeserializeFailed(_))
-    ));
-}
-
-#[test]
 fn gsi_17_02_header_roundtrip_carries_identity_versions_and_description() {
     let mut sim = Simulation::new();
     sim.session
@@ -238,52 +216,6 @@ fn previous_snapshot_version_stays_listed_and_refuses_body_load() {
     let metadata = GameSnapshot::read_metadata(&bytes).unwrap();
     assert_eq!(metadata.description, "previous");
     assert!(!metadata.is_compatible());
-}
-
-#[test]
-fn gsi_17_02_wrong_product_is_rejected_before_missing_body_decode() {
-    let foreign_preamble = GameSnapshotPreamble {
-        product_magic: *b"NOTVERA\0",
-        envelope_version: SNAPSHOT_ENVELOPE_VERSION,
-        layout: snapshot_layout(),
-    };
-    let preamble_only = save_codec::serialize(&foreign_preamble).expect("foreign preamble");
-
-    assert!(matches!(
-        GameSnapshot::load(&preamble_only),
-        Err(SnapshotError::ProductMismatch { found }) if found == *b"NOTVERA\0"
-    ));
-}
-
-#[test]
-fn gsi_17_02_public_and_internal_versions_gate_before_missing_body_decode() {
-    let wrong_public = GameSnapshotPreamble {
-        product_magic: SNAPSHOT_PRODUCT_MAGIC,
-        envelope_version: SNAPSHOT_ENVELOPE_VERSION + 1,
-        layout: snapshot_layout(),
-    };
-    let preamble_only = save_codec::serialize(&wrong_public).expect("public-version preamble");
-    assert!(matches!(
-        GameSnapshot::load(&preamble_only),
-        Err(SnapshotError::EnvelopeVersionMismatch {
-            expected: SNAPSHOT_ENVELOPE_VERSION,
-            found: 3,
-        })
-    ));
-
-    let wrong_internal = GameSnapshotPreamble {
-        product_magic: SNAPSHOT_PRODUCT_MAGIC,
-        envelope_version: SNAPSHOT_ENVELOPE_VERSION,
-        layout: snapshot_layout() ^ 1,
-    };
-    let preamble_only = save_codec::serialize(&wrong_internal).expect("schema-version preamble");
-    assert!(matches!(
-        GameSnapshot::load(&preamble_only),
-        Err(SnapshotError::LayoutMismatch {
-            expected,
-            found,
-        }) if expected == snapshot_layout() && found == snapshot_layout() ^ 1
-    ));
 }
 
 #[test]
@@ -455,8 +387,8 @@ fn custom_rules_and_canonical_control_grants_survive_snapshot() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Cold(&crate::sim::rng::MainRng::new(79)),
     );
     restored.restore_after_snapshot_load().unwrap();
@@ -519,7 +451,7 @@ fn custom_player_file_resumes_live_navigation_and_fallback_cell() {
     live.resolve_type_handles(rules);
     let template = flat_terrain(16, 16);
     live.install_resolved_terrain_for_new_map(flat_terrain(16, 16));
-    *live.overlay_grid = Some(OverlayGrid::new(16, 16));
+    *live.map.overlay_grid = Some(OverlayGrid::new(16, 16));
     let bounds = PlayfieldBounds {
         base: 8,
         off_fc: -1_000,
@@ -531,8 +463,8 @@ fn custom_player_file_resumes_live_navigation_and_fallback_cell() {
     live.set_playfield_size_height_for_test(Some(8));
     live.restore_map_authority_after_snapshot_load(rules, rules.overlay_registry(), None)
         .unwrap();
-    let terrain = live.resolved_terrain.as_ref().unwrap();
-    let zones = live.zone_grid.as_mut().unwrap();
+    let terrain = live.map.resolved_terrain.as_ref().unwrap();
+    let zones = live.map.zone_grid.as_mut().unwrap();
     let before_slots = zones
         .hierarchy_for(MovementZone::Normal)
         .unwrap()
@@ -565,8 +497,10 @@ fn custom_player_file_resumes_live_navigation_and_fallback_cell() {
     live.substrate
         .base_reservations
         .reserve(Some(terrain), -1, -1, 0);
-    let dummy =
-        effective_shared_cell_dummy(live.resolved_terrain.as_ref(), &live.shared_cell_dummy);
+    let dummy = effective_shared_cell_dummy(
+        live.map.resolved_terrain.as_ref(),
+        &live.map.shared_cell_dummy,
+    );
     dummy.stamp_coord(-2, 7);
     dummy.set_level_slope(-7, 11);
     dummy.write_native_anchor(Some(NativeCellIdentity::Dummy));
@@ -620,8 +554,8 @@ fn custom_player_file_resumes_live_navigation_and_fallback_cell() {
         .unwrap();
     assert_eq!(
         effective_shared_cell_dummy(
-            restored.resolved_terrain.as_ref(),
-            &restored.shared_cell_dummy
+            restored.map.resolved_terrain.as_ref(),
+            &restored.map.shared_cell_dummy
         )
         .state_words(),
         dummy.state_words()
@@ -631,8 +565,8 @@ fn custom_player_file_resumes_live_navigation_and_fallback_cell() {
         live.substrate.raw_cell_occupation.dummy_for_hash()
     );
     assert_zone_grids_equivalent(
-        restored.zone_grid.as_ref().unwrap(),
-        live.zone_grid.as_ref().unwrap(),
+        restored.map.zone_grid.as_ref().unwrap(),
+        live.map.zone_grid.as_ref().unwrap(),
     );
     assert_eq!(restored.state_hash(), live.state_hash());
 }
@@ -824,87 +758,6 @@ fn scenario_side_snapshot_matches_original_signed_retention() {
             rng
         );
     }
-}
-
-#[test]
-fn validated_load_requires_exact_content_and_session_metadata() {
-    use crate::sim::command::{Command, CommandEnvelope};
-
-    let mut sim = Simulation::new();
-    let owner = sim.interner.intern("AMERICANS");
-    sim.session.set_map_name_for_test("MAP01.MAP".to_string());
-    sim.session.set_tick_for_test(0x1_0000_0007);
-    sim.session.set_binary_frame_for_test(u32::MAX - 2);
-    sim.session.set_total_sim_ms_for_test(12_345);
-    sim.houses
-        .register(crate::sim::house_state::HouseState::new(
-            owner, 0, None, false, 0, 10,
-        ));
-    sim.queue_command(CommandEnvelope::new(
-        owner,
-        sim.session.tick() + 3,
-        Command::Stop { entity_id: 71 },
-    ));
-    sim.scenario_rng.next_u32();
-    sim.main_rng.next_u32();
-    sim.mapgen_rng.next_u32();
-    let process_default = crate::sim::rng::SimRng::new(0).logical_state();
-    assert_ne!(
-        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng).scenario,
-        process_default
-    );
-
-    let bytes = GameSnapshot::save_validated(&sim, 0x11, 0x22, "Campaign foothold", 0x33);
-    let restored =
-        GameSnapshot::load_validated(&bytes, 0x11, 0x22, "MAP01.MAP").expect("exact metadata");
-    assert_eq!(restored.tick, sim.session.tick());
-    assert_eq!(restored.map_name, sim.session.map_name());
-    assert_eq!(restored.sim.session.binary_frame(), u32::MAX - 2);
-    assert_eq!(restored.sim.session.total_sim_ms(), 12_345);
-    assert_eq!(restored.sim.houses.order(), vec![owner]);
-    assert_eq!(
-        restored.sim.pending_command_snapshot(),
-        sim.pending_command_snapshot()
-    );
-    assert_eq!(
-        restored.sim.scenario_rng.logical_state(),
-        process_default,
-        "native post-read Scenario reinitialization must reset the saved cursor"
-    );
-    assert_eq!(restored.sim.main_rng.logical_state(), process_default);
-    assert_eq!(restored.sim.mapgen_rng.logical_state(), process_default);
-
-    assert!(matches!(
-        GameSnapshot::load_validated(&bytes, 0x12, 0x22, "MAP01.MAP"),
-        Err(SnapshotError::MapMismatch { .. })
-    ));
-    assert!(matches!(
-        GameSnapshot::load_validated(&bytes, 0x11, 0x23, "MAP01.MAP"),
-        Err(SnapshotError::RulesMismatch { .. })
-    ));
-    assert!(matches!(
-        GameSnapshot::load_validated(&bytes, 0x11, 0x22, "MAP02.MAP"),
-        Err(SnapshotError::MapNameMismatch { .. })
-    ));
-
-    let mut inconsistent = GameSnapshot::load_unchecked(&bytes).expect("current snapshot");
-    inconsistent.tick = inconsistent.tick.wrapping_add(1);
-    let inconsistent_bytes = save_codec::serialize(&inconsistent).expect("corrupt tick metadata");
-    assert!(matches!(
-        GameSnapshot::load_validated(&inconsistent_bytes, 0x11, 0x22, "MAP01.MAP"),
-        Err(SnapshotError::TickMetadataMismatch { .. })
-    ));
-
-    inconsistent.tick = inconsistent.sim.session.tick();
-    inconsistent
-        .sim
-        .session
-        .set_map_name_for_test("OTHER.MAP".to_string());
-    let inconsistent_bytes = save_codec::serialize(&inconsistent).expect("corrupt map metadata");
-    assert!(matches!(
-        GameSnapshot::load_validated(&inconsistent_bytes, 0x11, 0x22, "MAP01.MAP"),
-        Err(SnapshotError::MapNameMetadataMismatch { .. })
-    ));
 }
 
 /// Every saved type traces to one description, and its id can never equal

@@ -442,6 +442,7 @@ fn assert_primary_native_state(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn manual_primary_native_histories_preserve_retained_flags_consumers_and_streams() {
     use crate::sim::rng::{SimRng, trace_draws};
     use crate::sim::world::SimSoundEvent;

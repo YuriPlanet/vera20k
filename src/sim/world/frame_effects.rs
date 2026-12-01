@@ -42,7 +42,7 @@ impl Simulation {
             &self.houses,
             &self.house_alliances,
             &self.fog,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &self.substrate.entities,
             &self.sound_events,
             &self.super_weapons,

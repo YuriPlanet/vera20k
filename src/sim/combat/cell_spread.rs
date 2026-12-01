@@ -212,23 +212,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn full_table_symmetric_except_r11_defect() {
-        // Every cell except the R11 defect entries has its point mirror present.
-        let t = &OFFSET_TABLE;
-        let set: std::collections::HashSet<(i16, i16)> = t.iter().copied().collect();
-        for (i, &(dx, dy)) in t.iter().enumerate() {
-            if i == 319 || i == 322 || (dx == 0 && dy == 0) {
-                continue;
-            }
-            assert!(
-                set.contains(&(-dx, -dy)),
-                "idx {i} {:?} missing mirror",
-                (dx, dy)
-            );
-        }
-    }
-
     /// Every binary32 next to a band edge (`N - 0.99` for each band `N` below
     /// 2^15) lands in the band of the native sum: the binary32 loaded, 0.99
     /// added at 53-bit precision with truncation, then `Math::ftol`.

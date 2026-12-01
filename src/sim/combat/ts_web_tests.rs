@@ -133,7 +133,7 @@ fn scene(rules: &RuleSet) -> (Simulation, PathGrid, [u64; 3]) {
     intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.set_input_delay_ticks(0);
-    let grid = path_grid_snapshot(&sim.path_grid)
+    let grid = path_grid_snapshot(&sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     let mut spawn = |kind, owner, rx| {
@@ -271,10 +271,10 @@ fn a_web_gun_is_chosen_only_against_a_man_it_can_web() {
             Some(&TargetKind::Entity(target)),
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.overlay_grid.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             None,
         )
         .unwrap()
@@ -316,8 +316,8 @@ fn a_web_particle_without_a_webby_warhead_leaves_its_cell_unharmed() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         rules.ps_type_id_by_name("SAWebSys").unwrap(),
         point,
@@ -332,7 +332,7 @@ fn a_web_particle_without_a_webby_warhead_leaves_its_cell_unharmed() {
         &mut sim.substrate,
         &mut sim.scenario_rng,
         &mut sim.native_unique_ids,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.alpha_shapes,
         system,
         point,

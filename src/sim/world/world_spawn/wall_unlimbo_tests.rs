@@ -43,7 +43,7 @@ fn arena_from(rules: &str) -> (Simulation, RuleSet, OverlayTypeRegistry) {
     rules.install_art_data(ArtRegistry::from_ini(&art));
     let registry = OverlayTypeRegistry::from_ini(&ini, None);
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-    *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
     (sim, rules, registry)
 }
 
@@ -52,12 +52,12 @@ fn arena_from(rules: &str) -> (Simulation, RuleSet, OverlayTypeRegistry) {
 fn overlays_after_placing_on_own_wall(ty: &str) -> [Option<u8>; 2] {
     let (mut sim, rules, registry) = arena();
     let owner = sim.interner.get("Americans").unwrap();
-    let grid = sim.overlay_grid.as_mut().unwrap();
+    let grid = sim.map.overlay_grid.as_mut().unwrap();
     grid.place_owned_wall(10, 10, GAWALL, 0, owner);
     grid.place_owned_wall(11, 10, GAWALL, 0, owner);
     sim.spawn_object_with_overlay_registry(ty, "Americans", 10, 10, 0, &rules, &registry)
         .expect("the building stands on its owner's wall");
-    let grid = sim.overlay_grid.as_ref().unwrap();
+    let grid = sim.map.overlay_grid.as_ref().unwrap();
     [grid.cell(10, 10).overlay_id, grid.cell(11, 10).overlay_id]
 }
 
@@ -88,12 +88,17 @@ fn an_ares_gate_sells_its_owners_mod_wall_under_it() {
     let (mut sim, rules, registry) = arena_from(&rules);
     assert!(rules.ares_form());
     let owner = sim.interner.get("Americans").unwrap();
-    let grid = sim.overlay_grid.as_mut().unwrap();
+    let grid = sim.map.overlay_grid.as_mut().unwrap();
     grid.place_owned_wall(10, 10, MODWALL, 0, owner);
     sim.spawn_object_with_overlay_registry("GATE", "Americans", 10, 10, 0, &rules, &registry)
         .expect("an Ares gate stands on its owner's wall");
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(10, 10).overlay_id,
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(10, 10)
+            .overlay_id,
         None
     );
 }

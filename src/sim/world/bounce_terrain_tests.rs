@@ -84,8 +84,8 @@ fn fixture(case: &Value) -> Simulation {
         .set_bridge_flags_0x1180(case["dummy_flags"].as_u64().unwrap() as u32);
     grid.shared_cell_dummy().stamp_coord(1234, -2345);
     let mut sim = Simulation::new();
-    *sim.resolved_terrain = Some(grid);
-    *sim.overlay_grid = Some(overlays);
+    *sim.map.resolved_terrain = Some(grid);
+    *sim.map.overlay_grid = Some(overlays);
     if let Some(objects) = case["objects"].as_array() {
         for kind in objects {
             let name = kind.as_str().unwrap();
@@ -153,8 +153,8 @@ fn native_bounce_ground_deck_contacts_match_original_update() {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
             interner: &sim.interner,
-            terrain: sim.resolved_terrain.as_ref(),
-            overlays: sim.overlay_grid.as_ref(),
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
             rules: &rules,
         };
         let mut state = body(case);
@@ -167,8 +167,8 @@ fn native_bounce_ground_deck_contacts_match_original_update() {
                 occupancy: &sim.substrate.occupancy,
                 entities: &sim.substrate.entities,
                 interner: &sim.interner,
-                terrain: sim.resolved_terrain.as_ref(),
-                overlays: sim.overlay_grid.as_ref(),
+                terrain: sim.map.resolved_terrain.as_ref(),
+                overlays: sim.map.overlay_grid.as_ref(),
                 rules: &rules,
             }
         };
@@ -237,6 +237,7 @@ fn native_bounce_ground_deck_contacts_match_original_update() {
             }
         }
         let actual = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -379,8 +380,8 @@ fn voxel_anim_logic_visit_delivers_native_deck_height_and_low_bridge_selection()
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &sim.resolved_terrain,
-            sim.smudge_grid.as_ref(),
+            &sim.map.resolved_terrain,
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             type_id,
             kind,
@@ -463,8 +464,8 @@ fn flight_sim(terrain_name: &str, center: i32) -> Simulation {
     grid.test_set_native_allocated_cells(&allocated);
     grid.test_set_dummy_cell_level_slope(0, 0);
     let mut sim = Simulation::new();
-    *sim.resolved_terrain = Some(grid);
-    *sim.overlay_grid = Some(OverlayGrid::new(size, size));
+    *sim.map.resolved_terrain = Some(grid);
+    *sim.map.overlay_grid = Some(OverlayGrid::new(size, size));
     sim
 }
 
@@ -526,8 +527,8 @@ fn a_debris_chunk_flight_matches_original_update() {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
             interner: &sim.interner,
-            terrain: sim.resolved_terrain.as_ref(),
-            overlays: sim.overlay_grid.as_ref(),
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
             rules: crate::rules::ruleset::RuleSet::empty_for_test(),
         };
         let mut state = native_body(&hex_bytes(row["launch_body_hex"].as_str().unwrap()));
@@ -590,8 +591,8 @@ fn a_spinning_piece_tumbles_like_the_original() {
         occupancy: &sim.substrate.occupancy,
         entities: &sim.substrate.entities,
         interner: &sim.interner,
-        terrain: sim.resolved_terrain.as_ref(),
-        overlays: sim.overlay_grid.as_ref(),
+        terrain: sim.map.resolved_terrain.as_ref(),
+        overlays: sim.map.overlay_grid.as_ref(),
         rules: crate::rules::ruleset::RuleSet::empty_for_test(),
     };
     let mut bounces = 0;

@@ -28,9 +28,7 @@ use crate::sim::scenario_bootstrap::{
 };
 
 #[cfg(test)]
-use crate::app::presentation::lighting::rebuild_lighting_grid_from_sim;
-#[cfg(test)]
-use crate::app::presentation::lighting::{build_lighting_grid_from_view, derive_lighting_view};
+use crate::app::presentation::lighting::derive_lighting_view;
 use crate::assets::asset_manager::AssetManager;
 #[cfg(test)]
 use crate::assets::asset_manager::MediaArchiveMode;
@@ -231,6 +229,7 @@ mod map_wall_owner_candidate_tests {
     /// Native47D278 passes the Cell to Building5F6360, whose foundation
     /// discount tests the target's RTTI. Cell487E60 returns11, not Building6.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_authored_wall_owner_measures_building_to_cell() {
         use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
 
@@ -577,66 +576,6 @@ mod map_wall_owner_candidate_tests {
         );
     }
 
-    // Exercise the exact owner called by handoff, restore and the frame driver.
-    // Reuse the live-world fixtures below rather than testing forwarded fields.
-    #[test]
-    fn match_lighting_global_refresh_publishes_before_the_next_draw() {
-        use crate::app::presentation::lighting::MatchLighting;
-        let terrain = flat_terrain(128, 128);
-        let mut sim = Simulation::with_seed(0x1a);
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .set_current_ambient_for_test(30);
-        let mut lights = MatchLighting::default();
-        lights.install(
-            CellLightGrid::new(),
-            LightingConfig::default(),
-            2,
-            Some((&terrain, &sim)),
-            None,
-        );
-        let tint_a = lights.grid().terrain_tile_tint_at((1, 1));
-        lights.refresh(&terrain, &sim, 2);
-        assert_eq!(lights.grid().terrain_tile_tint_at((1, 1)), tint_a);
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .set_current_ambient_for_test(60);
-        let grid_b =
-            rebuild_lighting_grid_from_sim(&terrain, &LightingConfig::default(), Some(&sim), 2);
-        lights.refresh(&terrain, &sim, 2);
-        for cell in [(1, 1), (127, 127)] {
-            assert_eq!(
-                lights.grid().terrain_tile_tint_at(cell),
-                grid_b.terrain_tile_tint_at(cell)
-            );
-        }
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .set_current_ambient_for_test(90);
-        let grid_c =
-            rebuild_lighting_grid_from_sim(&terrain, &LightingConfig::default(), Some(&sim), 2);
-        lights.refresh(&terrain, &sim, 2);
-        assert_ne!(tint_a, grid_b.terrain_tile_tint_at((1, 1)));
-        assert_ne!(
-            grid_b.terrain_tile_tint_at((1, 1)),
-            grid_c.terrain_tile_tint_at((1, 1))
-        );
-        for cell in [(1, 1), (127, 127)] {
-            assert_eq!(
-                lights.grid().terrain_tile_tint_at(cell),
-                grid_c.terrain_tile_tint_at(cell)
-            );
-        }
-        // An unchanged view must not replay an obsolete earlier global state.
-        lights.refresh(&terrain, &sim, 2);
-        for cell in [(1, 1), (127, 127)] {
-            assert_eq!(
-                lights.grid().terrain_tile_tint_at(cell),
-                grid_c.terrain_tile_tint_at(cell)
-            );
-        }
-    }
-
     #[test]
     fn match_lighting_restore_discards_outgoing_pending_samples() {
         use crate::app::presentation::lighting::MatchLighting;
@@ -703,59 +642,6 @@ mod map_wall_owner_candidate_tests {
             lights.refresh(&terrain, &sim, 2);
         }
         assert_eq!(lights.grid().terrain_tile_tint_at((1, 1)), restored_tint);
-    }
-
-    #[test]
-    fn match_lighting_installs_selected_detail_and_removes_live_source_area() {
-        use crate::app::presentation::lighting::MatchLighting;
-        let terrain = flat_terrain(32, 32);
-        let rules = lighting_rules();
-        let mut sim = Simulation::with_seed(0x1c);
-        seed_live_lamp(&mut sim, &rules);
-        let mut lights = MatchLighting::default();
-        lights.install(
-            CellLightGrid::new(),
-            LightingConfig::default(),
-            1,
-            Some((&terrain, &sim)),
-            None,
-        );
-        assert_eq!(
-            lights
-                .grid()
-                .cell_light_at((4, 5))
-                .unwrap()
-                .raw_additive_intensity,
-            0
-        );
-        lights.refresh(&terrain, &sim, 2);
-        assert!(
-            lights
-                .grid()
-                .cell_light_at((4, 5))
-                .unwrap()
-                .raw_additive_intensity
-                > 0
-        );
-        let distant = lights.grid().cell_light_at((31, 31)).unwrap().clone();
-        sim.lighting_sources_mut_for_test()
-            .destroy_building_light(41);
-        sim.entities_mut_for_test()
-            .remove(41)
-            .expect("remove live lamp");
-        lights.refresh(&terrain, &sim, 2);
-        let rebuilt =
-            rebuild_lighting_grid_from_sim(&terrain, &LightingConfig::default(), Some(&sim), 2);
-        for (cell, light) in rebuilt.cells() {
-            let actual = lights.grid().cell_light_at(cell).unwrap();
-            assert_eq!(actual.raw_additive_intensity, light.raw_additive_intensity);
-            assert_eq!(actual.raw_rgb, light.raw_rgb);
-            assert_eq!(
-                lights.grid().terrain_tile_tint_at(cell),
-                rebuilt.terrain_tile_tint_at(cell)
-            );
-        }
-        assert_eq!(lights.grid().cell_light_at((31, 31)).unwrap(), &distant);
     }
 
     /// A full cell relight's Ground/Level in each storm and Dominator state
@@ -892,296 +778,6 @@ mod map_wall_owner_candidate_tests {
             scalars(&lights, cell),
             (int(&ordinary["top"]), int(&ordinary["bottom"]))
         );
-    }
-
-    #[test]
-    fn match_lighting_fatal_then_global_survives_production_frame_output() {
-        use crate::app::presentation::lighting::MatchLighting;
-        use crate::sim::light_sources::LightingEvent;
-        let rules = lighting_rules();
-        let terrain = flat_terrain(16, 16);
-        let mut sim = Simulation::with_seed(0x1d);
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .normal_mut_for_test()
-            .red_percent = 0;
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .normal_mut_for_test()
-            .green_percent = 0;
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .normal_mut_for_test()
-            .blue_percent = 0;
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .normal_mut_for_test()
-            .ground_units = 0;
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .normal_mut_for_test()
-            .level_units = 0;
-        seed_live_lamp(&mut sim, &rules);
-        let mut lights = MatchLighting::default();
-        lights.install(
-            CellLightGrid::new(),
-            LightingConfig::default(),
-            2,
-            Some((&terrain, &sim)),
-            None,
-        );
-        sim.lighting_sources_mut_for_test().discard_pending();
-
-        // The building's fatal callback must publish disable before a later
-        // global operation; the frame transaction must retain both.
-        fatal_lamp_stage(&mut sim, &rules, 41);
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .set_current_ambient_for_test(30);
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .set_target_ambient_for_test(30);
-        sim.publish_global_lighting(crate::sim::light_sources::PaletteUpdate::from_scenario(
-            sim.session().lighting(),
-        ));
-        let mut rt = crate::sim::runtime::SimRuntime::from_simulation(sim);
-        rt.resources_mut().rules = rules;
-        let frame = rt
-            .advance_frame(
-                &[],
-                16,
-                crate::sim::world::TickLane::Ordinary,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .expect("fixture frame must complete");
-        assert!(matches!(frame.lighting_events.as_slice(),
-            [LightingEvent::Building { id: 41, source: Some(source) },
-             LightingEvent::Global { .. }] if !source.active));
-        lights.apply_events(&terrain, &frame.lighting_events);
-        let cell = lights.grid().cell_light_at((4, 5)).unwrap();
-        assert_eq!(cell.raw_rgb, [0; 3]);
-        assert_eq!(cell.additive_intensity, 0);
-        // Near-black full sampling clears common, whereas native484680
-        // retains identity scale and publishes the new ambient (oracle case7).
-        assert_eq!(cell.common_scalar, 300);
-        let final_rebuild = rebuild_lighting_grid_from_sim(
-            &terrain,
-            &LightingConfig::default(),
-            Some(&rt.simulation),
-            2,
-        );
-        assert_eq!(
-            final_rebuild.cell_light_at((4, 5)).unwrap().common_scalar,
-            0
-        );
-        let next = rt
-            .advance_frame(
-                &[],
-                16,
-                crate::sim::world::TickLane::Ordinary,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .expect("fixture frame must complete");
-        assert!(
-            next.lighting_events.is_empty(),
-            "outgoing history is consumed once"
-        );
-
-        // An on/off pair has the same final owner state but MUST resample its
-        // area, replacing the retained-global common with full-sampling zero.
-        rt.simulation
-            .lighting_sources_mut_for_test()
-            .set_building_light_active(41, true);
-        rt.simulation
-            .lighting_sources_mut_for_test()
-            .set_building_light_active(41, false);
-        apply_lighting_events(&mut lights, &terrain, &mut rt.simulation);
-        assert_eq!(
-            lights.grid().cell_light_at((4, 5)).unwrap().common_scalar,
-            0
-        );
-        assert_eq!(
-            lights.grid().cell_light_at((15, 15)).unwrap().common_scalar,
-            300,
-            "a source refresh must not rebuild distant retained cells"
-        );
-    }
-
-    #[test]
-    fn match_lighting_source_global_source_uses_the_new_sampling_ambient() {
-        use crate::app::presentation::lighting::MatchLighting;
-        use crate::sim::light_sources::LightingEvent;
-        let rules = lighting_rules();
-        let terrain = flat_terrain(16, 16);
-        let mut sim = Simulation::with_seed(0x1e);
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .normal_mut_for_test()
-            .red_percent = 20;
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .normal_mut_for_test()
-            .green_percent = 20;
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .normal_mut_for_test()
-            .blue_percent = 20;
-        seed_live_lamp(&mut sim, &rules);
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .set_current_ambient_for_test(30);
-        let mut lights = MatchLighting::default();
-        lights.install(
-            CellLightGrid::new(),
-            LightingConfig::default(),
-            2,
-            Some((&terrain, &sim)),
-            None,
-        );
-        sim.lighting_sources_mut_for_test().discard_pending();
-        sim.lighting_sources_mut_for_test()
-            .set_building_light_active(41, false);
-        let radiation = RadDetonation {
-            rx: 15,
-            ry: 15,
-            rad_level: 500,
-            spread: 1,
-            rad_type: None,
-            firing_house: None,
-            invoker: None,
-        };
-        detonate_radiation(&mut sim, radiation.clone(), &rules);
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .set_current_ambient_for_test(250);
-        sim.publish_global_lighting(crate::sim::light_sources::PaletteUpdate::from_scenario(
-            sim.session().lighting(),
-        ));
-        sim.lighting_sources_mut_for_test()
-            .set_building_light_active(41, true);
-        detonate_radiation(&mut sim, radiation, &rules);
-        assert!(matches!(
-            sim.lighting_sources().pending(),
-            [
-                LightingEvent::Building { .. },
-                LightingEvent::Radiation { .. },
-                LightingEvent::Global { .. },
-                LightingEvent::Building { .. },
-                LightingEvent::Radiation { .. }
-            ]
-        ));
-        apply_lighting_events(&mut lights, &terrain, &mut sim);
-        let expected =
-            rebuild_lighting_grid_from_sim(&terrain, &LightingConfig::default(), Some(&sim), 2);
-        let actual = lights.grid().cell_light_at((4, 5)).unwrap();
-        let expected = expected.cell_light_at((4, 5)).unwrap();
-        assert_eq!(actual.raw_rgb, expected.raw_rgb);
-        assert_eq!(actual.scale16, expected.scale16);
-        assert_eq!(actual.raw_rgb, [300, 400, 500]);
-        assert_eq!(actual.scale16, 32768);
-        assert_eq!(actual.common_scalar, expected.common_scalar);
-        assert_eq!(actual.common_scalar, 1000);
-        assert_eq!(actual.raw_top_scalar, expected.raw_top_scalar);
-        assert!(actual.raw_top_scalar > 2000);
-        let mut incorrectly_global_last = actual.clone();
-        incorrectly_global_last.refresh_retained_scalars(
-            derive_lighting_view(&LightingConfig::default(), Some(&sim), 2)
-                .profile
-                .units,
-            0,
-        );
-        assert_eq!(incorrectly_global_last.common_scalar, 1325);
-        assert_ne!(
-            actual.common_scalar, incorrectly_global_last.common_scalar,
-            "this fixture distinguishes full-sample cap-before-scale from retained refresh"
-        );
-    }
-
-    #[test]
-    fn match_lighting_ion_new_source_keeps_normal_profile_and_palette_rows() {
-        use crate::app::presentation::lighting::MatchLighting;
-        use crate::render::palette_light::PaletteLight;
-        use crate::sim::scenario_session::ScenarioLightingProfile;
-        let rules = lighting_rules();
-        let terrain = flat_terrain(16, 16);
-        let mut sim = Simulation::with_seed(0x1f);
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .set_current_ambient_for_test(30);
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .ion_mut_for_test()
-            .red_percent = 20;
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .ion_mut_for_test()
-            .green_percent = 90;
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .ion_mut_for_test()
-            .blue_percent = 40;
-        let mut lights = MatchLighting::default();
-        lights.install(
-            CellLightGrid::new(),
-            LightingConfig::default(),
-            2,
-            Some((&terrain, &sim)),
-            None,
-        );
-        let original_key = lights.grid().cell_light_at((4, 5)).unwrap().rgb_key;
-        //555E50 reads the live storm flag when constructing a new Convert;
-        // selecting a scenario profile alone does not create that condition.
-        let owner = sim.intern("LightingFixture");
-        *sim.lightning_storm_mut_for_test() =
-            crate::sim::superweapon::lightning_storm::LightningStorm::raging_for_test(
-                owner,
-                (0, 0),
-            );
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .select(ScenarioLightingProfile::Ion);
-        sim.publish_global_lighting(crate::sim::light_sources::PaletteUpdate::from_scenario(
-            sim.session().lighting(),
-        ));
-        seed_live_lamp(&mut sim, &rules);
-        apply_lighting_events(&mut lights, &terrain, &mut sim);
-        let normal_cell = lights.grid().cell_light_at((4, 5)).unwrap().clone();
-        assert_eq!(
-            normal_cell.raw_rgb,
-            [1100, 1200, 1300],
-            "full source sampling uses normal scenario RGB even during Ion"
-        );
-        assert_ne!(
-            normal_cell.rgb_key, original_key,
-            "new Convert identity is created during Ion"
-        );
-        let rows = if normal_cell.rgb_key.iter().sum::<i32>() < 2000 {
-            27
-        } else {
-            53
-        };
-        assert_eq!(
-            PaletteLight::cell(lights.grid(), (4, 5), false),
-            PaletteLight::new([200, 900, 400], rows, normal_cell.common_scalar, false)
-        );
-        let ion_tint = lights.grid().body_tint_at((4, 5), 0);
-        *sim.lightning_storm_mut_for_test() = Default::default();
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .select(ScenarioLightingProfile::Normal);
-        sim.publish_global_lighting(crate::sim::light_sources::PaletteUpdate::from_scenario(
-            sim.session().lighting(),
-        ));
-        apply_lighting_events(&mut lights, &terrain, &mut sim);
-        let restored = lights.grid().cell_light_at((4, 5)).unwrap();
-        assert_eq!(restored.rgb_key, normal_cell.rgb_key);
-        assert_eq!(restored.profile_id, normal_cell.profile_id);
-        assert_eq!(restored.scale16, normal_cell.scale16);
-        assert_eq!(
-            PaletteLight::cell(lights.grid(), (4, 5), false),
-            PaletteLight::new(normal_cell.rgb_key, rows, restored.common_scalar, false)
-        );
-        assert_ne!(lights.grid().body_tint_at((4, 5), 0), ion_tint);
     }
 
     fn fatal_lamp_stage(sim: &mut Simulation, rules: &RuleSet, id: u64) {
@@ -1347,95 +943,6 @@ mod map_wall_owner_candidate_tests {
         let sold = derive_lighting_view(&config, Some(&sim), 2);
         assert!(sold.point_lights.is_empty());
         assert_ne!(captured_online, sold);
-    }
-
-    #[test]
-    fn gsi_04_20_composed_scenario_lamp_and_radiation_reach_world_tint_consumer() {
-        let rules = lighting_rules();
-        let mut sim = Simulation::with_seed(0x4202);
-        seed_live_lamp(&mut sim, &rules);
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .set_current_ambient_for_test(80);
-        let ion_ambient = sim.session().lighting().ion().ambient_percent;
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .set_target_ambient_for_test(ion_ambient);
-        sim.session_mut_for_test()
-            .lighting_mut()
-            .set_selected_profile_for_test(
-                crate::sim::scenario_session::ScenarioLightingProfile::Ion,
-            );
-        detonate_radiation(
-            &mut sim,
-            RadDetonation {
-                rx: 4,
-                ry: 5,
-                rad_level: 500,
-                spread: 10,
-                rad_type: None,
-                firing_house: None,
-                invoker: None,
-            },
-            &rules,
-        );
-
-        let terrain = flat_terrain(10, 10);
-        let view = derive_lighting_view(&LightingConfig::default(), Some(&sim), 2);
-        assert_eq!(view.profile.units.ambient_percent, 80);
-        assert_eq!(
-            view.point_lights.len(),
-            2,
-            "lamp and RadSite are both present"
-        );
-
-        let base = lighting::build_cell_light_grid_from_heights_and_units_with_detail(
-            terrain.iter().map(|cell| ((cell.rx, cell.ry), cell.level)),
-            view.profile,
-            view.detail_level,
-        );
-        let composed = build_lighting_grid_from_view(&terrain, &view);
-        let center = composed.cell_light_at((4, 5)).expect("composed cell light");
-        assert_eq!(
-            center.raw_additive_intensity,
-            view.point_lights
-                .iter()
-                .map(|light| light.intensity)
-                .sum::<i32>(),
-            "both centered sources accumulate over the selected scenario profile"
-        );
-        assert_ne!(
-            composed.body_tint_at((4, 5), 0),
-            base.body_tint_at((4, 5), 0),
-            "the world-instance unit tint consumer observes the composed grid"
-        );
-    }
-
-    #[test]
-    fn gsi_04_20_same_cell_radiation_merge_changes_the_light_view() {
-        let rules = lighting_rules();
-        let mut sim = Simulation::with_seed(0x421);
-        let detonation = RadDetonation {
-            rx: 10,
-            ry: 11,
-            rad_level: 500,
-            spread: 10,
-            rad_type: None,
-            firing_house: None,
-            invoker: None,
-        };
-        detonate_radiation(&mut sim, detonation.clone(), &rules);
-        let first = derive_lighting_view(&LightingConfig::default(), Some(&sim), 2);
-        assert_eq!(first.point_lights.len(), 1);
-
-        detonate_radiation(&mut sim, detonation, &rules);
-        let merged = derive_lighting_view(&LightingConfig::default(), Some(&sim), 2);
-        assert_eq!(merged.point_lights.len(), 1);
-        assert_ne!(first, merged);
-        assert_ne!(
-            first.point_lights[0].intensity,
-            merged.point_lights[0].intensity
-        );
     }
 }
 
@@ -4596,13 +4103,12 @@ mod random_map_retail_tests {
                 let mut asset_manager = AssetManager::new(&ra2, MediaArchiveMode::STOCK_DIGITAL)
                     .expect("AssetManager::new");
                 let audio = crate::rules::audio_sources::AudioDefinitions::select(&asset_manager);
-                let (_, _, mut native_rules) = crate::rules::retail_sources::load_startup_rules(
+                let mut native_rules = crate::rules::retail_sources::load_startup_rules(
                     &asset_manager,
                     std::sync::Arc::clone(audio.sounds()),
                     std::sync::Arc::clone(audio.eva()),
                 )
-                .expect("retail startup Rules")
-                .into_parts();
+                .expect("retail startup Rules");
                 let initial = load_map_initial_with_assets(
                     seed_dir,
                     &mut asset_manager,

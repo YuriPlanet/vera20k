@@ -29,7 +29,7 @@ fn rules() -> RuleSet {
 fn snow(ice: bool) -> Simulation {
     let mut sim = Simulation::new();
     super::super::lifecycle_tests::install_common_raw_terrain(&mut sim, 12, 12, 0, None);
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     if ice {
         terrain.test_install_ice_catalog(TILES);
     }
@@ -68,6 +68,7 @@ fn place(sim: &mut Simulation, id: u64, kind: &str, cell: (u16, u16)) {
 
 fn tile(sim: &Simulation, cell: (u16, u16)) -> (i32, u8) {
     let cell = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -90,7 +91,7 @@ fn heavy_units_crack_then_break_the_ice_and_what_stood_there_sinks() {
     arrive(&mut sim, &rules, 1);
     assert_eq!(sim.scenario_rng.native_state_hex(), rng);
     assert_eq!(tile(&sim, (5, 5)).0, TILES.ice[0]);
-    assert!(sim.ice_cracks.is_empty());
+    assert!(sim.map.ice_cracks.is_empty());
     assert!(!sim.substrate.entities.get(1).unwrap().sinking.is_active());
 
     let mut sim = snow(true);
@@ -98,7 +99,7 @@ fn heavy_units_crack_then_break_the_ice_and_what_stood_there_sinks() {
     arrive(&mut sim, &rules, 1);
     assert!(TILES.is_cracked(tile(&sim, (5, 5)).0));
     assert_eq!(
-        *sim.ice_cracks,
+        *sim.map.ice_cracks,
         [CrackedIce {
             cell: (5, 5),
             frame: 510
@@ -137,7 +138,8 @@ fn heavy_units_crack_then_break_the_ice_and_what_stood_there_sinks() {
 fn a_heavy_unit_on_open_water_breaks_no_ice() {
     let rules = rules();
     let mut sim = snow(true);
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .set_ice_tile((5, 5), TILES.water, true);
@@ -156,7 +158,7 @@ fn cracked_ice_freezes_once_its_solidify_frame_has_passed() {
     let mut sim = snow(true);
     place(&mut sim, 1, "LIGHT", (5, 5));
     arrive(&mut sim, &rules, 1);
-    assert_eq!(sim.ice_cracks.len(), 1);
+    assert_eq!(sim.map.ice_cracks.len(), 1);
 
     sim.session.set_binary_frame_for_test(510);
     solidify_ice(
@@ -166,20 +168,20 @@ fn cracked_ice_freezes_once_its_solidify_frame_has_passed() {
         &sim.session,
         &mut sim.scenario_rng,
         &mut sim.navigation_requests,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
+        sim.map.bridge_state.as_ref(),
+        &mut sim.map.overlay_grid,
         &mut sim.dirty_cells,
         &rules,
         None,
     );
     assert!(TILES.is_cracked(tile(&sim, (5, 5)).0));
-    assert_eq!(sim.ice_cracks.len(), 1);
+    assert_eq!(sim.map.ice_cracks.len(), 1);
 
     sim.session.set_binary_frame_for_test(511);
     solidify_ice(
@@ -189,14 +191,14 @@ fn cracked_ice_freezes_once_its_solidify_frame_has_passed() {
         &sim.session,
         &mut sim.scenario_rng,
         &mut sim.navigation_requests,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
+        sim.map.bridge_state.as_ref(),
+        &mut sim.map.overlay_grid,
         &mut sim.dirty_cells,
         &rules,
         None,
@@ -204,7 +206,7 @@ fn cracked_ice_freezes_once_its_solidify_frame_has_passed() {
     let (frozen, land) = tile(&sim, (5, 5));
     assert!(TILES.is_crackable(frozen), "{frozen}");
     assert_eq!(land, LandType::Ice.as_index());
-    assert!(sim.ice_cracks.is_empty());
+    assert!(sim.map.ice_cracks.is_empty());
 }
 
 #[test]
@@ -214,7 +216,7 @@ fn growth_refreezes_ice_water_each_time_its_timer_runs_out() {
     // An ice/water edge piece on a cell the map lets grow ice.
     let open = TILES.ice[0] + 0x20;
     let thaw = |sim: &mut Simulation| {
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         terrain.set_ice_tile((5, 5), open, true);
         terrain.recalc_ice_cell((5, 5));
         terrain.cell_mut_for_test(5, 5).unwrap().legacy_ice_byte = 1;
@@ -231,13 +233,13 @@ fn growth_refreezes_ice_water_each_time_its_timer_runs_out() {
         &mut sim.session,
         &mut sim.scenario_rng,
         &mut sim.navigation_requests,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.dynamic_terrain_cells,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.dynamic_terrain_cells,
+        sim.map.bridge_state.as_ref(),
+        &mut sim.map.overlay_grid,
         &mut sim.dirty_cells,
         &rules,
         None,
@@ -254,13 +256,13 @@ fn growth_refreezes_ice_water_each_time_its_timer_runs_out() {
         &mut sim.session,
         &mut sim.scenario_rng,
         &mut sim.navigation_requests,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.dynamic_terrain_cells,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.dynamic_terrain_cells,
+        sim.map.bridge_state.as_ref(),
+        &mut sim.map.overlay_grid,
         &mut sim.dirty_cells,
         &rules,
         None,
@@ -276,13 +278,13 @@ fn growth_refreezes_ice_water_each_time_its_timer_runs_out() {
         &mut sim.session,
         &mut sim.scenario_rng,
         &mut sim.navigation_requests,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.dynamic_terrain_cells,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.dynamic_terrain_cells,
+        sim.map.bridge_state.as_ref(),
+        &mut sim.map.overlay_grid,
         &mut sim.dirty_cells,
         &rules,
         None,
@@ -291,6 +293,7 @@ fn growth_refreezes_ice_water_each_time_its_timer_runs_out() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ice_lake_grizzly_cracks_the_crossing_and_rhino_sinks() {
     use crate::headless_scenario::{battle_session, load_session};
     use crate::sim::command::Command;
@@ -334,7 +337,7 @@ fn ice_lake_grizzly_cracks_the_crossing_and_rhino_sinks() {
     let rhino = drive("HTNK", (74, 53), (63, 63));
     for _ in 0..180 {
         scene.tick();
-        if !scene.sim().ice_cracks.is_empty()
+        if !scene.sim().map.ice_cracks.is_empty()
             && scene
                 .sim()
                 .entities()
@@ -347,7 +350,7 @@ fn ice_lake_grizzly_cracks_the_crossing_and_rhino_sinks() {
 
     let sim = scene.sim();
     assert!(
-        ice_tiles(sim.resolved_terrain.as_ref())
+        ice_tiles(sim.map.resolved_terrain.as_ref())
             .unwrap()
             .is_cracked(tile(sim, crossing).0)
     );

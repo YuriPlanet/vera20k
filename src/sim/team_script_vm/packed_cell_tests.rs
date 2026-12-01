@@ -142,16 +142,16 @@ pub(super) fn reload(scene: &mut HeadlessScenario) {
         &mut loaded.session,
         &mut loaded.main_rng,
         &mut loaded.mapgen_rng,
-        &mut loaded.resolved_terrain,
-        &mut loaded.shared_cell_dummy,
+        &mut loaded.map.resolved_terrain,
+        &mut loaded.map.shared_cell_dummy,
         SnapshotProcessState::Live(sim),
     );
     loaded.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
     reconstruct_cellclass_dummy_for_map_resize(
         &mut loaded.substrate.raw_cell_occupation,
         &mut loaded.substrate.base_reservations,
-        loaded.resolved_terrain.as_ref(),
-        &loaded.shared_cell_dummy,
+        loaded.map.resolved_terrain.as_ref(),
+        &loaded.map.shared_cell_dummy,
         &mut loaded.trigger_runtime,
     );
     loaded.restore_after_snapshot_load().unwrap();
@@ -183,10 +183,13 @@ pub(super) fn reload(scene: &mut HeadlessScenario) {
         &mut loaded.lighting_sources,
         rules,
     );
-    let dummy = effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy);
+    let dummy = effective_shared_cell_dummy(
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+    );
     dummy.adopt_prepared_load_state(&effective_shared_cell_dummy(
-        loaded.resolved_terrain.as_ref(),
-        &loaded.shared_cell_dummy,
+        loaded.map.resolved_terrain.as_ref(),
+        &loaded.map.shared_cell_dummy,
     ));
     loaded.bind_shared_cell_dummy(dummy);
     // No app process cell here: the install writes a stand-in nothing reads.
@@ -196,6 +199,7 @@ pub(super) fn reload(scene: &mut HeadlessScenario) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn authored_packed_cell_team_moves_after_reload_and_finishes_at_eof() {
     // Signed packed128 coordinates, not a waypoint number (6E95B7..6E95E5).
     let target = TeamTarget::Cell { x: 36, y: 85 };
@@ -248,7 +252,7 @@ fn authored_packed_cell_team_moves_after_reload_and_finishes_at_eof() {
             &sim.substrate.entities,
             &sim.substrate.voxel_anims,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             member,
             target.target_kind()
         )
@@ -268,6 +272,7 @@ fn authored_packed_cell_team_moves_after_reload_and_finishes_at_eof() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn packed_cell_dummy_keeps_its_pointer_across_restamps_and_reload() {
     let Some((mut scene, team, member)) = scene("0=4,-1", "E2", false, |_| {}) else {
         return;
@@ -293,12 +298,12 @@ fn packed_cell_dummy_keeps_its_pointer_across_restamps_and_reload() {
     let sim = &mut scene.runtime.simulation;
     let rules = &scene.runtime.resources.rules;
     let expected =
-        trigger_waypoint_location(&sim.session, sim.resolved_terrain.as_ref(), 701).unwrap();
+        trigger_waypoint_location(&sim.session, sim.map.resolved_terrain.as_ref(), 701).unwrap();
     let current = team_target_coord(
         &sim.substrate.entities,
         &sim.substrate.voxel_anims,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         target,
     )
     .unwrap();
@@ -316,14 +321,14 @@ fn packed_cell_dummy_keeps_its_pointer_across_restamps_and_reload() {
         &sim.session,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         member,
         target,
         rules,
     );
     sim.apply_call_follow_ups_for_test(rules);
-    let changed_token = canonical_team_cell(sim.resolved_terrain.as_ref(), (-2, 0));
+    let changed_token = canonical_team_cell(sim.map.resolved_terrain.as_ref(), (-2, 0));
     team_assign_mission_target(
         sim.playfield_bounds(),
         &sim.substrate.occupancy,
@@ -336,8 +341,8 @@ fn packed_cell_dummy_keeps_its_pointer_across_restamps_and_reload() {
         &sim.house_alliances,
         &mut sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         team,
         Some(changed_token),
         rules,
@@ -380,14 +385,14 @@ fn a_team_only_dummy_target_makes_its_live_coordinate_part_of_the_hash() {
         &mut sim.scenario_rng,
         &mut sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.trigger_runtime,
         team_type,
         Some(owner),
         &rules,
     )
     .unwrap();
-    let target = canonical_team_cell(sim.resolved_terrain.as_ref(), (-1, 0));
+    let target = canonical_team_cell(sim.map.resolved_terrain.as_ref(), (-1, 0));
     team_assign_mission_target(
         sim.playfield_bounds(),
         &sim.substrate.occupancy,
@@ -400,14 +405,14 @@ fn a_team_only_dummy_target_makes_its_live_coordinate_part_of_the_hash() {
         &sim.house_alliances,
         &mut sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         team,
         Some(target),
         &rules,
     );
     let before = sim.state_hash();
-    let _ = canonical_team_cell(sim.resolved_terrain.as_ref(), (-2, 0));
+    let _ = canonical_team_cell(sim.map.resolved_terrain.as_ref(), (-2, 0));
     assert_ne!(
         sim.state_hash(),
         before,

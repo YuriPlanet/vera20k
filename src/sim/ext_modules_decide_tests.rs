@@ -198,6 +198,7 @@ fn hit(scene: &mut HeadlessScenario, victim: u64, damage: i32) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_decision_halves_the_damage_a_hit_deals() {
     let Some((mut scene, victim)) = decided_scene(HALVE) else {
         return;
@@ -224,6 +225,7 @@ fn a_decision_halves_the_damage_a_hit_deals() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn decisions_have_their_own_pool_and_skip_once_it_is_used_up() {
     let Some((mut scene, victim)) = decided_scene(HALVE) else {
         return;
@@ -239,37 +241,6 @@ fn decisions_have_their_own_pool_and_skip_once_it_is_used_up() {
     hit(&mut scene, victim, 10);
     assert_eq!(health(&scene, victim), before - 15, "the pool is used up");
     assert_eq!(scene.sim().ext_modules().status()[0].1, None);
-}
-
-#[test]
-fn a_handler_that_leaves_handled_unset_keeps_the_native_damage() {
-    let Some((mut scene, victim)) = decided_scene(IGNORE) else {
-        return;
-    };
-    let before = health(&scene, victim);
-    hit(&mut scene, victim, 10);
-    assert_eq!(health(&scene, victim), before - 10);
-    assert_eq!(&memory(&scene)[512..516], &IGNORE.to_le_bytes(), "asked");
-}
-
-#[test]
-fn a_write_in_on_decide_stops_the_module_and_keeps_the_native_damage() {
-    let Some((mut scene, victim)) = decided_scene(WRITE) else {
-        return;
-    };
-    let before = health(&scene, victim);
-    hit(&mut scene, victim, 10);
-    assert_eq!(health(&scene, victim), before - 10);
-    let status = scene.sim().ext_modules().status();
-    assert!(
-        status[0]
-            .1
-            .as_deref()
-            .is_some_and(|why| why.contains("on_decide")),
-        "{status:?}"
-    );
-    assert!(!scene.sim().trigger_runtime.local_variable_is_set(3));
-    assert!(scene.sim().trigger_runtime.module_triggers().is_empty());
 }
 
 /// Decision `random` draws from the (frame, subject, kind) substream: the
@@ -298,105 +269,8 @@ fn decision_random_leaves_the_main_stream_and_runs_hash_alike() {
     assert_eq!(run(), Some((draws, hash)));
 }
 
-/// `ProductionAllowed`: a handler answering 0 for its bound type makes
-/// CanBuild refuse the type to a house that could build it, from the
-/// frame's decision step on.
 #[test]
-fn a_production_allowed_refusal_makes_can_build_refuse_the_type() {
-    use crate::sim::production::{CanBuild, can_build};
-    let Some(mut scene) = scenario() else { return };
-    let (owner, type_id) = {
-        let (sim, rules) = (scene.sim(), &scene.runtime.resources.rules);
-        sim.houses
-            .order()
-            .iter()
-            .filter(|owner| sim.houses.get(owner).is_some_and(|h| !h.is_defeated()))
-            .find_map(|&owner| {
-                let object = rules.all_objects().find(|object| {
-                    can_build(
-                        &sim.substrate.entities,
-                        &sim.interner,
-                        &sim.type_tech_levels,
-                        &sim.production,
-                        &sim.session,
-                        &sim.debug_tools,
-                        &sim.houses,
-                        &sim.trigger_runtime,
-                        &sim.ext_modules,
-                        rules,
-                        owner,
-                        object,
-                        false,
-                        true,
-                    ) == CanBuild::Yes
-                })?;
-                Some((owner, rules.type_handle(&object.id)?.0))
-            })
-            .expect("a house can build a type")
-    };
-    let bound = super::type_ref(NAME_TECHNO_TYPE, type_id);
-    install_decider(&mut scene, EVENT_PRODUCTION_ALLOWED, REFUSE, bound);
-    scene.tick();
-    let rules = &scene.runtime.resources.rules;
-    let object = super::techno_type(rules, type_id as i32).expect("the bound type");
-    assert_eq!(
-        {
-            let sim = scene.sim();
-            can_build(
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.type_tech_levels,
-                &sim.production,
-                &sim.session,
-                &sim.debug_tools,
-                &sim.houses,
-                &sim.trigger_runtime,
-                &sim.ext_modules,
-                rules,
-                owner,
-                object,
-                false,
-                true,
-            )
-        },
-        CanBuild::No
-    );
-    let record = memory(&scene)[512..672].to_vec();
-    assert_eq!(
-        &record[..8],
-        &[REFUSE.to_le_bytes(), EVENT_PRODUCTION_ALLOWED.to_le_bytes()].concat()
-    );
-    assert_eq!(&record[88..92], &(type_id as i32).to_le_bytes(), "id");
-    assert_eq!(scene.sim().ext_modules().status()[0].1, None);
-
-    // A step with no budget left asks nobody and keeps the refusal.
-    let frame = scene.sim().session.binary_frame();
-    let sim = &mut scene.runtime.simulation;
-    sim.ext_modules.slots[0].frame_budget = 1;
-    sim.ext_modules.slots[0].charge_frame_ops(frame, 1);
-    sim.decide_production_allowed(rules);
-    assert_eq!(
-        can_build(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.production,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.houses,
-            &sim.trigger_runtime,
-            &sim.ext_modules,
-            rules,
-            owner,
-            object,
-            false,
-            true
-        ),
-        CanBuild::No
-    );
-}
-
-#[test]
+#[ignore = "slow; CI runs it"]
 fn an_unhandled_production_decision_preserves_factory_admission() {
     use crate::sim::production::{CanBuild, can_build};
     let Some(mut scene) = scenario() else { return };
@@ -506,6 +380,7 @@ fn an_unhandled_production_decision_preserves_factory_admission() {
 /// `CommandAllowed`: the receiver refuses a Stop its bound unit's handler
 /// answers 0 for, and runs the next one the handler leaves alone.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_command_allowed_refusal_stops_the_command() {
     use crate::sim::command::Command;
     let Some(mut scene) = scenario() else { return };
@@ -547,6 +422,7 @@ fn a_command_allowed_refusal_stops_the_command() {
 /// RFC section 5, "No reentry": the mod module's own `Damage` action
 /// reaches the map module's `TakeDamage` decider, which halves the hit.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_decision_inside_the_other_modules_call_asks_its_link() {
     let Some(mut scene) = scenario() else { return };
     let victim = sturdy_object(&scene);

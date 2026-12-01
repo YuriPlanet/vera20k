@@ -1579,6 +1579,12 @@ impl App {
                 native_z_seed: Default::default(),
                 hd_voxels_seen: false,
                 hd_art_zoom_pending: true,
+                #[cfg(feature = "video")]
+                video_hide_ui: false,
+                #[cfg(feature = "video")]
+                video_hide_cursor: false,
+                #[cfg(feature = "video")]
+                video_audio_clock_ms: None,
             },
             process_assets,
             audio: startup_audio_runtime,

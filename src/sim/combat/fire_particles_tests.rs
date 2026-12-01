@@ -67,6 +67,7 @@ fn fire_link(sim: &Simulation, id: u64) -> Option<u64> {
 /// not the 0-damage bullet, hurt the target before the system expires and
 /// clears the link.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_flame_shot_holds_its_fire_system_whose_particles_burn_the_target() {
     let Some(patched) = flame_rules() else {
         return;
@@ -74,7 +75,7 @@ fn a_flame_shot_holds_its_fire_system_whose_particles_burn_the_target() {
     let rules = &patched.rules;
     assert!(rules.weapon("FireballLauncher").unwrap().use_fire_particles);
     let (mut sim, source, target) = flame_attack(rules);
-    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     let full = sim.substrate.entities.get(target).unwrap().health.current();
     let fired = (0..64).find(|_| {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
@@ -93,7 +94,7 @@ fn a_flame_shot_holds_its_fire_system_whose_particles_burn_the_target() {
         &sim.substrate.entities,
         &sim.substrate.voxel_anims,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         target,
     )
     .unwrap();
@@ -132,13 +133,14 @@ fn a_flame_shot_holds_its_fire_system_whose_particles_burn_the_target() {
 /// `+0x304` (`0x006FCF61`): the system stops spawning at its next AI but
 /// keeps its particles until they expire.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_move_order_releases_the_fire_system_link() {
     let Some(patched) = flame_rules() else {
         return;
     };
     let rules = &patched.rules;
     let (mut sim, source, _) = flame_attack(rules);
-    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     let system = (0..64)
         .find_map(|_| {
             sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
@@ -223,8 +225,8 @@ fn a_dying_target_stops_the_fire_sweep() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         rules.ps_type_id_by_name("FireStreamSys").unwrap(),
         launch,

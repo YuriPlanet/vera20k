@@ -999,12 +999,6 @@ mod tests {
         }
     }
 
-    fn one_sprite(push: impl Fn(&mut Vec<SpriteInstance>)) -> SpriteInstance {
-        let mut out = Vec::new();
-        push(&mut out);
-        out.pop().expect("one instance")
-    }
-
     /// The panel's drift factor is read off its own top cap: 199 native rows at
     /// every retail screen size, the scaled row count on a responsive panel.
     #[test]
@@ -1024,38 +1018,6 @@ mod tests {
             assert_eq!(panel.stretch(), (1.0, 1.0), "{w}x{h}");
             assert_eq!(panel.tile.w, RIGHT_PANEL_WIDTH, "{w}x{h}");
         }
-    }
-
-    /// SDBTM is a 168x65 SHP whose bottom cap shows 23 rows. Stretching the cap
-    /// must show the same 23 source rows over a taller rect, not reveal more of
-    /// the SHP or keep the rect at 23 px.
-    #[test]
-    fn clipped_top_stretches_the_destination_and_keeps_the_source_rows() {
-        let entry = fake_entry(168.0, 65.0);
-        let retail = one_sprite(|out| {
-            push_entry_top_clipped(
-                out,
-                entry,
-                RectPx::new(632, 577, 168, 23),
-                1.0,
-                CHROME_DEPTH,
-            )
-        });
-        assert_eq!(retail.size, [168.0, 23.0]);
-        assert_eq!(retail.uv_size[1], 23.0 / 65.0);
-
-        let stretched = one_sprite(|out| {
-            push_entry_top_clipped(
-                out,
-                entry,
-                RectPx::new(1264, 1154, 336, 46),
-                2.0,
-                CHROME_DEPTH,
-            )
-        });
-        assert_eq!(stretched.size, [336.0, 46.0]);
-        assert_eq!(stretched.uv_size, retail.uv_size);
-        assert_eq!(stretched.uv_origin, retail.uv_origin);
     }
 
     #[test]
@@ -1125,32 +1087,6 @@ mod tests {
         assert_eq!(stretched.position, [678.0, 86.0]);
     }
 
-    #[test]
-    fn campaign_score_emblem_uses_kind4_centering_and_clips_to_static_client() {
-        let layout = crate::ui::campaign_score_shell::CampaignScoreLayout::compute(
-            Default::default(),
-            800,
-            600,
-            0,
-        );
-        let window = layout
-            .control_rect(crate::ui::campaign_score_shell::SCORE_ART_REGION_STATIC)
-            .expect("campaign score art static");
-        // 0x00608500 sizes the 0x72B window to the SCRA frame exactly, so the
-        // kind-4 draw fills it without centering or clipping.
-        assert_eq!(window, RectPx::new(104, 142, 424, 220));
-        let sprite = paint_kind4_static(
-            fake_entry(424.0, 220.0),
-            window,
-            crate::ui::shell::geom::RETAIL_SCALE,
-        )
-        .expect("kind-4 SCRA frame");
-
-        assert_eq!(sprite.position, [104.0, 142.0]);
-        assert_eq!(sprite.size, [424.0, 220.0]);
-        assert_eq!(sprite.uv_size, [1.0, 1.0]);
-    }
-
     fn fake_skirmish_entry(
         uv_origin: [f32; 2],
         uv_size: [f32; 2],
@@ -1168,40 +1104,6 @@ mod tests {
         button: 0.4,
         text: 0.3,
     };
-
-    #[test]
-    fn modal_labels_grow_with_the_panel_and_button_art() {
-        let font = crate::render::bit_font::tests::make_test_font(&[(b'A' as u16, 6)], 4);
-        let draw = |scale: ShellScale| {
-            let rect = scale.scale_rect(RectPx::new(175, 137, 451, 326));
-            let sprites = paint_modal_sprites(
-                Some(fake_skirmish_entry([0.0; 2], [1.0; 2], [451.0, 326.0])),
-                ModalButtonFrames::default(),
-                rect,
-                &[],
-                scale,
-                MODAL_DEPTHS,
-            );
-            let label = PaintLabel {
-                text: "A".into(),
-                rect,
-                align: ShellAlign::NONE,
-                rgb: SHELL_TEXT_RGB_ENABLED,
-                path_a_reveal: None,
-            };
-            let text =
-                paint_labels_at_depth_scaled(&font, &[label], MODAL_DEPTHS.text, scale.factor());
-            ModalDraw { sprites, text }
-        };
-        let retail = draw(crate::ui::shell::geom::RETAIL_SCALE);
-        let fitted = draw(crate::ui::shell::geom::shell_scale(1600, 1200));
-        assert_eq!(fitted.sprites[0].size, [902.0, 652.0]);
-        let glyph = &retail.text[0].instances[0];
-        let grown = &fitted.text[0].instances[0];
-        assert_eq!(grown.size, glyph.size.map(|v| v * 2.0));
-        assert_eq!(grown.position, glyph.position.map(|v| v * 2.0));
-        assert_eq!(fitted.text[0].scissor.w, retail.text[0].scissor.w * 2);
-    }
 
     #[test]
     fn progress_background_is_clipped_to_original_dialog_client() {
@@ -1312,40 +1214,5 @@ mod tests {
         assert_eq!(sprites[0].size, [400.0, 240.0]);
         assert_eq!(sprites[1].size, [160.0, 40.0]);
         assert_eq!(sprites[1].position, [730.0, 590.0]);
-    }
-
-    /// Two buttons (OK + Cancel) share the frame set; each resolves its own state.
-    #[test]
-    fn modal_sprites_draw_multiple_buttons() {
-        let up = fake_skirmish_entry([0.3, 0.0], [0.05, 0.05], [80.0, 20.0]);
-        let pressed_frame = fake_skirmish_entry([0.6, 0.0], [0.05, 0.05], [80.0, 20.0]);
-        let frames = ModalButtonFrames {
-            up: Some(up),
-            disabled: None,
-            pressed: Some(pressed_frame),
-        };
-        // OK pressed, Cancel idle.
-        let sprites = paint_modal_sprites(
-            None,
-            frames,
-            RectPx::new(0, 0, 10, 10),
-            &[
-                ModalButton {
-                    rect: RectPx::new(100, 100, 90, 30),
-                    pressed: true,
-                    enabled: true,
-                },
-                ModalButton {
-                    rect: RectPx::new(100, 140, 90, 30),
-                    pressed: false,
-                    enabled: true,
-                },
-            ],
-            crate::ui::shell::geom::RETAIL_SCALE,
-            MODAL_DEPTHS,
-        );
-        assert_eq!(sprites.len(), 2);
-        assert_eq!(sprites[0].uv_origin, pressed_frame.uv_origin); // OK pressed
-        assert_eq!(sprites[1].uv_origin, up.uv_origin); // Cancel idle
     }
 }

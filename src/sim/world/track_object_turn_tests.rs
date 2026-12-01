@@ -66,7 +66,7 @@ fn fixture() -> (Simulation, RuleSet) {
         &sim.interner,
         &sim.house_alliances,
         &mut sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         1,
         &rules,
         None,
@@ -74,8 +74,8 @@ fn fixture() -> (Simulation, RuleSet) {
     foot_neighbors_after_unlimbo(
         &mut sim.substrate,
         &sim.interner,
-        &sim.resolved_terrain,
-        &mut sim.overlay_grid,
+        &sim.map.resolved_terrain,
+        &mut sim.map.overlay_grid,
         1,
         &rules,
     );
@@ -220,10 +220,10 @@ fn accepted_chain_runs_sensor_callback_and_consumes_more_paid_points_in_same_obj
             })
             .collect(),
     );
-    *sim.path_grid = Some(std::sync::Arc::new(
+    *sim.map.path_grid = Some(std::sync::Arc::new(
         crate::sim::pathfinding::PathGrid::from_resolved_terrain(&terrain),
     ));
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
     // The fixture inserts its unit already placed, so no Unlimbo stamped it.
     add_unit_sensors_at_current(
         &sim.substrate.occupancy,
@@ -362,7 +362,7 @@ fn first_process_after_command_applies_raw_head_once_without_a_paid_point_and_af
                 sim.substrate.raw_cell_occupation.ground_bits(10, 9) & 0x20,
                 0
             );
-            install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+            install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
             sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
                 .expect("fixture object turn must complete");
             let entity = sim.substrate.entities.get(1).unwrap();
@@ -399,7 +399,7 @@ fn first_process_after_command_applies_raw_head_once_without_a_paid_point_and_af
                 0x20
             );
             sim.substrate.raw_cell_occupation.clear_ground(10, 9, 0x20);
-            install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+            install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
             sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
                 .expect("fixture object turn must complete");
             assert_eq!(
@@ -466,7 +466,7 @@ fn terminal_arrival_resets_owner_speed_before_next_accelerating_move() {
     let entity = sim.substrate.entities.get_mut(1).unwrap();
     entity.mover_facts.set_drive_accelerates_for_test(true);
     // The first Process after the order requests the route from the grid.
-    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
     sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
         .expect("fixture object turn must complete");
     assert_eq!(
@@ -500,7 +500,7 @@ fn ship_fresh_claim_survives_next_object_visit_and_snapshot() {
         true,
         &mut crate::sim::world::FrameEffects::default(),
     ));
-    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
     let ctx = techno_ai::ObjectAiCtx::default;
     sim.advance_live_object_turn(1, &rules, &mut ctx())
         .expect("fixture object turn must complete");
@@ -546,11 +546,11 @@ fn ordinary_default_passive_false_does_not_accept_a_chain() {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         crate::map::resolved_terrain::test_flat_ground_grid(32),
     );
     let entity = sim.substrate.entities.get_mut(1).unwrap();

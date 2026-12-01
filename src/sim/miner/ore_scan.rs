@@ -183,8 +183,8 @@ pub(crate) fn scan_for_tiberium(
         techno_scan_for_tiberium(
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             rules,
             overlay_registry,
             id,
@@ -206,9 +206,9 @@ pub(crate) fn scan_for_tiberium(
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             rules,
             overlay_registry,
@@ -614,8 +614,8 @@ mod tests {
             let input = &row["input"];
             let terrain = native::terrain(input);
             let mut sim = Simulation::new();
-            *sim.zone_grid = Some(native::zones(&terrain, row).into());
-            *sim.resolved_terrain = Some(terrain);
+            *sim.map.zone_grid = Some(native::zones(&terrain, row).into());
+            *sim.map.resolved_terrain = Some(terrain);
             sim.substrate
                 .entities
                 .insert(native::candidate(input, 1, "MINER"));
@@ -623,7 +623,7 @@ mod tests {
             let reach = harvest_reach(
                 &sim.substrate.entities,
                 &sim.interner,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &rules,
                 1,
             )
@@ -638,7 +638,7 @@ mod tests {
                 row["output"]["source_on_bridge"].as_bool().unwrap(),
                 "{input}: layer"
             );
-            let terrain = sim.resolved_terrain.as_ref().unwrap();
+            let terrain = sim.map.resolved_terrain.as_ref().unwrap();
             native::assert_dummy(
                 terrain,
                 &row["output"]["dummy_at_reach"],
@@ -647,6 +647,7 @@ mod tests {
             let cells = NativeCellQuery::canonical(terrain);
             let target = &row["clicked_cell"];
             let answer = sim
+                .map
                 .zone_grid
                 .as_ref()
                 .unwrap()

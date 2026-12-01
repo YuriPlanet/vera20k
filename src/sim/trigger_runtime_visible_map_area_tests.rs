@@ -54,14 +54,14 @@ fn trigger_action_40_normalizes_and_refreshes_authority_same_frame() {
     let mut terrain = flat_trigger_playfield_terrain(100, 100);
     terrain.recalc_playfield_attributes(initial_bounds);
     let path_grid = PathGrid::from_resolved_terrain(&terrain);
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
     rebuild_zone_grid(
         sim.playfield_bounds(),
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &path_grid,
     );
     install_map_triggers(&mut sim, &map);
@@ -75,6 +75,7 @@ fn trigger_action_40_normalizes_and_refreshes_authority_same_frame() {
     );
 
     let before_zone = sim
+        .map
         .zone_grid
         .as_ref()
         .and_then(|zones| zones.map_for(MovementZone::Normal))
@@ -82,7 +83,8 @@ fn trigger_action_40_normalizes_and_refreshes_authority_same_frame() {
         .zone_at(50, 50, MovementLayer::Ground);
     assert_ne!(before_zone, ZONE_INVALID);
     assert!(
-        !sim.resolved_terrain
+        !sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .cell(50, 50)
@@ -103,12 +105,12 @@ fn trigger_action_40_normalizes_and_refreshes_authority_same_frame() {
             off_108: 11,
         })
     );
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     assert!(terrain.cell(50, 50).unwrap().outside_playfield);
     assert_eq!(terrain.cell(50, 50).unwrap().zone_type, zone_class::OUTSIDE);
     assert!(!terrain.cell(85, 85).unwrap().outside_playfield);
     assert_eq!(terrain.cell(85, 85).unwrap().zone_type, zone_class::GROUND);
-    let zones = sim.zone_grid.as_ref().expect("zones rebuilt");
+    let zones = sim.map.zone_grid.as_ref().expect("zones rebuilt");
     let normal = zones.map_for(MovementZone::Normal).expect("normal zone");
     assert_eq!(normal.zone_at(50, 50, MovementLayer::Ground), ZONE_INVALID);
     assert_ne!(normal.zone_at(85, 85, MovementLayer::Ground), ZONE_INVALID);
@@ -173,7 +175,7 @@ fn action40_growth_fixture() -> (Simulation, Vec<(u16, u16)>) {
         .collect();
     sim.fog.set_width_for_test(100);
     sim.fog.set_height_for_test(100);
-    *sim.resolved_terrain = Some(flat_trigger_playfield_terrain(100, 100));
+    *sim.map.resolved_terrain = Some(flat_trigger_playfield_terrain(100, 100));
     (sim, added)
 }
 

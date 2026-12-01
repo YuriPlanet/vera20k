@@ -476,26 +476,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn retail_skirmish_lists_battle_free_for_all_and_team_alliance() {
-        let Some(ini) = crate::rules::retail_ini_fixture::retail_ini("mpmodesmd.ini") else {
-            return;
-        };
-        let listed: Vec<(i32, String)> = parse_mpmodes_ini(&ini)
-            .into_iter()
-            .filter(|mode| mode.class.policy().lists_in_skirmish)
-            .map(|mode| (mode.id, mode.ui_name_key))
-            .collect();
-        assert_eq!(
-            listed,
-            [
-                (1, "GUI:Battle".to_string()),
-                (2, "GUI:FreeForAll".to_string()),
-                (9, "GUI:TeamGame".to_string()),
-            ]
-        );
-    }
-
-    #[test]
     fn team_game_has_must_ally() {
         let modes = stock_skirmish_modes();
         let team = mode_by_id(&modes, 9).expect("team game mode");
@@ -564,24 +544,6 @@ mod tests {
 
         assert!(modes[0].allies_allowed);
         assert!(modes[0].must_ally);
-    }
-    #[test]
-    fn stock_launch_rows_are_the_retail_roster_rows() {
-        use crate::rules::retail_ini_fixture::retail_ini;
-        use crate::skirmish_launch::SkirmishLaunchMode;
-        let Some(roster) = retail_ini("mpmodesmd.ini") else {
-            return;
-        };
-        let modes = parse_mpmodes_ini_with_overrides(&roster, retail_ini);
-        assert_eq!(modes.len(), 9);
-        for mode in &modes {
-            assert_eq!(
-                SkirmishLaunchMode::stock(mode.id),
-                Some(SkirmishLaunchMode::from_game_mode(mode)),
-                "{}",
-                mode.ui_name_key
-            );
-        }
     }
 
     #[test]

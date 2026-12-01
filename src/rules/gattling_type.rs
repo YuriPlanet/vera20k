@@ -263,6 +263,7 @@ mod tests {
 
     /// Retail `[YTNK]` and `[YAGGUN]` through the production reader.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_gattling_tables() {
         let Some(rules) = crate::rules::retail_ini_fixture::retail_rulesmd_rules() else {
             return;

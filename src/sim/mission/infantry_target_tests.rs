@@ -39,11 +39,13 @@ fn target(label: &str) -> Option<TargetKind> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_infantry_target_assignment_matches_58_ordinary_original_rows() {
     compare_original_infantry_target_rows(TargetConsumer::ClassSetter);
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ordered_attack_uses_the_class_setter_for_46_original_infantry_rows() {
     // Event4C7467 calls virtual+3C8 before its destination setter. Replay
     // eligible positive target rows through the production command consumer;
@@ -59,6 +61,7 @@ fn reset_orders_to_guard_uses_class_setter_for_native_null_rows() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn open_topped_passenger_target_clear_uses_class_setter_for_native_null_rows() {
     // Original710550 walks the cargo head and calls each virtual+3C8 at71056C.
     // The saved class receiver rows bound this caller comparison; native full

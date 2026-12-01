@@ -171,6 +171,7 @@ fn strike_rows(payload: &Value) -> impl Iterator<Item = &Value> {
 /// the latch and pending bytes, Ammo, the ordered effects (queries, facings,
 /// shots, Scatters, destinations, Uncloak, draws) and the next Scenario draw.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_attack_state_rows() {
     let payload = oracle();
     let defaults = &payload["defaults"];
@@ -542,7 +543,7 @@ fn an_empty_fighter_lets_go_heads_for_its_edge_and_idles() {
             &mut sim.terrain_objects,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             vec![1],
         );
         let mut expected_rng = sim.scenario_rng.clone();

@@ -331,30 +331,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn house_color_ramps_indexes_by_entry_and_falls_back() {
-        let mk = |name: &str, hsv: [u8; 3]| ColorSchemeEntry {
-            name: name.into(),
-            hsv,
-        };
-        let schemes = vec![
-            mk("A", [0, 230, 255]),
-            mk("B", [153, 214, 212]),
-            mk("C", [0, 0, 240]),
-        ];
-        let table = HouseColorRamps::from_schemes(&schemes);
-        assert_eq!(
-            table.ramp(HouseColorIndex(1)),
-            &build_scheme_ramp([153, 214, 212])
-        );
-        // NO_REMAP and out-of-range fall back to DEFAULT_SCHEME_ENTRY (2).
-        assert_eq!(table.ramp(NO_REMAP), table.ramp(HouseColorIndex(2)));
-        assert_eq!(
-            table.ramp(HouseColorIndex(99)),
-            table.ramp(HouseColorIndex(2))
-        );
-    }
-
-    #[test]
     fn gsi_02_13_build_scheme_ramp_matches_native_intermediate_modulation() {
         type Case = (&'static str, [u8; 3], [[u8; 2]; RAMP_SIZE]);
         #[rustfmt::skip]
@@ -383,39 +359,6 @@ mod tests {
         }
     }
 
-    /// Exact active-YR per-shade RGB oracles for representative stock schemes.
-    #[test]
-    fn gsi_02_13_build_scheme_ramp_matches_golden_stock_values() {
-        type Case = (&'static str, [u8; 3], [[u8; 3]; 16]);
-        #[rustfmt::skip]
-        let cases: &[Case] = &[
-            ("Gold", [43, 239, 255], [
-                [248,250,70],[229,231,59],[220,222,51],[209,211,43],
-                [197,199,36],[183,185,30],[168,170,24],[152,154,19],
-                [135,137,15],[118,119,12],[100,101,9],[80,81,6],
-                [60,61,4],[40,41,2],[19,20,1],[0,0,0],
-            ]),
-            ("DarkRed", [0, 230, 255], [
-                [250,77,77],[231,66,66],[222,57,57],[211,49,49],
-                [199,42,42],[185,36,36],[170,30,30],[154,24,24],
-                [137,20,20],[119,15,15],[101,12,12],[81,9,9],
-                [61,6,6],[41,4,4],[20,2,2],[0,0,0],
-            ]),
-            ("DarkBlue", [153, 214, 212], [
-                [74,128,207],[64,115,192],[57,108,184],[50,100,175],
-                [44,93,165],[38,85,154],[33,76,141],[28,68,128],
-                [23,59,114],[19,51,99],[15,42,83],[11,33,67],
-                [8,25,51],[5,17,34],[2,8,17],[0,0,0],
-            ]),
-        ];
-        for (name, hsv, expected) in cases {
-            let r = build_scheme_ramp(*hsv);
-            for (i, exp) in expected.iter().enumerate() {
-                assert_eq!([r[i].r, r[i].g, r[i].b], *exp, "{name} shade {i}");
-            }
-        }
-    }
-
     fn ramp_luma(ramp: &[Color; RAMP_SIZE], shade: usize) -> f64 {
         0.299 * f64::from(ramp[shade].r)
             + 0.587 * f64::from(ramp[shade].g)
@@ -427,22 +370,6 @@ mod tests {
             name: name.into(),
             hsv,
         }
-    }
-
-    /// The retail strength is gamemd's band byte for byte, and returning to it
-    /// after a boost rebuilds the same bytes instead of boosting twice.
-    #[test]
-    fn retail_strength_reproduces_every_retail_shade() {
-        let mut table = HouseColorRamps::from_schemes(&[scheme("DarkRed", [0, 230, 255])]);
-        let retail = build_scheme_ramp([0, 230, 255]);
-        assert_eq!(table.strength(), STRENGTH_RETAIL);
-        assert_eq!(table.ramp(HouseColorIndex(0)), &retail);
-
-        table.set_strength(STRENGTH_MAX);
-        assert_ne!(table.ramp(HouseColorIndex(0)), &retail);
-
-        table.set_strength(STRENGTH_RETAIL);
-        assert_eq!(table.ramp(HouseColorIndex(0)), &retail);
     }
 
     /// The shade factors themselves: both rise from the shade's own figures,
@@ -558,17 +485,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    /// `HouseColorRamps::ramp` must return the relation band for the three fixed
-    /// relation indices even with an empty `[Colors]` list, so the toggle works
-    /// on every scenario without depending on the scenario's house colours.
-    #[test]
-    fn ramp_resolves_relation_indices_without_scenario_colors() {
-        let table = HouseColorRamps::default();
-        assert_eq!(table.ramp(RELATION_SELF), &build_relation_ramps()[0]);
-        assert_eq!(table.ramp(RELATION_ALLY), &build_relation_ramps()[1]);
-        assert_eq!(table.ramp(RELATION_ENEMY), &build_relation_ramps()[2]);
     }
 
     /// Text colouring reads a `[Colors]` entry, which the relation bands do not

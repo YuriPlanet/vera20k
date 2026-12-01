@@ -32,7 +32,7 @@ impl Simulation {
         {
             return;
         }
-        let terrain = self.resolved_terrain.as_ref().unwrap();
+        let terrain = self.map.resolved_terrain.as_ref().unwrap();
         let entities: Vec<_> = self
             .entities()
             .values()
@@ -103,10 +103,10 @@ impl Simulation {
 
 fn zone_snapshot(sim: &Simulation, name: &str) -> Value {
     super::bridge_test_evidence::navigation_snapshot(
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         sim.session.binary_frame(),
         sim.session.tick(),
         name,
@@ -151,7 +151,7 @@ fn capture_probe(
         .unwrap();
     let navigation_coord = foot_navigation_coordinate(
         &sim.substrate.entities,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         engineer,
     )
     .unwrap();
@@ -165,10 +165,11 @@ fn capture_probe(
         "team_present":sim.team_script_vm.team_for_member(engineer).is_some(),
         "navigation_coord":navigation_coord, "destination_coord":destination,
         "current_coord":crate::sim::movement::ground_pose::position_world_coord(&actor.position),
-        "allow_destination_fringe":foot_allows_outside_playfield(sim.playfield_bounds(), &sim.substrate.entities, &sim.session, &sim.team_script_vm, sim.resolved_terrain.as_ref(), engineer, object.is_train).unwrap(),
+        "allow_destination_fringe":foot_allows_outside_playfield(sim.playfield_bounds(), &sim.substrate.entities, &sim.session, &sim.team_script_vm, sim.map.resolved_terrain.as_ref(), engineer, object.is_train).unwrap(),
     });
     eprintln!("BRIDGE_ENGINEER_PROBE {name}: {query}");
     let before = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -181,8 +182,8 @@ fn capture_probe(
         &sim.interner,
         &sim.session,
         &sim.team_script_vm,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         engineer,
         destination,
         &resources.rules,
@@ -190,7 +191,7 @@ fn capture_probe(
     .unwrap();
     snapshot["queries"] = json!([{ "input":query, "connected":connected,
         "dummy_before":format!("{before:?}"),
-        "dummy_after":format!("{:?}",sim.resolved_terrain.as_ref().unwrap().shared_cell_dummy().snapshot()),
+        "dummy_after":format!("{:?}",sim.map.resolved_terrain.as_ref().unwrap().shared_cell_dummy().snapshot()),
     }]);
     snapshot
 }
@@ -232,7 +233,7 @@ fn retail_hills_engineer_cliff_start_is_rejected() {
         .unwrap()
     });
     assert!(!object_placement_scope_active(
-        *runtime.simulation.object_placement_scope_depth
+        runtime.simulation.object_placement_scope.depth()
     ));
     let bytes = GameSnapshot::save_validated(
         &runtime.simulation,
@@ -259,8 +260,8 @@ fn retail_hills_engineer_cliff_start_is_rejected() {
     let header = &scenario.map.header;
     let output = json!({
         "schema_version":1,"native_size":[header.width,header.height],
-        "width":scenario.sim().zone_grid.as_ref().unwrap().width(),
-        "height":scenario.sim().zone_grid.as_ref().unwrap().height(),
+        "width":scenario.sim().map.zone_grid.as_ref().unwrap().width(),
+        "height":scenario.sim().map.zone_grid.as_ref().unwrap().height(),
         "local_size":[header.local_left,header.local_top,header.local_width,header.local_height],
         "map_hash":format!("{:016x}",scenario.map.ini.content_hash()),
         "rules_hash":format!("{:016x}",scenario.runtime.resources.rules.simulation_config_hash()),
@@ -332,6 +333,7 @@ fn retail_hills_engineer_enters_hut_and_repairs() {
     let start = (66, 76);
     let cell = runtime
         .simulation
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -421,6 +423,7 @@ fn retail_hills_engineer_enters_hut_and_repairs() {
         }
         repaired = runtime
             .simulation
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -503,12 +506,18 @@ fn engineer_navigation_state(actor: &crate::sim::game_entity::GameEntity) -> Val
 }
 
 fn assert_repaired_hills_authorities(sim: &Simulation, engineer: u64, hut: u64) {
-    let bridges = sim.bridge_state.as_ref().unwrap();
+    let bridges = sim.map.bridge_state.as_ref().unwrap();
     assert_eq!(
-        sim.zone_grid.as_ref().unwrap().bridge_records(),
+        sim.map.zone_grid.as_ref().unwrap().bridge_records(),
         bridges.endpoint_records()
     );
-    let cell = sim.resolved_terrain.as_ref().unwrap().cell(64, 69).unwrap();
+    let cell = sim
+        .map
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .cell(64, 69)
+        .unwrap();
     assert!(cell.bridge_facts.has_structural_bridge());
     assert!(
         sim.path_grid()
@@ -530,7 +539,12 @@ fn assert_repaired_hills_authorities(sim: &Simulation, engineer: u64, hut: u64) 
     // Original constructor25 writes raw100/state9 on non-anchor side cells
     // while leaving their own overlay at -1; only the center carries25.
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(64, 69).overlay_id,
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(64, 69)
+            .overlay_id,
         None
     );
     assert!(

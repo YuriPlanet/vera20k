@@ -152,6 +152,8 @@ pub(crate) use mission_target::{
 };
 #[path = "coordinate_move.rs"]
 mod coordinate_move;
+use crate::sim::movement::infantry_action::foot_play_idle_animation;
+use crate::sim::world::WorldMap;
 #[cfg(all(test, tests_sim_t_z))]
 pub(super) use coordinate_move::team_quarry_mission;
 pub(super) use coordinate_move::team_quarry_threat;
@@ -287,8 +289,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 team_id,
                 None,
                 rules,
@@ -320,8 +322,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 team_id,
                 None,
                 rules,
@@ -403,7 +405,7 @@ impl Simulation {
             4 => {
                 if first {
                     let target = canonical_team_cell(
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         (
                             (action.argument % 128) as i16,
                             (action.argument / 128) as i16,
@@ -421,8 +423,8 @@ impl Simulation {
                         &self.house_alliances,
                         &mut self.team_script_vm,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         team_id,
                         Some(target),
                         rules,
@@ -458,7 +460,7 @@ impl Simulation {
                                 &self.terrain_objects,
                                 &mut self.scenario_rng,
                                 &self.fog,
-                                self.resolved_terrain.as_ref(),
+                                self.map.resolved_terrain.as_ref(),
                                 origin.target_kind(),
                                 viewer,
                             )
@@ -478,8 +480,8 @@ impl Simulation {
                         &self.house_alliances,
                         &mut self.team_script_vm,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         team_id,
                         target,
                         rules,
@@ -502,7 +504,7 @@ impl Simulation {
                     &mut self.trigger_effects,
                     &mut self.sound_events,
                     &mut self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     &self.super_weapons,
                     crate::sim::world::PlayerOutcomeRequest::Flag {
                         kind: if action.action_id == 7 {
@@ -558,7 +560,30 @@ impl Simulation {
                     .get(&team_id)
                     .and_then(|team| team.members().next());
                 while let Some(current) = member {
-                    self.foot_play_idle_animation(current, action.argument, rules, frame_effects);
+                    foot_play_idle_animation(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &self.team_script_vm,
+                        &self.houses,
+                        &self.map,
+                        &self.ares_firestorm,
+                        &self.trigger_runtime,
+                        current,
+                        action.argument,
+                        rules,
+                    );
+                    self.apply_call_follow_ups(rules, frame_effects);
                     member = self
                         .team_script_vm
                         .teams
@@ -623,11 +648,11 @@ impl Simulation {
                             &self.substrate.entities,
                             &self.substrate.voxel_anims,
                             &self.terrain_objects,
-                            self.resolved_terrain.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
                             zone,
                         )
                     });
-                if let (Some(coord), Some(terrain)) = (coord, self.resolved_terrain.as_ref()) {
+                if let (Some(coord), Some(terrain)) = (coord, self.map.resolved_terrain.as_ref()) {
                     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
                     let ground =
                         crate::sim::movement::ground_pose::query_ground_height(&cells, coord)
@@ -983,7 +1008,7 @@ impl Simulation {
                         &mut self.sound_events,
                         &mut self.lighting_sources,
                         &mut self.houses,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         &mut self.power_states,
                         &mut self.lightning_storm,
                         &self.psychic_dominator,
@@ -1067,10 +1092,10 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &mut self.team_script_vm,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 team_id,
@@ -1091,8 +1116,8 @@ impl Simulation {
                 &mut self.trigger_effects,
                 &mut self.team_script_vm,
                 &mut self.houses,
-                &self.path_grid,
-                &self.resolved_terrain,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
                 &mut self.dirty_cells,
                 &mut self.power_states,
                 &self.trigger_runtime,
@@ -1175,8 +1200,8 @@ impl Simulation {
                             &self.session,
                             &self.house_alliances,
                             &self.houses,
-                            self.resolved_terrain.as_ref(),
-                            self.overlay_grid.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
+                            self.map.overlay_grid.as_ref(),
                             member,
                             rules,
                         ),
@@ -1189,8 +1214,8 @@ impl Simulation {
                             &self.house_alliances,
                             &mut self.lifecycle_test_events,
                             &self.houses,
-                            self.resolved_terrain.as_ref(),
-                            self.overlay_grid.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
+                            self.map.overlay_grid.as_ref(),
                             &self.ares_tunnels,
                             member,
                             rules,
@@ -1206,8 +1231,8 @@ impl Simulation {
                             &self.session,
                             &self.house_alliances,
                             &self.houses,
-                            self.resolved_terrain.as_ref(),
-                            self.overlay_grid.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
+                            self.map.overlay_grid.as_ref(),
                             member,
                             rules,
                         ),
@@ -1274,7 +1299,7 @@ impl Simulation {
                     .unwrap_or_default();
                 for member in members {
                     let Some(cell) = self.substrate.entities.get(member).map(|entity| {
-                        let coord = object_get_coords(entity, self.resolved_terrain.as_ref());
+                        let coord = object_get_coords(entity, self.map.resolved_terrain.as_ref());
                         ((coord.x / 256) as i16 as u16, (coord.y / 256) as i16 as u16)
                     }) else {
                         continue;
@@ -1286,8 +1311,8 @@ impl Simulation {
                         &self.session,
                         &mut self.scenario_rng,
                         &self.substrate,
-                        &mut self.resolved_terrain,
-                        &mut self.overlay_grid,
+                        &mut self.map.resolved_terrain,
+                        &mut self.map.overlay_grid,
                         &mut self.dirty_cells,
                         cell,
                         rules,
@@ -1421,7 +1446,7 @@ impl Simulation {
                     &self.session,
                     &mut self.scenario_rng,
                     &mut self.team_script_vm,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     &mut self.trigger_runtime,
                     team_type,
                     owner,
@@ -1706,7 +1731,7 @@ impl Simulation {
                 log::warn!("Team {team_id} script3 names invalid waypoint {waypoint}");
                 return;
             };
-            let target = canonical_team_cell(self.resolved_terrain.as_ref(), cell);
+            let target = canonical_team_cell(self.map.resolved_terrain.as_ref(), cell);
             team_assign_mission_target(
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
@@ -1719,8 +1744,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 team_id,
                 Some(target),
                 rules,
@@ -1730,7 +1755,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 &self.session,
                 &self.team_script_vm,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 team_id,
             ) {
                 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
@@ -1748,8 +1773,8 @@ impl Simulation {
                     &self.house_alliances,
                     &self.team_script_vm,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     leader,
                     cell,
@@ -1773,10 +1798,10 @@ impl Simulation {
                         &self.substrate.raw_cell_occupation,
                         &self.substrate.entities,
                         &self.terrain_objects,
-                        self.zone_grid.as_ref(),
-                        self.path_grid.as_deref(),
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.zone_grid.as_ref(),
+                        self.map.path_grid.as_deref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         self.session.binary_frame(),
                         (i32::from(cell.0), i32::from(cell.1)),
                         NearbyArgs::plain(
@@ -1792,8 +1817,8 @@ impl Simulation {
                     .map_or((0, 0), |(x, y)| (x as i16, y as i16));
                 }
             }
-            let target =
-                (cell != (0, 0)).then(|| canonical_team_cell(self.resolved_terrain.as_ref(), cell));
+            let target = (cell != (0, 0))
+                .then(|| canonical_team_cell(self.map.resolved_terrain.as_ref(), cell));
             team_assign_mission_target(
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
@@ -1806,8 +1831,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 team_id,
                 target,
                 rules,
@@ -1922,7 +1947,7 @@ impl Simulation {
         // Scenario68BCE0 resolves even a missing/out-of-range waypoint to
         // CellStruct::Empty before asking the existing canonical Map owner.
         let waypoint_target = canonical_team_cell(
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.waypoint_cell(waypoint).unwrap_or((0, 0)),
         );
         if first {
@@ -1938,8 +1963,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 team_id,
                 Some(waypoint_target),
                 rules,
@@ -1968,8 +1993,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 team_id,
                 Some(waypoint_target),
                 rules,
@@ -2006,10 +2031,10 @@ impl Simulation {
                         &self.team_script_vm,
                         &self.houses,
                         &mut self.scan_batch,
-                        self.zone_grid.as_ref(),
-                        self.path_grid.as_deref(),
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.zone_grid.as_ref(),
+                        self.map.path_grid.as_deref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         &self.power_states,
                         rules,
                         registry,
@@ -2026,7 +2051,7 @@ impl Simulation {
                         || focus.is_none_or(|focus| {
                             !NavTargetRef::from(focus.target_kind()).same_pointer(
                                 waypoint_target.target_kind().into(),
-                                self.resolved_terrain.as_ref(),
+                                self.map.resolved_terrain.as_ref(),
                             )
                         })
                     {
@@ -2042,8 +2067,8 @@ impl Simulation {
                             &self.house_alliances,
                             &mut self.team_script_vm,
                             &self.houses,
-                            self.resolved_terrain.as_ref(),
-                            self.overlay_grid.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
+                            self.map.overlay_grid.as_ref(),
                             team_id,
                             threat.map(TeamTarget::from),
                             rules,
@@ -2170,7 +2195,7 @@ impl Simulation {
                     &self.substrate.entities,
                     &self.substrate.voxel_anims,
                     &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     entity,
                     zone,
                 ) > stray.wrapping_mul(2)
@@ -2181,7 +2206,7 @@ impl Simulation {
                         &mut self.substrate.entities,
                         &self.interner,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         self.session.binary_frame(),
                         member,
                         MissionType::Move,
@@ -2196,8 +2221,8 @@ impl Simulation {
                         &self.session,
                         &self.house_alliances,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         member,
                         zone,
                         rules,
@@ -2208,7 +2233,7 @@ impl Simulation {
                         &mut self.substrate.entities,
                         &self.interner,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         self.session.binary_frame(),
                         member,
                         MissionType::Move,
@@ -2219,7 +2244,7 @@ impl Simulation {
                             &self.substrate.entities,
                             &self.substrate.voxel_anims,
                             &self.terrain_objects,
-                            self.resolved_terrain.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
                             zone,
                         )
                     });
@@ -2232,8 +2257,8 @@ impl Simulation {
                         &self.session,
                         &self.house_alliances,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         member,
                         cell,
                         rules,
@@ -2260,7 +2285,7 @@ impl Simulation {
                 &mut self.substrate.entities,
                 &self.interner,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 self.session.binary_frame(),
                 member,
                 MissionId::from_raw(mission),
@@ -2275,8 +2300,8 @@ impl Simulation {
                 &self.session,
                 &self.house_alliances,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 member,
                 rules,
             );
@@ -2290,8 +2315,8 @@ impl Simulation {
                 &self.session,
                 &self.house_alliances,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 member,
                 None,
                 rules,
@@ -2421,7 +2446,7 @@ impl Simulation {
                         &mut self.substrate.entities,
                         &self.interner,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         self.session.binary_frame(),
                         member,
                         MissionType::Enter,
@@ -2436,8 +2461,8 @@ impl Simulation {
                         &self.session,
                         &self.house_alliances,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         member,
                         rules,
                     );
@@ -2451,8 +2476,8 @@ impl Simulation {
                         &self.session,
                         &self.house_alliances,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         member,
                         Some(TeamTarget::Object(transport)),
                         rules,
@@ -2474,7 +2499,7 @@ impl Simulation {
                 // Team6ED44C..6ED47C: raw Location -> ONE Map565730 lookup,
                 // then SetArchiveTarget. Object+1BC would query twice.
                 let physical = position_world_coord(&entity.position);
-                let (x, y) = self.resolved_terrain.as_ref().map_or(
+                let (x, y) = self.map.resolved_terrain.as_ref().map_or(
                     ((physical.x / 256) as i16, (physical.y / 256) as i16),
                     |terrain| {
                         let cells = NativeCellQuery::canonical(terrain);
@@ -2572,7 +2597,7 @@ impl Simulation {
                     continue;
                 }
                 unloaded = false;
-                let coords = object_get_coords(entity, self.resolved_terrain.as_ref());
+                let coords = object_get_coords(entity, self.map.resolved_terrain.as_ref());
                 let on_building = self
                     .substrate
                     .occupancy
@@ -2596,8 +2621,8 @@ impl Simulation {
                     &self.session,
                     &self.house_alliances,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     member,
                     None,
                     rules,
@@ -2612,8 +2637,8 @@ impl Simulation {
                     &self.session,
                     &self.house_alliances,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     member,
                     rules,
                 );
@@ -2623,7 +2648,7 @@ impl Simulation {
                     &mut self.substrate.entities,
                     &self.interner,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     member,
                     MissionType::Unload,
@@ -2676,8 +2701,8 @@ impl Simulation {
                         &self.session,
                         &self.house_alliances,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         member,
                         rules,
                     );
@@ -2697,8 +2722,8 @@ impl Simulation {
                         &self.session,
                         &self.house_alliances,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         member,
                         archive,
                         rules,
@@ -2709,7 +2734,7 @@ impl Simulation {
                         &mut self.substrate.entities,
                         &self.interner,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         self.session.binary_frame(),
                         member,
                         MissionType::Move,
@@ -2719,7 +2744,7 @@ impl Simulation {
                         &mut self.substrate,
                         &self.interner,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         self.session.binary_frame(),
                         member,
                         rules,
@@ -2750,8 +2775,8 @@ impl Simulation {
                         &self.session,
                         &self.house_alliances,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         member,
                         rules,
                     );
@@ -2765,8 +2790,8 @@ impl Simulation {
                         &self.session,
                         &self.house_alliances,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         member,
                         None,
                         rules,
@@ -2850,11 +2875,11 @@ impl Simulation {
                     &mut self.substrate,
                     &self.interner,
                     &mut self.lifecycle_test_events,
-                    &mut self.zone_grid,
-                    &mut self.path_grid,
-                    &self.structure_navigation_cells,
-                    &mut self.resolved_terrain,
-                    &mut self.overlay_grid,
+                    &mut self.map.zone_grid,
+                    &mut self.map.path_grid,
+                    &self.map.structure_navigation_cells,
+                    &mut self.map.resolved_terrain,
+                    &mut self.map.overlay_grid,
                     member,
                     rules,
                     registry,
@@ -2870,8 +2895,8 @@ impl Simulation {
                     &self.session,
                     &self.debug_tools,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     rules,
                     registry,
                     building,
@@ -2891,7 +2916,7 @@ impl Simulation {
                         &self.terrain_objects,
                         &self.house_alliances,
                         &self.houses,
-                        self.overlay_grid.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         rules,
                         building,
                         cell,
@@ -2908,11 +2933,11 @@ impl Simulation {
                     &self.fog,
                     &mut self.lifecycle_test_events,
                     &mut self.houses,
-                    &mut self.zone_grid,
-                    &mut self.path_grid,
-                    &self.structure_navigation_cells,
-                    &mut self.resolved_terrain,
-                    &mut self.overlay_grid,
+                    &mut self.map.zone_grid,
+                    &mut self.map.path_grid,
+                    &self.map.structure_navigation_cells,
+                    &mut self.map.resolved_terrain,
+                    &mut self.map.overlay_grid,
                     &mut self.power_states,
                     &self.trigger_runtime,
                     member,
@@ -2929,8 +2954,8 @@ impl Simulation {
                         &self.session,
                         &self.house_alliances,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         member,
                         None,
                         rules,
@@ -2945,8 +2970,8 @@ impl Simulation {
                         &self.session,
                         &self.house_alliances,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         member,
                         rules,
                     );
@@ -2956,7 +2981,7 @@ impl Simulation {
                         &mut self.substrate.entities,
                         &self.interner,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         self.session.binary_frame(),
                         member,
                         MissionType::Unload,
@@ -2969,7 +2994,7 @@ impl Simulation {
                     &mut self.substrate.entities,
                     &self.interner,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     member,
                     MissionType::Unload,
@@ -3058,6 +3083,7 @@ impl Simulation {
             let enemy = crate::sim::house_state::house_state_for_owner_id(&self.houses, owner)
                 .and_then(|house| house.enemy_house());
             let cells = self
+                .map
                 .resolved_terrain
                 .as_ref()
                 .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
@@ -3080,7 +3106,27 @@ impl Simulation {
             let seed = regroup_seed_cell(own, enemy, distance, || {
                 self.scenario_rng.next_range_i32_inclusive(0, 255)
             });
-            self.team_assign_gather_cell(team_id, seed, speed_type, rules, frame_effects);
+            team_assign_gather_cell(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &mut self.team_script_vm,
+                &self.houses,
+                &self.map,
+                team_id,
+                seed,
+                speed_type,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         self.team_coordinate_move(team_id, rules, registry, frame_effects);
     }
@@ -3121,6 +3167,7 @@ impl Simulation {
             let enemy = crate::sim::house_state::house_state_for_owner_id(&self.houses, owner)?
                 .enemy_house()?;
             let cells = self
+                .map
                 .resolved_terrain
                 .as_ref()
                 .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
@@ -3153,57 +3200,11 @@ impl Simulation {
             }
             return;
         };
-        self.team_assign_gather_cell(team_id, seed, speed_type, rules, frame_effects);
-        self.team_coordinate_move(team_id, rules, registry, frame_effects);
-    }
-
-    /// Actions 53 and 54's mission target (`0x006EF947..0x006EF9AB`,
-    /// `0x006EFBEE..0x006EFC59`, the same FNPC arguments): the passable 3x3
-    /// area nearest `seed` for the leader's `speed_type`, or the cell
-    /// `(0, 0)` without one.
-    fn team_assign_gather_cell(
-        &mut self,
-        team_id: u64,
-        seed: (i32, i32),
-        speed_type: Option<crate::rules::locomotor_type::SpeedType>,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let cell = speed_type
-            .and_then(|speed_type| {
-                nearby_passable_cell(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
-                    self.session.binary_frame(),
-                    seed,
-                    NearbyArgs::plain(
-                        PassabilityArgs {
-                            speed_type,
-                            required_zone_id: None,
-                            movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
-                            bridge_aware_zone: false,
-                        },
-                        NearbyFootprint::new(3, 3),
-                    ),
-                )
-            })
-            .unwrap_or((0, 0));
-        // Gather53/54: Map5657A0 at6EF99F/6EFC4F precedes the setter.
-        let target = canonical_team_cell(
-            self.resolved_terrain.as_ref(),
-            (cell.0 as i16, cell.1 as i16),
-        );
-        team_assign_mission_target(
+        team_assign_gather_cell(
             self.playfield_bounds(),
+            self.playfield_size_height(),
             &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
             &mut self.substrate.entities,
             &mut self.substrate.call_follow_ups,
             &self.substrate.voxel_anims,
@@ -3213,15 +3214,94 @@ impl Simulation {
             &self.house_alliances,
             &mut self.team_script_vm,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            &self.map,
             team_id,
-            Some(target),
+            seed,
+            speed_type,
             rules,
         );
         self.apply_call_follow_ups(rules, frame_effects);
+        self.team_coordinate_move(team_id, rules, registry, frame_effects);
     }
+}
 
+/// Actions 53 and 54's mission target (`0x006EF947..0x006EF9AB`,
+/// `0x006EFBEE..0x006EFC59`, the same FNPC arguments): the passable 3x3
+/// area nearest `seed` for the leader's `speed_type`, or the cell
+/// `(0, 0)` without one.
+fn team_assign_gather_cell(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    teams: &mut TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    team_id: u64,
+    seed: (i32, i32),
+    speed_type: Option<crate::rules::locomotor_type::SpeedType>,
+    rules: &RuleSet,
+) {
+    let cell = speed_type
+        .and_then(|speed_type| {
+            nearby_passable_cell(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                raw_occupation,
+                &*entities,
+                terrain_objects,
+                map.zone_grid.as_ref(),
+                map.path_grid.as_deref(),
+                map.resolved_terrain.as_ref(),
+                map.overlay_grid.as_ref(),
+                session.binary_frame(),
+                seed,
+                NearbyArgs::plain(
+                    PassabilityArgs {
+                        speed_type,
+                        required_zone_id: None,
+                        movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+                        bridge_aware_zone: false,
+                    },
+                    NearbyFootprint::new(3, 3),
+                ),
+            )
+        })
+        .unwrap_or((0, 0));
+    // Gather53/54: Map5657A0 at6EF99F/6EFC4F precedes the setter.
+    let target = canonical_team_cell(
+        map.resolved_terrain.as_ref(),
+        (cell.0 as i16, cell.1 as i16),
+    );
+    team_assign_mission_target(
+        playfield_bounds,
+        occupancy,
+        &mut *entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        &mut *teams,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        team_id,
+        Some(target),
+        rules,
+    );
+}
+
+impl Simulation {
     /// Script action 58 (`0x006EE5C0`), move to own building: on its first
     /// frame the team's mission target becomes a passable cell (FNPC, in the
     /// leader's zone) nearest the top-left cell of the leader's house's
@@ -3255,7 +3335,7 @@ impl Simulation {
             && let Some(building) = team_find_own_building(
                 &self.substrate.entities,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 leader,
                 argument,
             )
@@ -3267,10 +3347,10 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.interner,
                 &self.terrain_objects,
-                self.zone_grid.as_ref(),
-                self.path_grid.as_deref(),
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                self.map.path_grid.as_deref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 self.session.binary_frame(),
                 leader,
                 building,
@@ -3279,7 +3359,7 @@ impl Simulation {
         {
             // TeamMoveToOwnBuilding6EE7B9 resolves the returned CellStruct.
             let target = canonical_team_cell(
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 (cell.0 as i16, cell.1 as i16),
             );
             team_assign_mission_target(
@@ -3294,8 +3374,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 team_id,
                 Some(target),
                 rules,
@@ -3442,7 +3522,7 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.terrain_objects,
                 &self.session,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 waypoint,
             )
             .map(|(target, blocker)| match blocker {
@@ -3463,8 +3543,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 team_id,
                 target,
                 rules,
@@ -3495,8 +3575,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 team_id,
                 None,
                 rules,
@@ -3528,7 +3608,7 @@ impl Simulation {
             let target = self
                 .session
                 .waypoint_cell(waypoint)
-                .map(|cell| canonical_team_cell(self.resolved_terrain.as_ref(), cell));
+                .map(|cell| canonical_team_cell(self.map.resolved_terrain.as_ref(), cell));
             team_assign_mission_target(
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
@@ -3541,8 +3621,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 team_id,
                 target,
                 rules,
@@ -3556,7 +3636,7 @@ impl Simulation {
             Some(target @ TeamTarget::Cell { .. }) => {
                 let cell = target
                     .target_kind()
-                    .tarcom_cell(self.resolved_terrain.as_ref())
+                    .tarcom_cell(self.map.resolved_terrain.as_ref())
                     .expect("a retained Cell has a coordinate");
                 let Some(BlockingObject::Entity(object) | BlockingObject::Terrain(object)) =
                     find_blocking_object(
@@ -3581,8 +3661,8 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.team_script_vm,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     team_id,
                     Some(TeamTarget::Object(object)),
                     rules,
@@ -3603,8 +3683,8 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.team_script_vm,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     team_id,
                     None,
                     rules,
@@ -3679,7 +3759,7 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.terrain_objects,
                 &self.session,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 waypoint,
             )
             .and_then(|(_, blocker)| {
@@ -3704,8 +3784,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 team_id,
                 target,
                 rules,
@@ -3739,8 +3819,8 @@ impl Simulation {
             &self.house_alliances,
             &mut self.team_script_vm,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             team_id,
             None,
             rules,
@@ -3795,10 +3875,10 @@ impl Simulation {
                 &self.team_script_vm,
                 &self.houses,
                 &mut self.scan_batch,
-                self.zone_grid.as_ref(),
-                self.path_grid.as_deref(),
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                self.map.path_grid.as_deref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 &self.power_states,
                 team_id,
                 leader,
@@ -3818,8 +3898,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 team_id,
                 target.map(TeamTarget::from),
                 rules,
@@ -3913,7 +3993,7 @@ impl Simulation {
                 &self.house_alliances,
                 &self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 team_id,
                 unit,
                 argument,
@@ -3931,8 +4011,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 team_id,
                 Some(TeamTarget::Object(building)),
                 rules,
@@ -3967,8 +4047,8 @@ impl Simulation {
             &self.house_alliances,
             &mut self.team_script_vm,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             team_id,
             None,
             rules,
@@ -4010,7 +4090,7 @@ impl Simulation {
                 &self.house_alliances,
                 &self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 team_id,
                 unit,
                 argument,
@@ -4023,10 +4103,10 @@ impl Simulation {
                     &self.substrate.entities,
                     &self.interner,
                     &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    self.map.path_grid.as_deref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     self.session.binary_frame(),
                     unit,
                     building,
@@ -4034,7 +4114,7 @@ impl Simulation {
                 )
                 //TeamMoveToBuilding6EE583 selects the Cell pointer.
                 .map(|(x, y)| {
-                    canonical_team_cell(self.resolved_terrain.as_ref(), (x as i16, y as i16))
+                    canonical_team_cell(self.map.resolved_terrain.as_ref(), (x as i16, y as i16))
                 });
                 team_assign_mission_target(
                     self.playfield_bounds(),
@@ -4048,8 +4128,8 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.team_script_vm,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     team_id,
                     target,
                     rules,
@@ -4218,8 +4298,8 @@ impl Simulation {
                 &self.house_alliances,
                 &self.active_wave_links,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 &self.power_states,
                 rules,
                 leader,
@@ -4284,7 +4364,7 @@ impl Simulation {
                         &mut self.substrate.entities,
                         &self.interner,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         self.session.binary_frame(),
                         member,
                         MissionType::Capture,
@@ -4299,8 +4379,8 @@ impl Simulation {
                         &self.session,
                         &self.house_alliances,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         member,
                         target,
                         rules,
@@ -4326,7 +4406,7 @@ impl Simulation {
                         &self.houses,
                         &self.ares_tunnels,
                         &self.terrain_objects,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         self.session.binary_frame(),
                         &mut self.lifecycle_test_events,
                         member,
@@ -4338,7 +4418,7 @@ impl Simulation {
                         &mut self.substrate.entities,
                         &self.interner,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         self.session.binary_frame(),
                         member,
                         MissionType::Attack,
@@ -4353,8 +4433,8 @@ impl Simulation {
                         &self.session,
                         &self.house_alliances,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         member,
                         rules,
                     );
@@ -4368,8 +4448,8 @@ impl Simulation {
                         &self.session,
                         &self.house_alliances,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         member,
                         None,
                         rules,
@@ -4390,8 +4470,8 @@ impl Simulation {
                         &self.session,
                         &self.house_alliances,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         member,
                         target,
                         rules,

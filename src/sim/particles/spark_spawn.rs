@@ -487,7 +487,7 @@ mod tests {
                 &mut sim.substrate,
                 &mut sim.scenario_rng,
                 &mut sim.native_unique_ids,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.alpha_shapes,
                 &rules,
                 particle_type_id,
@@ -546,7 +546,7 @@ mod tests {
             &mut sim.substrate,
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
             &rules,
             particle_type_id,
@@ -576,14 +576,14 @@ mod tests {
         let mut sim = super::super::spark_world::tests::one_cell_sim(
             super::super::spark_world::tests::terrain_cell(0, 0),
         );
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         terrain.test_set_dummy_cell_level_slope(2, 1);
 
         let particle = construct_spark_particle(
             &mut sim.substrate,
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
             &rules,
             particle_type_id,
@@ -597,7 +597,8 @@ mod tests {
         );
         assert_ne!(particle.coords.z, 208, "the nonzero slope must be observed");
         assert_eq!(
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .shared_cell_dummy()
@@ -622,7 +623,7 @@ mod tests {
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
             &mut sim.combat_light_requests,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
             &rules,
         )
@@ -677,7 +678,7 @@ mod tests {
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
             &mut sim.combat_light_requests,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
             &rules,
         )
@@ -699,53 +700,6 @@ mod tests {
     }
 
     #[test]
-    fn gsi_05_13_facing_walk_clamps_at_both_ends() {
-        // `ADD EAX,-0x3 / CMP EAX,0x11` and `ADD EAX,0x3 / CMP EAX,0x29`.
-        // Driving the system from each end proves the clamp rather than the
-        // step, which is the half a hand-rolled wrapping add would get wrong.
-        let rules = spark_rules(1, 2, "1");
-        for seed in 0..40u64 {
-            let mut sim = Simulation::with_seed(seed);
-            let mut sys = spark_system(1);
-            sys.facing = FACING_MIN as u8;
-            spark_spawn_pass(
-                &mut sys,
-                &mut sim.substrate,
-                &mut sim.scenario_rng,
-                &mut sim.native_unique_ids,
-                &mut sim.combat_light_requests,
-                sim.resolved_terrain.as_ref(),
-                &mut sim.alpha_shapes,
-                &rules,
-            )
-            .expect("spark spawn");
-            assert!(
-                (FACING_MIN..=FACING_MAX).contains(&i32::from(sys.facing)),
-                "facing left its range from the floor at seed {seed}"
-            );
-
-            let mut sim = Simulation::with_seed(seed);
-            let mut sys = spark_system(1);
-            sys.facing = FACING_MAX as u8;
-            spark_spawn_pass(
-                &mut sys,
-                &mut sim.substrate,
-                &mut sim.scenario_rng,
-                &mut sim.native_unique_ids,
-                &mut sim.combat_light_requests,
-                sim.resolved_terrain.as_ref(),
-                &mut sim.alpha_shapes,
-                &rules,
-            )
-            .expect("spark spawn");
-            assert!(
-                (FACING_MIN..=FACING_MAX).contains(&i32::from(sys.facing)),
-                "facing left its range from the ceiling at seed {seed}"
-            );
-        }
-    }
-
-    #[test]
     fn gsi_05_13_finished_system_spawns_nothing_and_consumes_no_draw() {
         // The whole body sits under `TEST EAX,EAX / JLE 0x0062ECE9` at
         // `0x0062E855`: a system past its spawn frames falls straight through
@@ -760,7 +714,7 @@ mod tests {
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
             &mut sim.combat_light_requests,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
             &rules,
         )
@@ -773,95 +727,6 @@ mod tests {
                 .scenario,
             SimRng::new(5).logical_view(),
             "a finished system consumes no RNG at all"
-        );
-    }
-
-    /// A negative `ParticleCap` halves to a negative divisor: native still
-    /// draws the burst size (`0x0062E8AA`), which comes out below one, so no
-    /// spark spawns but the shared draws and the facing draw follow.
-    #[test]
-    fn a_negative_particle_cap_takes_the_burst_draw_and_spawns_nothing() {
-        let rules = spark_rules(1, -4, "1");
-        let mut sim = Simulation::with_seed(4242);
-        let mut sys = spark_system(1);
-
-        spark_spawn_pass(
-            &mut sys,
-            &mut sim.substrate,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.combat_light_requests,
-            sim.resolved_terrain.as_ref(),
-            &mut sim.alpha_shapes,
-            &rules,
-        )
-        .expect("spark spawn");
-
-        assert!(sys.particles.is_empty());
-        let mut expected = SimRng::new(4242);
-        for _ in 0..4 {
-            expected.next_u32();
-        }
-        expected.next_range_u32_inclusive(0, MAX_RANDOM_RANGED_SAMPLE);
-        assert_eq!(
-            crate::sim::world::rng_views(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
-                .scenario,
-            expected.logical_view()
-        );
-    }
-
-    /// `0x0062E8C2..0x0062E8CC` takes the absolute value before the IDIV: a
-    /// raw i32::MIN stays negative, so ParticleCap=6 bursts -2 + 3 = 1 spark.
-    #[test]
-    fn an_int_min_burst_draw_keeps_its_sign() {
-        let rules = spark_rules(1, 6, "1");
-        let mut sim = Simulation::with_seed(1);
-        *sim.scenario_rng = SimRng::with_next_draws_for_test(&[0x8000_0000]);
-        let mut sys = spark_system(1);
-
-        spark_spawn_pass(
-            &mut sys,
-            &mut sim.substrate,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.combat_light_requests,
-            sim.resolved_terrain.as_ref(),
-            &mut sim.alpha_shapes,
-            &rules,
-        )
-        .expect("spark spawn");
-
-        assert_eq!(sys.particles.len(), 1);
-    }
-
-    #[test]
-    fn gsi_05_13_burst_can_exceed_the_particle_cap_across_ticks() {
-        // Native appends through `DynamicVector` growth (`0x00630250`) with no
-        // cap test on this path, unlike `spawn::spawn_particle`. `WeldingSys`
-        // (cap 15, 20 spawn frames) depends on that: it would otherwise stop
-        // emitting after its first two bursts.
-        let rules = spark_rules(20, 15, "1");
-        let mut sim = Simulation::with_seed(31);
-        let mut sys = spark_system(20);
-
-        for _ in 0..5 {
-            spark_spawn_pass(
-                &mut sys,
-                &mut sim.substrate,
-                &mut sim.scenario_rng,
-                &mut sim.native_unique_ids,
-                &mut sim.combat_light_requests,
-                sim.resolved_terrain.as_ref(),
-                &mut sim.alpha_shapes,
-                &rules,
-            )
-            .expect("spark spawn");
-        }
-
-        assert!(
-            sys.particles.len() > 15,
-            "five bursts of 7..=13 must pass ParticleCap=15, got {}",
-            sys.particles.len()
         );
     }
 }

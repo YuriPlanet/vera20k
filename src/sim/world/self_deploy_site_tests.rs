@@ -40,9 +40,9 @@ fn an_mcv_offers_no_deploy_where_its_yard_cannot_stand() {
         &sim.session,
         &sim.debug_tools,
         &sim.houses,
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         mcv,
         rules,
         None
@@ -60,8 +60,8 @@ fn an_mcv_offers_no_deploy_where_its_yard_cannot_stand() {
             &sim.session,
             &sim.debug_tools,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             rules,
             None,
             yard,
@@ -83,9 +83,9 @@ fn an_mcv_offers_no_deploy_where_its_yard_cannot_stand() {
         &sim.session,
         &sim.debug_tools,
         &sim.houses,
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         mcv,
         rules,
         None
@@ -96,6 +96,7 @@ fn an_mcv_offers_no_deploy_where_its_yard_cannot_stand() {
 /// is a GI refuses below1% on Beach, but admits Clear just above1% and the
 /// explicit Water exception. The old integer-percent gate admitted0.5%.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_loaded_transport_on_a_beach_offers_no_deploy() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
         "XMP03T4.MAP",
@@ -136,9 +137,9 @@ fn a_loaded_transport_on_a_beach_offers_no_deploy() {
         &sim.session,
         &sim.debug_tools,
         &sim.houses,
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         transport,
         rules,
         None
@@ -153,9 +154,9 @@ fn a_loaded_transport_on_a_beach_offers_no_deploy() {
         &sim.session,
         &sim.debug_tools,
         &sim.houses,
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         transport,
         rules,
         None
@@ -170,9 +171,9 @@ fn a_loaded_transport_on_a_beach_offers_no_deploy() {
         &sim.session,
         &sim.debug_tools,
         &sim.houses,
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         transport,
         rules,
         None
@@ -210,7 +211,7 @@ fn a_driving_mcv_reads_its_lift_as_the_deploy_performs_it() {
             .unwrap()
             .mission_leaf
             .set_foot_idle_entry_latch(0);
-        let grid = sim.path_grid.clone();
+        let grid = sim.map.path_grid.clone();
         sim.process_ground_locomotor_for_test(mcv, Some(rules), grid.as_deref(), None)
             .unwrap();
         let entity = sim.substrate.entities.get(mcv).unwrap();
@@ -242,9 +243,9 @@ fn a_driving_mcv_reads_its_lift_as_the_deploy_performs_it() {
             &sim.session,
             &sim.debug_tools,
             &sim.houses,
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             mcv,
             rules,
             None,
@@ -253,8 +254,8 @@ fn a_driving_mcv_reads_its_lift_as_the_deploy_performs_it() {
         locomotor_mark_all_occupation_bits(
             &mut sim.substrate,
             &mut sim.lifecycle_test_events,
-            &sim.path_grid,
-            &sim.resolved_terrain,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
             mcv,
             false,
             rules.ares_form(),
@@ -270,8 +271,8 @@ fn a_driving_mcv_reads_its_lift_as_the_deploy_performs_it() {
             &sim.session,
             &sim.debug_tools,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             rules,
             None,
             yard,
@@ -283,8 +284,8 @@ fn a_driving_mcv_reads_its_lift_as_the_deploy_performs_it() {
         locomotor_mark_all_occupation_bits(
             &mut sim.substrate,
             &mut sim.lifecycle_test_events,
-            &sim.path_grid,
-            &sim.resolved_terrain,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
             mcv,
             true,
             rules.ares_form(),
@@ -298,11 +299,11 @@ fn a_driving_mcv_reads_its_lift_as_the_deploy_performs_it() {
             &sim.fog,
             &mut sim.lifecycle_test_events,
             &mut sim.houses,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &sim.structure_navigation_cells,
-            &mut sim.resolved_terrain,
-            &mut sim.overlay_grid,
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            &sim.map.structure_navigation_cells,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.overlay_grid,
             &mut sim.power_states,
             &sim.trigger_runtime,
             mcv,

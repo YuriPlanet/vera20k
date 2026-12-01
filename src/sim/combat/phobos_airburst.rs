@@ -172,8 +172,8 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
             &world.substrate.entities,
             &world.substrate.voxel_anims,
             &world.terrain_objects,
-            world.resolved_terrain.as_ref(),
-            &world.shared_cell_dummy,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
             current.target,
         )
         .unwrap_or(parent_position)
@@ -185,7 +185,7 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
         lepton_to_cell(coords_target.x) as i16,
         lepton_to_cell(coords_target.y) as i16,
     );
-    let terrain = world.resolved_terrain.as_ref();
+    let terrain = world.map.resolved_terrain.as_ref();
     let allow_repeat = ext.allow_repeat_targets(globals);
     let use_weapon_targeting = ext.use_weapon_targeting(globals);
     let mut cluster_count = parent_type.cluster;
@@ -213,7 +213,7 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
             &world.interner,
             &world.terrain_objects,
             &world.session,
-            world.resolved_terrain.as_ref(),
+            world.map.resolved_terrain.as_ref(),
             rules,
             coords_target,
             cell_spread,
@@ -240,7 +240,7 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
             if splits_projectile_check(
                 &world.substrate.entities,
                 &world.interner,
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
                 rules,
                 parent_type.aa,
                 child_type,
@@ -253,7 +253,7 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
                 &world.terrain_objects,
                 &world.house_alliances,
                 &world.houses,
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
                 rules,
                 source_id,
                 owner_house,
@@ -277,7 +277,7 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
                 let rx = center.0.wrapping_add(dx as i16) as u16;
                 let ry = center.1.wrapping_add(dy as i16) as u16;
                 targets.push(ProjectileTarget::looked_up_cell(
-                    world.resolved_terrain.as_ref(),
+                    world.map.resolved_terrain.as_ref(),
                     rx,
                     ry,
                 ));
@@ -313,7 +313,7 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
         globals,
     };
     let target_dir = target_direction(
-        world.resolved_terrain.as_ref(),
+        world.map.resolved_terrain.as_ref(),
         parent_position,
         coords_target,
     );
@@ -420,8 +420,8 @@ fn spawn_child(
         &world.substrate.entities,
         &world.substrate.voxel_anims,
         &world.terrain_objects,
-        world.resolved_terrain.as_ref(),
-        &world.shared_cell_dummy,
+        world.map.resolved_terrain.as_ref(),
+        &world.map.shared_cell_dummy,
         target,
     ) else {
         return;
@@ -443,7 +443,7 @@ fn spawn_child(
             cell_grid(
                 world.playfield_bounds(),
                 world.playfield_size_height(),
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
             ),
             &mut world.scenario_rng,
             origin.x,
@@ -487,8 +487,8 @@ fn spawn_child(
         &world.substrate.entities,
         &world.interner,
         &world.terrain_objects,
-        world.resolved_terrain.as_ref(),
-        &world.shared_cell_dummy,
+        world.map.resolved_terrain.as_ref(),
+        &world.map.shared_cell_dummy,
         rules,
         native_unique_id,
         context.source_id,
@@ -531,10 +531,10 @@ fn spawn_child(
         &mut world.projectiles,
         &mut world.waves,
         &world.effect_anims,
-        &mut world.resolved_terrain,
-        &world.shared_cell_dummy,
-        &mut world.overlay_grid,
-        &mut world.smudge_grid,
+        &mut world.map.resolved_terrain,
+        &world.map.shared_cell_dummy,
+        &mut world.map.overlay_grid,
+        &mut world.map.smudge_grid,
         &mut world.dirty_cells,
         &mut world.alpha_shapes,
         rules,

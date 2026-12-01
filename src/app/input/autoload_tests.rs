@@ -166,6 +166,7 @@ fn pairs(sim: &Simulation, rules: &RuleSet, selected: &[u64]) -> Vec<(u64, u64)>
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn production_assignments_keep_each_passenger_within_range() {
     let Some((mut sim, rules)) = scene() else {
         return;
@@ -178,6 +179,7 @@ fn production_assignments_keep_each_passenger_within_range() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn production_admission_runs_before_reserving_capacity() {
     let Some((mut sim, rules)) = scene() else {
         return;
@@ -200,6 +202,7 @@ fn production_admission_runs_before_reserving_capacity() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn production_carrier_already_ordered_aboard_receives_no_passengers() {
     let Some((mut sim, rules)) = scene() else {
         return;

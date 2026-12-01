@@ -68,8 +68,6 @@ use crate::skirmish_launch::{
 };
 
 use self::player_name::inactive_ai_team_default;
-#[cfg(test)]
-use self::trackbars::CREDITS_MAX;
 use super::layout::{ChooseMapModalButton, SkirmishCheckboxId, SkirmishTrackbarId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

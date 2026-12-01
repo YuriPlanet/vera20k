@@ -64,7 +64,7 @@ fn railgun_system_matches_native_lay_laser_and_particles_to_expiry() {
             &mut sim.terrain_objects,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             Vec::new(),
         );
         *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
@@ -79,8 +79,8 @@ fn railgun_system_matches_native_lay_laser_and_particles_to_expiry() {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            sim.smudge_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             type_id,
             xyz(&case["source"]),

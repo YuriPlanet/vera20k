@@ -22,9 +22,11 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimStore;
 use crate::sim::anim_class::spawn_anim_at_world_with_constructor;
 use crate::sim::anim_class::{AnimConstructorInput, AnimId, AnimSpawnError, AnimWorldCoord};
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::cell_rect::{CellPassabilityArgs, canonical_cell_ref, check_cell_passability};
 use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::LightingSources;
 use crate::sim::light_sources::retain_anim_cell_light;
@@ -44,7 +46,10 @@ use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::{Simulation, SimulationWallRuntimeHost};
 use crate::util::fixed_math::SimFixed;
@@ -75,7 +80,27 @@ pub(crate) enum OverlayRecalc {
 /// [`OverlayMarkHost`] over the live Simulation. Callers admit a cell of the
 /// CellClass array before revealing, so the terrain is present.
 pub(crate) struct SimulationMarkHost<'a> {
-    sim: &'a mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &'a mut ObjectSubstrate,
+    interner: &'a mut StringInterner,
+    terrain_objects: &'a mut TerrainObjectStore,
+    ore_growth_config: &'a OreGrowthConfig,
+    ore_growth_state: &'a mut OreGrowthState,
+    session: &'a ScenarioSession,
+    debug_tools: &'a DebugTools,
+    rng: &'a mut SimRng,
+    native_unique_ids_slot: &'a mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &'a mut LifecycleTestEvents,
+    sounds: &'a mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &'a mut LightingSources,
+    projectiles: &'a mut ProjectileStore,
+    waves: &'a mut WaveStore,
+    houses: &'a Houses,
+    map: &'a mut WorldMap,
+    dirty_cells: &'a mut DirtyCells,
+    alpha_shapes: &'a mut AlphaShapes,
     /// `None` only for focused crate fixtures that bind CrateRules alone:
     /// they refuse walls and construct no CellAnim.
     rules: &'a RuleSet,
@@ -85,13 +110,53 @@ pub(crate) struct SimulationMarkHost<'a> {
 
 impl<'a> SimulationMarkHost<'a> {
     pub(crate) fn new(
-        sim: &'a mut Simulation,
+        playfield_bounds: Option<PlayfieldBounds>,
+        playfield_size_height: Option<i32>,
+        object_placement_scope_depth: u32,
+        substrate: &'a mut ObjectSubstrate,
+        interner: &'a mut StringInterner,
+        terrain_objects: &'a mut TerrainObjectStore,
+        ore_growth_config: &'a OreGrowthConfig,
+        ore_growth_state: &'a mut OreGrowthState,
+        session: &'a ScenarioSession,
+        debug_tools: &'a DebugTools,
+        rng: &'a mut SimRng,
+        native_unique_ids_slot: &'a mut Option<NativeUniqueIdCursor>,
+        lifecycle_test_events: &'a mut LifecycleTestEvents,
+        sounds: &'a mut FrameChannel<SimSoundEvent>,
+        lighting_sources: &'a mut LightingSources,
+        projectiles: &'a mut ProjectileStore,
+        waves: &'a mut WaveStore,
+        houses: &'a Houses,
+        map: &'a mut WorldMap,
+        dirty_cells: &'a mut DirtyCells,
+        alpha_shapes: &'a mut AlphaShapes,
         rules: &'a RuleSet,
         registry: &'a OverlayTypeRegistry,
         recalc: OverlayRecalc,
     ) -> Self {
         Self {
-            sim,
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate: &mut *substrate,
+            interner: &mut *interner,
+            terrain_objects: &mut *terrain_objects,
+            ore_growth_config,
+            ore_growth_state: &mut *ore_growth_state,
+            session,
+            debug_tools,
+            rng: &mut *rng,
+            native_unique_ids_slot: &mut *native_unique_ids_slot,
+            lifecycle_test_events: &mut *lifecycle_test_events,
+            sounds: &mut *sounds,
+            lighting_sources: &mut *lighting_sources,
+            projectiles: &mut *projectiles,
+            waves: &mut *waves,
+            houses,
+            map: &mut *map,
+            dirty_cells: &mut *dirty_cells,
+            alpha_shapes: &mut *alpha_shapes,
             rules,
             registry,
             recalc,
@@ -99,7 +164,7 @@ impl<'a> SimulationMarkHost<'a> {
     }
 
     fn terrain(&self) -> &ResolvedTerrainGrid {
-        self.sim
+        self.map
             .resolved_terrain
             .as_ref()
             .expect("runtime OverlayClass::Mark reveals on the live CellClass array")
@@ -125,18 +190,18 @@ impl<'a> SimulationMarkHost<'a> {
             &mut SimulationWallRuntimeHost<'_>,
         ) -> R,
     ) -> Option<R> {
-        let sim = &mut *self.sim;
-        let playfield_bounds = sim.playfield_bounds();
+        let playfield_bounds = self.playfield_bounds;
         let mut host = SimulationWallRuntimeHost {
-            dirty_cells: &mut sim.dirty_cells,
-            zone_grid: &mut sim.zone_grid,
-            path_grid: &mut sim.path_grid,
-            bridge_state: sim.bridge_state.as_ref(),
+            dirty_cells: &mut *self.dirty_cells,
+            zone_grid: &mut self.map.zone_grid,
+            path_grid: &mut self.map.path_grid,
+            bridge_state: self.map.bridge_state.as_ref(),
             playfield_bounds,
         };
-        let (Some(grid), Some(terrain)) =
-            (sim.overlay_grid.as_mut(), sim.resolved_terrain.as_mut())
-        else {
+        let (Some(grid), Some(terrain)) = (
+            self.map.overlay_grid.as_mut(),
+            self.map.resolved_terrain.as_mut(),
+        ) else {
             return None;
         };
         Some(apply(grid, terrain, &mut host))
@@ -161,8 +226,8 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
 
     fn in_bounds(&mut self, coord: (i16, i16)) -> Result<bool, RuntimeOverlayError> {
         Ok(map_cell_in_bounds(
-            self.sim.playfield_bounds(),
-            self.sim.playfield_size_height(),
+            self.playfield_bounds,
+            self.playfield_size_height,
             coord,
         ))
     }
@@ -174,7 +239,7 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
     fn identity(&self, cell: NativeCellIdentity) -> i32 {
         match self.real_coord(cell) {
             Some((x, y)) => self
-                .sim
+                .map
                 .overlay_grid
                 .as_ref()
                 .and_then(|grid| grid.cell(x, y).overlay_id)
@@ -191,7 +256,7 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
     fn data(&self, cell: NativeCellIdentity) -> u8 {
         match self.real_coord(cell) {
             Some((x, y)) => self
-                .sim
+                .map
                 .overlay_grid
                 .as_ref()
                 .map_or(0, |grid| grid.cell(x, y).overlay_data),
@@ -212,8 +277,8 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
         match self.real_coord(cell) {
             Some((x, y)) => {
                 if let (Some(grid), Some(terrain)) = (
-                    self.sim.overlay_grid.as_mut(),
-                    self.sim.resolved_terrain.as_mut(),
+                    self.map.overlay_grid.as_mut(),
+                    self.map.resolved_terrain.as_mut(),
                 ) {
                     grid.write_mark_identity(Some(terrain), self.registry, x, y, overlay_id);
                 }
@@ -233,7 +298,7 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
     ) -> Result<(), RuntimeOverlayError> {
         match self.real_coord(cell) {
             Some((x, y)) => {
-                if let Some(grid) = self.sim.overlay_grid.as_mut() {
+                if let Some(grid) = self.map.overlay_grid.as_mut() {
                     grid.write_cell_data(x, y, data);
                 }
             }
@@ -243,11 +308,11 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
     }
 
     fn scenario_init(&self) -> bool {
-        self.sim.object_placement_scope_active()
+        object_placement_scope_active(self.object_placement_scope_depth)
     }
 
     fn next_scenario_raw(&mut self) -> u32 {
-        self.sim.scenario_rng.next_u32()
+        self.rng.next_u32()
     }
 
     fn passable(
@@ -257,10 +322,10 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
         ignore_occupants: bool,
     ) -> Result<bool, RuntimeOverlayError> {
         Ok(mark_cell_passable(
-            &self.sim.substrate.raw_cell_occupation,
-            self.sim.zone_grid.as_ref(),
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
+            &self.substrate.raw_cell_occupation,
+            self.map.zone_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             cell,
             speed,
             ignore_occupants,
@@ -298,7 +363,7 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
             let target = self.cell((x as i16, y as i16));
             match self.real_coord(target) {
                 Some((rx, ry)) => {
-                    if let Some(grid) = self.sim.overlay_grid.as_mut() {
+                    if let Some(grid) = self.map.overlay_grid.as_mut() {
                         grid.write_crate_mark_data_field(rx, ry, data);
                     }
                 }
@@ -306,8 +371,8 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
             }
         }
         Simulation::apply_runtime_bridge_mark_stamp(
-            &mut self.sim.resolved_terrain,
-            &mut self.sim.real_cell_bridge_flags_0x1180,
+            &mut self.map.resolved_terrain,
+            &mut self.map.real_cell_bridge_flags_0x1180,
             stamp,
             family,
         );
@@ -321,18 +386,18 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
         let rules = self.rules;
         let cells = NativeCellQuery::canonical(self.terrain());
         Ok(crate::sim::build_site::is_clear_to_build(
-            self.sim.playfield_bounds(),
-            self.sim.object_placement_scope_depth(),
-            &self.sim.substrate.occupancy,
-            &self.sim.substrate.raw_cell_occupation,
-            &self.sim.substrate.entities,
-            &self.sim.interner,
-            &self.sim.terrain_objects,
-            &self.sim.session,
-            &self.sim.debug_tools,
-            &self.sim.houses,
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
+            self.playfield_bounds,
+            self.object_placement_scope_depth,
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &*self.interner,
+            &*self.terrain_objects,
+            self.session,
+            self.debug_tools,
+            self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             rules,
             Some(self.registry),
             anchor,
@@ -380,8 +445,8 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
         cell: NativeCellIdentity,
     ) -> Result<(), RuntimeOverlayError> {
         if let (Some(grid), Some(terrain)) = (
-            self.sim.overlay_grid.as_mut(),
-            self.sim.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_mut(),
+            self.map.resolved_terrain.as_ref(),
         ) {
             grid.increment_retained_wall_neighbor_count(terrain, cell);
         }
@@ -395,25 +460,25 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
         let rules = self.rules;
         let ground = OverlayCellAnimGround::read(self.terrain(), &request);
         Ok(construct_overlay_cell_anim(
-            self.sim.object_placement_scope_depth(),
-            &mut self.sim.substrate,
-            &mut self.sim.interner,
-            &mut self.sim.terrain_objects,
-            &self.sim.ore_growth_config,
-            &mut self.sim.ore_growth_state,
-            &self.sim.session,
-            &mut self.sim.scenario_rng,
-            &mut self.sim.native_unique_ids,
-            &mut self.sim.lifecycle_test_events,
-            &mut self.sim.sound_events,
-            &mut self.sim.projectiles,
-            &mut self.sim.waves,
-            &mut self.sim.resolved_terrain,
-            &self.sim.shared_cell_dummy,
-            &mut self.sim.overlay_grid,
-            &mut self.sim.smudge_grid,
-            &mut self.sim.dirty_cells,
-            &mut self.sim.alpha_shapes,
+            self.object_placement_scope_depth,
+            &mut *self.substrate,
+            &mut *self.interner,
+            &mut *self.terrain_objects,
+            self.ore_growth_config,
+            &mut *self.ore_growth_state,
+            self.session,
+            &mut *self.rng,
+            &mut *self.native_unique_ids_slot,
+            &mut *self.lifecycle_test_events,
+            &mut *self.sounds,
+            &mut *self.projectiles,
+            &mut *self.waves,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+            &mut *self.dirty_cells,
+            &mut *self.alpha_shapes,
             rules,
             request,
             ground,
@@ -427,8 +492,8 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
         tiberium: crate::rules::tiberium_type::TiberiumTypeId,
     ) {
         tint_overlay_cell_anim(
-            &mut self.sim.substrate.anims,
-            &mut self.sim.lighting_sources,
+            &mut self.substrate.anims,
+            &mut *self.lighting_sources,
             self.rules,
             anim,
             tiberium,
@@ -439,8 +504,8 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
         // The shared dummy's derived attributes are not modeled.
         if let Some((x, y)) = self.real_coord(cell)
             && let (Some(grid), Some(terrain)) = (
-                self.sim.overlay_grid.as_mut(),
-                self.sim.resolved_terrain.as_mut(),
+                self.map.overlay_grid.as_mut(),
+                self.map.resolved_terrain.as_mut(),
             )
         {
             grid.recalculate_runtime_cell(terrain, self.registry, (x, y));
@@ -455,7 +520,7 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
         // The batch projects this cell (`recalculate_deferred_cell`); Mark's
         // Recalc (`0x005FD200`) still reads its CliffBack neighbours here.
         if let Some(coord) = self.real_coord(cell)
-            && let Some(terrain) = self.sim.resolved_terrain.as_ref()
+            && let Some(terrain) = self.map.resolved_terrain.as_ref()
         {
             terrain.read_cliff_back_neighbours(coord, self.registry.cliff_back_impassability());
         }
@@ -573,10 +638,10 @@ impl Simulation {
             &mut self.sound_events,
             &mut self.projectiles,
             &mut self.waves,
-            &mut self.resolved_terrain,
-            &self.shared_cell_dummy,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &mut self.alpha_shapes,
             rules,
@@ -717,7 +782,32 @@ impl Simulation {
             crate_images: MarkCrateImages::resolve(&rules.crate_rules, registry),
         };
         match mark_overlay(
-            &mut SimulationMarkHost::new(self, rules, registry, OverlayRecalc::Immediate),
+            &mut SimulationMarkHost::new(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.lighting_sources,
+                &mut self.projectiles,
+                &mut self.waves,
+                &self.houses,
+                &mut self.map,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                registry,
+                OverlayRecalc::Immediate,
+            ),
             &request,
         ) {
             Ok(outcome) => outcome,

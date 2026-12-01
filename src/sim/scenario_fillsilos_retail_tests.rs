@@ -10,6 +10,7 @@ use crate::sim::world::{FrameEffects, SimSoundEvent, TickLane};
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition, LaunchTeam};
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn fresh_fill_silos_credits_reach_a_real_spy_entry() {
     let Some((root, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
