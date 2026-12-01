@@ -1,6 +1,7 @@
 //! Browser host boundary. App remains the owner of the frontend and match lifecycle.
 pub(crate) mod graphics_loss;
 pub(crate) mod ime;
+pub(crate) mod loop_wake;
 pub(crate) mod mobile_hud;
 pub(crate) mod retail_reader;
 #[cfg(feature = "wasm-threads")]
@@ -799,6 +800,6 @@ fn run(
     CANVAS.with(|slot| *slot.borrow_mut() = Some(canvas));
     STATUS.with(|slot| *slot.borrow_mut() = Some(on_status));
     status(&crate::i18n::tr("VERA:StartingEngine"));
-    event_loop.spawn_app(app);
+    event_loop.spawn_app(loop_wake::PacedApp::new(app));
     Ok(())
 }
