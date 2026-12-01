@@ -944,6 +944,11 @@ impl App {
             );
             return true;
         }
+        // The launcher Options page answers BACK as its Back button.
+        if state.frontend.options_dialog.is_some() {
+            Self::back_from_launcher_options(state);
+            return true;
+        }
         if state.frontend.keyboard_dialog.is_some() {
             crate::app::input::keyboard::cancel(state);
             return true;

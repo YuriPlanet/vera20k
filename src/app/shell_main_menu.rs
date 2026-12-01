@@ -1116,6 +1116,17 @@ impl App {
         language
     }
 
+    /// Android: BACK on the launcher Options page, which is its Back button. The
+    /// dialog answers one parent result a frame and slides out first
+    /// (`0x0055FD06`), so the press takes the same path the button does.
+    pub(crate) fn back_from_launcher_options(state: &mut AppState) {
+        let Some(mut dialog) = state.frontend.options_dialog.take() else {
+            return;
+        };
+        dialog.request_result(LauncherParentResult::Back);
+        Self::dispatch_launcher_options_output(state, dialog);
+    }
+
     /// What the dialog's controls did: its cues and preview events, then a
     /// parent result or Check for Updates; profile and audio authority remain
     /// in their owners.
