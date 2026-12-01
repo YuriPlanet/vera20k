@@ -1,7 +1,7 @@
 # Optional Phobos missing cameo
 
-Build with `--features phobos` to replace the placeholder the sidebar shows for
-a type whose cameo art is missing.
+This Phobos feature is not ported yet, so no build has it. Once ported, it will
+replace the placeholder the sidebar shows for a type whose cameo art is missing.
 
 ```ini
 [AudioVisual]                 ; rulesmd.ini
