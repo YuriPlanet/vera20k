@@ -28,6 +28,8 @@ use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
+use crate::sim::movement::track_fresh::scatter_blocked_track_list;
+use crate::sim::movement::track_path::assign_null_destination;
 use crate::sim::movement::tube_movement::track_tube_head;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
@@ -1400,7 +1402,18 @@ impl Simulation {
             //the candidate's Cell, but Scatter_Objects runs on Map[ESI], still
             //&HeadTo from 4B1BA4. The fresh-step arms scatter the candidate.
             6 => {
-                self.scatter_blocked_track_list(id, target, head_cell, rules, effects);
+                scatter_blocked_track_list(
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    id,
+                    target,
+                    head_cell,
+                    rules,
+                );
                 self.apply_call_follow_ups(rules, effects);
                 return Ok(false);
             }
@@ -1849,7 +1862,33 @@ impl Simulation {
             // before its queue gate. Use the shared concrete setter owners,
             // including retained burst, movement, and Teleporter side effects.
             let _ = self.assign_target_represented(id, None, rules, effects);
-            self.assign_null_destination(id, rules, effects);
+            assign_null_destination(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.ares_tunnels,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
             self.apply_call_follow_ups(rules, effects);
         }
         // 0x00738C9D..0x00738CF8: a Unit on Enter (`+0xAC`) whose radio

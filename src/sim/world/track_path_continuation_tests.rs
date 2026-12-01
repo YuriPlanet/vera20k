@@ -1232,11 +1232,7 @@ fn null_destination_mid_track_stops_the_tank_at_its_track_end() {
         let (head, frame) = drive_to_first_head(&mut sim, &rules, &registry, id);
         match caller {
             "ordered attack" => {
-                sim.assign_null_destination(
-                    id,
-                    &rules,
-                    &mut crate::sim::world::FrameEffects::default(),
-                );
+                sim.assign_null_destination(id, &rules);
             }
             "retaliation" => {
                 let attacker = sim

@@ -18,6 +18,7 @@ use crate::sim::anim_class::AnimStore;
 use crate::sim::combat::EntityDamageEvent;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::movement::DestinationTiming;
+use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::world::world_commands::techno_select_voice;
 
@@ -563,7 +564,33 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::NullDestination { id } => {
-                    self.assign_null_destination(id, rules, frame_effects);
+                    assign_null_destination(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &self.team_script_vm,
+                        &self.houses,
+                        self.zone_grid.as_ref(),
+                        &self.path_grid,
+                        &self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        self.overlay_grid.as_ref(),
+                        &self.ares_firestorm,
+                        &self.ares_tunnels,
+                        &self.trigger_runtime,
+                        id,
+                        rules,
+                    );
                 }
             }
             self.substrate

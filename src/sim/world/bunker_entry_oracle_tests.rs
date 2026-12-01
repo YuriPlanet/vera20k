@@ -12,6 +12,7 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::docking::bunker_install::BunkerState;
 use crate::sim::docking::bunker_link::BunkerLink;
 use crate::sim::mission::MissionType;
+use crate::sim::movement::set_unit_null_destination;
 use crate::sim::world::Simulation;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
@@ -691,8 +692,33 @@ impl NativeScene {
                     .unit_dock_now(self.unit, &self.rules, None, &mut effects);
             }
             "cancel_destination" => {
-                self.sim
-                    .set_unit_null_destination(self.unit, &self.rules, &mut effects);
+                set_unit_null_destination(
+                    self.sim.playfield_bounds(),
+                    self.sim.playfield_size_height(),
+                    self.sim.object_placement_scope_depth(),
+                    &mut self.sim.substrate,
+                    &mut self.sim.interner,
+                    &self.sim.terrain_objects,
+                    &self.sim.session,
+                    &self.sim.debug_tools,
+                    &mut self.sim.scenario_rng,
+                    &self.sim.fog,
+                    &self.sim.house_alliances,
+                    &mut self.sim.lifecycle_test_events,
+                    &mut self.sim.sound_events,
+                    &self.sim.team_script_vm,
+                    &self.sim.houses,
+                    self.sim.zone_grid.as_ref(),
+                    &self.sim.path_grid,
+                    &self.sim.resolved_terrain,
+                    &self.sim.shared_cell_dummy,
+                    self.sim.overlay_grid.as_ref(),
+                    &self.sim.ares_firestorm,
+                    &self.sim.ares_tunnels,
+                    &self.sim.trigger_runtime,
+                    self.unit,
+                    &self.rules,
+                );
             }
             "idle_event_calls" => {
                 crate::sim::radio::broadcast(
@@ -702,8 +728,33 @@ impl NativeScene {
                     &self.rules,
                     &mut effects,
                 );
-                self.sim
-                    .set_unit_null_destination(self.unit, &self.rules, &mut effects);
+                set_unit_null_destination(
+                    self.sim.playfield_bounds(),
+                    self.sim.playfield_size_height(),
+                    self.sim.object_placement_scope_depth(),
+                    &mut self.sim.substrate,
+                    &mut self.sim.interner,
+                    &self.sim.terrain_objects,
+                    &self.sim.session,
+                    &self.sim.debug_tools,
+                    &mut self.sim.scenario_rng,
+                    &self.sim.fog,
+                    &self.sim.house_alliances,
+                    &mut self.sim.lifecycle_test_events,
+                    &mut self.sim.sound_events,
+                    &self.sim.team_script_vm,
+                    &self.sim.houses,
+                    self.sim.zone_grid.as_ref(),
+                    &self.sim.path_grid,
+                    &self.sim.resolved_terrain,
+                    &self.sim.shared_cell_dummy,
+                    self.sim.overlay_grid.as_ref(),
+                    &self.sim.ares_firestorm,
+                    &self.sim.ares_tunnels,
+                    &self.sim.trigger_runtime,
+                    self.unit,
+                    &self.rules,
+                );
                 self.sim
                     .assign_target_represented(self.unit, None, &self.rules, &mut effects)
                     .unwrap();

@@ -19,13 +19,19 @@ use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::cell_kernel::native_xyz_distance;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::cell_contact::uncloak_cell_contacts;
 use crate::sim::movement::foot_path::foot_path_zone_precheck;
@@ -34,14 +40,28 @@ use crate::sim::movement::path_batch::batched_code2_urgency;
 use crate::sim::movement::track_fresh::find_blocking_object;
 use crate::sim::movement::track_fresh::scatter_cell_contacts;
 use crate::sim::movement::track_fresh::track_stop_band;
+use crate::sim::movement::track_path::assign_null_destination;
+use crate::sim::movement::tube_movement::walk_tube_head;
 use crate::sim::movement::walk_head::walk_find_sub_cell_dest;
 use crate::sim::movement::walk_path::walk_stop_moving;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::cell_overlay;
 use crate::sim::world::foot_can_enter;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::fixed_math::SIM_ZERO;
 use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
 
@@ -59,7 +79,35 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<Option<FootPathRequest>, String> {
         let id = request.entity_id;
-        let tube = self.walk_tube_head(id, rules, registry, frame_effects);
+        let tube = walk_tube_head(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &self.shared_cell_dummy,
+            &mut self.overlay_grid,
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            rules,
+            registry,
+        );
         self.apply_call_follow_ups(rules, frame_effects);
         if tube? {
             return Ok(None);
@@ -362,7 +410,34 @@ impl Simulation {
                 if request.allows_retry() {
                     return Self::walk_retry_admission(&self.session, &mut self.substrate, request);
                 }
-                self.walk_scatter_or_stop(id, cell, rules, frame_effects)?;
+                walk_scatter_or_stop(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.ares_tunnels,
+                    &self.trigger_runtime,
+                    id,
+                    cell,
+                    rules,
+                )?;
                 self.apply_call_follow_ups(rules, frame_effects);
                 Ok(None)
             }
@@ -515,7 +590,33 @@ impl Simulation {
                 self.walk_failed_path_receiver(id, rules, frame_effects)?;
                 self.apply_call_follow_ups(rules, frame_effects);
             } else {
-                self.assign_null_destination(id, rules, frame_effects);
+                assign_null_destination(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.ares_tunnels,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                );
                 self.apply_call_follow_ups(rules, frame_effects);
             }
         } else {
@@ -523,106 +624,152 @@ impl Simulation {
         }
         Ok(())
     }
+}
 
-    fn walk_scatter_or_stop(
-        &mut self,
-        id: u64,
-        cell: NativeCellIdentity,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
-        let actor = self
-            .substrate
+fn walk_scatter_or_stop(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    id: u64,
+    cell: NativeCellIdentity,
+    rules: &RuleSet,
+) -> Result<(), String> {
+    let actor = substrate
+        .entities
+        .get(id)
+        .ok_or("retired Walk code6 owner")?;
+    let physical = ground_pose::position_world_coord(&actor.position);
+    let destination = actor
+        .locomotor
+        .as_ref()
+        .and_then(|loco| loco.walk_destination())
+        .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
+    let close = native_xyz_distance(
+        physical.x.wrapping_sub(destination.x),
+        physical.y.wrapping_sub(destination.y),
+        physical.z.wrapping_sub(destination.z),
+    ) < rules.general.close_enough;
+    if close
+        && actor.seldom.radio_contacts.is_empty()
+        && track_stop_band(resolved_terrain.as_ref(), physical, destination)
+    {
+        //75B7E1..75B828: headNULL, Stop, speed0, classNULL setter, then
+        //clearFoot+5E0 even when the class setter refuses the request.
+        let actor = substrate
             .entities
-            .get(id)
+            .get_mut(id)
             .ok_or("retired Walk code6 owner")?;
-        let physical = ground_pose::position_world_coord(&actor.position);
-        let destination = actor
-            .locomotor
-            .as_ref()
-            .and_then(|loco| loco.walk_destination())
-            .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
-        let close = native_xyz_distance(
-            physical.x.wrapping_sub(destination.x),
-            physical.y.wrapping_sub(destination.y),
-            physical.z.wrapping_sub(destination.z),
-        ) < rules.general.close_enough;
-        if close
-            && actor.seldom.radio_contacts.is_empty()
-            && track_stop_band(self.resolved_terrain.as_ref(), physical, destination)
-        {
-            //75B7E1..75B828: headNULL, Stop, speed0, classNULL setter, then
-            //clearFoot+5E0 even when the class setter refuses the request.
-            let actor = self
-                .substrate
-                .entities
-                .get_mut(id)
-                .ok_or("retired Walk code6 owner")?;
-            if let Some(loco) = actor.locomotor.as_mut() {
-                loco.set_step_head(None);
-            }
-            let answer = walk_stop_moving(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &self.team_script_vm,
-                &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.trigger_runtime,
-                id,
-                rules,
-            );
-            answer?;
-            self.substrate
-                .entities
-                .get_mut(id)
-                .ok_or("Walk code6 owner retired during its callback")?
-                .foot_speed
-                .set_speed_fraction(SIM_ZERO);
-            self.assign_null_destination(id, rules, frame_effects);
-            self.substrate.clear_walk_admission_path(id)?;
-            return Ok(());
+        if let Some(loco) = actor.locomotor.as_mut() {
+            loco.set_step_head(None);
         }
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("Walk scatter requires map cells")?;
-        let cells = NativeCellQuery::canonical(terrain);
-        let deck = cells.flags(cell) & 0x100 != 0
-            && (physical.z / GROUND_LEVEL_HEIGHT_LEPTONS
-                - i32::from(cells.ground_fields(cell).0 as i8))
-            .wrapping_abs()
-                > 2;
-        let at = cells.coord(cell);
-        scatter_cell_contacts(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.interner,
-            &self.houses,
-            at,
-            deck,
-            true,
+        let answer = walk_stop_moving(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            &mut *substrate,
+            &mut *interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            &mut *rng,
+            fog,
+            alliances,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            teams,
+            houses,
+            zone_grid,
+            path_grid_slot,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlays,
+            ares_firestorm,
+            triggers,
+            id,
             rules,
         );
-        Ok(())
+        answer?;
+        substrate
+            .entities
+            .get_mut(id)
+            .ok_or("Walk code6 owner retired during its callback")?
+            .foot_speed
+            .set_speed_fraction(SIM_ZERO);
+        assign_null_destination(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            rng,
+            fog,
+            alliances,
+            lifecycle_test_events,
+            sounds,
+            teams,
+            houses,
+            zone_grid,
+            path_grid_slot,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlays,
+            ares_firestorm,
+            ares_tunnels,
+            triggers,
+            id,
+            rules,
+        );
+        substrate.clear_walk_admission_path(id)?;
+        return Ok(());
     }
+    let terrain = resolved_terrain
+        .as_ref()
+        .ok_or("Walk scatter requires map cells")?;
+    let cells = NativeCellQuery::canonical(terrain);
+    let deck = cells.flags(cell) & 0x100 != 0
+        && (physical.z / GROUND_LEVEL_HEIGHT_LEPTONS
+            - i32::from(cells.ground_fields(cell).0 as i8))
+        .wrapping_abs()
+            > 2;
+    let at = cells.coord(cell);
+    scatter_cell_contacts(
+        &substrate.occupancy,
+        &substrate.entities,
+        &mut substrate.call_follow_ups,
+        &*interner,
+        houses,
+        at,
+        deck,
+        true,
+        rules,
+    );
+    Ok(())
+}
 
+impl Simulation {
     fn walk_override_blocker(
         &mut self,
         id: u64,

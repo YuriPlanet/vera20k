@@ -607,14 +607,7 @@ fn object_enter_resolution_matches_original_transport_controls() {
         let input = coord(&row["input"]["commands"][0]["coords"]);
         let expected = nullable_coord(&row["after"]["locomotor"]["resolved_xyz"]);
         let accepted = sim
-            .teleport_move_to(
-                id,
-                input,
-                &rules,
-                false,
-                None,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
+            .teleport_move_to(id, input, &rules, false, None)
             .unwrap();
         assert_eq!(
             accepted,
@@ -1210,14 +1203,7 @@ fn a_cleg_refused_at_an_object_lands_beside_it() {
         let actor = sim.substrate.entities.get_mut(id).unwrap();
         actor.navigation.set_nav_com_for_test(Some(target));
         let accepted = sim
-            .teleport_move_to(
-                id,
-                DriveCoord::cell(13, 10, 0),
-                &rules,
-                false,
-                None,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
+            .teleport_move_to(id, DriveCoord::cell(13, 10, 0), &rules, false, None)
             .unwrap();
         assert_eq!(accepted, object_navcom);
         let marked = sim

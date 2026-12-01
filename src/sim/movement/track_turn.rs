@@ -12,6 +12,7 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::foot_path::foot_path_zone_precheck;
+use crate::sim::movement::track_path::track_navcom_stop;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// The outer Process distinguishes an immediate return from its common tail.
@@ -95,7 +96,33 @@ impl Simulation {
             && matches!(entity.navigation.nav_com(), Some(NavTargetRef::Cell { rx, ry })
                 if (rx, ry) == (entity.position.rx(), entity.position.ry()))
         {
-            self.track_navcom_stop(id, rules, effects);
+            track_navcom_stop(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.ares_tunnels,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
             self.apply_call_follow_ups(rules, effects);
             return Ok(TrackProcessEntry::Return);
         }
@@ -126,7 +153,33 @@ impl Simulation {
             && !valid
             && destination.is_some_and(|dest| dest == current)
         {
-            self.track_navcom_stop(id, rules, effects);
+            track_navcom_stop(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.ares_tunnels,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
             self.apply_call_follow_ups(rules, effects);
             return Ok(TrackProcessEntry::Return);
         }

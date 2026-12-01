@@ -86,6 +86,7 @@ use crate::sim::movement::path_batch::answered_recursion;
 use crate::sim::movement::path_batch::batched_code2_urgency;
 use crate::sim::movement::scatter::scatter_cell_objects;
 use crate::sim::movement::track_host::leave_crate_pickup;
+use crate::sim::movement::track_path::assign_null_destination;
 use crate::sim::movement::track_path::track_owner_alive;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
@@ -669,7 +670,17 @@ impl Simulation {
                     }
                 } else {
                     //4B38B3..4B393A: Scatter_Objects(Null, 1, 1, deck).
-                    self.scatter_blocked_track_cell(id, cell, rules, &mut call.frame_effects);
+                    scatter_blocked_track_cell(
+                        &self.substrate.occupancy,
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.interner,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
+                        id,
+                        cell,
+                        rules,
+                    );
                     self.apply_call_follow_ups(rules, &mut call.frame_effects);
                 }
                 self.substrate.track_first_rejected_tail(id);
@@ -784,7 +795,33 @@ impl Simulation {
             return Ok(false);
         }
         //4B3A3E..4B3A56: SetDestination(NULL, 1).
-        self.assign_null_destination(id, rules, &mut call.frame_effects);
+        assign_null_destination(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            rules,
+        );
         self.apply_call_follow_ups(rules, &mut call.frame_effects);
         Ok(false)
     }
@@ -821,7 +858,17 @@ impl Simulation {
             rules,
         );
         //4B3E27..4B3E65: Unit+534(cell, 1), the crusher's pre-entry scatter.
-        let scattered = self.track_crusher_pre_scatter(call, cell);
+        let scattered = track_crusher_pre_scatter(
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            call,
+            cell,
+        );
         self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
         scattered?;
         let actor = self
@@ -881,7 +928,33 @@ impl Simulation {
                         live_track_destination(&self.substrate.entities, id),
                         rules,
                     )? {
-                        self.assign_null_destination(id, rules, &mut call.frame_effects);
+                        assign_null_destination(
+                            self.playfield_bounds(),
+                            self.playfield_size_height(),
+                            self.object_placement_scope_depth(),
+                            &mut self.substrate,
+                            &mut self.interner,
+                            &self.terrain_objects,
+                            &self.session,
+                            &self.debug_tools,
+                            &mut self.scenario_rng,
+                            &self.fog,
+                            &self.house_alliances,
+                            &mut self.lifecycle_test_events,
+                            &mut self.sound_events,
+                            &self.team_script_vm,
+                            &self.houses,
+                            self.zone_grid.as_ref(),
+                            &self.path_grid,
+                            &self.resolved_terrain,
+                            &self.shared_cell_dummy,
+                            self.overlay_grid.as_ref(),
+                            &self.ares_firestorm,
+                            &self.ares_tunnels,
+                            &self.trigger_runtime,
+                            id,
+                            rules,
+                        );
                         self.apply_call_follow_ups(rules, &mut call.frame_effects);
                     }
                 }
@@ -1142,11 +1215,16 @@ impl Simulation {
                     }
                 } else {
                     //4B43D0..4B4437: Scatter_Objects on the second cell.
-                    self.scatter_blocked_track_cell(
+                    scatter_blocked_track_cell(
+                        &self.substrate.occupancy,
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.interner,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
                         id,
                         second_cell,
                         rules,
-                        &mut call.frame_effects,
                     );
                     self.apply_call_follow_ups(rules, &mut call.frame_effects);
                 }
@@ -1534,60 +1612,77 @@ pub(super) fn track_stop_band(
     cells.land_type(current) != i32::from(LAND_TUNNEL)
 }
 
-impl Simulation {
-    /// Scatter_Objects(Null, 1, 1, deck) on a refused `cell` (fresh
-    /// 0x4B38B3..0x4B393A and 0x4B43D0..0x4B4437, the continuation's ally
-    /// arm 0x4B2D68..0x4B2DC0): the deck list when the Cell is structural and
-    /// the Foot (Unit+9C) is at or above a fixed deck, or (with no fixed deck)
-    /// more than two levels from the Cell's ground level.
-    pub(super) fn scatter_blocked_track_cell(
-        &mut self,
-        id: u64,
-        cell: (i16, i16),
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        self.scatter_blocked_track_list(id, cell, cell, rules, frame_effects);
-    }
+/// Scatter_Objects(Null, 1, 1, deck) on a refused `cell` (fresh
+/// 0x4B38B3..0x4B393A and 0x4B43D0..0x4B4437, the continuation's ally
+/// arm 0x4B2D68..0x4B2DC0): the deck list when the Cell is structural and
+/// the Foot (Unit+9C) is at or above a fixed deck, or (with no fixed deck)
+/// more than two levels from the Cell's ground level.
+pub(super) fn scatter_blocked_track_cell(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    cell: (i16, i16),
+    rules: &RuleSet,
+) {
+    scatter_blocked_track_list(
+        occupancy,
+        entities,
+        call_follow_ups,
+        interner,
+        houses,
+        terrain,
+        id,
+        cell,
+        cell,
+        rules,
+    );
+}
 
-    /// The same call with the deck flag read from `deck_cell` and the
-    /// objects taken from `list_cell`, which only the chain arm separates
-    /// (`0x004B1EC0..0x004B1F43`). The Scatters are made before this returns.
-    pub(super) fn scatter_blocked_track_list(
-        &mut self,
-        id: u64,
-        deck_cell: (i16, i16),
-        list_cell: (i16, i16),
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return;
-        };
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        let native = cells.lookup(deck_cell);
-        let level = i32::from(cells.ground_fields(native).0 as i8);
-        let location = ground_pose::position_world_coord(&actor.position);
-        let deck = cells.flags(native) & 0x100 != 0
-            && ground_pose::corrected_deck_z(terrain, native).map_or_else(
-                || (location.z / GROUND_LEVEL_HEIGHT_LEPTONS - level).abs() > 2,
-                |deck_z| location.z >= deck_z,
-            );
-        scatter_cell_contacts(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.interner,
-            &self.houses,
-            list_cell,
-            deck,
-            true,
-            rules,
+/// The same call with the deck flag read from `deck_cell` and the
+/// objects taken from `list_cell`, which only the chain arm separates
+/// (`0x004B1EC0..0x004B1F43`). The Scatters are made before this returns.
+pub(super) fn scatter_blocked_track_list(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    deck_cell: (i16, i16),
+    list_cell: (i16, i16),
+    rules: &RuleSet,
+) {
+    let Some(terrain) = resolved_terrain else {
+        return;
+    };
+    let Some(actor) = entities.get(id) else {
+        return;
+    };
+    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+    let native = cells.lookup(deck_cell);
+    let level = i32::from(cells.ground_fields(native).0 as i8);
+    let location = ground_pose::position_world_coord(&actor.position);
+    let deck = cells.flags(native) & 0x100 != 0
+        && ground_pose::corrected_deck_z(terrain, native).map_or_else(
+            || (location.z / GROUND_LEVEL_HEIGHT_LEPTONS - level).abs() > 2,
+            |deck_z| location.z >= deck_z,
         );
-    }
+    scatter_cell_contacts(
+        occupancy,
+        entities,
+        &mut *call_follow_ups,
+        interner,
+        houses,
+        list_cell,
+        deck,
+        true,
+        rules,
+    );
 }
 
 /// `CellClass::Scatter_Objects(null, 1, no_kidding, deck)` on `cell`
@@ -1634,68 +1729,73 @@ pub(crate) fn scatter_cell_contacts(
     );
 }
 
-impl Simulation {
-    /// Unit+534(cell, 1) = 0x7416A0 with its second argument set: a Crusher
-    /// (Type+D28 or ability 0x11) scatters a Cell holding infantry (raw
-    /// +124/+128 & 0x1F) without force. The deck list applies on a structural
-    /// Cell the Foot rides or reaches from four levels above.
-    fn track_crusher_pre_scatter(
-        &mut self,
-        call: &mut FreshCall<'_>,
-        cell: (i16, i16),
-    ) -> Result<(), String> {
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return Ok(());
-        };
-        let Some(actor) = self.substrate.entities.get(call.id) else {
-            return Ok(());
-        };
-        let Some(object) = self.interner.object_type(actor.type_ref(), call.rules) else {
-            return Ok(());
-        };
-        //Type+D28, or HasWeaponAbility(0x11) by rank (0x70D0D0).
-        let crusher =
-            crate::sim::combat::veterancy::is_crusher(actor.veterancy.rank_kind(), object);
-        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        let native = cells.lookup(cell);
-        let deck = cells.flags(native) & 0x100 != 0 && {
-            let level = i32::from(cells.ground_fields(native).0 as i8);
-            let location = ground_pose::position_world_coord(&actor.position);
-            let here = cells.lookup_world(location.x, location.y);
-            let deck_level = terrain
-                .corrected_high_bridge_deck_at(native)
-                .map_or(level + BRIDGE_DECK_HEIGHT_LEVELS, i32::from);
-            actor.on_bridge() || i32::from(cells.ground_fields(here).0 as i8) == deck_level
-        };
-        if !crusher {
-            return Ok(());
-        }
-        let layer = if deck {
-            MovementLayer::Bridge
-        } else {
-            MovementLayer::Ground
-        };
-        let infantry = self.substrate.raw_cell_occupation.bits_at(
-            crate::sim::occupancy::RawCellKey::from_native(terrain, native),
-            layer,
-        ) & 0x1F
-            != 0;
-        if infantry {
-            scatter_cell_contacts(
-                &self.substrate.occupancy,
-                &self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.interner,
-                &self.houses,
-                cell,
-                deck,
-                false,
-                call.rules,
-            );
-        }
-        Ok(())
+/// Unit+534(cell, 1) = 0x7416A0 with its second argument set: a Crusher
+/// (Type+D28 or ability 0x11) scatters a Cell holding infantry (raw
+/// +124/+128 & 0x1F) without force. The deck list applies on a structural
+/// Cell the Foot rides or reaches from four levels above.
+fn track_crusher_pre_scatter(
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    call: &mut FreshCall<'_>,
+    cell: (i16, i16),
+) -> Result<(), String> {
+    let Some(terrain) = resolved_terrain else {
+        return Ok(());
+    };
+    let Some(actor) = entities.get(call.id) else {
+        return Ok(());
+    };
+    let Some(object) = interner.object_type(actor.type_ref(), call.rules) else {
+        return Ok(());
+    };
+    //Type+D28, or HasWeaponAbility(0x11) by rank (0x70D0D0).
+    let crusher = crate::sim::combat::veterancy::is_crusher(actor.veterancy.rank_kind(), object);
+    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+    let native = cells.lookup(cell);
+    let deck = cells.flags(native) & 0x100 != 0 && {
+        let level = i32::from(cells.ground_fields(native).0 as i8);
+        let location = ground_pose::position_world_coord(&actor.position);
+        let here = cells.lookup_world(location.x, location.y);
+        let deck_level = terrain
+            .corrected_high_bridge_deck_at(native)
+            .map_or(level + BRIDGE_DECK_HEIGHT_LEVELS, i32::from);
+        actor.on_bridge() || i32::from(cells.ground_fields(here).0 as i8) == deck_level
+    };
+    if !crusher {
+        return Ok(());
     }
+    let layer = if deck {
+        MovementLayer::Bridge
+    } else {
+        MovementLayer::Ground
+    };
+    let infantry = raw_occupation.bits_at(
+        crate::sim::occupancy::RawCellKey::from_native(terrain, native),
+        layer,
+    ) & 0x1F
+        != 0;
+    if infantry {
+        scatter_cell_contacts(
+            occupancy,
+            entities,
+            &mut *call_follow_ups,
+            interner,
+            houses,
+            cell,
+            deck,
+            false,
+            call.rules,
+        );
+    }
+    Ok(())
+}
 
+impl Simulation {
     /// Code 4/5 without a retry (Drive 0x4B3B03..0x4B3BE9, Hover
     /// 0x00515B97..0x00515C9C): `Find_Blocking_Object` then Override(Attack)
     /// on a non-allied object, else on a wall cell.

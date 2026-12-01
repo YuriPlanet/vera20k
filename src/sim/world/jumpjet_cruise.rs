@@ -27,6 +27,7 @@ use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::movement::air_movement::AirMovementTickStats;
+use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::foot_mark::foot_pick_up;
@@ -720,7 +721,33 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             frame_effects,
         );
         if result.is_ok() {
-            self.sim.assign_null_destination(id, rules, frame_effects);
+            assign_null_destination(
+                self.sim.playfield_bounds(),
+                self.sim.playfield_size_height(),
+                self.sim.object_placement_scope_depth(),
+                &mut self.sim.substrate,
+                &mut self.sim.interner,
+                &self.sim.terrain_objects,
+                &self.sim.session,
+                &self.sim.debug_tools,
+                &mut self.sim.scenario_rng,
+                &self.sim.fog,
+                &self.sim.house_alliances,
+                &mut self.sim.lifecycle_test_events,
+                &mut self.sim.sound_events,
+                &self.sim.team_script_vm,
+                &self.sim.houses,
+                self.sim.zone_grid.as_ref(),
+                &self.sim.path_grid,
+                &self.sim.resolved_terrain,
+                &self.sim.shared_cell_dummy,
+                self.sim.overlay_grid.as_ref(),
+                &self.sim.ares_firestorm,
+                &self.sim.ares_tunnels,
+                &self.sim.trigger_runtime,
+                id,
+                rules,
+            );
             self.sim.apply_call_follow_ups(rules, frame_effects);
         }
         reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
@@ -946,7 +973,33 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         let rules = self.rules;
         let frame_effects = &mut self.frame_effects;
         publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
-        self.sim.assign_null_destination(id, rules, frame_effects);
+        assign_null_destination(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.debug_tools,
+            &mut self.sim.scenario_rng,
+            &self.sim.fog,
+            &self.sim.house_alliances,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.sound_events,
+            &self.sim.team_script_vm,
+            &self.sim.houses,
+            self.sim.zone_grid.as_ref(),
+            &self.sim.path_grid,
+            &self.sim.resolved_terrain,
+            &self.sim.shared_cell_dummy,
+            self.sim.overlay_grid.as_ref(),
+            &self.sim.ares_firestorm,
+            &self.sim.ares_tunnels,
+            &self.sim.trigger_runtime,
+            id,
+            rules,
+        );
         self.sim.apply_call_follow_ups(rules, frame_effects);
         reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
     }
@@ -2011,11 +2064,7 @@ mod tests {
         assert!(entity.navigation.nav_com().is_some());
         let here = (entity.position.rx(), entity.position.ry());
         assert!(here.0 < 16, "still on its way");
-        sim.assign_null_destination(
-            1,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        sim.assign_null_destination(1, crate::rules::ruleset::RuleSet::empty_for_test());
 
         sim.session.set_binary_frame_for_test(1021);
         sim.tick_air_movement_with_cell_lists_one(

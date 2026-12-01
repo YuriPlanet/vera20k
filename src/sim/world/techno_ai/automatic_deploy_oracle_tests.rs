@@ -7,6 +7,7 @@ use serde_json::Value;
 use super::{dispatch_foot_mission, infantry_automatic_guard_delay};
 use crate::sim::deploy_tests::{assert_native_deploy_state, native_deploy_fixture};
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
+use crate::sim::movement::finish_walk_navigation;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
@@ -111,9 +112,34 @@ fn pending_deploy_survives_snapshot_and_paid_head_completion() {
     );
     // The existing paid-head completion owner releases Head_To and invokes
     // the original-compared Stop callback. Orders/restore add no latch reset.
-    restored
-        .finish_walk_navigation(id, &rules, &mut crate::sim::world::FrameEffects::default())
-        .unwrap();
+    finish_walk_navigation(
+        restored.playfield_bounds(),
+        restored.playfield_size_height(),
+        restored.object_placement_scope_depth(),
+        &mut restored.substrate,
+        &mut restored.interner,
+        &restored.terrain_objects,
+        &restored.session,
+        &restored.debug_tools,
+        &mut restored.scenario_rng,
+        &restored.fog,
+        &restored.house_alliances,
+        &mut restored.lifecycle_test_events,
+        &mut restored.sound_events,
+        &restored.team_script_vm,
+        &restored.houses,
+        restored.zone_grid.as_ref(),
+        &restored.path_grid,
+        &restored.resolved_terrain,
+        &restored.shared_cell_dummy,
+        restored.overlay_grid.as_ref(),
+        &restored.ares_firestorm,
+        &restored.ares_tunnels,
+        &restored.trigger_runtime,
+        id,
+        &rules,
+    )
+    .unwrap();
     let actor = restored.substrate.entities.get(id).unwrap();
     assert_eq!(
         actor.mission_leaf.as_infantry().unwrap().pending_deploy(),

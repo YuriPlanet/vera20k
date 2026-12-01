@@ -28,6 +28,7 @@ use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::movement::teleport_movement::ChronoWarp;
+use crate::sim::movement::teleport_movement::teleport_move_to;
 use crate::sim::movement::tunnel_move_to;
 use crate::sim::movement::tunnel_movement::TUNNEL_DEPTH_Z;
 use crate::sim::rng::SimRng;
@@ -663,7 +664,36 @@ impl Simulation {
                 .expect("a placed Foot has its constructed locomotor");
             locomotor.begin_piggyback(crate::rules::locomotor_type::LocomotorKind::Teleport, frame);
             //65EC30 calls the same Move_To718100 owner before raising271.
-            let moved = self.teleport_move_to(member, coord, rules, harvester, registry, effects);
+            let moved = teleport_move_to(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.ares_tunnels,
+                &self.trigger_runtime,
+                member,
+                coord,
+                rules,
+                harvester,
+                registry,
+            );
             self.apply_call_follow_ups(rules, effects);
             if let Err(error) = moved {
                 log::warn!("Chrono reinforcement Move_To: {error}");

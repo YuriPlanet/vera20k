@@ -10,6 +10,7 @@ use crate::sim::world::{FrameEffects, Simulation};
 #[cfg(any(test, feature = "test-support"))]
 use super::LifecycleTestEvent;
 use super::{LifecycleOutput, UninitContext};
+use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::infantry_stop_driver;
 use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::world::ObjectSubstrate;
@@ -376,7 +377,33 @@ impl Simulation {
         };
         let category = entity.category();
         debug_assert!(category.is_foot());
-        self.assign_null_destination(stable_id, context.rules, context.effects());
+        assign_null_destination(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            stable_id,
+            context.rules,
+        );
         self.apply_call_follow_ups(context.rules, context.effects());
         if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity.clear_live_path_head();
@@ -488,7 +515,33 @@ impl Simulation {
                 context.rules.npatch_fixes(),
             );
         }
-        self.assign_null_destination(stable_id, context.rules, context.effects());
+        assign_null_destination(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            stable_id,
+            context.rules,
+        );
         self.apply_call_follow_ups(context.rules, context.effects());
         if !self.substrate.entities.contains(stable_id) {
             return;

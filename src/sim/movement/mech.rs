@@ -318,8 +318,35 @@ mod tests {
         .unwrap();
         let mut forced = DriveCoord::cell(17, 15, 570);
         forced.x += 37;
-        sim.foot_force_immediate_destination(id, Some(forced), &rules, Some(&registry))
-            .unwrap();
+        crate::sim::movement::walk_head::foot_force_immediate_destination(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            &sim.trigger_runtime,
+            id,
+            Some(forced),
+            &rules,
+            Some(&registry),
+        )
+        .unwrap();
         let actor = sim.substrate.entities.get(id).unwrap();
         assert_eq!(actor.locomotor.as_ref().unwrap().step_head(), Some(forced));
         assert_ne!(

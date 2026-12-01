@@ -28,6 +28,7 @@ use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::GeneralRules;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::components::DriveCoord;
@@ -42,6 +43,7 @@ use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::foot_coordinate::foot_should_be_on_bridge;
 use crate::sim::movement::infantry_scatter::infantry_destination_inputs_available;
 use crate::sim::movement::navcom::navigation_target_coordinate;
+use crate::sim::movement::track_path::assign_null_destination;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
@@ -56,6 +58,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::WaveStore;
@@ -653,6 +656,7 @@ pub fn compute_chrono_delay(rules: &GeneralRules, distance_leptons: i32) -> u32 
 /// owner (vt+0x1D4/+0x1D8, `0x0071812E..0x0071814E`) refuses the request and
 /// loses its NavCom (`0x0071820F`).
 impl crate::sim::world::Simulation {
+    #[cfg(test)]
     pub(crate) fn teleport_move_to(
         &mut self,
         id: u64,
@@ -660,337 +664,353 @@ impl crate::sim::world::Simulation {
         rules: &crate::rules::ruleset::RuleSet,
         is_harvester: bool,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<bool, String> {
-        use crate::map::entities::EntityCategory;
-        use crate::map::resolved_terrain::NativeCellQuery;
-        use crate::sim::movement::infantry_entry::InfantryEntryArgs;
-        use crate::sim::movement::locomotor::MovementLayer;
+        teleport_move_to(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            requested,
+            rules,
+            is_harvester,
+            registry,
+        )
+    }
+}
 
-        let target = ((requested.x / 256) as u16, (requested.y / 256) as u16);
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("Teleport MoveTo lost owner")?;
-        if actor
-            .locomotor
-            .as_ref()
-            .and_then(|l| l.teleport_runtime())
-            .is_none()
-        {
-            return Ok(false);
-        }
-        // Ares 3.0 TeleportLocomotionClass_ILocomotion_MoveTo_Deactivated
-        // (1005D3E0, hook 0x71810D), first: a deactivated owner, or one whose
-        // locomotor is powered off, refuses too. Then the owner's vt+0x37C
-        // (`0x0071810D`), its vt+0x380 and the warp bytes.
-        let ares_refuses = rules.ares_form()
-            && (actor.deactivated.is_offline()
-                || !actor
-                    .locomotor
-                    .as_ref()
-                    .is_some_and(|locomotor| locomotor.is_powered()));
-        if ares_refuses
-            || actor.is_under_emp()
-            || actor.parasite.is_paralyzed(self.session.binary_frame())
-            || actor.is_warped_out()
-            || actor.is_warping_in()
-        {
-            // The refusal's NavCom store (`0x00718213`).
-            let entity = self.substrate.entities.get_mut(id).unwrap();
-            let note = entity.note_names();
-            entity.navigation.store_nav_com(None, note);
-            return Ok(false);
-        }
-        let infantry = actor.category() == EntityCategory::Infantry;
-        let latched = actor.chrono_warp_latch();
-        let physical = super::ground_pose::position_world_coord(&actor.position);
-        let marked = actor
-            .locomotor
-            .as_ref()
-            .unwrap()
-            .teleport_runtime()
-            .unwrap()
-            .resolved_destination();
-        let previous = marked.unwrap_or(physical);
-        // 0x00718B9F..0x00718BCF, 0x0071908D..0x007190A3: a latched owner
-        // other than Infantry skips the resolution. After the resolver's
-        // REMOVE at Marked-or-Location it PUTs at Marked as it stands (the
-        // null coordinate's cell (0,0) without one); the tail
-        // (0x00719249..0x007192BB) PUTs at Marked and accepts, or PUTs back at
-        // Location and refuses, and Move_To takes the class NULL arm
-        // (0x007181F9). The Chrono Warp's fresh Teleport has no Marked
-        // coordinate, so its Unit drops the destination it was given.
-        if latched && !infantry {
-            Self::object_raw_receiver_at(
-                &mut self.substrate,
-                &self.path_grid,
-                &self.resolved_terrain,
+pub(crate) fn teleport_move_to(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    id: u64,
+    requested: DriveCoord,
+    rules: &crate::rules::ruleset::RuleSet,
+    is_harvester: bool,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) -> Result<bool, String> {
+    use crate::map::entities::EntityCategory;
+    use crate::map::resolved_terrain::NativeCellQuery;
+    use crate::sim::movement::infantry_entry::InfantryEntryArgs;
+    use crate::sim::movement::locomotor::MovementLayer;
+
+    let target = ((requested.x / 256) as u16, (requested.y / 256) as u16);
+    let actor = substrate
+        .entities
+        .get(id)
+        .ok_or("Teleport MoveTo lost owner")?;
+    if actor
+        .locomotor
+        .as_ref()
+        .and_then(|l| l.teleport_runtime())
+        .is_none()
+    {
+        return Ok(false);
+    }
+    // Ares 3.0 TeleportLocomotionClass_ILocomotion_MoveTo_Deactivated
+    // (1005D3E0, hook 0x71810D), first: a deactivated owner, or one whose
+    // locomotor is powered off, refuses too. Then the owner's vt+0x37C
+    // (`0x0071810D`), its vt+0x380 and the warp bytes.
+    let ares_refuses = rules.ares_form()
+        && (actor.deactivated.is_offline()
+            || !actor
+                .locomotor
+                .as_ref()
+                .is_some_and(|locomotor| locomotor.is_powered()));
+    if ares_refuses
+        || actor.is_under_emp()
+        || actor.parasite.is_paralyzed(session.binary_frame())
+        || actor.is_warped_out()
+        || actor.is_warping_in()
+    {
+        // The refusal's NavCom store (`0x00718213`).
+        let entity = substrate.entities.get_mut(id).unwrap();
+        let note = entity.note_names();
+        entity.navigation.store_nav_com(None, note);
+        return Ok(false);
+    }
+    let infantry = actor.category() == EntityCategory::Infantry;
+    let latched = actor.chrono_warp_latch();
+    let physical = super::ground_pose::position_world_coord(&actor.position);
+    let marked = actor
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .teleport_runtime()
+        .unwrap()
+        .resolved_destination();
+    let previous = marked.unwrap_or(physical);
+    // 0x00718B9F..0x00718BCF, 0x0071908D..0x007190A3: a latched owner
+    // other than Infantry skips the resolution. After the resolver's
+    // REMOVE at Marked-or-Location it PUTs at Marked as it stands (the
+    // null coordinate's cell (0,0) without one); the tail
+    // (0x00719249..0x007192BB) PUTs at Marked and accepts, or PUTs back at
+    // Location and refuses, and Move_To takes the class NULL arm
+    // (0x007181F9). The Chrono Warp's fresh Teleport has no Marked
+    // coordinate, so its Unit drops the destination it was given.
+    if latched && !infantry {
+        crate::sim::world::Simulation::object_raw_receiver_at(
+            &mut *substrate,
+            path_grid_slot,
+            resolved_terrain,
+            id,
+            previous,
+            false,
+            rules.ares_form(),
+        );
+        crate::sim::world::Simulation::object_raw_receiver_at(
+            &mut *substrate,
+            path_grid_slot,
+            resolved_terrain,
+            id,
+            marked.unwrap_or(DriveCoord { x: 0, y: 0, z: 0 }),
+            true,
+            rules.ares_form(),
+        );
+        if let Some(marked) = marked {
+            crate::sim::world::Simulation::object_raw_receiver_at(
+                &mut *substrate,
+                path_grid_slot,
+                resolved_terrain,
                 id,
-                previous,
-                false,
-                rules.ares_form(),
-            );
-            Self::object_raw_receiver_at(
-                &mut self.substrate,
-                &self.path_grid,
-                &self.resolved_terrain,
-                id,
-                marked.unwrap_or(DriveCoord { x: 0, y: 0, z: 0 }),
+                marked,
                 true,
                 rules.ares_form(),
             );
-            if let Some(marked) = marked {
-                Self::object_raw_receiver_at(
-                    &mut self.substrate,
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    id,
-                    marked,
-                    true,
-                    rules.ares_form(),
-                );
-                if let Some(runtime) = self
-                    .substrate
-                    .entities
-                    .get_mut(id)
-                    .and_then(|actor| actor.locomotor.as_mut())
-                    .and_then(|locomotor| locomotor.teleport_runtime_mut())
-                {
-                    runtime.requested = true;
-                }
-                return Ok(true);
-            }
-            Self::object_raw_receiver_at(
-                &mut self.substrate,
-                &self.path_grid,
-                &self.resolved_terrain,
-                id,
-                physical,
-                true,
-                rules.ares_form(),
-            );
-            self.assign_null_destination(id, rules, effects);
-            return Ok(false);
-        }
-        if infantry
-            && !infantry_destination_inputs_available(
-                &self.substrate.entities,
-                &self.substrate.voxel_anims,
-                &self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
-                id,
-                actor.navigation.nav_com().unwrap_or_else(|| {
-                    crate::sim::components::NavTargetRef::cell(target.0, target.1)
-                }),
-                rules,
-                registry,
-            )
-        {
-            return Err("Teleport Infantry resolution requires available class inputs".into());
-        }
-        // Dependency availability belongs to the destination transaction.
-        // A direct call also refuses missing map inputs before its first write.
-        if self.resolved_terrain.is_none() {
-            return Err("Teleport resolution requires map cells".into());
-        }
-        let resolution = (|| -> Result<Option<DriveCoord>, String> {
-            Self::object_raw_receiver_at(
-                &mut self.substrate,
-                &self.path_grid,
-                &self.resolved_terrain,
-                id,
-                previous,
-                false,
-                rules.ares_form(),
-            );
-            let terrain = self.resolved_terrain.as_ref().unwrap();
-            let cells = NativeCellQuery::canonical(terrain);
-            let cell = cells.lookup_world(requested.x, requested.y);
-            // Original718C23: strict signed comparison, independently of
-            // OnBridge. The structural gate precedes the ground query.
-            // Original717EC0 startup establishes B0EC38=104.
-            let deck = cells.flags(cell) & 0x100 != 0
-                && physical.z
-                    > super::ground_pose::query_ground_height(&cells, requested)?
-                        .wrapping_add(3 * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS);
-            // 0x00718C7A..0x00718C80: every class but Infantry takes the Unit
-            // arm; the latched one returned above.
-            if !infantry {
-                return teleport_unit_marked(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &self.fog,
-                    &self.house_alliances,
-                    &self.team_script_vm,
-                    &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    self.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    id,
-                    requested,
-                    deck,
-                    marked,
-                    rules,
-                );
-            }
-            // Original718C90 Ready ->718C9F Commence follows the release and
-            // deck lookup, before effective-mission reads/Cell481180. Use the
-            // existing Mission authority; a queued Attack can become current
-            // here after51AA40's earlier current-mission Stop decision.
-            if mission_ready_to_commence(
-                &self.substrate.occupancy,
-                &self.substrate.entities,
-                &self.interner,
-                &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                id,
-                rules,
-            ) {
-                self.substrate
-                    .mission_commence_exact(id, self.session.binary_frame())
-                    .map_err(|error| format!("Teleport resolver Commence: {error}"))?;
-            }
-            // 718CA0..718DE3: Enter/Eaten/Capture/Patrol permit preferred
-            // placement into their live object target. Pure Cell NavCom
-            // has no RTTI receiver and keeps priority0. Original executed
-            // object controls: infantry_teleport_destination transport_rows.
-            let priority = self.substrate.entities.get(id).is_some_and(|actor| {
-                if !matches!(
-                    actor.mission.effective().known(),
-                    Some(
-                        crate::sim::mission::MissionType::Enter
-                            | crate::sim::mission::MissionType::Eaten
-                            | crate::sim::mission::MissionType::Capture
-                            | crate::sim::mission::MissionType::Patrol
-                    )
-                ) {
-                    return false;
-                }
-                let Some(reference) = actor.navigation.nav_com() else {
-                    return false;
-                };
-                let target_id = match reference {
-                    crate::sim::components::NavTargetRef::Object { id } => id,
-                    crate::sim::components::NavTargetRef::Cell { .. } => return false,
-                };
-                let Some(target) = self.substrate.entities.get(target_id) else {
-                    return false;
-                };
-                let cell = ((requested.x / 256) as u16, (requested.y / 256) as u16);
-                match target.category() {
-                    EntityCategory::Unit | EntityCategory::Aircraft => {
-                        (target.position.rx(), target.position.ry()) == cell
-                    }
-                    EntityCategory::Structure => {
-                        self.substrate.occupancy.first_building_on_layer(
-                            cell.0,
-                            cell.1,
-                            MovementLayer::Ground,
-                        ) == Some(target_id)
-                    }
-                    EntityCategory::Infantry => false,
-                }
-            });
-            let resolved = teleport_place_infantry(
-                &self.substrate.occupancy,
-                &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
-                &self.interner,
-                &mut self.scenario_rng,
-                self.resolved_terrain.as_ref(),
-                cell,
-                requested,
-                priority,
-                deck,
-                rules,
-            )?;
-            self.substrate
+            if let Some(runtime) = substrate
                 .entities
                 .get_mut(id)
-                .unwrap()
-                .locomotor
-                .as_mut()
-                .unwrap()
-                .teleport_runtime_mut()
-                .unwrap()
-                .resolved = resolved;
-            let point = resolved.unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
-            let cell = NativeCellQuery::canonical(self.resolved_terrain.as_ref().unwrap())
-                .lookup_world(point.x, point.y);
-            let answer = infantry_can_enter(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &self.substrate.occupancy,
-                &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
-                &self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &self.fog,
-                &self.house_alliances,
-                &self.team_script_vm,
-                &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                id,
-                cell,
-                InfantryEntryArgs {
-                    direction: -1,
-                    height: -1,
-                    previous_cell: None,
-                },
-                rules,
-            )?;
-            let resolved = if answer.is_nonzero() { None } else { resolved };
-            if resolved.is_some() {
-                return Ok(resolved);
+                .and_then(|actor| actor.locomotor.as_mut())
+                .and_then(|locomotor| locomotor.teleport_runtime_mut())
+            {
+                runtime.requested = true;
             }
-            teleport_infantry_object_fallback(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                &self.substrate.occupancy,
-                &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
-                &self.substrate.voxel_anims,
-                &self.interner,
-                &self.terrain_objects,
-                &mut self.scenario_rng,
-                self.zone_grid.as_ref(),
-                self.path_grid.as_deref(),
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
-                self.session.binary_frame(),
+            return Ok(true);
+        }
+        crate::sim::world::Simulation::object_raw_receiver_at(
+            &mut *substrate,
+            path_grid_slot,
+            resolved_terrain,
+            id,
+            physical,
+            true,
+            rules.ares_form(),
+        );
+        assign_null_destination(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            rng,
+            fog,
+            alliances,
+            lifecycle_test_events,
+            sounds,
+            teams,
+            houses,
+            zone_grid,
+            path_grid_slot,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlays,
+            ares_firestorm,
+            ares_tunnels,
+            triggers,
+            id,
+            rules,
+        );
+        return Ok(false);
+    }
+    if infantry
+        && !infantry_destination_inputs_available(
+            &substrate.entities,
+            &substrate.voxel_anims,
+            &*interner,
+            terrain_objects,
+            session,
+            houses,
+            resolved_terrain.as_ref(),
+            overlays,
+            id,
+            actor
+                .navigation
+                .nav_com()
+                .unwrap_or_else(|| crate::sim::components::NavTargetRef::cell(target.0, target.1)),
+            rules,
+            registry,
+        )
+    {
+        return Err("Teleport Infantry resolution requires available class inputs".into());
+    }
+    // Dependency availability belongs to the destination transaction.
+    // A direct call also refuses missing map inputs before its first write.
+    if resolved_terrain.as_ref().is_none() {
+        return Err("Teleport resolution requires map cells".into());
+    }
+    let resolution = (|| -> Result<Option<DriveCoord>, String> {
+        crate::sim::world::Simulation::object_raw_receiver_at(
+            &mut *substrate,
+            path_grid_slot,
+            resolved_terrain,
+            id,
+            previous,
+            false,
+            rules.ares_form(),
+        );
+        let terrain = resolved_terrain.as_ref().unwrap();
+        let cells = NativeCellQuery::canonical(terrain);
+        let cell = cells.lookup_world(requested.x, requested.y);
+        // Original718C23: strict signed comparison, independently of
+        // OnBridge. The structural gate precedes the ground query.
+        // Original717EC0 startup establishes B0EC38=104.
+        let deck = cells.flags(cell) & 0x100 != 0
+            && physical.z
+                > super::ground_pose::query_ground_height(&cells, requested)?
+                    .wrapping_add(3 * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS);
+        // 0x00718C7A..0x00718C80: every class but Infantry takes the Unit
+        // arm; the latched one returned above.
+        if !infantry {
+            return teleport_unit_marked(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                &mut *substrate,
+                &*interner,
+                terrain_objects,
+                session,
+                debug_tools,
+                fog,
+                alliances,
+                teams,
+                houses,
+                zone_grid,
+                path_grid_slot,
+                resolved_terrain,
+                overlays,
+                ares_firestorm,
                 id,
-                priority,
+                requested,
                 deck,
+                marked,
                 rules,
-            )
-        })();
-        let resolved = resolution.unwrap_or_else(|error| {
-            // A missing retained input is not a native admission code.
-            // It must nevertheless leave the raw receiver consistent
-            // and let Foot finish its ordinary refused-request tail.
-            log::debug!("Teleport resolution {id} refused: {error}");
-            None
+            );
+        }
+        // Original718C90 Ready ->718C9F Commence follows the release and
+        // deck lookup, before effective-mission reads/Cell481180. Use the
+        // existing Mission authority; a queued Attack can become current
+        // here after51AA40's earlier current-mission Stop decision.
+        if mission_ready_to_commence(
+            &substrate.occupancy,
+            &substrate.entities,
+            &*interner,
+            houses,
+            resolved_terrain.as_ref(),
+            session.binary_frame(),
+            id,
+            rules,
+        ) {
+            substrate
+                .mission_commence_exact(id, session.binary_frame())
+                .map_err(|error| format!("Teleport resolver Commence: {error}"))?;
+        }
+        // 718CA0..718DE3: Enter/Eaten/Capture/Patrol permit preferred
+        // placement into their live object target. Pure Cell NavCom
+        // has no RTTI receiver and keeps priority0. Original executed
+        // object controls: infantry_teleport_destination transport_rows.
+        let priority = substrate.entities.get(id).is_some_and(|actor| {
+            if !matches!(
+                actor.mission.effective().known(),
+                Some(
+                    crate::sim::mission::MissionType::Enter
+                        | crate::sim::mission::MissionType::Eaten
+                        | crate::sim::mission::MissionType::Capture
+                        | crate::sim::mission::MissionType::Patrol
+                )
+            ) {
+                return false;
+            }
+            let Some(reference) = actor.navigation.nav_com() else {
+                return false;
+            };
+            let target_id = match reference {
+                crate::sim::components::NavTargetRef::Object { id } => id,
+                crate::sim::components::NavTargetRef::Cell { .. } => return false,
+            };
+            let Some(target) = substrate.entities.get(target_id) else {
+                return false;
+            };
+            let cell = ((requested.x / 256) as u16, (requested.y / 256) as u16);
+            match target.category() {
+                EntityCategory::Unit | EntityCategory::Aircraft => {
+                    (target.position.rx(), target.position.ry()) == cell
+                }
+                EntityCategory::Structure => {
+                    substrate.occupancy.first_building_on_layer(
+                        cell.0,
+                        cell.1,
+                        MovementLayer::Ground,
+                    ) == Some(target_id)
+                }
+                EntityCategory::Infantry => false,
+            }
         });
-        self.substrate
+        let resolved = teleport_place_infantry(
+            &substrate.occupancy,
+            &substrate.raw_cell_occupation,
+            &substrate.entities,
+            &*interner,
+            &mut *rng,
+            resolved_terrain.as_ref(),
+            cell,
+            requested,
+            priority,
+            deck,
+            rules,
+        )?;
+        substrate
             .entities
             .get_mut(id)
             .unwrap()
@@ -1000,42 +1020,159 @@ impl crate::sim::world::Simulation {
             .teleport_runtime_mut()
             .unwrap()
             .resolved = resolved;
-        let Some(resolved) = resolved else {
-            // Original719286..7192AE restores the physical raw receiver
-            // before returning false;7181F9 then calls the class NULL arm.
-            Self::object_raw_receiver_at(
-                &mut self.substrate,
-                &self.path_grid,
-                &self.resolved_terrain,
-                id,
-                physical,
-                true,
-                rules.ares_form(),
-            );
-            self.assign_null_destination(id, rules, effects);
-            return Ok(false);
-        };
-        // 0x00719270..0x00719276: the tail PUTs at Marked; Move_To arms it
-        // (0x007181DB).
-        Self::object_raw_receiver_at(
-            &mut self.substrate,
-            &self.path_grid,
-            &self.resolved_terrain,
+        let point = resolved.unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
+        let cell = NativeCellQuery::canonical(resolved_terrain.as_ref().unwrap())
+            .lookup_world(point.x, point.y);
+        let answer = infantry_can_enter(
+            playfield_bounds,
+            object_placement_scope_depth,
+            &substrate.occupancy,
+            &substrate.raw_cell_occupation,
+            &substrate.entities,
+            &*interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            fog,
+            alliances,
+            teams,
+            houses,
+            resolved_terrain.as_ref(),
+            overlays,
+            ares_firestorm,
             id,
-            resolved,
+            cell,
+            InfantryEntryArgs {
+                direction: -1,
+                height: -1,
+                previous_cell: None,
+            },
+            rules,
+        )?;
+        let resolved = if answer.is_nonzero() { None } else { resolved };
+        if resolved.is_some() {
+            return Ok(resolved);
+        }
+        teleport_infantry_object_fallback(
+            playfield_bounds,
+            playfield_size_height,
+            &substrate.occupancy,
+            &substrate.raw_cell_occupation,
+            &substrate.entities,
+            &substrate.voxel_anims,
+            &*interner,
+            terrain_objects,
+            &mut *rng,
+            zone_grid,
+            path_grid_slot.as_deref(),
+            resolved_terrain.as_ref(),
+            overlays,
+            session.binary_frame(),
+            id,
+            priority,
+            deck,
+            rules,
+        )
+    })();
+    let resolved = resolution.unwrap_or_else(|error| {
+        // A missing retained input is not a native admission code.
+        // It must nevertheless leave the raw receiver consistent
+        // and let Foot finish its ordinary refused-request tail.
+        log::debug!("Teleport resolution {id} refused: {error}");
+        None
+    });
+    substrate
+        .entities
+        .get_mut(id)
+        .unwrap()
+        .locomotor
+        .as_mut()
+        .unwrap()
+        .teleport_runtime_mut()
+        .unwrap()
+        .resolved = resolved;
+    let Some(resolved) = resolved else {
+        // Original719286..7192AE restores the physical raw receiver
+        // before returning false;7181F9 then calls the class NULL arm.
+        crate::sim::world::Simulation::object_raw_receiver_at(
+            &mut *substrate,
+            path_grid_slot,
+            resolved_terrain,
+            id,
+            physical,
             true,
             rules.ares_form(),
         );
-        Ok(arm_teleport(
-            self.substrate.entities.get_mut(id).unwrap(),
-            resolved,
-            self.resolved_terrain.as_ref(),
-            &rules.general,
-            is_harvester,
-        ))
-    }
+        assign_null_destination(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            rng,
+            fog,
+            alliances,
+            lifecycle_test_events,
+            sounds,
+            teams,
+            houses,
+            zone_grid,
+            path_grid_slot,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlays,
+            ares_firestorm,
+            ares_tunnels,
+            triggers,
+            id,
+            rules,
+        );
+        return Ok(false);
+    };
+    // 0x00719270..0x00719276: the tail PUTs at Marked; Move_To arms it
+    // (0x007181DB).
+    crate::sim::world::Simulation::object_raw_receiver_at(
+        &mut *substrate,
+        path_grid_slot,
+        resolved_terrain,
+        id,
+        resolved,
+        true,
+        rules.ares_form(),
+    );
+    Ok(arm_teleport(
+        substrate.entities.get_mut(id).unwrap(),
+        resolved,
+        resolved_terrain.as_ref(),
+        &rules.general,
+        is_harvester,
+    ))
 }
 
+/// `TeleportLocomotionClass::Move_To @ 0x00718100`, reached by the
+/// Unit/Infantry Foot tail, with its ResolveDestination (`0x00718B70`). Both
+/// arms REMOVE at Marked (`+0x28`, or at the Location without one) first and
+/// PUT at the new Marked last, on the canonical raw receiver; Marked survives
+/// Stop and is released before the next selection. An Infantry Cell request
+/// resolves through 718B70 -> 481180 -> 51BF90, a Unit's through its own
+/// Can_Enter_Cell and Find_Nearby_Passable_Cell
+/// ([`Self::teleport_unit_marked`]). Original controls live in
+/// infantry_scatter_destination --teleport-cell and
+/// tools/spatial_oracle/cmin_dock (`assign_destination`).
+///
+/// Not ported: the null-request arm (`0x00718BF3..0x00718C13`, `0x00719237`).
+/// Native makes a request at exactly the null coordinate Marked and refuses
+/// it; VERA resolves it like any other. No caller passes it: Cell requests
+/// are cell centres and no object stands at the map origin.
+///
+/// Object placement priority is executed separately against the original
+/// transport_rows. EMP/death admission and chrono timing are separate
+/// residuals; this entry does not certify them. A warped-out or warping-in
+/// owner (vt+0x1D4/+0x1D8, `0x0071812E..0x0071814E`) refuses the request and
+/// loses its NavCom (`0x0071820F`).
 /// `CellClass::PlaceInfantryInCell @ 0x00481180` as ResolveDestination
 /// calls it (`0x00718E25`, `0x00719071`). The floor is sampled at the
 /// input after the selection; a failed selection returns NULL without
