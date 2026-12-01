@@ -52,7 +52,10 @@ use crate::sim::production::ProductionState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::native_x87::{X87Chop53, sqrt_approx_f32};
 
@@ -263,19 +266,32 @@ pub(crate) fn unit_ai_clear_harvesting(substrate: &mut ObjectSubstrate, id: u64)
 /// warp and queue timing to match native to match retail. Trigger: a Chrono
 /// Miner warping from far off (`ChronoHarvTooFarDistance=50`), or a War
 /// Miner waiting behind others. Frequency: unmeasured.
-pub(crate) fn unit_ai_nudge_off_refinery_pad(sim: &mut Simulation, id: u64, rules: &RuleSet) {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+pub(crate) fn unit_ai_nudge_off_refinery_pad(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_tunnels: &AresTunnels,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
         return;
     };
-    let frame = sim.session.binary_frame();
+    let frame = session.binary_frame();
     if entity.category() != EntityCategory::Unit
-        || !sim
+        || !interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| object.harvester)
-        || sim
-            .houses
+        || houses
             .get(&entity.owner())
-            .is_none_or(|house| house.is_controlled_by_human(sim.session.rule_policy()))
+            .is_none_or(|house| house.is_controlled_by_human(session.rule_policy()))
         || (frame as i32).wrapping_sub(entity.mission.mission_start_frame() as i32) <= 300
         || crate::sim::movement::motion_query::is_moving(entity) != Some(false)
     {
@@ -283,44 +299,58 @@ pub(crate) fn unit_ai_nudge_off_refinery_pad(sim: &mut Simulation, id: u64, rule
     }
     let (rx, ry) = (entity.position.rx(), entity.position.ry());
     let in_contact = !entity.seldom.radio_contacts.is_empty();
-    let Some(refinery) = sim
-        .substrate
+    let Some(refinery) = substrate
         .occupancy
         .first_building_on_layer(rx, ry, MovementLayer::Ground)
         .filter(|&building| {
-            sim.substrate
-                .entities
-                .get(building)
-                .is_some_and(|building| {
-                    sim.object_type(building.type_ref(), rules)
-                        .is_some_and(|object| object.refinery)
-                        && (
-                            building.position.rx().wrapping_add(3),
-                            building.position.ry().wrapping_add(1),
-                        ) == (rx, ry)
-                })
+            substrate.entities.get(building).is_some_and(|building| {
+                interner
+                    .object_type(building.type_ref(), rules)
+                    .is_some_and(|object| object.refinery)
+                    && (
+                        building.position.rx().wrapping_add(3),
+                        building.position.ry().wrapping_add(1),
+                    ) == (rx, ry)
+            })
         })
     else {
         return;
     };
     if in_contact {
         crate::sim::radio::transmit_object_message_to_contact(
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.house_alliances,
-            &sim.houses,
-            &sim.ares_tunnels,
-            &sim.terrain_objects,
-            sim.map.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
-            &mut sim.lifecycle_test_events,
+            &mut *substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            map.resolved_terrain.as_ref(),
+            session.binary_frame(),
+            &mut *lifecycle_test_events,
             id,
             crate::sim::radio::RadioMessage::Break,
             rules,
         );
     }
-    drive_off_refinery(sim, rules, id, refinery);
-    sim.substrate
+    drive_off_refinery(
+        playfield_bounds,
+        playfield_size_height,
+        &substrate.occupancy,
+        &substrate.raw_cell_occupation,
+        &substrate.entities,
+        &mut substrate.call_follow_ups,
+        &substrate.voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map,
+        rules,
+        id,
+        refinery,
+    );
+    substrate
         .call_follow_ups
         .push(crate::sim::world::CallFollowUp::QueueMission {
             id,
@@ -404,7 +434,23 @@ pub(super) fn process_miner(
             rules,
         ),
         MinerState::WaitNoOre => {
-            handle_going_to_idle(sim, rules, snap);
+            handle_going_to_idle(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.map,
+                rules,
+                snap,
+            );
             sim.apply_call_follow_ups(rules, frame_effects);
             // Native state 4 has no `return 1` exit: every dispatch falls
             // into the default Rate epilogue (`0x0073EF97`).
@@ -473,7 +519,20 @@ fn harvest_looking(
         .get(id)
         .and_then(|entity| entity.archive_target());
     if let Some(archive) = archive {
-        assign_archive_destination(sim, rules, id, archive);
+        assign_archive_destination(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.map,
+            rules,
+            id,
+            archive,
+        );
         sim.apply_call_follow_ups(rules, frame_effects);
         if let Some(entity) = sim.substrate.entities.get_mut(id) {
             entity.set_archive_target(None);
@@ -576,7 +635,20 @@ fn harvest_looking(
             snap.dispatch_delay = NO_ORE_DELAY;
             return Ok(());
         };
-        assign_archive_destination(sim, rules, id, archive);
+        assign_archive_destination(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.map,
+            rules,
+            id,
+            archive,
+        );
         sim.apply_call_follow_ups(rules, frame_effects);
     }
     arm_rate_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, snap);
@@ -591,22 +663,30 @@ const NO_ORE_DELAY: i32 = 0x69;
 /// retained pointer directly. Unlike an ore/departure coordinate, an archive
 /// must not perform a fresh Map lookup that restamps the shared Dummy cell.
 fn assign_archive_destination(
-    sim: &mut Simulation,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
     rules: &RuleSet,
     id: u64,
     archive: crate::sim::combat::TargetKind,
 ) {
     if let Err(cause) = crate::sim::mission::authority::leave_destination_represented(
-        &sim.substrate.entities,
-        &mut sim.substrate.call_follow_ups,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.house_alliances,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
+        entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
         id,
         Some(archive.into()),
         rules,
@@ -1191,31 +1271,61 @@ fn handle_handoff(
 /// entry controls execute that original helper against supplied uniform
 /// zones; they do not establish arbitrary map-zone construction. The
 /// destination goes through the Unit setter, so a Chrono Miner drives it.
-fn handle_going_to_idle(sim: &mut Simulation, rules: &RuleSet, snap: &mut MinerSnapshot) {
+fn handle_going_to_idle(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    rules: &RuleSet,
+    snap: &mut MinerSnapshot,
+) {
     // 73EF1F selects the first ground Building before its type flags; no
     // dying filter or later matching refinery can replace that identity.
-    if let Some(refinery_sid) = sim
-        .substrate
-        .occupancy
+    if let Some(refinery_sid) = occupancy
         .first_building_on_layer(snap.rx, snap.ry, MovementLayer::Ground)
         .filter(|&sid| {
-            sim.substrate.entities.get(sid).is_some_and(|building| {
-                sim.object_type(building.type_ref(), rules)
+            entities.get(sid).is_some_and(|building| {
+                interner
+                    .object_type(building.type_ref(), rules)
                     .is_some_and(|kind| kind.refinery)
             })
         })
     {
-        drive_off_refinery(sim, rules, snap.entity_id, refinery_sid);
+        drive_off_refinery(
+            playfield_bounds,
+            playfield_size_height,
+            occupancy,
+            raw_occupation,
+            entities,
+            call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map,
+            rules,
+            snap.entity_id,
+            refinery_sid,
+        );
     }
     // Queue_Mission(Guard, 0) after the pad exit's setter, which its note
     // before this one makes.
-    sim.substrate
-        .call_follow_ups
-        .push(crate::sim::world::CallFollowUp::QueueMission {
-            id: snap.entity_id,
-            mission: MissionType::Guard,
-            commence: false,
-        });
+    call_follow_ups.push(crate::sim::world::CallFollowUp::QueueMission {
+        id: snap.entity_id,
+        mission: MissionType::Guard,
+        commence: false,
+    });
 }
 
 /// vt+0x480(cell, 1) to the Cell NearbyLocation finds near `refinery`
@@ -1226,27 +1336,57 @@ fn handle_going_to_idle(sim: &mut Simulation, rules: &RuleSet, snap: &mut MinerS
 /// Both callers freshly look up that cell (`0x0073EF5A`, `0x00736965`) and
 /// call the setter even when it is the shared Dummy. Mission selection stays
 /// with the caller: Harvest queues Guard; the AI nudge queues Move.
-fn drive_off_refinery(sim: &mut Simulation, rules: &RuleSet, id: u64, refinery: u64) {
+fn drive_off_refinery(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    rules: &RuleSet,
+    id: u64,
+    refinery: u64,
+) {
     let exit = techno_nearby_location(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        sim.map.zone_grid.as_ref(),
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        sim.session.binary_frame(),
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        map.zone_grid.as_ref(),
+        map.path_grid.as_deref(),
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        session.binary_frame(),
         id,
         Some(refinery),
         rules,
     )
     .map(|(x, y)| (x as u16, y as u16))
     .unwrap_or((0, 0));
-    assign_miner_cell_destination(sim, rules, id, exit);
+    assign_miner_cell_destination(
+        entities,
+        call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map,
+        rules,
+        id,
+        exit,
+    );
 }
 
 /// `Queue_Mission(Guard, 0)` from inside the Harvest handler (preamble and
@@ -1646,25 +1786,33 @@ fn dock_zone_reachable(
 /// setter is void; Map lookup can return the shared Dummy outside the path
 /// grid. It precedes even the setter's unchanged-pointer early return.
 pub(crate) fn assign_miner_cell_destination(
-    sim: &mut Simulation,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
     rules: &RuleSet,
     entity_id: u64,
     target: (u16, u16),
 ) {
-    if let Some(terrain) = sim.map.resolved_terrain.as_ref() {
+    if let Some(terrain) = map.resolved_terrain.as_ref() {
         terrain.native_cell_identity((target.0 as i16, target.1 as i16));
     }
     if let Err(cause) = crate::sim::mission::authority::leave_destination_represented(
-        &sim.substrate.entities,
-        &mut sim.substrate.call_follow_ups,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.house_alliances,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
+        entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
         entity_id,
         Some(crate::sim::components::NavTargetRef::cell(
             target.0, target.1,

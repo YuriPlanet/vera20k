@@ -366,7 +366,18 @@ fn mission_attack_matches_the_original() {
 
         let (returns, fire_calls) = with_building_fire_stub(None, || {
             with_draws(&mut sim, row, |sim| {
-                let prelude = attack_prelude(sim, building, &rules);
+                let prelude = attack_prelude(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.house_alliances,
+                    &sim.houses,
+                    &sim.map,
+                    &mut sim.planning,
+                    building,
+                    &rules,
+                );
                 sim.apply_call_follow_ups_for_test(&rules);
                 let Some((target, weapon)) = prelude else {
                     return 1;

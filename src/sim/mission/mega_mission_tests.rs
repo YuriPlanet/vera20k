@@ -32,6 +32,8 @@ use crate::sim::combat::{Health, TargetKind};
 use crate::sim::components::NavTargetRef;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::mega_mission::foot_assign_target_command;
+use crate::sim::mission::mega_mission::foot_continue_mega_mission;
+use crate::sim::mission::mega_mission::foot_refresh_mega_mission;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::movement::locomotor::LocomotorState;
@@ -319,12 +321,32 @@ fn mega_mission_bodies_match_the_original_rows() {
                         "{context}"
                     ),
                     "resume" => {
-                        let resumed = sim.foot_continue_mega_mission(OWNER, &rules);
+                        let resumed = foot_continue_mega_mission(
+                            &mut sim.substrate,
+                            &sim.interner,
+                            &sim.terrain_objects,
+                            &sim.session,
+                            &sim.house_alliances,
+                            &sim.houses,
+                            &sim.map,
+                            OWNER,
+                            &rules,
+                        );
                         sim.apply_call_follow_ups_for_test(&rules);
                         assert_eq!(resumed, answer != 0, "{context}")
                     }
                     _ => {
-                        let refreshed = sim.foot_refresh_mega_mission(OWNER, &rules);
+                        let refreshed = foot_refresh_mega_mission(
+                            &mut sim.substrate,
+                            &sim.interner,
+                            &sim.terrain_objects,
+                            &sim.session,
+                            &sim.house_alliances,
+                            &sim.houses,
+                            &sim.map,
+                            OWNER,
+                            &rules,
+                        );
                         sim.apply_call_follow_ups_for_test(&rules);
                         assert_eq!(refreshed, answer != 0, "{context}")
                     }

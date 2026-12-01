@@ -3,6 +3,7 @@
 //! human-player gates.
 
 use super::*;
+use crate::sim::mission::authority::mission_override_movement_blocker;
 use crate::sim::world::sim_navigation_rebuild::finalize_frame_overlays_and_navigation;
 use crate::sim::world::sim_navigation_rebuild::rebuild_zone_grid_full;
 
@@ -50,7 +51,20 @@ fn wall_sale_detach_restores_without_resetting_the_archived_targets_burst() {
             dispatch_timer: MissionDispatchTimer::at_frame(0),
         });
         // Use the actual archive producer, not a supplied suspended target.
-        assert!(sim.mission_override_movement_blocker(id, TargetKind::Cell(4, 4), &rules,));
+        assert!(mission_override_movement_blocker(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.map,
+            id,
+            TargetKind::Cell(4, 4),
+            &rules,
+        ));
         sim.apply_call_follow_ups_for_test(&rules);
         // Nonzero burst is an explicit component prior. Native6FCF5B resets
         // it only if the changed-to-NULL setter actually runs; stock MTNK's

@@ -52,6 +52,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 
 mod ready_private {
     pub trait Sealed {}
@@ -926,92 +927,106 @@ impl Simulation {
         let mut effects = RepresentedConcreteMissionEffects::new(rules, frame_effects.reborrow());
         self.mission_override_exact_with_effects(receiver, packet, &mut effects)
     }
+}
 
-    /// `Override(Attack, attacker, NULL)` from the synchronous ReceiveDamage
-    /// retaliation.
-    ///
-    /// `TechnoClass::ReceiveDamage @ 0x00701900` dispatches the concrete
-    /// Mission wrapper before returning to its caller, so an ordered receiver
-    /// makes the new mission visible to a later live-order combat slot in the
-    /// same frame. Buildings archive/set only TarCom; Foot-derived objects
-    /// archive NavCom first and then take the class setter's NULL destination
-    /// (Foot::Override_Mission `0x004D8F6D`), which for a Drive/Ship Unit is
-    /// Unit `0x00741970` ([`assign_null_destination`](crate::sim::movement::track_path::assign_null_destination)).
-    pub(crate) fn override_mission_on_damage_response(
-        &mut self,
-        receiver: u64,
-        attacker: u64,
-        rules: &RuleSet,
-    ) -> bool {
-        if !self.substrate.entities.contains(attacker)
-            || !self.substrate.entities.contains(receiver)
-        {
-            return false;
-        }
-        //7013CB dispatches the class target setter AFTER the mission writes.
-        // A dying source or a refused Building target still takes the override;
-        // target admission belongs to that live setter, not this caller.
-        leave_mission_override_represented(
-            &mut self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            receiver,
-            OverridePacket {
-                mission: MISSION_ATTACK,
-                combat_target: Some(TargetKind::Entity(attacker)),
-                destination: None,
-            },
-            rules,
-        )
-        .expect("present represented retaliation receiver has concrete setters")
+/// `Override(Attack, attacker, NULL)` from the synchronous ReceiveDamage
+/// retaliation.
+///
+/// `TechnoClass::ReceiveDamage @ 0x00701900` dispatches the concrete
+/// Mission wrapper before returning to its caller, so an ordered receiver
+/// makes the new mission visible to a later live-order combat slot in the
+/// same frame. Buildings archive/set only TarCom; Foot-derived objects
+/// archive NavCom first and then take the class setter's NULL destination
+/// (Foot::Override_Mission `0x004D8F6D`), which for a Drive/Ship Unit is
+/// Unit `0x00741970` ([`assign_null_destination`](crate::sim::movement::track_path::assign_null_destination)).
+pub(crate) fn override_mission_on_damage_response(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    receiver: u64,
+    attacker: u64,
+    rules: &RuleSet,
+) -> bool {
+    if !entities.contains(attacker) || !entities.contains(receiver) {
+        return false;
     }
+    //7013CB dispatches the class target setter AFTER the mission writes.
+    // A dying source or a refused Building target still takes the override;
+    // target admission belongs to that live setter, not this caller.
+    leave_mission_override_represented(
+        &mut *entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        receiver,
+        OverridePacket {
+            mission: MISSION_ATTACK,
+            combat_target: Some(TargetKind::Entity(attacker)),
+            destination: None,
+        },
+        rules,
+    )
+    .expect("present represented retaliation receiver has concrete setters")
+}
 
-    /// `Foot::Override_Mission(Attack, target, NULL)` (`0x004D8F40`) from the
-    /// ground locomotor code-4/5 arm (Drive `0x004B3BE9`, Ship `0x006A3238`,
-    /// Walk `0x0075BAEB`/`0x0075BB49`), after
-    /// that arm asked the mover's House about an object target. NavCom and
-    /// TarCom are archived, the mission overrides onto Attack and the target
-    /// is assigned, then the class setter receives NULL. Ordinary Walk
-    /// Infantry uses51AA40; the existing Unit path uses741970.
-    pub(crate) fn mission_override_movement_blocker(
-        &mut self,
-        mover: u64,
-        target: TargetKind,
-        rules: &RuleSet,
-    ) -> bool {
-        if !self.substrate.entities.contains(mover) {
-            return false;
-        }
-        // The locomotor caller owns its later head/Stop suffix. A refused
-        // class destination must retain navigation through this transaction.
-        leave_mission_override_represented(
-            &mut self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            mover,
-            OverridePacket {
-                mission: MISSION_ATTACK,
-                combat_target: Some(target),
-                destination: None,
-            },
-            rules,
-        )
-        .expect("present represented blocker receiver has concrete setters")
+/// `Foot::Override_Mission(Attack, target, NULL)` (`0x004D8F40`) from the
+/// ground locomotor code-4/5 arm (Drive `0x004B3BE9`, Ship `0x006A3238`,
+/// Walk `0x0075BAEB`/`0x0075BB49`), after
+/// that arm asked the mover's House about an object target. NavCom and
+/// TarCom are archived, the mission overrides onto Attack and the target
+/// is assigned, then the class setter receives NULL. Ordinary Walk
+/// Infantry uses51AA40; the existing Unit path uses741970.
+pub(crate) fn mission_override_movement_blocker(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    mover: u64,
+    target: TargetKind,
+    rules: &RuleSet,
+) -> bool {
+    if !entities.contains(mover) {
+        return false;
     }
+    // The locomotor caller owns its later head/Stop suffix. A refused
+    // class destination must retain navigation through this transaction.
+    leave_mission_override_represented(
+        &mut *entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        mover,
+        OverridePacket {
+            mission: MISSION_ATTACK,
+            combat_target: Some(target),
+            destination: None,
+        },
+        rules,
+    )
+    .expect("present represented blocker receiver has concrete setters")
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1981,9 +1996,35 @@ mod tests {
                 assert_eq!(sim.scenario_rng.native_state_hex(), row["rng_before"]);
 
                 let ran = if damage_response {
-                    sim.override_mission_on_damage_response(1, 2, rules)
+                    override_mission_on_damage_response(
+                        &mut sim.substrate.entities,
+                        &mut sim.substrate.call_follow_ups,
+                        &sim.substrate.voxel_anims,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.house_alliances,
+                        &sim.houses,
+                        &sim.map,
+                        1,
+                        2,
+                        rules,
+                    )
                 } else {
-                    sim.mission_override_movement_blocker(1, TargetKind::Entity(2), rules)
+                    mission_override_movement_blocker(
+                        &mut sim.substrate.entities,
+                        &mut sim.substrate.call_follow_ups,
+                        &sim.substrate.voxel_anims,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.house_alliances,
+                        &sim.houses,
+                        &sim.map,
+                        1,
+                        TargetKind::Entity(2),
+                        rules,
+                    )
                 };
                 sim.apply_call_follow_ups_for_test(rules);
                 assert!(ran, "{name}, damage={damage_response}");

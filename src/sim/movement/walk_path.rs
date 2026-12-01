@@ -16,6 +16,7 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
 use crate::sim::deploy::infantry_pending_deploy_stop_callback;
@@ -43,9 +44,11 @@ use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::infantry_can_enter;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 
 /// Infantry 0x51DAF6..0x51DB44: the action the failed-path receiver requests
 /// from `Do_Action` before it tests the current cell.
@@ -573,7 +576,29 @@ impl Simulation {
                     .path_runtime_mut()
                     .decrement_retries_left();
             } else {
-                let retry = self.finish_exhausted_walk_retry(id, rules);
+                let retry = finish_exhausted_walk_retry(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.object_placement_scope,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    &self.map,
+                    &self.ares_firestorm,
+                    &self.ares_tunnels,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                );
                 self.apply_call_follow_ups(rules, frame_effects);
                 retry?;
             }
@@ -621,134 +646,153 @@ impl Simulation {
         self.apply_call_follow_ups(rules, frame_effects);
         answer
     }
+}
 
-    ///75B085..75B2BA, reached only with a preexisting zero retry count.
-    ///The two Map56D100 calls share the Foot navigation/bridge-layer query
-    ///owner but deliberately bypass+2CC's MZ/Cell0 early exits. No RNG draw.
-    ///The optional ScoldSound and unconditional latch clear precede these reads.
-    fn finish_exhausted_walk_retry(&mut self, id: u64, rules: &RuleSet) -> Result<(), String> {
-        Self::play_foot_path_scold(&self.substrate, &mut self.sound_events, id, rules);
-        self.substrate
-            .entities
-            .get_mut(id)
-            .ok_or("retired exhausted Walk actor")?
-            .navigation
-            .path_runtime_mut()
-            .clear_scold_latch(); //75B0A9, even when the guard was zero.
-        let actor = self
-            .substrate
+///75B085..75B2BA, reached only with a preexisting zero retry count.
+///The two Map56D100 calls share the Foot navigation/bridge-layer query
+///owner but deliberately bypass+2CC's MZ/Cell0 early exits. No RNG draw.
+///The optional ScoldSound and unconditional latch clear precede these reads.
+fn finish_exhausted_walk_retry(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+) -> Result<(), String> {
+    Simulation::play_foot_path_scold(&*substrate, &mut *sounds, id, rules);
+    substrate
+        .entities
+        .get_mut(id)
+        .ok_or("retired exhausted Walk actor")?
+        .navigation
+        .path_runtime_mut()
+        .clear_scold_latch(); //75B0A9, even when the guard was zero.
+    let actor = substrate
+        .entities
+        .get(id)
+        .ok_or("retired exhausted Walk actor")?;
+    let destination = actor
+        .locomotor
+        .as_ref()
+        .and_then(|loco| loco.walk_destination())
+        .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
+    if actor.in_playfield()
+        && !foot_can_reach_navigation_cell(
+            playfield_bounds,
+            playfield_size_height,
+            &substrate.entities,
+            &*interner,
+            session,
+            teams,
+            map.zone_grid.as_ref(),
+            map.resolved_terrain.as_ref(),
+            id,
+            destination,
+            rules,
+        )?
+    {
+        assign_null_destination(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope.depth(),
+            &mut *substrate,
+            &mut *interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            &mut *rng,
+            fog,
+            alliances,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            teams,
+            houses,
+            map.zone_grid.as_ref(),
+            &map.path_grid,
+            &map.resolved_terrain,
+            &map.shared_cell_dummy,
+            map.overlay_grid.as_ref(),
+            ares_firestorm,
+            ares_tunnels,
+            triggers,
+            id,
+            rules,
+        );
+    }
+    // Sim-scale deviation (notes wait for the world caller): the null
+    // setter's notes apply after the target checks below (0x0075B18A..); in
+    // retail only a Wasm `DeployAllowed` deploy is among them.
+    //75B18A asks a nonnull target's+4C even when3D5 will then be false.
+    let target = substrate
+        .entities
+        .get(id)
+        .and_then(|e| e.attack_target.target());
+    if let Some(target) = target {
+        let coordinate = super::navcom::nav_target_coordinate(
+            target.into(),
+            Some(id),
+            &substrate.entities,
+            &substrate.voxel_anims,
+            terrain_objects,
+            map.resolved_terrain.as_ref(),
+            Some((rules, &*interner)),
+        )?;
+        let actor = substrate
             .entities
             .get(id)
             .ok_or("retired exhausted Walk actor")?;
-        let destination = actor
-            .locomotor
-            .as_ref()
-            .and_then(|loco| loco.walk_destination())
-            .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
         if actor.in_playfield()
+            && actor.attack_target.target().is_some()
             && !foot_can_reach_navigation_cell(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                &self.substrate.entities,
-                &self.interner,
-                &self.session,
-                &self.team_script_vm,
-                self.map.zone_grid.as_ref(),
-                self.map.resolved_terrain.as_ref(),
+                playfield_bounds,
+                playfield_size_height,
+                &substrate.entities,
+                &*interner,
+                session,
+                teams,
+                map.zone_grid.as_ref(),
+                map.resolved_terrain.as_ref(),
                 id,
-                destination,
+                coordinate,
                 rules,
             )?
         {
-            assign_null_destination(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.ares_tunnels,
-                &self.trigger_runtime,
+            crate::sim::mission::authority::leave_target_represented(
+                &substrate.entities,
+                &mut substrate.call_follow_ups,
+                &substrate.voxel_anims,
+                &*interner,
+                terrain_objects,
+                session,
+                alliances,
+                houses,
+                map.resolved_terrain.as_ref(),
+                map.overlay_grid.as_ref(),
                 id,
+                None,
                 rules,
-            );
+                false,
+            )
+            .map_err(|error| format!("{error:?}"))?;
         }
-        // Sim-scale deviation (notes wait for the world caller): the null
-        // setter's notes apply after the target checks below (0x0075B18A..); in
-        // retail only a Wasm `DeployAllowed` deploy is among them.
-        //75B18A asks a nonnull target's+4C even when3D5 will then be false.
-        let target = self
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|e| e.attack_target.target());
-        if let Some(target) = target {
-            let coordinate = super::navcom::nav_target_coordinate(
-                target.into(),
-                Some(id),
-                &self.substrate.entities,
-                &self.substrate.voxel_anims,
-                &self.terrain_objects,
-                self.map.resolved_terrain.as_ref(),
-                Some((rules, &self.interner)),
-            )?;
-            let actor = self
-                .substrate
-                .entities
-                .get(id)
-                .ok_or("retired exhausted Walk actor")?;
-            if actor.in_playfield()
-                && actor.attack_target.target().is_some()
-                && !foot_can_reach_navigation_cell(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.session,
-                    &self.team_script_vm,
-                    self.map.zone_grid.as_ref(),
-                    self.map.resolved_terrain.as_ref(),
-                    id,
-                    coordinate,
-                    rules,
-                )?
-            {
-                crate::sim::mission::authority::leave_target_represented(
-                    &self.substrate.entities,
-                    &mut self.substrate.call_follow_ups,
-                    &self.substrate.voxel_anims,
-                    &self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.house_alliances,
-                    &self.houses,
-                    self.map.resolved_terrain.as_ref(),
-                    self.map.overlay_grid.as_ref(),
-                    id,
-                    None,
-                    rules,
-                    false,
-                )
-                .map_err(|error| format!("{error:?}"))?;
-            }
-        }
-        Ok(())
     }
+    Ok(())
 }
 
 #[cfg(all(test, tests_sim_movement))]

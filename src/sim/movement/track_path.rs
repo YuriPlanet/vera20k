@@ -96,6 +96,7 @@ use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 use crate::sim::world::cell_objects;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::foot_can_enter;
@@ -427,7 +428,23 @@ impl Simulation {
             if !track_owner_alive(&self.substrate.entities, id) {
                 return Ok(FootPathOutcome::Returned);
             }
-            let tail = self.finish_track_path_tail(id, rules, registry);
+            let tail = finish_track_path_tail(
+                self.playfield_bounds(),
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &mut self.team_script_vm,
+                &self.houses,
+                &self.map,
+                id,
+                rules,
+                registry,
+            );
             self.apply_call_follow_ups(rules, frame_effects);
             return tail;
         }
@@ -448,7 +465,23 @@ impl Simulation {
             .ok_or("retired Drive/Ship path owner")?;
         if actor.navigation.path_runtime().retries_left() > 0 {
             actor.navigation.path_runtime_mut().decrement_retries_left();
-            let tail = self.finish_track_path_tail(id, rules, registry);
+            let tail = finish_track_path_tail(
+                self.playfield_bounds(),
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &mut self.team_script_vm,
+                &self.houses,
+                &self.map,
+                id,
+                rules,
+                registry,
+            );
             self.apply_call_follow_ups(rules, frame_effects);
             return tail;
         }
@@ -469,7 +502,23 @@ impl Simulation {
             .navigation
             .path_runtime_mut()
             .clear_scold_latch();
-        let tail = self.finish_track_path_tail(id, rules, registry);
+        let tail = finish_track_path_tail(
+            self.playfield_bounds(),
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &mut self.team_script_vm,
+            &self.houses,
+            &self.map,
+            id,
+            rules,
+            registry,
+        );
         self.apply_call_follow_ups(rules, frame_effects);
         tail
     }
@@ -507,110 +556,142 @@ pub(super) fn foot_can_fire_at_target(
     ))
 }
 
-impl Simulation {
-    /// A stopped Foot's failed-route tail (Drive 0x4B2E92, Ship 0x6A24C7,
-    /// Hover 0x00516822): a TarCom it cannot fire at sets +688 before a team
-    /// member's team drops its targets (TeamClass::Scan_Limit 0x6EC3A0, which
-    /// invokes each member's class target setter and sets its latch too),
-    /// then TarCom is cleared.
-    pub(super) fn drop_unfireable_target(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) {
-        if foot_can_fire_at_target(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            &self.house_alliances,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            self.session.binary_frame(),
+/// A stopped Foot's failed-route tail (Drive 0x4B2E92, Ship 0x6A24C7,
+/// Hover 0x00516822): a TarCom it cannot fire at sets +688 before a team
+/// member's team drops its targets (TeamClass::Scan_Limit 0x6EC3A0, which
+/// invokes each member's class target setter and sets its latch too),
+/// then TarCom is cleared.
+pub(super) fn drop_unfireable_target(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    teams: &mut TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    if foot_can_fire_at_target(
+        occupancy,
+        &*entities,
+        interner,
+        terrain_objects,
+        alliances,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        session.binary_frame(),
+        id,
+        rules,
+        registry,
+    ) != Some(false)
+    {
+        return;
+    }
+    if let Some(actor) = entities.get_mut(id) {
+        actor
+            .seldom
+            .foot_retarget_after_stop
+            .mark_stopped_cannot_fire();
+    }
+    if let Some((team_id, _)) = teams.team_for_member(id) {
+        team_scan_limit(
+            playfield_bounds,
+            occupancy,
+            &mut *entities,
+            &mut *call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            &mut *teams,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            team_id,
+            rules,
+        );
+    }
+    let _ = crate::sim::mission::authority::leave_target_represented(
+        &*entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        id,
+        None,
+        rules,
+        false,
+    );
+}
+
+/// 0x4B2E77..0x4B2F1A / 0x6A24C7..: a stopped Foot holding a target it
+/// cannot fire at drops it; then the head and selector are cleared.
+fn finish_track_path_tail(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    teams: &mut TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Result<FootPathOutcome, String> {
+    let actor = entities.get(id).ok_or("retired Drive/Ship path owner")?;
+    if !super::motion_query::is_moving(actor).unwrap_or(false) {
+        drop_unfireable_target(
+            playfield_bounds,
+            occupancy,
+            entities,
+            call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            teams,
+            houses,
+            map,
             id,
             rules,
             registry,
-        ) != Some(false)
-        {
-            return;
-        }
-        if let Some(actor) = self.substrate.entities.get_mut(id) {
-            actor
-                .seldom
-                .foot_retarget_after_stop
-                .mark_stopped_cannot_fire();
-        }
-        if let Some((team_id, _)) = self.team_script_vm.team_for_member(id) {
-            team_scan_limit(
-                self.playfield_bounds(),
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.substrate.voxel_anims,
-                &self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.house_alliances,
-                &mut self.team_script_vm,
-                &self.houses,
-                self.map.resolved_terrain.as_ref(),
-                self.map.overlay_grid.as_ref(),
-                team_id,
-                rules,
-            );
-        }
-        let _ = crate::sim::mission::authority::leave_target_represented(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            id,
-            None,
-            rules,
-            false,
         );
     }
-
-    /// 0x4B2E77..0x4B2F1A / 0x6A24C7..: a stopped Foot holding a target it
-    /// cannot fire at drops it; then the head and selector are cleared.
-    fn finish_track_path_tail(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) -> Result<FootPathOutcome, String> {
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("retired Drive/Ship path owner")?;
-        if !super::motion_query::is_moving(actor).unwrap_or(false) {
-            self.drop_unfireable_target(id, rules, registry);
-        }
-        let actor = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .ok_or("retired Drive/Ship path owner")?;
-        clear_track_head(actor);
-        //4B2F07: selector (+58) = -1. +61 has no reader in the program.
-        if let Some(loco) = actor.locomotor.as_mut()
-            && let Some(family) = super::track_process::TrackFamily::from_kind(loco.active_kind())
-            && let Some(mut progress) = loco.track_progress(family)
-        {
-            progress.retire_selector();
-            loco.store_track_progress(family, progress);
-        }
-        Ok(FootPathOutcome::Returned)
+    let actor = entities
+        .get_mut(id)
+        .ok_or("retired Drive/Ship path owner")?;
+    clear_track_head(actor);
+    //4B2F07: selector (+58) = -1. +61 has no reader in the program.
+    if let Some(loco) = actor.locomotor.as_mut()
+        && let Some(family) = super::track_process::TrackFamily::from_kind(loco.active_kind())
+        && let Some(mut progress) = loco.track_progress(family)
+    {
+        progress.retire_selector();
+        loco.store_track_progress(family, progress);
     }
+    Ok(FootPathOutcome::Returned)
+}
 
+impl Simulation {
     /// The shared cell answer of both continuations: the height-aware
     /// playfield test 0x578460, then the Unit +1AC with the Techno height
     /// 0x5F5F00; code 3 asks a gate to open (0x578AD0), code 6 takes the

@@ -215,7 +215,32 @@ fn ares_airborne_deployer_without_deploy_to_land_deploys() {
         .find(|row| row["input"]["name"] == "air_without_deploy_to_land")
         .unwrap();
     let (mut sim, rules, id) = native_fixture(&row["input"], &row["before"]);
-    sim.update_unit_simple_deploy(id, true, &rules).unwrap();
+    update_unit_simple_deploy(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        id,
+        true,
+        &rules,
+    )
+    .unwrap();
     sim.apply_call_follow_ups_for_test(&rules);
     let entity = sim.substrate.entities.get(id).unwrap();
     let leaf = entity.mission_leaf.as_unit().unwrap();
@@ -235,8 +260,32 @@ fn updater_flags_stage_and_signed_boundaries_match_native_lifecycle() {
         }
         let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         let deploying = row["input"]["entry"].as_u64().unwrap_or(0x739ac0) != 0x739cd0;
-        sim.update_unit_simple_deploy(id, deploying, &rules)
-            .unwrap();
+        update_unit_simple_deploy(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            id,
+            deploying,
+            &rules,
+        )
+        .unwrap();
         sim.apply_call_follow_ups_for_test(&rules);
         let context = format!("lifecycle[{index}] {}", row["input"]);
         assert_native_state(&sim, id, &row["after"], &context);
@@ -273,8 +322,32 @@ fn updater_reads_the_height_on_any_layer() {
             .unwrap()
             .set_layer_for_test(crate::sim::movement::locomotor::MovementLayer::Ground);
         let deploying = row["input"]["entry"].as_u64().unwrap_or(0x739ac0) != 0x739cd0;
-        sim.update_unit_simple_deploy(id, deploying, &rules)
-            .unwrap();
+        update_unit_simple_deploy(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            id,
+            deploying,
+            &rules,
+        )
+        .unwrap();
         sim.apply_call_follow_ups_for_test(&rules);
         let context = format!("lifecycle[{index}] {} on the Ground layer", row["input"]);
         assert_native_state(&sim, id, &row["after"], &context);
@@ -803,7 +876,32 @@ fn ares_simple_deployer_faces_deploy_dir_before_its_animation() {
         .unwrap()
         .body_facing
         .snap(0xC000, frame);
-    sim.update_unit_simple_deploy(id, true, &rules).unwrap();
+    update_unit_simple_deploy(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        id,
+        true,
+        &rules,
+    )
+    .unwrap();
     sim.apply_call_follow_ups_for_test(&rules);
     let entity = sim.substrate.entities.get(id).unwrap();
     assert!(entity.deploy_anim().is_none(), "no animation while turning");

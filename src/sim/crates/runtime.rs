@@ -372,33 +372,54 @@ mod tests {
 
     /// The regeneration step on a test world's owners.
     fn tick_crate_regeneration(
-        sim: &mut Simulation,
+        playfield_bounds: Option<PlayfieldBounds>,
+        playfield_size_height: Option<i32>,
+        substrate: &mut ObjectSubstrate,
+        interner: &mut StringInterner,
+        terrain_objects: &mut TerrainObjectStore,
+        ore_growth_config: &OreGrowthConfig,
+        ore_growth_state: &mut OreGrowthState,
+        session: &ScenarioSession,
+        debug_tools: &DebugTools,
+        object_placement_scope: &mut crate::sim::world::lifecycle::ObjectPlacementScope,
+        rng: &mut SimRng,
+        native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+        load_objects: &mut LoadObjectLifecycle,
+        lifecycle_test_events: &mut LifecycleTestEvents,
+        sounds: &mut FrameChannel<SimSoundEvent>,
+        lighting_sources: &mut LightingSources,
+        projectiles: &mut ProjectileStore,
+        waves: &mut WaveStore,
+        houses: &Houses,
+        map: &mut WorldMap,
+        dirty_cells: &mut DirtyCells,
+        alpha_shapes: &mut AlphaShapes,
         rules: &RuleSet,
         registry: &OverlayTypeRegistry,
     ) -> Result<CrateRegeneration, RuntimeOverlayError> {
         super::tick_crate_regeneration(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &sim.debug_tools,
-            &mut sim.object_placement_scope,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.load_objects,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.lighting_sources,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &sim.houses,
-            &mut sim.map,
-            &mut sim.dirty_cells,
-            &mut sim.alpha_shapes,
+            playfield_bounds,
+            playfield_size_height,
+            &mut *substrate,
+            &mut *interner,
+            &mut *terrain_objects,
+            ore_growth_config,
+            &mut *ore_growth_state,
+            session,
+            debug_tools,
+            &mut *object_placement_scope,
+            &mut *rng,
+            &mut *native_unique_ids_slot,
+            &mut *load_objects,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            &mut *lighting_sources,
+            &mut *projectiles,
+            &mut *waves,
+            houses,
+            &mut *map,
+            &mut *dirty_cells,
+            &mut *alpha_shapes,
             rules,
             registry,
         )
@@ -1033,7 +1054,33 @@ mod tests {
             };
             let rng_before = sim.scenario_rng.state();
 
-            let regen = tick_crate_regeneration(&mut sim, &rules, registry).unwrap();
+            let regen = tick_crate_regeneration(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.load_objects,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.lighting_sources,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &sim.houses,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
+                &rules,
+                registry,
+            )
+            .unwrap();
 
             assert_eq!(regen, CrateRegeneration::default());
             assert_eq!(sim.crate_authority().slots()[0].cell_x, 8);
@@ -1074,7 +1121,33 @@ mod tests {
         };
         let untouched = sim.crate_authority().slots()[0];
 
-        let regen = tick_crate_regeneration(&mut sim, &rules, registry).unwrap();
+        let regen = tick_crate_regeneration(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.load_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            registry,
+        )
+        .unwrap();
 
         assert_eq!(regen.expired, 1, "only the due slot expires");
         assert_eq!(regen.accepted, 1, "one replacement placer call");
@@ -1121,7 +1194,33 @@ mod tests {
             cell_y: 15,
         };
 
-        let regen = tick_crate_regeneration(&mut sim, &rules, registry).unwrap();
+        let regen = tick_crate_regeneration(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.load_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            registry,
+        )
+        .unwrap();
 
         assert_eq!(regen.expired, 1);
         assert_eq!(regen.visible, 1);

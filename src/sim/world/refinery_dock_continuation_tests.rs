@@ -563,7 +563,29 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
             e.locomotor.as_mut().unwrap().power_on();
         }
         "pending_entry_try" => {
-            building_dock::try_pending_entry(&mut s.sim, &s.rules, s.miner);
+            building_dock::try_pending_entry(
+                s.sim.playfield_bounds(),
+                s.sim.playfield_size_height(),
+                &mut s.sim.substrate,
+                &mut s.sim.interner,
+                &s.sim.terrain_objects,
+                &s.sim.session,
+                &s.sim.debug_tools,
+                &s.sim.object_placement_scope,
+                &mut s.sim.scenario_rng,
+                &s.sim.fog,
+                &s.sim.house_alliances,
+                &mut s.sim.lifecycle_test_events,
+                &mut s.sim.sound_events,
+                &s.sim.team_script_vm,
+                &s.sim.houses,
+                &s.sim.map,
+                &s.sim.ares_firestorm,
+                &s.sim.ares_tunnels,
+                &s.sim.trigger_runtime,
+                &s.rules,
+                s.miner,
+            );
             s.sim.apply_call_follow_ups_for_test(&s.rules);
         }
         "break_other_contact" => {

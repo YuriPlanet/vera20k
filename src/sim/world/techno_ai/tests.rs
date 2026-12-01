@@ -481,7 +481,20 @@ fn a_human_healer_drops_an_enemy_and_a_unit_healer_an_airborne_aircraft() {
             .unwrap()
             .attack_target
             .set_for_test(Some(TargetKind::Entity(target)));
-        healer_target_drop_step(sim, id, &rules);
+        healer_target_drop_step(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.map,
+            id,
+            &rules,
+        );
         sim.apply_call_follow_ups_for_test(&rules);
         sim.substrate
             .entities
@@ -535,7 +548,20 @@ fn a_human_healer_drops_an_enemy_and_a_unit_healer_an_airborne_aircraft() {
         .unwrap()
         .attack_target
         .set_for_test(Some(TargetKind::Cell(30, 10)));
-    healer_target_drop_step(&mut sim, medic, &rules);
+    healer_target_drop_step(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        medic,
+        &rules,
+    );
     sim.apply_call_follow_ups_for_test(&rules);
     assert_eq!(
         sim.substrate
@@ -2457,7 +2483,15 @@ fn off_mission_clear_drops_a_scanner_target_but_not_an_ordered_one() {
         e.passive_scan.set_passively_acquired_target_for_test(true);
     }
     clear_passive_target_off_mission(
-        &mut sim,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
         1,
         crate::rules::ruleset::RuleSet::empty_for_test(),
     );
@@ -2476,7 +2510,15 @@ fn off_mission_clear_drops_a_scanner_target_but_not_an_ordered_one() {
         e.passive_scan.set_passively_acquired_target_for_test(false);
     }
     clear_passive_target_off_mission(
-        &mut sim,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
         1,
         crate::rules::ruleset::RuleSet::empty_for_test(),
     );

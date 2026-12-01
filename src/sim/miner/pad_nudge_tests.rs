@@ -80,7 +80,21 @@ fn miner_at(
 }
 
 fn nudge(sim: &mut Simulation, rules: &RuleSet, id: u64) {
-    unit_ai_nudge_off_refinery_pad(sim, id, rules);
+    unit_ai_nudge_off_refinery_pad(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        &sim.map,
+        &sim.ares_tunnels,
+        id,
+        rules,
+    );
     sim.apply_call_follow_ups_for_test(rules);
 }
 

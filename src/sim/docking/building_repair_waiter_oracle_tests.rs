@@ -186,7 +186,29 @@ fn native_marked_foundation_entry_parking_and_retry_match_shared_owners() {
                 | "free_outside_retry"
                 | "free_foundation_retry"
                 | "blocked_goal_foundation_retry" => {
-                    try_pending_entry(&mut scene.sim, &scene.rules, scene.tank);
+                    try_pending_entry(
+                        scene.sim.playfield_bounds(),
+                        scene.sim.playfield_size_height(),
+                        &mut scene.sim.substrate,
+                        &mut scene.sim.interner,
+                        &scene.sim.terrain_objects,
+                        &scene.sim.session,
+                        &scene.sim.debug_tools,
+                        &scene.sim.object_placement_scope,
+                        &mut scene.sim.scenario_rng,
+                        &scene.sim.fog,
+                        &scene.sim.house_alliances,
+                        &mut scene.sim.lifecycle_test_events,
+                        &mut scene.sim.sound_events,
+                        &scene.sim.team_script_vm,
+                        &scene.sim.houses,
+                        &scene.sim.map,
+                        &scene.sim.ares_firestorm,
+                        &scene.sim.ares_tunnels,
+                        &scene.sim.trigger_runtime,
+                        &scene.rules,
+                        scene.tank,
+                    );
                     scene.sim.apply_call_follow_ups_for_test(&scene.rules);
                 }
                 "release_by_break" | "blocked_goal_release_by_break" => {
@@ -374,7 +396,29 @@ fn native_actual_ally_entry_near_stop_preserves_pending_until_foundation_refusal
         &scene.rules,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    try_pending_entry(&mut scene.sim, &scene.rules, scene.tank);
+    try_pending_entry(
+        scene.sim.playfield_bounds(),
+        scene.sim.playfield_size_height(),
+        &mut scene.sim.substrate,
+        &mut scene.sim.interner,
+        &scene.sim.terrain_objects,
+        &scene.sim.session,
+        &scene.sim.debug_tools,
+        &scene.sim.object_placement_scope,
+        &mut scene.sim.scenario_rng,
+        &scene.sim.fog,
+        &scene.sim.house_alliances,
+        &mut scene.sim.lifecycle_test_events,
+        &mut scene.sim.sound_events,
+        &scene.sim.team_script_vm,
+        &scene.sim.houses,
+        &scene.sim.map,
+        &scene.sim.ares_firestorm,
+        &scene.sim.ares_tunnels,
+        &scene.sim.trigger_runtime,
+        &scene.rules,
+        scene.tank,
+    );
     scene.sim.apply_call_follow_ups_for_test(&scene.rules);
     let refused = case["controls"]
         .as_array()

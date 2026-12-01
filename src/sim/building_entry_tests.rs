@@ -267,7 +267,21 @@ fn garrison_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
 }
 
 fn whole_map_garrison_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
-    let found = sim.foot_enter_nearest_occupiable(id, rules);
+    let found = foot_enter_nearest_occupiable(
+        sim.playfield_bounds(),
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        id,
+        rules,
+    );
     sim.apply_call_follow_ups_for_test(rules);
     found
 }
@@ -1797,7 +1811,29 @@ fn a_unit_absorber_takes_a_unit_arriving_on_its_foundation() {
     assert!(seek(&mut sim, &rules, tank));
     assert_eq!(entity(&sim, tank).pending_entry(), Some(absorber));
 
-    crate::sim::docking::building_dock::try_pending_entry(&mut sim, &rules, tank);
+    crate::sim::docking::building_dock::try_pending_entry(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &sim.team_script_vm,
+        &sim.houses,
+        &sim.map,
+        &sim.ares_firestorm,
+        &sim.ares_tunnels,
+        &sim.trigger_runtime,
+        &rules,
+        tank,
+    );
     sim.apply_call_follow_ups_for_test(&rules);
     assert_eq!(entity(&sim, tank).pending_entry(), None);
     assert_eq!(

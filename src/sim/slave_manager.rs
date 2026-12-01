@@ -95,6 +95,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::miner::CargoBale;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::authority::queue_entity_mission_deferred;
+use crate::sim::mission::retask::reset_orders_to_guard;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::bump_crush;
 use crate::sim::movement::infantry_action::infantry_cheer;
@@ -121,6 +122,7 @@ use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::civilian_side_house;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::gated::DebugTools;
@@ -658,7 +660,18 @@ impl Simulation {
                     self, rules, registry, slave, range,
                 )? {
                     Some(cell) => {
-                        self.send_slave(slave, cell, rules);
+                        send_slave(
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.terrain_objects,
+                            &self.session,
+                            &self.house_alliances,
+                            &self.houses,
+                            &self.map,
+                            slave,
+                            cell,
+                            rules,
+                        );
                         self.apply_call_follow_ups(rules, frame_effects);
                         node.state = SlaveState::Moving;
                     }
@@ -669,7 +682,18 @@ impl Simulation {
                         if let Some(drop) =
                             slave_drop_cell(&self.substrate.entities, &self.interner, master, rules)
                         {
-                            self.send_slave(slave, drop, rules);
+                            send_slave(
+                                &mut self.substrate,
+                                &self.interner,
+                                &self.terrain_objects,
+                                &self.session,
+                                &self.house_alliances,
+                                &self.houses,
+                                &self.map,
+                                slave,
+                                drop,
+                                rules,
+                            );
                             self.apply_call_follow_ups(rules, frame_effects);
                         }
                         node.state = SlaveState::Returning;
@@ -717,7 +741,18 @@ impl Simulation {
                     if let Some(drop) =
                         slave_drop_cell(&self.substrate.entities, &self.interner, master, rules)
                     {
-                        self.send_slave(slave, drop, rules);
+                        send_slave(
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.terrain_objects,
+                            &self.session,
+                            &self.house_alliances,
+                            &self.houses,
+                            &self.map,
+                            slave,
+                            drop,
+                            rules,
+                        );
                         self.apply_call_follow_ups(rules, frame_effects);
                     }
                     node.state = SlaveState::Returning;
@@ -740,7 +775,24 @@ impl Simulation {
                 let Some(slave) = node.slave else {
                     return Ok(());
                 };
-                self.slave_returning_step(master, slave, node, rules);
+                slave_returning_step(
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.terrain_objects,
+                    &self.session,
+                    &mut self.native_unique_ids,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.houses,
+                    &self.map,
+                    &mut self.alpha_shapes,
+                    master,
+                    slave,
+                    node,
+                    rules,
+                );
                 self.apply_call_follow_ups(rules, frame_effects);
             }
             SlaveState::Reloading => {
@@ -774,78 +826,98 @@ impl Simulation {
         }
         Ok(())
     }
+}
 
-    /// AI_Update state 4 (`0x006AF9FE..0x006AFCD4`).
-    fn slave_returning_step(
-        &mut self,
-        master: u64,
-        slave: u64,
-        node: &mut SlaveNode,
-        rules: &RuleSet,
-    ) {
-        let Some(drop) = slave_drop_cell(&self.substrate.entities, &self.interner, master, rules)
-        else {
-            return;
+/// AI_Update state 4 (`0x006AF9FE..0x006AFCD4`).
+fn slave_returning_step(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    session: &ScenarioSession,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut Houses,
+    map: &WorldMap,
+    alpha_shapes: &mut AlphaShapes,
+    master: u64,
+    slave: u64,
+    node: &mut SlaveNode,
+    rules: &RuleSet,
+) {
+    let Some(drop) = slave_drop_cell(&substrate.entities, interner, master, rules) else {
+        return;
+    };
+    let Some(entity) = substrate.entities.get(slave) else {
+        return;
+    };
+    let cell = (entity.position.rx(), entity.position.ry());
+    let nav_com = entity.navigation.nav_com();
+    // 0x006AFA94..0x006AFB1B: a NavCom whose cell lies more than
+    // ApproachTargetResetMultiplier cells from the drop cell is re-issued.
+    let drifted = nav_com.is_some_and(|target| {
+        let Ok(coord) = crate::sim::movement::nav_target_coordinate(
+            target,
+            Some(slave),
+            &substrate.entities,
+            &substrate.voxel_anims,
+            &*terrain_objects,
+            map.resolved_terrain.as_ref(),
+            Some((rules, interner)),
+        ) else {
+            return false;
         };
-        let Some(entity) = self.substrate.entities.get(slave) else {
-            return;
-        };
-        let cell = (entity.position.rx(), entity.position.ry());
-        let nav_com = entity.navigation.nav_com();
-        // 0x006AFA94..0x006AFB1B: a NavCom whose cell lies more than
-        // ApproachTargetResetMultiplier cells from the drop cell is re-issued.
-        let drifted = nav_com.is_some_and(|target| {
-            let Ok(coord) = crate::sim::movement::nav_target_coordinate(
-                target,
-                Some(slave),
-                &self.substrate.entities,
-                &self.substrate.voxel_anims,
-                &self.terrain_objects,
-                self.map.resolved_terrain.as_ref(),
-                Some((rules, &self.interner)),
-            ) else {
-                return false;
-            };
-            // The truncated cell, then 16-bit CellStruct subtraction.
-            let to_cell = crate::util::lepton::lepton_to_cell_packed;
-            let dx = to_cell(coord.x).wrapping_sub(drop.0 as i16);
-            let dy = to_cell(coord.y).wrapping_sub(drop.1 as i16);
-            cell_distance(dx, dy) > rules.general.approach_target_reset_multiplier
-        });
-        if cell == drop && nav_com.is_none() {
-            // 0x006AFBCC: pay, go inside and reload.
-            slave_deposit(
-                &mut self.substrate,
-                &self.interner,
-                &mut self.terrain_objects,
-                &self.session,
-                &mut self.native_unique_ids,
-                &mut self.lifecycle_test_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.houses,
-                self.map.resolved_terrain.as_ref(),
-                self.map.smudge_grid.as_ref(),
-                &mut self.alpha_shapes,
-                slave,
-                master,
-                rules,
-            );
-            // Sim-scale deviation (notes wait for the world caller): the
-            // Limbo (0x006AFBCC on) applies after the node's Reloading state
-            // and timer, which only the manager reads.
-            limbo_slave(&mut self.substrate.call_follow_ups, slave);
-            let reload = self
-                .substrate
-                .slave_manager(master)
-                .map_or(0, |m| m.reload_rate);
-            node.state = SlaveState::Reloading;
-            node.timer.start(Self::now_frame(&self.session), reload);
-        } else if nav_com.is_none() || drifted {
-            self.send_slave(slave, drop, rules);
-        }
+        // The truncated cell, then 16-bit CellStruct subtraction.
+        let to_cell = crate::util::lepton::lepton_to_cell_packed;
+        let dx = to_cell(coord.x).wrapping_sub(drop.0 as i16);
+        let dy = to_cell(coord.y).wrapping_sub(drop.1 as i16);
+        cell_distance(dx, dy) > rules.general.approach_target_reset_multiplier
+    });
+    if cell == drop && nav_com.is_none() {
+        // 0x006AFBCC: pay, go inside and reload.
+        slave_deposit(
+            &mut *substrate,
+            interner,
+            &mut *terrain_objects,
+            session,
+            &mut *native_unique_ids_slot,
+            &mut *lifecycle_test_events,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *houses,
+            map.resolved_terrain.as_ref(),
+            map.smudge_grid.as_ref(),
+            &mut *alpha_shapes,
+            slave,
+            master,
+            rules,
+        );
+        // Sim-scale deviation (notes wait for the world caller): the
+        // Limbo (0x006AFBCC on) applies after the node's Reloading state
+        // and timer, which only the manager reads.
+        limbo_slave(&mut substrate.call_follow_ups, slave);
+        let reload = substrate.slave_manager(master).map_or(0, |m| m.reload_rate);
+        node.state = SlaveState::Reloading;
+        node.timer.start(Simulation::now_frame(session), reload);
+    } else if nav_com.is_none() || drifted {
+        send_slave(
+            substrate,
+            interner,
+            &*terrain_objects,
+            session,
+            alliances,
+            &*houses,
+            map,
+            slave,
+            drop,
+            rules,
+        );
     }
+}
 
+impl Simulation {
     /// The manager's own machine (`0x006AFD60`, jump table `0x006B0238`).
     pub(crate) fn slave_manager_step(
         &mut self,
@@ -1584,30 +1656,39 @@ pub(crate) fn slave_drop_cell(
     Some((x as u16, y as u16))
 }
 
-impl Simulation {
-    /// The slave's class setter `vt+0x480(cell, 1)` then
-    /// `Queue_Mission(Move, 0)`, the order every AI_Update send uses.
-    fn send_slave(&mut self, slave: u64, cell: (u16, u16), rules: &RuleSet) {
-        if let Err(cause) = crate::sim::mission::authority::leave_destination_represented(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            slave,
-            Some(crate::sim::components::NavTargetRef::cell(cell.0, cell.1)),
-            rules,
-            false,
-        ) {
-            log::debug!("slave {slave} could not be sent to {cell:?}: {cause}");
-        }
-        self.substrate.queue_slave_mission(slave, MissionType::Move);
+/// The slave's class setter `vt+0x480(cell, 1)` then
+/// `Queue_Mission(Move, 0)`, the order every AI_Update send uses.
+fn send_slave(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    slave: u64,
+    cell: (u16, u16),
+    rules: &RuleSet,
+) {
+    if let Err(cause) = crate::sim::mission::authority::leave_destination_represented(
+        &substrate.entities,
+        &mut substrate.call_follow_ups,
+        &substrate.voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        slave,
+        Some(crate::sim::components::NavTargetRef::cell(cell.0, cell.1)),
+        rules,
+        false,
+    ) {
+        log::debug!("slave {slave} could not be sent to {cell:?}: {cause}");
     }
+    substrate.queue_slave_mission(slave, MissionType::Move);
 }
 
 /// `0x00522D30`: Tiberium_Load (`0x00708BC0`, the stored amount over
@@ -2208,7 +2289,29 @@ impl Simulation {
                 continue;
             };
             self.change_owner_with_rules(slave, new_house, rules, registry, frame_effects);
-            self.reset_orders_to_guard(slave, rules);
+            reset_orders_to_guard(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.object_placement_scope,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                &self.map,
+                &self.ares_firestorm,
+                &self.ares_tunnels,
+                &self.trigger_runtime,
+                slave,
+                rules,
+            );
             self.apply_call_follow_ups(rules, frame_effects);
             infantry_cheer(
                 self.playfield_bounds(),

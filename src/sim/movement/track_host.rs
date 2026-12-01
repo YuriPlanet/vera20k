@@ -21,6 +21,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::mega_mission::foot_refresh_mega_mission;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::cell_contact::uncloak_contacts_at_cell;
 use crate::sim::movement::foot_approach::object_crushable_by_unit;
@@ -28,6 +29,7 @@ use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
+use crate::sim::movement::nav_list::handle_navigation_list;
 use crate::sim::movement::track_fresh::scatter_blocked_track_list;
 use crate::sim::movement::track_path::assign_null_destination;
 use crate::sim::movement::tube_movement::track_tube_head;
@@ -1598,7 +1600,17 @@ impl Simulation {
             id,
             rules.ares_form(),
         );
-        let refreshed = self.foot_refresh_mega_mission(id, rules);
+        let refreshed = foot_refresh_mega_mission(
+            &mut self.substrate,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            &self.map,
+            id,
+            rules,
+        );
         self.apply_call_follow_ups(rules, effects);
         if !refreshed {
             self.planning_enter_idle(id, rules, planning_arrival);
@@ -1761,7 +1773,19 @@ impl Simulation {
             }
         }
         // `0x00738A2F`: the navigation list may send it on.
-        self.handle_navigation_list(id, rules);
+        handle_navigation_list(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            &self.map,
+            id,
+            rules,
+        );
         self.apply_call_follow_ups(rules, effects);
         let Some(entity) = self.substrate.entities.get(id) else {
             return saved_base_return;

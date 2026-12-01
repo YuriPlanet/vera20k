@@ -41,6 +41,7 @@ use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::particles::spawn::update_damage_spark_after_ai;
 use crate::sim::power_system::PowerStates;
+use crate::sim::powered_unit::stop_ares_deactivated_unit_driving;
 use crate::sim::powered_unit::update_ares_operator_operability;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::radar_jammer::update_ares_radar_jammer;
@@ -49,6 +50,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vehicle_theft::update_ares_driver_killed_mission;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
@@ -59,6 +61,7 @@ use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::TypeTechLevels;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::shared_owned_by_current_house;
 use crate::sim::world::lifecycle::update_techno_discovery_from_shroud;
@@ -706,7 +709,19 @@ pub(super) fn techno_common_steps(
         sim.apply_call_follow_ups(rules, effects);
         // Ares1004B320 then stops a deactivated Unit's driving and unjams a
         // deactivated jammer or updates an active one.
-        sim.stop_ares_deactivated_unit_driving(id, rules);
+        stop_ares_deactivated_unit_driving(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.map,
+            id,
+            rules,
+        );
         sim.apply_call_follow_ups(rules, effects);
         update_ares_radar_jammer(
             &mut sim.substrate.entities,
@@ -718,7 +733,19 @@ pub(super) fn techno_common_steps(
             id,
             rules,
         );
-        sim.update_ares_driver_killed_mission(id, rules);
+        update_ares_driver_killed_mission(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.map,
+            id,
+            rules,
+        );
         sim.apply_call_follow_ups(rules, effects);
         // Ares1004B64B..1004B658 follows the extension updates and precedes
         // the original common head, consuming a ready displayed bounty sum.
@@ -1668,7 +1695,20 @@ pub(super) fn techno_after_acquisition(
         );
         sim.apply_call_follow_ups(rules, &mut ctx.effects);
     }
-    healer_target_drop_step(sim, id, rules);
+    healer_target_drop_step(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        id,
+        rules,
+    );
     sim.apply_call_follow_ups(rules, &mut ctx.effects);
     true
 }
@@ -1992,50 +2032,69 @@ pub(crate) fn object_seen_by(
 /// never allied. Both alliance arms ask the object's own house (+0x21C).
 /// A drop clears the target the later arms re-read, so they find none; the
 /// drop is left as a note, and the Rust returns after it.
-pub(super) fn healer_target_drop_step(sim: &mut Simulation, id: u64, rules: &RuleSet) {
+pub(super) fn healer_target_drop_step(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+) {
     use crate::sim::combat::{TargetKind, combat_weapon};
-    let healer = |sim: &Simulation| {
-        sim.substrate.entities.get(id).is_some_and(|entity| {
-            sim.interner
+    let healer = |entities: &EntityStore, interner: &StringInterner| {
+        entities.get(id).is_some_and(|entity| {
+            interner
                 .object_type(entity.type_ref(), rules)
-                .is_some_and(|kind| {
-                    combat_damage_heals(&sim.substrate.entities, &sim.interner, entity, kind, rules)
-                })
+                .is_some_and(|kind| combat_damage_heals(entities, interner, entity, kind, rules))
         })
     };
-    let target = |sim: &Simulation| {
-        sim.substrate
-            .entities
+    let target = |entities: &EntityStore| {
+        entities
             .get(id)
             .and_then(|entity| entity.attack_target.target())
     };
-    let allied = |sim: &Simulation, current: TargetKind| {
-        let (Some(entity), TargetKind::Entity(target_id)) =
-            (sim.substrate.entities.get(id), current)
-        else {
+    let allied = |entities: &EntityStore,
+                  interner: &StringInterner,
+                  alliances: &HouseAlliances,
+                  current: TargetKind| {
+        let (Some(entity), TargetKind::Entity(target_id)) = (entities.get(id), current) else {
             return false;
         };
-        sim.substrate.entities.get(target_id).is_some_and(|object| {
+        entities.get(target_id).is_some_and(|object| {
             combat_weapon::is_ally_by_object(
-                Some(&sim.house_alliances),
-                &sim.interner,
+                Some(alliances),
+                interner,
                 entity.owner(),
                 object.owner(),
             )
         })
     };
-    let drop = |sim: &mut Simulation| {
+    let drop = |entities: &EntityStore,
+                call_follow_ups: &mut CallFollowUps,
+                voxel_anims: &VoxelAnimStore,
+                interner: &StringInterner,
+                terrain_objects: &TerrainObjectStore,
+                session: &ScenarioSession,
+                alliances: &HouseAlliances,
+                houses: &Houses,
+                map: &WorldMap| {
         crate::sim::mission::authority::leave_target_represented(
-            &sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            &sim.substrate.voxel_anims,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.house_alliances,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
+            entities,
+            &mut *call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
             id,
             None,
             rules,
@@ -2043,53 +2102,67 @@ pub(super) fn healer_target_drop_step(sim: &mut Simulation, id: u64, rules: &Rul
         )
         .expect("the queried healer receiver remains present");
     };
-    let Some(owner) = sim.substrate.entities.get(id).map(|entity| entity.owner()) else {
+    let Some(owner) = entities.get(id).map(|entity| entity.owner()) else {
         return;
     };
-    if !sim.session.game_mode_nonzero()
-        && !house_is_human_player(&sim.session, &sim.houses, owner)
-        && let Some(current) = target(sim)
-        && !allied(sim, current)
-        && healer(sim)
+    if !session.game_mode_nonzero()
+        && !house_is_human_player(session, houses, owner)
+        && let Some(current) = target(entities)
+        && !allied(entities, interner, alliances, current)
+        && healer(entities, interner)
     {
-        drop(sim);
+        drop(
+            entities,
+            call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map,
+        );
         return;
     }
-    if let Some(current) = target(sim)
-        && sim.session.game_mode_nonzero()
-        && owner_is_human(&sim.session, &sim.houses, owner)
-        && healer(sim)
-        && !allied(sim, current)
+    if let Some(current) = target(entities)
+        && session.game_mode_nonzero()
+        && owner_is_human(session, houses, owner)
+        && healer(entities, interner)
+        && !allied(entities, interner, alliances, current)
     {
-        drop(sim);
+        drop(
+            entities,
+            call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map,
+        );
         return;
     }
-    let Some(TargetKind::Entity(target_id)) = target(sim) else {
+    let Some(TargetKind::Entity(target_id)) = target(entities) else {
         return;
     };
-    let Some(aircraft) = sim
-        .substrate
-        .entities
+    let Some(aircraft) = entities
         .get(target_id)
         .filter(|object| object.category() == EntityCategory::Aircraft)
     else {
         return;
     };
-    let unit = sim
-        .substrate
-        .entities
+    let unit = entities
         .get(id)
         .is_some_and(|entity| entity.category() == EntityCategory::Unit);
-    if !unit || !healer(sim) {
+    if !unit || !healer(entities, interner) {
         return;
     }
     let airborne = crate::sim::movement::air_movement::current_fly_height(
         aircraft,
-        sim.map.resolved_terrain.as_ref(),
+        map.resolved_terrain.as_ref(),
     ) > 0;
-    let padded = sim
-        .substrate
-        .occupancy
+    let padded = occupancy
         .first_building_on_layer(
             aircraft.position.rx(),
             aircraft.position.ry(),
@@ -2097,7 +2170,17 @@ pub(super) fn healer_target_drop_step(sim: &mut Simulation, id: u64, rules: &Rul
         )
         .is_some();
     if airborne || padded {
-        drop(sim);
+        drop(
+            entities,
+            call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map,
+        );
     }
 }
 
@@ -2235,7 +2318,19 @@ pub(super) fn unit_techno_bracket(
         return BracketReach::DiedInPre;
     }
     // The off-mission passive-target clear runs BEFORE the +0xC4 counter.
-    clear_passive_target_off_mission(sim, id, rules);
+    clear_passive_target_off_mission(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        id,
+        rules,
+    );
     sim.apply_call_follow_ups(rules, &mut ctx.effects);
     if !mission_counter_step(sim, id, rules, ctx, outcome) {
         return BracketReach::Dispatched;
@@ -2302,32 +2397,39 @@ const PASSIVE_TARGET_CLEAR_MISSIONS: [MissionType; 12] = [
 /// be shooting (see [`PASSIVE_TARGET_CLEAR_MISSIONS`]).
 /// `TechnoClass::AI_Update @ 0x006F9E50` at `0x006FA5E8..0x006FA63B`: TarCom `+0x2B4`,
 /// the mark `+0x50C`, then the mission `+0xAC`.
-pub(super) fn clear_passive_target_off_mission(sim: &mut Simulation, id: u64, rules: &RuleSet) {
-    if !sim
-        .substrate
-        .entities
-        .get(id)
-        .is_some_and(off_mission_clear_drops)
-    {
+pub(super) fn clear_passive_target_off_mission(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+) {
+    if !entities.get(id).is_some_and(off_mission_clear_drops) {
         return;
     }
     let _ = crate::sim::mission::authority::leave_target_represented(
-        &sim.substrate.entities,
-        &mut sim.substrate.call_follow_ups,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.house_alliances,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
+        &*entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
         id,
         None,
         rules,
         true,
     );
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
+    if let Some(entity) = entities.get_mut(id) {
         entity.passive_scan.clear_acquired();
     }
 }

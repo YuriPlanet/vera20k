@@ -23,6 +23,7 @@ use crate::rules::mission_data::MissionType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::{DriveCoord, FootPathQueue, NavTargetRef};
 use crate::sim::mission::MissionId;
+use crate::sim::mission::authority::override_mission_on_damage_response;
 use crate::sim::movement::begin_track_end_continuation;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::movement::current_speed_for_test;
@@ -1247,7 +1248,20 @@ fn null_destination_mid_track_stops_the_tank_at_its_track_end() {
                 let attacker = sim
                     .spawn_object("DRV", "Russians", 20, 20, 0, &rules)
                     .unwrap();
-                assert!(sim.override_mission_on_damage_response(id, attacker, &rules,));
+                assert!(override_mission_on_damage_response(
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.house_alliances,
+                    &sim.houses,
+                    &sim.map,
+                    id,
+                    attacker,
+                    &rules,
+                ));
                 sim.apply_call_follow_ups_for_test(&rules);
                 assert_eq!(
                     sim.substrate
@@ -1347,7 +1361,20 @@ fn restore_mid_track_heads_for_the_restored_order_at_the_track_end() {
     let attacker = sim
         .spawn_object("DRV", "Russians", 20, 20, 0, &rules)
         .unwrap();
-    assert!(sim.override_mission_on_damage_response(id, attacker, &rules,));
+    assert!(override_mission_on_damage_response(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        id,
+        attacker,
+        &rules,
+    ));
     sim.apply_call_follow_ups_for_test(&rules);
     sim.session.set_binary_frame_for_test(frame);
     order(&mut sim, &rules, id, (10, 16));

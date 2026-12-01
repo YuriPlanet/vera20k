@@ -159,7 +159,20 @@ pub(crate) fn search_for_tiberium_and_move(
     if cell == own {
         return Ok(true);
     }
-    super::miner_system::assign_miner_cell_destination(sim, rules, id, cell);
+    super::miner_system::assign_miner_cell_destination(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        rules,
+        id,
+        cell,
+    );
     sim.apply_call_follow_ups(rules, frame_effects);
     Ok(false)
 }

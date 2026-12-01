@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::house_diplomacy::make_ally;
 use crate::sim::house_diplomacy::make_enemy;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::FrameEffects;
@@ -2367,7 +2368,25 @@ fn an_alliance_moves_the_allys_building_sight_within_the_call() {
     assert!(sim.fog.sight_admission(standing, americans).is_none());
     let owner_origin = american_source.origin;
 
-    sim.make_ally(
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         russians,
         americans,
         &rules,
@@ -2479,7 +2498,25 @@ fn an_alliance_moves_the_allys_building_sight_within_the_call() {
     );
     assert!(!sim.fog.is_cell_visible(americans, origin.0, origin.1));
 
-    sim.make_ally(
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         russians,
         americans,
         &rules,
@@ -2524,7 +2561,25 @@ fn an_ex_ally_keeps_a_mobile_footprint_after_its_next_cell_arrival() {
     let tank = sim
         .spawn_object("MTNK", "Russians", 10, 10, 0, &rules)
         .unwrap();
-    sim.make_ally(
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         russians,
         americans,
         &rules,
@@ -2776,7 +2831,25 @@ fn make_ally_refreshes_own_sight_after_admission_and_skips_a_refused_repeat() {
         .unwrap()
         .position
         .set_rx_for_test(9);
-    sim.make_ally(
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         other,
         player,
         &rules,
@@ -2795,7 +2868,25 @@ fn make_ally_refreshes_own_sight_after_admission_and_skips_a_refused_repeat() {
         .position
         .set_rx_for_test(10);
     // CanAlly rejects the existing edge before the pre-release visitor.
-    sim.make_ally(
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         other,
         player,
         &rules,

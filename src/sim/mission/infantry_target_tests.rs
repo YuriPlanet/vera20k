@@ -9,7 +9,9 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{Health, TargetKind};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
+use crate::sim::mission::retask::reset_orders_to_guard;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::passenger::open_topped_passengers_take_target;
 use crate::sim::passenger::{PassengerCargo, PassengerRole};
 use crate::sim::rng::SimRng;
 use crate::sim::world::Simulation;
@@ -291,7 +293,29 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
                             sim.session.binary_frame(),
                         )
                         .unwrap();
-                    sim.reset_orders_to_guard(1, rules);
+                    reset_orders_to_guard(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        &mut sim.substrate,
+                        &mut sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.object_placement_scope,
+                        &mut sim.scenario_rng,
+                        &sim.fog,
+                        &sim.house_alliances,
+                        &mut sim.lifecycle_test_events,
+                        &mut sim.sound_events,
+                        &sim.team_script_vm,
+                        &sim.houses,
+                        &sim.map,
+                        &sim.ares_firestorm,
+                        &sim.ares_tunnels,
+                        &sim.trigger_runtime,
+                        1,
+                        rules,
+                    );
                     sim.apply_call_follow_ups_for_test(rules);
                     let actor = sim.substrate.entities.get(1).unwrap();
                     assert_eq!(actor.archive_target(), None, "{name}: Guard archive");
@@ -323,7 +347,20 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
                     );
                     transport.set_passenger_role_for_test(PassengerRole::transport(cargo));
                     sim.substrate.entities.insert(transport);
-                    sim.open_topped_passengers_take_target(4, requested, rules);
+                    open_topped_passengers_take_target(
+                        &sim.substrate.entities,
+                        &mut sim.substrate.call_follow_ups,
+                        &sim.substrate.voxel_anims,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.house_alliances,
+                        &sim.houses,
+                        &sim.map,
+                        4,
+                        requested,
+                        rules,
+                    );
                     sim.apply_call_follow_ups_for_test(rules);
                 }
                 TargetConsumer::OwnerChange => {

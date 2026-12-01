@@ -110,6 +110,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::WaveStore;
@@ -121,10 +122,12 @@ use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 #[cfg(all(test, tests_sim_c_g))]
 use crate::sim::world::StableIdCursor;
+use crate::sim::world::WorldMap;
 use crate::sim::world::cell_objects;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::mover_can_enter;
 use crate::sim::world::{SimSoundEvent, Simulation};
@@ -1220,22 +1223,42 @@ pub(crate) fn set_pending_entry(entities: &mut EntityStore, id: u64, depot: Opti
 ///
 /// So whichever pending unit's `FootClass::AI` runs first after the slot
 /// frees takes it, in live-object order.
-pub(crate) fn try_pending_entry(sim: &mut Simulation, rules: &RuleSet, id: u64) {
-    let Some(depot) = sim
-        .substrate
+pub(crate) fn try_pending_entry(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    rules: &RuleSet,
+    id: u64,
+) {
+    let Some(depot) = substrate
         .entities
         .get(id)
         .and_then(|unit| unit.pending_entry())
     else {
         return;
     };
-    if !sim
-        .substrate
+    if !substrate
         .entities
         .get(depot)
         .is_some_and(|target| target.is_object_alive())
     {
-        if let Some(unit) = sim.substrate.entities.get_mut(id) {
+        if let Some(unit) = substrate.entities.get_mut(id) {
             unit.pending_entry.clear();
         }
         return;
@@ -1244,15 +1267,15 @@ pub(crate) fn try_pending_entry(sim: &mut Simulation, rules: &RuleSet, id: u64) 
     //tagged as the MEGAMISSION arm tags an Enter destination.
     let destination = crate::sim::components::NavTargetRef::object(depot);
     if crate::sim::radio::transmit_object_message(
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.house_alliances,
-        &sim.houses,
-        &sim.ares_tunnels,
-        &sim.terrain_objects,
-        sim.map.resolved_terrain.as_ref(),
-        sim.session.binary_frame(),
-        &mut sim.lifecycle_test_events,
+        &mut *substrate,
+        &*interner,
+        alliances,
+        houses,
+        ares_tunnels,
+        terrain_objects,
+        map.resolved_terrain.as_ref(),
+        session.binary_frame(),
+        &mut *lifecycle_test_events,
         id,
         depot,
         RadioMessage::Hello,
@@ -1263,15 +1286,15 @@ pub(crate) fn try_pending_entry(sim: &mut Simulation, rules: &RuleSet, id: u64) 
         return;
     }
     let reply = crate::sim::radio::transmit_object_message(
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.house_alliances,
-        &sim.houses,
-        &sim.ares_tunnels,
-        &sim.terrain_objects,
-        sim.map.resolved_terrain.as_ref(),
-        sim.session.binary_frame(),
-        &mut sim.lifecycle_test_events,
+        &mut *substrate,
+        &*interner,
+        alliances,
+        houses,
+        ares_tunnels,
+        terrain_objects,
+        map.resolved_terrain.as_ref(),
+        session.binary_frame(),
+        &mut *lifecycle_test_events,
         id,
         depot,
         RadioMessage::CanEnter,
@@ -1282,85 +1305,97 @@ pub(crate) fn try_pending_entry(sim: &mut Simulation, rules: &RuleSet, id: u64) 
         // Foot70D83C calls Queue(Enter,1) before its class setter. Queued
         // Enter bypasses motion in Unit Ready, but its contact still needs
         // the live type/world inputs (Unit Ready744270).
-        let _ = sim.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &substrate.occupancy,
+            &mut substrate.entities,
+            &*interner,
+            houses,
+            map.resolved_terrain.as_ref(),
+            session.binary_frame(),
             id,
             MissionId::from_known(MissionType::Enter),
             1,
-            sim.session.binary_frame(),
+            session.binary_frame(),
             &LiveReadyInputProvider { rules },
         );
         // vt+0x480 of whichever Foot waits: an aircraft's pending entry is
         // its own (`AircraftClass::Assign_Destination` sets it).
         let _ = crate::sim::mission::authority::leave_destination_represented(
-            &sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            &sim.substrate.voxel_anims,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.house_alliances,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
+            &substrate.entities,
+            &mut substrate.call_follow_ups,
+            &substrate.voxel_anims,
+            &*interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
             id,
             Some(destination),
             rules,
             false,
         );
-        if let Some(unit) = sim.substrate.entities.get_mut(id) {
+        if let Some(unit) = substrate.entities.get_mut(id) {
             unit.pending_entry.clear();
         }
     } else {
-        let _ = sim.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &substrate.occupancy,
+            &mut substrate.entities,
+            &*interner,
+            houses,
+            map.resolved_terrain.as_ref(),
+            session.binary_frame(),
             id,
             MissionId::NONE,
             0,
-            sim.session.binary_frame(),
+            session.binary_frame(),
             &LiveReadyInputProvider { rules },
         );
         assign_null_destination(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &mut sim.scenario_rng,
-            &sim.fog,
-            &sim.house_alliances,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &sim.team_script_vm,
-            &sim.houses,
-            sim.map.zone_grid.as_ref(),
-            &sim.map.path_grid,
-            &sim.map.resolved_terrain,
-            &sim.map.shared_cell_dummy,
-            sim.map.overlay_grid.as_ref(),
-            &sim.ares_firestorm,
-            &sim.ares_tunnels,
-            &sim.trigger_runtime,
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope.depth(),
+            &mut *substrate,
+            &mut *interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            &mut *rng,
+            fog,
+            alliances,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            teams,
+            houses,
+            map.zone_grid.as_ref(),
+            &map.path_grid,
+            &map.resolved_terrain,
+            &map.shared_cell_dummy,
+            map.overlay_grid.as_ref(),
+            ares_firestorm,
+            ares_tunnels,
+            triggers,
             id,
             rules,
         );
         // Sim-scale deviation (notes wait for the world caller): the null
         // setter's stop and tail apply after the entry clear and the BREAK to
         // the depot, where gamemd makes them first (0x0070D85E..0x0070D889).
-        if let Some(unit) = sim.substrate.entities.get_mut(id) {
+        if let Some(unit) = substrate.entities.get_mut(id) {
             unit.pending_entry.clear();
         }
         break_depot_contact(
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.house_alliances,
-            &mut sim.lifecycle_test_events,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            &sim.ares_tunnels,
-            sim.session.binary_frame(),
+            &mut *substrate,
+            &*interner,
+            terrain_objects,
+            alliances,
+            &mut *lifecycle_test_events,
+            houses,
+            map.resolved_terrain.as_ref(),
+            ares_tunnels,
+            session.binary_frame(),
             id,
             depot,
             rules,
@@ -3423,7 +3458,29 @@ mod tests {
         set_pending_entry(&mut sim.substrate.entities, 1, Some(DEPOT));
         let rng = sim.scenario_rng.state();
 
-        try_pending_entry(&mut sim, &rules, 1);
+        try_pending_entry(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            &sim.map,
+            &sim.ares_firestorm,
+            &sim.ares_tunnels,
+            &sim.trigger_runtime,
+            &rules,
+            1,
+        );
         sim.apply_call_follow_ups_for_test(&rules);
 
         let unit = sim.substrate.entities.get(1).unwrap();
@@ -3593,7 +3650,29 @@ mod tests {
     /// live Logic order are exercised by `frame_tests`.
     fn pending_entries(sim: &mut Simulation, rules: &RuleSet) {
         for id in sim.substrate.entities.keys_sorted() {
-            try_pending_entry(sim, rules, id);
+            try_pending_entry(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.team_script_vm,
+                &sim.houses,
+                &sim.map,
+                &sim.ares_firestorm,
+                &sim.ares_tunnels,
+                &sim.trigger_runtime,
+                rules,
+                id,
+            );
             sim.apply_call_follow_ups_for_test(rules);
         }
     }

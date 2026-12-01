@@ -467,7 +467,15 @@ fn refused_miner_order_leaves_teleport_payload_untouched() {
         *sim.map.path_grid = Some(std::sync::Arc::new(grid));
 
         crate::sim::miner::miner_system::assign_miner_cell_destination(
-            &mut sim,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.map,
             &rules,
             1,
             (12, 8),

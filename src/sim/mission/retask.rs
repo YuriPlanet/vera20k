@@ -11,7 +11,11 @@
 //! without diverging.
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_tunnel::AresTunnels;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
@@ -21,10 +25,22 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::assign_null_destination;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::radio::RadioMessage;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::slave_manager::reset_slave_manager;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::leave_team;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 
 impl Simulation {
     /// Accepted MEGAMISSION's shared prefix, EventClass4C72E8..4C7380.
@@ -122,77 +138,95 @@ impl Simulation {
             rules,
         )
     }
+}
 
-    /// `TechnoClass::ResetOrdersToGuard` (`vt+0x3D0` = `0x0070F850`, no
-    /// class override): the class setter `vt+0x480(0, 1)` (`0x0070F859`),
-    /// class `vt+0x3C8(0)` (`0x0070F865`), ArchiveTarget (`+0x218`)
-    /// cleared (`0x0070F871`), then `Assign_Mission(Guard)` (`0x0070F87B`).
-    /// Callers include the capture reset (`0x00471EA5`), the slave manager
-    /// (the deploy hand-off `0x006B0D10` and the release `0x006B0BC5`) and
-    /// SetInOpenTransport (`0x00710484`, which leaves it as
-    /// [`CallFollowUp::GuardOrders`](crate::sim::world::CallFollowUp::GuardOrders)).
-    pub(crate) fn reset_orders_to_guard(
-        &mut self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) {
-        let now = self.session.binary_frame();
-        assign_null_destination(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &self.team_script_vm,
-            &self.houses,
-            self.map.zone_grid.as_ref(),
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.ares_tunnels,
-            &self.trigger_runtime,
-            id,
-            rules,
-        );
-        // Sim-scale deviation (notes wait for the world caller): the null
-        // setter's notes (a Fly stop's re-target, a Wasm deploy), then the
-        // Target clear, apply after the ArchiveTarget clear and Guard
-        // (0x0070F865..0x0070F87B), which gamemd makes last; the Target clear
-        // reads neither.
-        let _ = crate::sim::mission::authority::leave_target_represented(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            id,
-            None,
-            rules,
-            false,
-        );
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.set_archive_target(None);
-        }
-        let _ =
-            self.substrate
-                .mission_assign_exact(id, MissionId::from_known(MissionType::Guard), now);
+/// `TechnoClass::ResetOrdersToGuard` (`vt+0x3D0` = `0x0070F850`, no
+/// class override): the class setter `vt+0x480(0, 1)` (`0x0070F859`),
+/// class `vt+0x3C8(0)` (`0x0070F865`), ArchiveTarget (`+0x218`)
+/// cleared (`0x0070F871`), then `Assign_Mission(Guard)` (`0x0070F87B`).
+/// Callers include the capture reset (`0x00471EA5`), the slave manager
+/// (the deploy hand-off `0x006B0D10` and the release `0x006B0BC5`) and
+/// SetInOpenTransport (`0x00710484`, which leaves it as
+/// [`CallFollowUp::GuardOrders`](crate::sim::world::CallFollowUp::GuardOrders)).
+pub(crate) fn reset_orders_to_guard(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) {
+    let now = session.binary_frame();
+    assign_null_destination(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope.depth(),
+        &mut *substrate,
+        &mut *interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        &mut *rng,
+        fog,
+        alliances,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        teams,
+        houses,
+        map.zone_grid.as_ref(),
+        &map.path_grid,
+        &map.resolved_terrain,
+        &map.shared_cell_dummy,
+        map.overlay_grid.as_ref(),
+        ares_firestorm,
+        ares_tunnels,
+        triggers,
+        id,
+        rules,
+    );
+    // Sim-scale deviation (notes wait for the world caller): the null
+    // setter's notes (a Fly stop's re-target, a Wasm deploy), then the
+    // Target clear, apply after the ArchiveTarget clear and Guard
+    // (0x0070F865..0x0070F87B), which gamemd makes last; the Target clear
+    // reads neither.
+    let _ = crate::sim::mission::authority::leave_target_represented(
+        &substrate.entities,
+        &mut substrate.call_follow_ups,
+        &substrate.voxel_anims,
+        &*interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        id,
+        None,
+        rules,
+        false,
+    );
+    if let Some(entity) = substrate.entities.get_mut(id) {
+        entity.set_archive_target(None);
     }
+    let _ = substrate.mission_assign_exact(id, MissionId::from_known(MissionType::Guard), now);
+}
 
+impl Simulation {
     /// Retask `id` onto a fresh `mission`: queue the mission through the
     /// exact authority with `commence_now = 0` — the
     /// native event-execute shape (Queue `0x004C73B9=dynamic/0`). Promotion to

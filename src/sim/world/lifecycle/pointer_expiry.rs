@@ -24,6 +24,7 @@ use super::{
 };
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::airstrike::airstrike_detach_preserves_target;
+use crate::sim::airstrike::airstrike_pointer_expired;
 use crate::sim::anim_class::AnimStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::particles::ParticleSystemStore;
@@ -1775,7 +1776,17 @@ impl Simulation {
                     context.rules(),
                 );
                 self.apply_call_follow_ups(context.rules(), context.effects());
-                self.airstrike_pointer_expired(
+                airstrike_pointer_expired(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &self.houses,
+                    &self.map,
+                    &self.super_weapons,
                     listener_id,
                     expired_id,
                     context.rules(),

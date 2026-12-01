@@ -59,6 +59,7 @@ use crate::sim::house_threat::refresh_spatial_threat;
 use crate::sim::houses::Houses;
 use crate::sim::infantry::infantry_take_web;
 use crate::sim::limpet::clear_limpets;
+use crate::sim::mission::authority::override_mission_on_damage_response;
 use crate::sim::movement::receive_damage_scatter;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
@@ -2030,7 +2031,20 @@ fn commit_entity(
                     attacker_id,
                 )
             {
-                world.override_mission_on_damage_response(target_id, attacker_id, rules);
+                override_mission_on_damage_response(
+                    &mut world.substrate.entities,
+                    &mut world.substrate.call_follow_ups,
+                    &world.substrate.voxel_anims,
+                    &world.interner,
+                    &world.terrain_objects,
+                    &world.session,
+                    &world.house_alliances,
+                    &world.houses,
+                    &world.map,
+                    target_id,
+                    attacker_id,
+                    rules,
+                );
                 world.apply_call_follow_ups(rules, run.effects());
             }
             let retaliation = if retaliates {

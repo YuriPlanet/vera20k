@@ -165,6 +165,7 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::gap_generator::building_operational_state;
 use crate::sim::world::gap_generator::toggle_gap_supercharge;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::planning::PlanningState;
 use crate::sim::world::planning::planning_enter_idle;
 use crate::sim::world::world_spawn::building_enter_idle_mode;
 pub(crate) use ares_prism_forwarding::AresPrismForwarding;
@@ -1248,7 +1249,18 @@ fn mission_attack(
     ctx: &mut ObjectAiCtx<'_>,
     bridge_state_changed: &mut bool,
 ) -> i32 {
-    let prelude = attack_prelude(sim, id, rules);
+    let prelude = attack_prelude(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        &mut sim.planning,
+        id,
+        rules,
+    );
     sim.apply_call_follow_ups(rules, &mut ctx.effects);
     let Some((target, weapon)) = prelude else {
         return 1;
@@ -1323,46 +1335,57 @@ fn mission_attack(
 /// which answers `None`;
 /// otherwise SelectWeapon (`0x0044AFF2`) and `+0x6DD = 1` (`0x0044B008`),
 /// answering the target and weapon.
-fn attack_prelude(sim: &mut Simulation, id: u64, rules: &RuleSet) -> Option<(TargetKind, i32)> {
-    let entity = sim.substrate.entities.get(id)?;
+fn attack_prelude(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    planning: &mut PlanningState,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<(TargetKind, i32)> {
+    let entity = substrate.entities.get(id)?;
     let Some(target) = entity.attack_target.target() else {
         let _ = crate::sim::mission::authority::leave_target_represented(
-            &sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            &sim.substrate.voxel_anims,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.house_alliances,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
+            &substrate.entities,
+            &mut substrate.call_follow_ups,
+            &substrate.voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
             id,
             None,
             rules,
             true,
         );
-        clear_support_count(&mut sim.substrate, id);
+        clear_support_count(&mut *substrate, id);
         //44AFA5..44AFB1: the warp-in readiness gate precedes705D60 ->6385C0.
         planning_enter_idle(
-            &sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &sim.interner,
-            &sim.session,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            &mut sim.planning,
+            &substrate.occupancy,
+            &mut substrate.entities,
+            interner,
+            session,
+            houses,
+            map.resolved_terrain.as_ref(),
+            &mut *planning,
             id,
             rules,
             true,
         );
-        if !waits(&sim.substrate.entities, id) {
+        if !waits(&substrate.entities, id) {
             queue_and_commence(
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                sim.session.binary_frame(),
+                &mut *substrate,
+                interner,
+                houses,
+                map.resolved_terrain.as_ref(),
+                session.binary_frame(),
                 id,
                 MissionType::Guard,
                 rules,
@@ -1371,18 +1394,18 @@ fn attack_prelude(sim: &mut Simulation, id: u64, rules: &RuleSet) -> Option<(Tar
         return None;
     };
     let weapon = select_weapon(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.house_alliances,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        sim.session.binary_frame(),
+        &substrate.entities,
+        interner,
+        terrain_objects,
+        alliances,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        session.binary_frame(),
         rules,
         id,
         Some(target),
     );
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
+    if let Some(entity) = substrate.entities.get_mut(id) {
         entity.mission_leaf.set_building_ready_latch(1);
     }
     Some((target, weapon))

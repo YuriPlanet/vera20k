@@ -152,6 +152,7 @@ pub(crate) use mission_target::{
 };
 #[path = "coordinate_move.rs"]
 mod coordinate_move;
+use crate::sim::building_entry::foot_enter_nearest_occupiable;
 use crate::sim::movement::infantry_action::foot_play_idle_animation;
 use crate::sim::world::WorldMap;
 #[cfg(all(test, tests_sim_t_z))]
@@ -725,7 +726,21 @@ impl Simulation {
                             .vehicle_driver
                             .set_vehicle_seek(action.action_id != 64);
                     }
-                    let entered = self.foot_enter_nearest_occupiable(current, rules);
+                    let entered = foot_enter_nearest_occupiable(
+                        self.playfield_bounds(),
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.substrate.voxel_anims,
+                        &self.interner,
+                        &self.type_tech_levels,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.house_alliances,
+                        &self.houses,
+                        &self.map,
+                        current,
+                        rules,
+                    );
                     self.apply_call_follow_ups(rules, frame_effects);
                     if entered {
                         team_remove_member(

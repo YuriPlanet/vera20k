@@ -19,6 +19,7 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::crates::CratePlacement;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::install_house_alliances;
+use crate::sim::house_diplomacy::make_ally;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::scenario_session::ScenarioSession;
@@ -521,7 +522,25 @@ impl Simulation {
                 if owner == special {
                     continue;
                 }
-                self.make_ally(
+                make_ally(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.object_placement_scope,
+                    &mut self.fog,
+                    &mut self.house_alliances,
+                    &mut self.sound_events,
+                    &self.projectiles,
+                    &self.team_script_vm,
+                    &mut self.houses,
+                    &mut self.reveal_viewers,
+                    &self.map,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
                     owner,
                     special,
                     input.rules,
@@ -530,7 +549,25 @@ impl Simulation {
                     false,
                 );
                 self.apply_call_follow_ups(input.rules, &mut FrameEffects::default());
-                self.make_ally(
+                make_ally(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.object_placement_scope,
+                    &mut self.fog,
+                    &mut self.house_alliances,
+                    &mut self.sound_events,
+                    &self.projectiles,
+                    &self.team_script_vm,
+                    &mut self.houses,
+                    &mut self.reveal_viewers,
+                    &self.map,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
                     special,
                     owner,
                     input.rules,

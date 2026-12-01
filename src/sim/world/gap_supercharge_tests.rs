@@ -6,6 +6,7 @@
 use super::*;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::house_diplomacy::make_ally;
 use crate::sim::house_state::HouseState;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::command_schedule::take_due_commands;
@@ -436,7 +437,25 @@ fn an_allied_current_house_without_the_gap_keeps_the_charge_through_the_outage()
     };
     assert!(viewers(&sim)[&player].active(), "the human's copy starts 1");
 
-    sim.make_ally(
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         owner,
         player,
         rules,

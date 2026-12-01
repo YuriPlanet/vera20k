@@ -105,6 +105,7 @@ use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::particles::spawn::spawn_particle_system;
+use crate::sim::passenger::open_topped_passengers_take_target;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::projectile::{ProjectileDetonation, ProjectileTarget};
@@ -2355,7 +2356,20 @@ impl Simulation {
         let strength = object.strength;
         // 0x00472405: an OpenTopped unit's passengers drop their targets
         // (`0x00710550(unit, 0)`).
-        self.open_topped_passengers_take_target(unit_id, None, rules);
+        open_topped_passengers_take_target(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            &self.map,
+            unit_id,
+            None,
+            rules,
+        );
         self.apply_call_follow_ups(rules, frame_effects);
         let Some(unit) = self.substrate.entities.get(unit_id) else {
             return;

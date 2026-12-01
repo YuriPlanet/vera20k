@@ -9,6 +9,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::combat::EntityDamageEvent;
 use crate::sim::combat::world_receiver::{ReceiverRun, commit_entities};
 use crate::sim::house_state::HouseState;
+use crate::sim::mission::authority::override_mission_on_damage_response;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::util::fixed_math::SimFixed;
@@ -276,7 +277,16 @@ fn generic_retaliation_archives_and_overrides_before_wall_target_admission() {
         }
         // Observe the generic wrapper directly: the later Building damage
         // response must not be allowed to mask an earlier incorrect assignment.
-        assert!(scene.sim.override_mission_on_damage_response(
+        assert!(override_mission_on_damage_response(
+            &mut scene.sim.substrate.entities,
+            &mut scene.sim.substrate.call_follow_ups,
+            &scene.sim.substrate.voxel_anims,
+            &scene.sim.interner,
+            &scene.sim.terrain_objects,
+            &scene.sim.session,
+            &scene.sim.house_alliances,
+            &scene.sim.houses,
+            &scene.sim.map,
             scene.building,
             scene.target,
             &scene.rules,
@@ -312,7 +322,16 @@ fn canonical_restore_rechecks_a_wall_added_after_the_target_was_archived() {
         return;
     };
     scene.old_target();
-    assert!(scene.sim.override_mission_on_damage_response(
+    assert!(override_mission_on_damage_response(
+        &mut scene.sim.substrate.entities,
+        &mut scene.sim.substrate.call_follow_ups,
+        &scene.sim.substrate.voxel_anims,
+        &scene.sim.interner,
+        &scene.sim.terrain_objects,
+        &scene.sim.session,
+        &scene.sim.house_alliances,
+        &scene.sim.houses,
+        &scene.sim.map,
         scene.building,
         scene.target,
         &scene.rules,

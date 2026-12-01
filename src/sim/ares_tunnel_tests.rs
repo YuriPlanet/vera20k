@@ -145,7 +145,29 @@ fn a_unit_ordered_into_a_tunnel_enters_on_arrival() {
         sim.substrate.entities.get(tank).unwrap().pending_entry(),
         Some(tunnel)
     );
-    crate::sim::docking::building_dock::try_pending_entry(&mut sim, &rules, tank);
+    crate::sim::docking::building_dock::try_pending_entry(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &sim.team_script_vm,
+        &sim.houses,
+        &sim.map,
+        &sim.ares_firestorm,
+        &sim.ares_tunnels,
+        &sim.trigger_runtime,
+        &rules,
+        tank,
+    );
     sim.apply_call_follow_ups_for_test(&rules);
     sim.foot_set_location_marked(
         tank,

@@ -9,12 +9,15 @@ use crate::map::houses::HouseAllianceMap;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
+use crate::sim::house_diplomacy::computer_paranoid;
+use crate::sim::house_diplomacy::make_ally;
 use crate::sim::house_diplomacy::make_enemy;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::world::fog_viewers;
 use crate::sim::world::install_session_admission;
 use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::trigger_auto_base_building;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// Retail's side layout: Neutral is the `Civilian` side's, Special the
@@ -65,7 +68,29 @@ fn set(names: &[&str]) -> BTreeSet<String> {
 }
 
 fn paranoid(sim: &mut Simulation, rules: &RuleSet) {
-    sim.computer_paranoid(rules, None, &mut FrameEffects::default());
+    computer_paranoid(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        rules,
+        None,
+        &mut FrameEffects::default(),
+    );
     sim.apply_call_follow_ups_for_test(rules);
 }
 
@@ -283,7 +308,25 @@ fn disabling_paranoid_suppresses_human_ally_but_not_skirmish_base_activation() {
         crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
         intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
-        sim.make_ally(
+        make_ally(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.object_placement_scope,
+            &mut sim.fog,
+            &mut sim.house_alliances,
+            &mut sim.sound_events,
+            &sim.projectiles,
+            &sim.team_script_vm,
+            &mut sim.houses,
+            &mut sim.reveal_viewers,
+            &sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
             ids[0],
             ids[1],
             &rules,
@@ -297,7 +340,27 @@ fn disabling_paranoid_suppresses_human_ally_but_not_skirmish_base_activation() {
 
         sim.spawn_object("NACNST", "Computer1", 12, 12, 0, &rules)
             .expect("spawn the computer construction yard");
-        assert!(sim.trigger_auto_base_building(
+        assert!(trigger_auto_base_building(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.fog,
+            &mut sim.house_alliances,
+            &mut sim.sound_events,
+            &sim.projectiles,
+            &sim.team_script_vm,
+            &mut sim.houses,
+            &mut sim.reveal_viewers,
+            &sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
             ids[2],
             1,
             &rules,
@@ -400,7 +463,25 @@ fn ally_writes_reach_the_remembered_reveal_viewers() {
     let clients = fog_viewers(&sim.session, &sim.houses, &sim.reveal_viewers);
     sim.reveal_viewers.begin(clients);
     assert_eq!(viewers(&mut sim), (alone.clone(), alone.clone()));
-    sim.make_ally(
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         ids[1],
         ids[2],
         &rules,
@@ -489,7 +570,25 @@ fn ally_matrix_answers_as_the_graph_through_ally_writes() {
     agree(&sim, &ids);
     assert!(allied(&sim, first, late));
 
-    sim.make_ally(
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         second,
         first,
         &rules,
@@ -852,7 +951,25 @@ fn only_a_human_sender_prints_the_alliance_line() {
         ],
     );
     sim.session.set_current_house_for_test(Some(ids[0]));
-    sim.make_ally(
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         ids[0],
         ids[1],
         &rules,
@@ -861,7 +978,25 @@ fn only_a_human_sender_prints_the_alliance_line() {
         false,
     );
     sim.apply_call_follow_ups_for_test(&rules);
-    sim.make_ally(
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         ids[1],
         ids[2],
         &rules,

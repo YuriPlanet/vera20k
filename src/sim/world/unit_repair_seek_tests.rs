@@ -530,7 +530,20 @@ fn damaged_tank(
 }
 
 fn seek(sim: &mut Simulation, rules: &RuleSet, id: u64) {
-    sim.unit_ai_seek_repair(id, rules);
+    unit_ai_seek_repair(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        &sim.map,
+        &sim.ares_tunnels,
+        &sim.ext_modules,
+        id,
+        rules,
+    );
     sim.apply_call_follow_ups_for_test(rules);
 }
 
