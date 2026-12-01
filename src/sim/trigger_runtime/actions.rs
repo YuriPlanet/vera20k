@@ -19,7 +19,6 @@ use crate::sim::anim_class::trigger_play_anim_at_waypoint;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::house_diplomacy::make_ally;
 use crate::sim::house_diplomacy::make_enemy;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -44,7 +43,6 @@ use crate::sim::world::house_cheer;
 use crate::sim::world::request_player_outcome;
 use crate::sim::world::reveal_talk_bubble_actor;
 use crate::sim::world::set_spotlight_behavior;
-use crate::sim::world::trigger_auto_base_building;
 use crate::sim::world::trigger_chemical_strike;
 use crate::sim::world::trigger_explosion_at_waypoint;
 use crate::sim::world::trigger_nuke_strike;
@@ -1176,25 +1174,7 @@ impl Simulation {
                     return false;
                 };
                 // 0x006DE168/0x006DE171 push EBP, null here: no announcement.
-                make_ally(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &mut self.substrate,
-                    &self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.object_placement_scope,
-                    &mut self.fog,
-                    &mut self.house_alliances,
-                    &mut self.sound_events,
-                    &self.projectiles,
-                    &self.team_script_vm,
-                    &mut self.houses,
-                    &mut self.reveal_viewers,
-                    &self.map,
-                    &mut self.dirty_cells,
-                    &mut self.power_states,
-                    &self.trigger_runtime,
+                self.make_ally(
                     owner,
                     selected,
                     rules,
@@ -1203,25 +1183,7 @@ impl Simulation {
                     false,
                 );
                 self.apply_call_follow_ups(rules, frame_effects);
-                make_ally(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &mut self.substrate,
-                    &self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.object_placement_scope,
-                    &mut self.fog,
-                    &mut self.house_alliances,
-                    &mut self.sound_events,
-                    &self.projectiles,
-                    &self.team_script_vm,
-                    &mut self.houses,
-                    &mut self.reveal_viewers,
-                    &self.map,
-                    &mut self.dirty_cells,
-                    &mut self.power_states,
-                    &self.trigger_runtime,
+                self.make_ally(
                     selected,
                     owner,
                     rules,
@@ -1776,27 +1738,7 @@ impl Simulation {
                 let (Some(owner), Some(value)) = (context.incoming_house, value) else {
                     return false;
                 };
-                let started = trigger_auto_base_building(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &mut self.substrate,
-                    &self.interner,
-                    &self.type_tech_levels,
-                    &self.terrain_objects,
-                    &self.session,
-                    &mut self.object_placement_scope,
-                    &mut self.scenario_rng,
-                    &mut self.fog,
-                    &mut self.house_alliances,
-                    &mut self.sound_events,
-                    &self.projectiles,
-                    &self.team_script_vm,
-                    &mut self.houses,
-                    &mut self.reveal_viewers,
-                    &self.map,
-                    &mut self.dirty_cells,
-                    &mut self.power_states,
-                    &self.trigger_runtime,
+                let started = self.trigger_auto_base_building(
                     owner,
                     value,
                     rules,

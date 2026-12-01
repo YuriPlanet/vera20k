@@ -331,6 +331,49 @@ fn multiply_factor(lhs: NativeF32Bits, rhs: NativeF32Bits) -> NativeF32Bits {
     X87::store_f32_masked_chop(X87::mul(X87::load_f32(lhs), X87::load_f32(rhs)))
 }
 
+impl Simulation {
+    /// [`trigger_auto_base_building`] for its trigger action,
+    /// out of line: its owners would widen that recursive caller's frame,
+    /// which the 2 MB Tag chain test bounds in unoptimized builds.
+    #[inline(never)]
+    pub(crate) fn trigger_auto_base_building(
+        &mut self,
+        owner: InternedId,
+        value: i32,
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        trigger_auto_base_building(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &self.interner,
+            &self.type_tech_levels,
+            &self.terrain_objects,
+            &self.session,
+            &mut self.object_placement_scope,
+            &mut self.scenario_rng,
+            &mut self.fog,
+            &mut self.house_alliances,
+            &mut self.sound_events,
+            &self.projectiles,
+            &self.team_script_vm,
+            &mut self.houses,
+            &mut self.reveal_viewers,
+            &self.map,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            owner,
+            value,
+            rules,
+            registry,
+            effects,
+        )
+    }
+}
+
 /// Original Execute30 at 0x006DE206..0x006DE2A5. The acquired BuildConst vector
 /// supplies its first raw Location, then an empty plan asks 0x0050C210 to
 /// choose again from the reverse general Building list. Those two orders

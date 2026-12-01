@@ -765,6 +765,43 @@ impl Simulation {
         }
     }
 
+    /// The applier's call of [`find_path_failure_tail`]
+    /// ([`CallFollowUp::FindPathFailureTail`](crate::sim::world::CallFollowUp::FindPathFailureTail)),
+    /// out of line: its owners would widen the applier's frame, which the
+    /// 2 MB Tag chain test bounds in unoptimized builds.
+    #[inline(never)]
+    pub(crate) fn find_path_failure_tail(
+        &mut self,
+        id: u64,
+        left_team: bool,
+        rules: &RuleSet,
+    ) -> Result<(), String> {
+        find_path_failure_tail(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            left_team,
+            rules,
+        )
+    }
+
     /// Shared virtual `+0x500` receiver, called by FindPath4D4044,
     /// Infantry FireAt and first-Limbo4DB2FB. Infantry
     /// 0x0051DAF0 performs Do_Action and the current-cell answer before Foot

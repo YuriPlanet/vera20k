@@ -795,6 +795,49 @@ impl Simulation {
     }
 }
 
+impl Simulation {
+    /// [`make_ally`] for the trigger actions that ally two houses,
+    /// out of line: its owners would widen that recursive caller's frame,
+    /// which the 2 MB Tag chain test bounds in unoptimized builds.
+    #[inline(never)]
+    pub(crate) fn make_ally(
+        &mut self,
+        owner: InternedId,
+        other: InternedId,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+        announce: bool,
+    ) {
+        make_ally(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.object_placement_scope,
+            &mut self.fog,
+            &mut self.house_alliances,
+            &mut self.sound_events,
+            &self.projectiles,
+            &self.team_script_vm,
+            &mut self.houses,
+            &mut self.reveal_viewers,
+            &self.map,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            owner,
+            other,
+            rules,
+            registry,
+            effects,
+            announce,
+        )
+    }
+}
+
 /// `HouseClass::Make_Ally @ 0x004F9B70`. Only the ALLY event passes
 /// `announce` (`0x004C6E1E`); Paranoid, the triggers and the launch
 /// alliances pass 0.

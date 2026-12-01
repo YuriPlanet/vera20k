@@ -19,10 +19,8 @@ use crate::sim::anim_class::AnimStore;
 use crate::sim::building_art::set_building_stuff_enabled;
 use crate::sim::combat::EntityDamageEvent;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::mission::retask::reset_orders_to_guard;
 use crate::sim::movement::DestinationTiming;
 use crate::sim::movement::assign_null_destination;
-use crate::sim::movement::find_path_failure_tail;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::slave_manager::reset_live_slaves;
 use crate::sim::team_script_vm::team_remove_member;
@@ -1331,29 +1329,7 @@ impl Simulation {
                     self.parasite_exit_unit(owner, rules, frame_effects);
                 }
                 CallFollowUp::GuardOrders { id } => {
-                    reset_orders_to_guard(
-                        self.playfield_bounds(),
-                        self.playfield_size_height(),
-                        &mut self.substrate,
-                        &mut self.interner,
-                        &self.terrain_objects,
-                        &self.session,
-                        &self.debug_tools,
-                        &self.object_placement_scope,
-                        &mut self.scenario_rng,
-                        &self.fog,
-                        &self.house_alliances,
-                        &mut self.lifecycle_test_events,
-                        &mut self.sound_events,
-                        &self.team_script_vm,
-                        &self.houses,
-                        &self.map,
-                        &self.ares_firestorm,
-                        &self.ares_tunnels,
-                        &self.trigger_runtime,
-                        id,
-                        rules,
-                    );
+                    self.reset_orders_to_guard(id, rules);
                 }
                 CallFollowUp::OpenToppedLogic { id } => {
                     register_open_topped_passenger(
@@ -1446,30 +1422,7 @@ impl Simulation {
                     }
                 }
                 CallFollowUp::FindPathFailureTail { id, left_team } => {
-                    if let Err(cause) = find_path_failure_tail(
-                        self.playfield_bounds(),
-                        self.playfield_size_height(),
-                        &mut self.substrate,
-                        &mut self.interner,
-                        &self.terrain_objects,
-                        &self.session,
-                        &self.debug_tools,
-                        &self.object_placement_scope,
-                        &mut self.scenario_rng,
-                        &self.fog,
-                        &self.house_alliances,
-                        &mut self.lifecycle_test_events,
-                        &mut self.sound_events,
-                        &self.team_script_vm,
-                        &self.houses,
-                        &self.map,
-                        &self.ares_firestorm,
-                        &self.ares_tunnels,
-                        &self.trigger_runtime,
-                        id,
-                        left_team,
-                        rules,
-                    ) {
+                    if let Err(cause) = self.find_path_failure_tail(id, left_team, rules) {
                         log::debug!("{id} Find_Path failure tail: {cause}");
                     }
                 }

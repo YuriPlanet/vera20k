@@ -923,6 +923,34 @@ impl Simulation {
 /// retaliation.
 ///
 /// `TechnoClass::ReceiveDamage @ 0x00701900` dispatches the concrete
+impl Simulation {
+    /// [`override_mission_on_damage_response`] for the damage commit,
+    /// out of line: its owners would widen that recursive caller's frame,
+    /// which the 2 MB Tag chain test bounds in unoptimized builds.
+    #[inline(never)]
+    pub(crate) fn override_mission_on_damage_response(
+        &mut self,
+        receiver: u64,
+        attacker: u64,
+        rules: &RuleSet,
+    ) -> bool {
+        override_mission_on_damage_response(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            &self.map,
+            receiver,
+            attacker,
+            rules,
+        )
+    }
+}
+
 /// Mission wrapper before returning to its caller, so an ordered receiver
 /// makes the new mission visible to a later live-order combat slot in the
 /// same frame. Buildings archive/set only TarCom; Foot-derived objects

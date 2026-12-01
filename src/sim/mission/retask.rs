@@ -140,6 +140,43 @@ impl Simulation {
     }
 }
 
+impl Simulation {
+    /// The applier's call of [`reset_orders_to_guard`]
+    /// ([`CallFollowUp::GuardOrders`](crate::sim::world::CallFollowUp::GuardOrders)),
+    /// out of line: its owners would widen the applier's frame, which the
+    /// 2 MB Tag chain test bounds in unoptimized builds.
+    #[inline(never)]
+    pub(crate) fn reset_orders_to_guard(
+        &mut self,
+        id: u64,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) {
+        reset_orders_to_guard(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            rules,
+        );
+    }
+}
+
 /// `TechnoClass::ResetOrdersToGuard` (`vt+0x3D0` = `0x0070F850`, no
 /// class override): the class setter `vt+0x480(0, 1)` (`0x0070F859`),
 /// class `vt+0x3C8(0)` (`0x0070F865`), ArchiveTarget (`+0x218`)
