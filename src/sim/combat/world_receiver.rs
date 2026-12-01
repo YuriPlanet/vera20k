@@ -85,6 +85,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::building_c4_alarm;
+use crate::sim::world::commit_smudge_request_inline;
 use crate::sim::world::defer_unit_death;
 use crate::sim::world::dispatch_unit_lost_events;
 use crate::sim::world::effective_shared_cell_dummy;
@@ -614,7 +615,28 @@ pub(super) fn commit_smudges(
         return;
     }
     for request in requests {
-        world.commit_smudge_request_inline(rules, overlay_registry, request);
+        commit_smudge_request_inline(
+            world.object_placement_scope_depth(),
+            &mut world.substrate.next_stable_object_id,
+            &world.substrate.occupancy,
+            &world.substrate.raw_cell_occupation,
+            &world.substrate.entities,
+            &mut world.substrate.call_follow_ups,
+            &world.terrain_objects,
+            &world.ore_growth_config,
+            &mut world.ore_growth_state,
+            &mut world.scenario_rng,
+            &mut world.native_unique_ids,
+            &mut world.resolved_terrain,
+            &mut world.overlay_grid,
+            &mut world.smudge_grid,
+            &mut world.dirty_cells,
+            world.session.binary_frame(),
+            rules,
+            overlay_registry,
+            request,
+        );
+        world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
     }
 }
 
@@ -3396,8 +3418,11 @@ fn ares_damage_occupants(
             });
         world.raise_module_garrison_left(rules, context.effects(), building_id, victim, inside);
         crate::sim::passenger::garrison_eject::uninit_garrison_passenger_without_exit(
-            world, victim, context,
+            &mut world.substrate.entities,
+            &mut world.substrate.call_follow_ups,
+            victim,
         );
+        world.apply_call_follow_ups(rules, context.effects());
         refresh_spatial_threat(
             &mut world.substrate,
             &world.interner,

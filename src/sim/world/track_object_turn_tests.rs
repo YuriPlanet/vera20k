@@ -10,6 +10,7 @@ use crate::sim::movement::DriveLocomotionRuntime;
 use crate::sim::movement::current_speed_for_test;
 use crate::sim::movement::drive_track;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::sensor_lifecycle::add_unit_sensors_at_current;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
@@ -224,7 +225,19 @@ fn accepted_chain_runs_sensor_callback_and_consumes_more_paid_points_in_same_obj
     ));
     *sim.resolved_terrain = Some(terrain);
     // The fixture inserts its unit already placed, so no Unlimbo stamped it.
-    sim.add_unit_sensors_at_current(1, &rules, None);
+    add_unit_sensors_at_current(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.lifecycle_outputs,
+        &sim.houses,
+        1,
+        &rules,
+        None,
+    );
     let selection = drive_track::select_drive_track(32, 64, false).unwrap();
     assert!(selection.entry_index > 0);
     let entity = sim.substrate.entities.get_mut(1).unwrap();

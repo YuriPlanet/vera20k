@@ -794,7 +794,22 @@ mod receiver {
                     house.request_tech_recheck();
                 }
                 Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, false);
-                self.set_building_stuff_enabled(target, false, rules);
+                crate::sim::building_art::set_building_stuff_enabled(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_outputs,
+                    &mut self.lighting_sources,
+                    &self.houses,
+                    &self.resolved_terrain,
+                    &self.power_states,
+                    target,
+                    false,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
                 //10062B73..10062B91: a Radar (+16A4) or SpySat (+16A5) type
                 // dirties RecheckRadar (House+5779).
                 if ares_emp_radar_provider(&self.substrate.entities, &self.interner, target, rules)
@@ -1047,7 +1062,22 @@ mod receiver {
                     .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
                     .is_some_and(|object| object.laser_fence_post);
                 if operational || fence_post {
-                    self.set_building_stuff_enabled(target, true, rules);
+                    crate::sim::building_art::set_building_stuff_enabled(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.session,
+                        &mut self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_outputs,
+                        &mut self.lighting_sources,
+                        &self.houses,
+                        &self.resolved_terrain,
+                        &self.power_states,
+                        target,
+                        true,
+                        rules,
+                    );
+                    self.apply_call_follow_ups(rules, effects);
                 }
                 //10062840..1006285E: RecheckRadar whatever the power.
                 if ares_emp_radar_provider(&self.substrate.entities, &self.interner, target, rules)
@@ -2684,10 +2714,38 @@ mod receiver {
                 }
                 sim.session
                     .set_binary_frame_for_test(int(&fixture["global_frame"]) as u32);
-                sim.set_building_stuff_enabled(target, false, &rules);
+                crate::sim::building_art::set_building_stuff_enabled(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.fog,
+                    &sim.house_alliances,
+                    &mut sim.lifecycle_outputs,
+                    &mut sim.lighting_sources,
+                    &sim.houses,
+                    &sim.resolved_terrain,
+                    &sim.power_states,
+                    target,
+                    false,
+                    &rules,
+                );
                 for (name, enabled) in [("paused", false), ("resumed", true)] {
                     if enabled {
-                        sim.set_building_stuff_enabled(target, true, &rules);
+                        crate::sim::building_art::set_building_stuff_enabled(
+                            &mut sim.substrate,
+                            &sim.interner,
+                            &sim.session,
+                            &mut sim.fog,
+                            &sim.house_alliances,
+                            &mut sim.lifecycle_outputs,
+                            &mut sim.lighting_sources,
+                            &sim.houses,
+                            &sim.resolved_terrain,
+                            &sim.power_states,
+                            target,
+                            true,
+                            &rules,
+                        );
                     }
                     sim.object_ai_visit_one(
                         slot,

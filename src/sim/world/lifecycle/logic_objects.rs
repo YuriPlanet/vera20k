@@ -8,7 +8,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::display_layers::DisplayLayer;
 use crate::sim::world::substrate::{DeferredDeleteTicket, ObjectKind};
-use crate::sim::world::{FrameEffects, ObjectSubstrate, Simulation};
+use crate::sim::world::{ObjectSubstrate, Simulation};
 
 #[cfg(any(test, feature = "test-support"))]
 use super::LifecycleTestEvent;
@@ -22,9 +22,12 @@ use crate::sim::particles::ParticleSystemStore;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::DeferredDeleteQueue;
 use crate::sim::world::LogicVector;
 use crate::sim::world::alpha_shape::AlphaShapes;
 use crate::sim::world::alpha_shape::unlimbo_alpha_shape;
+use crate::sim::world::display_layers::DisplayLayers;
 use crate::sim::world::gated::LifecycleTestEvents;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
@@ -679,29 +682,32 @@ impl Simulation {
         }
         Self::submit_object_display(substrate, stable_id, DisplayLayer::AIR);
     }
+}
 
-    /// Spark62ED2C (and the other System AI cleanup callers) invokes the
-    /// Particle's inherited ObjectUnInit5F65F0. Transfer the unique body
-    /// first, then use that common lifecycle entry; it owns expiry, Limbo,
-    /// Alive and the one B0F698 queue. Physical destruction waits for725C70.
-    /// Source and executed queue controls: procedural_drawing_oracle/welding.
-    pub(crate) fn retire_particle(
-        &mut self,
-        particle: crate::sim::particles::Particle,
-        rules: &RuleSet,
-    ) {
-        // A presentation particle ends here: nothing lists it, and no
-        // Display or pending-delete slot holds it.
-        if crate::sim::particles::is_presented_particle_id(particle.stable_id()) {
-            return;
-        }
-        let id = self
-            .substrate
-            .particle_systems
-            .retain_detached_particle(particle);
-        self.uninit_with_context(id, UninitContext::new(rules));
+/// Spark62ED2C (and the other System AI cleanup callers) invokes the
+/// Particle's inherited ObjectUnInit5F65F0. Transfer the unique body
+/// first, then use that common lifecycle entry; it owns expiry, Limbo,
+/// Alive and the one B0F698 queue. Physical destruction waits for725C70.
+/// Source and executed queue controls: procedural_drawing_oracle/welding.
+/// The UnInit is left for the world caller, which applies it before the
+/// next child.
+pub(crate) fn retire_particle(
+    call_follow_ups: &mut CallFollowUps,
+    particle_systems: &mut ParticleSystemStore,
+    particle: crate::sim::particles::Particle,
+) {
+    // A presentation particle ends here: nothing lists it, and no
+    // Display or pending-delete slot holds it.
+    if crate::sim::particles::is_presented_particle_id(particle.stable_id()) {
+        return;
     }
+    let id = particle_systems.retain_detached_particle(particle);
+    call_follow_ups.push(crate::sim::world::CallFollowUp::Teardown(
+        crate::sim::world::Teardown::UnInit { id, effects: false },
+    ));
+}
 
+impl Simulation {
     pub(crate) fn register_terrain_object(&mut self, stable_id: u64, rules: &RuleSet) -> bool {
         register_terrain_object(
             &mut self.substrate,
@@ -1109,28 +1115,32 @@ impl Simulation {
         finalizing.remove(&lethal.stable_id);
         finalized
     }
+}
 
-    /// COM Release46AFF0 -> scalar Bullet destructor46B5C0 for a temporary
-    /// never-Fired Bullet. Its Limbo early-return performs no registration
-    /// changes; destruction still uses the common observer/cleanup owner.
-    pub(crate) fn destroy_unfired_projectile(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(bullet) = self.projectiles.get(id) else {
-            return;
-        };
-        assert!(
-            !bullet.in_logic_vector() && self.substrate.display.layer_of(id).is_none(),
-            "temporary Bullet {id} must not be Fired before direct destruction"
-        );
-        self.substrate
-            .pending_delete
-            .remove(DeferredDeleteTicket::Object(id));
-        self.finalize_and_remove_common(id, UninitContext::new(rules).with_effects(effects), 1);
-    }
+/// COM Release46AFF0 -> scalar Bullet destructor46B5C0 for a temporary
+/// never-Fired Bullet. Its Limbo early-return performs no registration
+/// changes; destruction still uses the common observer/cleanup owner,
+/// left for the world caller
+/// ([`Teardown::DestroyBullet`](crate::sim::world::Teardown::DestroyBullet)), which
+/// applies it before the next constructor.
+pub(crate) fn destroy_unfired_projectile(
+    display: &DisplayLayers,
+    call_follow_ups: &mut CallFollowUps,
+    pending_delete: &mut DeferredDeleteQueue,
+    projectiles: &ProjectileStore,
+    id: u64,
+) {
+    let Some(bullet) = projectiles.get(id) else {
+        return;
+    };
+    assert!(
+        !bullet.in_logic_vector() && display.layer_of(id).is_none(),
+        "temporary Bullet {id} must not be Fired before direct destruction"
+    );
+    pending_delete.remove(DeferredDeleteTicket::Object(id));
+    call_follow_ups.push(crate::sim::world::CallFollowUp::Teardown(
+        crate::sim::world::Teardown::DestroyBullet { id },
+    ));
 }
 
 /// Open-topped cargo entry hides the passenger but then directly restores

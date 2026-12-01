@@ -293,9 +293,18 @@ fn sensor_deposit_alone_never_force_cloaks_an_eligible_unit() {
         .unwrap();
     sim.fog.mark_visible_for_owner(owner, cell.0, cell.1);
 
-    let outcome = sensor_reevaluate_stock_cloak(&mut sim, cloaker, &rules, None);
+    sensor_reevaluate_stock_cloak(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_outputs,
+        &sim.houses,
+        cloaker,
+        None,
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
 
-    assert_eq!(outcome, SensorCloakReevaluation::default());
     assert_eq!(
         sim.substrate
             .entities
@@ -354,7 +363,7 @@ fn sensor_callback_reassigns_admitted_targeters_in_forward_techno_registration_o
         sensor_admitted,
         cloaker,
     ]);
-    let outcome = sensor_reevaluate_stock_cloak(&mut sim, cloaker, &rules, None);
+    let outcome = cloak_field_entry(&mut sim, cloaker, &rules, None);
 
     assert!(outcome.cloak_transitioned);
     assert_eq!(
@@ -460,9 +469,18 @@ fn already_cloaked_object_is_refused_by_can_auto_cloak_step_two() {
         .clone();
     let hash_before = sim.state_hash();
 
-    let outcome = sensor_reevaluate_stock_cloak(&mut sim, cloaker, &rules, None);
+    sensor_reevaluate_stock_cloak(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_outputs,
+        &sim.houses,
+        cloaker,
+        None,
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
 
-    assert_eq!(outcome, SensorCloakReevaluation::default());
     assert!(sim.sound_events.is_empty());
     assert_eq!(
         sim.substrate

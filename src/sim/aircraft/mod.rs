@@ -63,6 +63,7 @@ use crate::sim::world::{FrameEffects, ObjectAiCtx, Simulation};
 pub(crate) use airfield::aircraft_find_docking_bay;
 pub(crate) use airfield::aircraft_nearest_friendly_airfield_cell;
 pub(crate) use leave_map::aircraft_may_leave_map;
+pub(crate) use leave_map::remove_aircraft_off_map;
 use std::ops::ControlFlow;
 pub(crate) use trailer::emit_aircraft_trailer;
 

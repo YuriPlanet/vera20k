@@ -152,7 +152,9 @@ pub(crate) use mission_target::{
 };
 #[path = "coordinate_move.rs"]
 mod coordinate_move;
-pub(super) use coordinate_move::{team_quarry_mission, team_quarry_threat};
+#[cfg(all(test, tests_sim_t_z))]
+pub(super) use coordinate_move::team_quarry_mission;
+pub(super) use coordinate_move::team_quarry_threat;
 
 #[cfg(all(test, tests_sim_t_z))]
 #[path = "scout_tests.rs"]

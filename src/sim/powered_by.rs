@@ -26,6 +26,7 @@
 
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_art::set_building_stuff_enabled;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::recover_ares_emp_foot_mission;
 use crate::sim::houses::Houses;
@@ -431,7 +432,22 @@ impl Simulation {
                     house.request_tech_recheck();
                 }
                 Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, false);
-                self.set_building_stuff_enabled(id, false, rules);
+                set_building_stuff_enabled(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_outputs,
+                    &mut self.lighting_sources,
+                    &self.houses,
+                    &self.resolved_terrain,
+                    &self.power_states,
+                    id,
+                    false,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
                 if radar_provider {
                     self.power_states.house_mut(owner).recheck_radar();
                 }
@@ -559,7 +575,22 @@ impl Simulation {
             }
             Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, false);
             if has_power {
-                self.set_building_stuff_enabled(id, true, rules);
+                set_building_stuff_enabled(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_outputs,
+                    &mut self.lighting_sources,
+                    &self.houses,
+                    &self.resolved_terrain,
+                    &self.power_states,
+                    id,
+                    true,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
             }
             if radar_provider {
                 self.power_states.house_mut(owner).recheck_radar();

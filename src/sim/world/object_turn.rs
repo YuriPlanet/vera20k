@@ -10,6 +10,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::carryall_carry_cargo;
 use crate::sim::aircraft::emit_aircraft_trailer;
+use crate::sim::aircraft::remove_aircraft_off_map;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::ares_tiberium::ares_foot_tiberium_heal;
 use crate::sim::cloak_disguise::update_unit_disguise;
@@ -2211,7 +2212,20 @@ impl Simulation {
         // AircraftClass::AI after FootClass::AI: past the map's edge the
         // aircraft may be removed (`0x00414F47..0x00414FDE`), ending its AI.
         if category == Some(EntityCategory::Aircraft) {
-            if sim.remove_aircraft_off_map(stable_id, rules, &mut object_ctx.effects) {
+            if remove_aircraft_off_map(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.team_script_vm,
+                sim.resolved_terrain.as_ref(),
+                stable_id,
+                rules,
+            ) {
+                sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
                 return Ok(outcome);
             }
             // Aircraft414FDF..415046 follows removal, before its Ready/Commence.

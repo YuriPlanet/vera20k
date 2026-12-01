@@ -60,6 +60,7 @@ use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::visceroid::ares_visceroid_merge;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::DamageNote;
@@ -517,7 +518,18 @@ impl Simulation {
         if reason == PerCellReason::Arrival {
             // Ares 3.0 1004C530 (hook 0x739F21): a small visceroid arriving
             // on the one it seeks merges into it and ends here.
-            if ares && self.ares_visceroid_merge(id, rules, effects) {
+            if ares
+                && ares_visceroid_merge(
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.house_alliances,
+                    &mut self.houses,
+                    self.resolved_terrain.as_ref(),
+                    id,
+                    rules,
+                )
+            {
+                self.apply_call_follow_ups(rules, effects);
                 return;
             }
             // 0x00739F21..0x00739F59 come first: a `PoweredUnit=` type whose
@@ -2535,8 +2547,16 @@ impl Simulation {
         //Deselect arm is live, its cloak-field arm dormant without a
         //CloakGenerator field.
         crate::sim::world::techno_ai_cloak::sensor_reevaluate_stock_cloak(
-            self, id, rules, registry,
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_outputs,
+            &self.houses,
+            id,
+            registry,
         );
+        self.apply_call_follow_ups(rules, effects);
         //6F5100..6F5115: attached Tag, actor=this, zero cell/source. This
         //follows earlier cell/line callbacks and precedes playfield promotion.
         self.dispatch_object_tag_event(

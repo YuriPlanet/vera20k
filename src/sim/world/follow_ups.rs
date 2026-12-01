@@ -16,6 +16,7 @@ use crate::sim::intern::InternedId;
 
 use super::{FrameEffects, Simulation};
 use crate::sim::anim_class::AnimStore;
+use crate::sim::building_art::set_building_stuff_enabled;
 use crate::sim::combat::EntityDamageEvent;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::movement::DestinationTiming;
@@ -511,9 +512,10 @@ pub(crate) enum CallFollowUp {
     /// logic order.
     OpenToppedLogic { id: u64 },
     /// A building's stuff switched on or off
-    /// ([`Simulation::set_building_stuff_enabled`]) as its callee's last act:
-    /// off for a returned tech building (`DisableStuff @ 0x00452480`, Ares
-    /// `10024150`), on after an owner change (`0x004484AF`, `0x004484C6`).
+    /// ([`crate::sim::building_art_admission::set_building_stuff_enabled`])
+    /// as its callee's last act: off for a returned tech building
+    /// (`DisableStuff @ 0x00452480`, Ares `10024150`), on after an owner
+    /// change (`0x004484AF`, `0x004484C6`).
     BuildingStuff { id: u64, enabled: bool },
     /// The lifted object's release (`0x004D9509`,
     /// [`Simulation::release_locomotor`]) Foot's destination admission made
@@ -553,6 +555,53 @@ pub(crate) enum CallFollowUp {
     /// `left_team`, it follows the idle and team tail its Remove_Member
     /// (`0x6EA870`) left, as in gamemd.
     FindPathFailureTail { id: u64, left_team: bool },
+    /// A call that ends an object's life, which its callee made as its last
+    /// act ([`Teardown`]).
+    Teardown(Teardown),
+    /// The cloak-field entry arm of the sensor callback (`0x006F4F3A..
+    /// 0x006F5085`, [`cloak_field_entry`](super::techno_ai_cloak)) for `id`,
+    /// which a sensor walk found in its owner's cloak field; `registry` is
+    /// whether the walk read the match's overlay types.
+    CloakFieldEntry { id: u64, registry: bool },
+}
+
+/// A call that ends an object's life, which a callee leaves for its world
+/// caller ([`CallFollowUp::Teardown`]) as its last act.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Teardown {
+    /// `ObjectClass::UnInit` (`0x005F65F0`, vtable `+0xF8`,
+    /// [`Simulation::uninit_with_context`]) on `id`. `effects` is whether the
+    /// call passed the frame's effects (a particle's or a smudge's retirement
+    /// passes none).
+    UnInit { id: u64, effects: bool },
+    /// The scalar destructor of a never-Fired Bullet (`Release 0x0046AFF0`
+    /// to `0x0046B5C0`, [`Simulation::finalize_and_remove_common`]).
+    DestroyBullet { id: u64 },
+    /// The retirement of a done and empty particle system at the end of its
+    /// AI (`0x0062FDC7..0x0062FDE7`, [`Simulation::retire_particle_system`]).
+    RetireParticleSystem { id: u64 },
+    /// The deletion of a Building's natural particle system at UpdateCloak's
+    /// fade-out end (`0x00454E7F..0x00454E9E`, vtable `+0x20`,
+    /// [`Simulation::delete_particle_system_now`]).
+    DeleteParticleSystem { id: u64 },
+    /// A retreating Fly object's exit off the playfield (`0x004CD580..
+    /// 0x004CD5E8`, [`Simulation::fly_retreat_teardown`]): its passengers'
+    /// and its own teardown.
+    FlyRetreat { id: u64 },
+}
+
+impl Teardown {
+    /// What the dead rule weighs ([`CallFollowUp::acted_on`]): an UnInit or a
+    /// Fly object's retreat acts on its object; the destruction of a Bullet
+    /// or a particle system keeps its books whoever lives.
+    fn acted_on(self) -> Option<(u64, Option<u64>)> {
+        match self {
+            Self::UnInit { id, .. } | Self::FlyRetreat { id } => Some((id, None)),
+            Self::DestroyBullet { .. }
+            | Self::RetireParticleSystem { .. }
+            | Self::DeleteParticleSystem { .. } => None,
+        }
+    }
 }
 
 /// One damage call a callee leaves for its world caller
@@ -665,7 +714,8 @@ impl CallFollowUp {
     /// object it targets. `None` for a note that keeps books whoever lives
     /// (damage, light, a Tag, a refund, tech, a raid's end, a team's
     /// removals and factory books) and for a bullet already fired; a Limbo,
-    /// owner change or team join acts on its object.
+    /// owner change or team join acts on its object, and a [`Teardown`] as
+    /// its own rule says.
     fn acted_on(&self) -> Option<(u64, Option<u64>)> {
         match *self {
             Self::SelfDestruct { id, .. }
@@ -698,7 +748,9 @@ impl CallFollowUp {
             | Self::FindPathFailureTail { id, .. }
             | Self::Limbo { id }
             | Self::ChangeOwner { id, .. }
-            | Self::TeamAdd { id, .. } => Some((id, None)),
+            | Self::TeamAdd { id, .. }
+            | Self::CloakFieldEntry { id, .. } => Some((id, None)),
+            Self::Teardown(note) => note.acted_on(),
             Self::BuildingHitTail { id, source } => Some((id, Some(source))),
             Self::AircraftDestination { id, target } | Self::Destination { id, target, .. } => {
                 Some((id, target.and_then(NavTargetRef::object_id)))
@@ -1274,7 +1326,21 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::BuildingStuff { id, enabled } => {
-                    self.set_building_stuff_enabled(id, enabled, rules);
+                    set_building_stuff_enabled(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.session,
+                        &mut self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_outputs,
+                        &mut self.lighting_sources,
+                        &self.houses,
+                        &self.resolved_terrain,
+                        &self.power_states,
+                        id,
+                        enabled,
+                        rules,
+                    );
                 }
                 CallFollowUp::ReleaseLift { id } => {
                     self.release_locomotor(
@@ -1334,12 +1400,54 @@ impl Simulation {
                         log::debug!("{id} Find_Path failure tail: {cause}");
                     }
                 }
+                CallFollowUp::Teardown(note) => self.apply_teardown(note, rules, frame_effects),
+                CallFollowUp::CloakFieldEntry { id, registry } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    let _ = super::techno_ai_cloak::cloak_field_entry(self, id, rules, registry);
+                }
             }
             self.substrate
                 .call_follow_ups
                 .move_to_front_of(&self.substrate.entities, &mut pending);
         }
         self.substrate.call_follow_ups.finish_applying(pending);
+    }
+
+    /// Apply one [`Teardown`] a callee left, outside
+    /// [`Self::apply_left_call_follow_ups`]: a Tag's spring chain nests that
+    /// applier once per level, so the contexts these calls build stay out of
+    /// its frame.
+    #[inline(never)]
+    fn apply_teardown(
+        &mut self,
+        note: Teardown,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        match note {
+            Teardown::UnInit { id, effects } => {
+                let context = super::UninitContext::new(rules);
+                if effects {
+                    self.uninit_with_context(id, context.with_effects(frame_effects));
+                } else {
+                    self.uninit_with_context(id, context);
+                }
+            }
+            Teardown::DestroyBullet { id } => self.finalize_and_remove_common(
+                id,
+                super::UninitContext::new(rules).with_effects(frame_effects),
+                1,
+            ),
+            Teardown::RetireParticleSystem { id } => self.retire_particle_system(
+                id,
+                super::UninitContext::new(rules).with_effects(frame_effects),
+            ),
+            Teardown::DeleteParticleSystem { id } => self.delete_particle_system_now(
+                id,
+                super::UninitContext::new(rules).with_effects(frame_effects),
+            ),
+            Teardown::FlyRetreat { id } => self.fly_retreat_teardown(id, rules, frame_effects),
+        }
     }
 
     /// Commit one damage call a callee left ([`DamageNote`]). Its frame

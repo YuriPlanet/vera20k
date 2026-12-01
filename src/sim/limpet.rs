@@ -30,11 +30,13 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::vision::RevealViewers;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::DiscoveryFollowUps;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::release_object_sight_with_context;
 use crate::sim::world::sight_reveal_config;
 use crate::sim::world::update_object_sight_with_context;
-use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation, UninitContext};
+use crate::sim::world::{FrameEffects, SimSoundEvent, UninitContext};
 use crate::util::native_x87::{MaskedX87Chop53 as X, NativeF32Bits, NativeF64Bits};
 
 /// The limpets on one Techno: Firestorm 2.0 TechnoClass+0x214 (LimpetMask)
@@ -218,90 +220,112 @@ pub(crate) fn max_speed(entity: &GameEntity, type_speed: i32) -> i32 {
     }
 }
 
-impl Simulation {
-    /// `TechnoClass::Fire_At`'s limpet arm, Firestorm 2.0
-    /// `0x006301EB..0x0063032A`: true when it took the shot, which then
-    /// launches nothing. In Firestorm it is the first thing Fire_At does once
-    /// it has a weapon and a target.
-    ///
-    /// It takes a shot whose warhead's `LimpetFactor=` is nonzero (a `TEST`
-    /// and `JBE`, so negatives count) at a Techno (`0x00405DF0`). When the
-    /// firer's house has limpeted the target already it does nothing else
-    /// (`0x0063022B`): no sound and no delete, so the firer tries again on
-    /// its next shot. Otherwise:
-    /// - the house joins the target's limpets ([`Limpets::attach`]), and the
-    ///   maps that see through the target change with it
-    ///   ([`change_limpets`]);
-    /// - the weapon's report plays without a position, at full volume
-    ///   (`0x006302B3..0x006302DE`, `Sound_Effect @ 0x00664970`), picked by
-    ///   the firer's constructor word as every report is
-    ///   ([`super::combat::world_fire::per_shot_report`]); no RNG is drawn;
-    /// - the firer is deleted (vt+0xE4 at `0x0063031C`): UnInit, with no
-    ///   death, explosion, survivors or kill credit.
-    ///
-    /// No bullet, damage, ammo or rearm. Not ported: the `FacingClass::
-    /// Set_ROT` pair on the firer's own facings (`0x00630267..0x006302AE`),
-    /// dead because the firer is deleted, the debug log line
-    /// (`0x00630310`), and TEvent 55 (`0x006302F8`), whose number is a
-    /// different gamemd event (docs/ts-limpets.md).
-    pub(crate) fn limpet_fire_at(
-        &mut self,
-        rules: &RuleSet,
-        firer: u64,
-        target: u64,
-        weapon: &WeaponType,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some(limpet_factor) = rules
-            .weapon_warhead(weapon)
-            .map(|warhead| warhead.limpet_factor)
-            .filter(|&factor| factor != 0)
-        else {
-            return false;
-        };
-        let entities = &self.substrate.entities;
-        let (Some(firer_entity), Some(target_entity)) = (entities.get(firer), entities.get(target))
-        else {
-            return false;
-        };
-        let house = firer_entity.owner();
-        if target_entity.seldom.limpets.attached_by(house) {
-            return true;
-        }
-        let sequence = firer_entity.techno_ctor_random_word();
-        change_limpets(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &mut self.substrate.discovery_follow_ups,
-            &self.interner,
-            &self.session,
-            &mut self.fog,
-            &self.house_alliances,
-            &mut self.houses,
-            &self.reveal_viewers,
-            &self.path_grid,
-            self.resolved_terrain.as_ref(),
-            &mut self.dirty_cells,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            target,
-            rules,
-            effects,
-            |limpets| {
-                limpets.attach(house, limpet_factor);
-            },
-        );
-        if let Some(report) = super::combat::world_fire::per_shot_report(weapon, false, sequence) {
-            self.sound_events.emit(SimSoundEvent::VocCentered {
-                sound_id: rules.sound_name(report),
-            });
-        }
-        self.uninit_with_context(firer, UninitContext::new(rules).with_effects(effects));
-        true
+/// `TechnoClass::Fire_At`'s limpet arm, Firestorm 2.0
+/// `0x006301EB..0x0063032A`: true when it took the shot, which then
+/// launches nothing. In Firestorm it is the first thing Fire_At does once
+/// it has a weapon and a target.
+///
+/// It takes a shot whose warhead's `LimpetFactor=` is nonzero (a `TEST`
+/// and `JBE`, so negatives count) at a Techno (`0x00405DF0`). When the
+/// firer's house has limpeted the target already it does nothing else
+/// (`0x0063022B`): no sound and no delete, so the firer tries again on
+/// its next shot. Otherwise:
+/// - the house joins the target's limpets ([`Limpets::attach`]), and the
+///   maps that see through the target change with it
+///   ([`change_limpets`]);
+/// - the weapon's report plays without a position, at full volume
+///   (`0x006302B3..0x006302DE`, `Sound_Effect @ 0x00664970`), picked by
+///   the firer's constructor word as every report is
+///   ([`super::combat::world_fire::per_shot_report`]); no RNG is drawn;
+/// - the firer is deleted (vt+0xE4 at `0x0063031C`): UnInit, with no
+///   death, explosion, survivors or kill credit, left for the world
+///   caller, which applies it when this returns.
+///
+/// No bullet, damage, ammo or rearm. Not ported: the `FacingClass::
+/// Set_ROT` pair on the firer's own facings (`0x00630267..0x006302AE`),
+/// dead because the firer is deleted, the debug log line
+/// (`0x00630310`), and TEvent 55 (`0x006302F8`), whose number is a
+/// different gamemd event (docs/ts-limpets.md).
+pub(crate) fn limpet_fire_at(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    entity_store: &mut EntityStore,
+    discovery_follow_ups: &mut DiscoveryFollowUps,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &mut Houses,
+    reveal_viewers: &RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    rules: &RuleSet,
+    firer: u64,
+    target: u64,
+    weapon: &WeaponType,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let Some(limpet_factor) = rules
+        .weapon_warhead(weapon)
+        .map(|warhead| warhead.limpet_factor)
+        .filter(|&factor| factor != 0)
+    else {
+        return false;
+    };
+    let entities = &*entity_store;
+    let (Some(firer_entity), Some(target_entity)) = (entities.get(firer), entities.get(target))
+    else {
+        return false;
+    };
+    let house = firer_entity.owner();
+    if target_entity.seldom.limpets.attached_by(house) {
+        return true;
     }
+    let sequence = firer_entity.techno_ctor_random_word();
+    change_limpets(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        occupancy,
+        &mut *entity_store,
+        &mut *discovery_follow_ups,
+        interner,
+        session,
+        &mut *fog,
+        alliances,
+        &mut *houses,
+        reveal_viewers,
+        path_grid_slot,
+        terrain,
+        &mut *dirty_cells,
+        &mut *power_states,
+        triggers,
+        target,
+        rules,
+        effects,
+        |limpets| {
+            limpets.attach(house, limpet_factor);
+        },
+    );
+    if let Some(report) = super::combat::world_fire::per_shot_report(weapon, false, sequence) {
+        sounds.emit(SimSoundEvent::VocCentered {
+            sound_id: rules.sound_name(report),
+        });
+    }
+    call_follow_ups.push(crate::sim::world::CallFollowUp::Teardown(
+        crate::sim::world::Teardown::UnInit {
+            id: firer,
+            effects: true,
+        },
+    ));
+    true
 }
 
 /// Take every limpet off `id`: a heal, Firestorm 2.0 `TechnoClass::
