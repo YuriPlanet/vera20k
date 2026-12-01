@@ -27,7 +27,7 @@ use crate::app::movie_subtitles::{BAND_HEIGHT, BAND_WIDTH, Subtitle, movie_subti
 use crate::render::batch::{BatchRenderer, DepthAxis};
 use crate::render::bit_font::BitFont;
 use crate::render::frame_readback::PendingTextureReadback;
-use crate::render::gpu::{GpuContext, block_on};
+use crate::render::gpu::GpuContext;
 use crate::render::shell_text::{ScissorRect, ShellTextDraw, draw_clipped};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
