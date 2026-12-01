@@ -1,5 +1,6 @@
 //! Explicit conversions between audited player-save layouts.
 
+use super::manager_stores::ManagerStores;
 use super::{
     GameSnapshot, GameSnapshotHeader, GameSnapshotPreamble, SNAPSHOT_ENVELOPE_VERSION,
     SNAPSHOT_PRODUCT_MAGIC, SnapshotError, save_codec, snapshot_layout,
@@ -111,7 +112,7 @@ const HOUSE_PRODUCTION_AND_SENSOR_CENTERS: u32 = 0x990D_EC1E;
 // they convert with it off, as they played when saved.
 const NO_HARVESTER_AUTO_ATTACK: u32 = 0xD9EF_86C1;
 // The sparse building-facts writer nests the six structure-only TypeFacts
-// fields at the same positional bytes as the inline writers above, so their
+// fields at the same positional bytes as the inline writers above, so its
 // saves convert with no field edits.
 const SPARSE_BUILDING_FACTS: u32 = 0xE033_4F41;
 // The map owner's writer nests the world's MapClass fields, the zone grid
@@ -156,6 +157,9 @@ const NPATCH_SIDE_FEATURES: u32 = 0xE1B2_6E8B;
 // stored the commander-order bit alongside the local completion flag.
 const COMMANDER_FACTORY_ORDERS: u32 = 0xCBE3_C4AD;
 const COMMANDER_ORDERS_AND_NPATCH_SIDES: u32 = 0x9528_E5DF;
+// The next writer stores the six manager tables in the snapshot envelope
+// instead of the entity caches, on top of the NPatch side features.
+const NPATCH_MANAGER_STORES: u32 = 0xBAF9_A481;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -175,6 +179,8 @@ pub enum MigrationError {
     TrailingBytes,
     #[error("the older factory record contains an invalid completion flag")]
     InvalidFactoryCompletion,
+    #[error("converted save edits overlap or overflow")]
+    OverlappingEdits,
     #[error("entity {0} has an invalid saved map tunnel or path cursor")]
     InvalidTunnelTransit(u64),
     #[error(transparent)]
@@ -191,10 +197,10 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == COMMANDER_ORDERS_AND_NPATCH_SIDES
+        && snapshot_layout() == NPATCH_MANAGER_STORES
 }
 
-fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
+pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
     const IMAGE_FLAGS: (&str, &[&str]) = ("ObjectImageState", &["alternate_theater_art"]);
     const ALPHA_LISTENER: (&str, &[&str]) = ("AlphaShape", &["anim_listener"]);
     const DECK: (&str, &[&str]) = ("BridgeCellFacts", &["fixed_deck_level"]);
@@ -1011,11 +1017,24 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
         PHOBOS_INPUTS | COMMANDER_FACTORY_ORDERS => {
             &[NPATCH_SIDE_FIELDS, NPATCH_SIDE_EXTENSION_FLAG]
         }
-        NPATCH_SIDE_FEATURES => &[],
+        NPATCH_SIDE_FEATURES | COMMANDER_ORDERS_AND_NPATCH_SIDES => &[],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
         absent_fields,
+        // Six manager caches lived on GameEntity until the manager-store
+        // writer moved them into the envelope block.
+        removed_fields: &[(
+            "GameEntity",
+            &[
+                "miner",
+                "slave_manager",
+                "cloak",
+                "capture_manager",
+                "spawn_manager",
+                "bomb",
+            ],
+        )],
         // Each appended variant kept the older tags in place.
         absent_variants: match source {
             V0_3_8_AND_0_3_9 => &[("LocomotorKind", "Mech"), ("WeaponSlot", "BunkerAir")],
@@ -1025,6 +1044,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             | COMMANDER_AND_BUILDING_DROP
             | PHOBOS_INPUTS
             | COMMANDER_FACTORY_ORDERS
+            | COMMANDER_ORDERS_AND_NPATCH_SIDES
             | NPATCH_SIDE_FEATURES => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
@@ -1037,9 +1057,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
 /// only its stock Arctic setting and latch. Keep both exactly as saved.
 pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-        || target != COMMANDER_ORDERS_AND_NPATCH_SIDES
-    {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != NPATCH_MANAGER_STORES {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -1053,14 +1071,21 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     GameSnapshot::read_compatible_header(bytes)?;
 
     let mut missing_fields = Vec::new();
+    let mut removed_fields = Vec::new();
+    let mut snapshot;
     {
-        let (mut snapshot, remainder): (GameSnapshot, _) =
-            save_codec::deserialize_previous(bytes, previous, &mut missing_fields)?;
+        let (mut decoded, remainder): (GameSnapshot, _) =
+            save_codec::deserialize_previous_with_removals(
+                bytes,
+                previous,
+                &mut missing_fields,
+                &mut removed_fields,
+            )?;
         if !remainder.is_empty() {
             return Err(MigrationError::TrailingBytes);
         }
         if preamble.layout != COMMANDER_FACTORY_ORDERS
-            && snapshot
+            && decoded
                 .sim
                 .production
                 .factories()
@@ -1073,10 +1098,10 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
         {
             return Err(MigrationError::InvalidFactoryCompletion);
         }
-        GameSnapshot::validate_admitted(&mut snapshot)?;
-        let resources = snapshot.require_player_resources()?;
+        GameSnapshot::validate_admitted(&mut decoded)?;
+        let resources = decoded.require_player_resources()?;
         if preamble.layout == V0_3_8_AND_0_3_9 {
-            for (id, entity) in snapshot.sim.substrate.entities.iter_sorted() {
+            for (id, entity) in decoded.sim.substrate.entities.iter_sorted() {
                 if let Some(transit) = entity.low_bridge_tube_state
                     && !valid_old_transit(transit, resources.terrain())
                 {
@@ -1084,32 +1109,68 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
                 }
             }
         }
+        snapshot = decoded;
     }
+
+    // The old entity caches are the only copies of the six manager records in
+    // this save. Move them into their stores, then write the current block.
+    let stores = ManagerStores::from_entity_caches(&snapshot.sim);
+    stores.install(&mut snapshot.sim);
+    snapshot.manager_stores = ManagerStores::capture(&snapshot.sim);
+    let manager_block = save_codec::serialize(&snapshot.manager_stores)?;
 
     let target_preamble = save_codec::serialize(&GameSnapshotPreamble {
         layout: target,
         ..preamble
     })?;
-    // Offsets are produced by the successful sequential decoder. Back-fill
-    // in a single pass so each original byte moves at most once.
+    // Both edit lists are produced by the successful sequential decoder, in
+    // wire order. Copy every surviving byte once, supplying the new fields'
+    // zeros and dropping the old manager caches, then append the stores block.
     let added: usize = missing_fields.iter().map(|&(_, width)| width).sum();
-    let mut end = bytes.len();
-    bytes
-        .try_reserve_exact(added)
-        .map_err(|error| save_codec::Error::Custom(error.to_string()))?;
-    bytes.resize(end + added, 0);
-    // `shift` is the width inserted at or before the current field.
-    let mut shift = added;
-    for &(offset, width) in missing_fields.iter().rev() {
-        bytes.copy_within(offset..end, offset + shift);
-        shift -= width;
-        bytes[offset + shift..offset + shift + width].fill(0);
-        end = offset;
+    let removed: usize = removed_fields.iter().map(|&(_, width)| width).sum();
+    if missing_fields.iter().any(|&(offset, _)| {
+        removed_fields
+            .iter()
+            .any(|&(start, width)| offset > start && offset < start + width)
+    }) {
+        return Err(MigrationError::OverlappingEdits);
     }
-    bytes
+    missing_fields.sort_by_key(|&(offset, _)| offset);
+    removed_fields.sort_by_key(|&(offset, _)| offset);
+    let capacity = bytes
+        .len()
+        .checked_sub(removed)
+        .and_then(|length| length.checked_add(added))
+        .and_then(|length| length.checked_add(manager_block.len()))
+        .ok_or(MigrationError::OverlappingEdits)?;
+    let mut converted = Vec::with_capacity(capacity);
+    let mut cursor = 0;
+    let mut missing = missing_fields.iter().peekable();
+    let mut removed = removed_fields.iter().peekable();
+    loop {
+        let next_missing = missing.peek().map_or(usize::MAX, |&&(offset, _)| offset);
+        let next_removed = removed.peek().map_or(usize::MAX, |&&(offset, _)| offset);
+        if next_missing == usize::MAX && next_removed == usize::MAX {
+            break;
+        }
+        if next_missing <= next_removed {
+            let &(offset, width) = missing.next().expect("peeked missing field");
+            converted.extend_from_slice(&bytes[cursor..offset]);
+            converted.resize(converted.len() + width, 0);
+            cursor = offset;
+        } else {
+            let &(offset, width) = removed.next().expect("peeked removed field");
+            converted.extend_from_slice(&bytes[cursor..offset]);
+            cursor = offset + width;
+        }
+    }
+    converted.extend_from_slice(&bytes[cursor..]);
+    converted.extend_from_slice(&manager_block);
+    converted
         .get_mut(..target_preamble.len())
         .ok_or(save_codec::Error::UnexpectedEnd)?
         .copy_from_slice(&target_preamble);
+    *bytes = converted;
     Ok(())
 }
 
@@ -1175,7 +1236,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), COMMANDER_ORDERS_AND_NPATCH_SIDES);
+        assert_eq!(snapshot_layout(), NPATCH_MANAGER_STORES);
     }
 
     #[test]
@@ -1252,7 +1313,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != COMMANDER_ORDERS_AND_NPATCH_SIDES
+            || snapshot_layout() != NPATCH_MANAGER_STORES
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

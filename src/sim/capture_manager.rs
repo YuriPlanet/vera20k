@@ -205,6 +205,14 @@ pub(crate) struct CaptureManagerStore {
 }
 
 impl CaptureManagerStore {
+    pub(crate) fn records(&self) -> &BTreeMap<u64, CaptureManagerState> {
+        &self.records
+    }
+
+    pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, CaptureManagerState>) {
+        self.records = records;
+    }
+
     /// The authoritative manager record for `controller`.
     pub(crate) fn get(&self, controller: u64) -> Option<&CaptureManagerState> {
         self.records.get(&controller)

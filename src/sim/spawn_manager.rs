@@ -299,6 +299,14 @@ pub(crate) struct SpawnManagerStore {
 }
 
 impl SpawnManagerStore {
+    pub(crate) fn records(&self) -> &BTreeMap<u64, SpawnManagerState> {
+        &self.records
+    }
+
+    pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, SpawnManagerState>) {
+        self.records = records;
+    }
+
     pub(crate) fn get(&self, owner: u64) -> Option<&SpawnManagerState> {
         self.records.get(&owner)
     }

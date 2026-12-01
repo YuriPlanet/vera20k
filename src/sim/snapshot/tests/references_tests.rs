@@ -518,6 +518,239 @@ fn terrain_projectile_target_cell_repair_survives_pending_delete_roundtrip() {
         .unwrap();
 }
 
+fn gsi_17_03_reference_fixture() -> (Simulation, Gsi1703Ids) {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::game_entity::GameEntity;
+    use crate::sim::projectile::ProjectileTarget;
+    use crate::sim::spawn_manager::{
+        SpawnManagerMode, SpawnManagerState, SpawnSlot, SpawnSlotState,
+    };
+    use crate::sim::timer::CdTimer;
+
+    let mut sim = Simulation::new();
+    let parent = sim.substrate.allocate_stable_id();
+    let child = sim.substrate.allocate_stable_id();
+    let target = sim.substrate.allocate_stable_id();
+
+    let mut parent_entity = GameEntity::test_default(parent, "CARRIER", "AMERICANS", 1, 1);
+    parent_entity
+        .building
+        .pending_c4_detonation
+        .set_for_test(Some(crate::sim::c4_plant::PendingC4Detonation::new(
+            crate::sim::timer::CdTimer::from_raw(-1, 0),
+            Some(9_999),
+        )));
+    let mut manager = SpawnManagerState::for_test(
+        sim.interner.intern("HORNET"),
+        vec![
+            SpawnSlot::for_test(
+                Some(child),
+                SpawnSlotState::ReadyDocked,
+                CdTimer::default(),
+                false,
+            ),
+            // A second saved pointer to the same child deliberately proves
+            // that swizzle aliases are valid, not duplicate ownership.
+            SpawnSlot::for_test(
+                Some(child),
+                SpawnSlotState::ReadyDocked,
+                CdTimer::default(),
+                false,
+            ),
+        ],
+    );
+    manager.set_rates_for_test(45, 20);
+    manager.set_current_target_for_test(Some(TargetKind::Entity(target)));
+    manager.set_queued_target_for_test(Some(TargetKind::Entity(target)));
+    manager.set_mode_for_test(SpawnManagerMode::Launching);
+    parent_entity.install_spawn_manager(Box::new(manager));
+    sim.substrate.entities.insert(parent_entity);
+
+    let mut child_entity = GameEntity::test_default(child, "HORNET", "AMERICANS", 2, 1);
+    child_entity
+        .seldom
+        .spawn_owner_id
+        .set_for_test(Some(parent));
+    sim.substrate.entities.insert(child_entity);
+    sim.substrate
+        .entities
+        .insert(GameEntity::test_default(target, "E1", "SOVIET", 3, 1));
+    sim.register_live_object(parent);
+    sim.register_live_object(child);
+    sim.register_live_object(target);
+
+    let projectile = sim.substrate.allocate_stable_id();
+    sim.admit_projectile(
+        projectile,
+        gsi_17_03_projectile(target, ProjectileTarget::Entity(target)),
+    );
+    super::super::adopt_manager_caches_for_test(&mut sim);
+
+    (
+        sim,
+        Gsi1703Ids {
+            parent,
+            child,
+            target,
+            projectile,
+        },
+    )
+}
+
+#[test]
+fn gsi_17_03_each_spawn_and_projectile_pointer_role_must_resolve_atomically() {
+    #[derive(Debug, Clone, Copy)]
+    enum MissingRole {
+        SpawnSlot,
+        CurrentTarget,
+        QueuedTarget,
+        SpawnOwner,
+        ProjectileSource,
+        ProjectileTarget,
+    }
+
+    let cases = [
+        MissingRole::SpawnSlot,
+        MissingRole::CurrentTarget,
+        MissingRole::QueuedTarget,
+        MissingRole::SpawnOwner,
+        MissingRole::ProjectileSource,
+        MissingRole::ProjectileTarget,
+    ];
+    for role in cases {
+        let (mut sim, ids) = gsi_17_03_reference_fixture();
+        let (source_registry, source_id, field) = match role {
+            MissingRole::SpawnSlot => {
+                sim.substrate
+                    .entities
+                    .get_mut(ids.parent)
+                    .unwrap()
+                    .spawn_manager_mut_for_test()
+                    .unwrap()
+                    .slots_mut_for_test()[0]
+                    .set_spawn_for_test(Some(9_999));
+                ("EntityStore", ids.parent, "spawn_manager.slots.spawn")
+            }
+            MissingRole::CurrentTarget => {
+                sim.substrate
+                    .entities
+                    .get_mut(ids.parent)
+                    .unwrap()
+                    .spawn_manager_mut_for_test()
+                    .unwrap()
+                    .set_current_target_for_test(Some(crate::sim::combat::TargetKind::Entity(
+                        9_999,
+                    )));
+                ("EntityStore", ids.parent, "spawn_manager.current_target")
+            }
+            MissingRole::QueuedTarget => {
+                sim.substrate
+                    .entities
+                    .get_mut(ids.parent)
+                    .unwrap()
+                    .spawn_manager_mut_for_test()
+                    .unwrap()
+                    .set_queued_target_for_test(Some(crate::sim::combat::TargetKind::Entity(
+                        9_999,
+                    )));
+                ("EntityStore", ids.parent, "spawn_manager.queued_target")
+            }
+            MissingRole::SpawnOwner => {
+                sim.substrate
+                    .entities
+                    .get_mut(ids.child)
+                    .unwrap()
+                    .seldom
+                    .spawn_owner_id
+                    .set_for_test(Some(9_999));
+                ("EntityStore", ids.child, "spawn_owner_id")
+            }
+            MissingRole::ProjectileSource => {
+                sim.projectiles
+                    .get_mut(ids.projectile)
+                    .unwrap()
+                    .set_source_id_for_test(9_999);
+                ("ProjectileStore", ids.projectile, "source_id")
+            }
+            MissingRole::ProjectileTarget => {
+                sim.projectiles
+                    .get_mut(ids.projectile)
+                    .unwrap()
+                    .set_target_for_test(crate::sim::projectile::ProjectileTarget::Entity(9_999));
+                ("ProjectileStore", ids.projectile, "target")
+            }
+        };
+
+        assert_eq!(
+            sim.restore_after_snapshot_load(),
+            Err(SnapshotRestoreError::UnresolvedObjectReference {
+                source_registry,
+                source_id,
+                field,
+                target_registry: if matches!(
+                    role,
+                    MissingRole::CurrentTarget | MissingRole::QueuedTarget
+                ) {
+                    "EntityStore or TerrainObjectStore"
+                } else {
+                    "EntityStore"
+                },
+                target_id: 9_999,
+            }),
+            "missing {role:?} must reject the snapshot"
+        );
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(ids.parent)
+                .unwrap()
+                .building
+                .pending_c4_detonation
+                .pending()
+                .and_then(|pending| pending.source_entity_id()),
+            Some(9_999),
+            "{role:?} rejection must precede later weak-reference cleanup"
+        );
+    }
+}
+
+#[test]
+fn gsi_17_03_null_and_cell_reference_forms_need_no_object_identity() {
+    use crate::sim::combat::{RAD_NO_ATTACKER, TargetKind};
+    use crate::sim::projectile::ProjectileTarget;
+
+    let (mut sim, ids) = gsi_17_03_reference_fixture();
+    let manager = sim
+        .substrate
+        .entities
+        .get_mut(ids.parent)
+        .unwrap()
+        .spawn_manager_mut_for_test()
+        .unwrap();
+    for slot in manager.slots_mut_for_test() {
+        slot.set_spawn_for_test(None);
+    }
+    manager.set_current_target_for_test(Some(TargetKind::Cell(7, 8)));
+    manager.set_queued_target_for_test(Some(TargetKind::Cell(9, 10)));
+    sim.substrate
+        .entities
+        .get_mut(ids.child)
+        .unwrap()
+        .seldom
+        .spawn_owner_id
+        .set_for_test(None);
+    let projectile = sim.projectiles.get_mut(ids.projectile).unwrap();
+    projectile.set_source_id_for_test(RAD_NO_ATTACKER);
+    projectile.set_target_for_test(ProjectileTarget::Cell { rx: 11, ry: 12 });
+
+    let null_target_projectile = sim.substrate.allocate_stable_id();
+    sim.admit_projectile(
+        null_target_projectile,
+        gsi_17_03_projectile(RAD_NO_ATTACKER, ProjectileTarget::None),
+    );
+
+    assert_eq!(sim.restore_after_snapshot_load(), Ok(()));
+}
 #[test]
 fn gsi_04_01_snapshot_handoff_retains_live_process_dummy_without_serializing_it() {
     use crate::sim::combat::RAD_NO_ATTACKER;

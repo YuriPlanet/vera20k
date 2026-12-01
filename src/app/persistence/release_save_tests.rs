@@ -598,19 +598,36 @@ pub(super) fn resume_player_file(
                 | 0xAFC7_F643
                 | 0x82C3_2EA4
                 | 0xF612_7DC1
+                | 0xE033_4F41
         ) {
             // Both newly saved flags default to false in historical worlds,
             // as the ice timer, cracks, sinking flag, pending dent, limpets and
             // debris sounds read as none.
             // Every original body byte survives in order, including any
             // animation-listener flag already present in the eb05f451e layout.
+            // The manager-store writer drops the six entity caches and appends
+            // its table block; those bytes are peeled off before the body
+            // comparison so every other historical byte is still audited.
             let original_body =
                 &original[crate::util::save_codec::serialize(&header).unwrap().len()..];
             let converted_body =
                 &converted[crate::util::save_codec::serialize(&converted_header)
                     .unwrap()
                     .len()..];
-            let mut source = original_body.iter().copied().peekable();
+            let store_block = GameSnapshot::manager_store_block_len(&converted).unwrap();
+            let converted_body = &converted_body[..converted_body.len() - store_block];
+            let removed =
+                GameSnapshot::removed_manager_cache_spans(&original, header.layout).unwrap();
+            let header_len = original.len() - original_body.len();
+            let mut surviving = Vec::with_capacity(original_body.len());
+            let mut cursor = 0;
+            for (start, width) in removed {
+                let start = start - header_len;
+                surviving.extend_from_slice(&original_body[cursor..start]);
+                cursor = start + width;
+            }
+            surviving.extend_from_slice(&original_body[cursor..]);
+            let mut source = surviving.iter().copied().peekable();
             for byte in converted_body {
                 if source.next_if_eq(byte).is_none() {
                     assert_eq!(*byte, 0, "conversion changed the historical world");

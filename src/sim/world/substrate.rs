@@ -597,6 +597,74 @@ impl ObjectSubstrate {
 }
 
 impl ObjectSubstrate {
+    /// Populate the five manager tables from the entity caches an old save
+    /// decoded. The converter calls this once before writing the current
+    /// layout; a normal load installs the saved tables instead.
+    pub(crate) fn adopt_manager_caches(&mut self) {
+        let mut capture_managers = std::collections::BTreeMap::new();
+        let mut spawn_managers = std::collections::BTreeMap::new();
+        let mut slave_managers = std::collections::BTreeMap::new();
+        let mut cloaks = std::collections::BTreeMap::new();
+        let mut miners = std::collections::BTreeMap::new();
+        for (id, entity) in self.entities.iter_sorted() {
+            if let Some(record) = entity.capture_manager() {
+                capture_managers.insert(id, record.clone());
+            }
+            if let Some(record) = entity.spawn_manager() {
+                spawn_managers.insert(id, record.clone());
+            }
+            if let Some(record) = entity.slave_manager() {
+                slave_managers.insert(id, record.clone());
+            }
+            if let Some(record) = entity.cloak() {
+                cloaks.insert(id, *record);
+            }
+            if let Some(record) = entity.miner() {
+                miners.insert(id, record.clone());
+            }
+        }
+        self.capture_managers.replace_records(capture_managers);
+        self.spawn_managers.replace_records(spawn_managers);
+        self.slave_managers.replace_records(slave_managers);
+        self.cloaks.replace_records(cloaks);
+        self.miners.replace_records(miners);
+    }
+
+    /// Install the authoritative tables into every entity's read/save cache.
+    /// A load calls this once after the tables are in place; runtime writers
+    /// keep the two in step themselves.
+    pub(crate) fn mirror_manager_caches(&mut self) {
+        for id in self.entities.keys_sorted() {
+            let capture_manager = self.capture_managers.records().get(&id).cloned();
+            let spawn_manager = self.spawn_managers.records().get(&id).cloned();
+            let slave_manager = self.slave_managers.records().get(&id).cloned();
+            let cloak = self.cloaks.records().get(&id).copied();
+            let miner = self.miners.records().get(&id).cloned();
+            let Some(entity) = self.entities.get_mut(id) else {
+                continue;
+            };
+            match capture_manager {
+                Some(record) => entity.install_capture_manager(Box::new(record)),
+                None => entity.clear_capture_manager(),
+            }
+            match spawn_manager {
+                Some(record) => entity.install_spawn_manager(Box::new(record)),
+                None => entity.clear_spawn_manager(),
+            }
+            match slave_manager {
+                Some(record) => entity.install_slave_manager(Box::new(record)),
+                None => entity.clear_slave_manager(),
+            }
+            entity.install_cloak(cloak.map(Box::new));
+            match miner {
+                Some(record) => entity.install_miner(Box::new(record)),
+                None => entity.clear_miner(),
+            }
+        }
+    }
+}
+
+impl ObjectSubstrate {
     /// Shared identity source for every modeled runtime `AbstractClass` analogue.
     ///
     /// `AbstractClass::Create_ID @ 0x00410230` delegates to

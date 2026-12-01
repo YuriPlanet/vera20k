@@ -21,6 +21,16 @@ pub(crate) struct MinerStore {
     records: BTreeMap<u64, Miner>,
 }
 
+impl MinerStore {
+    pub(crate) fn records(&self) -> &BTreeMap<u64, Miner> {
+        &self.records
+    }
+
+    pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, Miner>) {
+        self.records = records;
+    }
+}
+
 impl crate::sim::world::Simulation {
     /// Client-crate fixtures mutate the owner's record; the entity cache is
     /// left in step by [`ObjectSubstrate::update_miner`].

@@ -391,14 +391,27 @@ pub struct GameEntity {
     /// The harvester's hold, unload and harvest latches: the derived
     /// read/save cache of the record `sim::miner::MinerStore` owns.
     /// Construction seeds it for a harvester type; the owner keeps it in step.
+    #[serde(
+        default,
+        skip_serializing_if = "legacy_manager_cache::absent",
+        deserialize_with = "legacy_manager_cache::deserialize"
+    )]
     miner: Option<Box<Miner>>,
     /// `SlaveManagerClass` of an `Enslaves=` master (`TechnoClass+0x2D8`).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "legacy_manager_cache::absent",
+        deserialize_with = "legacy_manager_cache::deserialize"
+    )]
     slave_manager: Option<Box<crate::sim::slave_manager::SlaveManager>>,
     /// The cloak state, progress and timers, a [`CloakRuntime`] that
     /// `sim::cloak_disguise` owns; the cloak AI installs it for a cloakable
     /// object.
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "legacy_manager_cache::absent",
+        deserialize_with = "legacy_manager_cache::deserialize"
+    )]
     cloak: Option<Box<CloakRuntime>>,
     /// Instance stealth grant; sim::cloak_disguise owns its mutations.
     #[serde(default)]
@@ -411,12 +424,20 @@ pub struct GameEntity {
     /// Derived read/save cache for the reversible mind-control manager.
     /// `ObjectSubstrate::capture_managers` owns the authoritative record; this
     /// cache preserves the existing save wire layout and is rebuilt on load.
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "legacy_manager_cache::absent",
+        deserialize_with = "legacy_manager_cache::deserialize"
+    )]
     capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
     /// Spawn-manager pool carried by a `Spawns=` parent (V3 Launcher,
     /// Dreadnought, Boomer, Aircraft Carrier, Destroyer). Mirrors the native
     /// `TechnoClass+0x2D0` manager pointer: present iff `Spawns=` resolved.
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "legacy_manager_cache::absent",
+        deserialize_with = "legacy_manager_cache::deserialize"
+    )]
     spawn_manager: Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
     /// Object-level fall state, shared by Paradrop and DropAsBomb.
     #[serde(default)]
@@ -445,7 +466,11 @@ pub struct GameEntity {
     /// Derived read/save cache for the Crazy Ivan bomb. `sim::bomb::BombList`
     /// owns the authoritative record; this cache preserves the existing save
     /// wire layout and is rebuilt into the list on load.
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "legacy_manager_cache::absent",
+        deserialize_with = "legacy_manager_cache::deserialize"
+    )]
     bomb: Option<Box<crate::sim::bomb::Bomb>>,
     /// Psychedelic/chaos runtime, separate from reversible mind control: a
     /// [`BerserkState`] that `combat::receiver_health` owns.
@@ -3755,6 +3780,48 @@ impl GameEntity {
         #[cfg(not(feature = "phobos"))]
         {
             false
+        }
+    }
+}
+
+/// The six manager records are read/save caches of world-owned stores now.
+/// A current save omits them and restores them from `manager_stores`; an old
+/// save still carries them, so the historical codec reads and writes them.
+mod legacy_manager_cache {
+    use std::marker::PhantomData;
+
+    use serde::Deserialize;
+    use serde::de::{self, Visitor};
+
+    use crate::util::save_codec;
+
+    pub(super) fn absent<T>(_value: &Option<Box<T>>) -> bool {
+        !save_codec::historical_layout()
+    }
+
+    pub(super) fn deserialize<'de, D, T>(deserializer: D) -> Result<Option<Box<T>>, D::Error>
+    where
+        D: de::Deserializer<'de>,
+        T: Deserialize<'de>,
+    {
+        if save_codec::historical_layout() {
+            Option::<Box<T>>::deserialize(deserializer)
+        } else {
+            deserializer.deserialize_unit_struct("ManagerCache", Absent(PhantomData))
+        }
+    }
+
+    struct Absent<T>(PhantomData<T>);
+
+    impl<'de, T> Visitor<'de> for Absent<T> {
+        type Value = Option<Box<T>>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("no manager cache in this layout")
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
         }
     }
 }

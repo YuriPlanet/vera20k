@@ -376,6 +376,16 @@ pub(crate) struct SlaveManagerStore {
     records: BTreeMap<u64, SlaveManager>,
 }
 
+impl SlaveManagerStore {
+    pub(crate) fn records(&self) -> &BTreeMap<u64, SlaveManager> {
+        &self.records
+    }
+
+    pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, SlaveManager>) {
+        self.records = records;
+    }
+}
+
 /// The slave side, on the slave itself: SlaveOwner (`TechnoClass+0x2DC`),
 /// the master whose manager holds it, and its Storage (`+0x33C`), one bale
 /// per level of ore or gems. The cargo is the Storage of every object

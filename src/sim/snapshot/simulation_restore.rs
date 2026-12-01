@@ -489,12 +489,8 @@ impl Simulation {
             self.map.smudge_grid.as_ref(),
         );
         self.substrate.rebuild_building_anim_slot_indices();
-        Self::rebuild_bomb_carriers(&self.substrate, &mut self.bombs);
-        self.substrate.rebuild_capture_managers();
-        self.substrate.rebuild_spawn_managers();
-        self.substrate.rebuild_slave_managers();
-        self.substrate.rebuild_cloaks();
-        self.substrate.rebuild_miners();
+        self.substrate.mirror_manager_caches();
+        self.bombs.mirror_entity_caches(&mut self.substrate);
         if !retain_continuation {
             // The kamikaze tracker's Load (`0x0054E7B0`) follows its Clear.
             self.kamikaze.restart_after_load(frame);

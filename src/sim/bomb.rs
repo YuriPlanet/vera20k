@@ -148,6 +148,45 @@ impl Default for BombList {
 }
 
 impl BombList {
+    pub(crate) fn records(&self) -> &BTreeMap<u64, Bomb> {
+        &self.records
+    }
+
+    pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, Bomb>) {
+        self.records = records;
+        self.carriers = self.records.keys().copied().collect();
+    }
+
+    /// Adopt the entity caches a fixture installed before its world was
+    /// stored. Production construction imports through its owner instead.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn adopt_entity_caches_for_test(&mut self, substrate: &ObjectSubstrate) {
+        self.records.clear();
+        for (id, entity) in substrate.entities.iter_sorted() {
+            if let Some(bomb) = entity.bomb() {
+                self.records.insert(id, bomb.clone());
+            }
+        }
+        self.carriers = self.records.keys().copied().collect();
+    }
+
+    /// Install the authoritative records into every entity's read/save cache.
+    /// A load calls this once after the replaced world is back; runtime
+    /// writers keep the two in step themselves.
+    pub(crate) fn mirror_entity_caches(&mut self, substrate: &mut ObjectSubstrate) {
+        for id in substrate.entities.keys_sorted() {
+            let record = self.records.get(&id).cloned();
+            let Some(entity) = substrate.entities.get_mut(id) else {
+                continue;
+            };
+            match record {
+                Some(bomb) => entity.attach_bomb(bomb),
+                None => entity.clear_bomb(),
+            }
+        }
+        self.carriers = self.records.keys().copied().collect();
+    }
+
     #[cfg(debug_assertions)]
     fn debug_assert_consistent(&self, substrate: &ObjectSubstrate) {
         debug_assert!(
@@ -280,6 +319,26 @@ fn within_bomb_sight(detector: DriveCoord, carrier: DriveCoord, range: i32) -> b
 }
 
 impl Bomb {
+    /// A stock timed bomb with no Ares weapon, for snapshot fixtures.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test(
+        planter: Option<u64>,
+        planter_house: InternedId,
+        start_frame: i32,
+        end_frame: i32,
+    ) -> Self {
+        Self {
+            planter,
+            planter_house,
+            start_frame,
+            end_frame,
+            ticking_sound: None,
+            seen_by: 0,
+            weapon: None,
+            death_bomb: false,
+        }
+    }
+
     /// `+0x24`: the planter, until its pointer expires.
     pub(crate) fn planter(&self) -> Option<u64> {
         self.planter
