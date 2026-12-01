@@ -45,6 +45,8 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::attach_team_trigger_tag;
 #[cfg(any(test, feature = "dev-overlays"))]
 use crate::sim::trigger_runtime::trace_placement_refused;
+use crate::sim::world::ObjectPlacementScope;
+use crate::sim::world::WorldMap;
 use crate::sim::world::aircraft_edge_cell;
 use crate::sim::world::house_by_country_index;
 use crate::sim::world::house_by_trigger_selector;
@@ -206,34 +208,39 @@ pub(crate) fn construct_team_unlimited(
     Some(team)
 }
 
-impl Simulation {
-    /// Trigger4 original6DEB6B brackets CreateTeam with A8E7AC. Recruiting
-    /// remains in TeamAI's normal same-frame visit, using real class arrays.
-    pub(crate) fn trigger_create_team(
-        &mut self,
-        team_type: InternedId,
-        rules: &RuleSet,
-        _registry: Option<&OverlayTypeRegistry>,
-        _effects: &mut FrameEffects<'_>,
-    ) -> Option<u64> {
-        let bracket = self.object_placement_scope.open();
-        let result = create_team(
-            self.object_placement_scope_depth(),
-            &self.interner,
-            &self.session,
-            &mut self.scenario_rng,
-            &mut self.team_script_vm,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            &mut self.trigger_runtime,
-            team_type,
-            None,
-            rules,
-        );
-        self.object_placement_scope.close(bracket);
-        result
-    }
+/// Trigger4 original6DEB6B brackets CreateTeam with A8E7AC. Recruiting
+/// remains in TeamAI's normal same-frame visit, using real class arrays.
+pub(crate) fn trigger_create_team(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    object_placement_scope: &mut ObjectPlacementScope,
+    rng: &mut SimRng,
+    teams: &mut TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    triggers: &mut TriggerRuntime,
+    team_type: InternedId,
+    rules: &RuleSet,
+) -> Option<u64> {
+    let bracket = object_placement_scope.open();
+    let result = create_team(
+        object_placement_scope.depth(),
+        interner,
+        session,
+        &mut *rng,
+        &mut *teams,
+        houses,
+        map.resolved_terrain.as_ref(),
+        &mut *triggers,
+        team_type,
+        None,
+        rules,
+    );
+    object_placement_scope.close(bracket);
+    result
+}
 
+impl Simulation {
     /// Normal SpawnReinforcements65D8E0. The action's native override is -1;
     /// a valid explicit override inside the playfield asks shared FNPC first.
     /// All members are constructed before any placement, preserving concrete

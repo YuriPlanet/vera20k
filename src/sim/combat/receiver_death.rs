@@ -6,6 +6,7 @@
 use super::*;
 use crate::sim::ares_tiberium::ares_spill_tiberium;
 use crate::sim::ares_tiberium::ares_tiberium_remains;
+use crate::sim::combat::unit_damage_response::drop_unit_cargo_crate;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::world::begin_ship_sinking;
 
@@ -697,7 +698,33 @@ fn finish_concrete_death(
                 frame_effects,
             );
         }
-        world.drop_unit_cargo_crate(dead_id, rules, overlay_registry);
+        drop_unit_cargo_crate(
+            world.playfield_bounds(),
+            world.playfield_size_height(),
+            &mut world.substrate,
+            &mut world.interner,
+            &mut world.terrain_objects,
+            &world.ore_growth_config,
+            &mut world.ore_growth_state,
+            &world.session,
+            &world.debug_tools,
+            &mut world.object_placement_scope,
+            &mut world.scenario_rng,
+            &mut world.native_unique_ids,
+            &mut world.load_objects,
+            &mut world.lifecycle_test_events,
+            &mut world.sound_events,
+            &mut world.lighting_sources,
+            &mut world.projectiles,
+            &mut world.waves,
+            &world.houses,
+            &mut world.map,
+            &mut world.dirty_cells,
+            &mut world.alpha_shapes,
+            dead_id,
+            rules,
+            overlay_registry,
+        );
     }
 
     // InfantryClass::ReceiveDamage reads the killing call's InfDeath off its

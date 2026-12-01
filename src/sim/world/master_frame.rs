@@ -852,16 +852,40 @@ impl Simulation {
                 // registry, and `crate_regen_rung_runs_in_every_production_frame`
                 // pins that.
                 if let Some(overlay_registry) = overlay_registry {
-                    let regen =
-                        crate::sim::crates::tick_crate_regeneration(self, rules, overlay_registry)
-                            .map_err(|error| {
-                                FrameAdvanceError::new(
-                                    self.session.tick(),
-                                    self.session.binary_frame(),
-                                    0,
-                                    error.to_string(),
-                                )
-                            })?;
+                    let regen = crate::sim::crates::tick_crate_regeneration(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.object_placement_scope,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.load_objects,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.lighting_sources,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &self.houses,
+                        &mut self.map,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
+                        rules,
+                        overlay_registry,
+                    )
+                    .map_err(|error| {
+                        FrameAdvanceError::new(
+                            self.session.tick(),
+                            self.session.binary_frame(),
+                            0,
+                            error.to_string(),
+                        )
+                    })?;
                     if regen.visible != 0 {
                         // Native Mark mutates live CellClass land/zone/bridge
                         // state synchronously. Rust's BridgeRuntimeState

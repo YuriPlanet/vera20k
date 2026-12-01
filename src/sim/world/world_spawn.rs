@@ -1218,16 +1218,8 @@ fn commit_map_placement_mission(
 }
 
 impl Simulation {
-    /// `BuildingClass::Enter_Idle_Mode @ 0x0044D6A0` (vt+0x484), shared by
-    /// every Unlimbo (`TechnoClass::Unlimbo`'s `(1, 1)` at `0x006F6E2A`) and,
-    /// with `(0, 1)`, owner change (`0x00701849`), factory Unload
-    /// (`0x0044E25A`) and Gate Open (`0x0044E70C`). An initial call outside
-    /// the placement scope `0xA8E7AC` and the build-up bypass `0xA8ED6B`
-    /// begins the Construction body (Begin_Mode(0), `0x00447780`) and queues
-    /// Construction (`0x0044D6BD..0x0044D6D0`); any other begins the Idle
-    /// body and queues Guard (`0x0044D6DC..0x0044D6F1`). Neither commences,
-    /// and native returns false on both arms. Native execution:
-    /// `tools/spatial_oracle/building_guard_attack.json` (`unlimbo` rows).
+    /// Tests' entry to [`building_enter_idle_mode`] on the world's owners.
+    #[cfg(test)]
     pub(crate) fn building_enter_idle_mode(
         &mut self,
         stable_id: u64,

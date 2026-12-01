@@ -634,6 +634,7 @@ pub(crate) use house_defeat::request_player_outcome;
 #[cfg(test)]
 pub(crate) use house_defeat::techno_original_owner;
 pub(crate) use infantry_death::leave_dead_body;
+pub(crate) use lifecycle::ObjectPlacementScope;
 pub(crate) use lifecycle::base_reservation_house_index;
 pub(crate) use lifecycle::classify_object;
 pub(crate) use lifecycle::conceal_anim;
@@ -641,7 +642,6 @@ pub(crate) use lifecycle::install_watcher;
 pub(crate) use lifecycle::logic_objects::reveal_particle_system;
 pub(crate) use lifecycle::notify_anim_pointer_expired;
 pub(crate) use lifecycle::object_placement_scope_active;
-pub(crate) use lifecycle::{ObjectPlacementScope, PlacementBracket, SuspendedPlacementScope};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use lifecycle::reveal::trace_lifecycle_for_test;
 pub(crate) use lifecycle::shared_owned_by_current_house;

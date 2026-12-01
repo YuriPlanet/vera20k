@@ -404,8 +404,35 @@ fn solo_money_pays_saved_current_house_for_foreign_controlled_collector() {
         &IniFile::from_str("[Basic]\nPlayer=Americans\n"),
     );
     assert!(
-        super::super::place_crate(&mut sim, &rules, rules.overlay_registry(), CELL, Some(0))
-            .unwrap()
+        super::super::place_crate(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.load_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            rules.overlay_registry(),
+            CELL,
+            Some(0)
+        )
+        .unwrap()
     );
     let actor = sim
         .spawn_object("MTNK", "Russians", 9, 10, 0, &rules)
@@ -1749,8 +1776,35 @@ fn retail_cash_pickup_does_not_rebind_a_failed_animation_until_reread() {
             .unwrap();
         let owner = sim.interner.intern("Americans");
         assert!(
-            super::super::place_crate(&mut sim, rules, rules.overlay_registry(), (21, 22), Some(0))
-                .unwrap()
+            super::super::place_crate(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.load_objects,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.lighting_sources,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &sim.houses,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
+                rules,
+                rules.overlay_registry(),
+                (21, 22),
+                Some(0)
+            )
+            .unwrap()
         );
         assert!(pickup_crate(
             &mut sim,
@@ -1913,7 +1967,28 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
         *sim.mapgen_rng = SimRng::new(placement_seed);
         assert!(
             super::super::place_crate(
-                &mut sim,
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.load_objects,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.lighting_sources,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &sim.houses,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
                 &rules,
                 &registry,
                 cell,

@@ -15,6 +15,7 @@ use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::team_script_vm::trigger_create_team;
 use crate::sim::trigger_runtime::classify_map_triggers;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
 use crate::sim::trigger_runtime::install_team_ai_registry;
@@ -212,14 +213,19 @@ impl Scene {
     fn create_team(&mut self) -> u64 {
         // Enter the existing Action4 creator once all five are harvesting;
         // early Guard/Move recruitment would evade the Harvest admission.
-        self.sim
-            .trigger_create_team(
-                self.team_type,
-                &self.rules,
-                Some(&self.overlays),
-                &mut FrameEffects::default(),
-            )
-            .expect("authored TeamType and Country resolve")
+        trigger_create_team(
+            &self.sim.interner,
+            &self.sim.session,
+            &mut self.sim.object_placement_scope,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.team_script_vm,
+            &self.sim.houses,
+            &self.sim.map,
+            &mut self.sim.trigger_runtime,
+            self.team_type,
+            &self.rules,
+        )
+        .expect("authored TeamType and Country resolve")
     }
 
     fn recruit(&mut self, tagged: bool) {

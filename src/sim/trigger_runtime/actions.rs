@@ -29,6 +29,7 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::chrono_screen::start_chrono_screen;
+use crate::sim::team_script_vm::trigger_create_team;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::lifecycle::trigger_difficulty;
 use crate::sim::vision::FogState;
@@ -1332,9 +1333,19 @@ impl Simulation {
                     .interner
                     .intern(&self.trigger_runtime.definitions.team_types[team]);
                 if action.kind == 4 {
-                    return self
-                        .trigger_create_team(team_id, rules, overlay_registry, frame_effects)
-                        .is_some();
+                    return trigger_create_team(
+                        &self.interner,
+                        &self.session,
+                        &mut self.object_placement_scope,
+                        &mut self.scenario_rng,
+                        &mut self.team_script_vm,
+                        &self.houses,
+                        &self.map,
+                        &mut self.trigger_runtime,
+                        team_id,
+                        rules,
+                    )
+                    .is_some();
                 }
                 // Action7@6DEBAE calls65D8E0 with the TeamType waypoint. Action80
                 //6DEBD0 passes its+44 override to the same65D8E0 owner;
@@ -1424,7 +1435,28 @@ impl Simulation {
                     return false;
                 };
                 return crate::sim::crates::place_crate(
-                    self,
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.object_placement_scope,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.load_objects,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.lighting_sources,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &self.houses,
+                    &mut self.map,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
                     rules,
                     registry,
                     cell,
