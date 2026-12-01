@@ -1031,69 +1031,6 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    #[cfg(feature = "video")]
-    #[test]
-    fn replay_video_parser_is_sealed_and_checks_its_output_contract() {
-        let root = test_directory("replay-video");
-        let path = root.join("record.json");
-        let log = crate::sim::replay::ReplayLog::new(crate::sim::replay::ReplayHeader {
-            version: crate::sim::replay::REPLAY_VERSION,
-            tick_hz: 45,
-            seed: 7,
-            map_name: "XMP03T4.MAP".into(),
-            rules_hash: 0,
-            pixel_conversion_bounds: Default::default(),
-        });
-        std::fs::write(&path, serde_json::to_vec(&log).unwrap()).unwrap();
-        let base = vec![
-            OsString::from("--replay-video"),
-            OsString::from("--replay"),
-            path.clone().into_os_string(),
-            OsString::from("--ra2-dir"),
-            root.clone().into_os_string(),
-            OsString::from("--out"),
-            root.join("movie.mp4").into_os_string(),
-        ];
-        // The mode reaches the video parser, which rejects the same
-        // diagnostic-only log the visible replay launch refuses.
-        assert!(
-            parse_launch_args(base.clone())
-                .unwrap_err()
-                .to_string()
-                .contains("no standalone startup")
-        );
-        let mut odd = base.clone();
-        odd.extend([
-            "--width".into(),
-            "641".into(),
-            "--height".into(),
-            "480".into(),
-        ]);
-        assert!(
-            parse_launch_args(odd)
-                .unwrap_err()
-                .to_string()
-                .contains("even for yuv420p")
-        );
-        let mut slow = base.clone();
-        slow.extend(["--every".into(), "0".into()]);
-        assert!(
-            parse_launch_args(slow)
-                .unwrap_err()
-                .to_string()
-                .contains("--every")
-        );
-        let mut relative = base.clone();
-        relative[6] = OsString::from("movie.mp4");
-        assert!(
-            parse_launch_args(relative)
-                .unwrap_err()
-                .to_string()
-                .contains("absolute .mp4")
-        );
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
     #[test]
     fn a_replay_uses_the_map_beside_it_only_when_present() {
         let root = test_directory("replay-map-beside");

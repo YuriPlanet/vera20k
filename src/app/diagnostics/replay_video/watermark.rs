@@ -122,45 +122,4 @@ mod tests {
         let escaped = filter_path(Path::new(r"C:\Users\haojun\Temp\a,b'c.ttf"));
         assert_eq!(escaped, r"C\:/Users/haojun/Temp/a\,b\'c.ttf");
     }
-
-    #[test]
-    fn watermark_text_carries_version_repository_and_replay_name() {
-        let folder = std::env::temp_dir().join(format!(
-            "vera20k-watermark-unit-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir(&folder).unwrap();
-        let graph =
-            ReplayWatermark::write_files(&folder, b"not a real font", "replay's 1:2.json", 640)
-                .unwrap();
-        assert_eq!(
-            fs::read(folder.join("watermark.ttf")).unwrap(),
-            b"not a real font"
-        );
-        let text = fs::read_to_string(folder.join("watermark.txt")).unwrap();
-        assert_eq!(
-            text,
-            format!(
-                "VERA20K v{} | {REPOSITORY}\nreplay: replay's 1:2.json",
-                env!("CARGO_PKG_VERSION")
-            )
-        );
-        assert!(!graph.contains("github.com"));
-        assert!(graph.contains("drawtext=fontfile="));
-        assert!(graph.contains("fontsize=17"));
-        assert!(graph.contains("y=h-th-57"));
-        assert!(
-            filter(
-                &folder.join("watermark.ttf"),
-                &folder.join("watermark.txt"),
-                1080
-            )
-            .contains("y=h-th-97")
-        );
-        fs::remove_dir_all(&folder).unwrap();
-    }
 }

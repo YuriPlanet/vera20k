@@ -1307,9 +1307,11 @@ pub(super) fn dispatch_draw_passes(
         }),
     );
     // Screen-fixed chrome is withheld as a whole for a HUD-free replay video:
-    // the sidebar copy, messages, tooltips and window-level text all live in
-    // this block. Tactical drawing above is untouched.
-    if !replay_hide_ui {
+    // the sidebar copy, messages, tooltips and window-level text all follow
+    // here. Tactical drawing above is untouched.
+    if replay_hide_ui {
+        return;
+    }
     let (surrender_draw, surrender_texts) =
         crate::app::frontend::skirmish_shell_render::surrender_draw(
             &platform.ime,
@@ -1555,7 +1557,6 @@ pub(super) fn dispatch_draw_passes(
             renderer.gpu.config.width,
             renderer.gpu.config.height,
         );
-    }
 }
 
 /// An unzoomed match's software cursor, over the window's copy of the frame.

@@ -35,16 +35,28 @@ use rodio::source::EmptyCallback;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 use rodio::{DeviceSinkBuilder, MixerDeviceSink};
 
-/// The ordinary output is the physical device; a replay video swaps in an
-/// offline mixer so the sounds the match plays can be pulled as PCM instead
+#[cfg(not(any(
+    feature = "video",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+)))]
+type SfxOutput = MixerDeviceSink;
+
+/// A replay video (`--features video`) swaps the physical device for an
+/// offline mixer, so the sounds the match plays can be pulled as PCM instead
 /// of being sent to speakers.
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(all(
+    feature = "video",
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+))]
 enum SfxOutput {
     Device(MixerDeviceSink),
     Offline(rodio::mixer::Mixer),
 }
 
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(all(
+    feature = "video",
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+))]
 impl SfxOutput {
     fn mixer(&self) -> &rodio::mixer::Mixer {
         match self {
@@ -1378,7 +1390,10 @@ impl SfxPlayer {
         let device = opened
             .map_err(|e| log::error!("Failed to initialize SFX audio: {}", e))
             .ok()?;
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        #[cfg(all(
+            feature = "video",
+            not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+        ))]
         let device = SfxOutput::Device(device);
 
         Some(Self {
@@ -2408,7 +2423,7 @@ impl SfxPlayer {
     fn reopen_lost_output(&mut self, now_ms: u64) {
         // An offline mixer has no device to lose; a video capture must stay
         // on the same mixer so its PCM keeps a single timeline.
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        #[cfg(feature = "video")]
         if matches!(self._device, SfxOutput::Offline(_)) {
             return;
         }
@@ -2427,7 +2442,7 @@ impl SfxPlayer {
         if let Some(output) = self.taunt_player.take() {
             output.player.stop();
         }
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        #[cfg(feature = "video")]
         let device = SfxOutput::Device(device);
         self._device = device;
         self.health = health;

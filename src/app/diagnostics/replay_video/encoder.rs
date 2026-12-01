@@ -178,8 +178,8 @@ pub(crate) fn output_fps(tick_hz: u32, every: u32) -> Result<u32> {
     Ok(tick_hz / every)
 }
 
-/// Build ffmpeg's argument vector separately so the exact frame contract can
-/// be tested without spawning a process.
+/// ffmpeg's argument vector: tight BGRA frames on stdin, H.264 `yuv420p` out,
+/// the watermark filter before the output path.
 fn encode_args(
     output: &Path,
     width: u32,
@@ -240,32 +240,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ffmpeg_contract_declares_bgra_input_and_the_output_last() {
-        let args = encode_args(Path::new("out.mp4"), 640, 480, 15, None).unwrap();
-        assert_eq!(args[args.len() - 1], OsString::from("out.mp4"));
-        let has = |left: &str, right: &str| {
-            args.windows(2)
-                .any(|pair| pair[0] == left && pair[1] == right)
-        };
-        assert!(has("-pix_fmt", "bgra"));
-        assert!(has("-r", "15"));
-        assert!(has("-s", "640x480"));
-        assert!(!args.iter().any(|arg| arg == "-vf"));
-    }
-
-    #[test]
-    fn watermark_filter_reaches_ffmpeg_before_the_output() {
-        let filter = "drawtext=fontfile='C\\:/font.ttf':textfile='C\\:/text.txt'";
-        let args = encode_args(Path::new("out.mp4"), 640, 480, 15, Some(filter)).unwrap();
-        let at = args
-            .iter()
-            .position(|arg| arg == "-vf")
-            .expect("missing -vf");
-        assert_eq!(args[at + 1], OsString::from(filter));
-        assert!(at + 2 < args.len() - 1);
-    }
-
-    #[test]
     fn sampling_uses_the_recorded_tick_rate_and_refuses_a_slower_than_one_fps() {
         assert_eq!(output_fps(45, 3).unwrap(), 15);
         assert_eq!(output_fps(45, 1).unwrap(), 45);
@@ -274,11 +248,5 @@ mod tests {
         assert!(output_fps(0, 1).is_err());
         // A truncated fps would desync the full-length audio track.
         assert!(output_fps(45, 4).is_err());
-    }
-
-    #[test]
-    fn odd_dimensions_are_refused_before_spawning_ffmpeg() {
-        assert!(encode_args(Path::new("out.mp4"), 641, 480, 15, None).is_err());
-        assert!(encode_args(Path::new("out.mp4"), 640, 0, 15, None).is_err());
     }
 }

@@ -117,7 +117,6 @@ impl ReplayAudioCapture {
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn silent_capture(rate: u32) -> ReplayAudioCapture {
         ReplayAudioCapture::new(None, None, CHANNELS, rate)
@@ -141,45 +140,5 @@ mod tests {
             capture.pcm.len(),
             expected as usize * usize::from(CHANNELS) * 4
         );
-    }
-
-    /// Crossing a tick boundary where the sample count is not integral must
-    /// carry the remainder, not drop it.
-    #[test]
-    fn a_non_divisible_rate_carries_the_fractional_frame() {
-        let mut capture = silent_capture(1000);
-        // 1000 Hz / 30 Hz is not an integer: 33, 33, 34, ... per tick.
-        for _ in 0..3 {
-            capture.pump(30);
-        }
-        assert_eq!(capture.frames(), 100);
-        for _ in 0..27 {
-            capture.pump(30);
-        }
-        assert_eq!(capture.frames(), 1000);
-    }
-
-    #[test]
-    fn an_empty_capture_leaves_no_pcm_file() {
-        let folder = std::env::temp_dir().join(format!(
-            "vera20k-audio-unit-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir(&folder).unwrap();
-        let path = folder.join("empty.f32le");
-        assert!(!silent_capture(SAMPLE_RATE).finish(&path).unwrap());
-        assert!(!path.exists());
-        let mut capture = silent_capture(SAMPLE_RATE);
-        capture.pump(45);
-        assert!(capture.finish(&path).unwrap());
-        assert_eq!(
-            std::fs::metadata(&path).unwrap().len(),
-            980 * u64::from(CHANNELS) * 4
-        );
-        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

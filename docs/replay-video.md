@@ -71,9 +71,12 @@ preview stops before the recorded endpoint and therefore has no endpoint check.
 
 ## Checks
 
-The mode's focused tests need the feature as well as the app test features:
+`video` is a registered capability ([capabilities.md](capabilities.md)), so
+the daily capability run compiles it. Its focused tests need the feature and
+the app test group:
 
 ```sh
-cargo test -p vera20k --lib --features video,tests-app,tests-app-frontend replay_video
+python -m tools.capability_tests build video
+python -m tools.cargo_run -- test -p vera20k --lib --features video,tests-app app::diagnostics::replay_video::
 ```
 

@@ -329,8 +329,8 @@ impl MusicPlayer {
     }
 
     #[cfg(all(
-        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-        any(test, feature = "video")
+        test,
+        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
     ))]
     pub(crate) fn offline_for_test() -> (Self, rodio::mixer::MixerSource) {
         let (mixer, source) = rodio::mixer::mixer(STEREO, NonZero::new(22_050).unwrap());
