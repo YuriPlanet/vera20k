@@ -36,6 +36,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::trigger_runtime::dispatch_airborne_cell_tag_event;
+use crate::sim::visceroid::unit_update_visceroid;
 use crate::sim::vision::FogState;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
@@ -64,6 +65,7 @@ use crate::sim::world::turn_streams::begin_turn_streams;
 use crate::sim::world::turn_streams::end_turn_streams;
 use crate::sim::world::turn_streams::enter_turn_stream;
 use crate::sim::world::turn_streams::leave_turn_stream;
+use crate::sim::world::unit_repair_seek::unit_ai_seek_repair;
 use crate::sim::world::world_spawn::entity_object_type;
 
 /// Whether this Foot visit reaches the shared body-counter cadence.
@@ -1410,7 +1412,29 @@ impl Simulation {
             .get(stable_id)
             .is_some_and(|entity| !entity.is_warping_in() && entity.pending_entry().is_some())
         {
-            crate::sim::docking::building_dock::try_pending_entry(sim, rules, stable_id, effects);
+            crate::sim::docking::building_dock::try_pending_entry(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.team_script_vm,
+                &sim.houses,
+                &sim.map,
+                &sim.ares_firestorm,
+                &sim.ares_tunnels,
+                &sim.trigger_runtime,
+                rules,
+                stable_id,
+            );
             sim.apply_call_follow_ups(rules, effects);
         }
         // FootClass::AI tail 0x004DAEE1..0x004DAEF3, after the piggyback swap:
@@ -2278,7 +2302,29 @@ impl Simulation {
             outcome.bridge_state_changed |= receipt.bridge_state_changed;
             outcome.destroyed_structure |= receipt.structure_destroyed;
             // Unit73666B..736685: a visceroid's UpdateVisceroid737180.
-            sim.unit_update_visceroid(stable_id, rules, &mut object_ctx.effects);
+            unit_update_visceroid(
+                sim.playfield_bounds(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                &sim.map,
+                &sim.ares_firestorm,
+                stable_id,
+                rules,
+            );
+            sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
             // Firestorm 2.0 follows it with the Limpet Drone's Stage wrap.
             wrap_drone_stage(&mut sim.substrate.entities, &sim.interner, stable_id, rules);
             // UnitAI736689 Reload+424 follows FireAtTarget/Facing and
@@ -2314,14 +2360,38 @@ impl Simulation {
             );
             // Unit73671F..736817 follows that Commence (the CTF flag block
             // between them is unreachable).
-            sim.unit_ai_seek_repair(stable_id, rules, &mut object_ctx.effects);
-            // Unit73681D..73697B, the last block of UnitClass::AI.
-            crate::sim::miner::miner_system::unit_ai_nudge_off_refinery_pad(
-                sim,
+            unit_ai_seek_repair(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &sim.houses,
+                &sim.map,
+                &sim.ares_tunnels,
+                &sim.ext_modules,
                 stable_id,
                 rules,
-                &mut object_ctx.effects,
             );
+            sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
+            // Unit73681D..73697B, the last block of UnitClass::AI.
+            crate::sim::miner::miner_system::unit_ai_nudge_off_refinery_pad(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &sim.houses,
+                &sim.map,
+                &sim.ares_tunnels,
+                stable_id,
+                rules,
+            );
+            sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
         }
         if category == Some(EntityCategory::Aircraft) {
             aircraft_crash_smoke(

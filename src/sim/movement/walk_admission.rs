@@ -33,6 +33,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_override_movement_blocker;
 use crate::sim::movement::cell_contact::uncloak_cell_contacts;
 use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::mech::mech_crush_ahead;
@@ -60,6 +61,7 @@ use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 use crate::sim::world::cell_overlay;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
@@ -359,7 +361,24 @@ impl Simulation {
                 if request.allows_retry() {
                     return Self::walk_retry_admission(&self.session, &mut self.substrate, request);
                 }
-                self.walk_override_blocker(id, packed, blocker, rules, registry, frame_effects)?;
+                let overridden = walk_override_blocker(
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    &self.map,
+                    id,
+                    packed,
+                    blocker,
+                    rules,
+                    registry,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
+                overridden?;
                 //75BB59..75BB90: clear path, speed0, WalkStop. NavCom is
                 //changed only by an admitted Override, not this Stop itself.
                 self.substrate.clear_walk_admission_path(id)?;
@@ -794,83 +813,90 @@ fn walk_scatter_or_stop(
     Ok(())
 }
 
-impl Simulation {
-    fn walk_override_blocker(
-        &mut self,
-        id: u64,
-        cell: (i16, i16),
-        blocker: Option<BlockingObject>,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
-        let target = match blocker {
-            Some(BlockingObject::Entity(blocker)) => {
-                let actor = self
-                    .substrate
-                    .entities
-                    .get(id)
-                    .ok_or("retired Walk override owner")?;
-                let other = self
-                    .substrate
-                    .entities
-                    .get(blocker)
-                    .ok_or("retired Walk blocker")?;
-                if self
-                    .house_alliances
-                    .is_allied(&self.interner, actor.owner(), other.owner())
-                {
-                    return Ok(());
-                }
-                Some(TargetKind::Entity(blocker))
-            }
-            // 75BACE..75BAEB asks Is_Ally (0x004F9A90) for the tree too. A
-            // TerrainClass has no house (vt+0x3C is 0x004104A0, which returns
-            // NULL), so native orders Attack on it.
-            Some(BlockingObject::Terrain(blocker)) => Some(TargetKind::Entity(blocker)),
-            None => {
-                //75BAF3..75BB49: three lookups of the Cell, for its +0x44,
-                //its OverlayType's +0x2A8 and the Attack target.
-                let first = walk_lookup_cell(self.map.resolved_terrain.as_ref(), cell)?;
-                if cell_overlay(
-                    self.map.resolved_terrain.as_ref(),
-                    self.map.overlay_grid.as_ref(),
-                    first,
-                )
-                .overlay_id
-                .is_none()
-                {
-                    return Ok(());
-                }
-                let second = walk_lookup_cell(self.map.resolved_terrain.as_ref(), cell)?;
-                let wall = cell_overlay(
-                    self.map.resolved_terrain.as_ref(),
-                    self.map.overlay_grid.as_ref(),
-                    second,
-                )
-                .overlay_id
-                .and_then(|overlay| registry.and_then(|registry| registry.flags(overlay)))
-                .is_some_and(|flags| flags.wall);
-                if !wall {
-                    return Ok(());
-                }
-                let target_cell = walk_lookup_cell(self.map.resolved_terrain.as_ref(), cell)?;
-                let terrain = self.map.resolved_terrain.as_ref().unwrap();
-                let at = terrain.native_cell_coord(target_cell);
-                Some(TargetKind::Cell(at.0 as u16, at.1 as u16))
-            }
-        };
-        if let Some(target) = target {
-            #[cfg(test)]
-            if super::fresh_oracle_seam::substitute(
-                super::fresh_oracle_seam::FreshCallRecord::Override { target },
-            ) {
+fn walk_override_blocker(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    cell: (i16, i16),
+    blocker: Option<BlockingObject>,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Result<(), String> {
+    let target = match blocker {
+        Some(BlockingObject::Entity(blocker)) => {
+            let actor = entities.get(id).ok_or("retired Walk override owner")?;
+            let other = entities.get(blocker).ok_or("retired Walk blocker")?;
+            if alliances.is_allied(interner, actor.owner(), other.owner()) {
                 return Ok(());
             }
-            self.mission_override_movement_blocker(id, target, rules, frame_effects);
+            Some(TargetKind::Entity(blocker))
         }
-        Ok(())
+        // 75BACE..75BAEB asks Is_Ally (0x004F9A90) for the tree too. A
+        // TerrainClass has no house (vt+0x3C is 0x004104A0, which returns
+        // NULL), so native orders Attack on it.
+        Some(BlockingObject::Terrain(blocker)) => Some(TargetKind::Entity(blocker)),
+        None => {
+            //75BAF3..75BB49: three lookups of the Cell, for its +0x44,
+            //its OverlayType's +0x2A8 and the Attack target.
+            let first = walk_lookup_cell(map.resolved_terrain.as_ref(), cell)?;
+            if cell_overlay(
+                map.resolved_terrain.as_ref(),
+                map.overlay_grid.as_ref(),
+                first,
+            )
+            .overlay_id
+            .is_none()
+            {
+                return Ok(());
+            }
+            let second = walk_lookup_cell(map.resolved_terrain.as_ref(), cell)?;
+            let wall = cell_overlay(
+                map.resolved_terrain.as_ref(),
+                map.overlay_grid.as_ref(),
+                second,
+            )
+            .overlay_id
+            .and_then(|overlay| registry.and_then(|registry| registry.flags(overlay)))
+            .is_some_and(|flags| flags.wall);
+            if !wall {
+                return Ok(());
+            }
+            let target_cell = walk_lookup_cell(map.resolved_terrain.as_ref(), cell)?;
+            let terrain = map.resolved_terrain.as_ref().unwrap();
+            let at = terrain.native_cell_coord(target_cell);
+            Some(TargetKind::Cell(at.0 as u16, at.1 as u16))
+        }
+    };
+    if let Some(target) = target {
+        #[cfg(test)]
+        if super::fresh_oracle_seam::substitute(
+            super::fresh_oracle_seam::FreshCallRecord::Override { target },
+        ) {
+            return Ok(());
+        }
+        mission_override_movement_blocker(
+            entities,
+            call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map,
+            id,
+            target,
+            rules,
+        );
     }
+    Ok(())
 }
 
 /// Foot4DC030 (Infantry521DD0 prefix, Unit+4F4): Hunt alone clears

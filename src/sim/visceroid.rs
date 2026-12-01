@@ -40,15 +40,19 @@ use crate::sim::occupancy::CellObjectMember;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::first_ground_cell_object;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::util::direction::DIRECTION_DELTAS;
 
 /// UnitClass `+0x6D4` `IdleWanderDirection`: the direction a visceroid's
@@ -71,139 +75,173 @@ impl IdleWander {
     }
 }
 
-impl Simulation {
-    /// `UnitClass::UpdateVisceroid @ 0x00737180` for the Unit `id`; see the
-    /// module doc.
-    pub(crate) fn unit_update_visceroid(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        if entity.category() != EntityCategory::Unit
-            || !(object.small_visceroid || object.large_visceroid)
-        {
-            return;
-        }
-        let small = object.small_visceroid;
-        let now = self.session.binary_frame() as i32;
-        let value = entity.native_stage().value();
-        if value >= 90 {
-            if value % 5 == 4 {
-                let value = self.scenario_rng.next_range_i32_inclusive(0, 2) * 30;
-                if let Some(entity) = self.substrate.entities.get_mut(id) {
-                    entity.restart_native_stage(value, now, 1);
-                }
+/// `UnitClass::UpdateVisceroid @ 0x00737180` for the Unit `id`; see the
+/// module doc.
+pub(crate) fn unit_update_visceroid(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    if entity.category() != EntityCategory::Unit
+        || !(object.small_visceroid || object.large_visceroid)
+    {
+        return;
+    }
+    let small = object.small_visceroid;
+    let now = session.binary_frame() as i32;
+    let value = entity.native_stage().value();
+    if value >= 90 {
+        if value % 5 == 4 {
+            let value = rng.next_range_i32_inclusive(0, 2) * 30;
+            if let Some(entity) = entities.get_mut(id) {
+                entity.restart_native_stage(value, now, 1);
             }
-            return;
         }
-        let value = if value % 30 == 29 {
-            self.scenario_rng.next_range_i32_inclusive(0, 2) * 30
-        } else {
-            value
-        };
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return;
-        };
-        entity.restart_native_stage(value, now, 1);
-        if crate::sim::movement::motion_query::is_moving(entity) != Some(false) {
-            return;
-        }
-        let cell = (
-            i32::from(entity.position.rx()),
-            i32::from(entity.position.ry()),
-        );
-        if small {
-            for (dx, dy) in DIRECTION_DELTAS {
-                let Some(other) = first_ground_unit(
-                    &self.substrate.occupancy,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    cell.0 + dx,
-                    cell.1 + dy,
-                ) else {
-                    continue;
-                };
-                let Some(other_entity) = self.substrate.entities.get(other) else {
-                    continue;
-                };
-                if !self
-                    .object_type(other_entity.type_ref(), rules)
-                    .is_some_and(|object| object.small_visceroid)
-                {
-                    continue;
-                }
-                if other_entity.navigation.nav_com().is_some()
-                    || other_entity.attack_target.target().is_some()
-                {
-                    return;
-                }
-                let _ = self.assign_destination_represented(
-                    other,
-                    Some(NavTargetRef::object(id)),
-                    rules,
-                    effects,
-                );
-                set_idle_wander(&mut self.substrate.entities, id, -1);
+        return;
+    }
+    let value = if value % 30 == 29 {
+        rng.next_range_i32_inclusive(0, 2) * 30
+    } else {
+        value
+    };
+    let Some(entity) = entities.get_mut(id) else {
+        return;
+    };
+    entity.restart_native_stage(value, now, 1);
+    if crate::sim::movement::motion_query::is_moving(entity) != Some(false) {
+        return;
+    }
+    let cell = (
+        i32::from(entity.position.rx()),
+        i32::from(entity.position.ry()),
+    );
+    if small {
+        for (dx, dy) in DIRECTION_DELTAS {
+            let Some(other) = first_ground_unit(
+                occupancy,
+                &*entities,
+                terrain_objects,
+                cell.0 + dx,
+                cell.1 + dy,
+            ) else {
+                continue;
+            };
+            let Some(other_entity) = entities.get(other) else {
+                continue;
+            };
+            if !interner
+                .object_type(other_entity.type_ref(), rules)
+                .is_some_and(|object| object.small_visceroid)
+            {
+                continue;
+            }
+            if other_entity.navigation.nav_com().is_some()
+                || other_entity.attack_target.target().is_some()
+            {
                 return;
             }
-        }
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if entity.navigation.nav_com().is_some() || entity.attack_target.target().is_some() {
-            return;
-        }
-        let kept = entity.seldom.idle_wander.direction;
-        let direction = if kept == -1 || self.scenario_rng.next_range_i32_inclusive(0, 2) == 0 {
-            let direction = self.scenario_rng.next_range_i32_inclusive(0, 7);
-            set_idle_wander(&mut self.substrate.entities, id, direction);
-            direction
-        } else {
-            kept
-        };
-        let (dx, dy) = DIRECTION_DELTAS[(direction & 7) as usize];
-        let target = (cell.0 + dx, cell.1 + dy);
-        if wander_cell_admits(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &self.fog,
-            &self.house_alliances,
-            &self.team_script_vm,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            id,
-            cell,
-            target,
-            direction,
-            rules,
-        ) && let (Ok(rx), Ok(ry)) = (u16::try_from(target.0), u16::try_from(target.1))
-        {
-            let _ = self.assign_destination_represented(
-                id,
-                Some(NavTargetRef::cell(rx, ry)),
+            let _ = crate::sim::mission::authority::leave_destination_represented(
+                &*entities,
+                &mut *call_follow_ups,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                alliances,
+                houses,
+                map.resolved_terrain.as_ref(),
+                map.overlay_grid.as_ref(),
+                other,
+                Some(NavTargetRef::object(id)),
                 rules,
-                effects,
+                false,
             );
+            set_idle_wander(&mut *entities, id, -1);
             return;
         }
-        set_idle_wander(&mut self.substrate.entities, id, -1);
     }
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if entity.navigation.nav_com().is_some() || entity.attack_target.target().is_some() {
+        return;
+    }
+    let kept = entity.seldom.idle_wander.direction;
+    let direction = if kept == -1 || rng.next_range_i32_inclusive(0, 2) == 0 {
+        let direction = rng.next_range_i32_inclusive(0, 7);
+        set_idle_wander(&mut *entities, id, direction);
+        direction
+    } else {
+        kept
+    };
+    let (dx, dy) = DIRECTION_DELTAS[(direction & 7) as usize];
+    let target = (cell.0 + dx, cell.1 + dy);
+    if wander_cell_admits(
+        playfield_bounds,
+        object_placement_scope.depth(),
+        occupancy,
+        raw_occupation,
+        &*entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        ares_firestorm,
+        id,
+        cell,
+        target,
+        direction,
+        rules,
+    ) && let (Ok(rx), Ok(ry)) = (u16::try_from(target.0), u16::try_from(target.1))
+    {
+        let _ = crate::sim::mission::authority::leave_destination_represented(
+            &*entities,
+            &mut *call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            id,
+            Some(NavTargetRef::cell(rx, ry)),
+            rules,
+            false,
+        );
+        return;
+    }
+    set_idle_wander(&mut *entities, id, -1);
 }
 
 /// The first ground object of a cell (`CellClass+0xE4`), when it is a

@@ -1182,6 +1182,7 @@ impl Simulation {
                     frame_effects,
                     false,
                 );
+                self.apply_call_follow_ups(rules, frame_effects);
                 self.make_ally(
                     selected,
                     owner,
@@ -1190,6 +1191,7 @@ impl Simulation {
                     frame_effects,
                     false,
                 );
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             123 | 124 => {
                 // Actual active table entries6DFA0B/6DFA38 dispatch
@@ -1736,13 +1738,15 @@ impl Simulation {
                 let (Some(owner), Some(value)) = (context.incoming_house, value) else {
                     return false;
                 };
-                return self.trigger_auto_base_building(
+                let started = self.trigger_auto_base_building(
                     owner,
                     value,
                     rules,
                     overlay_registry,
                     frame_effects,
                 );
+                self.apply_call_follow_ups(rules, frame_effects);
+                return started;
             }
             35 => {
                 // Execute35 6DE1DC..6DE203 uses the incoming House, not

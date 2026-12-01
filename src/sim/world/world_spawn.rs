@@ -35,6 +35,7 @@ use crate::sim::combat::Health;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::veterancy::{has_weapon_ability, rank_from_u16};
 use crate::sim::deploy::can_deploy_slash_unload;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_claims;
 use crate::sim::factory_owners::transfer_factory_country;
@@ -43,6 +44,7 @@ use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs}
 use crate::sim::game_entity::copy_ares_emp_to_undeployed;
 use crate::sim::game_entity::{GameEntity, GeneratedTechnoInit, TechnoConstructorInit};
 use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::house_diplomacy::computer_paranoid;
 #[cfg(feature = "phobos")]
 use crate::sim::house_tracking::begin_phobos_map_objects;
 #[cfg(feature = "phobos")]
@@ -60,17 +62,26 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::production;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::attach_object_trigger_tag;
 use crate::sim::vision::FogState;
 use crate::sim::vision::MAX_SIGHT_RANGE;
+use crate::sim::vision::RevealViewers;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::TypeTechLevels;
+use crate::sim::world::WorldMap;
 use crate::sim::world::cell_content::cell_objects;
 use crate::sim::world::follow_ups::has_world_follow_ups;
 use crate::sim::world::gated::DebugTools;
+use crate::sim::world::house_base::move_ground_forces_to_base;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::object_entry::aircraft_can_enter_cell;
 use crate::sim::world::object_entry::foot_can_enter;
@@ -3034,63 +3045,153 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        let Some(house) = self.houses.get(&owner_id) else {
-            return;
-        };
-        // 0x005051AF: the computer's deploy requests Paranoid before base
-        // recalculation, independently of [AI] Paranoid.
-        if self.session.rule_policy().permits_paranoid_reactions() && !house.is_human() {
-            self.computer_paranoid(rules, registry, frame_effects);
-        }
-        let house = &self.houses[&owner_id];
-        if house.base_plan().nodes().is_empty() {
-            let country_name = house
-                .country()
-                .map(|country| self.interner.resolve(country).to_owned());
-            let (side_index, difficulty, tech_level) =
-                (house.side_index(), house.difficulty(), house.tech_level());
-            match country_name {
-                Some(country_name)
-                    if preflight_recalc(
-                        rules,
-                        &country_name,
-                        side_index,
-                        difficulty,
-                        self.session.game_options().super_weapons,
-                    )
-                    .is_ok() =>
-                {
-                    recalc_base_plan(
-                        self.houses
-                            .get_mut(&owner_id)
-                            .expect("refreshed owner remains registered")
-                            .base_plan_mut(),
-                        rules,
-                        &self.type_tech_levels,
-                        &country_name,
-                        side_index,
-                        difficulty,
-                        tech_level,
-                        self.session.game_options().super_weapons,
-                        &mut self.scenario_rng,
-                    );
-                }
-                _ => log::warn!(
-                    "AI base Recalc skipped: unusable country, difficulty tables or BuildPower/BuildRefinery lists"
-                ),
-            }
-        }
-        let house = self
-            .houses
-            .get_mut(&owner_id)
-            .expect("refreshed owner remains registered");
-        house
-            .base_plan_mut()
-            .anchor_first_node(pack_base_plan_cell(i32::from(cell.0), i32::from(cell.1)));
-        house.anchor_base_plan(cell);
-        house.enable_ai_deploy_latches();
+        refresh_ai_base_after_deploy(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &self.interner,
+            &self.type_tech_levels,
+            &self.terrain_objects,
+            &self.session,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &mut self.fog,
+            &mut self.house_alliances,
+            &mut self.sound_events,
+            &self.projectiles,
+            &self.team_script_vm,
+            &mut self.houses,
+            &mut self.reveal_viewers,
+            &self.map,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            owner_id,
+            cell,
+            rules,
+            registry,
+            frame_effects,
+        )
     }
+}
 
+/// The AI half of a construction yard's arrival for a house no human
+/// controls: `HouseClass::RefreshBuildOptionsAfterDeploy @ 0x00505180`
+/// (Computer_Paranoid in a nonzero game mode, `0x005051AF`, then Recalc
+/// for an empty plan, `0x005051C5..0x005051D1`), then node zero and the
+/// BasePlan center (`+0x5750`) take `cell` and Production,
+/// AITriggersActive and AutoBaseBuilding are set. `UnitClass::Deploy`
+/// (`0x007398D9..0x00739919`) runs it with the yard's origin after its
+/// primary center write; Ares 3.0 MPGameMode_SpawnBaseUnit_BuildConst
+/// (1001F0B0, hook 0x5D7048) with the house's base cell, before the yard
+/// exists. Native indexes Recalc's vectors unchecked; a plan VERA cannot
+/// preflight stays empty.
+pub(crate) fn refresh_ai_base_after_deploy(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    fog: &mut FogState,
+    alliances: &mut HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &ProjectileStore,
+    teams: &TeamScriptVm,
+    houses: &mut Houses,
+    reveal_viewers: &mut RevealViewers,
+    map: &WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    owner_id: InternedId,
+    cell: (u16, u16),
+    rules: &RuleSet,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    let Some(house) = houses.get(&owner_id) else {
+        return;
+    };
+    // 0x005051AF: the computer's deploy requests Paranoid before base
+    // recalculation, independently of [AI] Paranoid.
+    if session.rule_policy().permits_paranoid_reactions() && !house.is_human() {
+        computer_paranoid(
+            playfield_bounds,
+            playfield_size_height,
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            object_placement_scope,
+            fog,
+            alliances,
+            sounds,
+            projectiles,
+            teams,
+            houses,
+            reveal_viewers,
+            map,
+            dirty_cells,
+            power_states,
+            triggers,
+            rules,
+            registry,
+            frame_effects,
+        );
+    }
+    let house = &houses[&owner_id];
+    if house.base_plan().nodes().is_empty() {
+        let country_name = house
+            .country()
+            .map(|country| interner.resolve(country).to_owned());
+        let (side_index, difficulty, tech_level) =
+            (house.side_index(), house.difficulty(), house.tech_level());
+        match country_name {
+            Some(country_name)
+                if preflight_recalc(
+                    rules,
+                    &country_name,
+                    side_index,
+                    difficulty,
+                    session.game_options().super_weapons,
+                )
+                .is_ok() =>
+            {
+                recalc_base_plan(
+                    houses
+                        .get_mut(&owner_id)
+                        .expect("refreshed owner remains registered")
+                        .base_plan_mut(),
+                    rules,
+                    type_tech_levels,
+                    &country_name,
+                    side_index,
+                    difficulty,
+                    tech_level,
+                    session.game_options().super_weapons,
+                    &mut *rng,
+                );
+            }
+            _ => log::warn!(
+                "AI base Recalc skipped: unusable country, difficulty tables or BuildPower/BuildRefinery lists"
+            ),
+        }
+    }
+    let house = houses
+        .get_mut(&owner_id)
+        .expect("refreshed owner remains registered");
+    house
+        .base_plan_mut()
+        .anchor_first_node(pack_base_plan_cell(i32::from(cell.0), i32::from(cell.1)));
+    house.anchor_base_plan(cell);
+    house.enable_ai_deploy_latches();
+}
+
+impl Simulation {
     pub(crate) fn deploy_mcv(
         &mut self,
         stable_id: u64,
@@ -3707,7 +3808,34 @@ impl Simulation {
                 .get_mut(&owner_id)
                 .expect("qualifying deploy owner remains registered")
                 .set_base_center((rx, ry));
-            self.refresh_ai_base_after_deploy(owner_id, (rx, ry), rules, registry, frame_effects);
+            refresh_ai_base_after_deploy(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &self.interner,
+                &self.type_tech_levels,
+                &self.terrain_objects,
+                &self.session,
+                &self.object_placement_scope,
+                &mut self.scenario_rng,
+                &mut self.fog,
+                &mut self.house_alliances,
+                &mut self.sound_events,
+                &self.projectiles,
+                &self.team_script_vm,
+                &mut self.houses,
+                &mut self.reveal_viewers,
+                &self.map,
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                owner_id,
+                (rx, ry),
+                rules,
+                registry,
+                frame_effects,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
             // Phobos `[General] GatherWhenMCVDeploy=` skips the native
             // regroup (hook at `0x739920`) while keeping every earlier write.
             let gather = !rules.phobos() || rules.general.gather_when_mcv_deploy;
@@ -3720,7 +3848,24 @@ impl Simulation {
                     vera20k_wasm_ext::DOMAIN_FORCES,
                 )
             {
-                self.move_ground_forces_to_base(owner_id, rules, frame_effects);
+                move_ground_forces_to_base(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    &self.map,
+                    owner_id,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
             }
         }
 

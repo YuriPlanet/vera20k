@@ -1444,7 +1444,20 @@ fn techno_ai_shell(
             if !techno_common_steps(sim, id, rules, ctx.overlay_registry, &mut ctx.effects, None) {
                 return;
             }
-            clear_passive_target_off_mission(sim, id, rules);
+            clear_passive_target_off_mission(
+                &mut sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.map,
+                id,
+                rules,
+            );
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
             if !mission_counter_step(sim, id, rules, ctx, outcome) {
                 return;
             }
@@ -1611,7 +1624,20 @@ fn techno_ai_shell(
             // then the passive block, which is how a defence on Guard picks
             // its targets. A building commences a queued mission only at
             // Update's ready checks, never here.
-            clear_passive_target_off_mission(sim, id, rules);
+            clear_passive_target_off_mission(
+                &mut sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.map,
+                id,
+                rules,
+            );
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
             if !mission_counter_step(sim, id, rules, ctx, outcome) {
                 return;
             }
@@ -1932,7 +1958,20 @@ fn techno_ai_shell(
             if !techno_common_steps(sim, id, rules, ctx.overlay_registry, &mut ctx.effects, None) {
                 return;
             }
-            clear_passive_target_off_mission(sim, id, rules);
+            clear_passive_target_off_mission(
+                &mut sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.map,
+                id,
+                rules,
+            );
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
             if !mission_counter_step(sim, id, rules, ctx, outcome) {
                 return;
             }

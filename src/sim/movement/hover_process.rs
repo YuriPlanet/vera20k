@@ -60,10 +60,12 @@ use crate::sim::movement::foot_path::{FindPathResult, coord_cell};
 use crate::sim::movement::ground_pose;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::movement_tick::FootPathRequest;
+use crate::sim::movement::track_fresh::override_movement_blocker_at;
 use crate::sim::movement::track_fresh::scatter_blocked_track_cell;
 use crate::sim::movement::track_fresh::track_stop_band;
 use crate::sim::movement::track_host::track_survives;
 use crate::sim::movement::track_path::assign_null_destination;
+use crate::sim::movement::track_path::drop_unfireable_target;
 use crate::sim::movement::track_path::foot_can_fire_at_target;
 use crate::sim::movement::tube_movement::enter_walk_or_hover_tube;
 use crate::sim::occupancy::OccupancyGrid;
@@ -82,9 +84,11 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::WorldMap;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::drop_as_bomb;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation};
 use crate::util::direction::DIRECTION_DELTAS;
@@ -1281,7 +1285,30 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
             return answer;
         }
-        let answer = self.hover_failed_path(id, rules, registry, effects);
+        let answer = hover_failed_path(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            rules,
+            registry,
+        );
         self.apply_call_follow_ups(rules, effects);
         answer
     }
@@ -1511,177 +1538,206 @@ fn hover_ally_cell(
     Ok(false)
 }
 
-impl Simulation {
-    /// 0x0051668B..0x005168C3 after Find_Path refused.
-    fn hover_failed_path(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<(), FrameAdvanceError> {
-        //5166BD..5166DD: the zone precheck on the live destination, which the
-        //failed search's +500 receiver (Stop_Moving) may have nulled.
-        let destination = null_coord(
-            self::hover(&self.substrate.entities, id).and_then(|hover| hover.destination),
-        );
-        if !foot_path_zone_precheck(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.substrate.entities,
-            &self.interner,
-            &self.session,
-            &self.team_script_vm,
-            self.map.zone_grid.as_ref(),
-            self.map.resolved_terrain.as_ref(),
+/// 0x0051668B..0x005168C3 after Find_Path refused.
+fn hover_failed_path(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &mut TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Result<(), FrameAdvanceError> {
+    //5166BD..5166DD: the zone precheck on the live destination, which the
+    //failed search's +500 receiver (Stop_Moving) may have nulled.
+    let destination =
+        null_coord(self::hover(&substrate.entities, id).and_then(|hover| hover.destination));
+    if !foot_path_zone_precheck(
+        playfield_bounds,
+        playfield_size_height,
+        &substrate.entities,
+        &*interner,
+        session,
+        &*teams,
+        map.zone_grid.as_ref(),
+        map.resolved_terrain.as_ref(),
+        id,
+        destination,
+        rules,
+    )
+    .map_err(|cause| hover_error(session.binary_frame(), session.tick(), id, cause))?
+    {
+        assign_null_destination(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope.depth(),
+            &mut *substrate,
+            &mut *interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            &mut *rng,
+            fog,
+            alliances,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            &*teams,
+            houses,
+            map.zone_grid.as_ref(),
+            &map.path_grid,
+            &map.resolved_terrain,
+            &map.shared_cell_dummy,
+            map.overlay_grid.as_ref(),
+            ares_firestorm,
+            ares_tunnels,
+            triggers,
             id,
-            destination,
             rules,
-        )
-        .map_err(|cause| hover_error(self.session.binary_frame(), self.session.tick(), id, cause))?
-        {
-            assign_null_destination(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.ares_tunnels,
-                &self.trigger_runtime,
-                id,
-                rules,
-            );
-            return Ok(());
-        }
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return Ok(());
-        };
-        let mission = entity.mission.effective().known();
-        let location = ground_pose::position_world_coord(&entity.position);
-        //5166E7..5167BD: not Enter, close enough, Move or AreaGuard.
-        if mission != Some(MissionType::Enter)
-            && native_xyz_distance(
-                location.x.wrapping_sub(destination.x),
-                location.y.wrapping_sub(destination.y),
-                location.z.wrapping_sub(destination.z),
-            ) < rules.general.close_enough
-            && matches!(mission, Some(MissionType::Move | MissionType::AreaGuard))
-        {
-            assign_null_destination(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.ares_tunnels,
-                &self.trigger_runtime,
-                id,
-                rules,
-            );
-            if !hover_alive(&self.substrate.entities, id) {
-                return Ok(());
-            }
-        } else if self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|e| e.navigation.path_runtime().retries_left() > 0)
-        {
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                entity
-                    .navigation
-                    .path_runtime_mut()
-                    .decrement_retries_left();
-            }
-        } else {
-            //5167D5..51681B: give up, with the retained scold sound.
-            assign_null_destination(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.ares_tunnels,
-                &self.trigger_runtime,
-                id,
-                rules,
-            );
-            if !hover_alive(&self.substrate.entities, id) {
-                return Ok(());
-            }
-            Self::play_foot_path_scold(&self.substrate, &mut self.sound_events, id, rules);
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                entity.navigation.path_runtime_mut().clear_scold_latch();
-            }
-        }
-        // Sim-scale deviation (notes wait for the world caller): what the
-        // null setters above leave applies after the scold, the target drop,
-        // the head and Stop_Moving (516822..5168C3).
-        //516822..5168C3: a stopped Foot drops a target it cannot fire at;
-        //then the head and Stop_Moving.
-        if !hover_is_moving(&self.substrate.entities, id) {
-            self.drop_unfireable_target(id, rules, registry, effects);
-        }
-        Self::hover_release_head(
-            &mut self.substrate,
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            id,
-            rules.ares_form(),
         );
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            hover_stop_moving(entity);
-        }
-        Ok(())
+        return Ok(());
     }
+    let Some(entity) = substrate.entities.get(id) else {
+        return Ok(());
+    };
+    let mission = entity.mission.effective().known();
+    let location = ground_pose::position_world_coord(&entity.position);
+    //5166E7..5167BD: not Enter, close enough, Move or AreaGuard.
+    if mission != Some(MissionType::Enter)
+        && native_xyz_distance(
+            location.x.wrapping_sub(destination.x),
+            location.y.wrapping_sub(destination.y),
+            location.z.wrapping_sub(destination.z),
+        ) < rules.general.close_enough
+        && matches!(mission, Some(MissionType::Move | MissionType::AreaGuard))
+    {
+        assign_null_destination(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope.depth(),
+            &mut *substrate,
+            &mut *interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            &mut *rng,
+            fog,
+            alliances,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            &*teams,
+            houses,
+            map.zone_grid.as_ref(),
+            &map.path_grid,
+            &map.resolved_terrain,
+            &map.shared_cell_dummy,
+            map.overlay_grid.as_ref(),
+            ares_firestorm,
+            ares_tunnels,
+            triggers,
+            id,
+            rules,
+        );
+        if !hover_alive(&substrate.entities, id) {
+            return Ok(());
+        }
+    } else if substrate
+        .entities
+        .get(id)
+        .is_some_and(|e| e.navigation.path_runtime().retries_left() > 0)
+    {
+        if let Some(entity) = substrate.entities.get_mut(id) {
+            entity
+                .navigation
+                .path_runtime_mut()
+                .decrement_retries_left();
+        }
+    } else {
+        //5167D5..51681B: give up, with the retained scold sound.
+        assign_null_destination(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope.depth(),
+            &mut *substrate,
+            &mut *interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            &mut *rng,
+            fog,
+            alliances,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            &*teams,
+            houses,
+            map.zone_grid.as_ref(),
+            &map.path_grid,
+            &map.resolved_terrain,
+            &map.shared_cell_dummy,
+            map.overlay_grid.as_ref(),
+            ares_firestorm,
+            ares_tunnels,
+            triggers,
+            id,
+            rules,
+        );
+        if !hover_alive(&substrate.entities, id) {
+            return Ok(());
+        }
+        Simulation::play_foot_path_scold(&*substrate, &mut *sounds, id, rules);
+        if let Some(entity) = substrate.entities.get_mut(id) {
+            entity.navigation.path_runtime_mut().clear_scold_latch();
+        }
+    }
+    // Sim-scale deviation (notes wait for the world caller): what the
+    // null setters above leave, then the target drop below, apply after
+    // the scold, the head and Stop_Moving (516822..5168C3).
+    //516822..5168C3: a stopped Foot drops a target it cannot fire at;
+    //then the head and Stop_Moving.
+    if !hover_is_moving(&substrate.entities, id) {
+        drop_unfireable_target(
+            playfield_bounds,
+            &substrate.occupancy,
+            &mut substrate.entities,
+            &mut substrate.call_follow_ups,
+            &substrate.voxel_anims,
+            &*interner,
+            terrain_objects,
+            session,
+            alliances,
+            teams,
+            houses,
+            map,
+            id,
+            rules,
+            registry,
+        );
+    }
+    Simulation::hover_release_head(
+        &mut *substrate,
+        &map.path_grid,
+        &map.resolved_terrain,
+        id,
+        rules.ares_form(),
+    );
+    if let Some(entity) = substrate.entities.get_mut(id) {
+        hover_stop_moving(entity);
+    }
+    Ok(())
 }
 
 /// Unit `Can_Enter_Cell` (+0x1AC) for a Hover candidate, with the Techno
@@ -2124,7 +2180,23 @@ impl Simulation {
                     self.hover_path_and_arrival(id, 0, rules, registry, effects)?;
                     return self.hover_process_movement(id, false, rules, registry, out, effects);
                 }
-                self.override_movement_blocker_at(id, cell, rules, registry, effects);
+                override_movement_blocker_at(
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    &self.map,
+                    id,
+                    cell,
+                    rules,
+                    registry,
+                );
+                self.apply_call_follow_ups(rules, effects);
                 Ok(code)
             }
             6 => {

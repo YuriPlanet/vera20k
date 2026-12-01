@@ -272,6 +272,7 @@ pub(super) fn ares_place_starting_construction_yard(
             overlay_registry,
             &mut crate::sim::world::FrameEffects::default(),
         );
+        sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
     }
     let (rx, ry) = sim.houses[&owner_id].base_origin();
     Some(

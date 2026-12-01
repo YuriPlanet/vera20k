@@ -2,6 +2,7 @@
 //! computer house's building opening, a capture, the whole-map transitions,
 //! its death and Limbo.
 use super::*;
+use crate::sim::house_diplomacy::make_ally;
 use crate::sim::house_diplomacy::make_enemy;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
@@ -921,7 +922,25 @@ fn make_enemy_alternate_reveal_restores_the_released_client_cache() {
 
     // On re-alliance70B0B9 sees250 set and returns without another ordinary
     // map contribution. A missing alternate cache write decrements it again.
-    sim.make_ally(
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         computer,
         player,
         &rules,
@@ -929,6 +948,7 @@ fn make_enemy_alternate_reveal_restores_the_released_client_cache() {
         &mut FrameEffects::default(),
         false,
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     assert!(sim.house_alliances.as_map()["RUSSIANS"].contains("AMERICANS"));
     assert_eq!(sim.fog.source_sight(id, player), Some(cache));
     assert!(!sim.fog.sight_is_latched(id, player));

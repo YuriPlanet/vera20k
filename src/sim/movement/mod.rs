@@ -189,6 +189,8 @@ pub(crate) use infantry_scatter::infantry_setter_receiver;
 pub(crate) use infantry_scatter::set_infantry_null_destination;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use movement_tick::tick_movement_with_grids;
+pub(crate) use nav_list::area_guard_navigation_head;
+pub(crate) use nav_list::handle_navigation_list;
 pub(crate) use nav_list::queue_navigation_list;
 pub(crate) use scatter::foot_idle_scatter;
 pub(crate) use scatter::receive_damage_scatter;

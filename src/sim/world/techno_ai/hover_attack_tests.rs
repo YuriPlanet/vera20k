@@ -252,7 +252,24 @@ fn failed_hover_attack_reanchor_keeps_the_original_jumpjet_handoff() {
             let rng = sim.scenario_rng.native_state_hex();
             // Compare exactly the native prefix's setter-return boundary,
             // before either mission performs later targeting/cadence work.
-            super::hover_attack_reanchor(&mut sim, &rules, actor, &mut ObjectAiCtx::default());
+            super::hover_attack_reanchor(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.map,
+                &rules,
+                actor,
+            );
+            sim.apply_call_follow_ups_for_test(&rules);
             let entity = sim.substrate.entities.get(actor).unwrap();
             let runtime = entity
                 .locomotor

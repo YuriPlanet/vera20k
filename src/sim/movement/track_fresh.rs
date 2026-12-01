@@ -75,6 +75,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_override_movement_blocker;
 use crate::sim::movement::cell_contact::uncloak_contacts_at_cell;
 use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_query_lift;
@@ -97,10 +98,12 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 use crate::sim::world::cell_overlay;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
@@ -635,13 +638,23 @@ impl Simulation {
                 }
                 //4B3B03..4B3BE9: attack the non-allied blocking object, or
                 //the wall cell when the cell holds none.
-                self.override_movement_blocker_at(
+                override_movement_blocker_at(
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    &self.map,
                     call.id,
                     cell,
                     call.rules,
                     Some(call.rules.overlay_registry()),
-                    &mut call.frame_effects,
                 );
+                self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
                 //4B3C67..4B3C81: code != 7 retires the selector.
                 if let Some(actor) = self.substrate.entities.get_mut(id) {
                     actor.navigation.path_runtime_mut().clear_scold_latch();
@@ -1797,83 +1810,142 @@ fn track_crusher_pre_scatter(
     Ok(())
 }
 
-impl Simulation {
-    /// Code 4/5 without a retry (Drive 0x4B3B03..0x4B3BE9, Hover
-    /// 0x00515B97..0x00515C9C): `Find_Blocking_Object` then Override(Attack)
-    /// on a non-allied object, else on a wall cell.
-    pub(super) fn override_movement_blocker_at(
-        &mut self,
-        id: u64,
-        cell: (i16, i16),
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
+/// Code 4/5 without a retry (Drive 0x4B3B03..0x4B3BE9, Hover
+/// 0x00515B97..0x00515C9C): `Find_Blocking_Object` then Override(Attack)
+/// on a non-allied object, else on a wall cell.
+pub(super) fn override_movement_blocker_at(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    cell: (i16, i16),
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    if cell.0 < 0 || cell.1 < 0 {
+        return;
+    }
+    let key = (cell.0 as u16, cell.1 as u16);
+    match find_blocking_object(
+        occupancy,
+        &*entities,
+        terrain_objects,
+        key,
+        MovementLayer::Ground,
     ) {
-        if cell.0 < 0 || cell.1 < 0 {
-            return;
+        Some(BlockingObject::Entity(blocker)) => {
+            let (Some(actor), Some(target)) = (entities.get(id), entities.get(blocker)) else {
+                return;
+            };
+            //4B3B52..4B3B62: the mover's House asks about the object.
+            if alliances.is_allied(interner, actor.owner(), target.owner()) {
+                return;
+            }
+            track_override(
+                entities,
+                call_follow_ups,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                alliances,
+                houses,
+                map,
+                id,
+                TargetKind::Entity(blocker),
+                rules,
+            );
         }
-        let key = (cell.0 as u16, cell.1 as u16);
-        match find_blocking_object(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.terrain_objects,
-            key,
-            MovementLayer::Ground,
-        ) {
-            Some(BlockingObject::Entity(blocker)) => {
-                let (Some(actor), Some(target)) = (
-                    self.substrate.entities.get(id),
-                    self.substrate.entities.get(blocker),
-                ) else {
-                    return;
-                };
-                //4B3B52..4B3B62: the mover's House asks about the object.
-                if self
-                    .house_alliances
-                    .is_allied(&self.interner, actor.owner(), target.owner())
-                {
-                    return;
-                }
-                self.track_override(id, TargetKind::Entity(blocker), rules, frame_effects);
-            }
-            Some(BlockingObject::Terrain(blocker)) => {
-                // Terrain7F522C+3C ->4104A0 returns NULL, so the native
-                // House4F9A90 test is false. Keep the Object pointer through
-                // the same Foot4D8F40 target/destination transaction.
-                self.track_override(id, TargetKind::Entity(blocker), rules, frame_effects);
-            }
-            None => {
-                //4B3B94..4B3BE3: a wall overlay makes the Cell the target.
-                let wall = track_overlay(
-                    self.map.resolved_terrain.as_ref(),
-                    self.map.overlay_grid.as_ref(),
-                    cell,
-                )
-                .and_then(|overlay| overlay_flags(registry, overlay))
-                .is_some_and(|(_, wall)| wall);
-                if wall {
-                    self.track_override(id, TargetKind::Cell(key.0, key.1), rules, frame_effects);
-                }
+        Some(BlockingObject::Terrain(blocker)) => {
+            // Terrain7F522C+3C ->4104A0 returns NULL, so the native
+            // House4F9A90 test is false. Keep the Object pointer through
+            // the same Foot4D8F40 target/destination transaction.
+            track_override(
+                entities,
+                call_follow_ups,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                alliances,
+                houses,
+                map,
+                id,
+                TargetKind::Entity(blocker),
+                rules,
+            );
+        }
+        None => {
+            //4B3B94..4B3BE3: a wall overlay makes the Cell the target.
+            let wall = track_overlay(
+                map.resolved_terrain.as_ref(),
+                map.overlay_grid.as_ref(),
+                cell,
+            )
+            .and_then(|overlay| overlay_flags(registry, overlay))
+            .is_some_and(|(_, wall)| wall);
+            if wall {
+                track_override(
+                    entities,
+                    call_follow_ups,
+                    voxel_anims,
+                    interner,
+                    terrain_objects,
+                    session,
+                    alliances,
+                    houses,
+                    map,
+                    id,
+                    TargetKind::Cell(key.0, key.1),
+                    rules,
+                );
             }
         }
     }
+}
 
-    /// Foot::Override_Mission(Attack, target, NULL) at 0x4B3BE9.
-    fn track_override(
-        &mut self,
-        id: u64,
-        target: TargetKind,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        #[cfg(test)]
-        if super::fresh_oracle_seam::substitute(
-            super::fresh_oracle_seam::FreshCallRecord::Override { target },
-        ) {
-            return;
-        }
-        self.mission_override_movement_blocker(id, target, rules, frame_effects);
+/// Foot::Override_Mission(Attack, target, NULL) at 0x4B3BE9.
+fn track_override(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    target: TargetKind,
+    rules: &RuleSet,
+) {
+    #[cfg(test)]
+    if super::fresh_oracle_seam::substitute(super::fresh_oracle_seam::FreshCallRecord::Override {
+        target,
+    }) {
+        return;
     }
+    mission_override_movement_blocker(
+        entities,
+        call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map,
+        id,
+        target,
+        rules,
+    );
 }
 
 /// `CellClass::Find_Blocking_Object 0x47C5A0` with the zero point: the
@@ -2261,13 +2333,23 @@ mod tests {
             Some(MissionType::Move)
         );
 
-        sim.override_movement_blocker_at(
+        override_movement_blocker_at(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.map,
             tank,
             (11, 10),
             &rules,
             None,
-            &mut FrameEffects::default(),
         );
+        sim.apply_call_follow_ups_for_test(&rules);
 
         let actor = sim.substrate.entities.get(tank).unwrap();
         assert_eq!(actor.mission.effective().known(), Some(MissionType::Attack));

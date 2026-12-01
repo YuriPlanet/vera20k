@@ -101,12 +101,15 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
+use crate::sim::world::WorldMap;
 use crate::sim::world::client_world;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::house_is_human_player;
@@ -1645,7 +1648,21 @@ pub(crate) fn board_passenger(
         mark_boarded_transport_passenger(&mut sim.substrate, pax_id, carrier_id, open_topped);
         sim.apply_call_follow_ups(rules, effects);
         debug_assert_rider_active(&sim.substrate.entities, pax_id, open_topped);
-        sim.open_topped_passengers_take_target(pax_id, None, rules, effects);
+        open_topped_passengers_take_target(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.map,
+            pax_id,
+            None,
+            rules,
+        );
+        sim.apply_call_follow_ups(rules, effects);
     }
     true
 }
@@ -2084,41 +2101,61 @@ pub(crate) fn open_topped_riders_follow(
     }
 }
 
-impl Simulation {
-    /// `TechnoClass::SetTargetForPassengers @ 0x00710550` behind its callers'
-    /// `OpenTopped=` test (`+0x5E4`): every passenger of an open-topped
-    /// `transport_id`, from the cargo head, takes `target` through its own
-    /// Assign_Target (vt+0x3C8). Callers: an order event with a target
-    /// (MEGAMISSION `0x004C749D`), the Stop event (`0x004C7650`, NULL),
-    /// DecideUnitFate (`0x0047240F`, NULL) and a unit boarding with riders of
-    /// its own (`0x0073A77C`, NULL). Techno Limbo's first-live OpenTopped
-    /// loop (`0x006F6BA0`) shares the same virtual target setter dispatch.
-    pub(crate) fn open_topped_passengers_take_target(
-        &mut self,
-        transport_id: u64,
-        target: Option<crate::sim::combat::TargetKind>,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(transport) = self.substrate.entities.get(transport_id) else {
-            return;
-        };
-        if !self
-            .object_type(transport.type_ref(), rules)
-            .is_some_and(|object| object.open_topped)
-        {
-            return;
-        }
-        let passengers: Vec<u64> = transport
-            .passenger_role()
-            .cargo()
-            .map(|cargo| cargo.passengers.clone())
-            .unwrap_or_default();
-        for passenger in passengers {
-            // Original71056C dispatches each receiver's virtual+3C8, including
-            // Infantry51B1F0's synchronous action/path/latch effects.
-            let _ = self.assign_target_represented(passenger, target, rules, frame_effects);
-        }
+/// `TechnoClass::SetTargetForPassengers @ 0x00710550` behind its callers'
+/// `OpenTopped=` test (`+0x5E4`): every passenger of an open-topped
+/// `transport_id`, from the cargo head, takes `target` through its own
+/// Assign_Target (vt+0x3C8). Callers: an order event with a target
+/// (MEGAMISSION `0x004C749D`), the Stop event (`0x004C7650`, NULL),
+/// DecideUnitFate (`0x0047240F`, NULL) and a unit boarding with riders of
+/// its own (`0x0073A77C`, NULL). Techno Limbo's first-live OpenTopped
+/// loop (`0x006F6BA0`) shares the same virtual target setter dispatch.
+pub(crate) fn open_topped_passengers_take_target(
+    entities: &crate::sim::entity_store::EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    transport_id: u64,
+    target: Option<crate::sim::combat::TargetKind>,
+    rules: &RuleSet,
+) {
+    let Some(transport) = entities.get(transport_id) else {
+        return;
+    };
+    if !interner
+        .object_type(transport.type_ref(), rules)
+        .is_some_and(|object| object.open_topped)
+    {
+        return;
+    }
+    let passengers: Vec<u64> = transport
+        .passenger_role()
+        .cargo()
+        .map(|cargo| cargo.passengers.clone())
+        .unwrap_or_default();
+    for passenger in passengers {
+        // Original71056C dispatches each receiver's virtual+3C8, including
+        // Infantry51B1F0's synchronous action/path/latch effects.
+        let _ = crate::sim::mission::authority::leave_target_represented(
+            entities,
+            &mut *call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            passenger,
+            target,
+            rules,
+            false,
+        );
     }
 }
 

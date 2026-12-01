@@ -37,12 +37,14 @@ use crate::sim::control_authority::CommandCapability;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::receive_module_message;
 use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::house_diplomacy::make_ally;
 use crate::sim::house_diplomacy::make_enemy;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternKey, InternedId, StringInterner};
 use crate::sim::mission::MissionType;
 use crate::sim::mission::retask::commit_stop_miner_guard;
 use crate::sim::movement::assign_null_destination;
+use crate::sim::passenger::open_topped_passengers_take_target;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::production;
@@ -979,7 +981,21 @@ impl Simulation {
                 //
                 // `0x004C7639..0x004C7650`: an open-topped transport's riders
                 // let go of their targets too.
-                self.open_topped_passengers_take_target(*entity_id, None, rules, frame_effects);
+                open_topped_passengers_take_target(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    &self.map,
+                    *entity_id,
+                    None,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
                 // `0x004C7655..0x004C765F`: only a Unit (vt+0x2C is 1) goes on
                 // to the miner arm and `0x004C769C..0x004C76AC`, which takes a
                 // Slave Miner off its hunt (`sim::slave_manager`). A selected
@@ -1701,7 +1717,33 @@ impl Simulation {
                         true,
                     );
                 } else {
-                    self.make_ally(owner, other, rules, overlay_registry, frame_effects, true);
+                    make_ally(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.object_placement_scope,
+                        &mut self.fog,
+                        &mut self.house_alliances,
+                        &mut self.sound_events,
+                        &self.projectiles,
+                        &self.team_script_vm,
+                        &mut self.houses,
+                        &mut self.reveal_viewers,
+                        &self.map,
+                        &mut self.dirty_cells,
+                        &mut self.power_states,
+                        &self.trigger_runtime,
+                        owner,
+                        other,
+                        rules,
+                        overlay_registry,
+                        frame_effects,
+                        true,
+                    );
+                    self.apply_call_follow_ups(rules, frame_effects);
                 }
                 Ok(())
             }
@@ -2721,7 +2763,21 @@ impl Simulation {
             log::warn!("MegaMission destination {entity_id}: {cause}");
         }
         if let Some(target) = target {
-            self.open_topped_passengers_take_target(entity_id, Some(target), rules, frame_effects);
+            open_topped_passengers_take_target(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                &self.map,
+                entity_id,
+                Some(target),
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         if foot && auxiliary != MegaMissionTarget::Null {
             let auxiliary = match auxiliary {

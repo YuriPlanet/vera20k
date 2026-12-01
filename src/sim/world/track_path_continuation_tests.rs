@@ -22,6 +22,7 @@ use crate::rules::mission_data::MissionType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::{DriveCoord, FootPathQueue, NavTargetRef};
 use crate::sim::mission::MissionId;
+use crate::sim::mission::authority::override_mission_on_damage_response;
 use crate::sim::movement::begin_track_end_continuation;
 use crate::sim::movement::force_track;
 use crate::sim::movement::path_batch::batch_path_searches;
@@ -845,12 +846,21 @@ fn restore_mid_track_heads_for_the_restored_order_at_the_track_end() {
     let attacker = sim
         .spawn_object("DRV", "Russians", 20, 20, 0, &rules)
         .unwrap();
-    assert!(sim.override_mission_on_damage_response(
+    assert!(override_mission_on_damage_response(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
         id,
         attacker,
         &rules,
-        &mut crate::sim::world::FrameEffects::default(),
     ));
+    sim.apply_call_follow_ups_for_test(&rules);
     sim.session.set_binary_frame_for_test(frame);
     order(&mut sim, &rules, id, (10, 16));
     sim.substrate

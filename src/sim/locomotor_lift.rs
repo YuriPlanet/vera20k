@@ -68,6 +68,7 @@ use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::lifecycle_request::{LifecycleRequest, UninitReason};
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::mission::retask::reset_orders_to_guard;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::force_track;
@@ -564,7 +565,29 @@ impl Simulation {
         if let Some(entity) = self.substrate.entities.get_mut(target) {
             entity.foot_occupation_enabled.resume();
         }
-        self.reset_orders_to_guard(target, rules, effects);
+        reset_orders_to_guard(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            target,
+            rules,
+        );
         self.apply_call_follow_ups(rules, effects);
         if matches!(
             kind,

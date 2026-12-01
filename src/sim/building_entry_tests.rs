@@ -265,7 +265,23 @@ fn garrison_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
 }
 
 fn whole_map_garrison_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
-    sim.foot_enter_nearest_occupiable(id, rules, &mut FrameEffects::default())
+    let found = foot_enter_nearest_occupiable(
+        sim.playfield_bounds(),
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        id,
+        rules,
+    );
+    sim.apply_call_follow_ups_for_test(rules);
+    found
 }
 
 fn tank_bunker_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {

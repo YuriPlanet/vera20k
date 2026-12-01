@@ -69,10 +69,11 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::building_power::ares_update_factory_queues;
 use crate::sim::entity_store::{DescendingIds, EntityStore};
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
-use crate::sim::movement::foot_stop_driver;
+use crate::sim::mission::retask::reset_orders_to_guard;
 use crate::sim::movement::ground_pose::object_location;
 use crate::sim::movement::locomotion::power::locomotor_power_off;
 use crate::sim::movement::locomotor::MovementLayer;
@@ -82,15 +83,18 @@ use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::powered_by::ares_is_powered;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vehicle_theft::ares_is_operated;
+use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::object_placement_scope_active;
@@ -369,7 +373,29 @@ impl Simulation {
         }
         let foot = entity.category().is_foot();
         let was_offline = entity.deactivated.is_offline();
-        self.reset_orders_to_guard(id, rules, effects);
+        reset_orders_to_guard(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            rules,
+        );
         self.apply_call_follow_ups(rules, effects);
         object_deselect(
             &mut self.substrate.entities,
@@ -549,62 +575,57 @@ pub(crate) fn update_ares_operator_operability(
     }
 }
 
-impl Simulation {
-    /// Ares TechnoClass_Update1004B320's Deactivated Unit block, after the
-    /// operator update: a Unit with a NavCom, held by no Magnetron (+2B0),
-    /// whose locomotor still moves (ILocomotion+10) drops the destination
-    /// (vt+0x480(0, 1)) and stops its driver (vt+0x500).
-    pub(crate) fn stop_ares_deactivated_unit_driving(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if !entity.deactivated.is_offline()
-            || entity.category() != EntityCategory::Unit
-            || entity.navigation.nav_com().is_none()
-            || entity.lift.source().is_some()
-            || crate::sim::movement::motion_query::is_moving(entity) != Some(true)
-        {
-            return;
-        }
-        if let Err(cause) = self.assign_destination_represented(id, None, rules, effects) {
-            log::warn!("Deactivated unit {id} destination: {cause}");
-        }
-        let answer = foot_stop_driver(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &self.team_script_vm,
-            &self.houses,
-            self.map.zone_grid.as_ref(),
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.trigger_runtime,
-            id,
-            rules,
-        );
-        if let Err(cause) = answer {
-            log::warn!("Deactivated unit {id} driver: {cause}");
-        }
+/// Ares TechnoClass_Update1004B320's Deactivated Unit block, after the
+/// operator update: a Unit with a NavCom, held by no Magnetron (+2B0),
+/// whose locomotor still moves (ILocomotion+10) drops the destination
+/// (vt+0x480(0, 1)) and stops its driver (vt+0x500), both left as notes
+/// in that order.
+pub(crate) fn stop_ares_deactivated_unit_driving(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if !entity.deactivated.is_offline()
+        || entity.category() != EntityCategory::Unit
+        || entity.navigation.nav_com().is_none()
+        || entity.lift.source().is_some()
+        || crate::sim::movement::motion_query::is_moving(entity) != Some(true)
+    {
+        return;
     }
+    if let Err(cause) = crate::sim::mission::authority::leave_destination_represented(
+        entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        id,
+        None,
+        rules,
+        false,
+    ) {
+        log::warn!("Deactivated unit {id} destination: {cause}");
+    }
+    call_follow_ups.push(crate::sim::world::CallFollowUp::StopDriver { id });
+}
 
+impl Simulation {
     /// `TechnoClass::Reactivate @ 0x0070FBE0`: ResetOrdersToGuard
     /// (vt+0x3D0), a Foot's ILocomotion Power_On (the base `0x0055A8F0` in
     /// every family), its type's `ActivateSound=` where it stands if it was
@@ -660,7 +681,29 @@ impl Simulation {
             .entities
             .get(id)
             .is_some_and(|entity| entity.deactivated.is_offline());
-        self.reset_orders_to_guard(id, rules, effects);
+        reset_orders_to_guard(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            rules,
+        );
         self.apply_call_follow_ups(rules, effects);
         if foot
             && let Some(locomotor) = self

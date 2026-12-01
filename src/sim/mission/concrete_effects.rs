@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::airstrike::airstrike_clear_target;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::in_range::assign_target_fire_teardown;
 use crate::sim::components::NavTargetRef;
@@ -473,7 +474,18 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
         //6FCDD2..6FCDE1: only a receiver owning its manager clears the
         //designation here; aircraft and marked buildings borrow +294.
         if changes && entity.airstrike_link() == Some(prepared.receiver) {
-            sim.airstrike_clear_target(prepared.receiver, self.rules, &mut self.frame_effects);
+            airstrike_clear_target(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.map,
+                prepared.receiver,
+                self.rules,
+            );
+            sim.apply_call_follow_ups(self.rules, &mut self.frame_effects);
         }
         let stored = assign_target_stored(
             &sim.substrate.entities,

@@ -89,9 +89,11 @@ use crate::sim::vision::RevealViewers;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::LogicVector;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::admit_alliance_sight;
 use crate::sim::world::close_alliance_walks;
 use crate::sim::world::house_type_is_civilian;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::local_player_defeated;
 use crate::sim::world::network_ai_alone;
@@ -578,96 +580,137 @@ pub(crate) fn install_house_alliances(
     }
 }
 
-impl Simulation {
-    /// `HouseClass::Computer_Paranoid @ 0x00501640`: each live computer house
-    /// turns on every live human house and allies with every other live one.
-    pub(crate) fn computer_paranoid(
-        &mut self,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        // 0x00501640..0x00501662: the mode's vt+4, else Rules AlliesAllowed.
-        // Only Cooperative's vt+4 (0x005C4EE0) answers true, so its
-        // computers turn paranoid although MPCoopMD sets AlliesAllowed=no.
-        if !self.session.rule_policy().paranoid_ignores_allies_allowed()
-            && !rules.general.allies_allowed
-        {
-            return;
+/// `HouseClass::Computer_Paranoid @ 0x00501640`: each live computer house
+/// turns on every live human house and allies with every other live one.
+pub(crate) fn computer_paranoid(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    fog: &mut FogState,
+    alliances: &mut crate::sim::house_diplomacy::HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &ProjectileStore,
+    teams: &TeamScriptVm,
+    houses: &mut Houses,
+    reveal_viewers: &mut RevealViewers,
+    map: &WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+) {
+    // 0x00501640..0x00501662: the mode's vt+4, else Rules AlliesAllowed.
+    // Only Cooperative's vt+4 (0x005C4EE0) answers true, so its
+    // computers turn paranoid although MPCoopMD sets AlliesAllowed=no.
+    if !session.rule_policy().paranoid_ignores_allies_allowed() && !rules.general.allies_allowed {
+        return;
+    }
+    // VERA `[General] AINearestEnemy=` (off by default): the computers
+    // neither band together nor all turn on the humans.
+    if rules.general.ai_nearest_enemy {
+        return;
+    }
+    // 0x00501668..0x00501675.
+    if session.computer_slot_has_team() {
+        return;
+    }
+    // VERA: in a match only AI play there is no human for the computers
+    // to turn on together (`Simulation::network_ai_alone`); Can_Ally
+    // refuses only an alliance that leaves no enemy, so two of three
+    // left would gang up on the third.
+    if network_ai_alone(session, &*houses) {
+        return;
+    }
+    // Each bracket's walks visit only the maps that may change.
+    let mut maps = ParanoidMaps::default();
+    // Both walks reload the House count after each call (0x005016DB,
+    // 0x00501736).
+    let mut index = 0;
+    while index < houses.order().len() {
+        let owner = houses.order()[index];
+        index += 1;
+        if !houses.get(&owner).is_some_and(|house| {
+            !house.is_defeated() && !house.is_controlled_by_human(session.rule_policy())
+        }) {
+            continue;
         }
-        // VERA `[General] AINearestEnemy=` (off by default): the computers
-        // neither band together nor all turn on the humans.
-        if rules.general.ai_nearest_enemy {
-            return;
-        }
-        // 0x00501668..0x00501675.
-        if self.session.computer_slot_has_team() {
-            return;
-        }
-        // VERA: in a match only AI play there is no human for the computers
-        // to turn on together (`Simulation::network_ai_alone`); Can_Ally
-        // refuses only an alliance that leaves no enemy, so two of three
-        // left would gang up on the third.
-        if network_ai_alone(&self.session, &self.houses) {
-            return;
-        }
-        // Each bracket's walks visit only the maps that may change.
-        let mut maps = ParanoidMaps::default();
-        // Both walks reload the House count after each call (0x005016DB,
-        // 0x00501736).
-        let mut index = 0;
-        while index < self.houses.order().len() {
-            let owner = self.houses.order()[index];
-            index += 1;
-            if !self.houses.get(&owner).is_some_and(|house| {
-                !house.is_defeated() && !house.is_controlled_by_human(self.session.rule_policy())
-            }) {
+        let mut peer_index = 0;
+        while peer_index < houses.order().len() {
+            let other = houses.order()[peer_index];
+            peer_index += 1;
+            let Some(peer) = houses.get(&other).filter(|peer| !peer.is_defeated()) else {
                 continue;
-            }
-            let mut peer_index = 0;
-            while peer_index < self.houses.order().len() {
-                let other = self.houses.order()[peer_index];
-                peer_index += 1;
-                let Some(peer) = self.houses.get(&other).filter(|peer| !peer.is_defeated()) else {
-                    continue;
-                };
-                // Itself too: CanAlly refuses it.
-                let maps = Some(&mut maps);
-                if peer.is_controlled_by_human(self.session.rule_policy()) {
-                    make_enemy_with(
-                        self.playfield_bounds(),
-                        self.playfield_size_height(),
-                        self.object_placement_scope_depth(),
-                        &mut self.substrate,
-                        &self.interner,
-                        &self.session,
-                        &mut self.fog,
-                        &mut self.house_alliances,
-                        &mut self.sound_events,
-                        &self.projectiles,
-                        &self.team_script_vm,
-                        &mut self.houses,
-                        &mut self.reveal_viewers,
-                        &self.map.path_grid,
-                        &self.map.resolved_terrain,
-                        &self.map.shared_cell_dummy,
-                        &mut self.dirty_cells,
-                        &mut self.power_states,
-                        &self.trigger_runtime,
-                        owner,
-                        other,
-                        rules,
-                        effects,
-                        false,
-                        maps,
-                    );
-                } else {
-                    self.make_ally_with(owner, other, rules, registry, effects, false, maps);
-                }
+            };
+            // Itself too: CanAlly refuses it.
+            let maps = Some(&mut maps);
+            if peer.is_controlled_by_human(session.rule_policy()) {
+                make_enemy_with(
+                    playfield_bounds,
+                    playfield_size_height,
+                    object_placement_scope.depth(),
+                    &mut *substrate,
+                    interner,
+                    session,
+                    &mut *fog,
+                    &mut *alliances,
+                    &mut *sounds,
+                    projectiles,
+                    teams,
+                    &mut *houses,
+                    &mut *reveal_viewers,
+                    &map.path_grid,
+                    &map.resolved_terrain,
+                    &map.shared_cell_dummy,
+                    &mut *dirty_cells,
+                    &mut *power_states,
+                    triggers,
+                    owner,
+                    other,
+                    rules,
+                    effects,
+                    false,
+                    maps,
+                );
+            } else {
+                make_ally_with(
+                    playfield_bounds,
+                    playfield_size_height,
+                    substrate,
+                    interner,
+                    terrain_objects,
+                    session,
+                    object_placement_scope,
+                    fog,
+                    alliances,
+                    sounds,
+                    projectiles,
+                    teams,
+                    houses,
+                    reveal_viewers,
+                    map,
+                    dirty_cells,
+                    power_states,
+                    triggers,
+                    owner,
+                    other,
+                    rules,
+                    registry,
+                    effects,
+                    false,
+                    maps,
+                );
             }
         }
     }
+}
 
+impl Simulation {
     /// `Apply_Squad_Alliances @ 0x0069B170`, which Read_Scenario calls after
     /// FillInData (`0x00684B45..0x00684B53`). In GameMode 4 it clears
     /// FixedAlliance (`0x0069B18A..0x0069B19E`); when both of Start Game
@@ -716,7 +759,25 @@ impl Simulation {
                 for &owner in &group {
                     for &other in &group {
                         if owner != other {
-                            self.make_ally(
+                            make_ally(
+                                self.playfield_bounds(),
+                                self.playfield_size_height(),
+                                &mut self.substrate,
+                                &self.interner,
+                                &self.terrain_objects,
+                                &self.session,
+                                &self.object_placement_scope,
+                                &mut self.fog,
+                                &mut self.house_alliances,
+                                &mut self.sound_events,
+                                &self.projectiles,
+                                &self.team_script_vm,
+                                &mut self.houses,
+                                &mut self.reveal_viewers,
+                                &self.map,
+                                &mut self.dirty_cells,
+                                &mut self.power_states,
+                                &self.trigger_runtime,
                                 owner,
                                 other,
                                 rules,
@@ -724,6 +785,7 @@ impl Simulation {
                                 &mut FrameEffects::default(),
                                 false,
                             );
+                            self.apply_call_follow_ups(rules, &mut FrameEffects::default());
                         }
                     }
                 }
@@ -731,10 +793,13 @@ impl Simulation {
         }
         self.session.set_fixed_alliance(true);
     }
+}
 
-    /// `HouseClass::Make_Ally @ 0x004F9B70`. Only the ALLY event passes
-    /// `announce` (`0x004C6E1E`); Paranoid, the triggers and the launch
-    /// alliances pass 0.
+impl Simulation {
+    /// [`make_ally`] for the trigger actions that ally two houses,
+    /// out of line: its owners would widen that recursive caller's frame,
+    /// which the 2 MB Tag chain test bounds in unoptimized builds.
+    #[inline(never)]
     pub(crate) fn make_ally(
         &mut self,
         owner: InternedId,
@@ -744,196 +809,325 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
         announce: bool,
     ) {
-        self.make_ally_with(owner, other, rules, registry, effects, announce, None);
-    }
-
-    /// [`Self::make_ally`], within a Paranoid call walking only `paranoid`'s
-    /// maps that may change.
-    fn make_ally_with(
-        &mut self,
-        owner: InternedId,
-        other: InternedId,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-        announce: bool,
-        mut paranoid: Option<&mut ParanoidMaps>,
-    ) {
-        // Keep the live and initialization arms in this same graph owner.
-        if !can_ally(
-            self.object_placement_scope_depth(),
-            &self.interner,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            owner,
-            other,
-            rules,
-        ) {
-            return;
-        }
-        let mut context = crate::sim::world::UninitContext::new(rules).with_effects(effects);
-        // 0x004F9B9A. Its write adds `other` to `owner`'s mask. Of the live
-        // tail only Paranoid and Assign_Target write state the walks read.
-        let quiet = paranoid.is_some()
-            && !self
-                .houses
-                .get(&owner)
-                .is_some_and(|house| house.is_controlled_by_human(self.session.rule_policy()))
-            && !may_drop_targets(&self.substrate.logic, &self.substrate.entities, owner);
-        let edge_maps = maps_keyed_like(&self.interner, &self.houses, other);
-        let walks = open_alliance_walks(
+        make_ally(
             self.playfield_bounds(),
             self.playfield_size_height(),
-            self.object_placement_scope_depth(),
             &mut self.substrate,
             &self.interner,
+            &self.terrain_objects,
             &self.session,
+            &self.object_placement_scope,
             &mut self.fog,
-            &self.house_alliances,
-            &mut self.houses,
-            &self.reveal_viewers,
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &mut self.dirty_cells,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            paranoid.as_deref_mut(),
-            edge_maps,
-            quiet,
-            context.reborrow(),
-        );
-        // 0x004F9B9F..0x004F9BB3, then the threat rebuild (0x004F9BB9).
-        Self::set_ally_bit(
-            &self.interner,
             &mut self.house_alliances,
-            &mut self.reveal_viewers,
-            owner,
-            other,
-            true,
-        );
-        rebuild_house_spatial_threat(
-            &self.substrate.entities,
-            &self.interner,
-            &self.session,
-            &self.house_alliances,
-            &mut self.houses,
-            self.map.resolved_terrain.as_ref(),
-            owner,
-            rules,
-        );
-        // 0x004F9BBE..0x004F9BEA: the ally's anger is cancelled, which
-        // rescans the enemy; 0x004F9BEF..0x004F9BFC: the ally is no enemy.
-        let anger = self
-            .houses
-            .get(&owner)
-            .and_then(|house| house.grudge_scores().get(&other).copied())
-            .unwrap_or(0);
-        update_anger_nodes(
-            &mut self.houses,
-            &self.house_alliances,
-            &self.interner,
-            owner,
-            other,
-            anger.wrapping_neg(),
-            self.session.rule_policy(),
-            rules.ares_form(),
-            rules.general.ai_nearest_enemy,
-        );
-        if let Some(house) = self.houses.get_mut(&owner)
-            && house.enemy_house() == Some(other)
-        {
-            house.forget_enemy();
-        }
-        'live: {
-            if self.object_placement_scope_active() {
-                // 0x004F9C06..0x004F9C31: ordinary initialization skips the
-                // live Paranoid, target and announcement tail. Native also
-                // keeps an initial Allies mask at +0x1D8 for WriteScenarioINI
-                // 0x0050131C; map-INI export and its GameMode 4 exception are
-                // outside this boolean-mode model.
-                break 'live;
-            }
-            // 0x004F9C37..0x004F9C7A: a human house allying with a house type
-            // that is not MultiplayPassive turns the computers paranoid.
-            if self.session.rule_policy().permits_paranoid_reactions()
-                && rules.general.paranoid
-                && self
-                    .houses
-                    .get(&owner)
-                    .is_some_and(|house| house.is_human())
-                && self
-                    .houses
-                    .get(&other)
-                    .is_some_and(|house| !house.multiplay_passive())
-            {
-                self.computer_paranoid(rules, registry, context.effects());
-            }
-            // 0x004F9C7F..0x004F9D48: in Logic order, each of the house's
-            // Technos (As_Techno 0x0040DD70) out of limbo (+0x81) whose
-            // target is a Techno of a house it now counts as friendly takes
-            // Assign_Target(NULL) (vt+0x3C8). Walked over a copy: the setter
-            // runs through the whole simulation, and its callbacks may change
-            // Logic, so the walk keeps the order the alliance change saw. It
-            // runs only per alliance change.
-            for id in self.logic_order().to_vec() {
-                let Some(entity) = self.substrate.entities.get(id) else {
-                    continue;
-                };
-                if entity.owner() != owner || !entity.is_ai_alive() || entity.lifecycle.in_limbo() {
-                    continue;
-                }
-                let Some(TargetKind::Entity(target)) = entity.attack_target.target() else {
-                    continue;
-                };
-                if let Some(target_owner) = self.substrate.entities.get(target).map(|t| t.owner())
-                    && is_ally_by_object(
-                        Some(&self.house_alliances),
-                        &self.interner,
-                        owner,
-                        target_owner,
-                    )
-                {
-                    let _ = self.assign_target_represented(id, None, rules, context.effects());
-                }
-            }
-            announce_alliance(
-                &self.interner,
-                &self.session,
-                &self.house_alliances,
-                &mut self.sound_events,
-                &self.houses,
-                owner,
-                other,
-                true,
-                announce,
-            );
-        }
-        // 0x004F9F46..0x004F9F4F: both arms end in the re-admission bracket.
-        close_alliance_walks(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.session,
-            &mut self.fog,
-            &self.house_alliances,
+            &mut self.sound_events,
             &self.projectiles,
             &self.team_script_vm,
             &mut self.houses,
-            &self.reveal_viewers,
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
+            &mut self.reveal_viewers,
+            &self.map,
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
-            walks,
-            paranoid,
-            context,
+            owner,
+            other,
+            rules,
+            registry,
+            effects,
+            announce,
+        )
+    }
+}
+
+/// `HouseClass::Make_Ally @ 0x004F9B70`. Only the ALLY event passes
+/// `announce` (`0x004C6E1E`); Paranoid, the triggers and the launch
+/// alliances pass 0.
+pub(crate) fn make_ally(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    fog: &mut FogState,
+    alliances: &mut crate::sim::house_diplomacy::HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &ProjectileStore,
+    teams: &TeamScriptVm,
+    houses: &mut Houses,
+    reveal_viewers: &mut RevealViewers,
+    map: &WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    owner: InternedId,
+    other: InternedId,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+    announce: bool,
+) {
+    make_ally_with(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        object_placement_scope,
+        fog,
+        alliances,
+        sounds,
+        projectiles,
+        teams,
+        houses,
+        reveal_viewers,
+        map,
+        dirty_cells,
+        power_states,
+        triggers,
+        owner,
+        other,
+        rules,
+        registry,
+        effects,
+        announce,
+        None,
+    );
+}
+
+/// [`Self::make_ally`], within a Paranoid call walking only `paranoid`'s
+/// maps that may change.
+fn make_ally_with(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    fog: &mut FogState,
+    alliances: &mut crate::sim::house_diplomacy::HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &ProjectileStore,
+    teams: &TeamScriptVm,
+    houses: &mut Houses,
+    reveal_viewers: &mut RevealViewers,
+    map: &WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    owner: InternedId,
+    other: InternedId,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+    announce: bool,
+    mut paranoid: Option<&mut ParanoidMaps>,
+) {
+    // Keep the live and initialization arms in this same graph owner.
+    if !can_ally(
+        object_placement_scope.depth(),
+        interner,
+        session,
+        &*alliances,
+        &*houses,
+        owner,
+        other,
+        rules,
+    ) {
+        return;
+    }
+    let mut context = crate::sim::world::UninitContext::new(rules).with_effects(effects);
+    // 0x004F9B9A. Its write adds `other` to `owner`'s mask. Of the live
+    // tail only Paranoid and Assign_Target write state the walks read.
+    // Sim-scale deviation (notes wait for the world caller): the
+    // Assign_Target(NULL)s below are left as notes, so a make_ally nested
+    // in Paranoid reads TarComs they have not cleared yet: it may walk
+    // where it could skip (`may_drop_targets`) and leave the same clears
+    // again, which change nothing.
+    let quiet = paranoid.is_some()
+        && !houses
+            .get(&owner)
+            .is_some_and(|house| house.is_controlled_by_human(session.rule_policy()))
+        && !may_drop_targets(&substrate.logic, &substrate.entities, owner);
+    let edge_maps = maps_keyed_like(interner, &*houses, other);
+    let walks = open_alliance_walks(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope.depth(),
+        &mut *substrate,
+        interner,
+        session,
+        &mut *fog,
+        &*alliances,
+        &mut *houses,
+        &*reveal_viewers,
+        &map.path_grid,
+        &map.resolved_terrain,
+        &mut *dirty_cells,
+        &mut *power_states,
+        triggers,
+        paranoid.as_deref_mut(),
+        edge_maps,
+        quiet,
+        context.reborrow(),
+    );
+    // 0x004F9B9F..0x004F9BB3, then the threat rebuild (0x004F9BB9).
+    Simulation::set_ally_bit(
+        interner,
+        &mut *alliances,
+        &mut *reveal_viewers,
+        owner,
+        other,
+        true,
+    );
+    rebuild_house_spatial_threat(
+        &substrate.entities,
+        interner,
+        session,
+        &*alliances,
+        &mut *houses,
+        map.resolved_terrain.as_ref(),
+        owner,
+        rules,
+    );
+    // 0x004F9BBE..0x004F9BEA: the ally's anger is cancelled, which
+    // rescans the enemy; 0x004F9BEF..0x004F9BFC: the ally is no enemy.
+    let anger = houses
+        .get(&owner)
+        .and_then(|house| house.grudge_scores().get(&other).copied())
+        .unwrap_or(0);
+    update_anger_nodes(
+        &mut *houses,
+        &*alliances,
+        interner,
+        owner,
+        other,
+        anger.wrapping_neg(),
+        session.rule_policy(),
+        rules.ares_form(),
+        rules.general.ai_nearest_enemy,
+    );
+    if let Some(house) = houses.get_mut(&owner)
+        && house.enemy_house() == Some(other)
+    {
+        house.forget_enemy();
+    }
+    'live: {
+        if object_placement_scope.active() {
+            // 0x004F9C06..0x004F9C31: ordinary initialization skips the
+            // live Paranoid, target and announcement tail. Native also
+            // keeps an initial Allies mask at +0x1D8 for WriteScenarioINI
+            // 0x0050131C; map-INI export and its GameMode 4 exception are
+            // outside this boolean-mode model.
+            break 'live;
+        }
+        // 0x004F9C37..0x004F9C7A: a human house allying with a house type
+        // that is not MultiplayPassive turns the computers paranoid.
+        if session.rule_policy().permits_paranoid_reactions()
+            && rules.general.paranoid
+            && houses.get(&owner).is_some_and(|house| house.is_human())
+            && houses
+                .get(&other)
+                .is_some_and(|house| !house.multiplay_passive())
+        {
+            computer_paranoid(
+                playfield_bounds,
+                playfield_size_height,
+                substrate,
+                interner,
+                terrain_objects,
+                session,
+                object_placement_scope,
+                fog,
+                alliances,
+                sounds,
+                projectiles,
+                teams,
+                houses,
+                reveal_viewers,
+                map,
+                dirty_cells,
+                power_states,
+                triggers,
+                rules,
+                registry,
+                context.effects(),
+            );
+        }
+        // 0x004F9C7F..0x004F9D48: in Logic order, each of the house's
+        // Technos (As_Techno 0x0040DD70) out of limbo (+0x81) whose
+        // target is a Techno of a house it now counts as friendly takes
+        // Assign_Target(NULL) (vt+0x3C8), left as a note for the world
+        // caller, so Logic stands still during the walk.
+        for &id in substrate.logic.as_slice() {
+            let Some(entity) = substrate.entities.get(id) else {
+                continue;
+            };
+            if entity.owner() != owner || !entity.is_ai_alive() || entity.lifecycle.in_limbo() {
+                continue;
+            }
+            let Some(TargetKind::Entity(target)) = entity.attack_target.target() else {
+                continue;
+            };
+            if let Some(target_owner) = substrate.entities.get(target).map(|t| t.owner())
+                && is_ally_by_object(Some(&*alliances), interner, owner, target_owner)
+            {
+                let _ = crate::sim::mission::authority::leave_target_represented(
+                    &substrate.entities,
+                    &mut substrate.call_follow_ups,
+                    &substrate.voxel_anims,
+                    interner,
+                    terrain_objects,
+                    session,
+                    &*alliances,
+                    &*houses,
+                    map.resolved_terrain.as_ref(),
+                    map.overlay_grid.as_ref(),
+                    id,
+                    None,
+                    rules,
+                    false,
+                );
+            }
+        }
+        announce_alliance(
+            interner,
+            session,
+            &*alliances,
+            &mut *sounds,
+            &*houses,
+            owner,
+            other,
+            true,
+            announce,
         );
     }
+    // 0x004F9F46..0x004F9F4F: both arms end in the re-admission bracket.
+    close_alliance_walks(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope.depth(),
+        &mut *substrate,
+        interner,
+        session,
+        &mut *fog,
+        &*alliances,
+        projectiles,
+        teams,
+        &mut *houses,
+        &*reveal_viewers,
+        &map.path_grid,
+        &map.resolved_terrain,
+        &map.shared_cell_dummy,
+        &mut *dirty_cells,
+        &mut *power_states,
+        triggers,
+        walks,
+        paranoid,
+        context,
+    );
 }
 
 /// Whether Make_Ally's live tail may pass one of `owner`'s Technos to

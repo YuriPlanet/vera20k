@@ -6,6 +6,7 @@ use crate::rules::process_owner::NativeScenarioRulesPrefix;
 use crate::sim::campaign_carry_over::CampaignCarryOver;
 use crate::sim::world::TickLane;
 use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::trigger_auto_base_building;
 
 fn campaign_perimeter(
     expansions: usize,
@@ -52,13 +53,34 @@ fn campaign_perimeter(
     let owner = sim.interner.get("WallBase").unwrap();
     sim.spawn_object("GACNST", "WallBase", 12, 12, 0, &rules)
         .unwrap();
-    assert!(sim.trigger_auto_base_building(
+    assert!(trigger_auto_base_building(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         owner,
         1,
         &rules,
         Some(rules.overlay_registry()),
         &mut FrameEffects::default(),
     ));
+    sim.apply_call_follow_ups_for_test(&rules);
     sim.session.publish_started();
     Some((sim, rules, owner))
 }

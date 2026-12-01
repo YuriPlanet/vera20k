@@ -22,6 +22,7 @@ use crate::rules::mission_data::MissionType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::cell_kernel::{cell_center, native_xy_distance, native_xyz_distance};
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
@@ -69,12 +70,14 @@ use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 use crate::sim::world::cell_objects;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::foot_entry_receiver;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_return_cell;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::map_size_diamond;
 use crate::sim::world::owner_is_human;
 use crate::sim::world::path_grid_snapshot;
@@ -762,13 +765,49 @@ impl Simulation {
         }
     }
 
+    /// The applier's call of [`find_path_failure_tail`]
+    /// ([`CallFollowUp::FindPathFailureTail`](crate::sim::world::CallFollowUp::FindPathFailureTail)),
+    /// out of line: its owners would widen the applier's frame, which the
+    /// 2 MB Tag chain test bounds in unoptimized builds.
+    #[inline(never)]
+    pub(crate) fn find_path_failure_tail(
+        &mut self,
+        id: u64,
+        left_team: bool,
+        rules: &RuleSet,
+    ) -> Result<(), String> {
+        find_path_failure_tail(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            left_team,
+            rules,
+        )
+    }
+
     /// Shared virtual `+0x500` receiver, called by FindPath4D4044,
     /// Infantry FireAt and first-Limbo4DB2FB. Infantry
     /// 0x0051DAF0 performs Do_Action and the current-cell answer before Foot
     /// 0x4D55C0; the Unit's and the Aircraft's slot IS 0x4D55C0, which only
     /// calls the active locomotor's Stop_Moving (+0x48,
     /// [`crate::sim::movement::navcom::locomotor_stop_moving`]).
-    #[cfg(test)]
     pub(crate) fn foot_stop_driver(&mut self, id: u64, rules: &RuleSet) -> Result<(), String> {
         foot_stop_driver(
             self.playfield_bounds(),
@@ -1578,123 +1617,166 @@ impl Simulation {
         self.apply_call_follow_ups(rules, frame_effects);
         failure
     }
+}
 
-    /// The rest of the `Find_Path` failure continuation, from `0x4D4134`
-    /// ([`finish_find_path_failure`], which leaves it as a note,
-    /// [`crate::sim::world::CallFollowUp::FindPathFailureTail`]): an actor
-    /// that `left_team` gets Drive+65 set again (its locomotor's +B8), then
-    /// `SetDestination(NULL,1)`, `Assign_Target(NULL)`, the queued mission and
-    /// a nonhuman actor's post.
-    pub(crate) fn find_path_failure_tail(
-        &mut self,
-        id: u64,
-        left_team: bool,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
-        if left_team {
-            store_drive_end_permission(&mut self.substrate.entities, id, true);
-        }
-        let owner = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("retired failed Find_Path actor")?
-            .owner();
-        //0x4D413A: the class SetDestination(NULL, true): Infantry 0x51AA40 ->
-        //Foot 0x4D94B0 -> Walk 0x75ADA0, or Unit 0x741970 -> Foot 0x4D94B0 ->
-        //Drive 0x4AFE00 / Ship 0x69F510.
-        assign_null_destination(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &self.team_script_vm,
-            &self.houses,
-            self.map.zone_grid.as_ref(),
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.ares_tunnels,
-            &self.trigger_runtime,
-            id,
-            rules,
-        );
-        // Sim-scale deviation (notes wait for the world caller): the null
-        // setter's notes apply after Assign_Target(NULL), the queued mission
-        // and the post below (0x4D4149..0x4D41D6); of them only a Wasm
-        // `DeployAllowed` deploy reads what those change.
-        //4D4149 dispatches the concrete target setter, including an owned
-        //Airstrike's cancellation before its TarCom changes.
-        self.assign_target_represented(id, None, rules, frame_effects)
-            .map_err(|_| "retired failed Find_Path actor")?;
-        let human = owner_is_human(&self.session, &self.houses, owner);
-        let mission = if human {
-            MissionType::Guard
-        } else {
-            MissionType::AreaGuard
-        };
-        let now = self.session.binary_frame();
-        // Queue's own guards decide; with commence 0 only a missing receiver
-        // fails, and that receiver was just resolved.
-        let _ = mission_queue_exact(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.interner,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            id,
-            MissionId::from_known(mission),
-            0,
-            now,
-            &LiveReadyInputProvider { rules },
-        );
-        //0x4D4174..0x4D41C2: with GameMode ([0xA8B238]) nonzero, a nonhuman
-        //actor asks its own House (ecx = +0x21C) for a post, House500200 at
-        //0x4D4189, and unless that is the zero Cell (0x8B3D88) is sent there:
-        //SetDestination(cell, 1) through vt+0x480.
-        if !human
-            && self.session.game_mode_nonzero()
-            && let Some((rx, ry)) = house_return_cell(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                &self.substrate.occupancy,
-                &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
-                &self.terrain_objects,
-                &mut self.scenario_rng,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                self.map.path_grid.as_deref(),
-                self.map.resolved_terrain.as_ref(),
-                self.map.overlay_grid.as_ref(),
-                self.session.binary_frame(),
-                owner,
-                id,
-            )
-        {
-            self.assign_destination_represented(
-                id,
-                Some(crate::sim::components::NavTargetRef::cell(rx, ry)),
-                rules,
-                frame_effects,
-            )
-            .map_err(|cause| format!("Find_Path failure post: {cause}"))?;
-        }
-        Ok(())
+/// The rest of the `Find_Path` failure continuation, from `0x4D4134`
+/// ([`finish_find_path_failure`], which leaves it as a note,
+/// [`crate::sim::world::CallFollowUp::FindPathFailureTail`]): an actor
+/// that `left_team` gets Drive+65 set again (its locomotor's +B8), then
+/// `SetDestination(NULL,1)`, `Assign_Target(NULL)`, the queued mission and
+/// a nonhuman actor's post.
+pub(crate) fn find_path_failure_tail(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    id: u64,
+    left_team: bool,
+    rules: &RuleSet,
+) -> Result<(), String> {
+    if left_team {
+        store_drive_end_permission(&mut substrate.entities, id, true);
     }
+    let owner = substrate
+        .entities
+        .get(id)
+        .ok_or("retired failed Find_Path actor")?
+        .owner();
+    //0x4D413A: the class SetDestination(NULL, true): Infantry 0x51AA40 ->
+    //Foot 0x4D94B0 -> Walk 0x75ADA0, or Unit 0x741970 -> Foot 0x4D94B0 ->
+    //Drive 0x4AFE00 / Ship 0x69F510.
+    assign_null_destination(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope.depth(),
+        &mut *substrate,
+        &mut *interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        &mut *rng,
+        fog,
+        alliances,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        teams,
+        houses,
+        map.zone_grid.as_ref(),
+        &map.path_grid,
+        &map.resolved_terrain,
+        &map.shared_cell_dummy,
+        map.overlay_grid.as_ref(),
+        ares_firestorm,
+        ares_tunnels,
+        triggers,
+        id,
+        rules,
+    );
+    // Sim-scale deviation (notes wait for the world caller): the null
+    // setter's notes and Assign_Target(NULL) apply, in that order, after
+    // the queued mission and the post's search below (0x4D4149..0x4D41D6)
+    // and before the post. Of them only a Wasm `DeployAllowed` deploy
+    // reads what those change, and only a Boris airstrike's attack cell
+    // draws after the search instead of before it.
+    //4D4149 dispatches the concrete target setter, including an owned
+    //Airstrike's cancellation before its TarCom changes.
+    crate::sim::mission::authority::leave_target_represented(
+        &substrate.entities,
+        &mut substrate.call_follow_ups,
+        &substrate.voxel_anims,
+        &*interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        id,
+        None,
+        rules,
+        false,
+    )
+    .map_err(|_| "retired failed Find_Path actor")?;
+    let human = owner_is_human(session, houses, owner);
+    let mission = if human {
+        MissionType::Guard
+    } else {
+        MissionType::AreaGuard
+    };
+    let now = session.binary_frame();
+    // Queue's own guards decide; with commence 0 only a missing receiver
+    // fails, and that receiver was just resolved.
+    let _ = mission_queue_exact(
+        &substrate.occupancy,
+        &mut substrate.entities,
+        &*interner,
+        houses,
+        map.resolved_terrain.as_ref(),
+        session.binary_frame(),
+        id,
+        MissionId::from_known(mission),
+        0,
+        now,
+        &LiveReadyInputProvider { rules },
+    );
+    //0x4D4174..0x4D41C2: with GameMode ([0xA8B238]) nonzero, a nonhuman
+    //actor asks its own House (ecx = +0x21C) for a post, House500200 at
+    //0x4D4189, and unless that is the zero Cell (0x8B3D88) is sent there:
+    //SetDestination(cell, 1) through vt+0x480.
+    if !human
+        && session.game_mode_nonzero()
+        && let Some((rx, ry)) = house_return_cell(
+            playfield_bounds,
+            playfield_size_height,
+            &substrate.occupancy,
+            &substrate.raw_cell_occupation,
+            &substrate.entities,
+            terrain_objects,
+            &mut *rng,
+            houses,
+            map.zone_grid.as_ref(),
+            map.path_grid.as_deref(),
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            session.binary_frame(),
+            owner,
+            id,
+        )
+    {
+        crate::sim::mission::authority::leave_destination_represented(
+            &substrate.entities,
+            &mut substrate.call_follow_ups,
+            &substrate.voxel_anims,
+            &*interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            id,
+            Some(crate::sim::components::NavTargetRef::cell(rx, ry)),
+            rules,
+            false,
+        )
+        .map_err(|cause| format!("Find_Path failure post: {cause}"))?;
+    }
+    Ok(())
 }
 
 /// `Find_Path` 0x4D3920 up to its redirect, without effects: the +2CC

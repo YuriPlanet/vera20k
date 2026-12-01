@@ -3,6 +3,7 @@
 //! snapshot) and water movers passing under a structural bridge.
 
 use super::*;
+use crate::sim::mission::mega_mission::foot_continue_mega_mission;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_navigation_rebuild::finish_terrain_navigation_changes;
 use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
@@ -630,11 +631,18 @@ fn test_structural_bridge_collapse_preserves_dynamic_navigation_and_snapshot() {
         unit.seldom.mega_mission = crate::sim::mission::mega_mission::MegaMission::attack_move(
             Some(crate::sim::combat::TargetKind::Cell(6, 3)),
         );
-        assert!(sim.foot_continue_mega_mission(
+        assert!(foot_continue_mega_mission(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.map,
             2,
             &rules,
-            &mut crate::sim::world::FrameEffects::default(),
         ));
+        sim.apply_call_follow_ups_for_test(&rules);
         let unit = sim.substrate.entities.get(2).unwrap();
         assert_eq!(
             unit.navigation.nav_com(),

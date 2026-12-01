@@ -291,11 +291,21 @@ fn failed_pad_nudge_still_assigns_the_zero_cell() {
     );
     sim.session.set_binary_frame_for_test(401);
     super::miner_system::unit_ai_nudge_off_refinery_pad(
-        &mut sim,
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        &sim.map,
+        &sim.ares_tunnels,
         miner,
         &rules,
-        &mut FrameEffects::default(),
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     let unit = sim.substrate.entities.get(miner).unwrap();
     assert!(unit.seldom.radio_contacts.is_empty());
     assert_eq!(unit.navigation.nav_com(), Some(NavTargetRef::cell(0, 0)));

@@ -9,12 +9,19 @@ use crate::sim::capture_manager::clear_permanent_control_and_ring;
 use crate::sim::combat::damage::DamageState;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER};
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::{ground_pose, locomotor::MovementLayer};
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::passenger::remove_cargo_passenger;
 use crate::sim::passenger::{DepartureRoute, depart_cargo_head};
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::leave_team;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::WorldMap;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::house_kind;
 use crate::sim::world::{FrameEffects, UninitContext};
@@ -22,36 +29,73 @@ use crate::util::native_x87::{
     MaskedX87Chop53 as X, MaskedX87Ordering as Ordering, NativeF32Bits, NativeF64Bits,
 };
 
-impl Simulation {
-    /// TechnoClass_Update1004B65D..1004B6A6 keeps a driverless hull harmless
-    /// on every AI visit. Foot+6AD is the locomotor swap, not ordinary motion.
-    pub(crate) fn update_ares_driver_killed_mission(
-        &mut self,
-        target: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        use crate::sim::mission::{MissionId, MissionType};
-        let Some(actor) = self.substrate.entities.get(target) else {
-            return;
-        };
-        if !actor.driver_killed()
-            || actor.mission.current().known() == Some(MissionType::Harmless)
-            || (actor.category().is_foot() && actor.lift.swap_active())
-        {
-            return;
-        }
-        let _ = self.assign_target_represented(target, None, rules, effects);
-        let _ = self.assign_destination_represented(target, None, rules, effects);
-        let _ = self.mission_queue_exact(
-            target,
-            MissionId::from_known(MissionType::Harmless),
-            1,
-            self.session.binary_frame(),
-            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-        );
+/// TechnoClass_Update1004B65D..1004B6A6 keeps a driverless hull harmless
+/// on every AI visit. Foot+6AD is the locomotor swap, not ordinary motion.
+/// Assign_Target(NULL), Assign_Destination(NULL) and
+/// Queue_Mission(Harmless, 1) are left as notes, in that order.
+pub(crate) fn update_ares_driver_killed_mission(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    target: u64,
+    rules: &RuleSet,
+) {
+    use crate::sim::mission::MissionType;
+    let Some(actor) = entities.get(target) else {
+        return;
+    };
+    if !actor.driver_killed()
+        || actor.mission.current().known() == Some(MissionType::Harmless)
+        || (actor.category().is_foot() && actor.lift.swap_active())
+    {
+        return;
     }
+    let _ = crate::sim::mission::authority::leave_target_represented(
+        entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        target,
+        None,
+        rules,
+        false,
+    );
+    let _ = crate::sim::mission::authority::leave_destination_represented(
+        entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        target,
+        None,
+        rules,
+        false,
+    );
+    call_follow_ups.push(crate::sim::world::CallFollowUp::QueueMission {
+        id: target,
+        mission: MissionType::Harmless,
+        commence: true,
+    });
+}
 
+impl Simulation {
     /// ReceiveDamage_Aftermath1004AB50, after protected-Techno responses and
     /// before the native Uncloak70281D. Unlike EMP this is not a Bullet AoE.
     /// A damaging hit first restarts the victim's self-heal combat timer with

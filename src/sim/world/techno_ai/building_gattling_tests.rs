@@ -20,6 +20,7 @@ use crate::sim::combat::veterancy::RANK_ELITE_U16;
 use crate::sim::command::Command;
 use crate::sim::command::CommandEnvelope;
 use crate::sim::mission::MissionDispatchTimer;
+use crate::sim::mission::authority::override_mission_on_damage_response;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::rng::SimRng;
 use crate::sim::world::SimSoundEvent;
@@ -438,7 +439,20 @@ fn gattling_attack_matches_the_original() {
         let events = row["events"].as_array().unwrap();
         let (returns, fire_calls) = with_building_fire_stub(None, || {
             with_draws(&mut sim, row, |sim| {
-                let Some((target, weapon)) = attack_prelude(sim, building, &rules) else {
+                let prelude = attack_prelude(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.house_alliances,
+                    &sim.houses,
+                    &sim.map,
+                    &mut sim.planning,
+                    building,
+                    &rules,
+                );
+                sim.apply_call_follow_ups_for_test(&rules);
+                let Some((target, weapon)) = prelude else {
                     return 1;
                 };
                 let asked = events
@@ -504,7 +518,20 @@ fn gattling_attack_matches_the_original() {
             let (mut live, firer, victim) = fixture(&rules, kind(input), (8, 5));
             prepare(&mut live, firer, input);
             aim_at(&mut live, firer, victim);
-            let (aimed, weapon) = attack_prelude(&mut live, firer, &rules).unwrap();
+            let (aimed, weapon) = attack_prelude(
+                &mut live.substrate,
+                &live.interner,
+                &live.terrain_objects,
+                &live.session,
+                &live.house_alliances,
+                &live.houses,
+                &live.map,
+                &mut live.planning,
+                firer,
+                &rules,
+            )
+            .unwrap();
+            live.apply_call_follow_ups_for_test(&rules);
             attack_arm(
                 &mut live,
                 firer,
@@ -559,7 +586,20 @@ fn building_fire_finishes_before_the_mission_returns() {
     let rules = rules(36, 50, true);
     let (mut sim, building, target) = fixture(&rules, "GAT", (8, 5));
     aim_at(&mut sim, building, target);
-    let (aimed, weapon) = attack_prelude(&mut sim, building, &rules).unwrap();
+    let (aimed, weapon) = attack_prelude(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        &mut sim.planning,
+        building,
+        &rules,
+    )
+    .unwrap();
+    sim.apply_call_follow_ups_for_test(&rules);
     attack_arm(
         &mut sim,
         building,
@@ -798,12 +838,21 @@ fn gattling_cadence_matches_the_original() {
                     .unwrap();
                 }
                 Some(Event::Override) => {
-                    assert!(sim.override_mission_on_damage_response(
+                    assert!(override_mission_on_damage_response(
+                        &mut sim.substrate.entities,
+                        &mut sim.substrate.call_follow_ups,
+                        &sim.substrate.voxel_anims,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.house_alliances,
+                        &sim.houses,
+                        &sim.map,
                         building,
                         target,
                         &rules,
-                        &mut crate::sim::world::FrameEffects::default(),
                     ));
+                    sim.apply_call_follow_ups_for_test(&rules);
                 }
                 Some(Event::OutOfRange) => aim_at(&mut sim, building, far),
                 None => {}
