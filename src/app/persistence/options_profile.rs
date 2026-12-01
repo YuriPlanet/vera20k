@@ -278,6 +278,11 @@ pub(crate) struct RetailOptionsProfile {
     /// minutes of play (`persistence::autosave`), 0 never. 0 by default;
     /// read clamped to 0..=60.
     pub(crate) autosave_minutes: u8,
+    /// `[VERA] SaveCompression=`: compress the body of newly written saves
+    /// (`util::save_storage`), keeping their header clear for the Load page.
+    /// Off by default, so existing saves stay byte-for-byte as gamemd wrote
+    /// them; older and plain saves are still read either way.
+    pub(crate) save_compression: bool,
     /// `[VERA] SoloSkirmish=`: Start accepts a skirmish that has fewer than two
     /// sides for an undisturbed test match — either no AI row enabled, or every
     /// enabled AI on the local player's own explicit team. Off by default, so
@@ -503,6 +508,7 @@ impl Default for RetailOptionsProfile {
             superweapon_limit: 0,
             wasm_budget: 0,
             autosave_minutes: 0,
+            save_compression: false,
             solo_skirmish: false,
             commander_feedback: true,
             custom_end_game_banner: false,
@@ -543,7 +549,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 55],
+    pub(crate) vera: [(&'static str, String); 56],
 }
 
 impl RetailOptionsLoad {
@@ -821,6 +827,7 @@ impl RetailOptionsProfile {
             self.autosave_minutes = vera
                 .read_int("AutosaveMinutes", i32::from(self.autosave_minutes))
                 .clamp(0, 60) as u8;
+            self.save_compression = vera.read_bool("SaveCompression", self.save_compression);
             self.solo_skirmish = vera.read_bool("SoloSkirmish", self.solo_skirmish);
             self.commander_feedback = vera.read_bool("CommanderFeedback", self.commander_feedback);
             self.custom_end_game_banner =
@@ -996,6 +1003,10 @@ impl RetailOptionsProfile {
                 ("ShiftQueueCount", self.shift_queue_count.to_string()),
                 ("SoloSkirmish", format_bool(self.solo_skirmish).to_string()),
                 ("AutosaveMinutes", self.autosave_minutes.to_string()),
+                (
+                    "SaveCompression",
+                    format_bool(self.save_compression).to_string(),
+                ),
                 (
                     "CommanderFeedback",
                     format_bool(self.commander_feedback).to_string(),
@@ -2609,6 +2620,26 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let output = String::from_utf8(on.transform_settings(b"[VERA]\n")).unwrap();
         assert!(output.contains("RA2Mode=yes"), "{output}");
         assert!(output.contains("YROriginalStyle=yes"), "{output}");
+    }
+
+    #[test]
+    fn save_compression_defaults_off_and_round_trips_from_the_profile() {
+        let off = load_snapshot(&RetailStartupOptions::default(), b"[VERA]\n").retained_profile;
+        assert!(!off.save_compression);
+        let explicit_off = load_snapshot(
+            &RetailStartupOptions::default(),
+            b"[VERA]\nSaveCompression=no\n",
+        )
+        .retained_profile;
+        assert!(!explicit_off.save_compression);
+        let on = load_snapshot(
+            &RetailStartupOptions::default(),
+            b"[VERA]\nSaveCompression=yes\n",
+        )
+        .retained_profile;
+        assert!(on.save_compression);
+        let output = String::from_utf8(on.transform_settings(b"[VERA]\n")).unwrap();
+        assert!(output.contains("SaveCompression=yes"), "{output}");
     }
 
     #[test]
