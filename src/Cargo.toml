@@ -141,9 +141,10 @@ libm = "0.2.16"
 # --- Serialization ---
 serde = { workspace = true }
 serde_json = { workspace = true }
-# Optional compression of the save body behind its plaintext header. Pure Rust
-# (`zlib-rs` backend is already in the lock through zip), so the browser build
-# can read compressed saves too.
+# Optional compression of the save body behind its plaintext header, and gzip
+# of the previous run's log and old replay segments. Pure Rust (`zlib-rs`
+# backend is already in the lock through zip), so the browser build can read
+# compressed saves too.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 
 # --- Binary parsing ---

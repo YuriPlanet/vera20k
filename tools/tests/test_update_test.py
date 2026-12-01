@@ -59,5 +59,30 @@ class RunTest(unittest.TestCase):
             update_test.run(sys.executable, "-c", "import time; time.sleep(60)", timeout=1)
 
 
+class WaitForTest(unittest.TestCase):
+    """A scenario reads only what the game it started wrote to logs/ra2.log."""
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        data = Path(scratch.name)
+        self.game = update_test.Game(data / "vera20k", data, [], [])
+        self.game.log.parent.mkdir()
+        self.game.log.write_text("[2026-01-01T00:00:00Z INFO ] Updater: no newer release\n" * 20)
+        self.mark = update_test.log_mark(self.game.log)
+        self.outcomes = {"not offered": r"Updater: no newer release", "updated": r"VERA20k 0\.4\.5 starting"}
+
+    def test_an_appended_log_is_read_past_its_earlier_lines(self):
+        with open(self.game.log, "a") as log:
+            log.write("[2026-01-01T00:01:00Z INFO ] VERA20k 0.4.5 starting\n")
+        self.assertEqual(update_test.wait_for(self.game, self.mark, self.outcomes, 1)[0], "updated")
+
+    def test_a_log_the_game_started_afresh_is_read_from_its_start(self):
+        # A newer game archives the previous run's log and opens a fresh one.
+        self.game.log.unlink()
+        self.game.log.write_text("[2026-01-01T00:01:00Z INFO ] VERA20k 0.4.5 starting\n")
+        self.assertEqual(update_test.wait_for(self.game, self.mark, self.outcomes, 1)[0], "updated")
+
+
 if __name__ == "__main__":
     unittest.main()

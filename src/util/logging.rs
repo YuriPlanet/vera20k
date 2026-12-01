@@ -3,6 +3,11 @@
 //! Binaries route `log` records into a file under `logs/` in the current
 //! working directory, or to stderr. Each record is one line,
 //! `[2026-10-18T20:44:36Z INFO  module::path] message`, with the time in UTC.
+//! The live log stays at `logs/<name>.log`, like Forge's `latest.log`, so
+//! readers that follow one path keep working. Each start-up slices the
+//! previous run into `logs/<name>-<UTC stamp>.log.gz`; a log that grows past
+//! 10 MB is sliced the same way mid-run. Only a bounded number of archives
+//! is kept, and the oldest are deleted.
 //!
 //! `RUST_LOG` filters records as env_logger did: comma-separated directives,
 //! each a level (`warn`), a target prefix (`vera20k_core::sim`, all levels) or
@@ -47,11 +52,16 @@ pub fn init_file_logger(name: &str) -> io::Result<PathBuf> {
     log_dir.push("logs");
     fs::create_dir_all(&log_dir)?;
 
-    let mut log_path = log_dir;
-    log_path.push(format!("{name}.log"));
-    roll_over_large_log(&log_path, LOG_ROLL_OVER_BYTES);
+    // `ra2.log` is the live file, like Forge's `latest.log`: every reader in
+    // the game, the docs and the tooling follows this one path. Slice the
+    // previous run aside before opening a fresh one so the name is stable.
+    let log_path = log_dir.join(format!("{name}.log"));
+    if let Err(error) = archive_live_log(&log_path, name, SystemTime::now()) {
+        eprintln!("Could not archive the previous log: {error}");
+    }
+    prune_old_logs(&log_dir, name, KEPT_LOG_RUNS);
 
-    let file = RollingFile::open(log_path.clone(), LOG_ROLL_OVER_BYTES)?;
+    let file = RollingFile::open(log_path.clone(), name.to_owned(), LOG_ROLL_OVER_BYTES)?;
 
     // Suppress wgpu_hal's per-frame "Suboptimal present" warnings which
     // flood the log (~100K+ lines per session on AMD Vulkan).
@@ -62,60 +72,139 @@ pub fn init_file_logger(name: &str) -> io::Result<PathBuf> {
     Ok(log_path)
 }
 
-/// A log past this size, at start-up or while the game runs, becomes
-/// `<name>.log.1` and a new one starts, so the folder holds at most about
-/// twice this however much one session writes.
+/// A live log past this size is sliced aside and a fresh `<name>.log` starts.
 const LOG_ROLL_OVER_BYTES: u64 = 10 * 1024 * 1024;
+/// At most this many gzipped slices stay in `logs/`.
+const KEPT_LOG_RUNS: usize = 20;
 
-/// The open log, rolled over once a write takes it past `limit`.
+/// Slice the live `<name>.log` into `<name>-<UTC stamp>.log.gz`, the Forge
+/// `latest.log` rotation. A missing or empty log is left alone; a name
+/// collision adds `-n`. The clock is passed in so each slice carries the time
+/// it was closed, and a test can pin it.
+fn archive_live_log(path: &Path, name: &str, now: SystemTime) -> io::Result<Option<PathBuf>> {
+    match fs::metadata(path) {
+        Ok(meta) if meta.len() > 0 => {}
+        Ok(_) => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    }
+    let stamp: String = utc_timestamp(now)
+        .chars()
+        .filter(|character| *character != '-' && *character != ':')
+        .collect();
+    for attempt in 0..1000 {
+        let file = if attempt == 0 {
+            format!("{name}-{stamp}.log")
+        } else {
+            format!("{name}-{stamp}-{attempt}.log")
+        };
+        let archived = path.with_file_name(file);
+        if archived.exists() {
+            continue;
+        }
+        fs::rename(path, &archived)?;
+        return crate::util::gzip::gzip_file(&archived);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no free log archive name",
+    ))
+}
+
+/// Whether a file name is one of our dated `<name>-...log[.gz]` slices.
+fn is_log_archive(file: &str, name: &str) -> bool {
+    let prefix = format!("{name}-");
+    if !file.starts_with(&prefix) {
+        return false;
+    }
+    file.strip_suffix(".gz").unwrap_or(file).ends_with(".log")
+}
+
+/// Delete the oldest slices past `keep`; the live `<name>.log` is never a
+/// candidate. Dated names sort in run order without relying on filesystem
+/// timestamps.
+fn prune_old_logs(dir: &Path, name: &str, keep: usize) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut runs: Vec<_> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|file| file.to_str())
+                .is_some_and(|file| is_log_archive(file, name))
+        })
+        .collect();
+    if runs.len() <= keep {
+        return;
+    }
+    runs.sort_by_key(|path| path.file_name().map(|name| name.to_owned()));
+    for path in &runs[..runs.len() - keep] {
+        if let Err(error) = fs::remove_file(path) {
+            eprintln!("Could not remove old log {}: {error}", path.display());
+        }
+    }
+}
+
+/// The live `<name>.log`, sliced to a gz archive once a write passes `limit`.
 struct RollingFile {
-    file: File,
+    /// None while the old log is being closed and compressed.
+    file: Option<File>,
     path: PathBuf,
+    name: String,
     len: u64,
     limit: u64,
+    /// The clock used to stamp a slice; injectable so a test can pin the name.
+    clock: fn() -> SystemTime,
 }
 
 impl RollingFile {
-    fn open(path: PathBuf, limit: u64) -> io::Result<Self> {
+    fn open(path: PathBuf, name: String, limit: u64) -> io::Result<Self> {
+        Self::open_with_clock(path, name, limit, SystemTime::now)
+    }
+
+    fn open_with_clock(
+        path: PathBuf,
+        name: String,
+        limit: u64,
+        clock: fn() -> SystemTime,
+    ) -> io::Result<Self> {
         let file = OpenOptions::new().create(true).append(true).open(&path)?;
         let len = file.metadata().map_or(0, |meta| meta.len());
         Ok(Self {
-            file,
+            file: Some(file),
             path,
+            name,
             len,
             limit,
+            clock,
         })
     }
 
     fn write_line(&mut self, line: &[u8]) -> io::Result<()> {
-        self.file.write_all(line)?;
-        self.len += line.len() as u64;
-        if self.len > self.limit {
-            let _ = self.file.flush();
-            roll_over_large_log(&self.path, self.limit);
-            // A failed reopen keeps appending to the file already open. The
-            // count restarts either way, so a refused rename is retried after
-            // another `limit` bytes, not on every line.
-            if let Ok(file) = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&self.path)
-            {
-                self.file = file;
+        if let Some(file) = self.file.as_mut() {
+            file.write_all(line)?;
+            self.len += line.len() as u64;
+            if self.len <= self.limit {
+                return Ok(());
             }
-            self.len = 0;
+            let _ = file.flush();
         }
+        // Close first: Windows refuses to rename a file still held open.
+        self.file = None;
+        if let Err(error) = archive_live_log(&self.path, &self.name, (self.clock)()) {
+            eprintln!("Could not slice the live log: {error}");
+        }
+        // Reopen in append mode: a failed slice leaves the old bytes in place
+        // and they must not be lost; a successful one leaves a fresh file.
+        self.file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+            .ok();
+        self.len = 0;
         Ok(())
-    }
-}
-
-/// Move a log larger than `limit` to `<file>.1`, replacing the older copy.
-/// A failure keeps appending to the old file rather than stopping start-up.
-fn roll_over_large_log(log_path: &Path, limit: u64) {
-    if fs::metadata(log_path).is_ok_and(|meta| meta.len() > limit) {
-        let mut previous = log_path.as_os_str().to_owned();
-        previous.push(".1");
-        let _ = fs::rename(log_path, previous);
     }
 }
 
@@ -190,7 +279,9 @@ impl Log for Logger {
     fn flush(&self) {
         let _ = match &self.destination {
             Destination::Stderr => io::stderr().flush(),
-            Destination::File(file) => file.lock().map_or(Ok(()), |mut file| file.file.flush()),
+            Destination::File(file) => file.lock().map_or(Ok(()), |mut rolling| {
+                rolling.file.as_mut().map_or(Ok(()), |file| file.flush())
+            }),
         };
     }
 }
@@ -400,47 +491,82 @@ fn normalize_crlf(text: &str) -> String {
 #[cfg(all(test, tests_util))]
 mod tests {
     use std::sync::atomic::AtomicBool;
-    use std::time::{Duration, UNIX_EPOCH};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use log::LevelFilter;
 
-    use super::{Filter, RollingFile, claim_exception_dump, roll_over_large_log, utc_timestamp};
+    use super::{
+        Filter, RollingFile, archive_live_log, claim_exception_dump, prune_old_logs, utc_timestamp,
+    };
+
+    fn pinned_time() -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(1_792_355_076)
+    }
 
     #[test]
-    fn a_log_past_the_limit_moves_aside_and_a_small_one_stays() {
-        let dir = std::env::temp_dir().join(format!("vera20k-log-roll-{}", std::process::id()));
+    fn the_live_log_is_sliced_to_a_dated_gz_and_old_slices_are_pruned() {
+        use std::io::Read;
+        let dir = std::env::temp_dir().join(format!("vera20k-log-archive-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let log = dir.join("ra2.log");
-        let previous = dir.join("ra2.log.1");
-        std::fs::write(&previous, b"oldest").unwrap();
+        let live = dir.join("ra2.log");
+        std::fs::write(&live, b"previous run").unwrap();
 
-        std::fs::write(&log, [0u8; 8]).unwrap();
-        roll_over_large_log(&log, 8);
-        assert!(log.exists(), "a log at the limit keeps growing");
+        let archived = archive_live_log(&live, "ra2", pinned_time())
+            .unwrap()
+            .unwrap();
+        assert_eq!(archived, dir.join("ra2-20261018T202436Z.log.gz"));
+        assert!(!live.exists(), "the live path is freed for the new run");
+        let mut decoder = flate2::read::GzDecoder::new(std::fs::File::open(&archived).unwrap());
+        let mut decoded = Vec::new();
+        decoder.read_to_end(&mut decoded).unwrap();
+        assert_eq!(decoded, b"previous run");
 
-        std::fs::write(&log, [0u8; 9]).unwrap();
-        roll_over_large_log(&log, 8);
-        assert!(!log.exists());
-        assert_eq!(std::fs::read(&previous).unwrap().len(), 9);
+        // An empty or missing live log leaves no archive behind.
+        std::fs::write(&live, b"").unwrap();
+        assert_eq!(archive_live_log(&live, "ra2", pinned_time()).unwrap(), None);
+        assert!(live.exists());
+        std::fs::remove_file(&live).unwrap();
+        assert_eq!(archive_live_log(&live, "ra2", pinned_time()).unwrap(), None);
+
+        // Oldest slices go once there are more than `keep`; the live path is
+        // never a candidate.
+        let older = dir.join("ra2-20260101T000000Z.log.gz");
+        let newer = dir.join("ra2-20260102T000000Z.log.gz");
+        std::fs::write(&older, b"old").unwrap();
+        std::fs::write(&newer, b"new").unwrap();
+        std::fs::write(&live, b"live run").unwrap();
+        prune_old_logs(&dir, "ra2", 2);
+        assert!(!older.exists());
+        assert!(newer.exists());
+        assert!(archived.exists());
+        assert_eq!(std::fs::read(&live).unwrap(), b"live run");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn a_session_that_writes_past_the_limit_rolls_over_while_running() {
+    fn a_full_live_log_is_sliced_and_writing_continues_in_a_fresh_one() {
+        use std::io::Read;
         let dir = std::env::temp_dir().join(format!("vera20k-log-live-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let log = dir.join("ra2.log");
-        let mut file = RollingFile::open(log.clone(), 8).unwrap();
+        let live = dir.join("ra2.log");
+        let mut file =
+            RollingFile::open_with_clock(live.clone(), "ra2".to_owned(), 8, pinned_time).unwrap();
         file.write_line(b"12345678").unwrap();
-        assert!(
-            !dir.join("ra2.log.1").exists(),
-            "a log at the limit keeps growing"
-        );
+        assert_eq!(std::fs::read(&live).unwrap(), b"12345678");
 
+        // The line that crossed the limit belongs to the archived slice; the
+        // fresh live log starts with the following line.
         file.write_line(b"9").unwrap();
+        let archive = dir.join("ra2-20261018T202436Z.log.gz");
+        assert!(archive.exists());
+        assert!(std::fs::read(&live).unwrap().is_empty());
         file.write_line(b"next").unwrap();
-        assert_eq!(std::fs::read(dir.join("ra2.log.1")).unwrap(), b"123456789");
-        assert_eq!(std::fs::read(&log).unwrap(), b"next");
+        assert_eq!(std::fs::read(&live).unwrap(), b"next");
+
+        let mut decoder = flate2::read::GzDecoder::new(std::fs::File::open(&archive).unwrap());
+        let mut decoded = Vec::new();
+        decoder.read_to_end(&mut decoded).unwrap();
+        assert_eq!(decoded, b"123456789");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

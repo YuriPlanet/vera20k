@@ -706,7 +706,7 @@ impl MatchDiagnosticsState {
                 let _ = crate::util::file_system::remove_file(&path);
                 return Err(error.context(format!("Diagnostic log: {}", path.display())));
             }
-            prune_old_segments(replays_dir, KEPT_SEGMENTS);
+            prune_old_segments(replays_dir, KEPT_SEGMENTS, KEPT_PLAIN_SEGMENTS);
             Ok(Some(ReplayLogFlush {
                 path,
                 tick_count: log.ticks.len(),
@@ -739,13 +739,19 @@ impl MatchDiagnosticsState {
     }
 }
 
-/// How many diagnostic segments `replays/` keeps; each flush deletes older ones.
+/// How many diagnostic segments `replays/` keeps in total, gzip included.
 const KEPT_SEGMENTS: usize = 20;
+/// The newest segments stay as plain JSON for the existing consumers; older
+/// ones are gzipped in place of being dropped straight away.
+const KEPT_PLAIN_SEGMENTS: usize = 5;
 
-/// The `(unix_secs, tick, n)` order key of a `replay_tick{tick}_{secs}[_{n}].json`
-/// name; None for any other file.
+/// The `(unix_secs, tick, n)` order key of a
+/// `replay_tick{tick}_{secs}[_{n}].json[.gz]` name; None for any other file.
 fn segment_age(name: &str) -> Option<(u64, u64, u64)> {
-    let stem = name.strip_prefix("replay_tick")?.strip_suffix(".json")?;
+    let stem = name.strip_prefix("replay_tick")?;
+    let stem = stem
+        .strip_suffix(".json.gz")
+        .or_else(|| stem.strip_suffix(".json"))?;
     let mut parts = stem.split('_').map(|part| part.parse::<u64>().ok());
     let tick = parts.next()??;
     let secs = parts.next()??;
@@ -753,9 +759,10 @@ fn segment_age(name: &str) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some((secs, tick, n))
 }
 
-/// Delete all but the newest `keep` segments. Other files in the folder are
-/// left alone, and a failed delete is only logged.
-fn prune_old_segments(replays_dir: &Path, keep: usize) {
+/// Keep the newest `keep_plain` segments as JSON, gzip the ones before them,
+/// and delete all but the newest `keep` segments overall. Other files in the
+/// folder are left alone; a failed archive or delete is only logged.
+fn prune_old_segments(replays_dir: &Path, keep: usize, keep_plain: usize) {
     let Ok(entries) = crate::util::file_system::read_dir(replays_dir) else {
         return;
     };
@@ -766,11 +773,26 @@ fn prune_old_segments(replays_dir: &Path, keep: usize) {
             Some((age, path))
         })
         .collect();
-    if segments.len() <= keep {
-        return;
-    }
     segments.sort_unstable();
-    for (_, path) in &segments[..segments.len() - keep] {
+    let total = segments.len();
+    let delete_from = total.saturating_sub(keep);
+    let archive_until = total.saturating_sub(keep_plain);
+    for (index, (_, path)) in segments.iter().enumerate() {
+        if index < delete_from || index >= archive_until {
+            continue;
+        }
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+            && let Err(error) = crate::util::gzip::gzip_file(path)
+        {
+            log::warn!(
+                "Could not archive diagnostic log {}: {error}",
+                path.display()
+            );
+        }
+    }
+    for (_, path) in &segments[..delete_from] {
         if let Err(error) = crate::util::file_system::remove_file(path) {
             log::warn!(
                 "Could not delete old diagnostic log {}: {error}",
@@ -1038,7 +1060,7 @@ mod tests {
             std::fs::write(root.join(name), b"{}").unwrap();
         }
         std::fs::write(root.join("notes.txt"), b"mine").unwrap();
-        prune_old_segments(&root, 2);
+        prune_old_segments(&root, 2, 2);
         let mut left: Vec<_> = std::fs::read_dir(&root)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -1052,6 +1074,37 @@ mod tests {
                 "replay_tick1_200_1.json"
             ]
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn older_segments_are_gzipped_and_over_the_total_limit_deleted() {
+        let root = test_path("gzip-archive");
+        std::fs::create_dir_all(&root).unwrap();
+        for (name, body) in [
+            ("replay_tick1_100.json", b"oldest".as_slice()),
+            ("replay_tick2_200.json", b"older".as_slice()),
+            ("replay_tick3_300.json", b"newer".as_slice()),
+            ("replay_tick4_400.json", b"newest".as_slice()),
+        ] {
+            std::fs::write(root.join(name), body).unwrap();
+        }
+
+        // Two newest stay JSON, the one before them is gzipped, and the
+        // oldest goes because only three segments fit in total.
+        prune_old_segments(&root, 3, 2);
+        assert!(!root.join("replay_tick1_100.json").exists());
+        assert!(!root.join("replay_tick1_100.json.gz").exists());
+        assert!(!root.join("replay_tick2_200.json").exists());
+        assert!(root.join("replay_tick2_200.json.gz").exists());
+        assert!(root.join("replay_tick3_300.json").exists());
+        assert!(root.join("replay_tick4_400.json").exists());
+
+        // Gzipped segments still take part in aging on the next flush.
+        std::fs::write(root.join("replay_tick5_500.json"), b"fresh").unwrap();
+        prune_old_segments(&root, 3, 2);
+        assert!(!root.join("replay_tick2_200.json.gz").exists());
+        assert!(root.join("replay_tick3_300.json.gz").exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 
