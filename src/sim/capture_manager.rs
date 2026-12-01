@@ -1161,7 +1161,7 @@ impl Simulation {
             &self.substrate.entities,
             &self.terrain_objects,
             &self.projectiles,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         if distance.is_some_and(|distance| distance > limit) {
             self.free_unit(controller_id, id, rules, registry, frame_effects);

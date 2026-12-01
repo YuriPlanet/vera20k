@@ -1173,10 +1173,6 @@ fn growth_queue_priority_delay(raw: u32) -> i32 {
         .wrapping_rem(GROWTH_QUEUE_PRIORITY_WINDOW as i32)
 }
 
-/// The scheduling control flow borrows the world so a placement can execute
-/// Mark's existing synchronous callbacks. Queue storage and pure rebuild logic
-/// remain private to OreGrowthState in this module. No field is extracted from
-/// Simulation while an Anim/Mark callback can re-enter that owner.
 impl Simulation {
     #[cfg(test)]
     pub(crate) fn tick_native_growth_driver(
@@ -1213,6 +1209,11 @@ impl Simulation {
     }
 }
 
+/// The growth and spread drivers take the owners they use and hand a
+/// placement ([`crate::sim::tiberium::place_tiberium`], whose Mark runs its
+/// synchronous callbacks) the ones it uses, the growth state among them.
+/// Queue storage and pure rebuild logic remain private to OreGrowthState in
+/// this module.
 pub(crate) fn tick_native_growth_driver(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -1307,10 +1308,6 @@ pub(crate) fn tick_native_growth_driver(
     Ok(stats)
 }
 
-/// The scheduling control flow borrows the world so a placement can execute
-/// Mark's existing synchronous callbacks. Queue storage and pure rebuild logic
-/// remain private to OreGrowthState in this module. No field is extracted from
-/// Simulation while an Anim/Mark callback can re-enter that owner.
 impl Simulation {
     #[cfg(test)]
     pub(crate) fn process_native_growth_for_type_with_placement(
@@ -1572,10 +1569,6 @@ pub(crate) fn process_native_growth_for_type_with_placement(
     Ok(stats)
 }
 
-/// The scheduling control flow borrows the world so a placement can execute
-/// Mark's existing synchronous callbacks. Queue storage and pure rebuild logic
-/// remain private to OreGrowthState in this module. No field is extracted from
-/// Simulation while an Anim/Mark callback can re-enter that owner.
 impl Simulation {
     #[cfg(test)]
     pub(crate) fn tick_native_spread_driver(
@@ -1707,10 +1700,6 @@ pub(crate) fn tick_native_spread_driver(
     Ok(stats)
 }
 
-/// The scheduling control flow borrows the world so a placement can execute
-/// Mark's existing synchronous callbacks. Queue storage and pure rebuild logic
-/// remain private to OreGrowthState in this module. No field is extracted from
-/// Simulation while an Anim/Mark callback can re-enter that owner.
 impl Simulation {
     #[cfg(test)]
     pub(crate) fn process_native_spread_for_type_with_placement(
@@ -1979,11 +1968,7 @@ pub(crate) fn process_native_spread_for_type_with_placement(
     Ok(stats)
 }
 
-/// The scheduling control flow borrows the world so a placement can execute
-/// Mark's existing synchronous callbacks. Queue storage and pure rebuild logic
-/// remain private to OreGrowthState in this module. No field is extracted from
-/// Simulation while an Anim/Mark callback can re-enter that owner.
-// Fixture adapters only; production drivers borrow their resident Simulation.
+// Fixture adapters only; production drivers take the world's owners.
 impl OreGrowthState {
     #[cfg(any(test, feature = "test-support"))]
     pub fn process_native_growth_for_type_with_placement(

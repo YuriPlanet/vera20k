@@ -878,8 +878,8 @@ fn designation_coordinates_follow_the_existing_sortie_target_through_departure_a
             &f.sim.substrate.entities,
             &f.sim.interner,
             &f.sim.terrain_objects,
-            f.sim.resolved_terrain.as_ref(),
-            &f.sim.shared_cell_dummy,
+            f.sim.map.resolved_terrain.as_ref(),
+            &f.sim.map.shared_cell_dummy,
             f.sim.session.binary_frame(),
             f.boris,
             &f.rules
@@ -887,7 +887,7 @@ fn designation_coordinates_follow_the_existing_sortie_target_through_departure_a
         .unwrap()[1],
         crate::sim::movement::ground_pose::object_get_coords(
             f.sim.substrate.entities.get(unit).unwrap(),
-            f.sim.resolved_terrain.as_ref()
+            f.sim.map.resolved_terrain.as_ref()
         ),
         "Phobos draws the Tactical beam to a foot target"
     );

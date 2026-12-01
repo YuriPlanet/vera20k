@@ -17,7 +17,7 @@ use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::bomb::BombList;
 use crate::sim::building_art::clear_all_building_anim_slots;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
-use crate::sim::combat::parasite::grapple::reset_parasite_grapple;
+use crate::sim::combat::parasite::reset_parasite_grapple;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ExtModules;

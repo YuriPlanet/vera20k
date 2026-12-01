@@ -131,7 +131,7 @@ fn build_scene(
         if height != 0 {
             crate::sim::world::Simulation::set_object_height_unmarked(
                 &mut world.substrate,
-                &world.resolved_terrain,
+                &world.map.resolved_terrain,
                 id,
                 height,
             );
@@ -1335,6 +1335,7 @@ fn split_cell_content_uses_the_bridge_deck_list() {
     scene.world.add_entity_occupancy(victim);
     scene
         .world
+        .map
         .resolved_terrain
         .as_mut()
         .unwrap()

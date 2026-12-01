@@ -118,7 +118,7 @@ fn irradiate_attributed(
         0,
         sim.session.theater(),
         rules,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.lighting_sources,
     );
 }

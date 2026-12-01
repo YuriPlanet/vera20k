@@ -93,8 +93,6 @@ impl ParasiteState {
     }
 }
 
-impl Simulation {}
-
 /// Shared AttachTo/ExitUnit/grapple cleanup. Delete broadcasts expiry before
 /// the held pointer and invalidation latch clear (62A7E0..62A84B).
 pub(crate) fn reset_parasite_grapple(

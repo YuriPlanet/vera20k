@@ -109,7 +109,7 @@ use crate::util::direction_tables::{dir_from_facing16, round_facing16_to_8};
 pub(crate) use grapple::reset_parasite_grapple;
 
 #[path = "parasite_grapple.rs"]
-pub(crate) mod grapple;
+mod grapple;
 
 /// Foot+698 launch lock: `TechnoClass::Fire @ 0x006FF81F` stores
 /// `Frame + 0x14`; GetFireError `0x006FCAE1` refuses parasite shots before it.
