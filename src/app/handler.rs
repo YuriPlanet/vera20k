@@ -1092,6 +1092,8 @@ impl App {
                 | ScreenPage::CreditsRoll
                 | ScreenPage::Score
                 | ScreenPage::CampaignScore
+                | ScreenPage::CoopScore
+                | ScreenPage::ResultCard
         )
     }
 
@@ -1104,6 +1106,13 @@ impl App {
         // A dialog the page has open answers BACK as its Cancel before the
         // page's own Back runs, or the page would leave with the dialog open.
         if Self::android_back_cancel_dialog(state, event_loop) {
+            return;
+        }
+        // Start Game's verify dialog (0x130) answers BACK as its cancel: the
+        // start aborts and the room or lobby comes back.
+        if crate::app::shell_network_setup::verify_up(state.frontend.network_setup_protocol.as_ref())
+        {
+            crate::app::shell_wol::start_aborted(state);
             return;
         }
         if !Self::android_back_consumes(state) {
@@ -1280,6 +1289,15 @@ impl App {
                 ShellSlideKind::Score,
                 Self::leave_mission_result_screen,
             ),
+            // The co-op result page's sidebar-bottom Quit is what BACK means
+            // there: Continue readies the next round, which is a forward
+            // action, not a back.
+            ScreenPage::CoopScore => crate::app::cooperative_round::apply_action(
+                state,
+                crate::ui::coop_score_shell::CoopScoreAction::Quit,
+            ),
+            // A result with no native score page leaves as its menu does.
+            ScreenPage::ResultCard => Self::leave_mission_result_screen(state),
             // Launcher Options keeps only its own Back control for now.
             _ => {}
         }
