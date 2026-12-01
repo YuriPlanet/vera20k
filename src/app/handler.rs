@@ -949,6 +949,60 @@ impl App {
             Self::back_from_launcher_options(state);
             return true;
         }
+        // The skirmish page's own box and pages answer BACK before the page's
+        // Back, each as its own button does.
+        if state.frontend.skirmish_shell_state.setups_browser.is_some() {
+            // The saved setups page leaves on Escape (its Back).
+            Self::handle_skirmish_setups_key(
+                &state.platform.window,
+                &state.renderer,
+                &mut state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                Some(KeyCode::Escape),
+                None,
+            );
+            return true;
+        }
+        if state.frontend.skirmish_shell_state.game_options.is_some() {
+            Self::close_skirmish_game_options(
+                &state.platform,
+                &mut state.frontend,
+                &mut state.process_assets,
+                &mut state.persistence.options_profile,
+            );
+            return true;
+        }
+        if state.frontend.skirmish_shell_state.validation_modal.is_some() {
+            Self::close_validation_modal_from_controller(&mut state.frontend);
+            return true;
+        }
+        if state.frontend.skirmish_shell_state.choose_map_modal.is_some() {
+            use crate::app::frontend::shell_transition::ShellSlideKind;
+            let step = crate::app::shell_main_menu::ClientStep::Leave(
+                ShellSlideKind::ChooseMap,
+                Box::new(|state: &mut AppState| {
+                    Self::close_choose_map_modal(&mut state.frontend)
+                }),
+            );
+            Self::apply_step(state, step);
+            return true;
+        }
+        if state.frontend.skirmish_shell_state.random_map_setup_modal.is_some() {
+            use crate::app::frontend::shell_transition::ShellSlideKind;
+            let step = crate::app::shell_main_menu::ClientStep::Leave(
+                ShellSlideKind::RandomMap,
+                Box::new(|state: &mut AppState| {
+                    Self::cancel_random_map_setup(
+                        state.platform.game_config.as_ref(),
+                        &mut state.frontend,
+                    )
+                }),
+            );
+            Self::apply_step(state, step);
+            return true;
+        }
         if state.frontend.keyboard_dialog.is_some() {
             crate::app::input::keyboard::cancel(state);
             return true;
