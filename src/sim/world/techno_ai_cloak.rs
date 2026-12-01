@@ -420,10 +420,7 @@ fn tick_building_cloak(
 ) {
     let Some((edge, state)) = sim
         .substrate
-        .entities
-        .get_mut(id)
-        .and_then(|entity| entity.cloak.as_mut())
-        .map(|cloak| (cloak.step_building_fade(), cloak.state()))
+        .update_cloak(id, |cloak| (cloak.step_building_fade(), cloak.state()))
     else {
         return;
     };
@@ -506,14 +503,9 @@ fn tick_building_cloak(
         {
             return;
         }
-        let start = sim
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.cloak.as_mut())
-            .map(|cloak| {
-                cloak.start_uncloaking(now, facts.cloaking_speed, facts.cloaking_stages(), false)
-            });
+        let start = sim.substrate.update_cloak(id, |cloak| {
+            cloak.start_uncloaking(now, facts.cloaking_speed, facts.cloaking_stages(), false)
+        });
         if start.is_some_and(|start| start.play_sound) {
             emit_cloak_transition_sound(
                 &sim.substrate,
@@ -540,12 +532,9 @@ fn tick_building_cloak(
     {
         return;
     }
-    let start = sim
-        .substrate
-        .entities
-        .get_mut(id)
-        .and_then(|entity| entity.cloak.as_mut())
-        .map(|cloak| cloak.start_cloaking(now, facts.cloaking_speed, false));
+    let start = sim.substrate.update_cloak(id, |cloak| {
+        cloak.start_cloaking(now, facts.cloaking_speed, false)
+    });
     if start.is_some_and(|start| start.transitioned) {
         start_cloaking_detach(sim, id, rules, effects);
     }
@@ -701,14 +690,11 @@ pub(crate) fn sensor_reevaluate_stock_cloak(
     // mutation. This is the DynamicVector transaction in 0x006F4EB0.
     let reassigned_targeters =
         sensor_targeters_in_native_dispatch_order(&sim.substrate.entities, &sim.fog, id);
-    let start = sim
-        .substrate
-        .entities
-        .get_mut(id)
-        .and_then(|entity| entity.cloak.as_mut())
+    let start = sim.substrate.update_cloak(id, |cloak| {
         // Virtual `StartCloaking +0x460 @ 0x00703770` from the active
         // sensor-count resident callback `0x006F4EB0`, argument zero.
-        .map(|cloak| cloak.start_cloaking(facts.current_frame, facts.cloaking_speed, false));
+        cloak.start_cloaking(facts.current_frame, facts.cloaking_speed, false)
+    });
     if start.is_some_and(|start| start.transitioned) {
         start_cloaking_detach(sim, id, rules, &mut FrameEffects::default());
     }
@@ -964,15 +950,13 @@ pub(crate) fn uncloak_on_sensor_neighbour_after_cell_entry(
             )
         });
     let now = binary_frame as i32;
-    let surfaced = substrate
-        .entities
-        .get_mut(id)
-        .and_then(|entity| entity.cloak.as_mut())
+    let surfaced = substrate.update_cloak(id, |cloak| {
         // `FootClass::PerCellProcess @ 0x004D8829` invokes the `+0xFC`
         // `StartUncloaking(0)` wrapper (`0x00703850`) when a fully cloaked
         // mover enters a cell one of whose eight neighbours holds a
         // non-allied `Sensors=yes` object.
-        .map(|cloak| cloak.start_uncloaking(now, cloaking_speed, cloaking_stages, false));
+        cloak.start_uncloaking(now, cloaking_speed, cloaking_stages, false)
+    });
     if surfaced.is_some_and(|result| result.play_sound) {
         emit_cloak_transition_sound(&*substrate, interner, sounds, id, rules, true);
     }
@@ -1147,9 +1131,7 @@ pub(super) fn tick_stock_cloak_producer(
     }
 
     let frame = sim.session.binary_frame() as i32;
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
-        crate::sim::cloak_disguise::CloakRuntime::install_if_absent(&mut entity.cloak, frame);
-    }
+    sim.substrate.install_cloak_if_absent(id, frame);
     if category == EntityCategory::Structure {
         tick_building_cloak(sim, id, rules, registry, effects);
         return;
@@ -1175,10 +1157,7 @@ pub(super) fn tick_stock_cloak_producer(
     };
     let result = sim
         .substrate
-        .entities
-        .get_mut(id)
-        .and_then(|entity| entity.cloak.as_mut())
-        .map(|cloak| cloak.tick(facts, &mut sim.scenario_rng));
+        .update_cloak(id, |cloak| cloak.tick(facts, &mut sim.scenario_rng));
     if result.is_some_and(|result| result.began_cloaking) {
         start_cloaking_detach(sim, id, rules, effects);
     }

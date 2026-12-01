@@ -95,12 +95,10 @@ pub(super) fn uncloak_cell_contacts(
                 // code1 share this owner.
                 let now = binary_frame as i32;
                 let result = substrate
-                    .entities
-                    .get_mut(id)
-                    .ok_or("cell contact has retired receiver")?
-                    .cloak_mut()
-                    .expect("same contact receiver")
-                    .start_uncloaking(now, speed, stages, false);
+                    .update_cloak(id, |cloak| {
+                        cloak.start_uncloaking(now, speed, stages, false)
+                    })
+                    .expect("same contact receiver");
                 if result.play_sound {
                     let object = substrate
                         .entities

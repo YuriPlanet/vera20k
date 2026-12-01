@@ -4504,11 +4504,9 @@ fn start_uncloaking_for_damage(
     let cloaking_stages = object.map_or(rules.general.cloaking_stages, |object| {
         object.cloaking_stages(rules.general.cloaking_stages)
     });
-    let surfaced = substrate
-        .entities
-        .get_mut(target_id)
-        .and_then(|target| target.cloak_mut())
-        .map(|cloak| cloak.start_uncloaking(now, cloaking_speed, cloaking_stages, false));
+    let surfaced = substrate.update_cloak(target_id, |cloak| {
+        cloak.start_uncloaking(now, cloaking_speed, cloaking_stages, false)
+    });
     if surfaced.is_some_and(|result| result.play_sound) && sound_enabled {
         emit_configured_cloak_sound(&*substrate, &mut *sounds, target_id, rules, object, true);
     }

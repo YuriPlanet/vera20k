@@ -80,13 +80,9 @@ fn self_cloak_reaches_normal_ai_and_restores_the_initial_and_repeat_waits() {
         1,
         "the existing cloak AI consumes the new ability"
     );
-    sim.substrate
-        .entities
-        .get_mut(actor)
-        .unwrap()
-        .cloak_mut()
-        .unwrap()
-        .establish_unlimbo_fully_cloaked();
+    sim.substrate.update_cloak(actor, |cloak| {
+        cloak.establish_unlimbo_fully_cloaked();
+    });
     visit(&mut sim, &rules, actor, 103);
     visit(&mut sim, &rules, actor, 104);
     visit(&mut sim, &rules, actor, 105);

@@ -150,7 +150,7 @@ fn bsub_cruise_launcher_uncloaks_without_same_tick_fire_then_retry_fires() {
     );
 
     // Represent completion of StartUncloaking's ordinary state-3 progression.
-    let cloak = entities.get_mut(1).unwrap().cloak_mut().unwrap();
+    let cloak = entities.get_mut(1).unwrap().cloak_mut_for_test().unwrap();
     cloak.set_state_for_test(0);
     let mut retry = CombatEmit::default();
     resolve_once(

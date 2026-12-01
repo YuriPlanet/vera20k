@@ -1160,13 +1160,10 @@ mod receiver {
                         kind.cloaking_stages(rules.general.cloaking_stages),
                     )
                 });
-            if let Some((speed, stages)) = speed
-                && let Some(cloak) = substrate
-                    .entities
-                    .get_mut(target)
-                    .and_then(|victim| victim.cloak_mut())
-            {
-                cloak.start_uncloaking(session.binary_frame() as i32, speed, stages, true);
+            if let Some((speed, stages)) = speed {
+                substrate.update_cloak(target, |cloak| {
+                    cloak.start_uncloaking(session.binary_frame() as i32, speed, stages, true);
+                });
             }
         }
 

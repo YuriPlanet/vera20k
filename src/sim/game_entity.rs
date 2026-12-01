@@ -2290,12 +2290,6 @@ impl GameEntity {
         self.cloak.as_deref()
     }
 
-    pub(crate) fn cloak_mut(&mut self) -> Option<&mut CloakRuntime> {
-        let _ = self.note_names();
-        self.cloak.as_deref_mut()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn install_cloak(&mut self, cloak: Option<Box<CloakRuntime>>) {
         let _ = self.note_names();
         self.cloak = cloak;
@@ -2307,16 +2301,6 @@ impl GameEntity {
         self.cloak.take()
     }
 
-    pub(crate) fn install_cloak_state(&mut self, current_frame: i32, fully_cloaked: bool) {
-        let _ = self.note_names();
-        CloakRuntime::install(&mut self.cloak, current_frame, fully_cloaked);
-    }
-
-    pub(crate) fn install_cloak_if_absent(&mut self, current_frame: i32) {
-        let _ = self.note_names();
-        CloakRuntime::install_if_absent(&mut self.cloak, current_frame);
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_cloak_for_test(&mut self, cloak: Option<Box<CloakRuntime>>) {
         let _ = self.note_names();
@@ -2325,7 +2309,8 @@ impl GameEntity {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn cloak_mut_for_test(&mut self) -> Option<&mut CloakRuntime> {
-        self.cloak_mut()
+        let _ = self.note_names();
+        self.cloak.as_deref_mut()
     }
 
     #[cfg(any(test, feature = "test-support"))]

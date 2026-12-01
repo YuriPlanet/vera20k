@@ -2331,6 +2331,7 @@ impl Simulation {
         substrate.import_capture_manager_cache(stable_id);
         substrate.import_spawn_manager_cache(stable_id);
         substrate.import_slave_manager_cache(stable_id);
+        substrate.import_cloak_cache(stable_id);
         substrate.import_miner_cache(stable_id);
         // Phobos TechnoExt::InitializeState, hook 0x006F42F7: every Foot
         // requests the owner's existing tech-tree tail for Aux/NegTechnos.
@@ -2897,9 +2898,7 @@ impl Simulation {
         // Only UnitClass owns the direct Unlimbo state write, and it tests the
         // copied runtime Cloakable byte rather than rank-granted CLOAK.
         let fully_cloaked = category == EntityCategory::Unit && intrinsic_cloak && !in_playfield;
-        if let Some(entity) = substrate.entities.get_mut(stable_id) {
-            entity.install_cloak_state(frame, fully_cloaked);
-        }
+        substrate.install_cloak_state(stable_id, frame, fully_cloaked);
     }
 }
 
