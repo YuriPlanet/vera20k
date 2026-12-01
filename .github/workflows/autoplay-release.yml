@@ -37,7 +37,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --release --locked --no-default-features -p vera20k \
+          cargo build --release --locked --no-default-features \
+            -p vera20k -p vera20k-core \
             --bin vera20k --bin autoplay-match
 
       - name: Stage -autoplay assets
@@ -65,7 +66,7 @@ jobs:
             "" \
             "Commit: ${GITHUB_SHA}" \
             "Assets: vera20k-autoplay.exe, autoplay-match-autoplay.exe, SHA256SUMS-autoplay.txt" \
-            "Build: cargo build --release --locked --no-default-features -p vera20k --bin vera20k --bin autoplay-match" \
+            "Build: cargo build --release --locked --no-default-features -p vera20k -p vera20k-core --bin vera20k --bin autoplay-match" \
             "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
           )"
           gh release create "$tag" \
