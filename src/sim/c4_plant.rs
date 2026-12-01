@@ -372,6 +372,7 @@ impl Simulation {
         if !refused {
             if target.building.pending_c4_detonation.pending().is_some() {
                 self.assign_null_destination(id, rules, effects);
+                self.apply_call_follow_ups(rules, effects);
                 Self::rearm_c4_planter(
                     &self.interner,
                     &self.session,

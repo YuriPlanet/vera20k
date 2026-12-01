@@ -3550,6 +3550,7 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), super::FrameAdvanceError> {
         self.assign_null_destination(infantry_id, rules, frame_effects);
+        self.apply_call_follow_ups(rules, frame_effects);
         self.scatter_from_building(infantry_id, building_id, rules, registry, frame_effects)
     }
 

@@ -363,6 +363,7 @@ impl Simulation {
             rules,
         )? {
             self.assign_null_destination(id, rules, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
             return Ok(FootPathOutcome::Returned);
         }
         //4B28F5..4B2917: a null destination returns.
@@ -705,6 +706,7 @@ impl Simulation {
         }
         //4B2D68..4B2DC0: the forced scatter of the refused cell.
         self.scatter_blocked_track_cell(id, (cell.0 as i16, cell.1 as i16), rules, frame_effects);
+        self.apply_call_follow_ups(rules, frame_effects);
         Ok(false)
     }
 
@@ -724,6 +726,7 @@ impl Simulation {
         clear_track_head(actor);
         if actor.navigation.nav_queue().is_empty() {
             self.assign_null_destination(id, rules, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
             return false;
         }
         actor.navigation.stop_moving();
@@ -739,7 +742,10 @@ impl Simulation {
     /// The outer Process stop at a same-cell Cell NavCom (0x4B066C..0x4B06D2)
     /// or a Guard exact destination (0x4B06D5..0x4B0772), Ship twins
     /// 0x69FD13 / 0x69FD7F: NavQueue empty -> SetDestination(NULL, 1), else
-    /// Foot 0x4DF0D0 then the owner's idle entry (vt+0x484). No head write.
+    /// Foot 0x4DF0D0 then the owner's idle entry (vt+0x484), whose answer
+    /// Process drops as it returns: left for the world caller
+    /// ([`crate::sim::world::CallFollowUp::Idle`]), as the null
+    /// destination's stop follow-ups are. No head write.
     pub(super) fn track_navcom_stop(
         &mut self,
         id: u64,
@@ -753,13 +759,7 @@ impl Simulation {
             self.assign_null_destination(id, rules, frame_effects);
         } else {
             actor.navigation.stop_moving();
-            crate::sim::world::enter_idle_mode(
-                self,
-                id,
-                rules,
-                Some(rules.overlay_registry()),
-                frame_effects,
-            );
+            self.substrate.call_follow_ups.idle(id);
         }
     }
 
@@ -865,6 +865,10 @@ impl Simulation {
     ///
     /// A Building takes Building455D50 ([`Self::set_building_destination`]):
     /// it clears an eligible rally ArchiveTarget and never writes Foot NavCom.
+    ///
+    /// What the stops leave for the world ([`crate::sim::world::CallFollowUp`])
+    /// is left for the caller, which applies it right after this returns
+    /// ([`Self::apply_call_follow_ups`]).
     pub(crate) fn assign_null_destination(
         &mut self,
         id: u64,
@@ -910,7 +914,6 @@ impl Simulation {
                     id,
                     rules,
                 );
-                self.apply_call_follow_ups(rules, frame_effects);
             }
             EntityCategory::Aircraft => {
                 foot_null_destination(
@@ -939,7 +942,6 @@ impl Simulation {
                     id,
                     rules,
                 );
-                self.apply_call_follow_ups(rules, frame_effects);
             }
             EntityCategory::Structure => {
                 Self::set_building_destination(&self.interner, &mut self.substrate, id, None, rules)
@@ -1823,15 +1825,16 @@ impl Simulation {
                     // the Chrono Warp's Teleport takes any destination's
                     // coordinate (`0x004D9628`).
                     let coord = coord.expect("accepted Move_To captures target +4C");
-                    self.teleport_move_to(
+                    let moved = self.teleport_move_to(
                         id,
                         coord,
                         rules,
                         is_harvester,
                         Some(rules.overlay_registry()),
                         frame_effects,
-                    )
-                    .unwrap_or_else(|error| {
+                    );
+                    self.apply_call_follow_ups(rules, frame_effects);
+                    moved.unwrap_or_else(|error| {
                         log::debug!("Unit Teleport MoveTo {id}: {error}");
                         false
                     })
@@ -2254,9 +2257,13 @@ impl Simulation {
     ///   ([`Self::balloon_hover_keeps_nav_com`]).
     ///
     /// What the Teleporter arm's and Foot's stops leave for the world (a
-    /// Jumpjet whose search fails destroys itself, Foot's null tail) is
-    /// applied before the setter goes on
-    /// ([`Self::apply_call_follow_ups`]).
+    /// Jumpjet whose search fails destroys itself, Foot's null tail) is left
+    /// for the caller, which applies it right after this returns
+    /// ([`Self::apply_call_follow_ups`]). Sim-scale deviation (the stops,
+    /// [`crate::sim::world::CallFollowUp`]): gamemd applies the Teleporter
+    /// arm's inside its stop, before 0x741E88; here the rest of the setter
+    /// runs first. Only a teleporting Unit whose Jumpjet or Tunnel locomotor
+    /// is still active at its pad leaves one.
     /// Returns whether Foot 0x4D94B0 ran.
     pub(crate) fn set_unit_null_destination(
         &mut self,
@@ -2318,7 +2325,6 @@ impl Simulation {
                 None,
                 rules,
             );
-            self.apply_call_follow_ups(rules, frame_effects);
         }
         let Some(actor) = self.substrate.entities.get_mut(id) else {
             return false;
@@ -2378,7 +2384,6 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
         true
     }
 }

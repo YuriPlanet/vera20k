@@ -268,13 +268,19 @@ impl crate::sim::world::Simulation {
     /// null, clears IsMoving and calls the owner's +0x54C when the byte had
     /// been set (`0x0075AE5B..0x0075AE9A`). Mech (0x005B01A0) stores all three supplied
     /// coordinate words in its head. The other installed classes have the base no-op.
+    ///
+    /// It leaves what its callees leave (`CallFollowUp`: FindSubCellDest's
+    /// crate pickup, the +0x54C callback's) for its world caller, which
+    /// applies them right after this returns. Sim-scale deviation: a crate at
+    /// the forced spot is picked up after the IsMoving clear and the +0x54C
+    /// callback, not before them (the crate deviation: when the host's world
+    /// caller returns).
     pub(crate) fn foot_force_immediate_destination(
         &mut self,
         id: u64,
         coord: Option<DriveCoord>,
         rules: &crate::rules::ruleset::RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<(), String> {
         if let Some(loco) = self
             .substrate
@@ -313,7 +319,6 @@ impl crate::sim::world::Simulation {
             rules,
             registry,
         )?;
-        self.apply_call_follow_ups(rules, frame_effects);
         let Some(loco) = self
             .substrate
             .entities
@@ -326,7 +331,7 @@ impl crate::sim::world::Simulation {
             // With no head, a null MoveTo writes only IsMoving.
             loco.set_walk_destination(None);
             if was_moving {
-                let answer = infantry_pending_deploy_stop_callback(
+                infantry_pending_deploy_stop_callback(
                     self.playfield_bounds(),
                     self.playfield_size_height(),
                     self.object_placement_scope_depth(),
@@ -351,9 +356,7 @@ impl crate::sim::world::Simulation {
                     &self.trigger_runtime,
                     id,
                     rules,
-                );
-                self.apply_call_follow_ups(rules, frame_effects);
-                answer?;
+                )?;
             }
         }
         Ok(())
@@ -949,14 +952,8 @@ mod tests {
                 z: 0,
             }));
         sim.substrate.raw_cell_occupation.mark_ground(7, 5, 0x20);
-        sim.foot_force_immediate_destination(
-            id,
-            Some(DriveCoord::cell(7, 5, 0)),
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
+        sim.foot_force_immediate_destination(id, Some(DriveCoord::cell(7, 5, 0)), &rules, None)
+            .unwrap();
         let actor = sim.substrate.entities.get(id).unwrap();
         assert_eq!(actor.locomotor.as_ref().unwrap().step_head(), None);
     }

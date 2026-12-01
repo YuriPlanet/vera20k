@@ -469,6 +469,7 @@ impl Simulation {
             rules,
         )? {
             self.assign_null_destination(id, rules, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
         } else {
             //75AFEE..75B083: +4F4 precedes a fresh read of physical+48 and
             //the live destination. CloseEnough is independent from code6's
@@ -493,6 +494,7 @@ impl Simulation {
             ) < rules.general.close_enough;
             if close && actor.seldom.tether.partner().is_none() {
                 self.assign_null_destination(id, rules, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
             } else if actor.navigation.path_runtime().retries_left() != 0 {
                 //The test is before the decrement: 1->0 does not run the
                 //exhaustion tail until a later failed Process invocation.
@@ -505,6 +507,7 @@ impl Simulation {
                     .decrement_retries_left();
             } else {
                 self.finish_exhausted_walk_retry(id, rules, frame_effects)?;
+                self.apply_call_follow_ups(rules, frame_effects);
             }
         }
         let actor = self
@@ -595,6 +598,7 @@ impl Simulation {
             )?
         {
             self.assign_null_destination(id, rules, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         //75B18A asks a nonnull target's+4C even when3D5 will then be false.
         let target = self

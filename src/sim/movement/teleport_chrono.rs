@@ -203,7 +203,9 @@ impl Simulation {
                 effects,
             )
             .map_err(|error| error.to_string())?;
-            self.foot_force_immediate_destination(id, Some(coord), rules, registry, effects)?;
+            let forced = self.foot_force_immediate_destination(id, Some(coord), rules, registry);
+            self.apply_call_follow_ups(rules, effects);
+            forced?;
         }
         let terrain = self
             .resolved_terrain
@@ -553,6 +555,7 @@ impl Simulation {
                     entity.set_archive_target(None);
                 }
                 self.assign_null_destination(id, rules, &mut ctx.effects);
+                self.apply_call_follow_ups(rules, &mut ctx.effects);
                 let delay = self
                     .substrate
                     .entities
@@ -596,6 +599,7 @@ impl Simulation {
                     entity.set_archive_target(None);
                 }
                 self.assign_null_destination(id, rules, &mut ctx.effects);
+                self.apply_call_follow_ups(rules, &mut ctx.effects);
                 if let Some(runtime) = self
                     .substrate
                     .entities

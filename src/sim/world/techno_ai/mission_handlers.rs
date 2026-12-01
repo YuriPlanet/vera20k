@@ -2050,6 +2050,7 @@ fn hunt_infantry_arm(
         return;
     } else {
         sim.assign_null_destination(id, rules, &mut ctx.effects);
+        sim.apply_call_follow_ups(rules, &mut ctx.effects);
         sim.approach_target(id, rules, ctx.overlay_registry, &mut ctx.effects);
         return;
     };

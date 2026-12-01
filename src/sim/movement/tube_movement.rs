@@ -306,7 +306,6 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_call_follow_ups(rules, effects);
         answer?;
         self.assign_null_destination(id, rules, effects);
         Ok(true)
@@ -1005,7 +1004,9 @@ impl Simulation {
             let on_bridge = actor.on_bridge();
             actor.position.store_cell_level(level, on_bridge);
         }
-        self.foot_force_immediate_destination(id, None, rules, registry, effects)?;
+        let forced = self.foot_force_immediate_destination(id, None, rules, registry);
+        self.apply_call_follow_ups(rules, effects);
+        forced?;
         if let Some(locomotor) = self
             .substrate
             .entities

@@ -173,6 +173,7 @@ pub(crate) fn issue_order(
     );
     // Queue's same-mission guard keeps the handler and timer on a repeated D.
     sim.assign_null_destination(id, rules, effects);
+    sim.apply_call_follow_ups(rules, effects);
     let _ = sim.assign_target_represented(id, None, rules, effects);
     sim.mission_queue_exact(
         id,

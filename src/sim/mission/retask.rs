@@ -124,6 +124,7 @@ impl Simulation {
     ) {
         let now = self.session.binary_frame();
         self.assign_null_destination(id, rules, frame_effects);
+        self.apply_call_follow_ups(rules, frame_effects);
         let _ = self.assign_target_represented(id, None, rules, frame_effects);
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.set_archive_target(None);

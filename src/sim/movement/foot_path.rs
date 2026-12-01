@@ -1483,6 +1483,7 @@ impl Simulation {
         //Foot 0x4D94B0 -> Walk 0x75ADA0, or Unit 0x741970 -> Foot 0x4D94B0 ->
         //Drive 0x4AFE00 / Ship 0x69F510.
         self.assign_null_destination(id, rules, frame_effects);
+        self.apply_call_follow_ups(rules, frame_effects);
         //4D4149 dispatches the concrete target setter, including an owned
         //Airstrike's cancellation before its TarCom changes.
         self.assign_target_represented(id, None, rules, frame_effects)

@@ -600,6 +600,7 @@ impl Simulation {
                 return Ok(Arrival::Return);
             }
             self.assign_null_destination(id, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
             self.substrate.hover_halt(id);
         } else if code != 0 {
             //514982..5149EA.
@@ -1093,6 +1094,7 @@ impl Simulation {
                 hover_stop_moving(entity);
             }
             self.assign_null_destination(id, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
             return Ok(());
         }
         if path_word(entity, 0).is_some() {
@@ -1139,9 +1141,13 @@ impl Simulation {
             return Ok(());
         }
         if found != FindPathResult::Failed {
-            return self.hover_found_path(id, rules, effects);
+            let answer = self.hover_found_path(id, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
+            return answer;
         }
-        self.hover_failed_path(id, rules, registry, effects)
+        let answer = self.hover_failed_path(id, rules, registry, effects);
+        self.apply_call_follow_ups(rules, effects);
+        answer
     }
 
     /// 0x005168D0..0x00516BCD after a found route.
@@ -1293,6 +1299,7 @@ impl Simulation {
         .map_err(|cause| hover_error(self.session.binary_frame(), self.session.tick(), id, cause))?
         {
             self.assign_null_destination(id, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
             return Ok(());
         }
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -1310,6 +1317,7 @@ impl Simulation {
             && matches!(mission, Some(MissionType::Move | MissionType::AreaGuard))
         {
             self.assign_null_destination(id, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
             if !hover_alive(&self.substrate.entities, id) {
                 return Ok(());
             }
@@ -1328,6 +1336,7 @@ impl Simulation {
         } else {
             //5167D5..51681B: give up, with the retained scold sound.
             self.assign_null_destination(id, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
             if !hover_alive(&self.substrate.entities, id) {
                 return Ok(());
             }
@@ -1490,7 +1499,9 @@ impl Simulation {
                 // 5152D1..51532E: no valid tube. Drop the track, then send
                 // the second null destination through the Foot's class setter.
                 self.hover_drop_track(id, rules, effects);
+                self.apply_call_follow_ups(rules, effects);
                 self.assign_null_destination(id, rules, effects);
+                self.apply_call_follow_ups(rules, effects);
             }
             return Ok(7);
         }
@@ -1544,6 +1555,7 @@ impl Simulation {
             if !in_limbo {
                 if track_survives(&self.substrate.entities, id) {
                     self.hover_drop_track(id, rules, effects);
+                    self.apply_call_follow_ups(rules, effects);
                 }
                 return Ok(7);
             }
@@ -1739,10 +1751,12 @@ impl Simulation {
                         hover_stop_moving(entity);
                     }
                     self.assign_null_destination(id, rules, effects);
+                    self.apply_call_follow_ups(rules, effects);
                     return Ok(7);
                 }
                 //515902..5159E1: scatter the head cell; the head drops.
                 self.scatter_blocked_track_cell(id, cell, rules, effects);
+                self.apply_call_follow_ups(rules, effects);
                 if let Some(hover) = self.substrate.hover_mut(id) {
                     hover.head = None;
                 }

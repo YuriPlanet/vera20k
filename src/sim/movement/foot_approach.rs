@@ -831,6 +831,7 @@ impl Simulation {
             self.assign_target_represented(id, None, rules, frame_effects)
                 .map_err(|e| format!("Approach target clear: {e}"))?;
             self.assign_null_destination(id, rules, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
             return Ok(None);
         }
 
@@ -1286,6 +1287,7 @@ impl Simulation {
             .map_err(|e| format!("Approach fallback destination: {e}"))?;
         } else {
             self.assign_null_destination(id, rules, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         Ok(None)
     }
@@ -1468,7 +1470,9 @@ impl Simulation {
             return Ok(false);
         }
         //4D5F2E..5F5F: Locomotor (+0x674) vt+0x78.
-        self.foot_force_immediate_destination(id, spot, rules, registry, frame_effects)?;
+        let forced = self.foot_force_immediate_destination(id, spot, rules, registry);
+        self.apply_call_follow_ups(rules, frame_effects);
+        forced?;
         Ok(true)
     }
 }

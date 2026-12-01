@@ -670,6 +670,7 @@ impl Simulation {
                 } else {
                     //4B38B3..4B393A: Scatter_Objects(Null, 1, 1, deck).
                     self.scatter_blocked_track_cell(id, cell, rules, &mut call.frame_effects);
+                    self.apply_call_follow_ups(rules, &mut call.frame_effects);
                 }
                 self.substrate.track_first_rejected_tail(id);
                 Ok(false)
@@ -784,6 +785,7 @@ impl Simulation {
         }
         //4B3A3E..4B3A56: SetDestination(NULL, 1).
         self.assign_null_destination(id, rules, &mut call.frame_effects);
+        self.apply_call_follow_ups(rules, &mut call.frame_effects);
         Ok(false)
     }
 
@@ -819,7 +821,9 @@ impl Simulation {
             rules,
         );
         //4B3E27..4B3E65: Unit+534(cell, 1), the crusher's pre-entry scatter.
-        self.track_crusher_pre_scatter(call, cell)?;
+        let scattered = self.track_crusher_pre_scatter(call, cell);
+        self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
+        scattered?;
         let actor = self
             .substrate
             .entities
@@ -878,6 +882,7 @@ impl Simulation {
                         rules,
                     )? {
                         self.assign_null_destination(id, rules, &mut call.frame_effects);
+                        self.apply_call_follow_ups(rules, &mut call.frame_effects);
                     }
                 }
                 second = self
@@ -1143,6 +1148,7 @@ impl Simulation {
                         rules,
                         &mut call.frame_effects,
                     );
+                    self.apply_call_follow_ups(rules, &mut call.frame_effects);
                 }
                 let refused = track_second_refused(
                     self.playfield_bounds(),
@@ -1581,7 +1587,6 @@ impl Simulation {
             true,
             rules,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
     }
 }
 
@@ -1687,7 +1692,6 @@ impl Simulation {
                 false,
                 call.rules,
             );
-            self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
         }
         Ok(())
     }

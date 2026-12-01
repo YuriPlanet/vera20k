@@ -1952,6 +1952,7 @@ impl Simulation {
                 .is_some_and(|entity| entity.navigation.nav_com().is_some());
         if clears_destination {
             self.assign_null_destination(id, rules, &mut ctx.effects);
+            self.apply_call_follow_ups(rules, &mut ctx.effects);
         }
         true
     }

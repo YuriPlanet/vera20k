@@ -755,13 +755,16 @@ impl Simulation {
                 }
                 self.stun(held, UninitContext::new(rules).with_effects(effects));
                 self.assign_null_destination(held, rules, effects);
+                self.apply_call_follow_ups(rules, effects);
             }
             Some(_) => {
                 self.assign_null_destination(held, rules, effects);
+                self.apply_call_follow_ups(rules, effects);
                 if let Some(entity) = self.substrate.entities.get_mut(held) {
                     entity.lift.may_end = true;
                 }
                 self.assign_null_destination(held, rules, effects);
+                self.apply_call_follow_ups(rules, effects);
             }
             None => {}
         }

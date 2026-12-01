@@ -663,9 +663,9 @@ impl Simulation {
                 .expect("a placed Foot has its constructed locomotor");
             locomotor.begin_piggyback(crate::rules::locomotor_type::LocomotorKind::Teleport, frame);
             //65EC30 calls the same Move_To718100 owner before raising271.
-            if let Err(error) =
-                self.teleport_move_to(member, coord, rules, harvester, registry, effects)
-            {
+            let moved = self.teleport_move_to(member, coord, rules, harvester, registry, effects);
+            self.apply_call_follow_ups(rules, effects);
+            if let Err(error) = moved {
                 log::warn!("Chrono reinforcement Move_To: {error}");
             }
             let entity = self

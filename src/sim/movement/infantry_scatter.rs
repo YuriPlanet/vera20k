@@ -1124,6 +1124,7 @@ impl Simulation {
                 )?;
                 let accepted =
                     self.teleport_move_to(id, point, rules, false, registry, frame_effects)?;
+                self.apply_call_follow_ups(rules, frame_effects);
                 let actor = self.substrate.entities.get_mut(id).unwrap();
                 super::DestinationTiming::from_rules(frame, rules).accept(actor);
                 Ok(accepted)

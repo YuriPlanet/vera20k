@@ -59,7 +59,9 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<Option<FootPathRequest>, String> {
         let id = request.entity_id;
-        if self.walk_tube_head(id, rules, registry, frame_effects)? {
+        let tube = self.walk_tube_head(id, rules, registry, frame_effects);
+        self.apply_call_follow_ups(rules, frame_effects);
+        if tube? {
             return Ok(None);
         }
         #[cfg(test)]
@@ -361,6 +363,7 @@ impl Simulation {
                     return Self::walk_retry_admission(&self.session, &mut self.substrate, request);
                 }
                 self.walk_scatter_or_stop(id, cell, rules, frame_effects)?;
+                self.apply_call_follow_ups(rules, frame_effects);
                 Ok(None)
             }
             7 => Self::walk_retry_admission(&self.session, &mut self.substrate, request),
@@ -513,6 +516,7 @@ impl Simulation {
                 self.apply_call_follow_ups(rules, frame_effects);
             } else {
                 self.assign_null_destination(id, rules, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
         } else {
             walk_short_path_receiver(&self.substrate.entities, &self.interner, id, rules)?;
@@ -583,7 +587,6 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_call_follow_ups(rules, frame_effects);
             answer?;
             self.substrate
                 .entities
@@ -617,7 +620,6 @@ impl Simulation {
             true,
             rules,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
         Ok(())
     }
 

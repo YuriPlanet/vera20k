@@ -721,6 +721,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         );
         if result.is_ok() {
             self.sim.assign_null_destination(id, rules, frame_effects);
+            self.sim.apply_call_follow_ups(rules, frame_effects);
         }
         reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
         match result {
@@ -946,6 +947,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         let frame_effects = &mut self.frame_effects;
         publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
         self.sim.assign_null_destination(id, rules, frame_effects);
+        self.sim.apply_call_follow_ups(rules, frame_effects);
         reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
     }
     /// The Jumpjet crash state `0x0054CA90`'s clear of `+0x428`/`+0x42C`

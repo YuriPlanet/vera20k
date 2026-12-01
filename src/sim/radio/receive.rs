@@ -2683,6 +2683,7 @@ fn foot_run_away(sim: &mut Simulation, foot: u64, rules: &RuleSet, effects: &mut
         });
     if aimed_at_contact {
         sim.assign_null_destination(foot, rules, effects);
+        sim.apply_call_follow_ups(rules, effects);
     }
     let mission = |sim: &Simulation| {
         sim.substrate

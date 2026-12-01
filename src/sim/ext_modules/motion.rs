@@ -297,6 +297,7 @@ impl Simulation {
         };
         if step.flags & MoveStep::STOP != 0 {
             self.assign_null_destination(id, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
         }
         if step.flags & MoveStep::FACING != 0
             && let Ok(facing) = u8::try_from(step.facing)

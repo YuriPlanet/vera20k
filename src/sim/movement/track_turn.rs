@@ -96,6 +96,7 @@ impl Simulation {
                 if (rx, ry) == (entity.position.rx(), entity.position.ry()))
         {
             self.track_navcom_stop(id, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
             return Ok(TrackProcessEntry::Return);
         }
         let loco = entity.locomotor.as_ref().unwrap();
@@ -126,6 +127,7 @@ impl Simulation {
             && destination.is_some_and(|dest| dest == current)
         {
             self.track_navcom_stop(id, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
             return Ok(TrackProcessEntry::Return);
         }
         let rotating = entity.body_facing.is_rotating(frame);

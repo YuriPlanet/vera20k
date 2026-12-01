@@ -1826,6 +1826,7 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> Result<Option<bool>, FrameAdvanceError> {
         self.assign_null_destination(id, rules, effects);
+        self.apply_call_follow_ups(rules, effects);
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
@@ -2026,6 +2027,7 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) {
         self.assign_null_destination(id, rules, effects);
+        self.apply_call_follow_ups(rules, effects);
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
@@ -2265,6 +2267,7 @@ impl Simulation {
             rules,
         );
         self.per_cell_range_stop(id, rules, registry, effects);
+        self.apply_call_follow_ups(rules, effects);
         self.dispatch_foot_cell_tag_events(
             id,
             crate::sim::world::UninitContext::new(rules).with_effects(effects),
@@ -2557,7 +2560,6 @@ impl Simulation {
                     id,
                     rules,
                 );
-                self.apply_call_follow_ups(rules, effects);
             }
             _ => {}
         }

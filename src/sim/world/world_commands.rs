@@ -860,6 +860,7 @@ impl Simulation {
                 // an eligible rally ArchiveTarget without touching Foot NavCom;
                 // its native matrix is factory_destination.json.
                 self.assign_null_destination(*entity_id, rules, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
                 // Event Stop4C75F8 invokes virtual+3C8 AFTER its null
                 // destination4C75ED, including the Infantry class effects.
                 let _ = self.assign_target_represented(*entity_id, None, rules, frame_effects);
@@ -891,6 +892,7 @@ impl Simulation {
                     .is_some_and(|object| object.balloon_hover);
                 if balloon {
                     self.assign_null_destination(*entity_id, rules, frame_effects);
+                    self.apply_call_follow_ups(rules, frame_effects);
                     let _ = self.assign_target_represented(*entity_id, None, rules, frame_effects);
                 }
                 // `0x004C762A..0x004C7634`: a spawner's manager drops its

@@ -1305,6 +1305,7 @@ pub(crate) fn try_pending_entry(
             &LiveReadyInputProvider { rules },
         );
         sim.assign_null_destination(id, rules, frame_effects);
+        sim.apply_call_follow_ups(rules, frame_effects);
         if let Some(unit) = sim.substrate.entities.get_mut(id) {
             unit.pending_entry.clear();
         }

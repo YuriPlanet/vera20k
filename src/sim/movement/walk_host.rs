@@ -119,7 +119,6 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_call_follow_ups(rules, effects);
             answer?;
         }
         Ok(())
@@ -342,13 +341,14 @@ impl Simulation {
             if let Some(actor) = self.substrate.entities.get_mut(id) {
                 actor.foot_occupation_enabled.resume();
             }
-            self.finish_walk_navigation(id, rules, effects)
-                .map_err(|cause| crate::sim::world::FrameAdvanceError {
-                    tick: self.session.tick(),
-                    binary_frame: self.session.binary_frame(),
-                    entity_id: id,
-                    cause,
-                })?;
+            let finished = self.finish_walk_navigation(id, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
+            finished.map_err(|cause| crate::sim::world::FrameAdvanceError {
+                tick: self.session.tick(),
+                binary_frame: self.session.binary_frame(),
+                entity_id: id,
+                cause,
+            })?;
         }
         //75BE3C: Per_Cell_Process(2); 75BE42..75BE69 then leaves at 75C1F1
         //for a dead, limboed or falling owner.
@@ -372,13 +372,14 @@ impl Simulation {
                 rules,
             );
         } else {
-            self.finish_walk_navigation(id, rules, effects)
-                .map_err(|cause| crate::sim::world::FrameAdvanceError {
-                    tick: self.session.tick(),
-                    binary_frame: self.session.binary_frame(),
-                    entity_id: id,
-                    cause,
-                })?;
+            let finished = self.finish_walk_navigation(id, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
+            finished.map_err(|cause| crate::sim::world::FrameAdvanceError {
+                tick: self.session.tick(),
+                binary_frame: self.session.binary_frame(),
+                entity_id: id,
+                cause,
+            })?;
         }
         foot_mark_put(
             self.playfield_bounds(),

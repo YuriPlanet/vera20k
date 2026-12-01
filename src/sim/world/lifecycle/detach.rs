@@ -377,6 +377,7 @@ impl Simulation {
         let category = entity.category();
         debug_assert!(category.is_foot());
         self.assign_null_destination(stable_id, context.rules, context.effects());
+        self.apply_call_follow_ups(context.rules, context.effects());
         if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity.clear_live_path_head();
         }
@@ -488,6 +489,7 @@ impl Simulation {
             );
         }
         self.assign_null_destination(stable_id, context.rules, context.effects());
+        self.apply_call_follow_ups(context.rules, context.effects());
         if !self.substrate.entities.contains(stable_id) {
             return;
         }

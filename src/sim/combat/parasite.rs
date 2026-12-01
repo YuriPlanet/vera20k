@@ -542,6 +542,7 @@ impl Simulation {
             // Wasm module `TargetChanged` (`ext_modules::control`).
             self.raise_module_target_changed(rules, effects, owner, before);
             self.assign_null_destination(owner, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
         }
         crate::sim::world::enter_idle_mode(
             self,

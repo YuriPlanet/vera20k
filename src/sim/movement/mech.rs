@@ -301,7 +301,6 @@ mod tests {
         let id = sim
             .spawn_object("MECH", "Americans", 15, 15, 64, &rules)
             .unwrap();
-        let mut effects = FrameEffects::default();
         let initial = DriveCoord::cell(16, 15, 0);
         mech_set_head(
             sim.playfield_bounds(),
@@ -319,14 +318,8 @@ mod tests {
         .unwrap();
         let mut forced = DriveCoord::cell(17, 15, 570);
         forced.x += 37;
-        sim.foot_force_immediate_destination(
-            id,
-            Some(forced),
-            &rules,
-            Some(&registry),
-            &mut effects,
-        )
-        .unwrap();
+        sim.foot_force_immediate_destination(id, Some(forced), &rules, Some(&registry))
+            .unwrap();
         let actor = sim.substrate.entities.get(id).unwrap();
         assert_eq!(actor.locomotor.as_ref().unwrap().step_head(), Some(forced));
         assert_ne!(

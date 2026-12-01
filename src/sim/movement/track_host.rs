@@ -1401,6 +1401,7 @@ impl Simulation {
             //&HeadTo from 4B1BA4. The fresh-step arms scatter the candidate.
             6 => {
                 self.scatter_blocked_track_list(id, target, head_cell, rules, effects);
+                self.apply_call_follow_ups(rules, effects);
                 return Ok(false);
             }
             _ => return Ok(false),
@@ -1849,6 +1850,7 @@ impl Simulation {
             // including retained burst, movement, and Teleporter side effects.
             let _ = self.assign_target_represented(id, None, rules, effects);
             self.assign_null_destination(id, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
         }
         // 0x00738C9D..0x00738CF8: a Unit on Enter (`+0xAC`) whose radio
         // contact 0 is a `Bunker=` building (`+0x16AB`) other than the first
