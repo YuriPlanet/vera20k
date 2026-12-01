@@ -349,8 +349,12 @@ fn an_allied_current_house_without_the_gap_keeps_the_charge_through_the_outage()
 
     sim.make_ally(owner, player, rules, None, FrameEffects::default(), false);
     let deposits = viewers(&sim);
-    assert!(deposits[&owner].active(), "the owner's copy is re-added");
-    assert!(!deposits[&player].active(), "the new ally's copy stays 0");
+    // `gap_viewers()` maps a gap only on the running client's map; the owner
+    // here is a computer House and has no player map, so it has no deposit to
+    // re-add (0x006FB170/0x006FB470 branch on PlayerPtr+0x1F5). What decides
+    // the super-charge is the current human House's copy below, which the
+    // allied-Building sight-only arms leave inactive.
+    assert!(!deposits[&player].active(), "the current House's copy stays 0");
 
     // Native allied-Building branches4ADFB9/4ADE1C refresh sight only.
     // A later map reset/reveal must not activate that client's gap copy.

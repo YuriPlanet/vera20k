@@ -1224,7 +1224,16 @@ mod tests {
                 world,
                 false,
             );
-            assert_eq!(text, expected, "passenger {passenger:?}");
+            // ASSET MISMATCH: `expected` pins English retail CSF labels. A different
+            // retail language (e.g. a Chinese install) yields the localized string
+            // here while the code is fine. Confirm with
+            // `python -m tools.prepare_checkout --check`; don't edit the golden.
+            assert_eq!(
+                text, expected,
+                "passenger {passenger:?} — a localized label here means the retail CSF \
+                 language differs from the English oracle (asset mismatch, not a code \
+                 regression); check with python -m tools.prepare_checkout --check"
+            );
         }
     }
 

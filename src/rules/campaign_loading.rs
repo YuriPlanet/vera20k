@@ -279,7 +279,16 @@ mod tests {
         ] {
             let mut names = CampaignScenarioNames::default();
             names.apply_ini(&mission, filename, &csf);
-            assert_eq!(names.save_title(), expected);
+            // ASSET MISMATCH: `expected` pins English retail CSF titles. A different
+            // retail language (e.g. a Chinese install) yields the localized title
+            // here while the code is fine. Confirm with
+            // `python -m tools.prepare_checkout --check`; don't edit the golden.
+            assert_eq!(
+                names.save_title(), expected,
+                "{filename} — a localized title here means the retail CSF language \
+                 differs from the English oracle (asset mismatch, not a code regression); \
+                 check with python -m tools.prepare_checkout --check"
+            );
         }
     }
 

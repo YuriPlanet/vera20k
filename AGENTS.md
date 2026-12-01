@@ -31,6 +31,11 @@ Push back briefly with evidence; respect informed decisions.
 
 Complete authorized work without routine approval. Resolve discoverable questions;
 ask only for missing authority or consequential, undiscoverable preferences.
+The retail game folder is machine-local and undiscoverable from the repo: before
+the first test run in a checkout, check it with
+`python -m tools.prepare_checkout --check` and ask the user for the folder when
+`RA2_DIR` is unset, not after a suite fails. Failures from missing or mismatched
+retail assets are expected and must be reported as such, not as regressions.
 Research/review alone does not authorize implementation. Preserve scope amendments,
 explicit exclusions and stop instructions across continuations.
 
@@ -225,6 +230,12 @@ Before fixing a bug whose expected behavior is established, first make a focused
 **Debug narrowly.** Rerun failing tests while debugging, then affected coverage.
 Skip `cargo check` when a planned test answers the same question.
 
+- Before the first test run in a checkout: `python -m tools.prepare_checkout --check`.
+  It reports `RA2_DIR`, `ini/` and the `ra2md.csf` language. Ask the user for the
+  game folder if `RA2_DIR` is unset; do not discover this from a failing suite.
+  A CSF hash different from the pinned oracle means the language-sensitive
+  parity tests fail on asset identity, not on code: report the mismatch and
+  leave their goldens alone.
 - Working Rust: start with focused
   `cargo test -p <crate> --lib <module_path>::`, where `<crate>` is the module's crate
   from the split above (`vera20k-core` or `vera20k`).

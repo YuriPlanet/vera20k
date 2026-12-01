@@ -1228,10 +1228,17 @@ mod tests {
             .load_file_from_mix("ra2md.csf")
             .expect("active-YR retail CSF");
         let native = original_trigger_messages();
+        // ASSET MISMATCH: the corpus pins the English retail ra2md.csf. A different
+        // retail language yields a different hash and different trigger labels; that
+        // is an asset mismatch, not a code regression. Compare pinned and actual
+        // hashes with `python -m tools.prepare_checkout --check` before digging in.
         assert_eq!(
             crate::util::sha256::sha256_hex(&selected.bytes),
             native["csf"]["source_sha256"].as_str().unwrap(),
-            "the corpus and production loader must select the same physical CSF"
+            "the corpus and production loader must select the same physical CSF — \
+             an unequal hash means the installed retail language differs from the \
+             English oracle (asset mismatch, not a code regression); check with \
+             python -m tools.prepare_checkout --check"
         );
         let table = crate::assets::csf_file::CsfFile::from_bytes(&selected.bytes).unwrap();
         let rows = native["histories"]

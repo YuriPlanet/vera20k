@@ -95,7 +95,12 @@ class MacNotarizationTests(unittest.TestCase):
                  patch.object(notarize.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
                 with self.assertRaisesRegex(RuntimeError, "signing failed"):
                     with notarize.signing_keychain(root) as keychain:
-                        self.assertEqual(keychain.stat().st_mode & 0o777, 0o600)
+                        # os.open(..., 0o600) is enforced by POSIX. Windows st_mode
+                        # exposes only the read-only bit, so the 0o600 assertion is
+                        # meaningless there; the file still exists and is cleaned up.
+                        if os.name == 'posix':
+                            self.assertEqual(keychain.stat().st_mode & 0o777, 0o600)
+                        self.assertTrue(keychain.is_file())
                         self.assertTrue(all(name not in os.environ for name in fixture))
                         raise RuntimeError("signing failed")
                 self.assertEqual(command.call_args.args[0],

@@ -10,18 +10,24 @@ tests and native oracles read), so a fresh clone or worktree starts without them
 - It then reports what the game, retail tests and native oracles need, and how to
   fix what is missing. Retail tests and oracles read the game folder from the
   `RA2_DIR` environment variable, not from `config.toml`.
+- It also compares the physical `ra2md.csf` with the language pinned by the
+  input oracles. A different retail language (e.g. a Chinese install with the
+  English oracle) makes CSF/text parity tests fail on asset identity, not on
+  code; the report says so explicitly so a failing run is not mistaken for a
+  regression.
 
     python -m tools.prepare_checkout [--ra2-dir GAME_FOLDER]
     python -m tools.prepare_checkout --check      # report only, change nothing
 
 It never replaces an existing file or link. It exits 1 when `config.toml`,
-`RA2_DIR` or `ini/` is not ready; the Python and native-oracle lines are
-informational.
+`RA2_DIR` or `ini/` is not ready; the Python, native-oracle and CSF-language
+lines are informational.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.metadata
 import importlib.util
 import json
@@ -50,6 +56,9 @@ GAME_ARCHIVE = 'ra2md.mix'
 GAME_EXECUTABLE = 'gamemd.exe'
 EXTRACT_INI = 'python -m tools.cargo_run -- build --bin extract-ini'
 RESOLVE_EXTRACT_INI = 'python -m tools.cargo_run --resolve extract-ini --profile debug'
+# Textual input oracles pin one physical retail language through this CSF hash.
+CSF_NAME = 'ra2md.csf'
+CSF_ORACLE = REPO / 'tools' / 'input_oracle' / 'campaign_start.meta.json'
 # The pinned packages of tool tests and native oracles; sidecars record the Unicorn version.
 REQUIREMENTS = REPO / 'tools' / 'requirements-test.txt'
 RA2_DIR_LINE = re.compile(r'(?m)^ra2_dir\s*=.*$')
@@ -74,6 +83,23 @@ def game_folder_problem(folder: Path, for_tests: bool = False) -> str | None:
     if for_tests and not (folder / GAME_EXECUTABLE).is_file():
         return f'{folder} has no {GAME_EXECUTABLE}; retail tests read it'
     return None
+
+
+def oracle_csf_sha256() -> str | None:
+    """The CSF hash the textual input oracles pin, or None if unreadable."""
+    try:
+        value = json.loads(CSF_ORACLE.read_text(encoding='utf-8')).get('csf_sha256')
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return value if isinstance(value, str) and value else None
+
+
+def physical_csf_sha256(folder: Path) -> str | None:
+    """SHA-256 of the game folder's ra2md.csf, or None when it is absent."""
+    path = folder / CSF_NAME
+    if not path.is_file():
+        return None
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def configured_ra2_dir(config: Path) -> tuple[str | None, str | None]:
@@ -198,6 +224,27 @@ def report(root: Path, main: Path) -> tuple[list[str], bool]:
     else:
         problem = game_folder_problem(Path(retail_dir), for_tests=True) if retail_dir else 'set but empty'
         retail = line(problem is None, 'RA2_DIR', problem or retail_dir, 'point RA2_DIR at the game folder')
+        if problem is None:
+            expected = oracle_csf_sha256()
+            actual = physical_csf_sha256(Path(retail_dir))
+            if actual is None:
+                line(False, CSF_NAME, f'missing from {retail_dir}; language-sensitive tests cannot pin the CSF',
+                     f'copy the retail {CSF_NAME} into the game folder')
+            elif expected is None:
+                line(False, CSF_NAME,
+                     f'cannot read the pinned hash from {CSF_ORACLE.relative_to(REPO)}')
+            elif actual != expected:
+                # A different retail language changes every key's text, so tests that pin
+                # English strings fail on the asset identity. Say so plainly: a full-suite
+                # failure here is an asset mismatch, not a code regression.
+                line(False, CSF_NAME,
+                     f'{actual} differs from the oracle {expected}; this retail language is not '
+                     'the pinned English install — CSF/text parity tests fail on asset identity, '
+                     'not on code',
+                     'run the language-sensitive tests with the pinned English install, or report '
+                     'the mismatch instead of changing the golden')
+            else:
+                line(True, CSF_NAME, f'{actual} matches the pinned retail language')
 
     ini = root / INI
     if (ini / 'rulesmd.ini').is_file():

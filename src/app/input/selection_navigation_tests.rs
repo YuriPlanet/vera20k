@@ -405,10 +405,16 @@ fn navigation_csf(histories: &[CombatantHistory]) -> Option<crate::assets::csf_f
         .bytes;
     let sha = crate::util::sha256::sha256_hex(&bytes);
     for history in histories {
+        // ASSET MISMATCH: the corpus pins the English retail ra2md.csf. A different
+        // retail language installs a different physical CSF, so this identity check
+        // fails on assets, not on code. Run `python -m tools.prepare_checkout --check`
+        // to see the pinned and actual hashes before treating this as a regression.
         assert_eq!(
             history.csf_sha256.as_deref(),
             Some(sha.as_str()),
-            "{}: physical language identity",
+            "{}: physical language identity — an unequal hash here means the retail CSF \
+             does not match the English oracle (asset mismatch, not a code regression); \
+             check with python -m tools.prepare_checkout --check",
             history.id
         );
     }

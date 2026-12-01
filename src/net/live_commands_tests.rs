@@ -2624,8 +2624,12 @@ fn three_udp_clients_recover_a_retained_frontier_across_a_timing_shrink() {
         if link.hold && saw_backpressure && saw_incomplete_frontier && !link.held.is_empty() {
             link.release();
         }
+        // The boundary clock is wall-driven (1000 + elapsed/16) and this test must
+        // reach frame 400 before it can inject its frame-325 fault. Debug builds on
+        // slower machines need more than 20 real seconds for those frames; keep the
+        // frame-driven assertions below strict and only widen the wall-clock guard.
         assert!(
-            started.elapsed() < Duration::from_secs(20),
+            started.elapsed() < Duration::from_secs(90),
             "heterogeneous exchange stalled: frames={:?}, local={:?}, waits={:?}, sending={:?}, peers={:?}, held={}, lost={:?}, retry={}, pressure={}, frontier={}",
             worlds.each_ref().map(|sim| sim.session().binary_frame()),
             worlds
