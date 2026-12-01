@@ -359,14 +359,30 @@ impl Simulation {
     fn fold_state(&self, hasher: &mut impl Hasher) {
         let mut fog_digests = Vec::new();
         parallel::alongside(
-            || fog_digests = self.fog_digests(),
-            || self.fold_before_fog(hasher),
+            || {
+                #[cfg(feature = "unit-ai-split")]
+                let _g = crate::sim::world::hash_profile::Guard::new(
+                    crate::sim::world::hash_profile::FOG_DIGESTS,
+                );
+                fog_digests = self.fog_digests();
+            },
+            || {
+                #[cfg(feature = "unit-ai-split")]
+                let _g = crate::sim::world::hash_profile::Guard::new(
+                    crate::sim::world::hash_profile::BEFORE_FOG,
+                );
+                self.fold_before_fog(hasher)
+            },
         );
         let entities: Vec<_> = self.substrate.entities.values().collect();
         let mut entity_digests = Vec::new();
         let mut cells_or_entities_retain_dummy = false;
         parallel::alongside(
             || {
+                #[cfg(feature = "unit-ai-split")]
+                let _g = crate::sim::world::hash_profile::Guard::new(
+                    crate::sim::world::hash_profile::ENTITY_DIGESTS,
+                );
                 entity_digests =
                     self::entity_digests(&self.substrate.entities, &self.session, &entities);
                 cells_or_entities_retain_dummy =
@@ -374,6 +390,10 @@ impl Simulation {
                         || entities_target_dummy(self.map.resolved_terrain.as_ref(), &entities);
             },
             || {
+                #[cfg(feature = "unit-ai-split")]
+                let _g = crate::sim::world::hash_profile::Guard::new(
+                    crate::sim::world::hash_profile::FOG_THROUGH_PROJECTILES,
+                );
                 fold_fog_through_projectiles(
                     &self.interner,
                     &self.fog,
