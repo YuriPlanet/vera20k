@@ -1337,6 +1337,51 @@ fn spawn_manager_table_owns_writes_and_rebuilds_the_entity_cache() {
     );
 }
 
+/// A pass restarts the update timer, so the entity cache copy after it runs
+/// every 10 frames; it writes into the cached slot buffer.
+#[test]
+fn an_ai_pass_copies_into_the_cached_slot_buffer() {
+    let rules = make_spawner_rules();
+    let mut sim = Simulation::new();
+    let v3 = sim
+        .spawn_object("V3", "Soviet", 10, 10, 0, &rules)
+        .expect("spawn V3");
+    sim.substrate
+        .update_spawn_manager(v3, |manager| manager.update_timer = CdTimer::default());
+    let cached_slots = |sim: &Simulation| {
+        sim.substrate
+            .entities
+            .get(v3)
+            .and_then(|entity| entity.spawn_manager())
+            .expect("the derived cache remains installed")
+            .slots
+            .as_ptr()
+    };
+    let before = cached_slots(&sim);
+
+    spawn_manager_ai(
+        &mut sim,
+        &rules,
+        v3,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+
+    let manager = sim.substrate.spawn_manager(v3).expect("manager");
+    assert_ne!(manager.update_timer, CdTimer::default(), "the pass ran");
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(v3)
+            .and_then(|entity| entity.spawn_manager()),
+        Some(manager)
+    );
+    assert_eq!(
+        cached_slots(&sim),
+        before,
+        "the copy reuses the slot buffer"
+    );
+}
+
 #[test]
 fn spawn_manager_state_contributes_to_the_state_hash() {
     // The hash folds the pool only when present, so prove the presence and the
