@@ -55,10 +55,11 @@ impl PresentationAtlasJob {
     pub(crate) fn poll(
         &mut self,
         gpu: &GpuContext,
+        batch: &BatchRenderer,
         presentation: &mut crate::app::loading::init::PresentationLoadAssets,
     ) -> anyhow::Result<bool> {
         if let Some(sprite) = &mut self.sprite
-            && let Poll::Ready(atlas) = sprite.poll(&gpu.device, &gpu.queue)?
+            && let Poll::Ready(atlas) = sprite.poll(&gpu.device, &gpu.queue, batch)?
         {
             presentation.sprite_atlas = atlas;
             self.sprite = None;

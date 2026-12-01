@@ -4216,19 +4216,86 @@ enum ShpRaster {
 }
 
 impl ShpRasterWork {
-    pub(crate) fn render(self) -> ShpRasterOutput {
-        let Self {
-            keys,
-            mut sources,
-            render_palettes,
-            mut rows,
-            harvest_overlay,
-            max_rows,
-        } = self;
+    /// Keys still queued for drawing.
+    pub(crate) fn pending(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// Draw at most `max` queued keys and leave the rest for the next call.
+    ///
+    /// The palette rows stay on the work so every chunk resolves through the
+    /// same rows; the chunk hands back a copy for the atlas to upload. This is
+    /// what bounds a map-load build's peak: one chunk's pixels are alive at a
+    /// time instead of every frame the world can draw.
+    pub(crate) fn draw_next(&mut self, max: usize) -> Result<Option<DrawnShpSprites>, String> {
+        let take = self.keys.len().min(max);
+        let chunk: Vec<ShpRasterKey> = self.keys.drain(..take).collect();
+        let (mut rendered, mut unrenderable) = self.draw_keys(chunk)?;
+        if self.keys.is_empty()
+            && let Some((palette, data)) = self.harvest_overlay.take()
+        {
+            let sprites = render_harvest_overlay_frames(&palette, data, &mut self.rows);
+            if !sprites.is_empty() {
+                log::info!("Rendered {} harvest overlay frames", sprites.len());
+                rendered.extend(sprites);
+            }
+        }
+        if rendered.is_empty() && unrenderable.is_empty() {
+            return Ok(None);
+        }
+        self.check_rows()?;
+        Ok(Some((rendered, unrenderable, self.rows.clone())))
+    }
+
+    /// Every frame the work holds, in one go: the synchronous growth caller
+    /// and the wasm path read the whole build at once.
+    pub(crate) fn render(mut self) -> ShpRasterOutput {
+        let keys = std::mem::take(&mut self.keys);
+        let (mut rendered, unrenderable) = match self.draw_keys(keys) {
+            Ok(drawn) => drawn,
+            Err(failure) => return ShpRasterOutput(ShpRaster::Abandoned(failure)),
+        };
+        if let Some((palette, data)) = self.harvest_overlay.take() {
+            let sprites = render_harvest_overlay_frames(&palette, data, &mut self.rows);
+            if !sprites.is_empty() {
+                log::info!("Rendered {} harvest overlay frames", sprites.len());
+                rendered.extend(sprites);
+            }
+        }
+        if let Err(failure) = self.check_rows() {
+            return ShpRasterOutput(ShpRaster::Abandoned(failure));
+        }
+        ShpRasterOutput(ShpRaster::Drawn {
+            rendered,
+            unrenderable,
+            rows: self.rows,
+        })
+    }
+
+    fn check_rows(&self) -> Result<(), String> {
+        if self.rows.colors.len() > self.max_rows as usize {
+            return Err(format!(
+                "SHP atlas requires {} palette rows; device supports {}",
+                self.rows.colors.len(),
+                self.max_rows,
+            ));
+        }
+        Ok(())
+    }
+
+    /// Draw one slice of the queue, keeping the palette rows registered so the
+    /// next slice adds to the same table.
+    fn draw_keys(
+        &mut self,
+        keys: Vec<ShpRasterKey>,
+    ) -> Result<(Vec<RenderedShpSprite>, Vec<ShpSpriteKey>), String> {
         let mut rendered: Vec<RenderedShpSprite> = Vec::with_capacity(keys.len());
         let mut unrenderable: Vec<ShpSpriteKey> = Vec::new();
         // Only the current type's decoded file is held.
         let mut decoded: Option<(usize, Option<ShpSource>)> = None;
+        let sources = &mut self.sources;
+        let render_palettes = &self.render_palettes;
+        let rows = &mut self.rows;
         for raster in keys {
             if decoded
                 .as_ref()
@@ -4248,41 +4315,21 @@ impl ShpRasterWork {
                         &render_palettes[raster.palette],
                         &raster.key,
                         raster.infantry,
-                        &mut rows,
+                        rows,
                     )
                 });
             match sprite {
                 Some(sprite) => rendered.push(sprite),
                 None if raster.required => {
-                    return ShpRasterOutput(ShpRaster::Abandoned(format!(
+                    return Err(format!(
                         "bound cell-drawer animation [{}] frame {} failed SHP rendering",
                         raster.key.type_id, raster.key.frame
-                    )));
+                    ));
                 }
                 None => unrenderable.push(raster.key),
             }
         }
-
-        if let Some((palette, data)) = harvest_overlay {
-            let sprites = render_harvest_overlay_frames(&palette, data, &mut rows);
-            if !sprites.is_empty() {
-                log::info!("Rendered {} harvest overlay frames", sprites.len());
-                rendered.extend(sprites);
-            }
-        }
-
-        if rows.colors.len() > max_rows as usize {
-            return ShpRasterOutput(ShpRaster::Abandoned(format!(
-                "SHP atlas requires {} palette rows; device supports {}",
-                rows.colors.len(),
-                max_rows,
-            )));
-        }
-        ShpRasterOutput(ShpRaster::Drawn {
-            rendered,
-            unrenderable,
-            rows,
-        })
+        Ok((rendered, unrenderable))
     }
 
     /// Draw on a worker thread, which sends the output once and ends; the
