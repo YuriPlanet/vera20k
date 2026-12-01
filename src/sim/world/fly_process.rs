@@ -278,7 +278,8 @@ impl Simulation {
         {
             self.complete_fly_phase(id, rules, registry, frame_effects);
         }
-        self.fly_playfield_latch(id, rules, frame_effects);
+        self.fly_playfield_latch(id);
+        self.apply_call_follow_ups(rules, frame_effects);
         stats
     }
 }
@@ -1011,27 +1012,12 @@ impl Simulation {
 
     /// `0x004CD510`, after the phase transitions: a Location in the playfield
     /// (`MapClass::IsCoordInPlayfield @ 0x005785F0`) sets `+0x3D5`. Outside
-    /// it, a retreating owner (vt+0x184 Retreat) leaves the map: each
-    /// passenger, taken from the head (`CargoClass::RemoveFirstPassenger @
-    /// 0x00473430`), marks its team leaving the map (`+0x82`) and is deleted
-    /// (vt+0x20); the owner's team is marked too, then Stun (vt+0x3A0,
-    /// `FootClass::Stun @ 0x004D5660`) and UnInit (vt+0xF8). Without MapClass
-    /// authority (headless fixtures) nothing happens.
-    ///
-    /// Before Team/teardown, a qualifying Civilian passenger sets its own
-    /// House's CiviliansEvacuated byte (4CD580..4CD58F), later read by
-    /// event18. Source: original gamemd.exe instructions.
-    ///
-    /// RESIDUAL: each passenger is deleted at once (`0x004CD5AE`); VERA
-    /// UnInits it, which announces the same expiry but removes the object at
-    /// the frame's end. Trigger: the same retreat with passengers. Effect:
-    /// none observed, as nothing reads a cargo passenger in between.
-    fn fly_playfield_latch(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    /// it, a retreating owner (vt+0x184 Retreat) leaves the map
+    /// ([`Self::fly_retreat_teardown`]), which is left for the world caller
+    /// ([`CallFollowUp::FlyRetreatTeardown`](super::CallFollowUp)); Process
+    /// returns right after this. Without MapClass authority (headless
+    /// fixtures) nothing happens.
+    fn fly_playfield_latch(&mut self, id: u64) {
         let Some(bounds) = *self.playfield_bounds else {
             return;
         };
@@ -1054,9 +1040,34 @@ impl Simulation {
                 .enter();
             return;
         }
-        if !retreat {
-            return;
+        if retreat {
+            self.substrate
+                .call_follow_ups
+                .push(super::CallFollowUp::FlyRetreatTeardown { id });
         }
+    }
+
+    /// A retreating Fly object past the playfield's edge leaves the map
+    /// (`0x004CD580..0x004CD5E8`): each passenger, taken from the head
+    /// (`CargoClass::RemoveFirstPassenger @ 0x00473430`), marks its team
+    /// leaving the map (`+0x82`) and is deleted (vt+0x20); the owner's team
+    /// is marked too, then Stun (vt+0x3A0, `FootClass::Stun @ 0x004D5660`)
+    /// and UnInit (vt+0xF8).
+    ///
+    /// Before Team/teardown, a qualifying Civilian passenger sets its own
+    /// House's CiviliansEvacuated byte (4CD580..4CD58F), later read by
+    /// event18. Source: original gamemd.exe instructions.
+    ///
+    /// RESIDUAL: each passenger is deleted at once (`0x004CD5AE`); VERA
+    /// UnInits it, which announces the same expiry but removes the object at
+    /// the frame's end. Trigger: the same retreat with passengers. Effect:
+    /// none observed, as nothing reads a cargo passenger in between.
+    pub(crate) fn fly_retreat_teardown(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
         let mut context = super::UninitContext::new(rules).with_effects(frame_effects);
         while let Some((passenger, _)) = self
             .substrate

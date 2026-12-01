@@ -1198,12 +1198,11 @@ pub(crate) fn construct_natural_particle_system(
 impl Simulation {
     /// UpdateCloak's fade-out end (`0x00454E7F..0x00454E9E`): a set `+0x30C`
     /// system is deleted at once through its vt+0x20 with 1, and the link is
-    /// cleared.
-    pub(crate) fn delete_natural_particle_system(
-        &mut self,
-        building_id: u64,
-        context: crate::sim::world::UninitContext<'_>,
-    ) {
+    /// cleared. The delete is left for the world caller
+    /// ([`CallFollowUp::DeleteParticleSystem`](crate::sim::world::CallFollowUp)),
+    /// which applies it when the cloak step returns; nothing in between reads
+    /// the system.
+    pub(crate) fn delete_natural_particle_system(&mut self, building_id: u64) {
         let Some(system) = self
             .substrate
             .entities
@@ -1212,7 +1211,9 @@ impl Simulation {
         else {
             return;
         };
-        self.delete_particle_system_now(system, context);
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::DeleteParticleSystem { id: system });
         if let Some(entity) = self.substrate.entities.get_mut(building_id) {
             entity.building.natural_particle_system.forget();
         }

@@ -553,6 +553,39 @@ pub(crate) enum CallFollowUp {
     /// `left_team`, it follows the idle and team tail its Remove_Member
     /// (`0x6EA870`) left, as in gamemd.
     FindPathFailureTail { id: u64, left_team: bool },
+    /// `ObjectClass::UnInit` (`0x005F65F0`, vtable `+0xF8`,
+    /// [`Simulation::uninit_with_context`]) its callee made on `id` as its
+    /// last act. `effects` is whether the call passed the frame's effects (a
+    /// particle's or a smudge's retirement passes none).
+    UnInit { id: u64, effects: bool },
+    /// The scalar destructor of a never-Fired Bullet (`Release 0x0046AFF0`
+    /// to `0x0046B5C0`, [`Simulation::finalize_and_remove_common`]) its
+    /// callee made on `id` as its last act.
+    DestroyBullet { id: u64 },
+    /// The scalar destructor of a constructed object that never left limbo
+    /// ([`Simulation::discard_constructed_limbo`]), which its callee made on
+    /// `id` before it returned.
+    DiscardConstructed { id: u64 },
+    /// The retirement of a done and empty particle system at the end of its
+    /// AI (`0x0062FDC7..0x0062FDE7`, [`Simulation::retire_particle_system`]).
+    RetireParticleSystem { id: u64 },
+    /// The deletion of a Building's natural particle system at UpdateCloak's
+    /// fade-out end (`0x00454E7F..0x00454E9E`, vtable `+0x20`,
+    /// [`Simulation::delete_particle_system_now`]).
+    DeleteParticleSystem { id: u64 },
+    /// StartCloaking's world half (`0x00703770`, its Detach_All and
+    /// deselect, [`start_cloaking_detach`](super::techno_ai_cloak)) that a
+    /// Building's cloak step made on `id`.
+    StartCloakingDetach { id: u64 },
+    /// The cloak-field entry arm of the sensor callback (`0x006F4F3A..
+    /// 0x006F5085`, [`cloak_field_entry`](super::techno_ai_cloak)) for `id`,
+    /// which a sensor walk found in its owner's cloak field; `registry` is
+    /// whether the walk read the match's overlay types.
+    CloakFieldEntry { id: u64, registry: bool },
+    /// A retreating Fly object's exit off the playfield (`0x004CD580..
+    /// 0x004CD5E8`, [`Simulation::fly_retreat_teardown`]): its passengers'
+    /// and its own teardown.
+    FlyRetreatTeardown { id: u64 },
 }
 
 /// One damage call a callee leaves for its world caller
@@ -664,8 +697,9 @@ impl CallFollowUp {
     /// What the dead rule weighs: the object a note acts for or on, and the
     /// object it targets. `None` for a note that keeps books whoever lives
     /// (damage, light, a Tag, a refund, tech, a raid's end, a team's
-    /// removals and factory books) and for a bullet already fired; a Limbo,
-    /// owner change or team join acts on its object.
+    /// removals and factory books), for a bullet already fired and for the
+    /// destruction of a Bullet, a never-placed object or a particle system; a
+    /// Limbo, owner change, team join or UnInit acts on its object.
     fn acted_on(&self) -> Option<(u64, Option<u64>)> {
         match *self {
             Self::SelfDestruct { id, .. }
@@ -698,7 +732,11 @@ impl CallFollowUp {
             | Self::FindPathFailureTail { id, .. }
             | Self::Limbo { id }
             | Self::ChangeOwner { id, .. }
-            | Self::TeamAdd { id, .. } => Some((id, None)),
+            | Self::TeamAdd { id, .. }
+            | Self::UnInit { id, .. }
+            | Self::StartCloakingDetach { id }
+            | Self::CloakFieldEntry { id, .. }
+            | Self::FlyRetreatTeardown { id } => Some((id, None)),
             Self::BuildingHitTail { id, source } => Some((id, Some(source))),
             Self::AircraftDestination { id, target } | Self::Destination { id, target, .. } => {
                 Some((id, target.and_then(NavTargetRef::object_id)))
@@ -719,7 +757,11 @@ impl CallFollowUp {
             | Self::FactoryQueues { .. }
             | Self::SettleAbandoned { .. }
             | Self::DeleteFactory { .. }
-            | Self::AdmitBullet { .. } => None,
+            | Self::AdmitBullet { .. }
+            | Self::DestroyBullet { .. }
+            | Self::DiscardConstructed { .. }
+            | Self::RetireParticleSystem { .. }
+            | Self::DeleteParticleSystem { .. } => None,
         }
     }
 }
@@ -1333,6 +1375,40 @@ impl Simulation {
                     {
                         log::debug!("{id} Find_Path failure tail: {cause}");
                     }
+                }
+                CallFollowUp::UnInit { id, effects } => {
+                    let context = super::UninitContext::new(rules);
+                    if effects {
+                        self.uninit_with_context(id, context.with_effects(frame_effects));
+                    } else {
+                        self.uninit_with_context(id, context);
+                    }
+                }
+                CallFollowUp::DestroyBullet { id } => self.finalize_and_remove_common(
+                    id,
+                    super::UninitContext::new(rules).with_effects(frame_effects),
+                    1,
+                ),
+                CallFollowUp::DiscardConstructed { id } => {
+                    let _ = self.discard_constructed_limbo(id, rules, frame_effects);
+                }
+                CallFollowUp::RetireParticleSystem { id } => self.retire_particle_system(
+                    id,
+                    super::UninitContext::new(rules).with_effects(frame_effects),
+                ),
+                CallFollowUp::DeleteParticleSystem { id } => self.delete_particle_system_now(
+                    id,
+                    super::UninitContext::new(rules).with_effects(frame_effects),
+                ),
+                CallFollowUp::StartCloakingDetach { id } => {
+                    super::techno_ai_cloak::start_cloaking_detach(self, id, rules, frame_effects);
+                }
+                CallFollowUp::CloakFieldEntry { id, registry } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    let _ = super::techno_ai_cloak::cloak_field_entry(self, id, rules, registry);
+                }
+                CallFollowUp::FlyRetreatTeardown { id } => {
+                    self.fly_retreat_teardown(id, rules, frame_effects);
                 }
             }
             self.substrate

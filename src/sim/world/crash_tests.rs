@@ -472,7 +472,7 @@ fn aircraft_drop_landing_uses_original_wheel_controls() {
 fn magnetron_temporary_bullet_state_matches_original_construction() {
     use crate::sim::native_identity::NativeUniqueIdCursor;
     use crate::sim::projectile::{ProjectileCoord, ProjectilePayload, ProjectileTarget};
-    use crate::sim::world::{FrameEffects, UninitContext};
+    use crate::sim::world::UninitContext;
     let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
     };
@@ -601,7 +601,8 @@ fn magnetron_temporary_bullet_state_matches_original_construction() {
                     expected["after_detonate"]["source"].is_null()
                 );
             }
-            sim.destroy_unfired_projectile(id, &rules, &mut FrameEffects::default());
+            sim.destroy_unfired_projectile(id);
+            sim.apply_call_follow_ups_for_test(&rules);
             assert!(sim.projectiles.get(id).is_none());
             assert!(!sim.substrate.logic.as_slice().contains(&id));
             assert_eq!(sim.substrate.display.layer_of(id), None);
@@ -767,7 +768,8 @@ fn magnetron_temporary_bullet_tails_match_original_rng_lights_and_ids() {
             sim.scenario_rng.native_state_hex(),
             expected["rng_after"]["scenario"]
         );
-        sim.destroy_unfired_projectile(id, &rules, &mut FrameEffects::default());
+        sim.destroy_unfired_projectile(id);
+        sim.apply_call_follow_ups_for_test(&rules);
         assert!(sim.projectiles.get(id).is_none());
     }
     assert_eq!(sim.substrate.anims.len(), native_anims.len());

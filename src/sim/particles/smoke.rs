@@ -158,7 +158,8 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
             .get_mut(id)
             .and_then(|sys| sys.remove_expired_child(p.stable_id()))
         {
-            sim.retire_particle(particle, rules);
+            sim.retire_particle(particle);
+            sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         }
     }
 

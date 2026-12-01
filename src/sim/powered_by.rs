@@ -432,6 +432,7 @@ impl Simulation {
                 }
                 Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, false);
                 self.set_building_stuff_enabled(id, false, rules);
+                self.apply_call_follow_ups(rules, effects);
                 if radar_provider {
                     self.power_states.house_mut(owner).recheck_radar();
                 }
@@ -560,6 +561,7 @@ impl Simulation {
             Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, false);
             if has_power {
                 self.set_building_stuff_enabled(id, true, rules);
+                self.apply_call_follow_ups(rules, effects);
             }
             if radar_provider {
                 self.power_states.house_mut(owner).recheck_radar();

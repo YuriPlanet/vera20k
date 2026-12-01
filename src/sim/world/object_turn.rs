@@ -2211,7 +2211,8 @@ impl Simulation {
         // AircraftClass::AI after FootClass::AI: past the map's edge the
         // aircraft may be removed (`0x00414F47..0x00414FDE`), ending its AI.
         if category == Some(EntityCategory::Aircraft) {
-            if sim.remove_aircraft_off_map(stable_id, rules, &mut object_ctx.effects) {
+            if sim.remove_aircraft_off_map(stable_id, rules) {
+                sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
                 return Ok(outcome);
             }
             // Aircraft414FDF..415046 follows removal, before its Ready/Commence.

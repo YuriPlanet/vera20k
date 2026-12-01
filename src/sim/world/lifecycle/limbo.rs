@@ -693,6 +693,7 @@ impl Simulation {
         // An airborne old-only fringe can survive this native removal.
         if first_foot_limbo {
             self.remove_unit_sensors_at_current(stable_id, rules, context.registry());
+            self.apply_call_follow_ups(rules, context.effects());
         }
         self.substrate
             .release_foot_air_tracker_before_limbo(stable_id);
@@ -915,6 +916,7 @@ impl Simulation {
         // BuildingClass::Limbo @ 0x00445880 keeps its separate array and
         // disguise removals; Foot's sensor receiver ran in its prelude.
         self.remove_building_sensor_before_limbo(stable_id, context.rules(), context.registry());
+        self.apply_call_follow_ups(context.rules(), context.effects());
         // Dead and InLimbo are independent native state. TechnoClass::Limbo
         // still reaches ObjectClass::Conceal for a stored dead object; the
         // latter's InLimbo branch alone decides whether Conceal is a no-op.

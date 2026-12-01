@@ -352,6 +352,7 @@ impl Simulation {
         // right after that arm.
         if rules.ares() && operational {
             self.update_ares_sensor_array(id, rules, registry);
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         // The `0x004549B0` off edge frees a Psychic Tower's captives
         // (`0x00454B3D`) before its gap and power slots.
@@ -365,6 +366,7 @@ impl Simulation {
             // Ares hook454B5F (10016E30) on the off edge.
             if rules.ares() {
                 self.update_ares_sensor_array(id, rules, registry);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
         }
         if let Some((_, radius)) = gap_operational_state(

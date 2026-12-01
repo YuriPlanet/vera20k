@@ -35,6 +35,7 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::production::ProductionState;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
@@ -364,6 +365,7 @@ pub(crate) fn enqueue_selected<'k>(
             held_start,
         )
         .expect("validated StartProduction type must construct one Techno");
+        sim.apply_call_follow_ups(rules, effects);
     }
     Ok(())
 }
@@ -443,7 +445,10 @@ pub(super) fn start_active_production(
         .edit_factories()
         .link_active_entity(holder, stable_id, start_price);
     if linked != Some(stable_id) {
-        let _ = sim.discard_constructed_limbo(stable_id, rules, effects);
+        // The world caller discards it when this returns.
+        sim.substrate
+            .call_follow_ups
+            .push(CallFollowUp::DiscardConstructed { id: stable_id });
         return None;
     }
     sim.substrate
@@ -1171,6 +1176,7 @@ pub fn complete_held_building_for_test(
         false,
     )
     .expect("the fixture constructs its object at StartProduction");
+    sim.apply_call_follow_ups(rules, &mut FrameEffects::default());
     assert!(
         sim.production
             .factories_mut()
@@ -1197,14 +1203,16 @@ pub(in crate::sim) fn construct_active_factory_fixture(
     category: ProductionCategory,
     type_id: InternedId,
 ) -> Option<u64> {
-    start_active_production(
+    let started = start_active_production(
         sim,
         rules,
         FactoryHolder::House(owner, category),
         type_id,
         &mut FrameEffects::default(),
         false,
-    )
+    );
+    sim.apply_call_follow_ups(rules, &mut FrameEffects::default());
+    started
 }
 
 /// HouseUpdateFactoryQueue509140, synchronously called by the represented

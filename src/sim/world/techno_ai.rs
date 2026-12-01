@@ -1634,6 +1634,7 @@ fn techno_ai_shell(
             // after Update's IsAlive test.
             if rules.ares() && ai_alive(&sim.substrate, id) {
                 sim.update_ares_sensor_array(id, rules, ctx.overlay_registry);
+                sim.apply_call_follow_ups(rules, &mut ctx.effects);
             }
             building_missions::gattling_idle(
                 &sim.interner,
@@ -1731,7 +1732,8 @@ fn techno_ai_shell(
                                     cell_rx,
                                     cell_ry,
                                 },
-                            )
+                            );
+                            sim.apply_call_follow_ups(rules, &mut super::FrameEffects::default());
                         },
                         context.effects(),
                     );

@@ -778,10 +778,12 @@ impl Simulation {
         // FootChangeOwner4DBEFB removes at the current cell before its
         // Techno delegate, including the same-owner refusal at7014A0.
         self.remove_unit_sensors_at_current(stable_id, rules, registry);
+        self.apply_call_follow_ups(rules, effects);
         if old_owner == new_owner {
             // Foot4DBFB7 restores the current owner's circle on failure;
             // it does not replace LastMapCoords in this arm.
             self.add_unit_sensors_at_current(stable_id, rules, registry);
+            self.apply_call_follow_ups(rules, effects);
             return;
         }
         // `BuildingClass::ChangeOwner` first (`0x00448277..0x0044828E`): a
@@ -838,6 +840,7 @@ impl Simulation {
         // active sensor array for the old owner before the gap removal.
         if rules.ares() && category == EntityCategory::Structure {
             self.ares_sensor_array_dispatch(stable_id, false, rules, registry);
+            self.apply_call_follow_ups(rules, effects);
         }
         if category == EntityCategory::Structure {
             //448260: gap removal precedes ordinary sight release and owner
@@ -1447,6 +1450,7 @@ impl Simulation {
             // array for the new owner before448C69's primary factory.
             if rules.ares() {
                 self.ares_sensor_array_dispatch(stable_id, true, rules, registry);
+                self.apply_call_follow_ups(rules, effects);
             }
             crate::sim::production::initialize_factory_primary(
                 self.playfield_bounds(),
@@ -1499,6 +1503,7 @@ impl Simulation {
         // Foot4DBF81 samples the live type, new owner and current cell only
         // after Techno/leave-team/history callbacks. High flight keeps +55C.
         self.add_unit_sensors_at_current(stable_id, rules, registry);
+        self.apply_call_follow_ups(rules, effects);
         reapply_building_gap_after_owner_change(
             &mut self.substrate,
             &self.interner,

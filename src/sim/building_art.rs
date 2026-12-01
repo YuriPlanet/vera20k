@@ -686,6 +686,7 @@ impl Simulation {
         // block before the ready latch.
         if first_opening {
             self.add_building_sensor_circles_at_opening(id, rules, registry);
+            self.apply_call_follow_ups(rules, effects);
         }
         if first_opening && let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.mission_leaf.set_building_ready_latch(1);

@@ -25,7 +25,7 @@ use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::map_size_diamond;
-use crate::sim::world::{FrameEffects, Simulation, UninitContext};
+use crate::sim::world::{CallFollowUp, FrameEffects, Simulation};
 
 impl Simulation {
     /// Aircraft AI414FDF..415046: compare NavCom, then the live Target, with
@@ -85,13 +85,10 @@ impl Simulation {
     /// UnInit (vt+0xF8, `0x00414F93`, `0x00414FD1`): silently, with no
     /// Death_Announcement, and its AI ends there. Native asks the predicate
     /// after each failed test; it reads only state, so asking once is the
-    /// same. Returns whether it was removed.
-    pub(crate) fn remove_aircraft_off_map(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    /// same. Returns whether it was removed. The UnInit is left for the world
+    /// caller ([`CallFollowUp::UnInit`]), which applies it before anything
+    /// else reads the aircraft.
+    pub(crate) fn remove_aircraft_off_map(&mut self, id: u64, rules: &RuleSet) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
@@ -129,7 +126,9 @@ impl Simulation {
         {
             return false;
         }
-        self.uninit_with_context(id, UninitContext::new(rules).with_effects(effects));
+        self.substrate
+            .call_follow_ups
+            .push(CallFollowUp::UnInit { id, effects: true });
         true
     }
 }

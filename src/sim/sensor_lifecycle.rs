@@ -131,7 +131,7 @@ impl Simulation {
             Some((x, y)) if (x, y) != (0, 0) => (x as u16, y as u16),
             _ => current,
         };
-        self.apply_unit_sensor_remove(owner, center, radius, rules, registry);
+        self.apply_unit_sensor_remove(owner, center, radius, registry);
     }
 
     /// FootClass::AddSensorsAt @ 0x004DE7B0 adds at the freshly sampled
@@ -151,7 +151,7 @@ impl Simulation {
             self.fog.clear_unit_sensor_center(id);
             return;
         };
-        self.apply_sensor_add(owner, center, radius, rules, registry);
+        self.apply_sensor_add(owner, center, radius, registry);
         self.fog.set_unit_sensor_center(id, center);
     }
 
@@ -180,7 +180,6 @@ impl Simulation {
         &mut self,
         cell: (u16, u16),
         residents: &mut Vec<u64>,
-        rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) {
         residents.clear();
@@ -205,7 +204,7 @@ impl Simulation {
             #[cfg(test)]
             RESIDENT_CALLBACKS.with_borrow_mut(|called| called.push(stable_id));
             crate::sim::world::techno_ai_cloak::sensor_reevaluate_stock_cloak(
-                self, stable_id, rules, registry,
+                self, stable_id, registry,
             );
         }
     }
@@ -215,13 +214,12 @@ impl Simulation {
         owner: InternedId,
         center: (u16, u16),
         radius: u16,
-        rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) {
         let mut residents = Vec::new();
         for cell in self.fog.sensor_circle_cells(center, radius) {
             self.fog.increment_sensor_at(owner, cell.0, cell.1);
-            self.sensor_reevaluate_residents(cell, &mut residents, rules, registry);
+            self.sensor_reevaluate_residents(cell, &mut residents, registry);
         }
     }
 
@@ -230,7 +228,6 @@ impl Simulation {
         owner: InternedId,
         center: (u16, u16),
         radius: u16,
-        rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) {
         let mut residents = Vec::new();
@@ -241,7 +238,7 @@ impl Simulation {
                 .fog
                 .decrement_sensor_at_if_positive(owner, cell.0, cell.1)
             {
-                self.sensor_reevaluate_residents(cell, &mut residents, rules, registry);
+                self.sensor_reevaluate_residents(cell, &mut residents, registry);
             }
         }
     }
@@ -251,14 +248,13 @@ impl Simulation {
         owner: InternedId,
         center: (u16, u16),
         radius: u16,
-        rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) {
         let mut residents = Vec::new();
         for cell in self.fog.sensor_circle_cells(center, radius) {
             self.fog
                 .decrement_sensor_at_unconditional(owner, cell.0, cell.1);
-            self.sensor_reevaluate_residents(cell, &mut residents, rules, registry);
+            self.sensor_reevaluate_residents(cell, &mut residents, registry);
         }
     }
 
@@ -339,7 +335,7 @@ impl Simulation {
             return;
         }
         if let Some(sight) = sight {
-            self.apply_sensor_add(owner, center, sight, rules, registry);
+            self.apply_sensor_add(owner, center, sight, registry);
         }
         if let Some(radius) = detect_radius {
             // The disguise-detect walk issues no resident `+0x420` callback —
@@ -403,7 +399,7 @@ impl Simulation {
             cloak_radius
         };
         if let Some(radius) = cloak_radius {
-            self.apply_building_sensor_remove(owner, center, radius.max(0) as u16, rules, registry);
+            self.apply_building_sensor_remove(owner, center, radius.max(0) as u16, registry);
         }
         if let Some(radius) = detect_radius {
             // No resident callback, as for the add.
@@ -454,7 +450,7 @@ impl Simulation {
         else {
             return;
         };
-        self.apply_sensor_add(owner, center, u16::from(sight), rules, registry);
+        self.apply_sensor_add(owner, center, u16::from(sight), registry);
     }
 
     /// Ares BuildingClass_SensorArrayDeactivate10016DB0 (hook4556E1), the
@@ -485,7 +481,7 @@ impl Simulation {
         else {
             return;
         };
-        self.apply_building_sensor_remove(owner, center, u16::from(sight), rules, registry);
+        self.apply_building_sensor_remove(owner, center, u16::from(sight), registry);
     }
 
     /// Ares BuildingExt::UpdateSensorArray, reached for `SensorArray=` types
@@ -623,7 +619,9 @@ impl Simulation {
             return;
         }
         self.remove_unit_sensors_at(stable_id, Some(old), rules, registry);
+        self.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         self.add_unit_sensors_at_current(stable_id, rules, registry);
+        self.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
     }
 
     /// Foot4D8611/4D8621 executes both receivers for PerCellProcess(2),
@@ -654,7 +652,9 @@ impl Simulation {
             entity.navigation.neighbor_state().cell()
         };
         self.remove_unit_sensors_at(stable_id, Some(old), rules, registry);
+        self.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         self.add_unit_sensors_at_current(stable_id, rules, registry);
+        self.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
     }
 }
 
@@ -1222,8 +1222,7 @@ mod tests {
                 .update_cloak(id, |cloak| cloak.set_state_for_test(0));
         }
 
-        let added =
-            resident_callbacks(|| sim.apply_sensor_add(detector, (40, 30), 1, &rules, None));
+        let added = resident_callbacks(|| sim.apply_sensor_add(detector, (40, 30), 1, None));
         assert_eq!(
             added,
             vec![newer, older],
@@ -1249,23 +1248,19 @@ mod tests {
             sim.substrate
                 .update_cloak(id, |cloak| cloak.set_state_for_test(0));
         }
-        let removed = resident_callbacks(|| {
-            sim.apply_unit_sensor_remove(detector, (40, 30), 1, &rules, None)
-        });
+        let removed =
+            resident_callbacks(|| sim.apply_unit_sensor_remove(detector, (40, 30), 1, None));
         assert_eq!(removed, vec![newer, older]);
         assert!(sim.sound_events.is_empty());
         assert!(
-            resident_callbacks(|| {
-                sim.apply_unit_sensor_remove(detector, (40, 30), 1, &rules, None)
-            })
-            .is_empty(),
+            resident_callbacks(|| { sim.apply_unit_sensor_remove(detector, (40, 30), 1, None) })
+                .is_empty(),
             "unit RemoveSensorsAt skips decrement and callbacks at nonpositive pre-count"
         );
         assert!(sim.sound_events.is_empty());
 
-        let building_removed = resident_callbacks(|| {
-            sim.apply_building_sensor_remove(detector, (40, 30), 1, &rules, None)
-        });
+        let building_removed =
+            resident_callbacks(|| sim.apply_building_sensor_remove(detector, (40, 30), 1, None));
         assert_eq!(building_removed, vec![newer, older]);
         let index = 30 * usize::from(sim.fog.width()) + 40;
         assert_eq!(

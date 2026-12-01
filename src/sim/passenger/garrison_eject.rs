@@ -37,7 +37,8 @@ use crate::sim::world::gated::DebugTools;
 use crate::sim::world::infantry_can_enter;
 use crate::sim::world::unlimbo_class_entry;
 use crate::sim::world::{
-    FrameEffects, PlacementEvidence, RevealOutcome, RevealRequest, Simulation, UninitContext,
+    CallFollowUp, FrameEffects, PlacementEvidence, RevealOutcome, RevealRequest, Simulation,
+    UninitContext,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,16 +161,16 @@ fn garrison_inside_foundation_fallback(rx: u16, ry: u16, width: u16, height: u16
 /// An occupant with no exit cell: `SellBuilding`'s closing
 /// `KillOccupants(NULL)` (`0x00458184`) UnInits each remaining occupant
 /// (vtable `+0xF8`, `0x004585F3`), last first, with no RecordKill and no
-/// Health store.
-pub(crate) fn uninit_garrison_passenger_without_exit(
-    sim: &mut Simulation,
-    passenger_id: u64,
-    context: UninitContext<'_>,
-) {
+/// Health store. The UnInit is left for the world caller
+/// ([`CallFollowUp::UnInit`]), which applies it before the next occupant.
+pub(crate) fn uninit_garrison_passenger_without_exit(sim: &mut Simulation, passenger_id: u64) {
     if let Some(pax) = sim.substrate.entities.get_mut(passenger_id) {
         pax.passenger_role_mut().clear_carrier_relation();
     }
-    sim.uninit_with_context(passenger_id, context);
+    sim.substrate.call_follow_ups.push(CallFollowUp::UnInit {
+        id: passenger_id,
+        effects: true,
+    });
 }
 
 /// `SellBuilding @ 0x00457DE0` hands each ejected occupant to its own
@@ -456,7 +457,8 @@ fn eject_garrison_passengers_at_edges(
                     index as i32,
                 );
                 //458193..458197: failed Unlimbo is followed by UnInit.
-                uninit_garrison_passenger_without_exit(sim, pax_id, uninit_context.reborrow());
+                uninit_garrison_passenger_without_exit(sim, pax_id);
+                sim.apply_call_follow_ups(rules, uninit_context.effects());
             }
         }
     });
@@ -570,7 +572,8 @@ pub(crate) fn kill_building_occupants(
             id,
             index as i32,
         );
-        uninit_garrison_passenger_without_exit(sim, id, context.reborrow());
+        uninit_garrison_passenger_without_exit(sim, id);
+        sim.apply_call_follow_ups(context.rules(), context.effects());
     }
     if let Some(building) = sim.substrate.entities.get_mut(building_id) {
         building.passenger_role_mut().occupants.clear();

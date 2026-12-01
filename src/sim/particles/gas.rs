@@ -243,7 +243,8 @@ pub(super) fn tick_system(
             .get_mut(system)
             .and_then(|sys| sys.remove_expired_child(p.stable_id()));
         if let Some(parent) = parent {
-            sim.retire_particle(parent, rules);
+            sim.retire_particle(parent);
+            sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         }
     }
 }

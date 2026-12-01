@@ -711,6 +711,7 @@ impl Simulation {
         // building not owned by the local player in each stamped cell, has
         // no port; the field is not identified.
         self.add_unit_sensors_at_current(stable_id, context.rules(), context.registry());
+        self.apply_call_follow_ups(context.rules(), context.effects());
         // Unit737BBE..737BD2 / Aircraft414403..414417 snap Secondary after
         // Foot success, including dead-Techno success. The Techno body snap
         // above has its own alive gate and precedes idle. Diagnostic callers

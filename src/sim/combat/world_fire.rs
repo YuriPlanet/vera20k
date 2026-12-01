@@ -1947,6 +1947,7 @@ pub(super) fn emit_admitted_fire(
     if let TargetKind::Entity(target) = snap.target
         && world.limpet_fire_at(rules, snap.stable_id, target, weapon, effects)
     {
+        world.apply_call_follow_ups(rules, effects);
         return None;
     }
     if weapon.suicide {

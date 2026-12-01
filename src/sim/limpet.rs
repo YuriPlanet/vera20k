@@ -237,7 +237,8 @@ impl Simulation {
     ///   the firer's constructor word as every report is
     ///   ([`super::combat::world_fire::per_shot_report`]); no RNG is drawn;
     /// - the firer is deleted (vt+0xE4 at `0x0063031C`): UnInit, with no
-    ///   death, explosion, survivors or kill credit.
+    ///   death, explosion, survivors or kill credit, left for the world
+    ///   caller, which applies it when this returns.
     ///
     /// No bullet, damage, ammo or rearm. Not ported: the `FacingClass::
     /// Set_ROT` pair on the firer's own facings (`0x00630267..0x006302AE`),
@@ -299,7 +300,12 @@ impl Simulation {
                 sound_id: rules.sound_name(report),
             });
         }
-        self.uninit_with_context(firer, UninitContext::new(rules).with_effects(effects));
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::UnInit {
+                id: firer,
+                effects: true,
+            });
         true
     }
 }

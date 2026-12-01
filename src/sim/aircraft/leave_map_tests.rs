@@ -121,8 +121,8 @@ fn removal_past_the_map_matches_native() {
             continue;
         }
         let mut sim = world(&row);
-        let removed =
-            sim.remove_aircraft_off_map(1, &rules, &mut crate::sim::world::FrameEffects::default());
+        let removed = sim.remove_aircraft_off_map(1, &rules);
+        sim.apply_call_follow_ups_for_test(&rules);
         assert_eq!(removed, flag(&row, "removed"), "{row}");
         // UnInit: dead, and deleted at the frame's end.
         let alive = sim
@@ -175,11 +175,8 @@ fn removal_releases_the_planes_sounds() {
         sim.resolved_terrain.as_ref(),
         1
     ));
-    assert!(sim.remove_aircraft_off_map(
-        1,
-        &rules,
-        &mut crate::sim::world::FrameEffects::default(),
-    ));
+    assert!(sim.remove_aircraft_off_map(1, &rules));
+    sim.apply_call_follow_ups_for_test(&rules);
     assert!(
         sim.sound_events
             .iter()

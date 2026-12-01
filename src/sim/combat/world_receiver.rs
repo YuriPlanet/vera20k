@@ -615,6 +615,7 @@ pub(super) fn commit_smudges(
     }
     for request in requests {
         world.commit_smudge_request_inline(rules, overlay_registry, request);
+        world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
     }
 }
 
@@ -3396,8 +3397,9 @@ fn ares_damage_occupants(
             });
         world.raise_module_garrison_left(rules, context.effects(), building_id, victim, inside);
         crate::sim::passenger::garrison_eject::uninit_garrison_passenger_without_exit(
-            world, victim, context,
+            world, victim,
         );
+        world.apply_call_follow_ups(rules, context.effects());
         refresh_spatial_threat(
             &mut world.substrate,
             &world.interner,

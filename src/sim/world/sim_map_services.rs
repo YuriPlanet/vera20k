@@ -25,7 +25,6 @@ use super::Simulation;
 use super::UninitContext;
 use super::building_working_sound;
 use super::dispatch_smudge_inline;
-use super::lifecycle;
 use super::turret_rotate_sound;
 use crate::sim::anim_class::AnimStore;
 use crate::sim::anim_class::anim_absolute_coord;
@@ -107,8 +106,11 @@ impl Simulation {
             request,
         ) {
             // Full SmudgeCtor6B4A50 retires after its Mark/Place, before the
-            // producer can make another RNG draw or construct the next object.
-            self.uninit_with_context(id, lifecycle::UninitContext::new(rules));
+            // producer can make another RNG draw or construct the next object:
+            // its world caller applies the UnInit when this returns.
+            self.substrate
+                .call_follow_ups
+                .push(super::CallFollowUp::UnInit { id, effects: false });
         }
     }
 }

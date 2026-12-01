@@ -110,6 +110,7 @@ impl Simulation {
                 .is_some_and(|o| o.needs_engineer)
         {
             self.set_building_stuff_enabled(id, false, rules);
+            self.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         }
     }
 }

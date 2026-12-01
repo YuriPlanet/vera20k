@@ -124,6 +124,7 @@ impl Simulation {
         Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, true);
         self.houses.request_house_tech_tree_recheck(owner);
         self.set_building_stuff_enabled(id, false, rules);
+        self.apply_call_follow_ups(rules, effects);
         //4523DE speaks before509140; the online arm reverses that order.
         if house_is_human_player(&self.session, &self.houses, owner) {
             self.sound_events.emit(SimSoundEvent::HouseEva {
@@ -169,6 +170,7 @@ impl Simulation {
         Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, true);
         self.houses.request_house_tech_tree_recheck(owner);
         self.set_building_stuff_enabled(id, true, rules);
+        self.apply_call_follow_ups(rules, effects);
         if let Some(category) = factory {
             crate::sim::production::update_factory_queue(self, rules, owner, category, effects);
         }

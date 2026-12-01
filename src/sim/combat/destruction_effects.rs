@@ -946,6 +946,7 @@ impl Simulation {
                 rules,
                 Some(rules.overlay_registry()),
             );
+            self.apply_call_follow_ups(rules, effects);
         }
         let Some(entity) = self.substrate.entities.get(building_id) else {
             return;

@@ -517,7 +517,8 @@ impl Simulation {
         if reason == PerCellReason::Arrival {
             // Ares 3.0 1004C530 (hook 0x739F21): a small visceroid arriving
             // on the one it seeks merges into it and ends here.
-            if ares && self.ares_visceroid_merge(id, rules, effects) {
+            if ares && self.ares_visceroid_merge(id, rules) {
+                self.apply_call_follow_ups(rules, effects);
                 return;
             }
             // 0x00739F21..0x00739F59 come first: a `PoweredUnit=` type whose
@@ -2534,9 +2535,8 @@ impl Simulation {
         //6F50FA calls the existing cloak/sensor owner before Tag34: its
         //Deselect arm is live, its cloak-field arm dormant without a
         //CloakGenerator field.
-        crate::sim::world::techno_ai_cloak::sensor_reevaluate_stock_cloak(
-            self, id, rules, registry,
-        );
+        crate::sim::world::techno_ai_cloak::sensor_reevaluate_stock_cloak(self, id, registry);
+        self.apply_call_follow_ups(rules, effects);
         //6F5100..6F5115: attached Tag, actor=this, zero cell/source. This
         //follows earlier cell/line callbacks and precedes playfield promotion.
         self.dispatch_object_tag_event(

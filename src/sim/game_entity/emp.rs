@@ -795,6 +795,7 @@ mod receiver {
                 }
                 Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, false);
                 self.set_building_stuff_enabled(target, false, rules);
+                self.apply_call_follow_ups(rules, effects);
                 //10062B73..10062B91: a Radar (+16A4) or SpySat (+16A5) type
                 // dirties RecheckRadar (House+5779).
                 if ares_emp_radar_provider(&self.substrate.entities, &self.interner, target, rules)
@@ -1048,6 +1049,7 @@ mod receiver {
                     .is_some_and(|object| object.laser_fence_post);
                 if operational || fence_post {
                     self.set_building_stuff_enabled(target, true, rules);
+                    self.apply_call_follow_ups(rules, effects);
                 }
                 //10062840..1006285E: RecheckRadar whatever the power.
                 if ares_emp_radar_provider(&self.substrate.entities, &self.interner, target, rules)

@@ -298,14 +298,10 @@ impl Simulation {
     /// GetCoords), makes it the `[General] LargeVisceroid=` type at that
     /// type's Strength ([`Self::store_techno_type`]), refreshes its cell's
     /// threat (`TechnoClass::UpdateThreatInCell`) and leaves the game itself
-    /// (UnInit, no death or kill); Per_Cell_Process ends there
-    /// (`0x0073B0A5`). Answers whether it merged.
-    pub(crate) fn ares_visceroid_merge(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    /// (UnInit, no death or kill; left for the world caller, which applies
+    /// it when this returns); Per_Cell_Process ends there (`0x0073B0A5`).
+    /// Answers whether it merged.
+    pub(crate) fn ares_visceroid_merge(&mut self, id: u64, rules: &RuleSet) -> bool {
         let small = |sim: &Self, entity: &crate::sim::game_entity::GameEntity| {
             entity.category() == EntityCategory::Unit
                 && sim
@@ -364,10 +360,9 @@ impl Simulation {
             rules,
             None,
         );
-        self.uninit_with_context(
-            id,
-            crate::sim::world::UninitContext::new(rules).with_effects(effects),
-        );
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::UnInit { id, effects: true });
         true
     }
 }

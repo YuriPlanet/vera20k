@@ -8,7 +8,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::display_layers::DisplayLayer;
 use crate::sim::world::substrate::{DeferredDeleteTicket, ObjectKind};
-use crate::sim::world::{FrameEffects, ObjectSubstrate, Simulation};
+use crate::sim::world::{ObjectSubstrate, Simulation};
 
 #[cfg(any(test, feature = "test-support"))]
 use super::LifecycleTestEvent;
@@ -685,11 +685,9 @@ impl Simulation {
     /// first, then use that common lifecycle entry; it owns expiry, Limbo,
     /// Alive and the one B0F698 queue. Physical destruction waits for725C70.
     /// Source and executed queue controls: procedural_drawing_oracle/welding.
-    pub(crate) fn retire_particle(
-        &mut self,
-        particle: crate::sim::particles::Particle,
-        rules: &RuleSet,
-    ) {
+    /// The UnInit is left for the world caller, which applies it before the
+    /// next child.
+    pub(crate) fn retire_particle(&mut self, particle: crate::sim::particles::Particle) {
         // A presentation particle ends here: nothing lists it, and no
         // Display or pending-delete slot holds it.
         if crate::sim::particles::is_presented_particle_id(particle.stable_id()) {
@@ -699,7 +697,9 @@ impl Simulation {
             .substrate
             .particle_systems
             .retain_detached_particle(particle);
-        self.uninit_with_context(id, UninitContext::new(rules));
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::UnInit { id, effects: false });
     }
 
     pub(crate) fn register_terrain_object(&mut self, stable_id: u64, rules: &RuleSet) -> bool {
@@ -1112,13 +1112,11 @@ impl Simulation {
 
     /// COM Release46AFF0 -> scalar Bullet destructor46B5C0 for a temporary
     /// never-Fired Bullet. Its Limbo early-return performs no registration
-    /// changes; destruction still uses the common observer/cleanup owner.
-    pub(crate) fn destroy_unfired_projectile(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    /// changes; destruction still uses the common observer/cleanup owner,
+    /// left for the world caller
+    /// ([`CallFollowUp::DestroyBullet`](crate::sim::world::CallFollowUp)), which
+    /// applies it before the next constructor.
+    pub(crate) fn destroy_unfired_projectile(&mut self, id: u64) {
         let Some(bullet) = self.projectiles.get(id) else {
             return;
         };
@@ -1129,7 +1127,9 @@ impl Simulation {
         self.substrate
             .pending_delete
             .remove(DeferredDeleteTicket::Object(id));
-        self.finalize_and_remove_common(id, UninitContext::new(rules).with_effects(effects), 1);
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::DestroyBullet { id });
     }
 }
 

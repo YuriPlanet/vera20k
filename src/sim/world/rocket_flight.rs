@@ -417,8 +417,9 @@ impl RocketHost for RocketProcessHost<'_> {
             &mut self.frame_effects,
         );
         // UnInit (vtable +0xF8) of the never-Fired Bullet.
+        self.sim.destroy_unfired_projectile(bullet_id);
         self.sim
-            .destroy_unfired_projectile(bullet_id, self.rules, &mut self.frame_effects);
+            .apply_call_follow_ups(self.rules, &mut self.frame_effects);
     }
     fn uninit(&mut self) {
         self.sim.uninit_with_context(

@@ -77,6 +77,7 @@ fn signed_empty_smudge_footprints_still_construct_on_an_occupied_cell() {
                 },
             },
         );
+        sim.apply_call_follow_ups_for_test(&rules);
         let marks = sim.smudge_grid.as_ref().unwrap();
         let objects: Vec<_> = marks.objects().collect();
         assert_eq!(
