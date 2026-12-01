@@ -53,6 +53,7 @@ fn transition_fixture(state: i32) -> Option<(Simulation, RuleSet, ResolvedTerrai
         sim.entity_mut_for_test(id)
             .unwrap()
             .set_cloak_for_test(Some(Box::new(serde_json::from_value(value).unwrap())));
+        crate::sim::snapshot::adopt_manager_caches_for_test(&mut sim);
     }
     Some((sim, rules, terrain, id))
 }
