@@ -592,6 +592,7 @@ fn gsi_17_03_reference_fixture() -> (Simulation, Gsi1703Ids) {
         projectile,
         gsi_17_03_projectile(target, ProjectileTarget::Entity(target)),
     );
+    super::super::adopt_manager_caches_for_test(&mut sim);
 
     (
         sim,

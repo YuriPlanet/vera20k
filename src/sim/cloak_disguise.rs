@@ -606,6 +606,16 @@ pub(crate) struct CloakStore {
     records: BTreeMap<u64, CloakRuntime>,
 }
 
+impl CloakStore {
+    pub(crate) fn records(&self) -> &BTreeMap<u64, CloakRuntime> {
+        &self.records
+    }
+
+    pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, CloakRuntime>) {
+        self.records = records;
+    }
+}
+
 impl ObjectSubstrate {
     pub(crate) fn cloak(&self, id: u64) -> Option<&CloakRuntime> {
         self.cloaks
