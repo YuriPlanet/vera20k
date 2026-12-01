@@ -914,20 +914,29 @@ impl Simulation {
         rules: &RuleSet,
         ctx: &mut ObjectAiCtx<'_>,
     ) -> ObjectAiOutcome {
+        #[cfg(feature = "unit-ai-split")]
+        let _visit_guard =
+            crate::sim::world::unit_ai_profile::Guard::new(crate::sim::world::unit_ai_profile::VISIT);
         let mut outcome = ObjectAiOutcome::visited();
-        let kind = classify_object(
-            &self.substrate.logic,
-            &self.substrate.entities,
-            &self.substrate.anims,
-            &self.substrate.voxel_anims,
-            &self.substrate.spotlights,
-            &self.substrate.particle_systems,
-            &self.terrain_objects,
-            &self.projectiles,
-            &self.waves,
-            self.map.smudge_grid.as_ref(),
-            id,
-        );
+        let kind = {
+            #[cfg(feature = "unit-ai-split")]
+            let _classify_guard = crate::sim::world::unit_ai_profile::Guard::new(
+                crate::sim::world::unit_ai_profile::CLASSIFY,
+            );
+            classify_object(
+                &self.substrate.logic,
+                &self.substrate.entities,
+                &self.substrate.anims,
+                &self.substrate.voxel_anims,
+                &self.substrate.spotlights,
+                &self.substrate.particle_systems,
+                &self.terrain_objects,
+                &self.projectiles,
+                &self.waves,
+                self.map.smudge_grid.as_ref(),
+                id,
+            )
+        };
         // These kinds' whole turn is this dispatch.
         let _area = {
             use crate::sim::frame_profile::{area, phase};
