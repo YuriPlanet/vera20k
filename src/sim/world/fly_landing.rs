@@ -12,6 +12,7 @@ use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
+use crate::sim::hunter_seeker::acquire_hunter_seeker_target;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::movement::ground_pose::set_object_height;
@@ -110,7 +111,21 @@ impl Simulation {
         if has_target(self) {
             return;
         }
-        self.acquire_hunter_seeker_target(id, rules);
+        acquire_hunter_seeker_target(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &mut self.scenario_rng,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            id,
+            rules,
+        );
         self.apply_call_follow_ups(rules, frame_effects);
         if !has_target(self) {
             return;

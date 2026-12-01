@@ -182,7 +182,20 @@ fn can_load(sim: &mut Simulation, rules: &RuleSet, from: u64, building: u64) -> 
 }
 
 fn seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
-    let found = sim.foot_enter_bio_reactor(id, rules);
+    let found = foot_enter_bio_reactor(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_tunnels,
+        id,
+        rules,
+    );
     sim.apply_call_follow_ups_for_test(rules);
     found
 }

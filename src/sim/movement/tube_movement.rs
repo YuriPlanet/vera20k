@@ -32,6 +32,7 @@ use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::ground_pose;
 use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::movement::track_path::complete_pending_order;
 use crate::sim::movement::walk_head::foot_force_immediate_destination;
 use crate::sim::movement::walk_path::walk_stop_moving;
 use crate::sim::occupancy::OccupancyGrid;
@@ -694,7 +695,20 @@ impl Simulation {
     ) -> Result<TubeObjectTurn, FrameAdvanceError> {
         let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::MOVEMENT);
         let mut turn = TubeObjectTurn::default();
-        self.complete_pending_order(id, rules);
+        complete_pending_order(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            id,
+            rules,
+        );
         self.apply_call_follow_ups(rules, effects);
         let Some(terrain) = self.resolved_terrain.as_ref() else {
             return Ok(turn);

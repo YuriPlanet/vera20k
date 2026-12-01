@@ -12,6 +12,7 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::foot_path::foot_path_zone_precheck;
+use crate::sim::movement::track_path::complete_pending_order;
 use crate::sim::movement::track_path::track_navcom_stop;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -247,7 +248,20 @@ impl Simulation {
         // A PerCell/idle callback's restored destination ran synchronously in
         // native code. Publish the existing owed setter before reading the
         // class coordinates, as the active-track continuation already does.
-        self.complete_pending_order(id, rules);
+        complete_pending_order(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            id,
+            rules,
+        );
         self.apply_call_follow_ups(rules, effects);
         if let Some(entity) = self.substrate.entities.get_mut_if(id, |entity| {
             entity.locomotor.as_ref().is_some_and(|loco| {

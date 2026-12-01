@@ -10,6 +10,8 @@ use crate::sim::combat::TargetKind;
 use crate::sim::house_state::HouseState;
 use crate::sim::house_threat::house_threat_at_cell;
 use crate::sim::runtime::{SimResources, SimRuntime};
+use crate::sim::team_script_vm::orders::team_member_assign_target;
+use crate::sim::team_script_vm::orders::team_member_set_destination;
 use crate::sim::team_script_vm::reinforcements::create_team;
 use crate::sim::team_script_vm::team_ai::due_patrol_leaders;
 use crate::sim::team_script_vm::team_ai::team_update_period;
@@ -569,9 +571,37 @@ fn patrol_clears_a_lost_target_then_returns_to_the_waypoint_on_the_next_visit() 
         &mut FrameEffects::default(),
     );
     for &member in &members {
-        sim.team_member_assign_target(member, TeamTarget::Object(old), &rules);
+        team_member_assign_target(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            member,
+            TeamTarget::Object(old),
+            &rules,
+        );
         sim.apply_call_follow_ups_for_test(&rules);
-        sim.team_member_set_destination(member, Some(TeamTarget::Object(old)), &rules);
+        team_member_set_destination(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            member,
+            Some(TeamTarget::Object(old)),
+            &rules,
+        );
         sim.apply_call_follow_ups_for_test(&rules);
     }
     sim.session

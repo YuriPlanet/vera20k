@@ -59,6 +59,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::leave_destination_represented;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::concrete_effects::destination_setter_available;
 use crate::sim::movement::burrowing::burrowing_setter_destination;
@@ -87,6 +88,8 @@ use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
@@ -894,67 +897,91 @@ pub(super) fn track_owner_alive(entities: &EntityStore, id: u64) -> bool {
     entities.get(id).is_some_and(|e| e.lifecycle.object_alive())
 }
 
-impl Simulation {
-    /// The one completion of a class-setter call Rust deferred (the
-    /// `pending_destination_setter` flag): a mission restore's
-    /// `Assign_Destination(saved, 1)` (`FootClass::Restore_Mission`, call at
-    /// `0x004D8F99`), which `mission::authority` represents by NavCom alone
-    /// where the setter cannot run. It runs at the object's next Process entry
-    /// or, after a track end, before the same-call continuation's gates
-    /// (`track_continuation`), where natively the setter already ran.
-    ///
-    /// It makes the call through the class setters
-    /// ([`Self::assign_destination_represented`]) when one takes it
-    /// ([`Self::destination_setter_available`]); otherwise the receiver keeps
-    /// the represented NavCom. NavCom is cleared first, so the Unit setter's
-    /// unchanged-NavCom return cannot swallow the call: the NavCom the native
-    /// call sees is the override's (Override_Mission saved NavCom at
-    /// `0x004D8F5B` and set its own at `0x004D8F6D`), not the saved one.
-    ///
-    /// Compatibility path for retained state or fixture-only restores without
-    /// a represented class setter. Production AreaDamage calls the full world
-    /// Restore synchronously before capturing the current spread cell.
-    pub(crate) fn complete_pending_order(&mut self, id: u64, rules: &RuleSet) {
-        // A quiet unit is owed no setter (`world::quiet_units`).
-        if self.quiet(id) {
-            return;
-        }
-        let Some(actor) = self
-            .substrate
-            .entities
-            .get_mut_if(id, |actor| actor.navigation.destination_setter_owed())
-        else {
-            return;
-        };
-        if !actor.navigation.take_destination_setter() {
-            return;
-        }
-        // A NavCom cleared after the restore (a Stop) leaves nothing owed.
-        let Some(requested) = actor.navigation.nav_com() else {
-            return;
-        };
-        if !destination_setter_available(
-            &self.substrate.entities,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            id,
-            requested,
-            rules,
-        ) {
-            return;
-        }
-        if let Some(actor) = self.substrate.entities.get_mut(id) {
-            actor.navigation.stop_moving();
-        }
-        self.leave_destination_represented(id, Some(requested), rules)
-            .expect("checked deferred destination setter");
+/// The one completion of a class-setter call Rust deferred (the
+/// `pending_destination_setter` flag): a mission restore's
+/// `Assign_Destination(saved, 1)` (`FootClass::Restore_Mission`, call at
+/// `0x004D8F99`), which `mission::authority` represents by NavCom alone
+/// where the setter cannot run. It runs at the object's next Process entry
+/// or, after a track end, before the same-call continuation's gates
+/// (`track_continuation`), where natively the setter already ran.
+///
+/// It makes the call through the class setters
+/// ([`Self::assign_destination_represented`]) when one takes it
+/// ([`Self::destination_setter_available`]); otherwise the receiver keeps
+/// the represented NavCom. NavCom is cleared first, so the Unit setter's
+/// unchanged-NavCom return cannot swallow the call: the NavCom the native
+/// call sees is the override's (Override_Mission saved NavCom at
+/// `0x004D8F5B` and set its own at `0x004D8F6D`), not the saved one.
+///
+/// Compatibility path for retained state or fixture-only restores without
+/// a represented class setter. Production AreaDamage calls the full world
+/// Restore synchronously before capturing the current spread cell.
+pub(crate) fn complete_pending_order(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+) {
+    // A quiet unit is owed no setter (`world::quiet_units`).
+    if entities.is_quiet(id) {
+        return;
     }
+    let Some(actor) = entities.get_mut_if(id, |actor| actor.navigation.destination_setter_owed())
+    else {
+        return;
+    };
+    if !actor.navigation.take_destination_setter() {
+        return;
+    }
+    // A NavCom cleared after the restore (a Stop) leaves nothing owed.
+    let Some(requested) = actor.navigation.nav_com() else {
+        return;
+    };
+    if !destination_setter_available(
+        &*entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        houses,
+        terrain,
+        overlays,
+        id,
+        requested,
+        rules,
+    ) {
+        return;
+    }
+    if let Some(actor) = entities.get_mut(id) {
+        actor.navigation.stop_moving();
+    }
+    leave_destination_represented(
+        &*entities,
+        call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
+        id,
+        Some(requested),
+        rules,
+    )
+    .expect("checked deferred destination setter");
+}
 
+impl Simulation {
     /// The class setter vt+0x480 with a NULL destination from outside the
     /// locomotor: Event STOP (0x4C75ED) and MEGAMISSION (0x4C747C, an
     /// ordered Attack's), Foot::Override_Mission (0x4D8F6D, the

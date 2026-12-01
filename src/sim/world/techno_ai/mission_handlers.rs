@@ -7,6 +7,7 @@ use super::{Simulation, can_acquire_target};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_entry::foot_enter_bio_reactor;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::deploy::own_map_cell;
 use crate::sim::entity_store::EntityStore;
@@ -2740,7 +2741,20 @@ fn foot_building_entry_head(
 ) -> Option<MissionHandlerEvaluation> {
     let latches = sim.substrate.entities.get(id)?.seldom.building_entry;
     if latches.should_enter_absorber() {
-        let _ = sim.foot_enter_bio_reactor(id, rules);
+        let _ = foot_enter_bio_reactor(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_tunnels,
+            id,
+            rules,
+        );
         sim.apply_call_follow_ups(rules, &mut ctx.effects);
     } else if latches.should_enter_occupiable() {
         let _ = sim.foot_enter_battle_bunker(id, rules, &mut ctx.effects);

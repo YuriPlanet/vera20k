@@ -43,6 +43,7 @@ use crate::sim::world::reveal_talk_bubble_actor;
 use crate::sim::world::set_spotlight_behavior;
 use crate::sim::world::trigger_chemical_strike;
 use crate::sim::world::trigger_explosion_at_waypoint;
+use crate::sim::world::trigger_nuke_strike;
 use crate::sim::world::trigger_play_sound_at_random_waypoint;
 use crate::sim::world::trigger_play_voxel_anim_at_waypoint;
 use crate::sim::world::trigger_reveal_at_waypoint;
@@ -1890,7 +1891,29 @@ impl Simulation {
                 let Some(waypoint) = action.waypoint_index else {
                     return false;
                 };
-                let fired = self.trigger_nuke_strike(rules, waypoint as i32);
+                let fired = trigger_nuke_strike(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    rules,
+                    waypoint as i32,
+                );
                 self.apply_call_follow_ups(rules, frame_effects);
                 return fired;
             }

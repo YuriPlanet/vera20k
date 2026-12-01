@@ -33,6 +33,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionId;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::leave_destination_represented;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::foot_mark::foot_mark_put;
@@ -61,6 +62,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
@@ -1204,7 +1206,21 @@ impl Simulation {
                         .ok_or("retired Find_Path follower queue receiver")?,
                     MissionId::from_known(MissionType::Move),
                 );
-                let redirected = self.redirect_find_path_destination(id, destination, rules);
+                let redirected = redirect_find_path_destination(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    id,
+                    destination,
+                    rules,
+                );
                 self.apply_call_follow_ups(rules, frame_effects);
                 redirected?;
                 let peer_request = FootPathRequest::track(
@@ -1682,7 +1698,21 @@ impl Simulation {
         else {
             return Ok(destination);
         };
-        let redirected = self.redirect_find_path_destination(id, near, rules);
+        let redirected = redirect_find_path_destination(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            id,
+            near,
+            rules,
+        );
         self.apply_call_follow_ups(rules, frame_effects);
         redirected?;
         Ok(DriveCoord::from(cell_center(near.into(), 0)))
@@ -2206,29 +2236,50 @@ fn estimate_zone_cost_in(
     Ok(cost.max(direct))
 }
 
-impl Simulation {
-    /// `SetDestination(GetCell(cell), 1)` from inside `Find_Path` (0x4D3CC7,
-    /// 0x4D3DF9): the class setter vt+0x480 an order reaches
-    /// ([`Simulation::assign_destination_represented`]; Infantry 0x51AA40 ->
-    /// Walk 0x75ACB0, Unit 0x741970 -> Drive 0x4AFD40 / Ship 0x69F450), which
-    /// installs NavCom and the locomotor destination without a search of its
-    /// own.
-    fn redirect_find_path_destination(
-        &mut self,
-        id: u64,
-        cell: (i16, i16),
-        rules: &RuleSet,
-    ) -> Result<(), String> {
-        //0x4D3CBF, 0x4D3DF1 and 0x4D3FBB pass Map[cell] (0x5657A0) to
-        //vt+0x480: a cell with no allocation stamps the shared Dummy, whose
-        //coordinate the setter's Move_To then reads.
-        if let Some(terrain) = self.resolved_terrain.as_ref() {
-            terrain.native_cell_identity(cell);
-        }
-        let requested = crate::sim::components::NavTargetRef::cell(cell.0 as u16, cell.1 as u16);
-        self.leave_destination_represented(id, Some(requested), rules)
-            .map_err(|cause| format!("Find_Path redirect: {cause}"))
+/// `SetDestination(GetCell(cell), 1)` from inside `Find_Path` (0x4D3CC7,
+/// 0x4D3DF9): the class setter vt+0x480 an order reaches
+/// ([`Simulation::assign_destination_represented`]; Infantry 0x51AA40 ->
+/// Walk 0x75ACB0, Unit 0x741970 -> Drive 0x4AFD40 / Ship 0x69F450), which
+/// installs NavCom and the locomotor destination without a search of its
+/// own.
+fn redirect_find_path_destination(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    cell: (i16, i16),
+    rules: &RuleSet,
+) -> Result<(), String> {
+    //0x4D3CBF, 0x4D3DF1 and 0x4D3FBB pass Map[cell] (0x5657A0) to
+    //vt+0x480: a cell with no allocation stamps the shared Dummy, whose
+    //coordinate the setter's Move_To then reads.
+    if let Some(terrain) = resolved_terrain {
+        terrain.native_cell_identity(cell);
     }
+    let requested = crate::sim::components::NavTargetRef::cell(cell.0 as u16, cell.1 as u16);
+    leave_destination_represented(
+        entities,
+        call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        resolved_terrain,
+        overlays,
+        id,
+        Some(requested),
+        rules,
+    )
+    .map_err(|cause| format!("Find_Path redirect: {cause}"))
 }
 
 /// Foot+320/4DA1D0, shared by class admission and the path-zone precheck.

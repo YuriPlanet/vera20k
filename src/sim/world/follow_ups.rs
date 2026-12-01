@@ -22,6 +22,7 @@ use crate::sim::movement::DestinationTiming;
 use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::world::sim_combat_commit::receive_own_health_c4;
+use crate::sim::world::techno_ai::building_hit_retaliation;
 use crate::sim::world::world_commands::techno_select_voice;
 
 /// What a new discovery leaves for the world when its caller is the sight
@@ -624,7 +625,26 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::BuildingHitTail { id, source } => {
-                    self.building_hit_retaliation(id, source, rules);
+                    building_hit_retaliation(
+                        &self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.substrate.voxel_anims,
+                        &self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &self.active_wave_links,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
+                        self.overlay_grid.as_ref(),
+                        &self.power_states,
+                        id,
+                        source,
+                        rules,
+                    );
                 }
                 CallFollowUp::HijackerRefund { vehicle, grinder } => {
                     crate::sim::reverse_engineering::refund_ground_hijacker(
