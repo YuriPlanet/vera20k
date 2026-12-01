@@ -238,6 +238,14 @@ pub(crate) fn pending(
             }))
 }
 
+/// BACK on Android: its single button finishes the box, so the press
+/// acknowledges it as that button does.
+pub(crate) fn acknowledge(match_state: &mut crate::app::match_runtime::state::MatchState) {
+    if let Some(modal) = match_state.network_failure.as_mut() {
+        modal.acknowledged = true;
+    }
+}
+
 /// Also used for a restored suspended frame: no second mismatch record or
 /// independent simulation gate is kept in the app.
 pub(crate) fn show(

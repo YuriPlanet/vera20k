@@ -921,6 +921,430 @@ impl App {
         true
     }
 
+    /// Android: the dialog the current page has open, if any. A page whose
+    /// dialog ignored the press would otherwise run the page's Back and leave
+    /// the page with the dialog still in its state.
+    #[cfg(target_os = "android")]
+    fn android_back_cancel_dialog(state: &mut AppState, event_loop: &ActiveEventLoop) -> bool {
+        // The startup-failure card has no close: its only action besides the
+        // import is Quit, which is what BACK does there.
+        if state.frontend.main_menu_shell_error.is_some() {
+            event_loop.exit();
+            return true;
+        }
+        // The network cards: the failure box has one button, which finishes it,
+        // and the connection wait's only lower button is Quit.
+        if state.match_state.network_failure.is_some() {
+            crate::app::match_runtime::network_failure::acknowledge(&mut state.match_state);
+            return true;
+        }
+        if state.match_state.network_wait.page().is_some() {
+            crate::app::match_runtime::network_match::request_leave(
+                &mut state.match_state.network_wait,
+            );
+            return true;
+        }
+        // The launcher Options page answers BACK as its Back button.
+        if state.frontend.options_dialog.is_some() {
+            Self::back_from_launcher_options(state);
+            return true;
+        }
+        // The skirmish page's own box and pages answer BACK before the page's
+        // Back, each as its own button does.
+        if state.frontend.skirmish_shell_state.setups_browser.is_some() {
+            // A prompt takes BACK first: it is dismissed and the page stays.
+            let prompt_open = state
+                .frontend
+                .skirmish_shell_state
+                .setups_browser
+                .as_ref()
+                .is_some_and(|browser| browser.prompt.is_some());
+            if prompt_open {
+                Self::dismiss_skirmish_setups_prompt(state);
+                return true;
+            }
+            // The saved setups page leaves on Escape (its Back).
+            Self::handle_skirmish_setups_key(
+                &state.platform.window,
+                &state.renderer,
+                &mut state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                Some(KeyCode::Escape),
+                None,
+            );
+            return true;
+        }
+        if state.frontend.skirmish_shell_state.game_options.is_some() {
+            Self::close_skirmish_game_options(
+                &state.platform,
+                &mut state.frontend,
+                &mut state.process_assets,
+                &mut state.persistence.options_profile,
+            );
+            return true;
+        }
+        // A network room's Game Options box answers BACK as its Cancel; its
+        // second page returns to the first, as 主要選項 does.
+        if state
+            .frontend
+            .multiplayer_setup
+            .as_ref()
+            .is_some_and(|ui| ui.game_options)
+        {
+            use crate::ui::multiplayer_setup::{RoomBox, SetupAction};
+            let page = state
+                .frontend
+                .multiplayer_setup
+                .as_ref()
+                .map(|ui| ui.game_options_page)
+                .unwrap_or_default();
+            crate::app::shell_network_setup::apply_action(
+                state,
+                match page {
+                    RoomBox::MoreOptions => SetupAction::GameOptions(Some(RoomBox::GameOptions)),
+                    RoomBox::GameOptions => SetupAction::GameOptions(None),
+                },
+            );
+            return true;
+        }
+        if state
+            .frontend
+            .skirmish_shell_state
+            .validation_modal
+            .is_some()
+        {
+            Self::close_validation_modal_from_controller(&mut state.frontend);
+            return true;
+        }
+        // The random-map dialog sits over a hidden chooser when it was opened
+        // from Create Random Map, so it answers first.
+        if state
+            .frontend
+            .skirmish_shell_state
+            .random_map_setup_modal
+            .is_some()
+        {
+            use crate::app::frontend::shell_transition::ShellSlideKind;
+            let step = crate::app::shell_main_menu::ClientStep::Leave(
+                ShellSlideKind::RandomMap,
+                Box::new(|state: &mut AppState| {
+                    Self::cancel_random_map_setup(
+                        state.platform.game_config.as_ref(),
+                        &mut state.frontend,
+                    )
+                }),
+            );
+            Self::apply_step(state, step);
+            return true;
+        }
+        if state
+            .frontend
+            .skirmish_shell_state
+            .choose_map_modal
+            .is_some()
+        {
+            use crate::app::frontend::shell_transition::ShellSlideKind;
+            let step = crate::app::shell_main_menu::ClientStep::Leave(
+                ShellSlideKind::ChooseMap,
+                Box::new(|state: &mut AppState| Self::close_choose_map_modal(&mut state.frontend)),
+            );
+            Self::apply_step(state, step);
+            return true;
+        }
+        if state.frontend.keyboard_dialog.is_some() {
+            crate::app::input::keyboard::cancel(state);
+            return true;
+        }
+        if state.frontend.mods.name_dialog.is_some() {
+            Self::answer_name_dialog(state, false);
+            return true;
+        }
+        false
+    }
+
+    /// Android: whether the screen takes BACK at all. A screen without a Back
+    /// (the loading screen, for one) drops the press: the activity never
+    /// finishes the task on BACK (`input::android_back`).
+    #[cfg(target_os = "android")]
+    fn android_back_consumes(state: &AppState) -> bool {
+        if state.frontend.shell_message_box.is_some() || state.frontend.screen == GameScreen::InGame
+        {
+            return true;
+        }
+        let layer = crate::app::input::precedence::input_layer(
+            &state.platform,
+            &state.renderer,
+            &state.frontend,
+            &state.match_state,
+            &state.persistence,
+        );
+        let crate::app::input::precedence::InputLayer::Screen(page) = layer else {
+            return false;
+        };
+        matches!(
+            page,
+            ScreenPage::MainMenu
+                | ScreenPage::SinglePlayer
+                | ScreenPage::MoviesAndCredits
+                | ScreenPage::MovieList
+                | ScreenPage::Mods
+                | ScreenPage::Campaign
+                | ScreenPage::LoadSavedGame
+                | ScreenPage::Skirmish
+                | ScreenPage::NetworkSetup
+                | ScreenPage::LanLobby
+                | ScreenPage::Wol
+                | ScreenPage::FullscreenMovie
+                | ScreenPage::CreditsRoll
+                | ScreenPage::Score
+                | ScreenPage::CampaignScore
+                | ScreenPage::CoopScore
+                | ScreenPage::ResultCard
+        )
+    }
+
+    /// Android: one BACK press. A match takes it as Escape; a shell page takes
+    /// it as the page's own Back (the sidebar's last row); the main menu asks
+    /// Exit's confirmation; a movie or the credits roll take their Escape. The
+    /// press is this frame's, so it can never carry into another page.
+    #[cfg(target_os = "android")]
+    fn android_back(state: &mut AppState, event_loop: &ActiveEventLoop) {
+        // A dialog the page has open answers BACK as its Cancel before the
+        // page's own Back runs, or the page would leave with the dialog open.
+        if Self::android_back_cancel_dialog(state, event_loop) {
+            return;
+        }
+        // Start Game's verify dialog (0x130) answers BACK as its cancel: the
+        // start aborts and the room or lobby comes back.
+        if crate::app::shell_network_setup::verify_up(
+            state.frontend.network_setup_protocol.as_ref(),
+        ) {
+            crate::app::shell_wol::start_aborted(state);
+            return;
+        }
+        if !Self::android_back_consumes(state) {
+            return;
+        }
+        // The shell's own box answers Back as its Cancel before any page.
+        if state.frontend.shell_message_box.is_some() {
+            Self::resolve_shell_message_box(state, 1);
+            return;
+        }
+        if state.frontend.screen == GameScreen::InGame {
+            Self::android_back_in_game(state);
+            return;
+        }
+        let layer = crate::app::input::precedence::input_layer(
+            &state.platform,
+            &state.renderer,
+            &state.frontend,
+            &state.match_state,
+            &state.persistence,
+        );
+        let screen = match layer {
+            crate::app::input::precedence::InputLayer::Screen(page) => page,
+            _ => return,
+        };
+        Self::android_back_page(state, screen);
+    }
+
+    /// Android: the page Back a shell page's own last sidebar row runs.
+    #[cfg(target_os = "android")]
+    fn android_back_page(state: &mut AppState, screen: ScreenPage) {
+        use crate::app::frontend::shell_transition::ShellSlideKind;
+        match screen {
+            // The root keeps Exit's confirmation, as its button does.
+            ScreenPage::MainMenu => {
+                Self::leave_shell_dialog(state, ShellSlideKind::MainMenu, |state| {
+                    Self::handle_main_menu_shell_action(
+                        state,
+                        crate::ui::main_menu_shell::MainMenuShellAction::ExitGame,
+                    )
+                })
+            }
+            ScreenPage::SinglePlayer => {
+                Self::leave_shell_dialog(state, ShellSlideKind::SinglePlayer, |state| {
+                    Self::handle_single_player_shell_action(
+                        state,
+                        crate::ui::single_player_shell::SinglePlayerShellAction::MainMenu,
+                    )
+                })
+            }
+            ScreenPage::MoviesAndCredits => {
+                Self::leave_shell_dialog(state, ShellSlideKind::MoviesAndCredits, |state| {
+                    if let Some(step) = Self::handle_movies_credits_action(
+                        &state.renderer.gpu,
+                        &mut state.frontend,
+                        &state.persistence.options_profile,
+                        crate::ui::movies_credits_shell::MoviesCreditsAction::MainMenu,
+                    ) {
+                        Self::apply_step(state, step);
+                    }
+                })
+            }
+            // The movie list's Back reopens Movies & Credits.
+            ScreenPage::MovieList => {
+                Self::leave_shell_dialog(state, ShellSlideKind::MovieList, |state| {
+                    Self::open_movies_credits_page(&mut state.frontend)
+                })
+            }
+            ScreenPage::Mods => Self::leave_shell_dialog(state, ShellSlideKind::Mods, |state| {
+                Self::close_mods_page(&mut state.frontend);
+                Self::open_launcher_options_dialog(
+                    &state.platform,
+                    &state.renderer,
+                    &mut state.frontend,
+                    &state.process_assets,
+                    &state.audio,
+                    &state.persistence.options_profile,
+                );
+            }),
+            // VERA's campaign catalog closes on Escape; the retail campaign
+            // page returns to Single Player.
+            ScreenPage::Campaign if state.process_assets.client_campaigns().is_some() => {
+                Self::campaign_catalog_key(state, vera20k_gui::Key::Escape)
+            }
+            ScreenPage::Campaign => {
+                Self::leave_shell_dialog(state, ShellSlideKind::Campaign, |state| {
+                    Self::commit_campaign_back(&mut state.frontend, &state.persistence.repository)
+                })
+            }
+            ScreenPage::LoadSavedGame => {
+                // A name prompt takes BACK as its Escape; otherwise the page
+                // leaves as its Back button does (result 2, state 1).
+                let prompt_open = state
+                    .frontend
+                    .load_saved_game
+                    .as_ref()
+                    .is_some_and(|browser| {
+                        browser.prompt.is_some() || browser.is_naming_conversion()
+                    });
+                if prompt_open {
+                    Self::handle_load_saved_game_key(state, Some(KeyCode::Escape), None);
+                } else {
+                    Self::close_saved_game_browser(state);
+                }
+            }
+            ScreenPage::Skirmish => {
+                let step = Self::handle_skirmish_back(&mut state.frontend);
+                Self::apply_step(state, step);
+            }
+            ScreenPage::NetworkSetup => crate::app::shell_network_setup::apply_action(
+                state,
+                crate::ui::multiplayer_setup::SetupAction::Back,
+            ),
+            ScreenPage::LanLobby => {
+                // The lobby's Create box and notice take BACK first, as their
+                // Cancel and OK do.
+                let boxed = state
+                    .frontend
+                    .lan
+                    .as_ref()
+                    .is_some_and(|lan| lan.creating || lan.modal.is_some());
+                if boxed {
+                    crate::app::shell_lan::key_press(state, Some(KeyCode::Escape), None);
+                    return;
+                }
+                let step = crate::app::shell_lan::dispatch(
+                    &state.platform,
+                    &state.renderer,
+                    &mut state.frontend,
+                    &mut state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    crate::ui::lan_shell::LanLobbyAction::Back,
+                );
+                if let Some(step) = step {
+                    Self::apply_step(state, step);
+                }
+            }
+            ScreenPage::Wol => {
+                // The lobby and its pages answer BACK as their own Back:
+                // popups cancel, Options and Quick Match close, the chat view
+                // returns to the games, the games leave to the welcome page.
+                if Self::back_pressed(state) {
+                    return;
+                }
+                Self::handle_wol_key(state, Some(KeyCode::Escape), true, None)
+            }
+            // The two screens whose Back is their Escape: a movie skips and the
+            // credits roll ends.
+            ScreenPage::FullscreenMovie => {
+                let modifiers = winit::keyboard::ModifiersState::empty();
+                Self::fullscreen_movie_key(
+                    modifiers,
+                    &mut state.frontend.fullscreen_movie,
+                    KeyCode::Escape,
+                    true,
+                );
+                Self::fullscreen_movie_key(
+                    modifiers,
+                    &mut state.frontend.fullscreen_movie,
+                    KeyCode::Escape,
+                    false,
+                );
+            }
+            ScreenPage::CreditsRoll => Self::credits_roll_input(
+                &mut state.frontend.credits_roll,
+                crate::app::frontend::credits_roll::CreditsInput::Escape,
+            ),
+            // The score pages leave on their Continue button, which is what
+            // BACK means there too.
+            ScreenPage::Score | ScreenPage::CampaignScore => Self::leave_shell_dialog(
+                state,
+                ShellSlideKind::Score,
+                Self::leave_mission_result_screen,
+            ),
+            // The co-op result page's sidebar-bottom Quit is what BACK means
+            // there: Continue readies the next round, which is a forward
+            // action, not a back.
+            ScreenPage::CoopScore => crate::app::cooperative_round::apply_action(
+                state,
+                crate::ui::coop_score_shell::CoopScoreAction::Quit,
+            ),
+            // A result with no native score page leaves as its menu does.
+            ScreenPage::ResultCard => Self::leave_mission_result_screen(state),
+            // `android_back_consumes` admits only the pages above.
+            _ => {}
+        }
+    }
+
+    /// Android: the activity's BACK press in a match is the Escape key's press.
+    /// An open menu closes on it first; otherwise the Escape edge runs, whose
+    /// binding opens the pause menu. A press left over when the match ends is
+    /// dropped (`input::android_back`).
+    #[cfg(target_os = "android")]
+    fn android_back_in_game(state: &mut AppState) {
+        if Self::in_game_menu_owns_escape(&state.match_state.match_presentation) {
+            return Self::route_in_game_menu_escape(
+                &mut state.platform,
+                &mut state.renderer,
+                &state.diag,
+                &mut state.frontend,
+                &mut state.match_state,
+                &mut state.process_assets,
+                &mut state.audio,
+                &mut state.persistence,
+            );
+        }
+        let escape = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape);
+        crate::app::input::keyboard::in_game_key_edge(
+            state,
+            crate::app::input::keyboard::InGameKeyEdge {
+                physical: KeyCode::Escape,
+                logical: &escape,
+                unmodified: &escape,
+                location: winit::keyboard::KeyLocation::Standard,
+                state: ElementState::Pressed,
+                repeat: false,
+                text: None,
+            },
+            state.match_state.paused(),
+        );
+    }
+
     /// A key on the screen's page, in the order the pages take keys.
     fn screen_key(state: &mut AppState, screen: ScreenPage, event: &KeyEvent) {
         let pressed = event.state.is_pressed();
@@ -1626,6 +2050,21 @@ fn pump_android_pointer(app: &mut App, event_loop: &ActiveEventLoop) {
                 .map(|job| job.window_id())
         });
     let Some(window_id) = window_id else { return };
+    // The activity hands every BACK press here (`VeraActivity.nativeBackPressed`)
+    // and this pump routes it (`App::android_back`). The in-match flag tells the
+    // activity when to keep the edge gestures and a pointer's BACK off the
+    // match; a press left over when the match ends is dropped.
+    crate::app::input::android_back::set_in_match(
+        app.state
+            .as_ref()
+            .is_some_and(|state| state.frontend.screen == GameScreen::InGame),
+    );
+    if crate::app::input::android_back::take()
+        && let Some(state) = app.state.as_mut()
+    {
+        App::android_back(state, event_loop);
+        state.platform.window.request_redraw();
+    }
     let mut translated = Vec::new();
     for event in crate::app::input::android_mouse::take() {
         let in_game = app.state.as_ref().is_some_and(|state| {
@@ -1651,6 +2090,20 @@ impl ApplicationHandler for App {
         #[cfg(target_os = "android")]
         pump_android_pointer(self, _event_loop);
     }
+
+    /// The activity's pointer and BACK wakes. `new_events` does not run for a
+    /// user event, and an idle shell draws no frame of its own, so the pump must
+    /// run here or a BACK press waits for unrelated input.
+    #[cfg(target_os = "android")]
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, (): ()) {
+        pump_android_pointer(self, event_loop);
+        if let Some(state) = self.state.as_ref() {
+            state.platform.window.request_redraw();
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, (): ()) {}
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.pending_initialization.is_some() {

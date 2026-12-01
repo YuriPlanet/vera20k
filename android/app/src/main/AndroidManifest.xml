@@ -26,6 +26,7 @@
         android:hasCode="true"
         android:largeHeap="true"
         android:extractNativeLibs="false"
+        android:enableOnBackInvokedCallback="true"
         android:allowBackup="false"
         android:theme="@style/Theme.Vera20k">
 
