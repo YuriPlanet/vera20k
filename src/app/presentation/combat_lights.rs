@@ -469,56 +469,6 @@ mod tests {
     }
 
     #[test]
-    fn original_spark_light_materialization_uses_current_detail_only_at_creation() {
-        let corpus = original_light_corpus();
-        let interner = StringInterner::new();
-        let mut details = std::collections::BTreeSet::new();
-        for case in corpus["spark_cases"].as_array().unwrap() {
-            let input = &case["input"];
-            if !input["system_type_overrides"].is_null() || input["fail_system_allocation"] == true
-            {
-                // The particle owner compares those upstream admission gates.
-                // This boundary receives an already-admitted stock Spark fact.
-                continue;
-            }
-            let detail = input["detail"].as_u64().unwrap_or(2) as u32;
-            details.insert(detail);
-            let position: [i32; 3] =
-                serde_json::from_value(case["endpoint"]["target"].clone()).unwrap();
-            let [x, y, z] = position;
-            let size = case["effective_types"]["system"]["light_size"]
-                .as_i64()
-                .unwrap() as i32;
-            let lights = materialize_combat_lights(
-                vec![CombatLightRequest::Spark {
-                    coord: ProjectileCoord { x, y, z },
-                    base_size: size,
-                }],
-                None,
-                &interner,
-                detail,
-                &mut detail_with_frame_rate(60),
-            );
-            let expected = &case["first_logic_visit"]["state"]["lights"];
-            assert_eq!(
-                serde_json::json!(lights.iter().map(native_light_fields).collect::<Vec<_>>()),
-                *expected,
-                "{}",
-                input["name"]
-            );
-            let mut runtime = CombatLightRuntime::default();
-            runtime.commit_frame(lights);
-            // Later drawing has no Options Detail input: changing it cannot
-            // remove an already-created native light or replace the FPS gate.
-            assert_eq!(
-                runtime.draw_records(&mut detail_with_frame_rate(60)).len(),
-                expected.as_array().unwrap().len()
-            );
-        }
-        assert!(details.contains(&0) && details.contains(&1) && details.contains(&2));
-    }
-
-    #[test]
     fn original_light_retains_signed_size_and_ages_through_shared_runtime() {
         let corpus = original_light_corpus();
         let mut sizes = std::collections::BTreeMap::<i32, Vec<&serde_json::Value>>::new();

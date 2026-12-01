@@ -1231,20 +1231,6 @@ impl ResolvedTerrainGrid {
         self.shared_cell_dummy.stamp_coord(x, y);
     }
 
-    /// Native `MapClass` allocation probe without dummy fallback side effects.
-    ///
-    /// `MapClass::Is_Cell_Allocated @ 0x005657E0` computes the signed packed
-    /// `y*512+x` slot and directly tests its pointer. Its active save-table and
-    /// EMP callers establish valid coordinates; Rust therefore returns `false`
-    /// outside the fixed array instead of reproducing native out-of-array UB.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn cellclass_allocation_probe(&self, x: i32, y: i32) -> bool {
-        let Some((rx, ry)) = self.cell_grid().canonical_coord(x, y) else {
-            return false;
-        };
-        self.cell(rx, ry).is_some()
-    }
-
     /// Update the shared fallback level without exposing an unsupported runtime
     /// slope writer.
     #[cfg(any(test, feature = "test-support"))]

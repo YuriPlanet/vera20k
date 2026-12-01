@@ -89,8 +89,6 @@ pub(crate) use records::encode_detonate_record;
 pub(crate) use records::encode_megamission_record;
 #[cfg(test)]
 pub(crate) use records::encode_module_message_record;
-#[cfg(test)]
-pub(crate) use records::encode_object_action_record;
 pub(crate) use records::encode_options_record;
 #[cfg(test)]
 pub(crate) use records::encode_place_building_record;
@@ -99,10 +97,6 @@ pub(crate) use records::encode_place_mobile_record;
 pub(crate) use records::encode_place_record;
 #[cfg(test)]
 pub(crate) use records::encode_production_record;
-#[cfg(test)]
-pub(crate) use records::encode_remove_player_record;
-#[cfg(test)]
-pub(crate) use records::encode_repair_record;
 #[cfg(test)]
 pub(crate) use records::encode_scatter_record;
 pub(crate) use records::encode_selected_production_record;

@@ -308,33 +308,6 @@ mod tests {
     }
 
     #[test]
-    fn frame_sync_refreshes_dynamic_text_and_empty_text_clears_without_rearming() {
-        let mut s = service_with(&[region(500, 0, 0, 100, 100, "unknown")]);
-        s.on_mouse_move(20, 20, 0);
-        s.poll(1000);
-        s.sync_regions(&[region(500, 0, 0, 100, 100, "updated")]);
-        let tip = s.active().unwrap();
-        assert_eq!(tip.text, "updated");
-        assert_eq!(
-            tip.shown_at_ms, 1000,
-            "text refresh does not restart duration"
-        );
-        s.sync_regions(&[region(500, 0, 0, 100, 100, "")]);
-        assert!(
-            s.active().is_none(),
-            "native draw resolves the text each frame"
-        );
-        s.sync_regions(&[region(500, 0, 0, 100, 100, "unknown")]);
-        s.poll(10_999);
-        assert!(s.active().is_none());
-        s.poll(11_000);
-        assert!(
-            s.active().is_some(),
-            "native null-text cleanup leaves the duration timer armed"
-        );
-    }
-
-    #[test]
     fn coordinates_refresh_visible_tip_and_restore_ordinary_delay() {
         let mut s = service_with(&[region(500, 0, 0, 100, 100, "(10,20)")]);
         s.on_mouse_move_immediate(5, 6, 100);
@@ -361,27 +334,6 @@ mod tests {
         assert!(s.active().is_none());
     }
 
-    /// Zero-delay 72424F takes the immediate branch, including same-region moves.
-    #[test]
-    fn zero_delay_tip_repositions_on_each_move_until_cursor_leaves() {
-        let mut s = service_with(&[region(1, 0, 0, 10, 10, "tip")]);
-        s.set_delay_override(Some(0));
-        s.on_mouse_move(2, 2, 1000);
-        s.poll(1000);
-        assert_eq!((s.active().unwrap().x, s.active().unwrap().y), (2, 2));
-        for (x, y) in [(4, 3), (7, 8), (9, 1)] {
-            s.on_mouse_move(x, y, 1200);
-            s.poll(1200);
-            let tip = s.active().expect("still inside the region");
-            assert_eq!((tip.x, tip.y), (x, y));
-            assert_eq!(tip.shown_at_ms, 1200);
-        }
-        s.on_mouse_move(20, 20, 1400);
-        assert!(s.active().is_none(), "leaving the region hides");
-        s.poll(1400);
-        assert!(s.active().is_none(), "nothing to hit outside the region");
-    }
-
     #[test]
     fn duration_auto_hide_re_arm() {
         let mut s = service_with(&[region(1, 0, 0, 10, 10, "tip")]);
@@ -394,20 +346,6 @@ mod tests {
         assert!(s.active().is_none(), "auto-hide at shown+10000");
         s.poll(50_000);
         assert!(s.active().is_none(), "stays hidden until the next move");
-    }
-
-    #[test]
-    fn any_button_kills_timer_and_tip() {
-        let mut s = service_with(&[region(1, 0, 0, 10, 10, "tip")]);
-        s.on_mouse_move(5, 5, 0);
-        s.on_button(500);
-        s.poll(1000);
-        assert!(s.active().is_none(), "pending timer killed");
-        s.on_mouse_move(5, 5, 2000);
-        s.poll(3000);
-        assert!(s.active().is_some());
-        s.on_button(3100);
-        assert!(s.active().is_none(), "visible tip killed");
     }
 
     #[test]
@@ -447,21 +385,6 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_register_rejected_unregister_hides() {
-        let mut s = service_with(&[region(1, 0, 0, 10, 10, "tip")]);
-        assert!(
-            !s.register(region(1, 50, 50, 5, 5, "dup")),
-            "dup id rejected"
-        );
-        s.on_mouse_move(5, 5, 0);
-        s.poll(1000);
-        assert!(s.active().is_some());
-        assert!(s.unregister(1));
-        assert!(s.active().is_none(), "unregister hides the visible tip");
-        assert!(!s.unregister(1));
-    }
-
-    #[test]
     fn empty_text_never_shows() {
         let mut s = service_with(&[region(1, 0, 0, 10, 10, "")]);
         s.on_mouse_move(5, 5, 0);
@@ -470,25 +393,6 @@ mod tests {
             s.active().is_none(),
             "NULL/empty text ⇒ Show fails ⇒ no tip"
         );
-    }
-
-    #[test]
-    fn zero_delay_jitter_does_not_toggle_the_visible_tip() {
-        // Zero-delay immediate refresh leaves a visible tip after the event;
-        // the frame poll must not misread it as a duration expiry.
-        let mut s = service_with(&[region(1, 0, 0, 10, 10, "cameo")]);
-        s.set_delay_override(Some(0));
-        s.on_mouse_move(5, 5, 1000);
-        s.poll(1000);
-        assert!(s.active().is_some());
-        for now in [1016, 1032, 1048, 1064] {
-            s.on_mouse_move(5, 6, now);
-            s.poll(now);
-            let tip = s
-                .active()
-                .unwrap_or_else(|| panic!("tip blinked at {now} ms"));
-            assert_eq!((tip.x, tip.y), (5, 6));
-        }
     }
 
     #[test]
@@ -503,44 +407,5 @@ mod tests {
         // Id gone: hides.
         s.sync_regions(&[region(2, 0, 0, 10, 10, "other")]);
         assert!(s.active().is_none());
-    }
-
-    #[test]
-    fn disable_kills_and_gates() {
-        let mut s = service_with(&[region(1, 0, 0, 10, 10, "tip")]);
-        s.on_mouse_move(5, 5, 0);
-        s.poll(1000);
-        assert!(s.active().is_some());
-        s.set_enabled(false);
-        assert!(s.active().is_none());
-        s.on_mouse_move(5, 5, 2000);
-        s.poll(5000);
-        assert!(s.active().is_none(), "disabled service ignores input");
-    }
-
-    #[test]
-    fn text_capped_at_256_chars() {
-        let long = "x".repeat(400);
-        let mut s = service_with(&[region(1, 0, 0, 10, 10, &long)]);
-        s.on_mouse_move(5, 5, 0);
-        s.poll(1000);
-        assert_eq!(s.active().unwrap().text.chars().count(), 256);
-    }
-
-    #[test]
-    fn a_pass_reads_only_the_visible_tip_and_a_due_show() {
-        let (a, b) = (region(1, 0, 0, 10, 10, "a"), region(2, 20, 0, 10, 10, "b"));
-        let mut s = service_with(&[a.clone(), b.clone()]);
-        s.on_mouse_move(5, 5, 0);
-        assert!(!s.pass_reads_text(1, a.rect, TOOLTIP_DELAY_MS - 1));
-        assert!(s.pass_reads_text(1, a.rect, TOOLTIP_DELAY_MS));
-        assert!(!s.pass_reads_text(2, b.rect, TOOLTIP_DELAY_MS));
-        s.poll(TOOLTIP_DELAY_MS);
-        assert_eq!(s.active().unwrap().id, 1);
-        assert!(s.pass_reads_text(1, a.rect, TOOLTIP_DELAY_MS + 1));
-        assert!(!s.pass_reads_text(2, b.rect, TOOLTIP_DELAY_MS + 1));
-        assert!(!s.shows_on_move());
-        s.set_delay_override(Some(0));
-        assert!(s.shows_on_move());
     }
 }

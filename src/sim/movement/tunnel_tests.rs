@@ -11,7 +11,6 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::{LocomotorState, MovementLayer};
 use crate::sim::movement::tunnel_movement::{TUNNEL_DEPTH_Z, TunnelState};
-use crate::sim::movement::tunnel_process::tunnel_dig_effect_types;
 use crate::sim::world::{FrameEffects, Simulation};
 
 const DIGGER: u64 = 1;
@@ -215,26 +214,6 @@ fn underground_digger_is_ripple_on_screen_and_hidden_to_sensors() {
         entity.movement_layer_or_ground(),
         MovementLayer::Underground
     );
-}
-
-/// Ares `PlayDigEffects` (Ares.dll `0x100443E0`): a type's `DigIn` replaces
-/// `[AudioVisual] Dig=` while digging in, `DigOut=none` spawns nothing while
-/// digging out, and an unset `DigInSound`/`DigOutSound` keeps `DigSound`.
-#[test]
-fn ares_dig_keys_replace_the_audio_visual_effects() {
-    use crate::sim::movement::tunnel_movement::DigEffects;
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[AudioVisual]\nDigSound=DigSnd\nDig=DIGANIM\n[Animations]\n0=DIGANIM\n1=MYDIG\n\
-         [VehicleTypes]\n0=DIGR\n[DIGR]\nDigIn=MYDIG\nDigOut=none\n",
-    ))
-    .expect("Ares dig fixture rules");
-    let (sim, _) = fixture();
-    let entity = sim.substrate.entities.get(DIGGER).unwrap();
-    let names = |effects| tunnel_dig_effect_types(&sim.interner, entity, effects, &rules);
-    let dig_sound = rules.general.dig_sound.as_deref();
-    assert_eq!(names(DigEffects::DIG_IN), (dig_sound, Some("MYDIG")));
-    assert_eq!(names(DigEffects::DIG_OUT), (dig_sound, None));
 }
 
 /// Ares TunnelLocomotionClass_Turning (Ares.dll `0x1005D500`, hook

@@ -26,26 +26,12 @@ pub(crate) use building_missions::PendingBuildingFire;
 pub(crate) use building_missions::PrismSupport;
 pub(crate) use building_missions::queue_and_commence;
 pub use building_missions::{BuildingDelayedFire, DelayedFire};
-#[cfg(test)]
-pub(crate) use common_body::BracketReach;
 pub(crate) use common_body::ai_alive;
-#[cfg(all(test, tests_sim_world_techno))]
-use common_body::allied_target_drop_step;
-#[cfg(all(test, tests_sim_world_techno))]
-use common_body::behind_indicator_step;
-#[cfg(all(test, tests_sim_world_techno))]
-use common_body::berserk_step;
 use common_body::clear_passive_target_off_mission;
 use common_body::drop_airborne_target_step;
 use common_body::drop_unsensed_cloaked_target_step;
 #[cfg(all(test, tests_sim_world_techno))]
-use common_body::healer_target_drop_step;
-#[cfg(all(test, tests_sim_world_techno))]
 use common_body::house_self_heal_step;
-#[cfg(all(test, tests_sim_world_techno))]
-use common_body::illegal_target_drop_step;
-#[cfg(all(test, tests_sim_world_techno))]
-use common_body::iron_tint_step;
 use common_body::mission_counter_step;
 #[cfg(all(test, tests_sim_world_techno))]
 use common_body::self_heal_step;
@@ -367,63 +353,6 @@ impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn object_ai_stage(&mut self, rules: Option<&RuleSet>) {
         self.object_ai_stage_with(rules, &mut ObjectAiCtx::default());
-    }
-
-    /// The post-movement Ready→Commence checkpoint.
-    ///
-    /// `InfantryClass::AI` and `UnitClass::AI` each gate twice per tick, once on
-    /// either side of the object's own locomotion, and both checkpoints are the
-    /// same pair of virtuals — the readiness predicate at self-vtable `+0x200`
-    /// followed by `Commence` at `+0x1ec` when it returns true. Our object-AI
-    /// stage is the first checkpoint (it runs immediately before the object's
-    /// own ground movement); this is the second.
-    ///
-    /// Without it a unit that came to rest during its own movement step could
-    /// not commence until the next tick, so every mission commencement that
-    /// depends on having stopped was one tick late. That compounds through
-    /// chained handoffs — harvest dock/unload/exit, guard→attack — at one extra
-    /// tick per stage.
-    ///
-    /// Unit and Infantry reach this as their second checkpoint. Aircraft reach
-    /// it as their sole checkpoint: `AircraftClass::AI @ 0x00414BB0` calls
-    /// `FootClass::AI` (which processes the locomotor) at `0x00414DA3`, then
-    /// calls ReadyToCommence/Commence at `0x0041504A`/`0x00415058`. Buildings
-    /// gate inside their own update, which is not this movement bracket.
-    ///
-    /// The AI counter is NOT ticked here. Native increments it once per AI pass,
-    /// and the pre-movement mission step already did so for every category.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn object_ai_post_movement_promote(&mut self, rules: &RuleSet) {
-        let now = self.session.binary_frame();
-        self.for_each_live_object(|sim, id| {
-            if sim.substrate.anims.contains_key(id) {
-                return;
-            }
-            let Some(entity) = sim.substrate.entities.get(id) else {
-                return;
-            };
-            if entity.death.is_dying() {
-                return;
-            }
-            if !matches!(
-                entity.category(),
-                EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-            ) {
-                return;
-            }
-            mission_host_promote(
-                &sim.substrate.occupancy,
-                &mut sim.substrate.entities,
-                &sim.interner,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                sim.session.binary_frame(),
-                id,
-                now,
-                rules,
-            );
-            sim.substrate.aircraft_ammo_after_commence(id);
-        });
     }
 }
 

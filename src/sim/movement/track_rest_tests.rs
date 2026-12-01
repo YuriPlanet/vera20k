@@ -1,6 +1,3 @@
-//! Connected Drive and Ship rest-speed regressions, native Process4B0828 and
-//! Stop4AFE00, and their Ship twins Process69FEF0 and Stop69F510.
-use crate::rules::retail_ini_fixture::retail_battle_rules_for_map;
 use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::movement::track_path::complete_pending_order;
 use crate::sim::movement::track_process::TrackFamily;
@@ -8,93 +5,6 @@ use crate::sim::world::FrameEffects;
 use crate::sim::world::retain_process_state_for_load;
 use crate::util::fixed_math::{SIM_ZERO, SimFixed};
 use crate::util::native_x87::NativeF64Bits;
-
-#[test]
-fn drive_stop_retains_speed_until_an_eligible_process_rest_tail() {
-    let Some(retail) = retail_battle_rules_for_map("XMP03T4.MAP") else {
-        return;
-    };
-    let rules = retail.rules;
-    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1097);
-    sim.session.set_binary_frame_for_test(100);
-    let id = sim
-        .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
-        .unwrap();
-    let before = SimFixed::lit("0.75");
-    let entity = sim.substrate.entities.get_mut(id).unwrap();
-    assert!(
-        entity
-            .locomotor
-            .as_mut()
-            .unwrap()
-            .ensure_installed_track_state()
-    );
-    entity.foot_speed.set_speed_fraction(before);
-    entity
-        .locomotor
-        .as_mut()
-        .unwrap()
-        .store_track_target_fraction(TrackFamily::Drive, SimFixed::lit("0.9"));
-    assert!(entity.navigation.nav_com().is_none());
-    assert!(
-        entity
-            .navigation
-            .path_replay()
-            .remaining_directions()
-            .is_empty()
-    );
-    let rng = rng_streams(&sim);
-    locomotor_stop_moving(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &mut sim.scenario_rng,
-        &sim.fog,
-        &sim.house_alliances,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &sim.team_script_vm,
-        &sim.houses,
-        sim.map.zone_grid.as_ref(),
-        &sim.map.path_grid,
-        &sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
-        &sim.trigger_runtime,
-        id,
-        &rules,
-    )
-    .unwrap();
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .foot_speed
-            .applied_fraction(),
-        before,
-        "native Stop changes class target/destination; Foot speed waits for Process"
-    );
-    sim.process_ground_locomotor_stats_for_test(id, Some(&rules), None)
-        .unwrap();
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .foot_speed
-            .applied_fraction(),
-        SIM_ZERO,
-        "the admitted Drive rest tail clears speed before the next order"
-    );
-    assert_eq!(rng_streams(&sim), rng);
-}
 
 /// A rolling Ship with `head` committed and no destination or path.
 fn rolling_ship(

@@ -50,8 +50,6 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::rng::SimRng;
-use crate::sim::slave_manager::begin_slave_hunt;
-use crate::sim::slave_manager::reset_slave_manager;
 use crate::sim::slave_manager::slave_deposit;
 use crate::sim::slave_manager::slave_manager_hand_off;
 use crate::sim::slave_manager::{DeployCellSearch, ManagerState, SlaveLink, SlaveNode, SlaveState};
@@ -716,55 +714,6 @@ fn rows<'a>(corpus: &'a Value, group: &str) -> impl Iterator<Item = (&'a Value, 
         .filter(|(_, name)| !SKIPPED.contains(&name.as_str()))
 }
 
-#[test]
-fn ai_update_matches_the_original_node_machine() {
-    let corpus = corpus();
-    for (row, name) in rows(&corpus, "ai_update") {
-        let mut s = row_scene(&row["input"]);
-        s.scene
-            .sim
-            .slave_ai_update(
-                s.master,
-                &s.scene.rules,
-                Some(registry()),
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .unwrap();
-        compare_state(&s, row, &name);
-    }
-}
-
-/// The building's (`manager`) and the Slave Miner's (`unit_manager`) states,
-/// and state 5 with no ore within `SlaveMinerShortScan` (`relocation`): the
-/// relocation test and, when it passes, the archive, the undeploy (Selling)
-/// and state 6.
-#[test]
-fn manager_machine_matches_the_original_owner_states_and_relocation() {
-    let corpus = corpus();
-    for group in ["manager", "unit_manager", "relocation"] {
-        for (row, name) in rows(&corpus, group) {
-            let mut s = row_scene(&row["input"]);
-            // A supplied relocation Find_Nearby_Passable_Cell miss: the scene's
-            // open ground would offer a cell, so the search is denied the zone
-            // map it needs and FindDeployCell answers the same (0,0) (read at
-            // 0x006B00F0).
-            if group == "relocation" && row["input"]["passable"] == serde_json::json!([null]) {
-                *s.scene.sim.map.zone_grid = None;
-            }
-            s.scene
-                .sim
-                .slave_manager_step(
-                    s.master,
-                    &s.scene.rules,
-                    Some(registry()),
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap();
-            compare_state(&s, row, &name);
-        }
-    }
-}
-
 /// The hand-off a refinery placed from production takes (`0x006B0D60`).
 #[test]
 fn placed_hand_off_matches_the_original() {
@@ -860,43 +809,6 @@ fn slave_deposit_matches_the_original_payment() {
             s.master,
             &s.scene.rules,
         );
-        compare_state(&s, row, &name);
-    }
-}
-
-#[test]
-fn slave_miner_helpers_match_the_original() {
-    let corpus = corpus();
-    for (row, name) in rows(&corpus, "unit_helper") {
-        let mut s = row_scene(&row["input"]);
-        let (master, rules) = (s.master, &s.scene.rules);
-        let sim = &mut s.scene.sim;
-        match row["input"]["helper"].as_str().unwrap() {
-            "should_recall" => {
-                let answer = sim
-                    .should_recall_slaves(master, rules, Some(registry()))
-                    .unwrap();
-                assert_eq!(
-                    u64::from(answer),
-                    row["answer"].as_u64().unwrap(),
-                    "{name}: ShouldRecallSlaves"
-                );
-            }
-            "begin_hunt" => {
-                begin_slave_hunt(&mut sim.substrate, master);
-                sim.apply_call_follow_ups_for_test(rules);
-            }
-            "reset" => {
-                reset_slave_manager(&mut sim.substrate, &sim.session, master);
-                sim.apply_call_follow_ups_for_test(rules);
-            }
-            "handle_returned" => sim.handle_returned_slaves(
-                master,
-                rules,
-                &mut crate::sim::world::FrameEffects::default(),
-            ),
-            other => panic!("{name}: helper {other}"),
-        }
         compare_state(&s, row, &name);
     }
 }

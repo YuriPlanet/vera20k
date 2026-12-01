@@ -253,22 +253,6 @@ impl TechnoDiscoveryHistory {
     pub(crate) fn set_discovered_by_other_house_for_test(&mut self, discovered: bool) {
         self.discovered_by_other_house = discovered;
     }
-
-    /// A fixture's three bytes.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn for_test(
-        owned_by_current_house: bool,
-        discovered_by_current_house: bool,
-        discovered_by_other_house: bool,
-    ) -> Self {
-        Self {
-            owned_by_current_house,
-            discovered_by_current_house,
-            discovered_by_other_house,
-            network_human_discovery: 0,
-            network_other_discovery: false,
-        }
-    }
 }
 
 /// Independent ObjectClass lifecycle facts.

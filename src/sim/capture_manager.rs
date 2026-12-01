@@ -806,15 +806,6 @@ impl MindControlLink {
             ..Self::default()
         }
     }
-
-    /// The Dominator's hold (`+0x2C4`) with no controller or ring.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn permanent_for_test() -> Self {
-        Self {
-            permanent: true,
-            ..Self::default()
-        }
-    }
 }
 
 /// CanCapture's victim-side gates (`0x00471C90`): gates 3-7 and 9 read the

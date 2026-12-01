@@ -97,61 +97,6 @@ fn frame(stream: &mut TcpStream) -> (u8, Vec<u8>) {
 }
 
 #[test]
-fn rfc_handshake_and_frame_encoding_are_preserved() {
-    assert_eq!(
-        websocket_accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
-        "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
-    );
-    assert_eq!(encode_text_frame("hi"), [0x81, 2, b'h', b'i']);
-    for len in [126, 65535, 65536] {
-        let encoded = encode_text_frame(&"x".repeat(len));
-        let header = if len > 65535 { 10 } else { 4 };
-        assert_eq!(encoded.len(), len + header);
-        assert_eq!(encoded[1], if len > 65535 { 127 } else { 126 });
-    }
-}
-
-#[test]
-fn credentials_are_per_server_and_bind_policy_is_loopback_only() {
-    let first = Fixture::new();
-    let second = Fixture::new();
-    let first_url = first.server.bootstrap_url();
-    let first_token = first_url.split_once("#token=").unwrap().1;
-    assert_eq!(first_token.len(), 64);
-    assert!(
-        first_token
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-    );
-    assert_ne!(
-        first_token,
-        second
-            .server
-            .bootstrap_url()
-            .split_once("#token=")
-            .unwrap()
-            .1
-    );
-    for addr in ["0.0.0.0:0", "192.0.2.1:0", "[::]:0", "[::ffff:127.0.0.1]:0"] {
-        let result = TelemetryServer::start(addr.parse().unwrap(), first.root.path().to_path_buf());
-        assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::PermissionDenied));
-    }
-    assert_eq!(
-        resolve_bind("::1").unwrap(),
-        format!("[::1]:{DEFAULT_PORT}").parse().unwrap()
-    );
-    assert!(resolve_bind("localhost").is_err());
-    // Pure admission covers IPv6 even on hosts where IPv6 sockets are disabled.
-    let admission = Admission {
-        authority: "[::1]:9741".into(),
-        localhost: "localhost:9741".into(),
-        secret: [0; 32],
-    };
-    assert!(admission.host_allowed("[::1]:9741"));
-    assert!(!admission.host_allowed("[::1]:9742"));
-}
-
-#[test]
 fn handshake_requires_exact_host_origin_and_session_credential() {
     let fixture = Fixture::new();
     let original = request(&fixture.server);

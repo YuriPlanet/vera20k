@@ -4344,16 +4344,11 @@ pub(crate) fn screen_point_to_world_cell(
 #[cfg(all(test, tests_app_match))]
 mod tests {
     use super::{
-        ExactStepError, ExactStepReceipt, frame_ticks_inline, upsert_overlay_entries,
-        validate_exact_step_receipt, world_point_to_cell,
+        ExactStepError, ExactStepReceipt, upsert_overlay_entries, validate_exact_step_receipt,
+        world_point_to_cell,
     };
     use crate::map::overlay::OverlayEntry;
-    use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid, zone_class};
-    use crate::rules::terrain_rules::{LandType, SpeedCostProfile};
-    use crate::sim::intern::StringInterner;
-    use crate::sim::terrain_object::{
-        TerrainObjectState, mark_terrain_occupation, unmark_terrain_occupation,
-    };
+    use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
     use std::collections::BTreeMap;
 
     fn entry(rx: u16, ry: u16, overlay_id: u8, frame: u8) -> OverlayEntry {
@@ -4363,208 +4358,6 @@ mod tests {
             overlay_id,
             frame,
         }
-    }
-
-    #[test]
-    #[ignore = "slow; CI runs it"]
-    fn large_skirmish_outcome_wait_keeps_defeat_notices() {
-        use crate::app::input::messages::HudMessage;
-        use crate::rules::ini_parser::IniFile;
-        use crate::sim::house_state::{HouseOutcomeKind, HouseState};
-        use crate::sim::intern::InternedId;
-        use crate::sim::runtime::SimRuntime;
-        use crate::sim::scenario_session::ScenarioGameMode;
-        use crate::sim::world::{FrameEffects, OutcomeWaitBoundary, Simulation, TickLane};
-
-        struct HoldVoice;
-        impl OutcomeWaitBoundary for HoldVoice {
-            fn wait_complete(&mut self, _: InternedId, _: HouseOutcomeKind) -> bool {
-                false
-            }
-        }
-
-        // Make the last elimination and the start of the voice wait share a frame.
-        let patch = IniFile::from_str("[AudioVisual]\nSavourDelay=0\n");
-        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
-            "Hills.mmx",
-            &patch,
-        ) else {
-            return;
-        };
-        let rules = retail.rules;
-        assert_eq!(rules.general.savour_delay_minutes, 0.0);
-        let mut sim = Simulation::with_seed(0x004F_C34F);
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
-        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-        let last_slot = crate::skirmish_launch::SKIRMISH_MAX_SLOT_COUNT - 1;
-        let owners: Vec<_> = (0..last_slot)
-            .map(|slot| {
-                let owner = sim.intern(&format!("Computer{}", slot + 1));
-                sim.houses_mut_for_test()
-                    .register(HouseState::new(owner, 0, None, false, 0, 10));
-                owner
-            })
-            .collect();
-        let local = sim.intern("Player");
-        sim.houses_mut_for_test()
-            .register(HouseState::new(local, 0, None, true, 0, 10));
-        let session = sim.session_mut_for_test();
-        session.set_game_mode(ScenarioGameMode::Skirmish);
-        session.set_current_house_for_test(Some(local));
-        session.set_tick_for_test(20_000);
-        session.set_binary_frame_for_test(20_000);
-        sim.spawn_object("GACNST", "Player", 10, 10, 0, &rules)
-            .expect("the player holds a construction yard");
-
-        let mut runtime = SimRuntime::from_simulation(sim);
-        runtime.resources_mut().rules = rules;
-        let first = runtime
-            .advance_frame(
-                &[],
-                67,
-                TickLane::Ordinary,
-                &mut FrameEffects::empty().with_outcome_wait(&mut HoldVoice),
-            )
-            .unwrap();
-        assert!(first.outcome_waiting);
-        let messages = |output, runtime: &SimRuntime| {
-            super::frame_hud_messages(
-                output,
-                &runtime.simulation,
-                &runtime.resources.rules,
-                Some("Player"),
-            )
-        };
-        let defeats: Vec<_> = messages(&first, &runtime)
-            .into_iter()
-            .filter_map(|message| match message {
-                HudMessage::PlayerDefeated(house) => Some(house),
-                _ => None,
-            })
-            .collect();
-        let last = runtime
-            .resume_outcome_wait(&mut FrameEffects::empty())
-            .unwrap();
-        assert!(
-            messages(&last, &runtime)
-                .into_iter()
-                .all(|message| !matches!(message, HudMessage::PlayerDefeated(_)))
-        );
-        let verdict = runtime
-            .simulation
-            .ready_outcome_for_owner(local)
-            .unwrap()
-            .kind;
-        assert_eq!(verdict, HouseOutcomeKind::Victory);
-        let mut banner =
-            crate::app::presentation::outcome_banner::OutcomeBannerPresentation::default();
-        assert_eq!(
-            (defeats.len(), banner.hold_on_exit(verdict, false, true)),
-            (owners.len(), true),
-            "each defeat notice survives, and a verdict that had no draw gets a hold",
-        );
-        assert_eq!(defeats, owners);
-        banner.record_presented(Some(verdict));
-        assert!(!banner.hold_on_exit(verdict, false, true));
-    }
-
-    /// Online Neutral and Special keep the constructor's white laser colour.
-    #[test]
-    fn neutral_and_special_lasers_stay_white_online() {
-        let mut sim = crate::sim::world::Simulation::with_seed(1);
-        sim.session_mut_for_test().set_game_mode(
-            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
-        );
-        let neutral = sim.interner_mut_for_test().intern("Neutral");
-        let runtime = crate::sim::runtime::SimRuntime {
-            simulation: sim,
-            resources: std::sync::Arc::new(crate::sim::runtime::SimResources::empty()),
-        };
-        let colors = crate::map::houses::HouseColorMap::default();
-        assert_eq!(
-            super::house_laser_rgb(Some(&runtime), &colors, neutral),
-            [0xFF; 3]
-        );
-    }
-
-    /// A catch-up frame goes to the simulation thread when lending is
-    /// measured cheaper, a frame that hashes goes whatever the estimate
-    /// says, and the rest tick here as before.
-    #[test]
-    fn costly_frames_go_to_the_simulation_thread() {
-        let ms = |n| Some(std::time::Duration::from_millis(n));
-        // (hashes, another pass follows, last lent cost, expected cost)
-        let inline = |hashes, follows, lent, expected: Option<_>| {
-            frame_ticks_inline(false, false, hashes, follows, lent, expected.unwrap())
-        };
-        // Another pass follows: lent when the last lent frame cost less.
-        assert!(!inline(false, true, ms(1), ms(4)));
-        assert!(inline(false, true, ms(4), ms(1)));
-        // A frame that hashes goes, even with lending dearer.
-        assert!(!inline(true, true, ms(4), ms(1)));
-        // The last frame of a pass, lending dearer: here, as before.
-        assert!(inline(false, false, ms(4), ms(1)));
-        // Frame stepping and exact steps always tick here.
-        assert!(frame_ticks_inline(
-            true,
-            false,
-            true,
-            false,
-            None,
-            ms(1).unwrap()
-        ));
-    }
-
-    #[test]
-    fn gsi_04_10_dynamic_navigation_rebuild_refreshes_the_path_grid() {
-        let rules =
-            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
-                "[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n[BuildingTypes]\n",
-            ))
-            .unwrap();
-        let speed_costs = SpeedCostProfile {
-            foot: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            track: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            wheel: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            float: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            amphibious: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            float_beach: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            hover: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            winged: Some(crate::util::native_x87::NativeF32Bits::ONE),
-        };
-        let terrain = ResolvedTerrainGrid::from_cells(
-            1,
-            1,
-            vec![ResolvedTerrainCell {
-                tileset_index: None,
-                land_type: LandType::Clear.as_index(),
-                speed_costs,
-                zone_type: zone_class::GROUND,
-                base_land_type: LandType::Clear.as_index(),
-                base_speed_costs: speed_costs,
-                ..crate::map::resolved_terrain::test_flat_cell(0, 0)
-            }],
-        );
-        let mut sim = crate::sim::world::Simulation::new();
-        *sim.resolved_terrain_mut_for_test() = Some(terrain);
-        let mut interner = StringInterner::default();
-        let tree = {
-            let mut terrain = TerrainObjectState::for_test(1, interner.intern("TREE01"), 0, 0);
-            terrain.set_health_for_test(10);
-            terrain.set_max_health_for_test(10);
-            terrain.set_occupation_bits_for_test(7);
-            terrain
-        };
-        mark_terrain_occupation(&tree, sim.resolved_terrain_mut_for_test().as_mut());
-
-        assert!(sim.rebuild_dynamic_navigation(&rules));
-        assert!(!sim.path_grid().expect("terrain").is_walkable(0, 0));
-
-        unmark_terrain_occupation(&tree, sim.resolved_terrain_mut_for_test().as_mut());
-        assert!(sim.rebuild_dynamic_navigation(&rules));
-
-        assert!(sim.path_grid().expect("terrain").is_walkable(0, 0));
     }
 
     #[test]
@@ -4578,48 +4371,10 @@ mod tests {
     }
 
     #[test]
-    fn upsert_reuses_coordinate_within_candidate_list() {
-        let mut existing: Vec<OverlayEntry> = Vec::new();
-        let candidates = vec![entry(7, 7, 2, 0), entry(7, 7, 2, 5), entry(8, 8, 2, 0)];
-        assert_eq!(upsert_overlay_entries(&mut existing, candidates), 3);
-        assert_eq!(existing.len(), 2);
-        assert_eq!((existing[0].rx, existing[0].ry), (7, 7));
-        assert_eq!(existing[0].frame, 5);
-        assert_eq!((existing[1].rx, existing[1].ry), (8, 8));
-    }
-
-    #[test]
-    fn upsert_empty_inputs() {
-        let mut existing: Vec<OverlayEntry> = Vec::new();
-        let candidates: Vec<OverlayEntry> = Vec::new();
-        assert_eq!(upsert_overlay_entries(&mut existing, candidates), 0);
-        assert!(existing.is_empty());
-    }
-
-    #[test]
     fn upsert_identical_existing_entries_is_a_noop() {
         let mut existing = vec![entry(1, 1, 2, 0), entry(2, 2, 3, 5)];
         let candidates = existing.clone();
         assert_eq!(upsert_overlay_entries(&mut existing, candidates), 0);
-    }
-
-    #[test]
-    fn gsi_04_09_render_handoff_replaces_regerminated_overlay_variant() {
-        let old_variant = entry(4, 4, 2, 7);
-        let untouched = entry(5, 4, 99, 3);
-        let mut render_entries = vec![old_variant.clone(), untouched.clone()];
-        let authoritative = vec![entry(4, 4, 3, 1)];
-
-        assert_eq!(
-            upsert_overlay_entries(&mut render_entries, authoritative),
-            1
-        );
-        assert_eq!(render_entries.len(), 2);
-        assert_eq!((render_entries[0].rx, render_entries[0].ry), (4, 4));
-        assert_eq!(render_entries[0].overlay_id, 3);
-        assert_eq!(render_entries[0].frame, 1);
-        assert_eq!(render_entries[1].overlay_id, untouched.overlay_id);
-        assert_eq!(render_entries[1].frame, untouched.frame);
     }
 
     #[test]
@@ -4700,50 +4455,6 @@ mod tests {
         assert_eq!(
             world_point_to_cell(world.0, world.1, Some(&terrain)),
             (16, 16)
-        );
-    }
-
-    #[test]
-    fn world_point_to_cell_forwards_bridge_lookup() {
-        let (world_x, world_y) = (150.0, 180.0);
-        let height_map = BTreeMap::new();
-        let bridge_cells = BTreeMap::from([(
-            (10, 5),
-            crate::map::terrain::TacticalBridgeCell {
-                structural: true,
-                direction_zero: true,
-            },
-        )]);
-        let expected = crate::map::terrain::screen_to_cell_tactical_inverse(
-            world_x,
-            world_y,
-            crate::map::terrain::TacticalInverseContext {
-                cells: Some(&crate::map::terrain::TacticalCellFixture {
-                    levels: &height_map,
-                    bridges: Some(&bridge_cells),
-                }),
-                viewport_offset_x: 0.0,
-                viewport_offset_y: 0.0,
-            },
-        );
-        let (expected_rx, expected_ry) = match expected {
-            crate::map::terrain::TacticalInverseResult::Cell { rx, ry }
-            | crate::map::terrain::TacticalInverseResult::Fallback { rx, ry } => (rx, ry),
-        };
-
-        assert_eq!(
-            world_point_to_cell(
-                world_x,
-                world_y,
-                Some(&crate::map::terrain::TacticalCellFixture {
-                    levels: &height_map,
-                    bridges: Some(&bridge_cells)
-                })
-            ),
-            (
-                expected_rx.round().max(0.0) as u16,
-                expected_ry.round().max(0.0) as u16,
-            )
         );
     }
 

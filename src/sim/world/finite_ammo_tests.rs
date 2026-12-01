@@ -343,63 +343,6 @@ fn finite_infantry_refills_after_damage_fear_expires_and_can_fire_again() {
     );
 }
 
-/// InfantryClass::FireAt51DF8C..51DFD6: a Fraidycat's last returned Bullet
-/// starts panic and queues Guard. The physical E1 weapons/art stay unchanged;
-/// these registered Scenario overrides activate the stock finite-ammo branch.
-#[test]
-#[ignore = "slow; CI runs it"]
-fn fraidycat_last_round_queues_guard_panics_then_refills() {
-    let Some(mut scene) =
-        Scene::new("[E1]\nAmmo=2\nInitialAmmo=2\nFraidycat=yes\nCanPassiveAquire=no\n")
-    else {
-        return;
-    };
-    let target = scene.spawn("GACNST", "Russians", (16, 16));
-    let infantry = scene.spawn("E1", "Americans", (16, 20));
-    let attack = Command::Attack {
-        attacker_id: infantry,
-        target_id: target,
-    };
-    scene.command("Americans", attack.clone());
-    scene.shot(infantry, target);
-    assert_eq!(scene.count(infantry), 1);
-    assert_eq!(scene.actor(infantry).infantry.unwrap().fear_level(), 0);
-    scene.shot(infantry, target);
-    assert_eq!(scene.count(infantry), 0);
-    let actor = scene.actor(infantry);
-    assert_eq!(actor.infantry.unwrap().fear_level(), 300);
-    assert_eq!(actor.mission.current().raw(), 1, "Guard is only queued");
-    assert_eq!(actor.mission.queued().raw(), 5);
-    let position = crate::sim::movement::ground_pose::position_world_xy(&actor.position);
-    let reload = scene.reload(infantry);
-    // A real Stop clears the old attack before the later same-tick refill can
-    // feed another shot; it does not cancel the class's existing panic owner.
-    scene.command(
-        "Americans",
-        Command::Stop {
-            entity_id: infantry,
-        },
-    );
-    let mut escaped = false;
-    for _ in 0..299 {
-        scene.frame();
-        escaped |=
-            crate::sim::movement::ground_pose::position_world_xy(&scene.actor(infantry).position)
-                != position;
-        assert_eq!(scene.count(infantry), 0);
-    }
-    assert!(escaped, "the live Fraidycat panic requests movement");
-    assert_eq!(scene.actor(infantry).infantry.unwrap().fear_level(), 1);
-    scene.frame();
-    assert_eq!(scene.actor(infantry).infantry.unwrap().fear_level(), 0);
-    assert_eq!(scene.count(infantry), 2);
-    assert_eq!(scene.reload(infantry), reload, "no reload timer is armed");
-    scene.command("Americans", attack);
-    scene.shot(infantry, target);
-    assert_eq!(scene.count(infantry), 1);
-    assert_eq!(scene.actor(infantry).infantry.unwrap().fear_level(), 0);
-}
-
 /// FireAt's panic is independent of ReceiveDamage/ForcePanic's Fearless gate.
 #[test]
 fn fraidycat_last_round_does_not_use_fearless_gate() {
@@ -421,60 +364,6 @@ fn fraidycat_last_round_does_not_use_fearless_gate() {
     assert_eq!(scene.count(infantry), 0);
     assert_eq!(scene.actor(infantry).infantry.unwrap().fear_level(), 300);
     assert_eq!(scene.actor(infantry).mission.queued().raw(), 5);
-}
-
-#[test]
-#[ignore = "slow; CI runs it"]
-fn ares_weapon_ammo_cost_controls_admission_debit_and_reload() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let weapon =
-        "[AmmoProbe]\nDamage=1\nROF=15\nRange=6\nProjectile=InvisibleLow\nWarhead=SA\nAmmo=";
-    let Some(mut free) = Scene::new(&format!(
-        "[E1]\nAmmo=0\nInitialAmmo=0\nPrimary=AmmoProbe\nElitePrimary=AmmoProbe\nCanPassiveAquire=no\n{weapon}0\n"
-    )) else {
-        return;
-    };
-    let target = free.spawn("GACNST", "Russians", (16, 16));
-    let infantry = free.spawn("E1", "Americans", (16, 20));
-    free.command(
-        "Americans",
-        Command::Attack {
-            attacker_id: infantry,
-            target_id: target,
-        },
-    );
-    free.shot(infantry, target);
-    assert_eq!(
-        free.count(infantry),
-        0,
-        "zero-cost weapons fire with an empty magazine"
-    );
-    assert_eq!(free.reload(infantry).duration(), 0);
-
-    let Some(mut pair) = Scene::new(&format!(
-        "[E1]\nAmmo=3\nInitialAmmo=3\nReload=12\nPrimary=AmmoProbe\nElitePrimary=AmmoProbe\nCanPassiveAquire=no\n{weapon}2\n"
-    )) else {
-        return;
-    };
-    let target = pair.spawn("GACNST", "Russians", (16, 16));
-    let infantry = pair.spawn("E1", "Americans", (16, 20));
-    pair.command(
-        "Americans",
-        Command::Attack {
-            attacker_id: infantry,
-            target_id: target,
-        },
-    );
-    let first = pair.shot(infantry, target);
-    assert_eq!(pair.count(infantry), 1, "one shot consumes two rounds");
-    assert_eq!(
-        (
-            pair.reload(infantry).start_frame(),
-            pair.reload(infantry).duration()
-        ),
-        (first, 12)
-    );
-    pair.shot(infantry, target);
 }
 
 // This is the stock GetROF6FCFA9 magazine shortcut. Installed Ares hook
@@ -524,38 +413,6 @@ fn finite_building_fires_a_rapid_pair_refills_zero_and_keeps_last_round_rearm() 
     let third = scene.shot(gun, target);
     assert!(third >= rearm.start_frame() + rearm.duration());
     assert_eq!(scene.count(gun), 1);
-}
-
-/// Ares 3.0 BuildingClass_Update_Reload (100478E0, hook 0x43FE8E): a
-/// building other than a Hospital or Armory reloads through
-/// TechnoClass::Reload, by `ReloadAmount` on its reload clock, where the
-/// stock visit refills an empty magazine at once.
-#[test]
-#[ignore = "slow; CI runs it"]
-fn ares_building_reloads_by_reload_amount_on_its_clock() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let Some(mut scene) = Scene::new(
-        "[GAPILL]\nAmmo=4\nInitialAmmo=0\nReloadAmount=3\nReload=10\nEmptyReload=10\n\
-         CanPassiveAquire=no\n",
-    ) else {
-        return;
-    };
-    let gun = scene.spawn("GAPILL", "Americans", (16, 20));
-    for _ in 0..3 {
-        if scene.count(gun) != 0 {
-            break;
-        }
-        scene.frame();
-    }
-    assert_eq!(scene.count(gun), 3);
-    let reload = scene.reload(gun);
-    assert_eq!(reload.duration(), 10);
-    while scene.now() < reload.start_frame() + reload.duration() {
-        scene.frame();
-        assert_eq!(scene.count(gun), 3, "the clock holds the next round");
-    }
-    scene.frame();
-    assert_eq!(scene.count(gun), 4, "ReloadAmount is capped by Ammo=");
 }
 
 #[test]

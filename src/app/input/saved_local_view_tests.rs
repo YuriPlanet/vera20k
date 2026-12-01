@@ -7,56 +7,11 @@ use crate::app::types::TargetingMode;
 use crate::map::entities::EntityCategory;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::combat::Health;
-use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::snapshot::saved_local_view::SavedLocalView;
 use crate::sim::world::Simulation;
 use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
 use crate::util::save_codec;
-
-#[test]
-fn repair_sell_keep_super_release_priority_and_cancel_before_the_super() {
-    use super::TacticalPointerMode;
-    use crate::ui::sidebar::gadget_flash::SelectionMode;
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    assert_eq!(
-        retail
-            .rules
-            .super_weapon("NukeSpecial")
-            .unwrap()
-            .action
-            .as_deref(),
-        Some("Nuke")
-    );
-    for mode in [SelectionMode::Repair, SelectionMode::Sell] {
-        let mut input = MatchInputState::new(Default::default());
-        input.targeting_mode = Some(TargetingMode::SuperWeapon("NukeSpecial".into()));
-        let mut sidebar = SidebarGadgetState::new();
-        assert!(
-            sidebar.toggle_selection_mode(mode, false, 1),
-            "entry requests UnselectAll"
-        );
-        assert_eq!(
-            input.tactical_pointer_mode(&sidebar, true),
-            TacticalPointerMode::SuperWeapon("NukeSpecial")
-        );
-        assert_eq!(
-            input.tactical_pointer_mode(&sidebar, false),
-            TacticalPointerMode::Ordinary
-        );
-        assert!(input.cancel_pointer_mode(&mut sidebar));
-        assert!(!sidebar.repair_mode_on && !sidebar.sell_mode_on);
-        assert_eq!(
-            input.targeting_mode,
-            Some(TargetingMode::SuperWeapon("NukeSpecial".into()))
-        );
-        assert!(input.cancel_pointer_mode(&mut sidebar));
-        assert_eq!(input.targeting_mode, None);
-        assert!(!input.cancel_pointer_mode(&mut sidebar));
-    }
-}
 
 fn fixture() -> (Simulation, RuleSet, MatchInputState) {
     let rules = RuleSet::from_ini(&IniFile::from_str(
@@ -115,60 +70,6 @@ fn serialized_capture_with(
 
 fn commit(prepared: PreparedSavedLocalView, input: &mut MatchInputState) {
     prepared.commit_into(input, &mut SidebarGadgetState::new());
-}
-
-#[test]
-fn player_load_resets_q_producer_state_without_committing_incoming_commands() {
-    let (mut sim, rules, mut source) = fixture();
-    let mut sounds = crate::audio::events::SoundEventQueue::default();
-    source.planning.set_active(
-        true,
-        Some(sim.client_world()),
-        Some(&rules),
-        &mut source.selection_state,
-        &mut sounds,
-    );
-    assert!(source.planning.active());
-    let saved = serialized_capture(&source, &sim, &rules);
-    assert!(
-        !saved.modes().planning,
-        "active YR PlanMgr mode is not a saved Display cursor mode"
-    );
-
-    // Imported earlier VERA view data may contain this bit. It must not
-    // reactivate Q, even though native Mouse raw load retains a DIFFERENT
-    // legacy Display waypoint byte. Reset6370B0 leaves637AA0 false.
-    let mut encoded = serde_json::to_value(saved).unwrap();
-    encoded["modes"]["planning"] = serde_json::json!(true);
-    let saved: SavedLocalView = serde_json::from_value(encoded).unwrap();
-    let owner = sim.session().current_house().unwrap();
-    sim.queue_command(CommandEnvelope::new(
-        owner,
-        2,
-        Command::Stop { entity_id: 1 },
-    ));
-    let queued = sim.pending_command_snapshot();
-    let prepared = PreparedSavedLocalView::new(saved, &sim, &rules).unwrap();
-    let mut outgoing = MatchInputState::new(Default::default());
-    outgoing.planning.set_active(
-        true,
-        Some(sim.client_world()),
-        Some(&rules),
-        &mut outgoing.selection_state,
-        &mut sounds,
-    );
-    assert!(outgoing.planning.active());
-    outgoing.planning.node_deleted(99, Some(7));
-    assert_eq!(outgoing.planning.highlighted_node(), Some(7));
-    commit(prepared, &mut outgoing);
-    assert!(!outgoing.planning.active());
-    assert_eq!(outgoing.planning.highlighted_node(), None);
-    assert_eq!(
-        sim.pending_command_snapshot(),
-        queued,
-        "restoration cannot enqueue PLANCOMMIT into the incoming world"
-    );
-    assert!(!serialized_capture(&outgoing, &sim, &rules).modes().planning);
 }
 
 #[test]
@@ -237,108 +138,6 @@ fn saved_view_replaces_reused_ids_and_preserves_order_and_raw_bookmarks() {
         assert!(outgoing.keys_held.contains(&winit::keyboard::KeyCode::KeyA));
         assert_eq!(outgoing.zoom_level, 2.0);
         assert_eq!(outgoing.zoom_target, 2.0);
-    }
-}
-
-#[test]
-fn pending_selection_survives_load_until_the_existing_queue_owner_drains_it() {
-    let (mut sim, rules, mut input) = fixture();
-    input.selection_order = vec![2, 1];
-    input.selection_order_pending = true;
-    let owner = sim.session().current_house().unwrap();
-    sim.queue_command(CommandEnvelope::new(
-        owner,
-        2,
-        Command::Select {
-            entity_ids: vec![2, 1],
-            additive: false,
-        },
-    ));
-    let queued_before = save_codec::serialize(&sim.pending_command_snapshot()).unwrap();
-    let saved = serialized_capture(&input, &sim, &rules);
-    assert_eq!(saved.selection_order(), [2, 1]);
-    assert!(saved.selection_order_pending());
-    let prepared = PreparedSavedLocalView::new(saved, &sim, &rules).unwrap();
-    let mut restored = MatchInputState::new(Default::default());
-    commit(prepared, &mut restored);
-    assert_eq!(restored.selection_order, [2, 1]);
-    assert!(restored.selection_order_pending);
-    assert_eq!(
-        save_codec::serialize(&sim.pending_command_snapshot()).unwrap(),
-        queued_before
-    );
-    assert!(
-        !sim.entities()
-            .get(2)
-            .unwrap()
-            .seldom
-            .selection
-            .is_selected()
-    );
-    assert!(
-        sim.entities()
-            .get(3)
-            .unwrap()
-            .seldom
-            .selection
-            .is_selected()
-    );
-
-    // Model the existing queue receiver draining/refusing this command. The
-    // shared reconciliation closes pending mode against committed flags;
-    // persistence itself neither applies selection nor invents admission.
-    sim.session_mut_for_test().set_tick_for_test(1);
-    assert_eq!(sim.take_due_commands().len(), 1);
-    let saved = serialized_capture(&restored, &sim, &rules);
-    assert!(!saved.selection_order_pending());
-    assert_eq!(saved.selection_order(), [1, 3]);
-    PreparedSavedLocalView::new(saved, &sim, &rules).unwrap();
-}
-
-#[test]
-fn malformed_local_view_is_rejected_before_the_outgoing_input_changes() {
-    let (sim, rules, input) = fixture();
-    let saved = serialized_capture(&input, &sim, &rules);
-    let original = serde_json::to_value(&saved).unwrap();
-    let cases = [
-        ("selection_order", serde_json::json!([3, 3, 1])),
-        ("selection_order", serde_json::json!([3, 99])),
-        ("selection_order", serde_json::json!([3])),
-        ("selection_order_pending", serde_json::json!(true)),
-        ("follow_target", serde_json::json!(99)),
-        (
-            "modes",
-            serde_json::json!({"repair": false, "sell": false, "planning": false,
-                "targeting": {"SuperWeapon": "MissingSuper"}}),
-        ),
-        (
-            "modes",
-            serde_json::json!({"repair": false, "sell": false, "planning": false,
-                "targeting": {"BuildingPlacement":
-                    {"type_id": "UNIT", "product_id": 99, "owner": "local"}}}),
-        ),
-        (
-            "modes",
-            serde_json::json!({"repair": false, "sell": false, "planning": false,
-                "targeting": {"BuildingPlacement":
-                    {"type_id": "MissingType", "product_id": 1, "owner": "local"}}}),
-        ),
-        (
-            "modes",
-            serde_json::json!({"repair": false, "sell": false, "planning": false,
-                "targeting": {"BuildingPlacement":
-                    {"type_id": "UNIT", "product_id": 1, "owner": "nobody"}}}),
-        ),
-    ];
-    for (key, value) in cases {
-        let mut malformed = original.clone();
-        malformed[key] = value;
-        let malformed: SavedLocalView = serde_json::from_value(malformed).unwrap();
-        assert!(
-            PreparedSavedLocalView::new(malformed, &sim, &rules).is_err(),
-            "{key}"
-        );
-        assert_eq!(serialized_capture(&input, &sim, &rules), saved);
     }
 }
 

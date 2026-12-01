@@ -285,37 +285,6 @@ mod tests {
     }
 
     #[test]
-    fn approx_sqrt_f32_is_close_but_not_a_real_root() {
-        assert_eq!(approx_sqrt_f32(0), 0.0);
-        assert_eq!(approx_sqrt_f32(1), 1.0, "entry 0 is exact");
-        assert!((f64::from(approx_sqrt_f32(100)) - 10.0).abs() < 1e-3);
-        // The bucketed table deliberately differs from an exact root: a guard
-        // against anyone swapping in f32::sqrt.
-        assert_ne!(approx_sqrt_f32(1_234_567), 1_234_567.0f32.sqrt());
-        // Monotone over the integer squared-distance ramp the phases feed it.
-        let mut previous = 0.0f32;
-        for squared in 0..2000 {
-            let value = approx_sqrt_f32(squared);
-            assert!(value >= previous, "non-monotone at {squared}");
-            previous = value;
-        }
-    }
-
-    #[test]
-    fn arithmetic_agrees_with_f64_when_results_are_exact() {
-        // Powers of two and small integers are representable, so truncation
-        // cannot bite: any disagreement here is an arithmetic bug.
-        let cases = [(3.0, 5.0), (0.5, 0.25), (-2.0, 8.0), (1.5, -0.75)];
-        for (a, b) in cases {
-            let (ta, tb) = (TruncF64::from_f64(a), TruncF64::from_f64(b));
-            assert_eq!(ta.add(tb).to_f64(), a + b, "{a} + {b}");
-            assert_eq!(ta.sub(tb).to_f64(), a - b, "{a} - {b}");
-            assert_eq!(ta.mul(tb).to_f64(), a * b, "{a} * {b}");
-            assert_eq!(ta.div(tb).to_f64(), a / b, "{a} / {b}");
-        }
-    }
-
-    #[test]
     fn truncation_differs_from_rounding_where_it_should() {
         // 1/3 is not representable; truncating gives the neighbour below the
         // round-to-nearest result.

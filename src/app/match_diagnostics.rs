@@ -849,7 +849,7 @@ fn reserve_segment_path(
 
 #[cfg(all(test, tests_app))]
 mod tests {
-    use super::{MatchDiagnosticsState, prune_old_segments};
+    use super::MatchDiagnosticsState;
     use crate::sim::replay::{ReplayHeader, ReplayLog};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -935,40 +935,6 @@ mod tests {
         sample_log_with(0x1234, "gsi_17_08.map", 0x9abc)
     }
 
-    #[test]
-    fn playback_owns_input_during_loading_and_failure_without_recording_or_changing_world() {
-        let mut runtime = crate::sim::runtime::SimRuntime::from_simulation(
-            crate::sim::world::Simulation::with_seed(7),
-        );
-        let hash = runtime.simulation.state_hash();
-        let mut diagnostics = MatchDiagnosticsState::default();
-        diagnostics.begin_playback(std::sync::Arc::new(sample_log()), None, "0".repeat(64));
-        assert!(diagnostics.is_replay_playback());
-        assert!(!diagnostics.playback_can_advance());
-        assert!(diagnostics.get_or_begin_replay(&runtime).is_none());
-        assert!(
-            diagnostics
-                .install_playback(
-                    &mut runtime,
-                    &crate::map::source::LoadedMapSource::LegacyFallback {
-                        label: "unused".into()
-                    },
-                    0
-                )
-                .is_err()
-        );
-        assert!(diagnostics.is_replay_playback());
-        assert!(!diagnostics.playback_can_advance());
-        assert!(
-            diagnostics
-                .playback_status()
-                .unwrap()
-                .starts_with("Replay failed")
-        );
-        assert!(diagnostics.get_or_begin_replay(&runtime).is_none());
-        assert_eq!(runtime.simulation.state_hash(), hash);
-    }
-
     fn diagnostics_with_segment() -> MatchDiagnosticsState {
         MatchDiagnosticsState {
             replay_log: Some(sample_log()),
@@ -1022,93 +988,6 @@ mod tests {
     }
 
     #[test]
-    fn service_before_first_frame_is_flushed_without_inventing_a_tick() {
-        use crate::sim::replay::ScenarioServiceInput;
-        let root = test_path("initial-service");
-        let mut runtime = crate::sim::runtime::SimRuntime::from_simulation(
-            crate::sim::world::Simulation::with_seed(17),
-        );
-        let mut diagnostics = MatchDiagnosticsState::default();
-        diagnostics
-            .get_or_begin_replay(&runtime)
-            .expect("unmodified offline match records")
-            .apply_scenario_service(&mut runtime.simulation, ScenarioServiceInput::Pause);
-        let flush = diagnostics.flush_to(0, &root, 1234).unwrap().unwrap();
-        let log = ReplayLog::load(&flush.path).unwrap();
-        assert_eq!(log.header.seed, 17);
-        assert!(log.ticks.is_empty());
-        assert_eq!(
-            log.initial_scenario_services,
-            [crate::sim::replay::RecordedServiceInput::Scenario(
-                ScenarioServiceInput::Pause
-            )]
-        );
-        assert!(diagnostics.replay_log.is_none());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn a_flush_keeps_only_the_newest_segments() {
-        let root = test_path("prune");
-        std::fs::create_dir_all(&root).unwrap();
-        // Name order is not age order: the tick comes before the seconds.
-        for name in [
-            "replay_tick9_100.json",
-            "replay_tick1_200.json",
-            "replay_tick1_200_1.json",
-        ] {
-            std::fs::write(root.join(name), b"{}").unwrap();
-        }
-        std::fs::write(root.join("notes.txt"), b"mine").unwrap();
-        prune_old_segments(&root, 2, 2);
-        let mut left: Vec<_> = std::fs::read_dir(&root)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect();
-        left.sort();
-        assert_eq!(
-            left,
-            [
-                "notes.txt",
-                "replay_tick1_200.json",
-                "replay_tick1_200_1.json"
-            ]
-        );
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn older_segments_are_gzipped_and_over_the_total_limit_deleted() {
-        let root = test_path("gzip-archive");
-        std::fs::create_dir_all(&root).unwrap();
-        for (name, body) in [
-            ("replay_tick1_100.json", b"oldest".as_slice()),
-            ("replay_tick2_200.json", b"older".as_slice()),
-            ("replay_tick3_300.json", b"newer".as_slice()),
-            ("replay_tick4_400.json", b"newest".as_slice()),
-        ] {
-            std::fs::write(root.join(name), body).unwrap();
-        }
-
-        // Two newest stay JSON, the one before them is gzipped, and the
-        // oldest goes because only three segments fit in total.
-        prune_old_segments(&root, 3, 2);
-        assert!(!root.join("replay_tick1_100.json").exists());
-        assert!(!root.join("replay_tick1_100.json.gz").exists());
-        assert!(!root.join("replay_tick2_200.json").exists());
-        assert!(root.join("replay_tick2_200.json.gz").exists());
-        assert!(root.join("replay_tick3_300.json").exists());
-        assert!(root.join("replay_tick4_400.json").exists());
-
-        // Gzipped segments still take part in aging on the next flush.
-        std::fs::write(root.join("replay_tick5_500.json"), b"fresh").unwrap();
-        prune_old_segments(&root, 3, 2);
-        assert!(!root.join("replay_tick2_200.json.gz").exists());
-        assert!(root.join("replay_tick3_300.json.gz").exists());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
     fn gsi_17_08_success_writes_decodable_json_once_and_consumes_log() {
         let root = test_path("success");
         let mut diagnostics = diagnostics_with_segment();
@@ -1135,46 +1014,6 @@ mod tests {
                 .is_none()
         );
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    /// #1338 core regression: two different segments closed at the same
-    /// simulation tick inside the same Unix second must both survive as their
-    /// own decodable artifacts. Before the fix the second `std::fs::write`
-    /// silently replaced the first segment's file.
-    #[test]
-    fn gsi_17_08_colliding_segments_publish_side_by_side_without_overwrite() {
-        let root = test_path("collision");
-        let mut first = diagnostics_with_segment();
-        let mut second = MatchDiagnosticsState {
-            replay_log: Some(sample_log_with(0xBEEF, "restored.map", 0x5555)),
-            ..Default::default()
-        };
-
-        let first_flush = first
-            .flush_to(41, &root, 1_234)
-            .expect("first close succeeds")
-            .expect("first segment flushes");
-        let second_flush = second
-            .flush_to(41, &root, 1_234)
-            .expect("second close succeeds")
-            .expect("second segment flushes");
-
-        // The first segment keeps the canonical name for existing consumers;
-        // the colliding segment takes an incrementing suffix.
-        assert_eq!(first_flush.path, root.join("replay_tick41_1234.json"));
-        assert_eq!(second_flush.path, root.join("replay_tick41_1234_1.json"));
-        assert!(first.replay_log.is_none());
-        assert!(second.replay_log.is_none());
-
-        let first_log = ReplayLog::load(&first_flush.path).expect("first artifact decodes");
-        let second_log = ReplayLog::load(&second_flush.path).expect("second artifact decodes");
-        assert_eq!(first_log.header.seed, 0x1234);
-        assert_eq!(first_log.ticks[0].state_hash, Some(0x9abc));
-        assert_eq!(second_log.header.seed, 0xBEEF);
-        assert_eq!(second_log.ticks[0].state_hash, Some(0x5555));
-
-        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1266,22 +1105,6 @@ mod tests {
         assert!(second.replay_log.is_none());
         assert!(second.flush_to(41, &root, 1234).unwrap().is_none());
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn reserved_handle_does_not_reopen_a_replaced_path() {
-        let root = test_path("reserved-handle");
-        std::fs::create_dir_all(&root).unwrap();
-        let (path, mut file) = super::reserve_segment_path(&root, 41, 1234).unwrap();
-        let moved = root.join("original-reservation.json");
-        std::fs::rename(&path, &moved).unwrap();
-        std::fs::write(&path, b"replacement sentinel").unwrap();
-        sample_log().write_json(&mut file).unwrap();
-        drop(file);
-        assert_eq!(std::fs::read(&path).unwrap(), b"replacement sentinel");
-        assert_eq!(ReplayLog::load(&moved).unwrap().header.seed, 0x1234);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

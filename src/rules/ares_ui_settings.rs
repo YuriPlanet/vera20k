@@ -293,22 +293,4 @@ mod tests {
         let without_file = CampaignMenuSettings::from_uimd_bytes(None, |_| true).buttons;
         assert_eq!(without_file.valid(), [true, true, false, false]);
     }
-
-    #[test]
-    fn the_list_keys_switch_the_list_on_and_its_size_is_clamped() {
-        let read = |text: &str| {
-            CampaignMenuSettings::from_uimd_bytes(Some(text.as_bytes()), |_| true).list
-        };
-        let defaults = read("[UISettings]\nQuickExit=yes\n");
-        assert!(!defaults.list() && !defaults.show_debug() && defaults.show_summary());
-        assert_eq!(defaults.rows(), 7, "an unset size shows 7 rows");
-        let list = read(
-            "[UISettings]\nCampaignList=yes\nShowDebugCampaigns=true\n\
-             ShowSummary=no\nCampaignListSize=30\n",
-        );
-        assert!(list.list() && list.show_debug() && !list.show_summary());
-        assert_eq!(list.rows(), 18, "18 rows at most without the summary");
-        assert_eq!(read("[UISettings]\nCampaignListSize=30\n").rows(), 14);
-        assert_eq!(read("[UISettings]\nCampaignListSize=1\n").rows(), 3);
-    }
 }

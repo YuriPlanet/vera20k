@@ -188,11 +188,6 @@ impl CivilianSideHouse {
         self.remembering = false;
         self.answer = None;
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn walks(&self) -> u32 {
-        self.walks
-    }
 }
 
 impl Simulation {

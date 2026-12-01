@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use crate::map::bridge_facts::{
     BRIDGE_FLAG_ANCHOR_SELF, BRIDGE_FLAG_STRUCTURAL, BridgeCellFacts, BridgeStampFamily,
 };
-use crate::map::entities::{EntityCategory, MapEntity};
+use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::rule_policy::RulePolicy;
@@ -18,7 +18,6 @@ use crate::sim::house_state::HouseState;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::movement::locomotor::{AirMovePhase, LocomotorState, MovementLayer};
-use crate::sim::occupancy::CellListInsertion;
 use crate::sim::particles::ParticleSystem;
 use crate::sim::passenger::{PassengerCargo, PassengerRole};
 use crate::sim::projectile::{
@@ -37,10 +36,10 @@ use glam::IVec3;
 use super::techno_ai::ObjectAiCtx;
 use super::{ConcealOutcome, DeferredDeleteQueue, DeferredDeleteTicket, FrameEffects, TickLane};
 use super::{
-    LifecycleOutput, LifecycleTestEvent, PlacementEvidence, RevealFailure, RevealOutcome,
-    RevealPosition, RevealRequest, Simulation,
+    LifecycleTestEvent, PlacementEvidence, RevealFailure, RevealOutcome, RevealPosition,
+    RevealRequest, Simulation,
 };
-use super::{UninitContext, bridge_orchestrator, display_layers, lifecycle, techno_ai};
+use super::{UninitContext, bridge_orchestrator, display_layers, lifecycle};
 use crate::sim::world::lifecycle::lose_projectile_targets;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;

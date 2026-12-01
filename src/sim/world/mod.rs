@@ -292,8 +292,6 @@ pub use lifecycle::{
 #[cfg(any(test, feature = "test-support"))]
 pub use lifecycle::{LifecycleTestEvent, RevealFailure};
 pub(crate) use load_object_lifecycle::LoadObjectLifecycle;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use load_object_lifecycle::LoadOverlayHandle;
 pub use load_object_lifecycle::LoadOverlayLifecycleError;
 pub(crate) use logic_vector::{LogicMembership, LogicVector};
 pub(crate) use object_entry::{EntryFacts, FootEntryReceiver};
@@ -746,8 +744,6 @@ pub(crate) use sim_navigation_rebuild::rebuild_dynamic_navigation;
 pub(crate) use sim_navigation_rebuild::rebuild_logic_membership;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use sim_navigation_rebuild::rebuild_zone_grid;
-#[cfg(all(debug_assertions, test))]
-pub(crate) use sim_object_admission::debug_assert_lifecycle_consistent;
 pub(crate) use sim_object_admission::emit_debris_voxel;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use sim_object_admission::set_logic_order_for_test;
@@ -857,16 +853,12 @@ pub(crate) use world_commands::encode_megamission_record;
 #[cfg(test)]
 pub(crate) use world_commands::encode_module_message_record;
 #[cfg(test)]
-pub(crate) use world_commands::encode_object_action_record;
-#[cfg(test)]
 pub(crate) use world_commands::encode_place_building_record;
 pub(crate) use world_commands::encode_place_mobile_record;
 #[cfg(test)]
 pub(crate) use world_commands::encode_place_record;
 #[cfg(test)]
 pub(crate) use world_commands::encode_production_record;
-#[cfg(test)]
-pub(crate) use world_commands::encode_remove_player_record;
 #[cfg(test)]
 pub(crate) use world_commands::encode_scatter_record;
 pub(crate) use world_commands::encode_selected_production_record;
@@ -888,8 +880,6 @@ pub(crate) use world_orders::control_projection;
 #[cfg(test)]
 pub(crate) use world_orders::entry_click_action;
 pub(crate) use world_orders::house_is_human_player;
-#[cfg(test)]
-pub(crate) use world_orders::infiltrate_action;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use world_orders::infiltrator_building_action;
 pub(crate) use world_orders::infiltrator_target_building;

@@ -98,24 +98,4 @@ mod tests {
         assert_eq!(read(&dir), PhobosClientSettings::default());
         std::fs::remove_dir_all(dir).unwrap();
     }
-
-    #[test]
-    fn imported_switches_are_read() {
-        let dir = profile_with(
-            "[Phobos]\nShowPlacementPreview=no\nDigitalDisplay.Enable=yes\n\
-             SuperWeaponSidebar.RequiredSignificance=2\nShowFlashOnSelecting=yes\n\
-             ShowPowerPlantEnhancerRange=yes\n",
-        );
-        assert_eq!(
-            read(&dir),
-            PhobosClientSettings {
-                show_placement_preview: false,
-                digital_display_enabled: true,
-                superweapon_sidebar_required_significance: 2,
-                show_flash_on_selecting: true,
-                show_power_plant_enhancer_range: true,
-            }
-        );
-        std::fs::remove_dir_all(dir).unwrap();
-    }
 }

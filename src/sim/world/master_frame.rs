@@ -1323,19 +1323,6 @@ impl Simulation {
         )
     }
 
-    /// Exercise a frame whose fixture deliberately withholds overlay types.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn advance_app_frame_without_overlay_types_for_test(
-        &mut self,
-        commands: &[CommandEnvelope],
-        rules: &RuleSet,
-        tick_ms: u32,
-        lane: TickLane,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<SimFrameOutput, FrameAdvanceError> {
-        self.advance_and_collect_frame(commands, rules, None, tick_ms, lane, effects)
-    }
-
     fn advance_and_collect_frame(
         &mut self,
         commands: &[CommandEnvelope],

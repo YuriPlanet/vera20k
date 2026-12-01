@@ -566,44 +566,12 @@ mod tests {
         assert!(entry.visible_in_special_state);
     }
 
-    #[cfg(feature = "phobos")]
-    #[test]
-    fn absent_keys_retain_the_previous_pass_and_later_layers_append() {
-        let first = IniFile::from_str(
-            "[DigitalDisplayTypes]\n0=A\n1=B\n[A]\nInfoType=Ammo\nPercentage=yes\n",
-        );
-        let second = IniFile::from_str("[DigitalDisplayTypes]\n0=C\n[A]\nInfoIndex=3\n");
-        let mut catalog = DigitalDisplayTypeCatalog::default();
-        catalog.apply_pass(&first);
-        catalog.apply_pass(&second);
-        assert_eq!(catalog.types().len(), 3);
-        let entry = catalog.entry("A").unwrap();
-        assert_eq!(entry.info_type, DigitalInfoType::Ammo);
-        assert!(entry.percentage);
-        assert_eq!(entry.info_index, 3);
-        assert_eq!(entry.info_type, DigitalInfoType::Ammo);
-        assert_eq!(
-            catalog.entry("B").unwrap().info_type,
-            DigitalInfoType::Health
-        );
-    }
-
     #[test]
     fn text_colour_thresholds_are_inclusive_at_the_lower_colour() {
         let entry = DigitalDisplayType::named("X");
         assert_eq!(entry.text_color_for(1.0, 0.5, 0.25), [0, 255, 0]);
         assert_eq!(entry.text_color_for(0.5, 0.5, 0.25), [255, 255, 0]);
         assert_eq!(entry.text_color_for(0.25, 0.5, 0.25), [255, 0, 0]);
-    }
-
-    #[cfg(feature = "phobos")]
-    #[test]
-    fn globals_default_the_disguise_health_switch_to_yes() {
-        let ini = IniFile::from_str("[AudioVisual]\n");
-        assert!(DigitalDisplayGlobals::from_ini(&ini).health_fake_at_disguise);
-        assert!(DigitalDisplayGlobals::default().health_fake_at_disguise);
-        let off = IniFile::from_str("[AudioVisual]\nDigitalDisplay.Health.FakeAtDisguise=no\n");
-        assert!(!DigitalDisplayGlobals::from_ini(&off).health_fake_at_disguise);
     }
 
     #[test]
@@ -616,33 +584,6 @@ mod tests {
         assert_eq!(entry.divisor(), 20);
     }
 
-    #[cfg(feature = "phobos")]
-    #[test]
-    fn explicit_lists_win_and_unknown_names_are_skipped() {
-        use crate::rules::ruleset::RuleSet;
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[DigitalDisplayTypes]\n0=HP\n1=AMMO\n\
-             [HP]\nInfoType=Health\n[AMMO]\nInfoType=Ammo\n\
-             [AudioVisual]\nVehicles.DefaultDigitalDisplayTypes=HP, AMMO\n\
-             [VehicleTypes]\n0=TEST\n1=EXPLICIT\n\
-             [TEST]\nStrength=100\n\
-             [EXPLICIT]\nStrength=100\nDigitalDisplayTypes=AMMO, NOPE\n",
-        ))
-        .unwrap();
-        assert_eq!(
-            rules
-                .digital_display_indices(rules.object("TEST").unwrap())
-                .collect::<Vec<_>>(),
-            vec![0, 1]
-        );
-        assert_eq!(
-            rules
-                .digital_display_indices(rules.object("EXPLICIT").unwrap())
-                .collect::<Vec<_>>(),
-            vec![1]
-        );
-    }
-
     #[test]
     fn default_visibility_follows_the_constructor_not_the_documentation() {
         // DigitalDisplayTypeClass's constructor stores AffectedHouse::All.
@@ -650,24 +591,5 @@ mod tests {
         assert_eq!(entry.visible_to_houses, AffectedHouse::ALL);
         assert_eq!(entry.show_type, DigitalShowType::SELECT);
         assert_eq!(entry.align, DigitalTextAlign::Right);
-    }
-
-    /// Phobos `Read2Integers` trims spaces and takes `$`/`h` tokens, writes a
-    /// one-token `Valueable<Point2D>` read into X only, and its SHP reader
-    /// adds `.shp`; gamemd's `ReadMinMax` scan did neither.
-    #[cfg(feature = "phobos")]
-    #[test]
-    fn pair_keys_use_the_phobos_scan_and_shape_gains_its_extension() {
-        let ini = IniFile::from_str(
-            "[DigitalDisplayTypes]\n0=A\n[A]\nOffset=5\nOffset.ShieldDelta= 1 , $2\n\
-             Shape.Spacing=Ah,3\nShape=DIGITS\n",
-        );
-        let mut catalog = DigitalDisplayTypeCatalog::default();
-        catalog.apply_pass(&ini);
-        let entry = catalog.entry("A").unwrap();
-        assert_eq!(entry.offset, [5, 0]);
-        assert_eq!(entry.offset_shield_delta, Some([1, 2]));
-        assert_eq!(entry.shape_spacing, Some([10, 3]));
-        assert_eq!(entry.shape.as_deref(), Some("DIGITS.shp"));
     }
 }

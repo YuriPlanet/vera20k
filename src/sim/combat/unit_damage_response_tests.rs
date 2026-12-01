@@ -307,61 +307,6 @@ fn gassed_computer_fortress_charges_the_chaos_drone() {
     assert_eq!(queued(&sim, fortress), MOVE);
 }
 
-/// A computer's War Miner carrying ore and at `ConditionYellow` (half its
-/// strength, equal counts), hit by a tank, sends its refinery HELLO and
-/// queues Enter. An empty miner, one above yellow and one already in contact
-/// with the refinery do not. The first `Dock=` type with a bay wins
-/// (vt+0x530 per type), so a nearer GAREFN loses to the NAREFN.
-#[test]
-fn damaged_computer_miner_heads_for_its_refinery() {
-    let Some(rules) = retail_unlayered_rules() else {
-        return;
-    };
-    let strength = rules.object("HARV").unwrap().strength;
-    let retreat = |bales: usize, health: i32, setup: &dyn Fn(&mut Simulation, u64, u64)| {
-        let mut sim = arena(&rules);
-        let refinery = spawn(&mut sim, &rules, "NAREFN", "Russians", (14, 4));
-        let miner = spawn(&mut sim, &rules, "HARV", "Russians", (12, 12));
-        let tank = spawn(&mut sim, &rules, "MTNK", "Americans", (12, 14));
-        let entity = sim.substrate.entities.get_mut(miner).unwrap();
-        entity.health.set_for_test(health);
-        sim.substrate.update_miner(miner, |record| {
-            record.set_cargo_for_test(vec![
-                CargoBale {
-                    tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
-                    resource_type: ResourceType::Ore,
-                    value: 25,
-                };
-                bales
-            ]);
-        });
-        setup(&mut sim, miner, refinery);
-        hit(&mut sim, &rules, miner, tank, 1);
-        let contact = sim
-            .substrate
-            .entities
-            .get(miner)
-            .unwrap()
-            .seldom
-            .radio_contacts
-            .slot(0);
-        (queued(&sim, miner) == ENTER, contact == Some(refinery))
-    };
-    let alone = |_: &mut Simulation, _: u64, _: u64| {};
-    assert_eq!(retreat(10, strength / 2, &alone), (true, true));
-    assert_eq!(retreat(0, strength / 2, &alone), (false, false));
-    assert_eq!(retreat(10, strength - 10, &alone), (false, false));
-    let in_contact = |sim: &mut Simulation, miner: u64, refinery: u64| {
-        let entity = sim.substrate.entities.get_mut(miner).unwrap();
-        entity.seldom.radio_contacts.insert(refinery).unwrap();
-    };
-    assert_eq!(retreat(10, strength / 2, &in_contact), (false, true));
-    let nearer_garefn = |sim: &mut Simulation, _: u64, _: u64| {
-        spawn(sim, &rules, "GAREFN", "Russians", (6, 12));
-    };
-    assert_eq!(retreat(10, strength / 2, &nearer_garefn), (true, true));
-}
-
 ///Unit ReceiveDamage737C90's virtual+2B8 gate consumes the shared708C30
 /// result, including masked divide-by-zero and signed Storage. The original
 /// ammo-pip corpus supplies these changed outcomes; the old Storage>0

@@ -676,10 +676,6 @@ impl PsychicDominatorState {
     pub(crate) fn anim(&self) -> Option<AnimId> {
         self.anim
     }
-
-    pub(crate) fn owner(&self) -> Option<InternedId> {
-        self.owner
-    }
 }
 
 #[cfg(any(test, feature = "test-support"))]

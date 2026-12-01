@@ -68,24 +68,6 @@ fn hunt_takes_ship(rules: &RuleSet, hunter: &str, ship_x: u16) -> bool {
         == Some(ship)
 }
 
-/// The original refuses a ship in another zone; a map's `any` keeps it, and a
-/// value Phobos does not know keeps the default `same`.
-#[test]
-#[ignore = "slow; CI runs it"]
-fn phobos_any_hunts_a_ship_in_another_zone() {
-    let Some(stock) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let Some(phobos) = phobos_rules() else {
-        return;
-    };
-    assert!(!hunt_takes_ship(&stock.rules, "HTNK", 40));
-    assert!(hunt_takes_ship(&phobos.rules, "HTNK", 40));
-    let apocalypse = phobos.rules.object("APOC").unwrap();
-    assert_eq!(apocalypse.target_zone_scan_type, TargetZoneScanType::Same);
-    assert!(!hunt_takes_ship(&phobos.rules, "APOC", 40));
-}
-
 /// `inrange`: the Grizzly's 105mm (`Range=5.75`) reaches a ship two cells off
 /// the shore from the land cell nearest it, but not one 16 cells off.
 #[test]

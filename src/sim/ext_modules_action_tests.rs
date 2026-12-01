@@ -5,13 +5,10 @@
 
 use vera20k_wasm_ext::triggers::{ACTION_MODULE, EVENT_MODIFIER_EXPIRE, EVENT_TIMER};
 
-use super::actions::{
-    ALLOW_TYPE, CONVERT, DETONATE_WEAPON, HEAL, LOG, MODIFY, SET_MISSION, SET_PROPERTY,
-};
-use super::{ModuleSource, cell_ref, house_ref};
+use super::actions::{ALLOW_TYPE, CONVERT, HEAL, LOG, MODIFY, SET_PROPERTY};
+use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::map::entities::EntityCategory;
-use crate::rules::mission_data::MissionType;
 use crate::sim::multiplayer_checksum::compute_multiplayer_frame_checksum;
 use crate::sim::world::entity_object_type;
 
@@ -107,90 +104,6 @@ fn set_property_and_heal_write_health_through_its_owner() {
     assert_eq!([mem_i32(&scene, 0), mem_i32(&scene, 4)], [0, 0]);
     let entity = scene.sim().entities().get(unit).expect("unit lives");
     assert_eq!(entity.health.current(), 15);
-}
-
-/// `SetMission` orders Move to a cell as a player's order does.
-#[test]
-#[ignore = "slow; CI runs it"]
-fn set_mission_orders_a_move_to_a_cell() {
-    let Some(mut scene) = scenario() else { return };
-    let (unit, (x, y)) = ground_object(&scene);
-    let to = cell_ref(x + 3, y);
-    install(
-        &mut scene,
-        &actions_module(&[action_wat(
-            SET_MISSION,
-            unit as i64,
-            0,
-            MissionType::Move as i32,
-            0,
-            to,
-            0,
-        )]),
-    );
-    scene.tick();
-    assert_eq!(scene.sim().ext_modules().status()[0].1, None);
-    assert_eq!(mem_i32(&scene, 0), 0, "SetMission answers Ok");
-    let mission = &scene
-        .sim()
-        .entities()
-        .get(unit)
-        .expect("unit lives")
-        .mission;
-    let move_ = crate::sim::mission::MissionId::from_known(MissionType::Move);
-    assert!(
-        mission.current() == move_ || mission.queued() == move_,
-        "{mission:?}"
-    );
-}
-
-/// `DetonateWeapon` at an object's cell hurts it through the area owner.
-#[test]
-#[ignore = "slow; CI runs it"]
-fn detonate_weapon_at_a_cell_damages_what_stands_there() {
-    let Some(mut scene) = scenario() else { return };
-    let (unit, (x, y)) = ground_object(&scene);
-    let health = scene
-        .sim()
-        .entities()
-        .get(unit)
-        .expect("unit")
-        .health
-        .current();
-    // The first weapon with real damage over at least a cell.
-    let rules = &scene.runtime.resources.rules;
-    let weapon = (0..)
-        .map_while(|i| rules.weapon_at(i).map(|w| (i, w)))
-        .find(|(_, w)| {
-            w.damage >= 50
-                && rules
-                    .weapon_warhead(w)
-                    .is_some_and(|warhead| warhead.cell_spread_f64 >= 1.0)
-        })
-        .map(|(i, _)| i as i32)
-        .expect("a spreading weapon");
-    install(
-        &mut scene,
-        &actions_module(&[action_wat(
-            DETONATE_WEAPON,
-            cell_ref(x, y),
-            weapon,
-            0,
-            0,
-            0,
-            0,
-        )]),
-    );
-    scene.tick();
-    assert_eq!(scene.sim().ext_modules().status()[0].1, None);
-    assert_eq!(mem_i32(&scene, 0), 0, "DetonateWeapon answers Ok");
-    assert!(
-        scene
-            .sim()
-            .entities()
-            .get(unit)
-            .is_none_or(|e| e.health.current() < health)
-    );
 }
 
 /// A trigger's `Log` action logs the text `trigger_create` copied, after

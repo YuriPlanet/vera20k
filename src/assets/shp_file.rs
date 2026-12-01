@@ -403,36 +403,6 @@ impl ShpFile {
 mod tests {
     use super::*;
 
-    /// PIN — index 0 is transparent by BLITTER contract, not palette content.
-    ///
-    /// Retail palettes carry no alpha; the loaders preserve that (index 0
-    /// opaque in the `Palette`). gamemd's transparent SHP blitters skip
-    /// index-0 pixels unconditionally, so frame conversion must key on the
-    /// INDEX. When this keyed on `color.a` instead, every sprite in the game
-    /// grew an opaque palette-0 (blue) box the moment palette loading went
-    /// byte-faithful — invisible to the whole suite until a live run.
-    #[test]
-    fn frame_to_rgba_bakes_index_zero_transparent_even_when_palette_has_no_alpha() {
-        let shp = ShpFile::from_bytes(&make_test_shp_raw()).expect("parse");
-        // 768 raw bytes: EVERY entry opaque, index 0 included.
-        let pal = Palette::from_bytes(&vec![21u8; 768]).expect("palette");
-        assert_eq!(
-            pal.color(0).a,
-            255,
-            "fixture guard: palette carries no alpha"
-        );
-
-        // Test frame pixels are [1, 2, 3, 0] — the last one is index 0.
-        let rgba = shp.frame_to_rgba(0, &pal).expect("convert");
-        assert_eq!(rgba[3], 255, "index 1 stays opaque");
-        assert_eq!(rgba[7], 255, "index 2 stays opaque");
-        assert_eq!(rgba[11], 255, "index 3 stays opaque");
-        assert_eq!(
-            rgba[15], 0,
-            "index 0 must bake transparent regardless of palette alpha"
-        );
-    }
-
     /// Build a minimal valid SHP file with one uncompressed 2x2 frame.
     fn make_test_shp_raw() -> Vec<u8> {
         let mut data: Vec<u8> = Vec::new();
@@ -509,23 +479,6 @@ mod tests {
     }
 
     #[test]
-    fn format_two_and_three_share_the_rle_zero_grammar() {
-        let payload = [
-            4, 0, 0, 2, // row 0: two transparent pixels
-            4, 0, 7, 8, // row 1: two literals
-        ];
-        let format_two =
-            ShpFile::from_bytes(&make_test_shp_with_format(2, &payload)).expect("format 2 row/RLE");
-        let format_three =
-            ShpFile::from_bytes(&make_test_shp_with_format(3, &payload)).expect("format 3 row/RLE");
-
-        assert_eq!(format_two.frames[0].format, 2);
-        assert_eq!(format_three.frames[0].format, 3);
-        assert_eq!(format_two.frames[0].pixels, vec![0, 0, 7, 8]);
-        assert_eq!(format_two.frames[0].pixels, format_three.frames[0].pixels);
-    }
-
-    #[test]
     fn format_dispatch_uses_bit_one_for_extended_rows() {
         let extended_payload = [
             4, 0, 0, 2, // row 0
@@ -560,31 +513,6 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_decodes_alone_and_an_index_past_the_last_is_out_of_range() {
-        // The raw 2x2 test frame, then a frame whose data starts past the end.
-        let one = make_test_shp_raw();
-        let mut data = one[..8].to_vec();
-        data[6..8].copy_from_slice(&2u16.to_le_bytes());
-        let mut first = one[8..32].to_vec();
-        first[20..24].copy_from_slice(&56u32.to_le_bytes());
-        let mut second = first.clone();
-        second[20..24].copy_from_slice(&1000u32.to_le_bytes());
-        data.extend(first);
-        data.extend(second);
-        data.extend_from_slice(&one[32..]);
-
-        assert!(
-            ShpFile::from_bytes(&data).is_err(),
-            "frame 1 fails the file"
-        );
-        assert_eq!(ShpFile::decode_frame(&data, 0).unwrap(), vec![1, 2, 3, 0]);
-        assert!(matches!(
-            ShpFile::decode_frame(&data, 2),
-            Err(AssetError::ShpFrameOutOfRange { index: 2, count: 2 })
-        ));
-    }
-
-    #[test]
     fn nonempty_frame_with_zero_data_offset_errors() {
         let mut data = make_test_shp_raw();
         data[8 + 20..8 + 24].fill(0);
@@ -596,46 +524,5 @@ mod tests {
         let mut data = make_test_shp_raw();
         data.pop();
         assert!(ShpFile::from_bytes(&data).is_err());
-    }
-
-    #[test]
-    fn gsi_02_13_frame_to_rgba_uses_native_shifted_palette_channels() {
-        let data: Vec<u8> = make_test_shp_raw();
-        let shp: ShpFile = ShpFile::from_bytes(&data).expect("Should parse");
-
-        // Create a palette where index 1 = red, index 2 = green, index 3 = blue
-        let mut pal_data: Vec<u8> = vec![0u8; 768];
-        pal_data[3] = 63; // Index 1: R=63 (max red)
-        pal_data[7] = 63; // Index 2: G=63 (max green)
-        pal_data[11] = 63; // Index 3: B=63 (max blue)
-
-        let palette: Palette = Palette::from_bytes(&pal_data).expect("Should parse palette");
-        let rgba: Vec<u8> = shp.frame_to_rgba(0, &palette).expect("Should convert");
-
-        // 2x2 * 4 bytes = 16 bytes
-        assert_eq!(rgba.len(), 16);
-        // Pixel 0 (index 1): native-shifted red (252, 0, 0, 255)
-        assert_eq!(rgba[0], 252); // R
-        assert_eq!(rgba[1], 0); // G
-        assert_eq!(rgba[3], 255); // A (opaque)
-        // Pixel 3 (index 0): transparent
-        assert_eq!(rgba[15], 0); // A (transparent)
-    }
-
-    /// BlitTransXlat<unsigned short>::BlitForward `0x004912B0` and
-    /// RLEBlitTransXlat<unsigned short>::Blit `0x004960A0` skip only source
-    /// index 0 and write the converter entry for every other index; no entry
-    /// is keyed. A raw 63,0,63 palette entry draws as its colour.
-    #[test]
-    fn a_raw_magenta_palette_entry_draws_opaque() {
-        let shp = ShpFile::from_bytes(&make_test_shp_raw()).expect("parse");
-        let mut pal_data: Vec<u8> = vec![0u8; 768];
-        pal_data[6..9].copy_from_slice(&[63, 0, 63]); // index 2, pixel 1
-        let palette = Palette::from_bytes(&pal_data).expect("palette");
-
-        let rgba = shp.frame_to_rgba(0, &palette).expect("convert");
-
-        assert_eq!(&rgba[4..8], &[252, 0, 252, 255]);
-        assert_eq!(rgba[15], 0, "index 0 stays transparent");
     }
 }

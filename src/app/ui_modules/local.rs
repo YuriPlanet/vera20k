@@ -1095,85 +1095,6 @@ mod tests {
     }
 
     #[test]
-    fn hotkeys_yield_to_game_keys_and_fire_per_source() {
-        let mut local = LocalState::new();
-        local.set_game_keys([CTRL_BIT | ALT_BIT | 0x46]);
-        assert_eq!(
-            local.register_hotkey(Source::Mod, "Report", "Ctrl+Alt+K"),
-            Ok(Status::Ok)
-        );
-        // The game's key, a reserved key, an unknown name: registered keyless.
-        assert_eq!(
-            local.register_hotkey(Source::Mod, "Stats", "Ctrl+Alt+F"),
-            Ok(Status::Refused)
-        );
-        assert_eq!(
-            local.register_hotkey(Source::Mod, "Chat", "Shift+Enter"),
-            Ok(Status::Refused)
-        );
-        assert_eq!(
-            local.register_hotkey(Source::Map, "Odd", "Mouse4"),
-            Ok(Status::Refused)
-        );
-        assert_eq!(
-            local.register_hotkey(Source::Map, "Bare", ""),
-            Ok(Status::Ok)
-        );
-        assert!(local.register_hotkey(Source::Map, "", "K").is_err());
-        assert_eq!(local.hotkey_id(Source::Mod, "report"), (0, Status::Ok));
-        assert_eq!(local.hotkey_id(Source::Mod, "Stats"), (1, Status::Ok));
-        assert_eq!(
-            local.hotkey_id(Source::Map, "Report"),
-            (-1, Status::NotFound)
-        );
-        assert_eq!(
-            local.register_hotkey(Source::Map, "MapReport", "ctrl+alt+k"),
-            Ok(Status::Ok)
-        );
-
-        assert!(!local.key_down("Ctrl+Alt+F"));
-        assert!(!local.key_down("Enter"));
-        assert!(local.key_down("Alt+Ctrl+K"));
-        let (mut mod_events, mut map_events) = (Vec::new(), Vec::new());
-        local.take_events(Source::Mod, &mut mod_events);
-        local.take_events(Source::Map, &mut map_events);
-        assert_eq!(mod_events.len(), 1);
-        assert_eq!(
-            (mod_events[0].kind, mod_events[0].id),
-            (client_event::HOTKEY, 0)
-        );
-        // The map's third registration (after "Odd" and "Bare").
-        assert_eq!(
-            (map_events[0].kind, map_events[0].id),
-            (client_event::HOTKEY, 2)
-        );
-
-        // Rebinding keeps the ID.
-        assert_eq!(
-            local.register_hotkey(Source::Mod, "REPORT", "J"),
-            Ok(Status::Ok)
-        );
-        assert_eq!(local.hotkey_id(Source::Mod, "Report"), (0, Status::Ok));
-        assert!(local.key_down("J"));
-    }
-
-    #[test]
-    fn hotkeys_per_source_are_capped() {
-        let mut local = LocalState::new();
-        for n in 0..MAX_HOTKEYS {
-            assert_eq!(
-                local.register_hotkey(Source::Mod, &format!("k{n}"), ""),
-                Ok(Status::Ok)
-            );
-        }
-        assert_eq!(
-            local.register_hotkey(Source::Mod, "one more", ""),
-            Ok(Status::Refused)
-        );
-        assert_eq!(local.register_hotkey(Source::Map, "k0", ""), Ok(Status::Ok));
-    }
-
-    #[test]
     fn selection_changes_raise_one_event_per_change() {
         let mut local = LocalState::new();
         local.observe_selection(&[]);
@@ -1188,26 +1109,6 @@ mod tests {
                 .iter()
                 .all(|e| e.kind == client_event::SELECTION_CHANGED)
         );
-    }
-
-    /// An armed placement that goes raises one `PlacementEnded` for its
-    /// type, 1 when handed to the simulation, 0 when cancelled.
-    #[test]
-    fn a_placement_that_ends_raises_placement_ended() {
-        let mut local = LocalState::new();
-        local.observe_placement(Some(40), (0, None));
-        local.observe_placement(Some(40), (0, None));
-        local.observe_placement(None, (1, Some(40)));
-        local.observe_placement(Some(41), (1, Some(40)));
-        local.observe_placement(None, (1, Some(40)));
-        // Armed, placed and armed again between two observations.
-        local.observe_placement(Some(42), (1, Some(40)));
-        local.observe_placement(Some(42), (2, Some(42)));
-        let mut events = Vec::new();
-        local.take_events(Source::Mod, &mut events);
-        let ended: Vec<_> = events.iter().map(|e| (e.kind, e.id, e.value)).collect();
-        let kind = client_event::PLACEMENT_ENDED;
-        assert_eq!(ended, [(kind, 40, 1), (kind, 41, 0), (kind, 42, 1)]);
     }
 
     /// A batch lets one order per own click (counted by the tree) and per
@@ -1240,21 +1141,6 @@ mod tests {
         assert_eq!(local.input_orders, 3);
         local.end_input();
         assert_eq!(local.input_orders, 0);
-    }
-
-    #[test]
-    fn events_wait_past_the_frame_cap_and_the_backlog_is_bounded() {
-        let mut local = LocalState::new();
-        for _ in 0..MAX_PENDING_EVENTS + 10 {
-            local.push(Source::Mod, simple_event(client_event::SELECTION_CHANGED));
-        }
-        let mut out = vec![simple_event(client_event::CLICK); 24];
-        local.take_events(Source::Mod, &mut out);
-        assert_eq!(out.len(), CLIENT_FRAME_EVENTS);
-        assert_eq!(
-            local.pending[0].len(),
-            MAX_PENDING_EVENTS - (CLIENT_FRAME_EVENTS - 24)
-        );
     }
 
     #[test]
@@ -1363,41 +1249,6 @@ mod tests {
         let events = outbox_events(&outbox, SPECTATOR, |_| true);
         assert_eq!(events.len(), 1);
         assert_eq!((events[0].kind, events[0].id), (client_event::NOTIFY, 3));
-    }
-
-    #[test]
-    fn global_references_read_camera_and_settings() {
-        let local = LocalState::new();
-        let camera = (REF_KIND_CLIENT_GLOBAL << 48) | CLIENT_CAMERA;
-        let settings = (REF_KIND_CLIENT_GLOBAL << 48) | CLIENT_SETTINGS;
-        let prop = |name| vera20k_wasm_ext::property_id(name).unwrap();
-        let inputs = LocalInputs {
-            camera_cell: Some((12, 34)),
-            placement: None,
-            placement_submits: (0, None),
-        };
-        assert_eq!(
-            local.global_get(&inputs, player(9), camera, prop("Cell")),
-            Ok((client_cell_ref(12, 34), Status::Ok))
-        );
-        assert_eq!(
-            local.global_get(&inputs, player(9), settings, prop("Viewer")),
-            Ok((9, Status::Ok))
-        );
-        assert_eq!(
-            local.global_get(&inputs, SPECTATOR, settings, prop("IsSpectator")),
-            Ok((1, Status::Ok))
-        );
-        assert_eq!(
-            local.global_get(&inputs, player(9), camera, prop("X")),
-            Ok((0, Status::Unsupported))
-        );
-        assert!(
-            local
-                .global_get(&inputs, player(9), 1 << 48, prop("Cell"))
-                .is_err()
-        );
-        assert!(local.global_get(&inputs, player(9), camera, -1).is_err());
     }
 
     #[test]

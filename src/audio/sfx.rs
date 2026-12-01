@@ -49,8 +49,6 @@ use crate::audio::arbiter::{
 use crate::audio::events::SoundSource;
 use crate::audio::voice_queue::VoiceQueue;
 use crate::audio::vox::{VoxNode, VoxQueue, VoxRequest};
-#[cfg(test)]
-use crate::rules::sound_ini::EvaSide;
 use crate::rules::sound_ini::{
     EvaPriority, EvaRegistry, EvaType, SoundEntry, SoundRegistry, VOLUME_SCALE, control, sound_type,
 };
@@ -672,19 +670,6 @@ pub(crate) struct DecodedAudio {
     pub(crate) native_sample_bytes: u16,
 }
 
-impl DecodedAudio {
-    /// Append another clip; the native playlist chains buffers back to back,
-    /// each in the first clip's format (see [`playback::chained_samples`]).
-    #[cfg(test)]
-    fn append(&mut self, other: DecodedAudio) {
-        let layout = (self.native_channels, self.native_sample_bytes);
-        let chained = playback::chained_samples(&other, layout);
-        let mut samples = self.samples.to_vec();
-        samples.extend_from_slice(chained.as_deref().unwrap_or(&other.samples));
-        self.samples = samples.into();
-    }
-}
-
 impl Drop for SfxPlayer {
     fn drop(&mut self) {
         // Player::stop/Drop is asynchronous. Retained callback capabilities
@@ -849,19 +834,6 @@ fn prepare_normal_sfx_output(
     PreparedSfxOutput::new(
         decoded,
         SfxOutputGain::new(base_linear, SfxChannel::Sound),
-        scales,
-    )
-}
-
-#[cfg(test)]
-fn prepare_eva_stream_output(
-    decoded: DecodedAudio,
-    base_linear: i32,
-    scales: SfxOutputScales,
-) -> PreparedSfxOutput {
-    PreparedSfxOutput::new(
-        decoded,
-        SfxOutputGain::new(base_linear, SfxChannel::EvaStream),
         scales,
     )
 }
@@ -1060,40 +1032,6 @@ impl LoadedPlayback {
             decay,
         };
         (!clips.is_empty()).then_some(Self { selected, clips })
-    }
-
-    #[cfg(test)]
-    fn prepare(
-        &self,
-        entry: &SoundEntry,
-        rng: &mut impl SampleRng,
-        shifts: PlayShifts,
-        plays_attack: bool,
-        observe_samples: bool,
-    ) -> Option<ResolvedPlayback> {
-        let order = self
-            .selected
-            .playout_order(entry.control, rng, plays_attack);
-        let mut decoded: Option<DecodedAudio> = None;
-        let mut observed_samples = observe_samples.then(Vec::new);
-        for index in order {
-            let Some(clip) = self.clips.get(&index) else {
-                continue;
-            };
-            if let Some(names) = &mut observed_samples {
-                names.push(entry.sounds[index].clone());
-            }
-            match decoded.as_mut() {
-                Some(chain) => chain.append(clip.clone()),
-                None => decoded = Some(clip.clone()),
-            }
-        }
-        let mut decoded = decoded?;
-        decoded.sample_rate = shifts.shifted_sample_rate(decoded.sample_rate);
-        Some(ResolvedPlayback {
-            decoded,
-            observed_samples,
-        })
     }
 }
 
@@ -3071,38 +3009,6 @@ fn entry_facts(sound_id: &str, registry: &SoundRegistry) -> EntryFacts {
         samples_ok: true,
         samples_resolved: true,
     }
-}
-
-/// Device-free core of one play request: draw the shifts, select the
-/// samples, load and chain them, and apply the pitch shift. Production calls
-/// the same helpers separately at the arbiter's service boundaries.
-#[cfg(test)]
-fn resolve_entry_playback(
-    entry: &SoundEntry,
-    rng: &mut impl SampleRng,
-    load: impl FnMut(&str) -> Option<DecodedAudio>,
-) -> Option<ResolvedPlayback> {
-    resolve_entry_playback_pass(entry, rng, load, true, false)
-}
-
-/// [`resolve_entry_playback`] for one pass; `plays_attack` is
-/// `PreparePlayout`'s `flags & 8` test — see [`select_playout_pass`].
-#[cfg(test)]
-fn resolve_entry_playback_pass(
-    entry: &SoundEntry,
-    rng: &mut impl SampleRng,
-    mut load: impl FnMut(&str) -> Option<DecodedAudio>,
-    plays_attack: bool,
-    observe_samples: bool,
-) -> Option<ResolvedPlayback> {
-    let shifts = PlayShifts::draw(entry, rng);
-    LoadedPlayback::load(entry, rng, &mut load)?.prepare(
-        entry,
-        rng,
-        shifts,
-        plays_attack,
-        observe_samples,
-    )
 }
 
 /// A sample decoded from its file bytes, without the [`ClipCache`]: what

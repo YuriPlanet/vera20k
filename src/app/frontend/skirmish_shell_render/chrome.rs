@@ -63,16 +63,6 @@ pub(super) struct ButtonSegment {
     pub(super) uv_x_ratio: f32,
     pub(super) uv_width_ratio: f32,
 }
-#[cfg(test)]
-pub(super) fn button_piece_asset_names(
-    pressed: bool,
-) -> (&'static str, &'static str, &'static str) {
-    if pressed {
-        ("bde_li30.pcx", "bde_mi30.pcx", "bde_ri30.pcx")
-    } else {
-        ("bue_li30.pcx", "bue_mi30.pcx", "bue_ri30.pcx")
-    }
-}
 
 pub(super) fn build_button_segments(
     rect: RectPx,

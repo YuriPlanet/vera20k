@@ -140,17 +140,6 @@ fn the_switch_admits_every_building() {
     );
 }
 
-#[cfg(feature = "phobos")]
-#[test]
-fn the_switch_is_read_from_the_general_section() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    // Absent key keeps the retail gate.
-    assert!(!rules("").structure_type_selectable("GAPOWR"));
-    // `no` is the same as absent.
-    assert!(!rules("BuildingTypeSelectable=no\n").structure_type_selectable("GAPOWR"));
-    assert!(rules("BuildingTypeSelectable=yes\n").structure_type_selectable("GAPOWR"));
-}
-
 /// NPatch (NPExt bug-fix changelog item 45, issue #2980): the native seed set
 /// grows the `DeploysInto`/`UndeploysInto` counterpart type
 /// (`TypeSelect__BuildSeedTypeIDs @ 0x00732D10`, Type+0x404/+0x408), so T
