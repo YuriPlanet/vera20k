@@ -971,6 +971,7 @@ pub(crate) fn complete_pending_order(
         id,
         Some(requested),
         rules,
+        false,
     )
     .expect("checked deferred destination setter");
 }

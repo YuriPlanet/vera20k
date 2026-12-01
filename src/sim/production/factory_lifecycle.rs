@@ -831,8 +831,7 @@ fn finish_house_abandon(
         start_next_queued(sim, rules, owner_id, category, effects);
     } else {
         sim.production
-            .edit_factories()
-            .remove_factory(FactoryHolder::House(owner_id, category));
+            .delete_factory(FactoryHolder::House(owner_id, category));
     }
 }
 
@@ -1386,8 +1385,7 @@ pub(in crate::sim) fn update_factory_queue(
         // Scalar Factory expiry clears the House pointer, without SidebarAbandon.
         // Existing cameo identity/live checks reject any stale raw link.
         sim.production
-            .edit_factories()
-            .remove_factory(FactoryHolder::House(owner, category));
+            .delete_factory(FactoryHolder::House(owner, category));
     }
 }
 

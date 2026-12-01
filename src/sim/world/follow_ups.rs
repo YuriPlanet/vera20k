@@ -331,7 +331,7 @@ pub(crate) enum CallFollowUp {
     },
     /// `Enter_Idle_Mode` (vtable `+0x484`,
     /// [`crate::sim::world::enter_idle_mode`]) its callee made on `id` as its
-    /// last act, whose answer it did not read.
+    /// last act or before the notes after it, whose answer it did not read.
     Idle { id: u64 },
     /// The mission handler's state (`Mission+0xBC`) its callee set on `id`
     /// after the note before this one, as its last act: Patrol's idle exit
@@ -468,8 +468,10 @@ pub(crate) enum CallFollowUp {
     WaypointStop { id: u64 },
     /// Unit's destination setter (vt+0x480, `0x00741970`,
     /// [`Simulation::set_unit_destination`]) a Unit scatter made on `id` as
-    /// its last act, or a computer Unit's crush charge before the Move it
-    /// queues ([`CallFollowUp::QueueMission`]), whose answer it did not read.
+    /// its last act, a computer Unit's crush charge before the Move it
+    /// queues ([`CallFollowUp::QueueMission`]), or a computer Unit's factory
+    /// post before its Commence ([`CallFollowUp::Commence`]), whose answer
+    /// it did not read.
     UnitDestination {
         id: u64,
         target: NavTargetRef,
@@ -520,12 +522,11 @@ pub(crate) enum CallFollowUp {
     },
     /// The destination setter (vt+0x480) its callee made on `id` as its last
     /// act or before the notes after it, after the setter's read-only
-    /// preflight answered the callee: with mode 1
-    /// ([`Simulation::assign_destination_represented`],
-    /// [`crate::sim::mission::authority::leave_destination_represented`]),
-    /// or with `keep_queue` mode 0, which keeps NavQueue
-    /// ([`Simulation::assign_destination_keeping_queue`],
-    /// [`crate::sim::mission::authority::leave_destination_keeping_queue`]).
+    /// preflight answered the callee
+    /// ([`crate::sim::mission::authority::leave_destination_represented`]):
+    /// with mode 1 ([`Simulation::assign_destination_represented`]), or with
+    /// `keep_queue` mode 0, which keeps NavQueue
+    /// ([`Simulation::assign_destination_keeping_queue`]).
     Destination {
         id: u64,
         target: Option<NavTargetRef>,
@@ -650,23 +651,14 @@ impl CallFollowUps {
         });
     }
 
-    /// Leave `id`'s represented destination setter for the world caller
+    /// Leave `id`'s represented destination setter, with `keep_queue` the
+    /// mode-0 one that keeps NavQueue, for the world caller
     /// ([`CallFollowUp::Destination`]).
-    pub(crate) fn destination(&mut self, id: u64, target: Option<NavTargetRef>) {
+    pub(crate) fn destination(&mut self, id: u64, target: Option<NavTargetRef>, keep_queue: bool) {
         self.push_alone(CallFollowUp::Destination {
             id,
             target,
-            keep_queue: false,
-        });
-    }
-
-    /// Leave `id`'s represented mode-0 destination setter, which keeps
-    /// NavQueue, for the world caller ([`CallFollowUp::Destination`]).
-    pub(crate) fn destination_keeping_queue(&mut self, id: u64, target: Option<NavTargetRef>) {
-        self.push_alone(CallFollowUp::Destination {
-            id,
-            target,
-            keep_queue: true,
+            keep_queue,
         });
     }
 

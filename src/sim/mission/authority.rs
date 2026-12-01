@@ -785,11 +785,13 @@ pub(crate) fn leave_target_represented(
     Ok(())
 }
 
-/// [`Simulation::assign_destination_represented`] as its caller's last act: the
-/// setter's read-only preflight answers now, and the setter itself is
-/// left for the world caller
-/// ([`crate::sim::world::CallFollowUp::Destination`]), which makes it
-/// right after the call returns.
+/// [`Simulation::assign_destination_represented`], or with `keep_queue`
+/// [`Simulation::assign_destination_keeping_queue`] (vt+0x480 with mode 0,
+/// which keeps NavQueue), as its caller's last act or before the notes it
+/// then leaves: the setter's read-only preflight, which reads no queue mode,
+/// answers now, and the setter itself is left for the world caller
+/// ([`crate::sim::world::CallFollowUp::Destination`]), which makes it right
+/// after the call returns.
 pub(crate) fn leave_destination_represented(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,
@@ -804,6 +806,7 @@ pub(crate) fn leave_destination_represented(
     receiver: u64,
     requested: Option<NavTargetRef>,
     rules: &RuleSet,
+    keep_queue: bool,
 ) -> Result<(), MissionAuthorityError> {
     preflight_represented(
         entities,
@@ -819,44 +822,7 @@ pub(crate) fn leave_destination_represented(
         ConcreteSetterRequest::Destination { requested },
         rules,
     )?;
-    call_follow_ups.destination(receiver, requested);
-    Ok(())
-}
-
-/// [`Simulation::assign_destination_keeping_queue`] (vt+0x480 with mode 0,
-/// which keeps NavQueue) as its caller's last act or before the notes it
-/// then leaves, as [`leave_destination_represented`] leaves the mode-1
-/// setter: the preflight reads no queue mode.
-pub(crate) fn leave_destination_keeping_queue(
-    entities: &EntityStore,
-    call_follow_ups: &mut CallFollowUps,
-    voxel_anims: &VoxelAnimStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    alliances: &HouseAlliances,
-    houses: &Houses,
-    terrain: Option<&ResolvedTerrainGrid>,
-    overlays: Option<&OverlayGrid>,
-    receiver: u64,
-    requested: Option<NavTargetRef>,
-    rules: &RuleSet,
-) -> Result<(), MissionAuthorityError> {
-    preflight_represented(
-        entities,
-        voxel_anims,
-        interner,
-        terrain_objects,
-        session,
-        alliances,
-        houses,
-        terrain,
-        overlays,
-        receiver,
-        ConcreteSetterRequest::Destination { requested },
-        rules,
-    )?;
-    call_follow_ups.destination_keeping_queue(receiver, requested);
+    call_follow_ups.destination(receiver, requested, keep_queue);
     Ok(())
 }
 

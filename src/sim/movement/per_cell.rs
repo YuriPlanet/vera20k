@@ -1247,7 +1247,7 @@ fn unit_per_cell_building_scatter(
 
 /// `0x0073AA0D..0x0073AA9C`: a computer House's unit cleared by its war
 /// factory takes a post near its base, House500200 (`0x0073AA19`,
-/// [`Self::house_return_cell`], two Scenario draws). The post queues Move
+/// [`house_return_cell`], two Scenario draws). The post queues Move
 /// (`0x0073AA48`), becomes the destination (vt+0x480, `0x0073AA65`), the
 /// mission Commences (vt+0x1EC, `0x0073AA70`), the post is archived
 /// (`0x0070C610`, `0x0073AA88`) and AreaGuard is queued (`0x0073AA96`).
@@ -1536,8 +1536,9 @@ impl Simulation {
             }
             if reason == PerCellReason::Arrival {
                 infantry_per_cell_idle_commence(
-                    &self.substrate.entities,
+                    &mut self.substrate.entities,
                     &mut self.substrate.call_follow_ups,
+                    self.session.binary_frame(),
                     id,
                 );
                 self.apply_call_follow_ups(rules, effects);
@@ -1665,20 +1666,21 @@ fn infantry_full_cell_scatter(
 /// `0x0051A88B..0x0051A8C5`, for every arrival that reaches it: with no
 /// queued mission (`+0xB4`), NavCom, Target or radio contact
 /// (`RadioClass::In_Radio_Contact @ 0x0065AE30`), `Enter_Idle_Mode(0, 1)`
-/// ([`Self::infantry_enter_idle_mode`], whose second argument only gates
-/// the Formation arm); then `MissionClass::Commence @ 0x005B3570`
+/// ([`Simulation::infantry_enter_idle_mode`], whose second argument only
+/// gates the Formation arm); then `MissionClass::Commence @ 0x005B3570`
 /// (vt+0x1EC) with no Ready_To_Commence, so whatever is queued becomes
 /// current at the arrival, before the next AI's Ready check
-/// (`0x0051BC51`). Both are left for the caller
-/// ([`crate::sim::world::CallFollowUp::Idle`],
+/// (`0x0051BC51`). An idle entry is left for the caller with the Commence
+/// behind it ([`crate::sim::world::CallFollowUp::Idle`],
 /// [`crate::sim::world::CallFollowUp::Commence`]), which makes them right
-/// after this returns.
+/// after this returns; without one, the Commence is made here.
 fn infantry_per_cell_idle_commence(
-    entities: &EntityStore,
+    entities: &mut EntityStore,
     call_follow_ups: &mut CallFollowUps,
+    binary_frame: u32,
     id: u64,
 ) {
-    let Some(entity) = entities.get(id) else {
+    let Some(entity) = entities.get_mut(id) else {
         return;
     };
     let idle = entity.mission.queued() == MissionId::NONE
@@ -1687,8 +1689,10 @@ fn infantry_per_cell_idle_commence(
         && entity.seldom.radio_contacts.is_empty();
     if idle {
         call_follow_ups.idle(id);
+        call_follow_ups.push(crate::sim::world::CallFollowUp::Commence { id });
+    } else {
+        let _ = crate::sim::mission::authority::commence_entity_mission(entity, binary_frame);
     }
-    call_follow_ups.push(crate::sim::world::CallFollowUp::Commence { id });
 }
 
 /// What an Enter arrival finds in a cell: the first Building of its

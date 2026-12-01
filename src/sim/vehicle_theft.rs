@@ -271,6 +271,7 @@ pub(crate) fn ares_enter_nearest_vehicle(
         actor_id,
         Some(NavTargetRef::object(target)),
         rules,
+        false,
     );
     call_follow_ups.push(crate::sim::world::CallFollowUp::QueueMission {
         id: actor_id,

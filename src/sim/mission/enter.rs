@@ -215,7 +215,7 @@ fn pop_nav_queue(
     };
     let first = entity.navigation.nav_queue()[0];
     // 0x004D939A: vt+0x480(NavQueue[0], 0).
-    let _ = crate::sim::mission::authority::leave_destination_keeping_queue(
+    let _ = crate::sim::mission::authority::leave_destination_represented(
         &*entities,
         &mut *call_follow_ups,
         voxel_anims,
@@ -229,6 +229,7 @@ fn pop_nav_queue(
         id,
         Some(first),
         rules,
+        true,
     );
     // The shift deletes the first entry of the queue the setter left; the
     // UnitRepair arm's modified NULL (`0x007423CA`) may have emptied it.
@@ -282,5 +283,6 @@ fn teleporter_reassign(
         id,
         nav,
         rules,
+        false,
     );
 }

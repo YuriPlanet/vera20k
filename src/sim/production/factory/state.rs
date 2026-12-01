@@ -48,9 +48,11 @@ impl ProductionState {
         self.factories.edit()
     }
 
-    /// The delete (`vt+0x20`) of `holder`'s factory after
+    /// The delete (`vt+0x20`) of `holder`'s factory: after
     /// `FactoryClass::AbandonProduction @ 0x004C9FF0`
-    /// ([`crate::sim::world::CallFollowUp::DeleteFactory`]).
+    /// ([`crate::sim::world::CallFollowUp::DeleteFactory`]), or a House
+    /// factory's left with nothing to build (HouseAbandon `0x004FAC2D`,
+    /// `0x00509140`'s empty check).
     pub(crate) fn delete_factory(&mut self, holder: FactoryHolder) {
         self.edit_factories().remove_factory(holder);
     }
