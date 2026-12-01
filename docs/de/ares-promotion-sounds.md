@@ -16,7 +16,7 @@ Promote.VeteranSound=HeroVet   ; SoundDialogList name, or `none` to silence
 Promote.EliteSound=HeroElite
 ```
 
-Eine nicht festgelegte Außerkraftsetzung behält den globalen Promotion-Cue bei; Ein explizites `none` bringt den Hinweis für diesen Typ zum Schweigen, während der Rest der Aktion/EVA-Versand beibehalten wird. Andere Spiele ignorieren beide Tags und spielen immer den globalen Hinweis.
+Eine nicht festgelegte Außerkraftsetzung behält den globalen Promotion-Cue bei; ein explizites `none` bringt den Hinweis für diesen Typ zum Schweigen, während der Rest der Aktion/EVA-Versand beibehalten wird. Andere Spiele ignorieren beide Tags und spielen immer den globalen Hinweis.
 
 ## Wo VERA20K es besitzt
 

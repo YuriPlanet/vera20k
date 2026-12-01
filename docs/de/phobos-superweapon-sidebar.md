@@ -59,7 +59,7 @@ In `RA2MD.INI` (VERA liest es durch seine importierten Client-Einstellungen):
 SuperWeaponSidebar.RequiredSignificance=0 ; integer, default 0
 ```
 
-Es werden nur Superwaffen mit `Significance >= RequiredSignificance` angezeigt. Mit `SuperWeaponSidebarKeysEnabled=yes` erhalten die ersten zehn Cameos der ersten Spalte die Positionsbefehle `FireTacticalSW1..10`; Eine zugewiesene Taste ersetzt den fertigen Text auf dem Cameo. Lokalisieren Sie sie mit `TXT_FIRE_TACTICAL_SW_XX` und `TXT_FIRE_TACTICAL_SW_XX_DESC` (`%d` erhält 1..10) und schalten Sie mit `TXT_TOGGLE_SW_SIDEBAR` und `TXT_TOGGLE_SW_SIDEBAR_DESC` um.
+Es werden nur Superwaffen mit `Significance >= RequiredSignificance` angezeigt. Mit `SuperWeaponSidebarKeysEnabled=yes` erhalten die ersten zehn Cameos der ersten Spalte die Positionsbefehle `FireTacticalSW1..10`; eine zugewiesene Taste ersetzt den fertigen Text auf dem Cameo. Lokalisieren Sie sie mit `TXT_FIRE_TACTICAL_SW_XX` und `TXT_FIRE_TACTICAL_SW_XX_DESC` (`%d` erhält 1..10) und schalten Sie mit `TXT_TOGGLE_SW_SIDEBAR` und `TXT_TOGGLE_SW_SIDEBAR_DESC` um.
 
 Superwaffen, die die Spalten nicht halten können, behalten ihren normalen Cameo-Auftritt in der rechten Seitenleiste. Wenn Sie auf ein linkes Cameo klicken, werden derselbe Start-/Auswahlpfad und dieselben Sounds wie beim rechten Cameo verwendet. Ein Rechtsklick löscht die ausgewählte Superwaffe. Wenn Sie auf den Schalter klicken, werden die Spalten ein- oder ausgeblendet und der Sound der GUI-Hauptschaltfläche wird abgespielt. Der ausgeblendete Zustand wird beim Speichern in der lokalen Seitenleistenhülle angezeigt. Wenn Sie den Mauszeiger über ein Cameo bewegen, werden der Tooltip-farbige Ein-Pixel-Umriss und der gleiche Name/Kosten-Tooltip wie beim rechten Cameo gezeichnet. Wenn das Spiel Ares ([Ares](ares.md)) spielt, ersetzt ein `SidebarPCX=`-Bild das SHP-Cameo und eine Superwaffe mit `SW.UseAITargeting=yes`, deren `SW.AITargeting.Constraints`-Fehler dunkler wird und sich nicht starten lässt, links und rechts, sobald sie feuern kann.
 
@@ -84,8 +84,8 @@ Phobos‘ „Exclusive SuperWeapon Sidebar“ wird **NetsuNegi** und **CrimRecya
 
 - Bei einer Ares-Einschränkungsverweigerung wird der Cameo-Klickton abgespielt, es wird jedoch keine `Message.CannotFire`-Zeile angezeigt. lediglich der Start wird zurückgehalten.
 - Durch einen zulässigen Klick auf einen `SW.UseAITargeting=yes`-Typ wird dieser in einer der Seitenleisten für die manuelle Ausrichtung ausgewählt. Phobos‘ `LaunchSuper` und Ares‘ Click-Hook in der rechten Seitenleiste (10034EB7..10034EE4) feuern stattdessen sofort auf die Zelle, auf die Ares‘ KI-Zielauswahl trifft.
-- Phobos verdunkelt einen Cameo-Auftritt mit `DARKEN.SHP` und dem Darken-Blitter; Die linke Seitenleiste halbiert stattdessen die Farbe des Cameo.
+- Phobos verdunkelt einen Cameo-Auftritt mit `DARKEN.SHP` und dem Darken-Blitter; die linke Seitenleiste halbiert stattdessen die Farbe des Cameo.
 - VERA schreibt nie in die zweite Verteidigungszelle des Hauses (+0x54F8), also lehnt `defensive_cell_set` immer ab und `defensive_cell_clear` nie.
 - In einem Spiel ohne Ares liest ein Phobos-Build nicht Phobos' eigene Kopien von `SidebarPCX`, `Money.Amount` und `SW.UseAITargeting`: Die linke Seitenleiste zeichnet das SHP-Cameo, wird nie für Geld abgedunkelt und startet `SW.UseAITargeting`-Typen, die Phobos ohne Ares ablehnt.
 - Phobos liest die beiden `[GlobalControls]` Schalter einmal von `RULESMD.INI`; VERA liest sie aus den geschichteten Regeln jedes Szenarios.
-- Die linke Seitenleiste schwebt über einem Cameo-Auftritt ohne Bildmaterial und zeigt dennoch einen Tooltip und einen Umriss an, der mit der Existenz der nativen Schaltfläche ohne Bildmaterial übereinstimmt.
+- Das Überfahren eines Cameos ohne Bildmaterial in der linken Seitenleiste zeigt weiterhin einen Tooltip und einen Umriss, passend zur Existenz der nativen Schaltfläche ohne Bildmaterial.

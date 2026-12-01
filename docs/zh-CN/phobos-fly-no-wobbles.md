@@ -18,7 +18,7 @@ FlyNoWobbles=          ; boolean, unset keeps the retail rule
 FlyNoWobbles=          ; boolean, defaults to [AudioVisual] FlyNoWobbles
 ```
 
-在原版中，摆动在`0x4CF8B1`、`FlyLocomotionClass::Draw_Point`内部的`TechnoType+C95` (`IsDropship`)上进行门控，因此模组只能通过采取所有其他`IsDropship`行为来停止摆动。 TechnoType 键获胜，然后是全局键，然后是零售规则：两者均未设置仍然意味着“除非该类型是 dropship，否则会摆动”，并且设置两者是 dropship 恢复摆动的方式。
+在原版中，摆动在`0x4CF8B1`、`FlyLocomotionClass::Draw_Point`内部的`TechnoType+C95` (`IsDropship`)上进行门控，因此模组只能通过采取所有其他`IsDropship`行为来停止摆动。 TechnoType 键获胜，然后是全局键，然后是原版规则：两者均未设置仍然意味着“除非该类型是 dropship，否则会摆动”，并且设置两者是 dropship 恢复摆动的方式。
 
 来源：`0x4CF8B1` (`src/Ext/Techno/Hooks.cpp`) 中的`FlyLocomotionClass_Draw_Point_NoWobbles`、`src/Ext/AircraftType/Body.cpp` 中的`AircraftTypeExt` 字段以及从`src/Ext/Rules/Body.cpp` 中的`[AudioVisual]` 读取的`RulesExt`。Phobos仅持有飞机类型的密钥，因此地面类型的重复密钥在这里也被忽略。
 
@@ -32,4 +32,4 @@ FlyNoWobbles=          ; boolean, defaults to [AudioVisual] FlyNoWobbles
 
 ## 残差
 
-- 摆动算法保持零售`Draw_Point` 1；只有其上的门是可配置的。
+- 摆动算法保持原版`Draw_Point` 1；只有其上的门是可配置的。

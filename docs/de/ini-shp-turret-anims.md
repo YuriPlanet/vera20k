@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Ein Gebäudeturm ist ein Voxelmodell, wenn sein Typ `TurretAnimIsVoxel=yes` festlegt. Ohne diesen Schlüssel benennt `TurretAnim=` eine gewöhnliche Animation mit 32 gegenüberliegenden Frames, die im Animationsslot 9 des Gebäudes gezeigt wird. Dies ist das ursprüngliche Verhalten von `gamemd`; Kein Einzelhandelsgebäude nutzt es, daher erreichen es nur Mods und Karten.
+Ein Gebäudeturm ist ein Voxelmodell, wenn sein Typ `TurretAnimIsVoxel=yes` festlegt. Ohne diesen Schlüssel benennt `TurretAnim=` eine gewöhnliche Animation mit 32 gegenüberliegenden Frames, die im Animationsslot 9 des Gebäudes gezeigt wird. Dies ist das ursprüngliche Verhalten von `gamemd`; kein Retail-Gebäude nutzt es, daher erreichen es nur Mods und Karten.
 
 ```ini
 [SOMEBASE]                    ; rules: a BuildingType
@@ -43,5 +43,5 @@ In VERA20K ist die Zeile `rules::art_data::building_turret_anim_config`, die Öf
 
 ## Nicht erledigt
 
-- `TurretAnimGarrisoned=` wird nicht gelesen; Ein Garnisonsgebäude behält seine normale Turmanimation.
+- `TurretAnimGarrisoned=` wird nicht gelesen; ein Garnisonsgebäude behält seine normale Turmanimation.
 - Der Map-Load-Schreibvorgang ist kein separater Schritt. Beim Schreiben in jedem Frame wird derselbe Frame auf den ersten Spielframe gesetzt.

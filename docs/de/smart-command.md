@@ -8,11 +8,11 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Strg+D ist ein praktischer Einzelspieler-Hotkey, der zu einer von neun Aktionen aus der *gesamten* aktuellen Auswahl führt. Es handelt sich um eine Erstanbieterfunktion in jedem Build (kein `--features` erforderlich) und wird als `AutoLoad` in der Kategorie `vera20k` der Tastaturseite registriert, sodass es wie ein im Einzelhandel erhältlicher Hotkey zurückgesetzt oder gelöscht werden kann (`AutoLoad=0` hält es gelöscht). Strg+D wird als Neuladestandard installiert, wenn keiner der Namen über eine gespeicherte Bindung verfügt.
+Strg+D ist ein praktischer Einzelspieler-Hotkey, der zu einer von neun Aktionen aus der *gesamten* aktuellen Auswahl führt. Es handelt sich um eine Erstanbieterfunktion in jedem Build (kein `--features` erforderlich) und wird als `AutoLoad` in der Kategorie `vera20k` der Tastaturseite registriert, sodass es wie ein im Retail erhältlicher Hotkey zurückgesetzt oder gelöscht werden kann (`AutoLoad=0` hält es gelöscht). Strg+D wird als Neuladestandard installiert, wenn keiner der Namen über eine gespeicherte Bindung verfügt.
 
 Der Schlüssel gibt immer nur gewöhnliche `Command`s aus – die gleichen, die ein Mausklick erzeugen würde –, sodass eine Wiedergabe, ein Speichervorgang oder ein anderer Client identische Befehle sieht. Der Simulationszustand wird niemals direkt verändert. Bei der Zulassung (Kapazität, Allianz, Bunkerplätze, Eiserner Vorhang, …) handelt es sich um eine eigene schreibgeschützte Abfrage der Engine, sodass ein Auftrag nur dann gesendet wird, wenn der native Klick auch akzeptiert würde.
 
-**Nur Einzelspieler.** In der Kampagne und im Gefecht (`session_mode().is_single_player()`) funktioniert der Schlüssel; Im LAN/WOL macht es nichts. Die Zielsuche und die „分散“-Zuweisung sind praktische Heuristiken, deren Ausgewogenheit für das Spielen im Netzwerk nicht berücksichtigt wurde.
+**Nur Einzelspieler.** In der Kampagne und im Gefecht (`session_mode().is_single_player()`) funktioniert der Schlüssel; im LAN/WOL macht es nichts. Die Zielsuche und die „分散“-Zuweisung sind praktische Heuristiken, deren Ausgewogenheit für das Spielen im Netzwerk nicht berücksichtigt wurde.
 
 ## Designhaltung und zukünftiger Spielraum
 

@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-当游戏玩 Ares 时，每个构建都会采用这些钩子 ([Ares](ares.md))；其他游戏保留下面指定的每个库存路径。本页涵盖`Ext/Techno/Hooks.cpp`、`Hooks.Deactivated.cpp`、`Hooks.Gap.cpp`、`Hooks.Mechanical.cpp`、`Hooks.Spotlights.cpp` 和`Ext/TechnoType/Hooks.Weapons.cpp` 的钩子；最后的表格给出了每个人的性格。 `ares-techno-types.md`、`ares-cloak-power.md`、`ares-veterancy.md` 和其他页面已描述的挂钩显示为“较早移植”。
+当游戏玩 Ares 时，每个构建都会采用这些钩子 ([Ares](ares.md))；其他游戏保留下面指定的每个原版路径。本页涵盖`Ext/Techno/Hooks.cpp`、`Hooks.Deactivated.cpp`、`Hooks.Gap.cpp`、`Hooks.Mechanical.cpp`、`Hooks.Spotlights.cpp` 和`Ext/TechnoType/Hooks.Weapons.cpp` 的钩子；最后的表格给出了每个人的性格。 `ares-techno-types.md`、`ares-cloak-power.md`、`ares-veterancy.md` 和其他页面已描述的挂钩显示为“较早移植”。
 
 ```ini
 [MyTank]                     ; TechnoType
@@ -25,11 +25,11 @@ HasSpotlight=yes             ; any Techno, made at Unlimbo
 
 ## 治疗师
 
-每个治疗武器（`GetWeaponDamageValue` 低于零）扫描步兵、车辆和飞机类别（`or ebx,403Ch`、1004E4A0、钩子 0x6F8EE3/0x6F8F1F），治疗车辆接受 Evaluate_Candidate 中的任何受损盟友（1004E490、0x6F7FC5），计算机房的治疗者保留一个盟友目标并让非同盟一键（1004E4C0，0x6FA361）。火灾错误接受任何损坏的技术（单元 1004E540，0x741113；步兵 1004E270，0x51C913），非法射击状态保留它（1004E6E0，0x736E8E；1004E420，0x520731）。持有 TemporalClass 的移动炮塔单位除非其 SelectWeapon(NULL) 武器是 Temporal (1004BC80, 0x741206)，否则会开火，因此带有 Chrono 炮手的 IFV 仍会移动并开火其其他模式。
+每个治疗武器（`GetWeaponDamageValue` 低于零）扫描步兵、车辆和飞机类别（`or ebx,403Ch`、1004E4A0、钩子 0x6F8EE3/0x6F8F1F），治疗车辆接受 Evaluate_Candidate 中的任何受损盟友（1004E490、0x6F7FC5），电脑阵营的治疗者保留一个盟友目标并让非同盟一键（1004E4C0，0x6FA361）。火灾错误接受任何损坏的技术（单元 1004E540，0x741113；步兵 1004E270，0x51C913），非法射击状态保留它（1004E6E0，0x736E8E；1004E420，0x520731）。持有 TemporalClass 的移动炮塔单位除非其 SelectWeapon(NULL) 武器是 Temporal (1004BC80, 0x741206)，否则会开火，因此带有 Chrono 炮手的 IFV 仍会移动并开火其其他模式。
 
 ## 战斗、运输和声音
 
-ReceiveDamage 的报复会开启骑乘攻击者的敞篷运输机（1004AD10，0x702A38）。等级能力 RADIMMUNE、POISONIMMUNE、PSIONICWEAPONIMMUNE 和 PSIONICSIMMUNE 加入接收器中的类型标志（1004A950、0x701BFE）； RADIMMUNE 还会跳过 Foot 辐射脉冲（10049490、0x4DA584）； `ImmuneToBerserk` 覆盖接收器中的迷幻免疫和火灾错误（10049EF0，0x6FC417）。 `Passengers.BySize=no` 单元保持在其三个房间测试中将头与 `Passengers=` 进行比较，保留 SizeLimit 测试 (1004C150/1004C1D0/1004C210)。隐身航母自身的 Detach_All 不再杀死其停靠的生成体（1004A910、0x707B19）。临时更新释放了目标的 JammerClass（1004BB60、0x71A84E）。 MindControl 点刻度计算第一个 MindControl 武器的伤害（1004B910，0x7162B0）。攻击语音采用`VoiceRepair`，然后是区分大小写的`FV` VoiceIFVRepair，然后是精英到新秀后备的排名覆盖，然后是`RandomRanged` VoiceAttack（1004B1D0，0x7090A8）的主要抽签。
+ReceiveDamage 的报复会开启骑乘攻击者的敞篷运输机（1004AD10，0x702A38）。等级能力 RADIMMUNE、POISONIMMUNE、PSIONICWEAPONIMMUNE 和 PSIONICSIMMUNE 加入接收器中的类型标志（1004A950、0x701BFE）； RADIMMUNE 还会跳过 Foot 辐射脉冲（10049490、0x4DA584）； `ImmuneToBerserk` 覆盖接收器中的迷幻免疫和火灾错误（10049EF0，0x6FC417）。 `Passengers.BySize=no` 单元保持在其三个房间测试中将头与 `Passengers=` 进行比较，保留 SizeLimit 测试 (1004C150/1004C1D0/1004C210)。隐身航母自身的 Detach_All 不再杀死其停靠的生成体（1004A910、0x707B19）。临时更新释放了目标的 JammerClass（1004BB60、0x71A84E）。 MindControl 点tick计算第一个 MindControl 武器的伤害（1004B910，0x7162B0）。攻击语音采用`VoiceRepair`，然后是区分大小写的`FV` VoiceIFVRepair，然后是精英到新秀后备的排名覆盖，然后是`RandomRanged` VoiceAttack（1004B1D0，0x7090A8）的主要抽签。
 
 ## 移动、部署和聚光灯
 
@@ -47,9 +47,9 @@ ReceiveDamage 的报复会开启骑乘攻击者的敞篷运输机（1004AD10，0
 ## 残差
 
 - 停用的光标和单击操作 (`Hooks.Deactivated.cpp`)：单元格 What_Action 在其一个条目处回答 0 (`Simulation::cell_move_action`)，ClickedAction 拒绝从单击接收器中删除停用的对象 (`Simulation::click_order_receivers`)，并且 GetDeactivatedAction 10044AD0 决定拥有该对象的对象 (`capability_cursor_for_hover`) 的悬停光标。点击路径不需要每个接收器梯级：发布询问每个选定对象自己的 What_Action 并将其交给其 ClickedAction（`0x4AE83A`、`0x4AE844`），其 Deactivated 拒绝仅通过 Detonate (0x37)，并且 GetDeactivatedAction 仅针对自点击生成器发送的单个选定对象回答 Detonate。因此，丢弃停用的接收器是等效的。当光标所有者被停用时，它的答案决定整个释放，因此没有对象接收命令（`ares_head_hook_selection_click`），在 Shift 下也是如此：类钩子在 Techno 的 ToggleSelect（0x700107）之前，并且它们的 Select 或 0 在选择之前清除选择（BandBox_LeftUp 0x4ABE4A）。 SelectBestObjectForAction 将 EMP 对象排名为 1。
-- 治疗兵种：单位的（1004E5A0，钩子 0x73FDBD）取代了 `Simulation::unit_repair_action` 中的库存兵种，步兵（1004E2E0，钩子 0x51E710）在 `Simulation::infantry_heal_action` 中的盟友测试后取代了库存行。与Ares一起，除非持有ForceMove，否则都可以治愈所选武器诗篇到达的任何受损盟友，并设置InfantryHeal/UnitRepair；普通步兵只能治愈 SetCursorFromAction 行 0x3C 下的受伤步兵 (0x51E73C)。单击会发送相同的攻击（`healer_object_action`，它首先询问手臂前面的步兵行）。在与它不结盟的房屋物体上，包括地形物体，治疗步兵回答AttackSupport（0x51E797）：箭头，而Foot的箱子0x3B（0x4D74E0）将其放在其自身的区域守卫上。它选择的任何其他盟友（0x51E78B），但传输继续到后面的行，Alt 的移动和 Ctrl+Alt 的 GuardArea 站立。除非它的类型设置`NoSelfGuardArea=yes`（10049710；`Simulation::infantry_healer_guards_itself`），或者除非它是多个选定对象中的工程师，它首先拒绝Ctrl的攻击（0x51E6B4），否则它会在0x51E748，GuardArea处进行自我武装。 Foot的情况0x3B从武器0的伤害中选择任务（0x4D7C93）：武器0无法治愈的治疗者会自行守卫（`attack_support_command`）。在 Terrain 对象上，手臂的 AttackSupport 取代了 Alt 的 Move 和 Ctrl+Alt 的 GuardArea，但不是 Shift 的 ToggleSelect（`healer_supports_over_terrain`、`healer_terrain_key_order`）。在战役中，尾巴保持移动脚的遮盖横档覆盖遮盖盟友（0x51E77F，`heal_arm_keys`）。只有模组才能达到这些，因为没有零售步兵可以治愈。在每个构建中，手臂都会跟随游戏的 Ares 开关 (`RuleSet::ares`)，它们的光标也会跟随 Ares 光标所有者 (`app::input::ares_cursor`)。
+- 治疗兵种：单位的（1004E5A0，钩子 0x73FDBD）取代了 `Simulation::unit_repair_action` 中的原版兵种，步兵（1004E2E0，钩子 0x51E710）在 `Simulation::infantry_heal_action` 中的盟友测试后取代了原版行。与Ares一起，除非持有ForceMove，否则都可以治愈所选武器诗篇到达的任何受损盟友，并设置InfantryHeal/UnitRepair；普通步兵只能治愈 SetCursorFromAction 行 0x3C 下的受伤步兵 (0x51E73C)。单击会发送相同的攻击（`healer_object_action`，它首先询问手臂前面的步兵行）。在与它不结盟的房屋物体上，包括地形物体，治疗步兵回答AttackSupport（0x51E797）：箭头，而Foot的箱子0x3B（0x4D74E0）将其放在其自身的区域守卫上。它选择的任何其他盟友（0x51E78B），但传输继续到后面的行，Alt 的移动和 Ctrl+Alt 的 GuardArea 站立。除非它的类型设置`NoSelfGuardArea=yes`（10049710；`Simulation::infantry_healer_guards_itself`），或者除非它是多个选定对象中的工程师，它首先拒绝Ctrl的攻击（0x51E6B4），否则它会在0x51E748，GuardArea处进行自我武装。 Foot的情况0x3B从武器0的伤害中选择任务（0x4D7C93）：武器0无法治愈的治疗者会自行守卫（`attack_support_command`）。在 Terrain 对象上，手臂的 AttackSupport 取代了 Alt 的 Move 和 Ctrl+Alt 的 GuardArea，但不是 Shift 的 ToggleSelect（`healer_supports_over_terrain`、`healer_terrain_key_order`）。在战役中，尾巴保持移动脚的遮盖横档覆盖遮盖盟友（0x51E77F，`heal_arm_keys`）。只有模组才能达到这些，因为没有原版步兵可以治愈。在每个构建中，手臂都会跟随游戏的 Ares 开关 (`RuleSet::ares`)，它们的光标也会跟随 Ares 光标所有者 (`app::input::ares_cursor`)。
 - Init_1 的任何武器槽的捕获管理器和寄生虫以及寄生虫槽挂钩（0x629804、0x62A020、0x62A7B1）；炮手时间交换（0x74642C，0x74653C）；悬停部署到陆地（0x513EAA、0x514A21、0x514DFE）； Occupier+VehicleThief 到期 (0x4D9A83)。
-- 零售业休眠：飞行运营商（0x414338、0x6B783B）。
+- 原版业休眠：飞行运营商（0x414338、0x6B783B）。
 - 演示和音频：损坏火花和烟雾粒子系统列表（0x6FAD49、0x702894）、移动声音（0x4DAA68、0x7101CF）。空袭声音（0x41D5AE、0x41D940）移植到`sim/airstrike.rs`。
 - Temporal hook 的 AttachEffect 动画隐藏。
 
@@ -149,7 +149,7 @@ InfantryElectrocuted=         ; Find only; unset: ELECTRO, else AnimTypes[1]
 | `6B783B` | SpawnManagerClass_Update_SpawnHigh | `10049CC0` | 剩余：飞行载体瞄准其细胞生成 |
 | `6F3283` | TechnoClass_CanScatter_KillDriver | `10049F90` | 较早移植 |
 | `6F407D` | TechnoClass_Init_1 | `1004A530` | 较早移植：颞槽；捕获管理器和任何插槽的寄生虫都是残留的 |
-| `6F4103` | TechnoClass_Init_2 | `1004A870` | 等效：跳过股票经理； Init_1 取代了它们 |
+| `6F4103` | TechnoClass_Init_2 | `1004A870` | 等效：跳过原版经理； Init_1 取代了它们 |
 | `6F526C` | TechnoClass_DrawExtras_PowerOff | `10049FE0` | 移植：扳手门、框架和偏移以及断电标记 (`app/presentation/ui_overlays.rs`) |
 | `6F6A58` | TechnoClass_DrawHealthBar_HidePips_KillDriver | `1004A260` | 较早移植 |
 | `6F6AC9` | TechnoClass_Remove | `1004B140` | 较早移植 |
@@ -247,7 +247,7 @@ InfantryElectrocuted=         ; Find only; unset: ELECTRO, else AnimTypes[1]
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
-| `44E2B0` | BuildingClass_Mi_Unload_LargeGap | `1004D1B0` | 移植：int 半径 (`toggle_gap_supercharge`)。 Ares 仅在电量发生变化时才起作用，因此它会跳过库存移除和对不运行的未充电发电机进行空重新添加 (`0x44E30E..0x44E326`)：等效：运行边缘 (`0x454B91..0x454BEB`、Ares `0x454BDC`) 会删除正在运行的客户端在更新结束时所持有的间隙，无论哪种方式，库存的添加在不运行时不会存入任何内容 |
+| `44E2B0` | BuildingClass_Mi_Unload_LargeGap | `1004D1B0` | 移植：int 半径 (`toggle_gap_supercharge`)。 Ares 仅在电量发生变化时才起作用，因此它会跳过原版移除和对不运行的未充电发电机进行空重新添加 (`0x44E30E..0x44E326`)：等效：运行边缘 (`0x454B91..0x454BEB`、Ares `0x454BDC`) 会删除正在运行的客户端在更新结束时所持有的间隙，无论哪种方式，原版的添加在不运行时不会存入任何内容 |
 | `454BDC` | BuildingClass_UpdatePowered_LargeGap | `1004D250` | 移植：int GapRadiusInCells |
 | `4566D5` | BuildingClass_GetRangeOfRadial_LargeGap | `1004D170` | 移植：GetSensorRange 中的 int radius |
 | `65731F` | RadarClass_UpdateMinimap_Lock | `1004D2C0` | 不适用：雷达表面锁定（DirectDraw 性能） |

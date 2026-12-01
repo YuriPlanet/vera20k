@@ -45,7 +45,7 @@ Status: **portiert**; **Präsentation** (Zeichnungen, Sounds, UI-Text: nicht por
 | `0x48A4F9` | `1005D070` | Ein negatives Schadenspaket wählt seine Explosion nach Stärke aus | ported: `detonation_anim::select_with_context` |
 | `0x4B5EB0`, `0x4B5F9E`, `0x4B619F` | `1005C8B0`, `1005C890`, `1005C870` | Rauch des Pod-Anhängers ohne Waffe abwerfen, Meldung durch Null teilen, keine Atmosphäreneintrittsanimation, wenn nicht aktiviert | Superwaffe: Der DropPod-Lokomotor (`0x004B5B70`, `0x004B6040`) hat noch keinen Port |
 | `0x4C6DDB` | `1005CE40` | Ein ARCHIVE-Ereignis gibt kein Verkaufsobjekt ohne ein Archiv-Ereignis | ported: `world_commands::execute_archive_event` |
-| `0x4CA0E3` | `1005C960` | Abgebrochene Gebäudeproduktion löscht die Verweise in der Seitenleiste darauf | n/a: Wache mit baumelndem Zeiger; Die Platzierung von VERA enthält keinen Objektzeiger |
+| `0x4CA0E3` | `1005C960` | Abgebrochene Gebäudeproduktion löscht die Verweise in der Seitenleiste darauf | n/a: Wache mit baumelndem Zeiger; die Platzierung von VERA enthält keinen Objektzeiger |
 | `0x4CA437` | `1005C9A0` | FactoryClass::ComputeCRC skips a crashing log | n/a: Protokollierung |
 | `0x4D5782` | `1005C9F0` | Approach_Target verfolgt kein passiv erfasstes Ziel | ported: `foot_approach::approach_foot_target` |
 | `0x4D9EE1` | `1005CA30` | Eine Einheit wird an der Dockkoordinate | ported: `production::foot_can_be_sold` ([ares-reverse-engineering.md](ares-reverse-engineering.md)) |
@@ -53,7 +53,7 @@ Status: **portiert**; **Präsentation** (Zeichnungen, Sounds, UI-Text: nicht por
 | `0x4FA2E0` | `1005CC10` | SetThreat lehnt einen negativen Index | ported: `house_threat::HouseSpatialThreat::adjust` skips a kernel outside its grid when Ares plays, the rebuild's inline kernel too, which natively writes past the grid |
 | `0x5005CC`, `0x50067C`, `0x5007BE` | `1005CBD0`, `1005CB30`, `1005CBF0` | Die Infanterie-Produktionsanforderungsflagge fällt nicht mehr auf die Fahrzeugflagge | ported (presentation): `app::sidebar_projection` cameo prediction |
 | `0x50928C` | `1005CC30` | Die leere Factory wird nicht gelöscht (defekter Destruktor) | n/a: Ares verrät die Fabrik; VERA löscht es ständig (kein sichtbarer Unterschied) |
-| `0x51DF27` | `1005CD50` | Der Limbo eines Teleporters löscht die markierte Koordinate seiner Teleport-Lokomotive | ported: `lifecycle::techno_limbo_with_context` |
+| `0x51DF27` | `1005CD50` | Der Limbo eines Teleporters löscht die markierte Koordinate seiner Teleport-Locomotor | ported: `lifecycle::techno_limbo_with_context` |
 | `0x51F716` | `1005CD20` | Das Entladen eines eingesetzten Mannes gibt nach der Wache 1 zurück statt 450 | ported: `deploy::infantry_mission_unload` |
 | `0x52070F` | `1005CDD0` | Ein getarnter Infanterist taucht auf, um nur in Reichweite zu schießen | portiert: `world_fire` Infanteriegehäuse 9 (kein Test: Feuerwegbefestigung) |
 | `0x52BA78` | `1005D7F0` | Animierte ParaDrop-, Chronosphere-, IronCurtain-, Detonate-, BlueMove- und IvanBomb-Cursor | Präsentation (Cursor-Timing) |
@@ -85,7 +85,7 @@ Status: **portiert**; **Präsentation** (Zeichnungen, Sounds, UI-Text: nicht por
 | `0x6FCF53` | `1005D320` | Assign_Target(NULL) behält CurrentBurstIndex | ported: `concrete_effects::represented_assign_target_admitted` |
 | `0x700E47` | `1005D1C0` | Eine fallende oder sich nach innen bewegende Einheit kann nicht aufgestellt werden | ported: `deploy::can_deploy_slash_unload` |
 | `0x707A47` | `1005D2E0` | LastTarget wird bei Ablauf gelöscht | n/a: VERA behält kein LastTarget |
-| `0x707B09` | `1005D300` | MindControlledBy wurde nach Ablauf des Controllers gelöscht | n/a: Wache mit baumelndem Zeiger; Die Freigabe des Capture-Managers löscht VERAs ID-Link |
+| `0x707B09` | `1005D300` | MindControlledBy wurde nach Ablauf des Controllers gelöscht | n/a: Wache mit baumelndem Zeiger; die Freigabe des Capture-Managers löscht VERAs ID-Link |
 | `0x70CBDA` | `1005D260` | Schäden an der Railgun-Linie benennen das Haus des Feuerwehrmanns | portiert: `railgun` (kein Test: Der Empfänger leitet es bereits vom Live-Schützen ab) |
 | `0x7119D5`, `0x716D98`, `0x717823`, `0x717855` | `1005D350`, `1005D390`, `1005D3C0` | No-Init-Konstruktor und Palettenzeiger werden zurückgesetzt | n/a: Sanitärinstallationen speichern/laden |
 | `0x715857` | `1005D380` | Palettenlimit | früher portiert (`ruleset`) |
@@ -113,7 +113,7 @@ Status: **portiert**; **Präsentation** (Zeichnungen, Sounds, UI-Text: nicht por
 | `0x66BC71` | `1005BA50` | Buf_CombatDamage: Scorches..Scorches4 und SplashList bis ParseList | portiert: `native_processing` CombatDamage (ein Nur-Suchen-Scorches-Lesevorgang weist nichts zu; VERA hat keinen Scorches-Konsumenten) |
 | `0x672B0E` | `1005B830` | Buf_AI: die zwanzig `[AI]` Gebäudelisten über ParseList, AIForcePredictionFudge über ParseList<int> | ported: `allocate_ai_references`, `GeneralRules::ai_force_prediction_fudge` |
 | `0x7125DF`, `0x713171`, `0x713C10` | `1005BF90`, `1005C020`, `1005C040` | TechnoType DamageParticleSystems, DestroyParticleSystems, Dock, DebrisMaximums, DebrisTypes, DebrisAnims über ParseList bei `0x7125DF`; die späteren Dock- und Partikelsystem-Lesungen übersprungen | ported: `process_techno_base`, `ObjectType::debris_maximums` |
-| `0x75D660`, `0x75DAE6` | `1005C080`, `1005C0E0` | WarheadType AnimList, DebrisMaximums, DebrisTypes über ParseList bei `0x75D660`; Die späteren Trümmer lauten übersprungen | ported: `process_warhead_family`, `WarheadType::debris_maximums` |
+| `0x75D660`, `0x75DAE6` | `1005C080`, `1005C0E0` | WarheadType AnimList, DebrisMaximums, DebrisTypes über ParseList bei `0x75D660`; die späteren Trümmer lauten übersprungen | ported: `process_warhead_family`, `WarheadType::debris_maximums` |
 | `0x772462` | `1005C0F0` | WeaponType `Anim=` durch ParseList | portiert: `process_weapon_family` |
 | `0x511D16` | `1005BE70` | Länderveteranenlisten über ParseList | früher portiert (`process_house_family`) |
 | `0x4750EC`, `0x475107` | `1005BED0`, `1005BEF0` | ReadHouseTypesList (Owner, RequiredHouses, ForbiddenHouses, SecretHouses) liest in den 0x800-Puffer | spielt |
@@ -124,6 +124,6 @@ Status: **portiert**; **Präsentation** (Zeichnungen, Sounds, UI-Text: nicht por
 | `0x489562` | `1005BE20` | DamageArea rollt die zerstörbare Klippe der Einschlagzelle (RandomRanged(0,99) < CollapseChance), nach den Luftempfängern und vor dem Spread Walk | ported: `world_receiver::collect_area` |
 | `0x48A634`, `0x5FF86E`, `0x422FCC`, `0x550BCA`, `0x62CEC9`, `0x6D7847`, `0x420F40` | `1005E090`, `1005E190`, `1005E020`, `1005E0B0`, `1005E170`, `1005E1B0`, `1005E000` | Detail effects (warhead flash, spotlights, anims, lasers, particles, pixel sparkles, alpha shapes) stay on while the frame rate meets the game speed's target (`RulesExt::DetailsCurrentlyEnabled` `1002A6C0`: `fps >= 60/clamp(GameSpeed,1,6)` before the Rules hysteresis is asked) | presentation: not ported; `app::presentation::detail::DetailState` has no game-speed input |
 | `0x551A30` | `1005E0D0` | The Ground layer's single adjacent Y-sort pass becomes a full `std::sort` of one fifteenth of the layer per frame (`CurrentFrame % 15`, a quarter chunk overlap, the last window to the end) | n/a: VERA's simulation keeps Ground unordered and its picture sorts the whole layer every frame (`Simulation::ground_draw_order`), which this fix approaches |
-| `0x5F6612` | `1005E140` | UnInit gibt den Ablauf des Objekts nur bekannt, wenn Limbo fehlschlägt; Eine erfolgreiche Limbo-eigene Destroy(1)-Sendung ist die einzige | Rest: VERA behält beide Sendungen und deren Befehl um Limbos Schritte bei; Ein Unterschied zeigt sich nur dort, wo ein Hörer die Wiedergabe oder die frühere Sendung unterschiedlich behandelt (der Dead-Building-Animationsslot); separater Lebenszyklusmechanismus |
+| `0x5F6612` | `1005E140` | UnInit gibt den Ablauf des Objekts nur bekannt, wenn Limbo fehlschlägt; eine erfolgreiche Limbo-eigene Destroy(1)-Sendung ist die einzige | Rest: VERA behält beide Sendungen und deren Befehl um Limbos Schritte bei; ein Unterschied zeigt sich nur dort, wo ein Hörer die Wiedergabe oder die frühere Sendung unterschiedlich behandelt (der Dead-Building-Animationsslot); separater Lebenszyklusmechanismus |
 | `0x725A1F` | `1005E040` | Der Ablauf einer `[General] Behind=` Animation wird den Animationshörern nicht mitgeteilt | n/a: Nur sein Besitzer besitzt eine Behind-Animation und der Besitzer lässt sie fallen, bevor er sie zerstört (`techno_ai` Behind-Indikator) |
 | `0x6F90F8`, `0x707EEA`, `0x70133E`, `0x458E1E` | `1005E210`, `1005E1D0`, `1005E1F0`, `1005E070` | `max`/`min` Makros rufen GetWeaponRange / GetFoundationWidth nicht mehr zweimal auf | n/a: die gleichen Ergebnisse (`70133E`s zweiter Passagierscan berechnet das gleiche Minimum) |

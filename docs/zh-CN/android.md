@@ -36,10 +36,8 @@ Android 特定的所有内容都位于 `android/` 中：它既是 `vera20k-andro
 #    %USERPROFILE%\.android, and build.gradle.kts points it into the checkout
 #    instead, so it has to be created here. android/.android/ is git-ignored.
 New-Item -ItemType Directory -Force android\.android | Out-Null
-keytool -genkeypair -keystore android\.android\debug.keystore `
-  -storepass android -alias androiddebugkey -keypass android `
-  -keyalg RSA -keysize 2048 -validity 10000 `
-  -dname "CN=Android Debug,O=Android,C=US"
+keytool -genkeypair -keystore android\.android\debug.keystore ` -storepass android -alias androiddebugkey -keypass android `
+  -keyalg RSA -keysize 2048 -validity 10000 ` -dname "CN=Android Debug,O=Android,C=US"
 rustup target add aarch64-linux-android
 
 # 1. Native library for one ABI. Shipping strips symbols: an unstripped Rust
@@ -49,8 +47,7 @@ rustup target add aarch64-linux-android
 #    cargo-ndk otherwise links at its default level (21) and fails with
 #    "ld.lld: error: unable to find library -laaudio".
 $env:CARGO_PROFILE_SHIPPING_STRIP = "symbols"
-cargo ndk -t arm64-v8a --platform 26 -o android\app\src\main\jniLibs build `
-  --profile shipping -p vera20k-android --no-default-features
+cargo ndk -t arm64-v8a --platform 26 -o android\app\src\main\jniLibs build ` --profile shipping -p vera20k-android --no-default-features
 
 # 2. Package. Point android\local.properties at the SDK first:
 #    sdk.dir=D\:\\Programming\\android-sdk

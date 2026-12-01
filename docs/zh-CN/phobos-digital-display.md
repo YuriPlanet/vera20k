@@ -10,7 +10,7 @@ lang: zh-CN
 
 使用`--features phobos` 进行构建以注册`[DigitalDisplayTypes]` 并在健康栏附近显示数字单位信息。该功能遵循 Phobos `DigitalDisplayTypeClass` (`src/New/Type/DigitalDisplayTypeClass.{h,cpp}`) 和 `TechnoExt::ProcessDigitalDisplays`/`GetValuesForDisplay` (`src/Ext/Techno/Body.Visuals.cpp`)，它们在 `TechnoClass::DrawHealthBar` 内的钩子 `0x6F65D1`（建筑物）和`0x6F683C`（移动设备）上运行。值映射位于`sim::digital_display`；定位、可见性和绘图都在 `app::presentation::digital_display` 中进行。
 
-默认版本保留库存健康栏并且不注册该部分。 `phobos` 构建仍然需要打开客户端：
+默认版本保留原版健康栏并且不注册该部分。 `phobos` 构建仍然需要打开客户端：
 
 ```ini
 ; RA2MD.INI [Phobos], imported once into VERA.INI by the profile loader
@@ -18,7 +18,7 @@ lang: zh-CN
 DigitalDisplay.Enable=yes
 ```
 
-该开关在启动时从播放器配置文件中读取（`VERA.INI`，首次运行时从`RA2MD.INI` 播种），默认为`no`。更改它需要重新启动，因为 Phobos 每次启动都会读取一次`RA2MD.INI`。
+该开关在启动时从玩家配置文件中读取（`VERA.INI`，首次运行时从`RA2MD.INI` 播种），默认为`no`。更改它需要重新启动，因为 Phobos 每次启动都会读取一次`RA2MD.INI`。
 
 ```ini
 [DigitalDisplayTypes]

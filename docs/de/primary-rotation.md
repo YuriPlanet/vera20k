@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Eine VERA-Funktion; Das Originalspiel hat keine solche Befehl.
+Eine VERA-Funktion; das Originalspiel hat keine solche Befehl.
 
 Das Originalspiel verfügt über eine Primärfabrik jeder Art, aus der jede Einheit dieser Art hervorgeht. Zusätzliche Fabriken machen das Bauen nur schneller. Bei dieser Funktion wechseln sich mehrere Fabriken ab und sind die Hauptfabriken, sodass ihre Einheiten nacheinander aus jeder Fabrik hervorgehen.
 
@@ -31,7 +31,7 @@ Wählen Sie zwei oder mehr Fabriken einer Art aus und drücken Sie die Taste **P
 
 ## Schlüssel
 
-Der Schlüssel ist **Rotate Primary** in der VERA-Kategorie der Tastaturoptionen und kann dort geändert oder entfernt werden. Durch Entfernen wird die Funktion deaktiviert. Die Original-Tastaturdatei lasse ich ungenutzt.
+Der Schlüssel ist **Rotate Primary** in der VERA-Kategorie der Tastaturoptionen und kann dort geändert oder entfernt werden. Durch Entfernen wird die Funktion deaktiviert. Die Original-Tastaturbelegung lässt die Taste I ungenutzt.
 
 ## Code
 

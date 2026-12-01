@@ -21,7 +21,7 @@ SW.NegTechnos=              ; List of TechnoTypes
 - `SW.NegTechnos` – das Haus darf keinen der aufgeführten Technos besitzen.
 - `SW.TechLevel` – der TechLevel des Hauses muss diesen Wert erreichen. Es ist ein einfaches Minimum; `-1` ist nichts Besonderes. Beschränken Sie stattdessen eine Waffe auf KI-Spieler mit `SW.AllowPlayer`/`SW.AllowAI`.
 
-„Besessen“ ist `HouseExt::CountOwnedPresentAndLimboed`: die native aktive Anzahl plus die separate Limbo-Anzahl von Phobos. Der Bau allein zählt nicht, auch wenn das Fabrikprodukt bereits einen Eigentümer hat. Ein platzierter Techno zählt auch nach dem Betreten eines Transporters oder einer Garnison noch. Limbo-Tracking schließt `Insignificant` und `DontScore` aus; Die aktiven Schalter behalten ihre eigenen lokalen Einlassregeln, so dass ein anwesender `Insignificant=yes` Techno zählen kann. Die Zähler behalten den signierten Ereignisverlauf durch Erfassung, UnInit und Speichern/Laden bei.
+„Besessen“ ist `HouseExt::CountOwnedPresentAndLimboed`: die native aktive Anzahl plus die separate Limbo-Anzahl von Phobos. Der Bau allein zählt nicht, auch wenn das Fabrikprodukt bereits einen Eigentümer hat. Ein platzierter Techno zählt auch nach dem Betreten eines Transporters oder einer Garnison noch. Limbo-Tracking schließt `Insignificant` und `DontScore` aus; die aktiven Schalter behalten ihre eigenen lokalen Einlassregeln, so dass ein anwesender `Insignificant=yes` Techno zählen kann. Die Zähler behalten den signierten Ereignisverlauf durch Erfassung, UnInit und Speichern/Laden bei.
 
 ## Einheimische Identität
 
@@ -32,7 +32,7 @@ TechLevel → Shots → AllowPlayer/AllowAI → RequiredHouses/ForbiddenHouses
 → AuxBuilding → Aux/NegBuildings → Aux/NegTechnos
 ```
 
-Phobos installiert es über Ares' `SuperWeaponTypeClass::IsAvailable` (`src/Misc/Hooks.Ares.cpp`), sodass die Ares-Tore an Ort und Stelle bleiben und die Phobos-Tore sie umhüllen. Die Techno-Vektoren sind `ValueableVector<TechnoTypeClass*>`: Jeder Token wird über jede Techno-Familie hinweg aufgelöst (`TechnoTypeClass::Find`), unbekannte Namen werden übersprungen, eine erreichte Liste ersetzt den beibehaltenen und ein fehlender Schlüssel behält ihn. Die denkmalgeschützten Gebäudetore – Einzelhandel `AuxBuilding=` und Ares `SW.AuxBuildings`/`SW.NegBuildings` – verbleiben bei ihren derzeitigen Eigentümern.
+Phobos installiert es über Ares' `SuperWeaponTypeClass::IsAvailable` (`src/Misc/Hooks.Ares.cpp`), sodass die Ares-Tore an Ort und Stelle bleiben und die Phobos-Tore sie umhüllen. Die Techno-Vektoren sind `ValueableVector<TechnoTypeClass*>`: Jeder Token wird über jede Techno-Familie hinweg aufgelöst (`TechnoTypeClass::Find`), unbekannte Namen werden übersprungen, eine erreichte Liste ersetzt den beibehaltenen und ein fehlender Schlüssel behält ihn. Die oben aufgeführten Gebäude-Gates – Retail `AuxBuilding=` und Ares `SW.AuxBuildings`/`SW.NegBuildings` – verbleiben bei ihren derzeitigen Eigentümern.
 
 ## Wo VERA20K es besitzt
 

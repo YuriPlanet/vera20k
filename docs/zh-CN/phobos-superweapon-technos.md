@@ -32,13 +32,13 @@ TechLevel → Shots → AllowPlayer/AllowAI → RequiredHouses/ForbiddenHouses
 → AuxBuilding → Aux/NegBuildings → Aux/NegTechnos
 ```
 
-Phobos将其安装在Ares的 `SuperWeaponTypeClass::IsAvailable` (`src/Misc/Hooks.Ares.cpp`) 上方，因此Ares之门保持在原位，而Phobos的门将其包裹起来。技术向量是`ValueableVector<TechnoTypeClass*>`：每个令牌在每个技术系列（`TechnoTypeClass::Find`）中解析，未知名称被跳过，到达的列表替换保留的列表，并且不存在的密钥保留它。列入保护名单的建筑大门——零售`AuxBuilding=`和Ares`SW.AuxBuildings`/`SW.NegBuildings`——仍由其现有所有者保留。
+Phobos将其安装在Ares的 `SuperWeaponTypeClass::IsAvailable` (`src/Misc/Hooks.Ares.cpp`) 上方，因此Ares之门保持在原位，而Phobos的门将其包裹起来。技术向量是`ValueableVector<TechnoTypeClass*>`：每个令牌在每个技术系列（`TechnoTypeClass::Find`）中解析，未知名称被跳过，到达的列表替换保留的列表，并且不存在的密钥保留它。上文列出的建筑门控条件——原版 `AuxBuilding=` 和 Ares `SW.AuxBuildings`/`SW.NegBuildings`——仍由其现有所有者保留。
 
 ## VERA20K 拥有它的地方
 
 - `rules/native_processing.rs` 读取与 Ares 键相同的有序每次传递主体中的三个键，因此稍后命名超级武器的 INI 层会再次替换其列表，并在键不存在时保持级别。
 - `rules/ruleset.rs`为每个注册定义投影一个`PhobosSuperWeaponAvailability`，在`phobos-super-availability-v1`下进行散列——该投影涵盖了效果体VERA20K尚未实现的类型。
-- `sim/superweapon/mod.rs::super_weapon_available` 是单一消费者。它首先应用技术级别测试，最后应用技术列表，围绕股票（或Ares）大门，并且授予通行证和人工智能共享它。
+- `sim/superweapon/mod.rs::super_weapon_available` 是单一消费者。它首先应用技术级别测试，最后应用技术列表，围绕原版（或Ares）大门，并且授予遍历和人工智能共享它。
 - `sim/house_tracking/phobos.rs` 拥有 Limbo 计数器和放置历史记录。生命周期的 Unlimbo、Limbo、capture 和 UnInit 挂钩更新它们；地图加载种子现有的不稳定脚对象后作者读者。计数器和放置历史记录都会被保存并进行哈希处理。
 
-不具备此功能的构建不会读取任何密钥并保留库存 `AuxBuilding` 门。
+不具备此功能的构建不会读取任何密钥并保留原版 `AuxBuilding` 门。

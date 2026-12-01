@@ -41,4 +41,4 @@ python -m tools.run_test_map battle --ticks 900       # headless battle: [the sc
 python -m tools.run_test_map flat --interactive       # launch the client on the map
 ```
 
-规则和档案仍然来自`RA2_DIR`的零售安装；这些跑步不需要松散的地图。命名零售地图的现有测试仍然需要这些文件。映射名称也可以在显式 `play` 子命令之后使用。构建使用`tools/cargo_run.py`，然后在释放构建锁后启动其记录的二进制文件；交互式运行使用 `fast` 配置文件。交互式预览从包括 MCV 在内的小型 YR 部队开始，因此空地图仍可玩。设置`RA2_DEBUG_SPAWN_UNITS` 为不同的规则集选择其他力或类型。
+规则和档案仍然来自`RA2_DIR`的原版安装；这些跑步不需要松散的地图。命名原版地图的现有测试仍然需要这些文件。映射名称也可以在显式 `play` 子命令之后使用。构建使用`tools/cargo_run.py`，然后在释放构建锁后启动其记录的二进制文件；交互式运行使用 `fast` 配置文件。交互式预览从包括 MCV 在内的小型 YR 部队开始，因此空地图仍可玩。设置`RA2_DEBUG_SPAWN_UNITS` 为不同的规则集选择其他力或类型。

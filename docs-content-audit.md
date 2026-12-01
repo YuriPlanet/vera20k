@@ -3,7 +3,7 @@
 - 生成日期：2026-11-30
 - 范围：461 个语言文件（审查页顺序：同族 `de` → `en` → `zh-CN` → 其他语言）
 - 维度：front matter、H1、断链、表格、代码块、行内代码、链接、地址值、段落规模、语言残留、机器译标记、译文基线。
-- 说明：461 篇已逐篇人工阅读并登记发现；自动检查覆盖全部文件，人工阅读对长页按“结构与令牌全量比对 + 表格逐格 + 关键节逐句”执行，未逐句覆盖的部分已在各条目注明。本报告记录问题；已落地的修复见下节“修复进展”。
+- 说明：461 篇已逐篇人工阅读并登记发现；自动检查覆盖全部文件，人工阅读对长页按“结构与令牌全量比对 + 表格逐格 + 关键节逐句”执行，未逐句覆盖的部分已在各条目注明。逐篇条目保留核对当时的原始发现，可能已被下节修掉；修复范围以“修复进展”为准。
 - 人工逐句阅读：461 篇（`de/ai-nearest-enemy.md`、`ai-nearest-enemy.md`、`zh-CN/ai-nearest-enemy.md`、`de/android.md`、`android.md`、`zh-CN/android.md`、`de/ares-anim-particles.md`、`ares-anim-particles.md`、`zh-CN/ares-anim-particles.md`、`de/ares-attach-effect.md`、`ares-attach-effect.md`、`zh-CN/ares-attach-effect.md`、`de/ares-bugfixes.md`、`ares-bugfixes.md`、`zh-CN/ares-bugfixes.md`、`de/ares-building-hooks.md`、`ares-building-hooks.md`、`zh-CN/ares-building-hooks.md`、`de/ares-building-house-hooks.md`、`ares-building-house-hooks.md`、`zh-CN/ares-building-house-hooks.md`、`de/ares-building-palettes.md`、`ares-building-palettes.md`、`zh-CN/ares-building-palettes.md`、`de/ares-building-types.md`、`ares-building-types.md`、`zh-CN/ares-building-types.md`、`de/ares-cloak-power.md`、`ares-cloak-power.md`、`zh-CN/ares-cloak-power.md`、`de/ares-combat-sim-hooks.md`、`ares-combat-sim-hooks.md`、`zh-CN/ares-combat-sim-hooks.md`、`de/ares-commands.md`、`ares-commands.md`、`zh-CN/ares-commands.md`、`de/ares-country-paradrop.md`、`ares-country-paradrop.md`、`zh-CN/ares-country-paradrop.md`、`de/ares-country-powerplants.md`、`ares-country-powerplants.md`、`zh-CN/ares-country-powerplants.md`、`de/ares-country-presentation.md`、`ares-country-presentation.md`、`zh-CN/ares-country-presentation.md`、`de/ares-cursors.md`、`ares-cursors.md`、`zh-CN/ares-cursors.md`、`de/ares-custom-armor.md`、`ares-custom-armor.md`、`zh-CN/ares-custom-armor.md`、`de/ares-emp.md`、`ares-emp.md`、`zh-CN/ares-emp.md`、`de/ares-eva.md`、`ares-eva.md`、`zh-CN/ares-eva.md`、`de/ares-firestorm.md`、`ares-firestorm.md`、`zh-CN/ares-firestorm.md`、`de/ares-generic-warhead.md`、`ares-generic-warhead.md`、`zh-CN/ares-generic-warhead.md`、`de/ares-house-survival.md`、`ares-house-survival.md`、`zh-CN/ares-house-survival.md`、`de/ares-hunter-seeker.md`、`ares-hunter-seeker.md`、`zh-CN/ares-hunter-seeker.md`、`de/ares-infiltration.md`、`ares-infiltration.md`、`zh-CN/ares-infiltration.md`、`de/ares-ini-syntax.md`、`ares-ini-syntax.md`、`zh-CN/ares-ini-syntax.md`、`de/ares-ivan-bomb-abductor.md`、`ares-ivan-bomb-abductor.md`、`zh-CN/ares-ivan-bomb-abductor.md`、`de/ares-line-of-fire.md`、`ares-line-of-fire.md`、`zh-CN/ares-line-of-fire.md`、`de/ares-pcx-cameos.md`、`ares-pcx-cameos.md`、`zh-CN/ares-pcx-cameos.md`、`de/ares-prerequisites.md`、`ares-prerequisites.md`、`zh-CN/ares-prerequisites.md`、`de/ares-prism-forwarding.md`、`ares-prism-forwarding.md`、`zh-CN/ares-prism-forwarding.md`、`de/ares-promotion-sounds.md`、`ares-promotion-sounds.md`、`zh-CN/ares-promotion-sounds.md`、`de/ares-radiation.md`、`ares-radiation.md`、`zh-CN/ares-radiation.md`、`de/ares-remaining.md`、`ares-remaining.md`、`zh-CN/ares-remaining.md`、`de/ares-reverse-engineering.md`、`ares-reverse-engineering.md`、`zh-CN/ares-reverse-engineering.md`、`de/ares-rmg.md`、`ares-rmg.md`、`zh-CN/ares-rmg.md`、`de/ares-side-defaults.md`、`ares-side-defaults.md`、`zh-CN/ares-side-defaults.md`、`de/ares-sidebar-ui-hooks.md`、`ares-sidebar-ui-hooks.md`、`zh-CN/ares-sidebar-ui-hooks.md`、`de/ares-skipped-hooks.md`、`ares-skipped-hooks.md`、`zh-CN/ares-skipped-hooks.md`、`de/ares-subterranean.md`、`ares-subterranean.md`、`zh-CN/ares-subterranean.md`、`de/ares-superweapon-building-gates.md`、`ares-superweapon-building-gates.md`、`zh-CN/ares-superweapon-building-gates.md`、`de/ares-superweapon-common.md`、`ares-superweapon-common.md`、`zh-CN/ares-superweapon-common.md`、`de/ares-superweapon-money.md`、`ares-superweapon-money.md`、`zh-CN/ares-superweapon-money.md`、`de/ares-superweapon-types.md`、`ares-superweapon-types.md`、`zh-CN/ares-superweapon-types.md`、`de/ares-techno-hooks.md`、`ares-techno-hooks.md`、`zh-CN/ares-techno-hooks.md`、`de/ares-techno-types.md`、`ares-techno-types.md`、`zh-CN/ares-techno-types.md`、`de/ares-tiberium.md`、`ares-tiberium.md`、`zh-CN/ares-tiberium.md`、`de/ares-transports.md`、`ares-transports.md`、`zh-CN/ares-transports.md`、`de/ares-triggers.md`、`ares-triggers.md`、`zh-CN/ares-triggers.md`、`de/ares-unit-delivery.md`、`ares-unit-delivery.md`、`zh-CN/ares-unit-delivery.md`、`de/ares-veterancy.md`、`ares-veterancy.md`、`zh-CN/ares-veterancy.md`、`de/ares-warhead-residuals.md`、`ares-warhead-residuals.md`、`zh-CN/ares-warhead-residuals.md`、`de/ares-weapon-visuals.md`、`ares-weapon-visuals.md`、`zh-CN/ares-weapon-visuals.md`、`de/ares.md`、`ares.md`、`zh-CN/ares.md`、`de/auto-repair.md`、`auto-repair.md`、`zh-CN/auto-repair.md`、`de/behavior-rule-engine-roadmap.md`、`behavior-rule-engine-roadmap.md`、`zh-CN/behavior-rule-engine-roadmap.md`、`ar/campaign-manifest-keys.md`、`de/campaign-manifest-keys.md`、`campaign-manifest-keys.md`、`ru/campaign-manifest-keys.md`、`sv/campaign-manifest-keys.md`、`th/campaign-manifest-keys.md`、`tr/campaign-manifest-keys.md`、`zh-CN/campaign-manifest-keys.md`、`ar/campaign-manifest.md`、`de/campaign-manifest.md`、`campaign-manifest.md`、`ru/campaign-manifest.md`、`sv/campaign-manifest.md`、`th/campaign-manifest.md`、`tr/campaign-manifest.md`、`zh-CN/campaign-manifest.md`、`de/capabilities.md`、`capabilities.md`、`zh-CN/capabilities.md`、`de/color-vision-config.md`、`color-vision-config.md`、`zh-CN/color-vision-config.md`、`de/convenience-help.md`、`convenience-help.md`、`zh-CN/convenience-help.md`、`zh-CN/credits.md`、`de/dormant-stock-rules.md`、`dormant-stock-rules.md`、`zh-CN/dormant-stock-rules.md`、`de/ferry.md`、`ferry.md`、`zh-CN/ferry.md`、`de/formation-line.md`、`formation-line.md`、`zh-CN/formation-line.md`、`de/ghidra-workflow.md`、`ghidra-workflow.md`、`zh-CN/ghidra-workflow.md`、`de/gui-library-api.md`、`gui-library-api.en.md`、`gui-library-api.md`、`de/gui-library-impl.md`、`gui-library-impl.en.md`、`gui-library-impl.md`、`de/health-bars.md`、`health-bars.md`、`zh-CN/health-bars.md`、`ar/index.md`、`de/index.md`、`index.md`、`ru/index.md`、`sv/index.md`、`th/index.md`、`tr/index.md`、`zh-CN/index.md`、`de/ini-commander-personalities.md`、`ini-commander-personalities.md`、`zh-CN/ini-commander-personalities.md`、`de/ini-directives.md`、`ini-directives.md`、`zh-CN/ini-directives.md`、`de/ini-end-game-screens.md`、`ini-end-game-screens.md`、`zh-CN/ini-end-game-screens.md`、`de/ini-roots.md`、`ini-roots.md`、`zh-CN/ini-roots.md`、`de/ini-shp-turret-anims.md`、`ini-shp-turret-anims.md`、`zh-CN/ini-shp-turret-anims.md`、`de/interface-layout.md`、`interface-layout.md`、`zh-CN/interface-layout.md`、`de/jumpjet-land-nearby.md`、`jumpjet-land-nearby.md`、`zh-CN/jumpjet-land-nearby.md`、`de/jumpjet-smooth-facing.md`、`jumpjet-smooth-facing.md`、`zh-CN/jumpjet-smooth-facing.md`、`de/kratos.md`、`kratos.md`、`zh-CN/kratos.md`、`de/level-bridge-decks.md`、`level-bridge-decks.md`、`zh-CN/level-bridge-decks.md`、`de/lobby-protocol.md`、`lobby-protocol.md`、`zh-CN/lobby-protocol.md`、`de/map-format.md`、`map-format.md`、`zh-CN/map-format.md`、`de/menu-reference.md`、`menu-reference.md`、`zh-CN/menu-reference.md`、`de/minimap-beacons.md`、`minimap-beacons.md`、`zh-CN/minimap-beacons.md`、`de/modding.md`、`modding.md`、`zh-CN/modding.md`、`zh-CN/mode-core-plan.md`、`de/Networking.md`、`Networking.md`、`zh-CN/Networking.md`、`de/npatch.md`、`npatch.md`、`zh-CN/npatch.md`、`de/npbug.md`、`npbug.md`、`zh-CN/npbug.md`、`de/personal-rules.md`、`personal-rules.md`、`zh-CN/personal-rules.md`、`de/phobos-ai-dehardcode.md`、`phobos-ai-dehardcode.md`、`zh-CN/phobos-ai-dehardcode.md`、`de/phobos-airstrike-flare.md`、`phobos-airstrike-flare.md`、`zh-CN/phobos-airstrike-flare.md`、`de/phobos-airstrike-targets.md`、`phobos-airstrike-targets.md`、`zh-CN/phobos-airstrike-targets.md`、`de/phobos-allow-damage-on-self.md`、`phobos-allow-damage-on-self.md`、`zh-CN/phobos-allow-damage-on-self.md`、`de/phobos-attach-effect.md`、`phobos-attach-effect.md`、`zh-CN/phobos-attach-effect.md`、`de/phobos-building-queue.md`、`phobos-building-queue.md`、`zh-CN/phobos-building-queue.md`、`de/phobos-building-type-selectable.md`、`phobos-building-type-selectable.md`、`zh-CN/phobos-building-type-selectable.md`、`de/phobos-center-pause-menu.md`、`phobos-center-pause-menu.md`、`zh-CN/phobos-center-pause-menu.md`、`de/phobos-critical-hit.md`、`phobos-critical-hit.md`、`zh-CN/phobos-critical-hit.md`、`de/phobos-custom-radiation.md`、`phobos-custom-radiation.md`、`zh-CN/phobos-custom-radiation.md`、`de/phobos-decloak-damaged-targets.md`、`phobos-decloak-damaged-targets.md`、`zh-CN/phobos-decloak-damaged-targets.md`、`de/phobos-digital-display.md`、`phobos-digital-display.md`、`zh-CN/phobos-digital-display.md`、`de/phobos-fly-no-wobbles.md`、`phobos-fly-no-wobbles.md`、`zh-CN/phobos-fly-no-wobbles.md`、`de/phobos-harvester-gather-animations.md`、`phobos-harvester-gather-animations.md`、`zh-CN/phobos-harvester-gather-animations.md`、`de/phobos-hide-if-no-ore-threshold.md`、`phobos-hide-if-no-ore-threshold.md`、`zh-CN/phobos-hide-if-no-ore-threshold.md`、`de/phobos-infantry-auto-deploy.md`、`phobos-infantry-auto-deploy.md`、`zh-CN/phobos-infantry-auto-deploy.md`、`de/phobos-locomotor-aliases.md`、`phobos-locomotor-aliases.md`、`zh-CN/phobos-locomotor-aliases.md`、`de/phobos-missing-cameo.md`、`phobos-missing-cameo.md`、`zh-CN/phobos-missing-cameo.md`、`de/phobos-ore-spawners.md`、`phobos-ore-spawners.md`、`zh-CN/phobos-ore-spawners.md`、`de/phobos-parallel-ai-queues.md`、`phobos-parallel-ai-queues.md`、`zh-CN/phobos-parallel-ai-queues.md`、`de/phobos-placement-preview.md`、`phobos-placement-preview.md`、`zh-CN/phobos-placement-preview.md`、`de/phobos-power-plant-enhancer.md`、`phobos-power-plant-enhancer.md`、`zh-CN/phobos-power-plant-enhancer.md`、`de/phobos-power-surplus.md`、`phobos-power-surplus.md`、`zh-CN/phobos-power-surplus.md`、`de/phobos-projectile-gravity.md`、`phobos-projectile-gravity.md`、`zh-CN/phobos-projectile-gravity.md`、`de/phobos-prone-speed.md`、`phobos-prone-speed.md`、`zh-CN/phobos-prone-speed.md`、`de/phobos-selection-flash.md`、`phobos-selection-flash.md`、`zh-CN/phobos-selection-flash.md`、`de/phobos-shields.md`、`phobos-shields.md`、`zh-CN/phobos-shields.md`、`de/phobos-sidebar-gdi.md`、`phobos-sidebar-gdi.md`、`zh-CN/phobos-sidebar-gdi.md`、`de/phobos-skirmish-unlimited-colors.md`、`phobos-skirmish-unlimited-colors.md`、`zh-CN/phobos-skirmish-unlimited-colors.md`、`de/phobos-superweapon-sidebar.md`、`phobos-superweapon-sidebar.md`、`zh-CN/phobos-superweapon-sidebar.md`、`de/phobos-superweapon-technos.md`、`phobos-superweapon-technos.md`、`zh-CN/phobos-superweapon-technos.md`、`de/phobos-target-zone.md`、`phobos-target-zone.md`、`zh-CN/phobos-target-zone.md`、`de/phobos-timer-blink-color.md`、`phobos-timer-blink-color.md`、`zh-CN/phobos-timer-blink-color.md`、`de/phobos.md`、`phobos.md`、`zh-CN/phobos.md`、`de/primary-rotation.md`、`primary-rotation.md`、`zh-CN/primary-rotation.md`、`de/ra2-mode.md`、`ra2-mode.md`、`zh-CN/ra2-mode.md`、`de/random-map-extras.md`、`random-map-extras.md`、`zh-CN/random-map-extras.md`、`de/relation-colours.md`、`relation-colours.md`、`zh-CN/relation-colours.md`、`de/rfcs/0001-wasm-extension-modules-api.md`、`rfcs/0001-wasm-extension-modules-api.md`、`rfcs/0001-wasm-extension-modules-api.zh-CN.md`、`de/rfcs/0001-wasm-extension-modules.md`、`rfcs/0001-wasm-extension-modules.md`、`rfcs/0001-wasm-extension-modules.zh-CN.md`、`de/rfcs/0002-vscr-language.md`、`rfcs/0002-vscr-language.en.md`、`rfcs/0002-vscr-language.md`、`de/save-compatibility.md`、`save-compatibility.md`、`zh-CN/save-compatibility.md`、`de/scale-benchmark.md`、`scale-benchmark.md`、`zh-CN/scale-benchmark.md`、`de/script-action-10.md`、`script-action-10.md`、`zh-CN/script-action-10.md`、`de/script-action-56.md`、`script-action-56.md`、`zh-CN/script-action-56.md`、`de/sidebar-columns.md`、`sidebar-columns.md`、`zh-CN/sidebar-columns.md`、`de/sim-thread.md`、`sim-thread.md`、`zh-CN/sim-thread.md`、`de/skirmish-cheats.md`、`skirmish-cheats.md`、`zh-CN/skirmish-cheats.md`、`de/skirmish-colors.md`、`skirmish-colors.md`、`zh-CN/skirmish-colors.md`、`de/smart-command.md`、`smart-command.md`、`zh-CN/smart-command.md`、`de/spawn.md`、`spawn.md`、`zh-CN/spawn.md`、`de/superweapon-limit.md`、`superweapon-limit.md`、`zh-CN/superweapon-limit.md`、`de/terrain-deformation.md`、`terrain-deformation.md`、`zh-CN/terrain-deformation.md`、`de/ts-anim-sounds.md`、`ts-anim-sounds.md`、`zh-CN/ts-anim-sounds.md`、`de/ts-ice.md`、`ts-ice.md`、`zh-CN/ts-ice.md`、`de/ts-ion-cannon.md`、`ts-ion-cannon.md`、`zh-CN/ts-ion-cannon.md`、`de/ts-limpets.md`、`ts-limpets.md`、`zh-CN/ts-limpets.md`、`de/ts-webs.md`、`ts-webs.md`、`zh-CN/ts-webs.md`、`de/verax.md`、`verax.md`、`zh-CN/verax.md`、`de/wasm-net.md`、`wasm-net.en.md`、`wasm-net.md`、`de/wasm.md`、`wasm.md`、`wasm.zh-CN.md`）。
 - 当前进度：461 / 461；全部已人工阅读。
 
@@ -32,12 +32,20 @@
 - `convenience-help`、`smart-command`、`phobos-building-queue` 三页删除残留中文复述段（英、德、中三版同步）；
 - `rfcs/0002` 英文与德文代码跨度内的中文说明改为对应语言；
 - 英文源文 7 处跨行行内代码合并为一行；UI 文案按 `src/i18n/vera20k.<lang>.ini` 对齐（`Cheatcodes erlauben`、`允许作弊码`、`Seitenleisten-Spalten`，中文 `小冲突`→`遭遇战`）。
+- 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
+- 德文分号大小写：119 篇 652 处句中小写。
+- `de/rfcs/0001-*` 表格末列：15 行补齐（`CreateTeam`、`WakeUp`、`Placeable`、`Range`、`Enabled`、`Source`、`Variable`、`Notify`、`ModuleAction`、`Property`、操作预算与 UI 行）。
+- 行内代码跨行：56 处合并；中文代码跨度与拉丁字母之间 23 处补空格，`script-action-10` 的 `Calc_Center` 断句重建。
+- 英文源文歧义句 3 处修正并同步德、中译文（`Hovering over a cameo…`、`the building gates listed above`、`the letter I`）。
+- `phobos-harvester-gather-animations`、`phobos-ore-spawners`、`phobos-custom-radiation` 把 `RESIDUALS (…)` 伪标题改为 `## Residuals`。
 
-仍未处理：术语统一（第 4、5 条）、`de/rfcs/0001-*` 表格末列截断（第 12 条）、德文分号后大写（第 14 条）、`--features` 口径（第 9 条）等语义级问题。
+仍未处理：`--features phobos` 与 `AGENTS.md` 契约的口径（第 9 条）——代码里仍有 537 处 `cfg(feature = "phobos")`，这是把扩展搬进每个构建的代码迁移，文档只能如实描述现状；400 篇仍带机器译标记，逐句语义润色尚未做完。
 
 ## 系统性问题
 
 以下问题不是单篇偶发，而是批量出现在译文里，修一处不如改生成流程：
+
+状态：1、2、3、8、11、12、13、15、16、17、18、19 已修；4、5、7、10、14 部分修复；6、9 保留，理由见本节末与“修复进展”。
 
 1. **零宽字符污染**：0 个文件共 0 个 `U+200B/200C/200D/FEFF`，典型是德文 „Alias“ 后成对插入（`de/phobos-locomotor-aliases.md` 一篇 8 个）。渲染无影响，但破坏按字节比对、全文搜索与 diff。
 2. **锚点失效**：0 个文件共 0 处 `x.md#frag` 指向译文中已不存在的英文锚点（译文标题被翻译后 slug 变了）。少数页手动补了 `<a id="…">`（如 `virtual-call-references`），多数没补，`#the-phobos-switch`、`#cross-extension-compatibility`、`#room-list-summaries` 全部落在页首。
@@ -105,7 +113,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 需复核：
   - 结构差异 · 行内代码 · L7
   - 正文含 TODO/占位标记：TODO
-  - 译文缺少行内代码：`, music`
   - 正文段落数量差异：源文 47，译文 20
   - 1 段疑似残留英文正文：| `android/Cargo.toml`, `android/src/lib.rs` | The `vera20k-android` cdylib: `android_main`, the wor
 - 说明：
@@ -133,7 +140,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/android.md`
 - 需复核：
   - 结构差异 · 行内代码 · L7
-  - 译文缺少行内代码：`, music`
   - 正文段落数量差异：源文 47，译文 20
   - 1 段疑似残留英文正文：| `android/Cargo.toml`, `android/src/lib.rs` | The `vera20k-android` cdylib: `android_main`, the wor
 - 说明：
@@ -388,7 +394,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ares-building-types.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, hooks`、`).`、`,`
   - 正文段落数量差异：源文 26，译文 2
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -412,7 +417,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ares-building-types.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, hooks`、`).`、`,`
   - 正文段落数量差异：源文 26，译文 2
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -631,7 +635,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：Ares-Länderpräsentation
 - 源文：`docs/ares-country-presentation.md`
 - 需复核：
-  - 译文缺少行内代码：`(Ares function behind the`
   - 正文段落数量差异：源文 17，译文 4
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -655,7 +658,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：Ares国家介绍
 - 源文：`docs/ares-country-presentation.md`
 - 需复核：
-  - 译文缺少行内代码：`(Ares function behind the`
   - 正文段落数量差异：源文 17，译文 4
   - 1 段疑似残留英文正文：| `File.ObserverFlag=`, `File.ObserverBackground=`, `File.ObserverFlagAltPalette=` | Retained observ
 - 说明：
@@ -673,7 +675,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：Ares-Mauszeiger
 - 源文：`docs/ares-cursors.md`
 - 需复核：
-  - 译文缺少行内代码：`), on the tactical map and on the radar `
   - 正文段落数量差异：源文 13，译文 3
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -698,7 +699,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ares-cursors.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`), on the tactical map and on the radar `
+  - 译文缺少行内代码：`0x653B3A`
   - 译文缺少地址/十六进制值：0x653b3a
   - 正文段落数量差异：源文 13，译文 3
 - 说明：
@@ -1123,7 +1124,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ares-line-of-fire.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`(hook`、`): an`
   - 正文段落数量差异：源文 12，译文 3
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -1148,7 +1148,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ares-line-of-fire.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`(hook`、`): an`
   - 正文段落数量差异：源文 12，译文 3
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -1327,7 +1326,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：Ares-Strahlungsarten
 - 源文：`docs/ares-radiation.md`
 - 需复核：
-  - 译文缺少行内代码：`(`
   - 1 段疑似残留英文正文：| `0x65B5FB` | `10056DB0` | RadSiteClass_Radiate_UnhardcodeSnow | ported: `RadSite::activate_light` 
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -1352,7 +1350,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：Ares辐射类型
 - 源文：`docs/ares-radiation.md`
 - 需复核：
-  - 译文缺少行内代码：`(`
   - 1 段疑似残留英文正文：| `0x65B5FB` | `10056DB0` | RadSiteClass_Radiate_UnhardcodeSnow | ported: `RadSite::activate_light` 
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -1688,8 +1685,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ares-subterranean.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`frames, playing`、`and`
-  - 正文段落数量差异：源文 16，译文 7
+  - 正文段落数量差异：源文 15，译文 7
 - 说明：
   - 机器译；语义未逐句人工确认
 - 人工阅读发现：
@@ -1716,8 +1712,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ares-subterranean.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`frames, playing`、`and`
-  - 正文段落数量差异：源文 16，译文 7
+  - 正文段落数量差异：源文 15，译文 7
 - 说明：
   - 机器译；语义未逐句人工确认
 - 人工阅读发现：
@@ -1909,7 +1904,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 ### 129 · `docs/zh-CN/ares-superweapon-types.md`
 **⚠ 需复核** · 中文 · translation
 
-- 标题：适用于库存 Chronosphere、Nuke、Dominator 和 Genetic Mutator 的可选 Ares 处理程序
+- 标题：适用于原版 Chronosphere、Nuke、Dominator 和 Genetic Mutator 的可选 Ares 处理程序
 - 源文：`docs/ares-superweapon-types.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
@@ -2057,7 +2052,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ares-tiberium.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, stock`、`, hook`
   - 正文段落数量差异：源文 18，译文 1
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -2089,7 +2083,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ares-tiberium.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, stock`、`, hook`
   - 正文段落数量差异：源文 18，译文 1
   - 5 段疑似残留英文正文：| `489270` | `10050DD0` | CellChainReact | 移植 (`ares_cell_chain_react`) |
 - 说明：
@@ -2422,7 +2415,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ares.md`
 - 需复核：
   - 正文含 TODO/占位标记：placeholder
-  - 译文缺少行内代码：`, debit`
   - 译文缺少源文链接目标：../src/app/input/context_order.rs、../src/app/presentation/instances/shp.rs、../src/rules/ares_warhead.rs、../src/rules/gunner_turrets.rs、../src/rules/weapon_offsets.rs
   - 正文段落数量差异：源文 78，译文 18
 - 说明：
@@ -2453,7 +2445,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ares.md`
 - 需复核：
   - 正文含 TODO/占位标记：placeholder
-  - 译文缺少行内代码：`, debit`
   - 译文缺少源文链接目标：../src/app/input/context_order.rs、../src/app/presentation/instances/shp.rs、../src/rules/ares_warhead.rs、../src/rules/gunner_turrets.rs、../src/rules/weapon_offsets.rs
   - 正文段落数量差异：源文 78，译文 18
 - 说明：
@@ -2584,7 +2575,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2604,7 +2595,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2630,7 +2621,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2647,7 +2638,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2664,7 +2655,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2680,7 +2671,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -3020,10 +3011,9 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 ### 192 · `docs/de/dormant-stock-rules.md`
 **⚠ 需复核** · DE · translation
 
-- 标题：Der Einzelhandel lässt die Lagerregeln aus
+- 标题：Der Retail lässt die Lagerregeln aus
 - 源文：`docs/dormant-stock-rules.md`
 - 需复核：
-  - 译文缺少行内代码：`in its AI, after firing and turning (`
   - 正文段落数量差异：源文 14，译文 8
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -3050,10 +3040,9 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 ### 194 · `docs/zh-CN/dormant-stock-rules.md`
 **⚠ 需复核** · 中文 · translation
 
-- 标题：库存规则零售业被淘汰
+- 标题：原版规则原版业被淘汰
 - 源文：`docs/dormant-stock-rules.md`
 - 需复核：
-  - 译文缺少行内代码：`in its AI, after firing and turning (`
   - 正文段落数量差异：源文 14，译文 8
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -3181,7 +3170,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ghidra-workflow.md`
 - 需复核：
   - 结构差异 · 行内代码 · L7
-  - 译文缺少行内代码：`at +0. Corrected names include`、`+0x5AC (once`
   - 译文缺少源文链接目标：../AGENTS.md、../tools/ghidra_compare.md、../tools/ghidra_compare.md#stack-frames-against-the-native-instructions、../tools/ghidra_pass.md、../tools/ghidra_pass/passes/2026-10-04-vera-cited-names.json
   - 正文段落数量差异：源文 166，译文 47
 - 说明：
@@ -3231,7 +3219,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ghidra-workflow.md`
 - 需复核：
   - 结构差异 · 行内代码 · L7
-  - 译文缺少行内代码：`at +0. Corrected names include`、`+0x5AC (once`
   - 译文缺少源文链接目标：../AGENTS.md、../tools/ghidra_compare.md、../tools/ghidra_compare.md#stack-frames-against-the-native-instructions、../tools/ghidra_pass.md、../tools/ghidra_pass/passes/2026-10-04-vera-cited-names.json
   - 正文段落数量差异：源文 166，译文 47
 - 说明：
@@ -3897,7 +3884,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 需复核：
   - 结构差异 · 行内代码 · L3
   - 结构差异 · 链接 · L5
-  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Image`、`Panel`
+  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Panel`、`Image`
   - 译文缺少源文链接目标：../src/ui/veraui_default.ini、examples/veraui.ini
   - 5 段疑似残留英文正文：| `Money` | The money number. Its `X` is measured from the middle of the plate | `Credits` | 0, 2 | 
 - 说明：
@@ -4172,6 +4159,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/lobby-protocol.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
+  - 译文缺少行内代码：`{name, sign_in_token}`
   - 38 段疑似残留英文正文：| `join` | `{channel:<channel name>,key}` |
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -4423,7 +4411,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`. Start it first with`、`, then the host with`、`. Run the guest with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -4469,7 +4457,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`. Start it first with`、`, then the host with`、`. Run the guest with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
   - 1 段疑似残留英文正文：| Shared reliable send queue, retransmission and response-time history | `net::reliable` |
 - 说明：
@@ -5165,6 +5153,8 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 
 - 标题：Optionale benutzerdefinierte Phobos-Strahlungsarten
 - 源文：`docs/phobos-custom-radiation.md`
+- 需复核：
+  - 标题层级不同：源文 2 个，译文 1 个
 - 说明：
   - 机器译；语义未逐句人工确认
 - 人工阅读发现：
@@ -5206,6 +5196,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/phobos-custom-radiation.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
+  - 标题层级不同：源文 2 个，译文 1 个
   - 译文缺少行内代码：`min(level, remaining share of RadLevelMa`
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -5404,6 +5395,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L3
 - 说明：
   - 机器译；语义未逐句人工确认
+  - 标题与源文相同（可能是术语/专名）：residuals
 - 人工阅读发现：
   - 阅读：德文译文，4,345 字节 / 39 行；1 个标题（H1，全页无 `##` 小节）、13 段正文（+1 段声明）、0 表格、0 链接、35 处行内代码（英文 34，见英文条目：源文有一处行内代码被硬换行截断）、1 个 `ini` 代码块。全文逐句读完。
   - 第 22 行 „liest die drei Vektoren **in dieser Befehl**“ 把 `in that order`（按此顺序）译成“按这条命令”——order→Befehl 的又一次。
@@ -5442,6 +5434,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L3
 - 说明：
   - 机器译；语义未逐句人工确认
+  - 标题与源文相同（可能是术语/专名）：residuals
 - 人工阅读发现：
   - 阅读：中文译文，3,362 字节 / 39 行；1 个标题（H1，无 `##` 小节）、13 段正文（+1 段声明）、0 表格、0 链接、35 处行内代码（英文 34 系源文硬换行截断，见英文条目）、1 个 `ini` 代码块。全文逐句读完。
   - 标题 „可选的 Phobos 自定义**聚集**动画“ 把 gather（采集/收割）译成“聚集”，全篇沿用（第 24 行“聚集叠加层”、第 28 行“聚集点”、第 35 行“聚集绘图”）。
@@ -5567,7 +5560,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 ### 327 · `docs/de/phobos-locomotor-aliases.md`
 **⚠ 需复核** · DE · translation
 
-- 标题：Optionale semantische Aliase für den Bewegungsapparat von Phobos
+- 标题：Optionale semantische Aliase für den Locomotor von Phobos
 - 源文：`docs/phobos-locomotor-aliases.md`
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -5653,7 +5646,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 ### 332 · `docs/zh-CN/phobos-missing-cameo.md`
 **⚠ 需复核** · 中文 · translation
 
-- 标题：可选的Phobos缺少客串
+- 标题：可选的Phobos缺少图标
 - 源文：`docs/phobos-missing-cameo.md`
 - 需复核：
   - 正文段落数量差异：源文 13，译文 4
@@ -5679,6 +5672,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/phobos-ore-spawners.md`
 - 说明：
   - 机器译；语义未逐句人工确认
+  - 标题与源文相同（可能是术语/专名）：residuals
 - 人工阅读发现：
   - 阅读：德文译文全文，5,922 字节 / 46 行；仅 1 个标题（H1，全篇无 `##`）、16 段正文（+1 段声明）、0 表格、55 处行内代码、1 个 `ini` 块、0 链接。
   - 内容线：`TerrainTypeExt` 的五个 `SpawnsTiberium.*` 键（`=yes` 是原版开关、`Type`/`Range`/`GrowthStage`/`CellsPerAnim`/`Particle`）；`LoadFromINI` 挂在 `TerrainTypeClass_LoadFromINI @ 0x0071E0A6`（每次 `ReadINI @ 0x0071DEA0` 末尾），`Valueable` 读取在键缺失或无法解析时保留旧值；`GrowthStage`/`CellsPerAnim` 是 `PartialVector2D<int>`（最多读两个整数，`4,8` 即闭区间 `4..=8`，单值/倒序/两端相等都是固定值且不绘制，第三个数起永不读取）。
@@ -5714,6 +5708,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/phobos-ore-spawners.md`
 - 说明：
   - 机器译；语义未逐句人工确认
+  - 标题与源文相同（可能是术语/专名）：residuals
 - 人工阅读发现：
   - 阅读：中文译文全文，5,026 字节 / 46 行；仅 1 个标题（H1 + 无 `##`）、16 段正文（+1 段声明）、0 表格、55 处行内代码、1 个 `ini` 块、0 链接。
   - **spawner 在同一页有三套译法**：第 11 行 „保留**库存生成器**“、第 29 行 „站在自己矿石上的**刷怪笼**“（Minecraft 刷怪笼）、第 36 行 „**活产卵者**占据的每个单元格“、第 42 行 „**产卵者**不会释放细胞“——同一术语四种写法，且后两种把矿格生成器译成产卵生物。
@@ -6853,11 +6848,10 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/rfcs/0001-wasm-extension-modules-api.md`
 - 需复核：
   - 结构差异 · 行内代码 · L22
-  - 译文缺少行内代码：`PhobosEffect`、`Behavior`、`ROT=0`、`ROT>0`、`Mod`
   - 1 段疑似残留英文正文：| Trigger-Bereich | `Where<n>`, `Event<k>.Where<n>` | Filterklausel ([RFC 6a](0001-wasm-extension-mo
 - 说明：
   - 机器译；语义未逐句人工确认
-  - 标题与源文相同（可能是术语/专名）：status
+  - 标题与源文相同（可能是术语/专名）：ids、status
 - 人工阅读发现：
   - 阅读：德文译文全篇，128,365 字节 / 1,482 行；51 个标题、197 段、929 行表格、70 个链接（18 处内链、15 个唯一目标）、2,456 处行内代码、22 个围栏（11 个代码块）、零宽字符 2 处。方法：结构/表格/令牌与英文全量机械比对（51 个标题逐条对应、929 行逐行同列数、22 个围栏逐段对齐），再对 Conventions、5.1、6.1、9 四节逐句精读；其余正文只做机械比对，未逐句覆盖。
   - **11 处表格末列被截成单个词**（本页最重的问题）：第 708、785、937、1169、1182、1204、1322、1380、1381、1382、1416 行，英文整句只剩 „hinzu“、„um“、„zurückgesetzt“、„auf“、„zurückgegeben“、„beschränkt“、„erzeugt“、„zurück“、„eines Modifikators“。例：第 1169 行 `Relation` 的 all 行末列只剩 „auf“，英文是 „List allies and enemies with a `Relation` clause in `find`“；第 1416 行 `Source` 枚举的 0/1/2/3 映射整段丢失；第 1182 行 `Placeable` 的四句说明只剩 „zurückgegeben“。这 11 行等于没有说明。
@@ -7084,7 +7078,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 ### 404 · `docs/zh-CN/save-compatibility.md`
 **⚠ 需复核** · 中文 · translation
 
-- 标题：播放器保存兼容性
+- 标题：玩家保存兼容性
 - 源文：`docs/save-compatibility.md`
 - 需复核：
   - 译文缺少源文链接目标：../src/app/persistence/release_save_tests.rs、../tools/save_compatibility/fixtures/README.md
@@ -7348,7 +7342,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/sim-thread.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, then`
   - 正文段落数量差异：源文 98，译文 42
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -7387,7 +7380,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/sim-thread.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, then`
   - 译文缺少源文链接目标：wasm.md#multi-threaded-build-experimental
   - 正文段落数量差异：源文 98，译文 42
 - 说明：
@@ -7597,6 +7589,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 译文缺少源文链接目标：../tools/spawn/README.md
 - 说明：
   - 机器译；语义未逐句人工确认
+  - 标题与源文相同（可能是术语/专名）：probe
 - 人工阅读发现：
   - 阅读：德文译文全篇，19,773 字节 / 130 行；7 个标题、7 个代码块（`sh`×3、`json`×3、`ini`×1）、9 行表格、14 个链接、零宽 0、3 个手补 `<a id>`（`version`、`shared-starts`、`watching`）；与英文（17,042 字节 / 266 行）逐项对齐，7 个代码块逐字节相同，字段名 229 处行内代码全对。本页按“结构+代码块+表格逐格全量比对，正文关键节精读”处理，未逐句覆盖全文。
   - **标题把 launches 译成 Markteinführungen**：title 与 H1 都是 „Externe Markteinführungen“——产品上市/市场投放，不是“外部启动”；正文同词又作 „Start“、„-Start“，一页三态。
@@ -7909,7 +7902,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：泰伯利亚太阳冰
 - 源文：`docs/ts-ice.md`
 - 需复核：
-  - 译文缺少行内代码：`0x651890..0x651975`、`0x506EB7..0x506F6B`、`0x520670`、`0x520870`、`0x8058E0`
+  - 译文缺少行内代码：`0x506EB7..0x506F6B`、`0x651890..0x651975`、`0x520D20`、`0x52C580`、`0x520EB0`
   - 译文缺少源文链接目标：../LEGAL.md#game-files、../Terrain/vera_ice.mix、../Terrain/vera_ice_tiles.ini、../maps/Arctic_Circle_16_Ice_Passages.map、../src/map/bundled/vera-ice-lake.map
   - 正文段落数量差异：源文 21，译文 11
 - 说明：

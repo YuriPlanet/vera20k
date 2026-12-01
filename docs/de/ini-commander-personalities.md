@@ -12,7 +12,7 @@ Eine *Persönlichkeit* ist ein benanntes Bündel aus zwei Dingen: einer Neigung 
 
 Dies ist eine Produkterweiterung. gamemd hat weder Persönlichkeiten noch diese Videos, daher wird hier nichts auf eine native Adresse verwiesen: Die einzigen nativen Pfade, die es speist, sind diejenigen, auf die es projiziert (`draw_ai_trigger`, der Team-Timer, `House+0x565C`).
 
-**Zuweisung ist Opt-in.** Ein Haus, für das nichts angefordert wurde, behält `personality = None`, und jeder Verbraucher übernimmt seinen nativen Zweig: Kein Auslöser wird verweigert oder neu gewichtet, keine Teamverzögerung wird skaliert, kein Clip wird abgespielt. Einzelhandelsdaten – die überhaupt kein `[AIPersonalities]` haben – bleiben unberührt.
+**Zuweisung ist Opt-in.** Ein Haus, für das nichts angefordert wurde, behält `personality = None`, und jeder Verbraucher übernimmt seinen nativen Zweig: Kein Auslöser wird verweigert oder neu gewichtet, keine Teamverzögerung wird skaliert, kein Clip wird abgespielt. Retail-Daten – die überhaupt kein `[AIPersonalities]` haben – bleiben unberührt.
 
 ## Registrierung
 
@@ -82,7 +82,7 @@ Werte außerhalb des Bereichs werden einmalig gewarnt und auf die Standardwerte 
 
 ## Die sechs Momente
 
-| Veranstaltung | Wird ausgelöst, wenn | Gesprochen von |
+| Ereignis | Wird ausgelöst, wenn | Gesprochen von |
 |---|---|---|
 | `StartGame` | das Spiel beginnt | ein Freund |
 | `InTrouble` | Die Gebäudeanzahl des Hauses fällt um `TroubleBuildingsLost=` | unter die eigene Höchstwassermarke ein Freund |
@@ -109,14 +109,14 @@ Assign.Computer1=Warren
 | Schlüssel | Standard | Wirkung |
 |---|---|---|
 | `Enabled=` | `yes` | `no` spielt keine Clips ab. Jedes Computerhaus behält seine Persönlichkeit und damit seine `TriggerDeny=` / `TriggerWeight.` / Taktneigung. |
-| `Personalities=` | `yes` | `no` verleiht keinem Haus überhaupt eine Persönlichkeit: Einzelhandels-KI, Gewichte unberührt, keine Clips. Das ist es, was eine Karte mit voreingestellter KI (Tower Defense, eine geskriptete Mission) will. |
+| `Personalities=` | `yes` | `no` verleiht keinem Haus überhaupt eine Persönlichkeit: Retail-KI, Gewichte unberührt, keine Clips. Das ist es, was eine Karte mit voreingestellter KI (Tower Defense, eine geskriptete Mission) will. |
 | `TroubleBuildingsLost=` | `1` | Gebäude, die ein Haus aufgrund seiner eigenen Hochwassermarke verlieren muss, bevor `InTrouble` brennt. Mindestens 1. |
 | `TroubleQuiet=` | `180` | Sekunden der Stille nach einem `InTrouble`-Clip, dessen Eintrag kein `Timeout=` nennt. |
-| `Assign.<house>=` | keine | Benennt eine Persönlichkeit für einen Startslot – `Computer1`…`ComputerN`, die gleichen Namen, die im Startprotokoll gedruckt werden. Die Testnaht, bis ein Selektor vorhanden ist; Das eigene `commander`-Feld eines Slots ist diesem überlegen. |
+| `Assign.<house>=` | keine | Benennt eine Persönlichkeit für einen Startslot – `Computer1`…`ComputerN`, die gleichen Namen, die im Startprotokoll gedruckt werden. Die Testnaht, bis ein Selektor vorhanden ist; das eigene `commander`-Feld eines Slots ist diesem überlegen. |
 
 Der Player verfügt außerdem über das Feld „Commander-Clips“ auf der Seite „Gameplay“ der Optionen (`[VERA] CommanderFeedback=`, standardmäßig aktiviert), das die Clips stummschaltet, ohne die Daten zu berühren. Es ist nur Präsentation: Die Persönlichkeit und ihre Strategie bleiben bestehen. Es kann sich während eines Gefechts ändern (im Menü eines Online-Spiels wird es weggelassen, da dort kein Clip abgespielt wird): Wenn es nicht angekreuzt ist, schauen die Kommandeure weiter zu und geben das, was sie sehen, unausgesprochen aus.
 
-Möglichkeiten, für ein Haus „kein Kommandant“ zu sagen: `Assign.Computer2=none` (auch `off` oder `silent`) oder die zurückhaltende Persönlichkeit `Standard` – keine Clips, keine Neigung, die KI des Einzelhandels. `Standard` wird nie per Losverfahren vergeben; es existiert, um benannt zu werden.
+Möglichkeiten, für ein Haus „kein Kommandant“ zu sagen: `Assign.Computer2=none` (auch `off` oder `silent`) oder die zurückhaltende Persönlichkeit `Standard` – keine Clips, keine Neigung, die KI des Retail-. `Standard` wird nie per Losverfahren vergeben; es existiert, um benannt zu werden.
 
 ## Verifizieren
 

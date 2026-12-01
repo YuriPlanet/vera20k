@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Eine VERA-Funktion; Im Originalspiel warten die Gebäude eines Spielers auf den Schraubenschlüssel.
+Eine VERA-Funktion; im Originalspiel warten die Gebäude eines Spielers auf den Schraubenschlüssel.
 
 Aktivieren Sie **Automatische Reparatur** auf der Gameplay-Seite der Optionen, im Hauptmenü oder im Menü, in dem Esc während eines Spiels geöffnet wird. Von da an repariert sich jedes Ihrer beschädigten Gebäude von selbst, als hätten Sie es mit dem Schraubenschlüssel angeklickt. Es ist standardmäßig deaktiviert, wird sofort wirksam und mit Ihren anderen Optionen (`[VERA] AutoRepair=` in der Optionsdatei) gespeichert.
 
@@ -31,4 +31,4 @@ Aktivieren Sie **Automatische Reparatur** auf der Gameplay-Seite der Optionen, i
 
 ## Code
 
-`src/app/input/auto_repair.rs`; welche Gebäude der Befehl haben wollen ist `buildings_wanting_repair` in `src/sim/production/production_repair.rs`; Die übersprungenen Töne sind `QuietSounds` in `src/app/match_audio.rs`.
+`src/app/input/auto_repair.rs`; welche Gebäude der Befehl haben wollen ist `buildings_wanting_repair` in `src/sim/production/production_repair.rs`; die übersprungenen Töne sind `QuietSounds` in `src/app/match_audio.rs`.

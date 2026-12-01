@@ -45,5 +45,5 @@ Bei jedem Durchgang werden die gespeicherten Ebenen analysiert, sodass nicht ges
 ## Reste
 
 - Ein Fallschirmabwurfflugzeug, das Put ablehnt, bleibt mit seinen Passagieren in der Schwebe, als Ares es verlässt. VERA bringt es auch nie zur Sprache.
-- Ein nicht registrierter Name im `[General]` listet die Boards nicht auf (der Rest des unbekannten Namens in `sim::superweapon::paradrop`); Das Flugzeug trägt seine anderen Typen.
-- Die Plane- und Canopy-Country-Adapter fahren mit den bereits getesteten Seitenketten; Die Regressionstests umfassen die Listenpriorität, die Antwort „Typen ohne Anzahl“ und die Lese-/Vererbungsregeln für alle vier Länderschlüssel.
+- Ein nicht registrierter Name im `[General]` listet die Boards nicht auf (der Rest des unbekannten Namens in `sim::superweapon::paradrop`); das Flugzeug trägt seine anderen Typen.
+- Die Plane- und Canopy-Country-Adapter fahren mit den bereits getesteten Seitenketten; die Regressionstests umfassen die Listenpriorität, die Antwort „Typen ohne Anzahl“ und die Lese-/Vererbungsregeln für alle vier Länderschlüssel.

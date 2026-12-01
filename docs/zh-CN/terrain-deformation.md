@@ -21,7 +21,7 @@ DeformLowestLevel=-4     ; the lowest Level a dent digs to, default -4
 CraterLevel=1            ; how many dents a landing meteor makes, default 4; retail sets 1
 ```
 
-gamemd 仍然读取每个弹头的 `Deform=` 和 `DeformThreshhold=` 但从不使用它们。一旦开启，放置它们的零售弹头（HE、V3WH、DMISLWH、CMISLWH、ARTYHE、SCHOPWH、ORCAHE 和 IonCannonWH）就会在地面上留下凹痕。核导弹的`NUKE`弹头两者都没有设置，因此盒子还给了它`Deform=100%`和VERA的`DeformDepth=3`和`DeformRadius=10`，除非规则已经设置了它们。仅使用规则密钥，就可以自己给出：
+gamemd 仍然读取每个弹头的 `Deform=` 和 `DeformThreshhold=` 但从不使用它们。一旦开启，放置它们的原版弹头（HE、V3WH、DMISLWH、CMISLWH、ARTYHE、SCHOPWH、ORCAHE 和 IonCannonWH）就会在地面上留下凹痕。核导弹的`NUKE`弹头两者都没有设置，因此盒子还给了它`Deform=100%`和VERA的`DeformDepth=3`和`DeformRadius=10`，除非规则已经设置了它们。仅使用规则密钥，就可以自己给出：
 
 ```ini
 [NUKE]
@@ -40,7 +40,7 @@ DeformRadius=10  ; cells around the hit cell that sink, default 0
 
 火焰风暴还造成了大范围伤害（火焰风暴 2.0 0x460440），一次针对中间单元，另一次针对其周围每个单元的爆炸。它使用 `Explodes=` 来表示垂死的物体、垂死的收割机的泰矿以及无法制作爆炸动画的核武器。 《尤里的复仇》保留了该功能（`0x0048A700`）而无需掷骰，并且没有任何东西可以调用它。同样的三个爆炸只会爆炸一次：垂死的`Explodes=`物体发射其死亡武器，收割机的泰伯利亚什么也不做（Ares增加了一次爆炸），而核武器的后备是一次普通爆炸。如上所述，每个爆炸都会滚动一次。
 
-**流星**（Firestorm 2.0 0x4151B1 和 0x65E58D）。当 `CraterLevel=` 不为 0 时，不在桥面上的一颗着陆流星（无论是卡通流星还是体素流星）都会使其着陆单元凹陷；零售套装 1。在 1 之上，它还会使对角线的四个单元格凹陷，在 2 之上，它周围的所有八个单元格都会凹陷，在 3 之上，它会再次凹陷其着陆单元格。
+**流星**（Firestorm 2.0 0x4151B1 和 0x65E58D）。当 `CraterLevel=` 不为 0 时，不在桥面上的一颗着陆流星（无论是卡通流星还是体素流星）都会使其着陆单元凹陷；原版套装 1。在 1 之上，它还会使对角线的四个单元格凹陷，在 2 之上，它周围的所有八个单元格都会凹陷，在 3 之上，它会再次凹陷其着陆单元格。
 
 **凹痕**（Firestorm 2.0 0x51E950）。当单元格及其周围的所有八个单元格位于地图上时，一个场景 `Random_Pick(0, 3)` 绘制会选取单元格的一个角，并且该角下沉一级。五帧后，其他三个角也下沉（0x51EA50）。有一个这样的等待步骤：后来的凹痕取代了它，因此流星的凹痕中只有最后一个凹痕出现了第二步。
 
@@ -61,4 +61,4 @@ DeformRadius=10  ; cells around the hit cell that sink, default 0
 
 凹痕和等待的第二步是保存的游戏和模拟哈希的一部分。打开开关后，图集会预加载凹痕可以绘制的透明、斜坡、平滑斜坡和 LAT 瓷砖。
 
-0 级以下的地面存储为带符号字节，就像 gamemd 的单元级别一样，高度、光照、寻路和绘图都以带符号的方式读取。 gamemd 的光标扫描 (`0x006D6590`) 会停止光标下方的一行，因为它的地面永远不会低于平面；一旦地图的地面低于 0 级，VERA 就会继续向上移动到最深处。区域洪水填充 (`MapClass__FloodFillBaseZoneScanline` @ `0x0056CB90`, `MapClass__FloodFillZoneLevelScanline` @ `0x005824A0`) 读取其未签名的副本，因此 -1 级将是 255 层高的悬崖，并在下一个区域重建时从其周围的地面切掉一个火山口。当开关打开时，他们也读到了签名；对于零售地图所包含的每个级别，两种读数都一致。
+0 级以下的地面存储为带符号字节，就像 gamemd 的单元级别一样，高度、光照、寻路和绘图都以带符号的方式读取。 gamemd 的光标扫描 (`0x006D6590`) 会停止光标下方的一行，因为它的地面永远不会低于平面；一旦地图的地面低于 0 级，VERA 就会继续向上移动到最深处。区域洪水填充 (`MapClass__FloodFillBaseZoneScanline` @ `0x0056CB90`, `MapClass__FloodFillZoneLevelScanline` @ `0x005824A0`) 读取其未签名的副本，因此 -1 级将是 255 层高的悬崖，并在下一个区域重建时从其周围的地面切掉一个火山口。当开关打开时，他们也读到了签名；对于原版地图所包含的每个级别，两种读数都一致。

@@ -86,14 +86,14 @@ Phobos安装的钩子`0x701900+0x6`运行在`TechnoClass::ReceiveDamage`的入�
 
 ## 屏蔽条
 
-`ShieldClass::DrawShieldBar_Building`/`DrawShieldBar_Other` 安装在 `TechnoClass::DrawHealthBar`（`0x6F65D1` 建筑物、`0x6F683C` 移动设备）并在库存健康填充之前运行。 VERA 的 `ui_overlays` 发出相同的命令：
+`ShieldClass::DrawShieldBar_Building`/`DrawShieldBar_Other` 安装在 `TechnoClass::DrawHealthBar`（`0x6F65D1` 建筑物、`0x6F683C` 移动设备）并在原版健康填充之前运行。 VERA 的 `ui_overlays` 发出相同的命令：
 
 - 建筑物在顶部支架锚点处绘制`num_pips`屏蔽点减去`(6,3)`，步进`(-4,+2)`；填充的点使用屏蔽框架，其余的使用空框架（`Pips.Building.Empty`，默认`0`）。
 - 移动设备在脚部左/上括号处绘制最多 17 个点（步兵为 8），步进 `+2` X。选定的对象还会在 `length+1` 处绘制盾牌 `PIPBRD.SHP` 背景（步兵为 `+length+1` 更多）。
 - `Pips`/`Pips.Building`通过屏蔽条件阈值选择绿/黄/红PIPS.SHP帧； X 为 `-1` 的条目回落到 `[AudioVisual] Pips.Shield`/`Pips.Shield.Building`，然后是本机 16/5。
 - `Pips.HideIfNoStrength` 抑制损坏的屏蔽条，并且填充计数在活动时被 `round(hp / Strength * length)` 钳位到 `[1,length]`，在离线时被钳位到 `0`。
 
-自定义 `Pips.Background` 名称和每种类型的背景都会被解析，但绘制仍然使用库存 PIPBRD 条带；自定义背景加载保持打开状态。
+自定义 `Pips.Background` 名称和每种类型的背景都会被解析，但绘制仍然使用原版 PIPBRD 条带；自定义背景加载保持打开状态。
 
 ## 恢复
 
@@ -118,7 +118,7 @@ Phobos安装的钩子`0x701900+0x6`运行在`TechnoClass::ReceiveDamage`的入�
 
 该链拥有伤害、恢复、中断/重生状态、护盾栏和护盾色调。以下 Phobos 屏蔽行为尚未实现并保持开放状态：
 
-- 自定义`Pips.Background`/每个类型背景名称：仅绘制库存 PIPBRD 条带。
+- 自定义`Pips.Background`/每个类型背景名称：仅绘制原版 PIPBRD 条带。
 - 类型缺少 `ShouldUseCellDrawer=` 的建筑槽动画在没有防护罩 `Tint.Intensity` 的情况下保持其单元格发光；它的颜色词仍然带有`Tint.Color`。
 - `IsBrokenAndNonRespawning` 仅从屏蔽类型的 `Respawn=` 门控栏；无法读取可以覆盖它的弹头`Respawn`计时器修改器。
 - 对盾牌的负面打击不会消除攻击者的寄生虫（`ShieldClass.cpp` `ParasiteEatingMe` 手臂）。

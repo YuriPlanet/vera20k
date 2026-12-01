@@ -10,7 +10,7 @@ lang: zh-CN
 
 搭载 `ares.mix` 的游戏会在每个版本中读取这些键 ([Ares](ares.md))。其他游戏保留其三边行为。
 
-`[Sides]` 已经注册了任意数量的 Side 身份；一个国家/地区的`Side=` 选择一个。 Ares 3.0 为每个分配的 Side 附加一个`SideExt`。对于第四方或之后的一方，吸气剂会回落到盟军库存值，而一方自己的部分可以替换它们：
+`[Sides]` 已经注册了任意数量的 Side 身份；一个国家/地区的`Side=` 选择一个。 Ares 3.0 为每个分配的 Side 附加一个`SideExt`。对于第四方或之后的一方，吸气剂会回落到盟军原版值，而一方自己的部分可以替换它们：
 
 |关键|第四面默认（Ares3.0） |消费者 |
 | --- | --- | --- |
@@ -30,14 +30,14 @@ lang: zh-CN
 | `MultiplayerScore.Background` / `.Palette` | `MPASCRNL.SHP` + `MPASCRN.PAL`, `MPSSCRNL.SHP` + `MPSSCRN.PAL`, `MPYSCRNL.SHP` + `MPYSCRN.PAL` | 遭遇战得分屏幕艺术 (`build_score_art`) |
 | `MultiplayerScore.Bars` | `mpascrnlbar~~.pcx` / `mpsscrnlbar~~.pcx` / `mpyscrnlbar~~.pcx` | 十个分数段；第一个 `~~` 采用两位数的乐队编号 |
 | `CampaignScore.UnderParTheme` / `.OverParTheme` | `SCORE` | 活动对话框`0x103` 主题从`WM_INIT` 开始，通过与排名字符串相同的`0x6C9231` 比较来选择 |
-| `DialogBackground.Image` + `.Palette` | 未设置：股票`PUDLGBGN/A/S/Y.SHP`与`DIALOG(N/Y).PAL`并排 | shell 对话框 chrome 的三个侧面插槽 |
+| `DialogBackground.Image` + `.Palette` | 未设置：原版`PUDLGBGN/A/S/Y.SHP`与`DIALOG(N/Y).PAL`并排 | shell 对话框 chrome 的三个侧面插槽 |
 | `MultiplayerScore.WinTheme` / `.LoseTheme` | `SCORE` | 主题遭遇战对话框`0x108`开始，选择本地玩家的`HouseClass+0x1F5`击败旗帜 |
 | `MessageTextColor` | 运行时 ColorScheme 21（`[Colors]` 条目 10） | 地图操作 11 消息 |
 | `Sidebar.MixFileIndex` | 1 | 侧边栏 MIX |
 | `Sidebar.YuriFileNames` | 没有 | 侧边栏文件名 |
 | `EVA.Tag` | 索引 0（盟军） | EVA队列 |
 
-每个乐谱名称都会自行替换，就像 `0x1002F270` 将每个 SideExt 字段复制到 gamemd 缓冲区上一样，因此 Ares 游戏永远不会选择 640 宽的 `*SM.SHP` 形状：`SideExt::initialize` 始终保留中等名称。 SideExt 读取器还保留 `HunterSeeker`，Hunter Seeker 启动时读取的内容是 ([ares-hunter-seeker.md](ares-hunter-seeker.md))。 `DialogBackground.*` 为 shell 对话框 chrome 提供信息：`0x622223` (body `0x1002FB50`) 处的钩子将侧面的图像和调色板替换为三个侧面选择的背景，同时两个加载的插槽均非空，并在 `0x62226A` 处恢复； `0x62225F` 处的无会话分支仍保留为 `PUDLGBGN.SHP`，因为挂钩不会对其进行修补。游戏加载编写器 `0x1002ECC0` 仅在设置其名称且加载文件时才填充每个槽，因此丢失或不可加载的文件会保留库存选择。 `GraphicalText.*`被胜利/失败横幅消耗：`Game_LoadUI_LoadSideData`（`0x1002F4A0`）通过`0x1002ECC0`处的写入器将本地侧的两个文件加载到覆盖槽中，并且绘制钩子`0x1002FAD0`（补丁站点`0x6D4E79`）通过`0x1002DF00` / `0x1002DF10`读取每个槽，这回落到InitGame的文字`GRFXTXT` 每个槽的表面。
+每个乐谱名称都会自行替换，就像 `0x1002F270` 将每个 SideExt 字段复制到 gamemd 缓冲区上一样，因此 Ares 游戏永远不会选择 640 宽的 `*SM.SHP` 形状：`SideExt::initialize` 始终保留中等名称。 SideExt 读取器还保留 `HunterSeeker`，Hunter Seeker 启动时读取的内容是 ([ares-hunter-seeker.md](ares-hunter-seeker.md))。 `DialogBackground.*` 为 shell 对话框 chrome 提供信息：`0x622223` (body `0x1002FB50`) 处的钩子将侧面的图像和调色板替换为三个侧面选择的背景，同时两个加载的插槽均非空，并在 `0x62226A` 处恢复； `0x62225F` 处的无会话分支仍保留为 `PUDLGBGN.SHP`，因为挂钩不会对其进行修补。游戏加载编写器 `0x1002ECC0` 仅在设置其名称且加载文件时才填充每个槽，因此丢失或不可加载的文件会保留原版选择。 `GraphicalText.*`被胜利/失败横幅消耗：`Game_LoadUI_LoadSideData`（`0x1002F4A0`）通过`0x1002ECC0`处的写入器将本地侧的两个文件加载到覆盖槽中，并且绘制钩子`0x1002FAD0`（补丁站点`0x6D4E79`）通过`0x1002DF00` / `0x1002DF10`读取每个槽，这回落到InitGame的文字`GRFXTXT` 每个槽的表面。
 
 ## 读者语义
 
@@ -57,7 +57,7 @@ lang: zh-CN
 
 ## 残差
 
-- 当构建分数模型时，遭遇战主题名称会被解析一次，而本机会在每次 `0x5C9B75` 调用时重新读取一方的字段；本地播放器，其 `HouseClass+0x1F5` 在终端快照保持主题已启动后发生变化。
+- 当构建分数模型时，遭遇战主题名称会被解析一次，而本机会在每次 `0x5C9B75` 调用时重新读取一方的字段；本地玩家，其 `HouseClass+0x1F5` 在终端快照保持主题已启动后发生变化。
 - 每个游戏负载都会解析一次对话框对：外壳镀铬图集保留三个侧面插槽，并在负载解析不同的对时被丢弃，因此在比赛之间更改其 `DialogBackground.*` 的侧面会在下一次绘制时重建。插槽 0 (`PUDLGBGN`) 是工艺美术，从未重建。
 - 比难度行短的自定义 `AI.BaseDefenseCounts` 向量会被预检视为缺失难度而拒绝；通过向量的本机读取是未定义的数据。
 - 保存保存新字段；无法加载具有已停用 `ares` 功能的旧版本的保存。

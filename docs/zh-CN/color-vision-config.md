@@ -24,7 +24,7 @@ lang: zh-CN
 
 |行| `ini_value` |矩阵|意义|
 |---|---|---|---|
-| `Off` | 0 | 身份 | 零售图像（默认） |
+| `Off` | 0 | 身份 | 原版图像（默认） |
 | `Not sure? (red-green)` | 1 | 绿色盲 | 常见红绿校正，推荐 |
 | `Red-green, green type` | 2 | 绿色盲 | 绿色盲 / 绿色弱视 |
 | `Red-green, red type` | 3 | 红色盲 | 红色盲 / 红色弱视 |
@@ -32,7 +32,7 @@ lang: zh-CN
 
 `Not sure? (red-green)` 和`Red-green, green type` 是**相同的矩阵**。第一个是为那些无法指出自己缺陷的玩家提供的标签快捷方式，而不是第五个过滤器；它自己的行表明它使用哪种校正。未知或超出范围的 INI 值会回退到`Off`，因此手动编辑的配置文件永远不会启用构建不知道的过滤器。
 
-状态行帮助必须适合每种发布语言（`shell_text::every_status_help_fits_the_status_line_in_every_language`）的一行，因此发布的文本仅包含玩家在打开开关之前需要的内容：它立即应用（与`HouseColorStrength`的“下一场战斗使用它”不同），色调发生变化而不是恢复原始图像，并且`Off`返回零售。 “不确定？（红-绿）”表示`Generic` 的作用；蓝黄色模型的低可靠性和稀有性（< 0.01% 的男性）被记录在这里，并被排除在一行状态文本之外。设置屏幕本身是通过过滤器绘制的，因此它兼作实时预览。
+状态行帮助必须适合每种发布语言（`shell_text::every_status_help_fits_the_status_line_in_every_language`）的一行，因此发布的文本仅包含玩家在打开开关之前需要的内容：它立即应用（与`HouseColorStrength`的“下一场战斗使用它”不同），色调发生变化而不是恢复原始图像，并且`Off`返回原版。 “不确定？（红-绿）”表示`Generic` 的作用；蓝黄色模型的低可靠性和稀有性（< 0.01% 的男性）被记录在这里，并被排除在一行状态文本之外。设置屏幕本身是通过过滤器绘制的，因此它兼作实时预览。
 
 ## 覆盖范围：为什么没有力度控制
 
@@ -47,7 +47,7 @@ lang: zh-CN
 | 在战斗中区分八支队伍（颜色弱） | 乐队增强（#3453，已发货） |
 | 阅读屏幕上的*所有*颜色编码信息（色盲） | 最终帧过滤器（本规范） |
 
-频段增强仅涉及 16 色 `[Colors]` 斜坡及其消费者（精灵图集、体素斜坡纹理、雷达点、目标线、侧边栏行）。该过滤器触及每个像素，包括生命条、选择括号、矿石、超级武器指示器、激光、菜单口音和选项屏幕本身。只需要球队身份的弱色球员根本不需要启用过滤器。
+频段增强仅涉及 16 色 `[Colors]` 斜坡及其消费者（精灵图集、体素斜坡纹理、雷达点、目标线、侧边栏行）。该过滤器触及每个像素，包括生命条、选择括号、矿石、超级武器指示器、激光、菜单口音和选项屏幕本身。只需要球队身份的弱色玩家根本不需要启用过滤器。
 
 残留，已记录但未采取行动：频段增强无法帮助颜色较弱的玩家读取*非团队* UI 颜色。如果这在游戏测试中很重要，那么解决方案是对同一过滤器进行更温和的预设，而不是第二种机制。
 
@@ -121,18 +121,18 @@ CORRECT.tritanopia   = [ 1.000000, -0.332500,  0.332500;
 |---|---|
 | 新文件 | `src/render/color_vision.rs`, `src/render/color_vision.wgsl` |
 | 模块声明 | `src/render/mod.rs:22-111` |
-| 通行证所有者/建筑 | `src/render/gpu.rs`：`GpuContext`拥有`ColorVisionFilter`；没有 `RendererState` 字段，没有调整大小连线 — 当帧范围或格式更改时，通道会重新创建其快照 |
+| 遍历所有者/建筑 | `src/render/gpu.rs`：`GpuContext`拥有`ColorVisionFilter`；没有 `RendererState` 字段，没有调整大小连线 — 当帧范围或格式更改时，通道会重新创建其快照 |
 | 插入点 | `src/app/frame.rs` `timer.end_frame` 之后，`queue.submit` / `output.present` 之前，加上所有其他直接存在的路径（见下文） |
-| 全屏通行证模板 | `src/render/chrono_screen.rs`（shader_source + 编码视图）、`src/render/depth_shift.rs`（最小）、`src/render/scaled_copy.rs:404-475`（管道 + 双着色器测试） |
+| 全屏遍历模板 | `src/render/chrono_screen.rs`（shader_source + 编码视图）、`src/render/depth_shift.rs`（最小）、`src/render/scaled_copy.rs:404-475`（管道 + 双着色器测试） |
 | 同纹理读/写 | `src/render/screen_presentation.rs:12-60` |
 | sRGB 助手 | `src/render/webgl.rs`：`srgb_wgsl()`（从`palette_light.wgsl`共享`srgb_encode` / `srgb_decode`） |
 
-通行证要求：
+遍历要求：
 
 - 一个全屏三角形 (`draw(0..3)`)、`texture_2d<f32>` + `textureLoad`，一个包含 3x3 矩阵的制服。没有存储缓冲区，没有计算，没有重新解释视图 - WebGL2 后备没有这些 (`src/render/webgl.rs:1-14`)。
 - 首先`copy_texture_to_texture(output.texture -> scratch)`，然后渲染到带有草稿边界的`output.texture`； wgpu 禁止一次性读取和写入相同的纹理。两个表面路径都暴露`COPY_SRC`，包括浏览器的屏幕外`WebPresent`纹理(`web_present.rs:30-33`)。
 - **两个构建都使用一个着色器。** 表面纹理没有 unorm 同级视图（`gpu.rs:424` 设置 `view_formats: vec![]`），因此两条路径都绑定普通 sRGB 视图：加载时硬件解码，着色器调用 `srgb_encode`，应用矩阵、钳位，然后使用 `srgb_decode` 进行存储。存储的字节在本机和 WebGL2 上匹配，不需要 `encoded_format` 或 `fallback_*` 对。
-- 当模式为`Off`时跳过整个pass：不复制，不绘制，不统一写入。这使得零售图像字节相同并且默认成本为零。
+- 当模式为`Off`时跳过整个pass：不复制，不绘制，不统一写入。这使得原版图像字节相同并且默认成本为零。
 - 按照 `scaled_copy.rs:457-475`，通过 naga 验证单个组装的着色器。
 
 **为什么这个插入点覆盖了UI。** 游戏UI被绘制到`render_game`内的`composition_view`（`src/app/presentation/render/mod.rs`的第4-6阶段），但菜单、得分屏幕、性能覆盖、状态文本、屏幕震动和软件光标直接绘制到`frame.rs:1008-1464`中的`output.texture`上。 `scaled_copy.wgsl` 只是一个在中帧使用的缩放/侧边栏重采样器，并且在 100% 缩放时完全跳过（`src/app/renderer_state.rs:62-95` 使用普通的 `copy_texture_to_texture`）。只有 `frame.rs` 最后的通道才能看到每个像素。
@@ -152,7 +152,7 @@ CORRECT.tritanopia   = [ 1.000000, -0.332500,  0.332500;
 3. 组装好的WGSL（共享sRGB helpers + pass body）通过naga解析并验证；一个来源涵盖了原生和 WebGL2。
 4. 源代码防护断言每个生产 `output.present(` 路径都会调用 `encode_color_vision`，因此新的同步重绘无法默默地删除过滤器（上面的加载屏幕回归）。
 
-#3453 测量的客观接受目标（Machado 2009 + CIEDE2000，`dE00 < 10` 读取为相同颜色）：将最差的配对 — 绿盲下的 DarkSky/Magenta 2.7，红盲下的 DarkGreen/Orange 1.4，红盲下的 DarkGreen/DarkSky 7.7 — 在匹配模型下提高到 10 以上。正常视力的审核者无法判断色调变化保持舒适的程度，因此**最终签核需要由色觉缺陷的玩家进行一次游戏测试**； dE00 是一个代理，而不是替代品。在将其视为免费之前，还要确认额外的全屏通行证不是 20,000 单位的可测量帧成本回归。
+#3453 测量的客观接受目标（Machado 2009 + CIEDE2000，`dE00 < 10` 读取为相同颜色）：将最差的配对 — 绿盲下的 DarkSky/Magenta 2.7，红盲下的 DarkGreen/Orange 1.4，红盲下的 DarkGreen/DarkSky 7.7 — 在匹配模型下提高到 10 以上。正常视力的审核者无法判断色调变化保持舒适的程度，因此**最终签核需要由色觉缺陷的玩家进行一次游戏测试**； dE00 是一个代理，而不是替代品。在将其视为免费之前，还要确认额外的全屏遍历不是 20,000 单位的可测量帧成本回归。
 
 ## 实施情况
 
@@ -169,6 +169,6 @@ CORRECT.tritanopia   = [ 1.000000, -0.332500,  0.332500;
 
 ## 残差
 
-- 矩阵、dE00 数字和患病率估计来自两个 PR 描述和已发布的人口数据，而不是针对此存储库中 VERA 的零售调色板重新运行。这些是应用于色盲观众的二色性矩阵；它们故意不针对异常三色性进行调整，而发货的频带增强则服务于此。
+- 矩阵、dE00 数字和患病率估计来自两个 PR 描述和已发布的人口数据，而不是针对此存储库中 VERA 的原版调色板重新运行。这些是应用于色盲观众的二色性矩阵；它们故意不针对异常三色性进行调整，而发货的频带增强则服务于此。
 - 矩阵无法发明不存在的信息。当一对颜色完全塌陷时，它可以将这对颜色分开，但结果可能看起来都不像原来的颜色。严重的情况仍然需要非颜色提示（小地图点形状、构建单元标记）； #3453 的后续为其命名，并且明确**超出此范围**，而不是作为一个想法删除。
 - CVD 安全调色板（#3453 的其他后续版本）超出了范围，原因与严重性控制相同：交付的频段增强满足了战斗中团队身份的需求。如果复活，他们需要自己的可重复的 dE00 选择证据。

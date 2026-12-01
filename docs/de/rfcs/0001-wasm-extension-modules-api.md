@@ -38,12 +38,12 @@ Ein `i64` unter 2^53. Null bedeutet „keine“. Die Bits 48 bis 52 kodieren die
 | 3 | Wegpunktreferenz | Wegpunktnummer. Funktionen, die Zellen akzeptieren, lösen sie in ihre Zelle auf oder geben `NotFound` zurück. | Niemals |
 | 4 | Referenz zu globalen Regeln | 0 für das Szenario und die globalen Regeln (7.8) | Niemals |
 | 5 | Client-Knoten-Handle | Lokaler Knoten seriell, getrennt vom Erstellungszähler | Wenn der Knoten entfernt wird oder die Match-Benutzeroberfläche geschlossen wird |
-| 6 | Globale Kundenreferenz | 1 Kamera, 2 lokale Einstellungen, 3 Cursor (7.10) | Niemals |
+| 6 | Globale Clientsreferenz | 1 Kamera, 2 lokale Einstellungen, 3 Cursor (7.10) | Niemals |
 
 TypeScript verwendet `i64`-Aliase und Rust verwendet neue Typen. `NO_HANDLE = 0`.
 
 <a id="ids"></a>
-### Ausweise
+### IDs
 
 `lookup(kind, name)` gibt eine stabile `i32` ID zurück, oder `(−1, NotFound)` für keine Übereinstimmung. Das Übergeben von −1 (`NO_ID`) gibt `NotFound` zurück. Andere außerhalb des gültigen Bereichs liegende IDs sind ungültige Argumente. Siehe [8.1](#81-name-kinds-lookup) für Namensarten.
 
@@ -356,7 +356,7 @@ Siehe [RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-
 | Karte `[VeraUI]`, `[VeraUI.<part>]` | `Parts`, Teileschlüssel | Wie hinzugefügt `veraui.ini` Teile (7.10) | Keine |
 | Karte `[Actions]` | Aktionsart 100036 | `100036,4,name,0,0,0,0,A`. The name may have `mod.` or `map.` | haben — |
 | Tag-Bereich | `Trigger` | Durch Kommas getrennte Triggerabschnittsnamen | — |
-| Trigger-Bereich | `Event`, `Event<n>` | `name` oder `name(op,interval,id,value)` (`EventDef` Felder, nachgestellte Argumente optional). Alle Veranstaltungen müssen stattfinden. | Mindestens ein |
+| Trigger-Bereich | `Event`, `Event<n>` | `name` oder `name(op,interval,id,value)` (`EventDef` Felder, nachgestellte Argumente optional). Alle Ereignisse müssen stattfinden. | Mindestens ein |
 | Trigger-Bereich | `Where<n>`, `Event<k>.Where<n>` | Filterklausel ([RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-and-actions)). `Where<n>` gehört zum ersten Ereignis. | Keine |
 | Trigger-Bereich | `Action`, `Action<n>` | `Wasm:name` für eine Modulaktion. Ansonsten `name(target,params…)`, mit einem `ActionTarget` Namen und Parametern in der Tabellenreihenfolge von Abschnitt 5. | Keine |
 | Trigger-Bereich | `Decide` | `Wasm:name`, ein Entscheidungsbearbeiter | Keine |
@@ -374,7 +374,7 @@ Schnittstelle `vera:sim@1`. Der Name des Importmoduls ist `vera:sim@<major>.<min
 
 In der Verfügbarkeitsspalte bedeutet `init` `vera_init`, `rules` bedeutet `on_rules`, `decide` bedeutet `on_decide` (das Aufrufen anderer Funktionen deaktiviert das Modul) und `all` bedeutet andere Aufrufe. Nicht verfügbare Funktionen in `init` oder `rules` geben `Unsupported` zurück.
 
-| # | Funktion | Unterschrift | Semantik | Erhältlich in |
+| # | Funktion | Signatur | Semantik | Erhältlich in |
 | --- | --- | --- | --- | --- |
 | 1 | `frame` | `() -> i32` | Aktuelle Bildnummer. Kann nicht fehlschlagen, daher wird der Wert ohne Status zurückgegeben. | alle, entscheiden |
 | 2 | `random` | `(lo: i32, hi: i32, out: ptr) -> i32` | Schreiben Sie eine `i32` Ganzzahl in `[lo, hi]`, die aus dem Modulstream stammt. Verwenden Sie in `on_decide` einen Substream, der vom Schlüssel der aktuellen Anfrage ([RFC 4](0001-wasm-extension-modules.md#4-determinism)) abgeleitet ist, ohne den Hauptstream voranzutreiben. `lo > hi` ist ungültig. | alle, entscheiden |
@@ -408,7 +408,7 @@ In der Verfügbarkeitsspalte bedeutet `init` `vera_init`, `rules` bedeutet `on_r
 
 Exportieren Sie Funktionen nach Bedarf. Informationen zum Timing finden Sie unter [RFC 5](0001-wasm-extension-modules.md#5-execution-model). Ein Modul, das Speicher definiert, muss ihn als `memory` ([RFC 3](0001-wasm-extension-modules.md#3-loading-and-validation)) exportieren.
 
-| Exportieren | Unterschrift | Wann | Stufe |
+| Exportieren | Signatur | Wann | Stufe |
 | --- | --- | --- | --- |
 | `vera_init` | `()` | Wird vom SDK aus Code der obersten Ebene generiert (kein `start`-Abschnitt). Wird einmal vor dem ersten anderen Aufruf ausgeführt. | v1 |
 | `on_rules` | `()` | Einmal auf der Ebene des Moduls in der Regelverarbeitung | v1 |
@@ -420,7 +420,7 @@ Exportieren Sie Funktionen nach Bedarf. Informationen zum Timing finden Sie unte
 
 Es gibt kein `on_load`. Projektilpfade nutzen die Entscheidungsereignisse `Launch` und `ProjectileFrame` (4.5) ohne zusätzliche Exporte.
 
-## 2. Kunden-ABI <a id="2-client-abi"></a>
+## 2. Clients-ABI <a id="2-client-abi"></a>
 
 Schnittstelle `vera:client@1`, Importmodulname `vera:client@<major>.<minor>`, mit den Versionsregeln aus Abschnitt 1. Alle Namen beginnen mit `client_`. Gleitkomma ist verfügbar. Informationen zu Importbeschränkungen und Budgets finden Sie unter [RFC 1](0001-wasm-extension-modules.md#1-two-worlds) und [RFC 3](0001-wasm-extension-modules.md#3-loading-and-validation).
 
@@ -428,7 +428,7 @@ Schnittstelle `vera:client@1`, Importmodulname `vera:client@<major>.<minor>`, mi
 
 Lesevorgänge machen nur sichtbar, was die Benutzeroberfläche des aktuellen Players anzeigen kann (Spalte „Client“ in Abschnitt 7).
 
-| # | Funktion | Unterschrift | Semantik |
+| # | Funktion | Signatur | Semantik |
 | --- | --- | --- | --- |
 | 1 | `client_frame` | `() -> i32` | Zuletzt fertiggestellter Simulationsrahmen. Kann nicht fehlschlagen, daher wird der Wert ohne Status zurückgegeben. |
 | 2 | `client_random` | `(lo: i32, hi: i32, out: ptr) -> i32` | Schreiben Sie ein lokales zufälliges `i32` nur zur Präsentation |
@@ -458,7 +458,7 @@ Nur `client_lookup`, `client_name_of`, `client_has_kind` und `client_log` sind i
 
 Alle sind v1 (Phase 2).
 
-| Exportieren | Unterschrift | Wann |
+| Exportieren | Signatur | Wann |
 | --- | --- | --- |
 | `client_init` | `()` | SDK-generiert aus Top-Level-Code. Einmal vor dem ersten weiteren Anruf. |
 | `client_on_start` | `()` | Sobald die Match-Benutzeroberfläche erstellt und das INI-Layout geladen ist. Für einen wiedereintretenden Spieler einmal nach dem Aufholen. |
@@ -477,18 +477,18 @@ Die Tabelle verwendet TypeScript. Rust verwendet Newtypes und Snake Case (`where
 | String-Eigenschaft | `House.name(h)` returns `string` | `get` plus `name_of` |
 | Modifikatoren | `Modifier.multiply(t, Prop.SpeedMultiplier, fixed(0.5), 150)`. Mit `Modifier.add` hinzufügen, mit `Modifier.override` überschreiben, mit `Modifier.remove(m)` vorzeitig entfernen. | `modify`, `unmodify` |
 | Aktionen | Eine Funktion pro Art, z.B. `Action.nukeStrike(cell, house)`, `Action.launchSuperWeapon(house, type, cell)`, `Action.createObject(cell, type, house)`, `Action.addMoney(house, amount)` | `action` |
-| Hausordnungen | `House.order(h, Order.queueProduction(Rules.technoType("HTNK")))`, `House.order(h, Order.attackMove(units, cell))`. `Client.order` nimmt die gleichen Builder | `order` |
+| Hausreihenfolgen | `House.order(h, Order.queueProduction(Rules.technoType("HTNK")))`, `House.order(h, Order.attackMove(units, cell))`. `Client.order` nimmt die gleichen Builder | `order` |
 | Aktionen auslösen | `ActionDef.damage(Target.Other, warhead, 50)`, `ActionDef.setVar(Target.Subject, v, 1)` only construct an `ActionDef` | — |
 | Auslöser | `Trigger.on(event).bind(ref).immediate(def).enqueue(fn).done()`, `.decideSync(fn)` | `.decideSync` and `.done` call `trigger_create`, then `trigger_bind` for each `.bind` |
 | Immobilienumfrage | `Trigger.onProperty(prop, op, value, interval)` | Konstruiert ein `EventDef` für `PropertyPoll` (4.4) |
 | Bindungen | `Trigger.bind(t, ref)`, `Trigger.unbind(t, ref)`, `Trigger.remove(t)`, `Trigger.bindAllTypes(t, NameKind.TechnoType)` | `trigger_bind`, `trigger_unbind`, `trigger_remove`. `bindAllTypes` ruft `find` mit dem Gültigkeitsbereich `Types` und einem Art Platzhalter auf, dann `trigger_bind` einmal pro Typ. |
-| Variablen | Deklarationen erzeugen `Wave.get()`, `Panicked.get(unit)`, `ReinforcementsBought.set(house, 1)`. Bestandsvariablen verwenden `Var.local(n).get()`, `Var.global(n).set(value)`. | Cache `lookup` bei der Initialisierung (Bestands-IDs sind festgelegt). Ein `var_get` oder `var_set` pro Zugriff. Kunden haben nur `client_var_get`. |
+| Variablen | Deklarationen erzeugen `Wave.get()`, `Panicked.get(unit)`, `ReinforcementsBought.set(house, 1)`. Bestandsvariablen verwenden `Var.local(n).get()`, `Var.global(n).set(value)`. | Cache `lookup` bei der Initialisierung (Bestands-IDs sind festgelegt). Ein `var_get` oder `var_set` pro Zugriff. Clients haben nur `client_var_get`. |
 | Namen | `Rules.technoType("E1")`, `Rules.weapon("RedEye2")`, `Rules.superWeaponType("NukeSpecial")` geben Referenzen zurück, ebenso wie `Rules.country(name)` für einen Ländernamen | Codieren Sie die Typreferenz bei erfolgreichem `lookup`. Bei einem Fehler gibt das SDK `NO_HANDLE` zurück und behält `NotFound` bei. |
 | Regeln | `Rules.get(section, key)`, `Rules.set(section, key, value)` | `rules_get`, `rules_set` |
 | Suchen | `.first()` oder `.page(buffer, after)`. `.country(americans)` filtert nach Land. | Ein `find` pro `.page` Anruf. Verwendet zuerst Kapazität 1, ruft erneut von `next` auf, bis eine Übereinstimmung oder `next=0` vorliegt, und gibt dann 0 für keine Übereinstimmung zurück. „country“ nimmt einen aufgelösten Ländertypverweis und generiert eine Ländergleichheitsklausel. |
 | Andere | `Cell.at(x, y)`, `Waypoint.cell(n)` only encode references. `Notify.id(name)`, `Notify.send(to, id, data)` | Kein Aufruf zur Einreichung von Referenzen. Benachrichtigungen verwenden `lookup`, `send_notify`. |
-| Registrierung | Oberste Ebene `onScenarioStart(fn)`, `onFrame(new Every(N), fn)`, `onMessage(fn)`, `namedAction(name, fn)`. Kunde `onStart(fn)`, `onRender(fn)`, `onClientEvent(ClientEvent.Click, fn)` | SDK-generierte Exporte |
-| Kunde | `Ui.find(name)`, `Ui.create(NodeKind.Text, parent)`, `Node.setLabel(n, text)`, `Node.setVisible(n, v)`, `Client.viewer()`, `Client.sendMessage(data)`, `Client.order(...)`, `Storage.read(key)`, `Node.setItems(n, items)` | Jeweils ein `client_*` Anruf. `Storage.read` ruft zweimal auf, wenn der Wert seinen Puffer überschreitet. `Node.setItems` verbindet Einträge mit `\n` und ruft `client_set_bytes` auf. |
+| Registrierung | Oberste Ebene `onScenarioStart(fn)`, `onFrame(new Every(N), fn)`, `onMessage(fn)`, `namedAction(name, fn)`. Client `onStart(fn)`, `onRender(fn)`, `onClientEvent(ClientEvent.Click, fn)` | SDK-generierte Exporte |
+| Client | `Ui.find(name)`, `Ui.create(NodeKind.Text, parent)`, `Node.setLabel(n, text)`, `Node.setVisible(n, v)`, `Client.viewer()`, `Client.sendMessage(data)`, `Client.order(...)`, `Storage.read(key)`, `Node.setItems(n, items)` | Jeweils ein `client_*` Anruf. `Storage.read` ruft zweimal auf, wenn der Wert seinen Puffer überschreitet. `Node.setItems` verbindet Einträge mit `\n` und ruft `client_set_bytes` auf. |
 
 - Ereignisansichten sind nur während ihres Rückrufs gültig. Benannte Felder lesen die ABI-Felder unten an Ort und Stelle, mit denselben Einheiten und leeren Werten. Gemeinsame Felder behalten ihre Namen. Entscheidungsansichten lesen das eingebettete Ereignis. `setResult(v)` schreibt `result` und setzt `handled=1`.
 - Siehe 5.1, 8.3 und 8.1 für `Target`, `VarTarget` bzw. `NameKind`. `.once()` wählt das einmalige Verhalten aus. `.house(h)` stellt das Haus ein. `.where`, `.whereOther` und `.whereHouse` prüfen die Eigenschaften des Subjekts, des anderen Objekts bzw. des Hauses.
@@ -500,9 +500,9 @@ Die Tabelle verwendet TypeScript. Rust verwendet Newtypes und Snake Case (`where
 | `TakeDamageEvent` | `victim → subject`, `attacker → other`, `damage → value`, `warhead → id` |
 | `FireEvent` | `shooter → subject`, `target → other`, `targetCell → cell`, `weaponSlot → value`, `weapon → id` |
 | `TargetChangedEvent` | `newTarget → other` |
-| `ClickEvent` (Kunde) | `node → ref`, `itemIndex → value` |
+| `ClickEvent` (Client) | `node → ref`, `itemIndex → value` |
 
-## 4. Veranstaltungsarten <a id="4-event-kinds"></a>
+## 4. Ereignissarten <a id="4-event-kinds"></a>
 
 Siehe [RFC 5](0001-wasm-extension-modules.md#5-execution-model), [RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-and-actions), [RFC 6f](0001-wasm-extension-modules.md#6f-decidable-events) und [RFC 7](0001-wasm-extension-modules.md#7-runtime-triggers-and-tags).
 
@@ -548,7 +548,7 @@ Die Klasse `R` wird geliefert, `H` fragt ein Haus-Tag ab und `L` fragt ein Logik
 | 30 | `LowPower` | `value` house | H | Hs |  |
 | 31 | `BridgeDestroyed` | Ignoriert | R | `cell` | Zellbindung |
 | 32 | `BuildingExists` | `value` BuildingType-Index | H | Hs | Dauerhaft |
-| 33 | `SelectedByPlayer` | Ignoriert | R | S | Online deaktiviert. Kundenformular: `SelectionChanged` (4.6) |
+| 33 | `SelectedByPlayer` | Ignoriert | R | S | Online deaktiviert. Clientsformular: `SelectionChanged` (4.6) |
 | 34 | `ComesNearWaypoint` | `value` Wegpunkt | R | S | Innerhalb von 0x500 Leptonen |
 | 35 | `EnemyInSpotlight` | Ignored | R | S |  |
 | 36 | `LocalIsSet` | `value` 0..99 | L | — |  |
@@ -619,7 +619,7 @@ Modifikatorereignisse werden nach Ziel gebunden. Binden Sie für ein Objekt dies
 
 Diese Ereignisse werden an sicheren Punkten ausgelöst. **Objekt + Waffe** ermöglicht auch die Bindung an Waffen-, Sprengkopf- oder Projektiltypen ([RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-and-actions)). Die Stufe gilt für das gelieferte Formular. Von den Entscheidungsformularen ist nur `TakeDamage` `v1`. Die von `Fire`, `FatalDamage` und `TargetChanged` sind `later`. 100037 und 100038 sind reserviert (`OnBehavior`, `OnBehaviorExpire`).
 
-| # | Veranstaltung | Felder | Wenn angehoben | Bindung | Entscheidungspunkt → Ergebnis (— bedeutet keine Entscheidung) | Stufe |
+| # | Ereignis | Felder | Wenn angehoben | Bindung | Entscheidungspunkt → Ergebnis (— bedeutet keine Entscheidung) | Stufe |
 | --- | --- | --- | --- | --- | --- | --- |
 | 100000 | `TakeDamage` | `other` Quelle (kann 0 sein), `value` positiver Schaden, nach Rüstungsmultiplikatoren, Immunitäten, Abfall, den Versen der betroffenen Rüstung, der Obergrenze, dem Gebäudeminimum und Ares-Keulung. Zugestellte Aufzeichnungen halten es vor dem Treffer gesund, Entscheidungen sehen es entfesselt. `id` Sprengkopf, `x`, `y`, `z` Subjektposition in Leptonen | Nach Schadensersatz | Objekt | Bevor Schaden entsteht, nur wenn dieser Wert über 0 liegt → endgültiger Schaden vor der Gesundheitsbegrenzung (begrenzt auf 0..2^31−1). Nullschaden und Heilung sind nicht gefragt. | v1 |
 | 100001 | `HitByWarhead` | `id` Sprengkopf, `value` Endschaden, `other` Quelle, `x`, `y`, `z` Subjektposition in Leptonen | Nachdem der Schaden akzeptiert wurde, ausgenommen Immuntreffer | Objekt | — | später |
@@ -650,9 +650,9 @@ Diese Ereignisse werden an sicheren Punkten ausgelöst. **Objekt + Waffe** ermö
 
 ### 4.4 Neue Wahlereignisse
 
-Alle sind `v1` ohne Entscheidungsform. Siehe [RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-and-actions) für Abtastintervalle, Staffelung und Triggerflanken. Standardmäßig vergleicht `op` den Messwert mit `EventDef.value`. `value` des Datensatzes ist der tatsächliche Messwert. Hausereignisse sind global und auf `house` festgelegt. Objektereignisse gesetzt `subject`.
+Alle sind `v1` ohne Entscheidungsform. Siehe [RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-and-actions) für Abtastintervalle, Relay-Serverung und Triggerflanken. Standardmäßig vergleicht `op` den Messwert mit `EventDef.value`. `value` des Datensatzes ist der tatsächliche Messwert. Hausereignisse sind global und auf `house` festgelegt. Objektereignisse gesetzt `subject`.
 
-| # | Veranstaltung | Lesen |
+| # | Ereignis | Lesen |
 | --- | --- | --- |
 | 100026 | `PropertyPoll` | `EventDef.id` ist eine Eigenschafts-ID. `op`, `value` und `interval` geben Vergleich, Schwellenwert und Intervall an. Akzeptiert für ein gebundenes Objekt nur `Health`, `HealthPercent`, `Ammo`, `PassengerCount`, `TransportSpaceLeft`, `Storage`, `Mission`, `Moving` und `LandType`. `Money` liest das Haus des Triggers (globales Ereignis). Andere Eigenschaften bei der Erstellung ablehnen. Das SDK-Feld `reading` lautet `EventRecord.value`. |
 | 100027 | `HousePowerPoll` | Leistungsabgabe minus Verbrauch |
@@ -664,7 +664,7 @@ Alle sind `v1` ohne Entscheidungsform. Siehe [RFC 6a](0001-wasm-extension-module
 
 Erfordern einen Trigger mit einem Entscheidungshandler. Diese Ereignisse haben keine ausgelieferte Form.
 
-| # | Veranstaltung | Felder | Entscheidungspunkt | Bindung | Ergebnisslot | Stufe |
+| # | Ereignis | Felder | Entscheidungspunkt | Bindung | Ergebnisslot | Stufe |
 | --- | --- | --- | --- | --- | --- | --- |
 | 100031 | `ProductionAllowed` | `house`, `id` Typ | Einmal pro Rahmen für jedes Haus und jeden gebundenen Typ in einem festen Schritt. Seitenleiste und KI lesen das zwischengespeicherte Ergebnis. | Geben Sie | ein 1 erlauben, 0 nicht zulassen | Vorschau |
 | 100032 | `ProductionQueued` | `house`, `id` Typ, `subject` 0 | Wenn der Spieler oder die KI den Typ zur Produktionswarteschlange hinzufügt, ausgenommen fortgesetzte oder erzwungene erneute Warteschlangen. Bei der Ablehnung eines Computerhauses lässt die Engine es erneut wählen | Geben Sie | ein 1 erlauben, 0 ablehnen. Bei einer Ablehnung bleibt der Gegenstand aus der Warteschlange und es werden keine Credits ausgegeben. | v1 |
@@ -674,7 +674,7 @@ Erfordern einen Trigger mit einem Entscheidungshandler. Diese Ereignisse haben k
 | 100036 | `ProjectileFrame` | `projectile`, `value` verstrichene Flugframes | Jedes Bild, während das Triebwerk die Projektile in der Befehl des Triebwerks vorantreibt, nach der Zielauflösung und der Bildverschmelzung, bevor die Kandidatenposition berechnet wird, einmal pro gebundenem Projektil, das dieses Bild bewegt | Projektiltyp | Unbenutzt. Der Ergebnisbereich enthält ein `ProjectileStep`. `handled` von 0 nutzt native Weiterentwicklung. | später |
 | 100039 | `DamageIncoming` | `subject`, `other` Quelle (kann 0 sein), `id` Gefechtskopf, `value` signierter eingehender Schaden, `value2` `previous` durch Falloff geführt, die Verse der Panzerung im `EventDef.id` des Abzugs (−1 für das Subjekt) und die Kappe mit dem Zeichen von `previous`. Wenn Bit 0 von `EventDef.value` gesetzt ist, wird ein positiver Wert zunächst durch das Produkt der Rüstungsmultiplikatoren des Subjekts geteilt und in Richtung Null gekürzt. `x`, `y`, `z` Subjektposition in Leptonen | Eintrag für Techno-Schadensempfang, nach Infanterieanfällig, dem Parasitenpräfix und dem eigenen Schild des Motors, vor Todesverhütung, Subjektpanzerung und dem Minimum von 1. Es wird nicht nach null eingehendem Schaden, Ignorier-Verteidigungstreffern, psychedelischen oder temporalen Sprengköpfen oder Treffern gefragt, die Immunität, Eiserner Vorhang oder Loyalität ablehnen würden. Null Verse gegen die Rüstung des Subjekts verhindern die Anfrage nicht. | Objekt | Eingehender Schaden setzt sich im natürlichen Fluss fort. Es muss 0 sein oder das Vorzeichen `previous` haben, sonst bleibt das vorherige Ergebnis bestehen. Berechnen Sie `value2` aus dem `previous` jedes Links neu. Ein Ergebnis von 0 unterdrückt das Minimum von 1. | Vorschau |
 
-### 4.6 Arten von Kundenereignissen
+### 4.6 Arten von Clientsereignissen
 
 Lieferung in Render-Frame-Batches an `client_on_events` (`ClientEventRecord`). Alle sind `v1` (Phase 2).
 
@@ -716,7 +716,7 @@ Siehe [section 9](#9-version-1-inventory) für Version 1-Stufen.
 | 1 | `DeclareWinner` | — | `text` Land | Beeinflusst den Spieler unabhängig vom Triggerhaus |
 | 2 | `DeclareLoser` | — | `text` country |  |
 | 3 | `BeginProduction` | `House` | — |  |
-| 4 | `CreateTeam` | `House` | `id` Teamtyp | hinzu |
+| 4 | `CreateTeam` | `House` | `id` Teamtyp | Unterliegt dem Teamlimit. Haus 0 nutzt das Haus des Teamtyps. Gibt ein Team-Handle oder 0 zurück. Nur Trigger-Aufrufe fügen den Platzierungsbereich des Originalobjekts hinzu |
 | 5 | `DestroyTeams` | — | `id` TeamType |  |
 | 6 | `AllToHunt` | `House` | — |  |
 | 7 | `Reinforce` | — | `id` Teamtyp | Verwendet den TeamType-eigenen Wegpunkt |
@@ -760,7 +760,7 @@ Siehe [section 9](#9-version-1-inventory) für Version 1-Stufen.
 | 45 | `IonStormStop` | — | — | `Refused` wenn kein Sturm im Gange ist |
 | 46 | `LockInput` | — | — |  |
 | 47 | `UnlockInput` | — | — |  |
-| 48 | `CenterCamera` | Zelle | `value` Geschwindigkeit | Die Kamera jedes Spielers. Siehe 5.4 für das Kundenformular |
+| 48 | `CenterCamera` | Zelle | `value` Geschwindigkeit | Die Kamera jedes Spielers. Siehe 5.4 für das Clientsformular |
 | 49 | — | — | — | Vergrößern, nicht verfügbar |
 | 50 | — | — | — | Verkleinern, nicht verfügbar |
 | 51 | `Reshroud` | `House` | — |  |
@@ -793,7 +793,7 @@ Siehe [section 9](#9-version-1-inventory) für Version 1-Stufen.
 | 78 | `RatioInfantry` | `House` | `value` |  |
 | 79 | `RatioUnits` | `House` | `value` |  |
 | 80 | `ReinforceAt` | Cell | `id` TeamType |  |
-| 81 | `WakeUp` | Objekt (*live*) | — | um |
+| 81 | `WakeUp` | Objekt (*live*) | — | Schaltet schlafende oder harmlose Objekte auf Guard um |
 | 82 | `WakeSleepers` | `House` | — | Weckt schlafende Objekte außerhalb dieses Hauses |
 | 83 | `WakeHarmless` | `House` | — | Weckt harmlose Gegenstände, die zu diesem Haus gehören |
 | 84 | `WakeGroup` | — | `value` group |  |
@@ -945,7 +945,7 @@ Siehe [RFC 6d](0001-wasm-extension-modules.md#6d-ai) für die Lese- und Schreibe
 | `[TaskForces]` und jede Task Force-Sektion | `Name`, `Group` and entries such as `0=count,type` | Bis zu 6 Einträge |
 | `[ScriptTypes]` und jeder Skriptabschnitt | `Name` and entries such as `0=action,argument` | Bis zu 50 Einträge. Aktionsnummern finden Sie in 6.2 |
 | `[TeamTypes]` und jeder Teamtyp-Abschnitt | `Name`, `Script`, `TaskForce`, `Priority`, `Max`, `Group`, `House`, `VeteranLevel`, `Waypoint`, `TransportWaypoint`, `IsBaseDefense`, `Suicide`, `Aggressive`, `UseTransportOrigin`, `Full`, `Whiner`, `Autocreate`, `AreTeamMembersRecruitable`, `Reinforce`, `AvoidThreats`, `OnTransOnly`, `Recruiter`, `Annoyance`, `GuardSlower`, `TransportsReturnOnUnload`, `MindControlDecision`, `Droppod`, `OnlyTargetHouseEnemy`, `Loadable`, `Tag` | Die Vorgaben stammen vom Reader |
-| `[AITriggerTypes]` | 18 Felder pro Zeile, einschließlich Name, Hauptmannschaft, Haus, Zustand, Objekttyp, Anzahl, Vergleich, Start-/Mindest-/Höchstgewicht, Mehrspieler, Seite, Nebenmannschaft und einfache/normale/schwere Flaggen | zurückgesetzt |
+| `[AITriggerTypes]` | 18 Felder pro Zeile, einschließlich Name, Hauptmannschaft, Haus, Zustand, Objekttyp, Anzahl, Vergleich, Start-/Mindest-/Höchstgewicht, Mehrspieler, Seite, Nebenmannschaft und einfache/normale/schwere Flaggen | Schreiben setzt das aktuelle Gewicht auf das Anfangsgewicht zurück |
 
 - Der Leser akzeptiert `Whiner`, aber es hat keine Auswirkung. Es ignoriert `TechLevel`, `Prebuild`, `LooseRecruit` und `IonImmune`. Die AI-Triggerfelder 3, 11 und 13 sind unbenutzt.
 - KI-Auslösebedingungen: -1 immer wahr, 0 Feind besitzt N dieses Typs, 1 Dieses Haus besitzt sie, 2 Feindlicher Machtüberschuss unter 100, 3 unter 0, 4 Feindgeld vergleichen, 5 eigener Eiserner Vorhang fast fertig, 6 eigene Chronosphäre fast fertig, 7 ziviles Haus besitzt den Typ. Die Komparatoren 0..5 folgen `Compare` (8.3). Andere Werte stimmen nie überein.
@@ -1040,7 +1040,7 @@ Eigenschaften werden nach Referenztyp gruppiert. Für die Spalten gelten die fol
 
 Eigenschaften eines `Techno`. Nur die letzte Zeile unterstützt Modifikatoren.
 
-| Eigentum | Wert | Zugriff | Kunde | Stufe | Notizen |
+| Eigentum | Wert | Zugriff | Client | Stufe | Notizen |
 | --- | --- | --- | --- | --- | --- |
 | `Type` | ref (Typ) | R | gesehen (verkleidete Feinde enthüllen den Verkleidungstyp) | v1 | Ändern Sie den Typ mit `Convert` |
 | `Owner` | ref (Haus) | W | gesehen (verkleidete Feinde enthüllen das Verkleidungshaus) | v1 | Das Schreiben entspricht `SetOwner` |
@@ -1070,7 +1070,7 @@ Eigenschaften eines `Techno`. Nur die letzte Zeile unterstützt Modifikatoren.
 | `TurretFacing` | int 0..255 | R | besitzen | v1 | Turmausrichtung in `Facing` Einheiten. `Unsupported` ohne Turm |
 | `Armor` | id (`Armor`) | R | own | later |  |
 | `Online` | bool | W | besitzen | v1 | Gebäude, äquivalent zu den Aktienaktionen 61 und 62 |
-| `Selected` | bool | R | Nur Kunde | v1 (Phase 2) | Lokale Auswahl. `Unsupported` in der Simulation |
+| `Selected` | bool | R | Nur Client | v1 (Phase 2) | Lokale Auswahl. `Unsupported` in der Simulation |
 | `Relation` | Aufzählung `Relation` | R (Standpunkt) | besitzen | v1 | Beziehung zum Aussichtspunkt Haus |
 | `NearbyEnemyCount` | int | R (abgeleitet, hoch) | besitzen | später | Anzahl der feindlichen Objekte in Sichtweite (`Sight`) |
 | `TargetInRange` | bool | R (abgeleitet, hoch) | besitzen | später | Das aktuelle Ziel befindet sich innerhalb der Reichweite der Primärwaffe |
@@ -1112,7 +1112,7 @@ Basiswerte stammen vom Typ oder einem Standardwert. Modifikatoren bestimmen den 
 | `ImmunityFlags` | Maske | Immunitäten des Typs | Überschreiben | Immunitätsbits: 0 Gedankenkontrolle, 1 Strahlung, 2 Gift, 3 Hellseher, 4 Chrono, 5 EMP, 6 Berserker | — (Ein Nullmultiplikator mit `ArmorMultiplier.AllowWarheads` deckt einige Fälle ab) | später |
 | `TintColor` | int (RGB) | 0 | Überschreiben | Tint, Clientzugriff `seen` | `Tint.Color` | später |
 | `TintIntensity` | behoben | 0 | Hinzufügen | Tint, Clientzugriff `seen` | `Tint.Intensity`, `Tint.Cumulative` | später |
-| `LaserTrailType` | id | −1 | Überschreiben | Laserspur, Kundenzugang `seen` | `LaserTrail.Type` | später |
+| `LaserTrailType` | id | −1 | Überschreiben | Laserspur, Clientszugang `seen` | `LaserTrail.Type` | später |
 | `PowerOutage` | bool | 0 | Überschreiben | Stromausfall im Haus (Hauseigentum, 7,5) | — | später |
 
 Angehängte Animationen, zeitgesteuerte Konvertierungen, Stöße und Teleportation finden Sie unter `AttachAnim`, `Convert`, `Push` und `Teleport` in [5.3](#53-atomic-actions).
@@ -1137,7 +1137,7 @@ Eigenschaften mit einem Bindestrich in der Phobos-Spalte werden verfügbar, wenn
 
 ### 7.3 Modifikatoren
 
-Das von `modify` zurückgegebene Handle läuft bei Entfernung oder Ablauf ab. Alle Eigenschaften sind `R`, Kunde `sim`, Ebene `v1`. Listen Sie Modifikatoren in der Einfügereihenfolge mit `find` auf (Geltungsbereich `Modifiers`, Klausel `Target = ref`).
+Das von `modify` zurückgegebene Handle läuft bei Entfernung oder Ablauf ab. Alle Eigenschaften sind `R`, Client `sim`, Ebene `v1`. Listen Sie Modifikatoren in der Einfügereihenfolge mit `find` auf (Geltungsbereich `Modifiers`, Klausel `Target = ref`).
 
 | Eigentum | Wert | Notizen |
 | --- | --- | --- |
@@ -1154,7 +1154,7 @@ Das von `modify` zurückgegebene Handle läuft bei Entfernung oder Ablauf ab. Al
 
 Alle sind `later`.
 
-| Eigentum | Wert | Zugriff | Kunde |
+| Eigentum | Wert | Zugriff | Client |
 | --- | --- | --- | --- |
 | `Type` | ref (Projektiltyp) | R | gesehen |
 | `Category` | Aufzählung `Category`, immer `Projectile` | R | gesehen |
@@ -1166,7 +1166,7 @@ Alle sind `later`.
 
 ### 7,5 Häuser
 
-| Eigentum | Wert | Zugriff | Kunde | Stufe | Notizen |
+| Eigentum | Wert | Zugriff | Client | Stufe | Notizen |
 | --- | --- | --- | --- | --- | --- |
 | `Name` | string | R | all | later |  |
 | `Country` | ref (Ländertyp) | R | alle | v1 | Mehrere Häuser können sich ein Land teilen. Seitenverzeichnis nach Haus |
@@ -1179,12 +1179,12 @@ Alle sind `later`.
 | `IsDefeated`, `IsHuman`, `IsCivilian` | bool | R | all | v1 |  |
 | `Kills`, `Losses` | int | R | besitzen | später | Statistik |
 | `AiTriggersActive` | bool | W | sim | später | Wie die Aktienaktionen 74 und 75 |
-| `Relation` | Aufzählung `Relation` | R (Standpunkt) | alle | v1 | auf |
+| `Relation` | Aufzählung `Relation` | R (Standpunkt) | alle | v1 | Beziehung zum Betrachterhaus |
 | `PowerOutage` | bool | R | besitzen | später | Modifizierbar (7.2) |
 
 ### 7,6 Zellen
 
-| Eigentum | Wert | Zugriff | Kunde | Stufe | Notizen |
+| Eigentum | Wert | Zugriff | Client | Stufe | Notizen |
 | --- | --- | --- | --- | --- | --- |
 | `LandType` | enum `LandType` | R | all | v1 |  |
 | `Height` | int | R | all | v1 |  |
@@ -1192,7 +1192,7 @@ Alle sind `later`.
 | `Ore` | int | R | seen | v1 |  |
 | `Passable.<SpeedType>` | bool | R | gesehen | v1 | Nur Gelände, Objekte und Überlagerungen werden ignoriert. Einer pro `SpeedType`, z.B. `Passable.Foot`, `Passable.Track` |
 | `Revealed` | bool | R (Standpunkt) | besitzen | v1 | Ob das Aussichtspunkthaus die Zelle enthüllt hat |
-| `Placeable` | bool | R (Standpunkt) | besitzen | v1 | zurückgegeben |
+| `Placeable` | bool | R (Standpunkt) | besitzen | v1 | Ob das Betrachterhaus den `type` der Abfrage hier platzieren kann. Gültig in `find` und `client_find`. Andernorts wird `Unsupported` zurückgegeben |
 | `CellTag` | ref (Tag) | R | sim | v1 | 0 wenn nicht vorhanden |
 | `Waypoint` | int | R | alle | v1 | Wegpunktnummer in dieser Zelle oder −1, falls nicht vorhanden |
 
@@ -1215,7 +1215,7 @@ In den nächsten beiden Tabellen haben Schlüssel mit einem Werttyp während ein
 | Geben Sie | ein Eigenschaft (Schlüssel) | Vorhandene Objekte | Notizen |
 | --- | --- | --- | --- |
 | Weapon | `Damage` int, `ROF` frames, `Burst` int, `MinimumRange` lepton | Use the new value on next use |  |
-| Waffe | `Range` Lepton | Wie oben | beschränkt |
+| Waffe | `Range` Lepton | Wie oben | Nur für Projektile mit `ROT>0`. Bei `ROT=0` sind Schreibvorgänge auf `on_rules` beschränkt |
 | Sprengkopf | `Verses` | Wie oben | Liste, schreiben Sie nur über `rules_set` |
 | Sprengkopf | `CellSpread` Lepton, `PercentAtMax` fest, `Wall`, `Wood`, `Sparky`, `Fire`, `Conventional`, `Rocker` bool, `InfDeath` int | Wie oben | `AnimList` uses only `rules_set` |
 | TechnoType | `BuildTime`-class multipliers fixed | Computed on demand |  |
@@ -1265,7 +1265,7 @@ Ares- und Phobos-Schlüssel müssen noch klassifiziert werden.
 
 Globale Regelreferenz (Art 4) für Szenario und globalen Status.
 
-| Eigentum | Wert | Zugriff | Kunde | Stufe |
+| Eigentum | Wert | Zugriff | Client | Stufe |
 | --- | --- | --- | --- | --- |
 | `Frame` | int | R | alle | v1 |
 | `Difficulty` | Aufzählung `Difficulty` | R | alle | v1 |
@@ -1307,7 +1307,7 @@ Der Clientzugriff ist `sim` für Trigger, Tags und Teams und `own` für Superwaf
 <a id="710-client-nodes"></a>
 ### 7.10 Client-Knoten
 
-Referenzen nur für Kunden, beschreibbar mit `client_set` und `client_set_bytes`. Sie haben keine Simulationsdarstellung.
+Referenzen nur für Clients, beschreibbar mit `client_set` und `client_set_bytes`. Sie haben keine Simulationsdarstellung.
 
 **Knotenarten** (`NodeKind`). Version 1 kann `Text`, `Button`, `Row`, `Column`, `Image`, `Bar` und `List` erstellen. Nur INI erstellt ein `CameoGrid`: Module können es finden und lesen und seine gemeinsamen Eigenschaften und `ItemTooltips` schreiben, und `client_node_create(CameoGrid)` gibt `Unsupported` zurück. Koordinaten sind Seitenleistenpixel in der Seitenleiste und Bildschirmpixel im Schlachtfeld und Overlay.
 
@@ -1329,12 +1329,12 @@ Referenzen nur für Kunden, beschreibbar mit `client_set` und `client_set_bytes`
 | --- | --- | --- | --- |
 | `Name` | Zeichenfolge | Alle | Schreibgeschützter Name für `client_node_find`. Für einen `veraui.ini`-Knoten der Teilname nach dem Layout-Präfix im Abschnittsnamen |
 | `Label` | Zeichenfolge | `Text`, `Button`, `Decoration` | Name oder Literal des CSF-Eintrags. Zeigt den CSF-Eintrag an, falls vorhanden, andernfalls den Literaltext |
-| `Art` | Zeichenfolge | `Button`, `Image`, `Decoration` | Bildname, namentlich aufgelöst; Die Engine entscheidet über das Format |
+| `Art` | Zeichenfolge | `Button`, `Image`, `Decoration` | Bildname, namentlich aufgelöst; die Engine entscheidet über das Format |
 | `X`, `Y`, `Width`, `Height` | int | Alle | Pixel |
 | `Hold` | enum `Hold` | All |  |
 | `Gap` | int | `Row`, `Column` | Abstand zwischen Teilen in Pixel |
 | `Visible` | bool | All |  |
-| `Enabled` | bool | `Button`, `List` | erzeugt |
+| `Enabled` | bool | `Button`, `List` | Bei 0 deaktiviert gezeichnet und erzeugt kein `Click` |
 | `Dismissable` | bool | Alle | Wenn 1 und sichtbar, gibt ein Mausdruck außerhalb des Knotens oder Esc `Dismiss` aus und verbraucht den Druck, bevor er die Karte erreicht |
 | `Clickable` | bool | Alle | 1 sendet `Click`. INI `Button` ist standardmäßig auf 1, andere Arten auf 0 |
 | `Hoverable` | bool | Alle | 1 sendet `Hover` |
@@ -1358,7 +1358,7 @@ Referenzen nur für Kunden, beschreibbar mit `client_set` und `client_set_bytes`
 | `Value` | `Credits`, `Power`, `Drain`, `Name`, `Time`, `Kills`, `Losses` |
 | `Tab`, `Columns`, `Rows` | Cameo-Gitter |
 
-**Globale Kundenreferenzen** (Art 6)
+**Globale Clientsreferenzen** (Art 6)
 
 | Referenz | Eigentum | Wert | Zugriff | Stufe |
 | --- | --- | --- | --- | --- |
@@ -1393,11 +1393,11 @@ Referenzen nur für Kunden, beschreibbar mit `client_set` und `client_set_bytes`
 | 12 | `TeamType` | KI-Teamtyp |
 | 13 | `ScriptType` | Teamskript |
 | 14 | `AiTrigger` | KI-Trigger |
-| 15 | `Variable` | zurück |
-| 16 | `Notify` | zurück |
-| 17 | `ModuleAction` | zurück |
+| 15 | `Variable` | Variable (`vera.vars`). Die Präfixe `mod.` und `map.` adressieren den anderen Ursprung. Gibt die Variablen-ID zurück |
+| 16 | `Notify` | Benachrichtigung (`vera.notify`). Gibt den FNV-1a-Hash des kleingeschriebenen Namens zurück |
+| 17 | `ModuleAction` | Modulaktion oder Entscheidungsbearbeiter in den `vera.actions` dieses Moduls. Keine Präfixe. Gibt den Dispatch-Schlüssel zurück |
 | 18 | `String` | Zeichenfolgen, die die Engine bereits auf jeder Maschine identisch bereithält: von `string` zurückgegebene Zeichenfolgen, Eigenschaften, Musik, EVA-Namen, Kartentrigger und Tag-IDs. `NotFound` falls nicht vorhanden. Erstellt keine Zeichenfolgen. Die Simulation sucht niemals nach CSF- oder Übersetzungstabellen: CSF-Eintragsnamen werden unverändert als Textargumente übergeben und `lookup` prüft nicht, ob sie vorhanden sind. |
-| 19 | `Property` | zurück |
+| 19 | `Property` | Eigenschaftsname. Gibt die Eigenschafts-ID zurück |
 | 20 | `EventKind` | Name der Ereignisart |
 | 21 | `ActionKind` | Name der Aktionsart |
 | 22 | `Hotkey` | Von diesem Modul (Client) registrierter Hotkey |
@@ -1406,7 +1406,7 @@ Referenzen nur für Kunden, beschreibbar mit `client_set` und `client_set_bytes`
 <a id="82-search-scopes-find"></a>
 ### 8.2 Suchbereiche (`find`)
 
-| # | Geltungsbereich | Ergebnis | Bestellen | Kunde |
+| # | Geltungsbereich | Ergebnis | Bestellen | Client |
 | --- | --- | --- | --- | --- |
 | 0 | `Objects` | Einheiten-, Gebäude- und Projektilgriffe | Erstellungssequenz | gesehen |
 | 1 | `Houses` | Hausgriffe | Befehl der Hausanordnung | alle |
@@ -1430,7 +1430,7 @@ Wenn Zahlen weggelassen werden, weist die Schnittstellendefinition Werte in der 
 | 3 | `Scope` (Variable) | 0 `Global`, 1 `House`, 2 `Object` |
 | 4 | `VarTarget` (Filterklauselvariable) | 0 `Global`, 1 `Subject`, 2 `Other`, 3 `House`. Abfragen akzeptieren nur 0 und 1 |
 | 5 | `Visibility` (Variable) | 0 `Private`, 1 `Allies`, 2 `InSight` (nur Objektbereich), 3 `Public` |
-| 6 | `Source` | eines Modifikators |
+| 6 | `Source` | 0 `Mod`, 1 `Map`, 2 `PhobosEffect` (reserviert, in Version 1 nicht erzeugt), 3 `Behavior` (INI-Verhalten): der `Origin` eines Modifikators |
 | 7 | `Table` (`has_kind`) | 0 Ereignisart, 1 Aktionsart, 2 Eigenschaft, 3 Namensart, 4 Suchbereich, 5 Knotenart, 6 Client-Ereignisart, 7 Client-Aktionsart, 8 andere Aufzählung (`id` ist die Aufzählungsnummer in 8,3 mal 256 plus dem Wert) |
 | 8 | `Mission` | 0 `Sleep`, 1 `Attack`, 2 `Move`, 3 `QMove`, 4 `Retreat`, 5 `Guard`, 6 `Sticky`, 7 `Enter`, 8 `Capture`, 9 `Eaten`, 10 `Harvest`, 11 `AreaGuard`, 12 `Return`, 13 `Stop`, 14 `Ambush`, 15 `Hunt`, 16 `Unload`, 17 `Sabotage`, 18 `Construction`, 19 `Selling`, 20 `Repair`, 21 `Rescue`, 22 `Missile`, 23 `Harmless`, 24 `Open`, 25 `Patrol`, 26 `ParadropApproach`, 27 `ParadropOverfly`, 28 `Deliberate` (INI-Name `Wait`), 29 `AttackMove`, 30 `SpyplaneApproach`, 31 `SpyplaneOverfly`. `None` = 255. Zahlen entsprechen dem Kartenformat |
 | 9 | `Relation` | 0 `Self`, 1 `Ally`, 2 `Enemy`, 3 `Neutral` (Zivil- oder Passivhaus) |

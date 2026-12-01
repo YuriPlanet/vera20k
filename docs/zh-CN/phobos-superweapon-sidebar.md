@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-使用`--features phobos` 进行构建，并在`uimd.ini` 中设置`[Sidebar] SuperWeaponSidebar=yes`，以将超级武器客串放置在左边缘列中，如C&C3。默认为`no`。
+使用`--features phobos` 进行构建，并在`uimd.ini` 中设置`[Sidebar] SuperWeaponSidebar=yes`，以将超级武器图标放置在左边缘列中，如C&C3。默认为`no`。
 
 ```ini
 [Sidebar]
@@ -21,7 +21,7 @@ SuperWeaponSidebar.Max=0            ; first-column cap, 0 derives it from resolu
 SuperWeaponSidebar.MaxColumns=      ; column cap, default unlimited
 ```
 
-`Interval` 添加到固定的 60 像素浮雕宽度以形成列背景宽度。 `CameoHeight - 48`是客串之间的差距。 `Max` 被固定到 `(screen height - 96) / CameoHeight`，源的 96 像素垂直保留。
+`Interval` 添加到固定的 60 像素图标宽度以形成列背景宽度。 `CameoHeight - 48`是图标之间的差距。 `Max` 被固定到 `(screen height - 96) / CameoHeight`，源的 96 像素垂直保留。
 
 在`rulesmd.ini`中：
 
@@ -59,9 +59,9 @@ SW.AITargeting.Constraints=             ; overrides the mode's default gate
 SuperWeaponSidebar.RequiredSignificance=0 ; integer, default 0
 ```
 
-仅显示带有 `Significance >= RequiredSignificance` 的超级武器。使用`SuperWeaponSidebarKeysEnabled=yes`，第一列的前十个客串获得位置命令`FireTacticalSW1..10`；指定的键会替换浮雕上的现成文本。使用`TXT_FIRE_TACTICAL_SW_XX` 和`TXT_FIRE_TACTICAL_SW_XX_DESC` 对其进行本地化（`%d` 接收1..10），并使用`TXT_TOGGLE_SW_SIDEBAR` 和`TXT_TOGGLE_SW_SIDEBAR_DESC` 进行切换。
+仅显示带有 `Significance >= RequiredSignificance` 的超级武器。使用`SuperWeaponSidebarKeysEnabled=yes`，第一列的前十个图标获得位置命令`FireTacticalSW1..10`；指定的键会替换图标上的现成文本。使用`TXT_FIRE_TACTICAL_SW_XX` 和`TXT_FIRE_TACTICAL_SW_XX_DESC` 对其进行本地化（`%d` 接收1..10），并使用`TXT_TOGGLE_SW_SIDEBAR` 和`TXT_TOGGLE_SW_SIDEBAR_DESC` 进行切换。
 
-列无法容纳的超级武器保留其普通的右侧栏客串。单击左侧浮雕使用与右侧浮雕相同的启动/选择路径和声音；右键单击清除选定的超级武器。单击切换按钮会折叠或展开列并播放 GUI 主按钮声音，并且折叠状态会在保存时覆盖本地侧边栏信封。将鼠标悬停在浮雕上会绘制工具提示颜色的单像素轮廓以及与右侧浮雕相同的名称/成本工具提示。当游戏玩Ares ([Ares](ares.md)) 时，`SidebarPCX=` 图像取代了 SHP 客串，而带有 `SW.UseAITargeting=yes` 的超级武器，其 `SW.AITargeting.Constraints` 失败后会变暗并拒绝发射，位于左侧，一旦可以发射，则位于右侧。
+列无法容纳的超级武器保留其普通的右侧栏图标。单击左侧图标使用与右侧图标相同的启动/选择路径和声音；右键单击清除选定的超级武器。单击切换按钮会折叠或展开列并播放 GUI 主按钮声音，并且折叠状态会在保存时覆盖本地侧边栏信封。将鼠标悬停在图标上会绘制工具提示颜色的单像素轮廓以及与右侧图标相同的名称/成本工具提示。当游戏玩Ares ([Ares](ares.md)) 时，`SidebarPCX=` 图像取代了 SHP 图标，而带有 `SW.UseAITargeting=yes` 的超级武器，其 `SW.AITargeting.Constraints` 失败后会变暗并拒绝发射，位于左侧，一旦可以发射，则位于右侧。
 
 左侧边栏以本机屏幕像素布局，因此客户端的边栏大小不会缩放或调整其大小。键盘设置页面仅在`SuperWeaponSidebarKeysEnabled=yes`时列出`FireTacticalSW1..10`，仅在`ToggleSuperWeaponSidebarKeyEnabled=yes`时列出切换命令。
 
@@ -82,10 +82,10 @@ Phobos 的“独家超级武器侧栏”归功于 Phobos `CREDITS.md` 中的 **N
 
 ## 残差
 
-- Ares 约束拒绝会播放客串咔嗒声，但不显示 `Message.CannotFire` 线；仅保留发射。
+- Ares 约束拒绝会播放图标咔嗒声，但不显示 `Message.CannotFire` 线；仅保留发射。
 - 允许单击 `SW.UseAITargeting=yes` 类型时，可以在任一侧栏上选择它进行手动定位。 Phobos 的 `LaunchSuper` 和 Ares 的右侧栏点击钩 (10034EB7..10034EE4) 相反，会立即向细胞 Ares 的 AI 瞄准选择发射它。
-- Phobos用 `DARKEN.SHP` 和变暗闪光使浮雕变暗；左侧边栏将浮雕的颜色减半。
+- Phobos用 `DARKEN.SHP` 和变暗闪光使图标变暗；左侧边栏将图标的颜色减半。
 - VERA 从未写入众议院的第二个防御单元 (+0x54F8)，因此 `defensive_cell_set` 总是拒绝，而 `defensive_cell_clear` 从不这样做。
-- 在没有 Ares 的游戏中，Phobos 构建不会读取 Phobos 自己的 `SidebarPCX`、`Money.Amount` 和 `SW.UseAITargeting` 副本：左侧边栏绘制 SHP 客串，永远不会为了钱而变暗，并启动没有 Ares 的 Phobos 拒绝的 `SW.UseAITargeting` 类型。
+- 在没有 Ares 的游戏中，Phobos 构建不会读取 Phobos 自己的 `SidebarPCX`、`Money.Amount` 和 `SW.UseAITargeting` 副本：左侧边栏绘制 SHP 图标，永远不会为了钱而变暗，并启动没有 Ares 的 Phobos 拒绝的 `SW.UseAITargeting` 类型。
 - Phobos 从 `RULESMD.INI` 读取两个 `[GlobalControls]` 开关一次； VERA 从每个场景的分层规则中读取它们。
-- 左侧边栏悬停在没有艺术品的浮雕上，仍然显示工具提示和轮廓，与没有艺术品的本机按钮的存在相匹配。
+- 将鼠标悬停在左侧边栏中无美术图的图标上，仍会显示工具提示和轮廓，与没有美术图的原生按钮的存在相符。

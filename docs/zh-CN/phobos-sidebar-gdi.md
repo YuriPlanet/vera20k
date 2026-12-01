@@ -15,7 +15,7 @@ lang: zh-CN
 Sidebar.GDIPositions=         ; boolean
 ```
 
-`[Sides]`中的第一面默认为`yes`（GDI位置）；每一方默认为 `no`（NOD 位置），与 Phobos `SideExt` 的构造函数 `ArrayIndex == 0` 匹配。该按键仅更改选项卡、浮雕、修复/销售、顶部按钮、滚动条和电源栏坐标；侧面的 SIDE MIX 艺术和镀铬高度仍然遵循侧面主题。
+`[Sides]`中的第一面默认为`yes`（GDI位置）；每一方默认为 `no`（NOD 位置），与 Phobos `SideExt` 的构造函数 `ArrayIndex == 0` 匹配。该按键仅更改选项卡、图标、修复/销售、顶部按钮、滚动条和电源栏坐标；侧面的 SIDE MIX 艺术和镀铬高度仍然遵循侧面主题。
 
 来源：`SideExt::Sidebar_GDIPositions` 和 `SideExt::Initialize` (`src/Ext/Side/Body.cpp`)； `src/Ext/Side/Hooks.SidebarGDIPositions.cpp` 中的钩子 `0x534FA7` (`Prep_For_Side`)、`0x652EAB` (雷达)、`0x6A5090`/`0x6A51E9` (侧边栏位置/GUI) 和 `0x63FB5D`/`0x6403DF` (电源栏)。
 

@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-当游戏玩 Ares 时，每个构建都会采用这些钩子 ([Ares](ares.md))；其他游戏保留下面指定的每个库存路径。本页涵盖`Ext/Building/Hooks.cpp`、`Hooks.Foundation.cpp`、`Ext/House/*.cpp`、`Ext/HouseType/Hooks.cpp`、`Ext/Infantry/*.cpp` 和`Ext/SWType/Hooks.cpp` 的钩子。最后的表格给出了每个人的性格；挂钩其他页面已经将显示描述为“较早移植”。
+当游戏玩 Ares 时，每个构建都会采用这些钩子 ([Ares](ares.md))；其他游戏保留下面指定的每个原版路径。本页涵盖`Ext/Building/Hooks.cpp`、`Hooks.Foundation.cpp`、`Ext/House/*.cpp`、`Ext/HouseType/Hooks.cpp`、`Ext/Infantry/*.cpp` 和`Ext/SWType/Hooks.cpp` 的钩子。最后的表格给出了每个人的性格；挂钩其他页面已经将显示描述为“较早移植”。
 
 ```ini
 [MyYard]                     ; BuildingType
@@ -24,11 +24,11 @@ AllowParallelAIQueues=no         ; a computer house builds in one factory per ca
 
 ## AI基地计划、团队和制作
 
-基本计划复制整个优先级列表（0x505B58、0x505C34），并且在计划防御时，在任何绘制之前用防御节点填充少于四个的列表（10023B30、0x505CF1）。除非设置了难度`AllowBypassBuildLimit`，否则特遣队条目仅在其类型`BuildLimit`为整个条目留出空间时才允许进入工厂；否则它将采用招募路径（100240D0，0x50965E）。单位、步兵和飞机选择者根据`FillEarliestTeamProbability`绘制`RandomRanged(0, 99)`，而不是库存`RandomRanged(0, 0x7FFFFFFE)`阈值，收割机分支比较签名的TechLevels（HouseExt::GetTypeToProduce 100216A0，钩子0x4FEA60、0x4FEEE0、0x4FF210）。对`MultiplayPassive`房子的愤怒在战役之外被忽略（10023FB0，0x504796）。施工场的队列更新也会刷新防御带（10025100，0x509140）。
+基本计划复制整个优先级列表（0x505B58、0x505C34），并且在计划防御时，在任何绘制之前用防御节点填充少于四个的列表（10023B30、0x505CF1）。除非设置了难度`AllowBypassBuildLimit`，否则特遣队条目仅在其类型`BuildLimit`为整个条目留出空间时才允许进入工厂；否则它将采用招募路径（100240D0，0x50965E）。单位、步兵和飞机选择者根据`FillEarliestTeamProbability`绘制`RandomRanged(0, 99)`，而不是原版`RandomRanged(0, 0x7FFFFFFE)`阈值，收割机分支比较签名的TechLevels（HouseExt::GetTypeToProduce 100216A0，钩子0x4FEA60、0x4FEEE0、0x4FF210）。对`MultiplayPassive`房子的愤怒在战役之外被忽略（10023FB0，0x504796）。施工场的队列更新也会刷新防御带（10025100，0x509140）。
 
-玩家完成的建筑等待着动力工厂。仅当 `FindFactory(1, 1)` 找到一个时，它的浮雕才显示“就绪”，否则绘制为仍在构建（100251D0，0x6A9822）。结构和防御选项卡热键询问 `FindFactory(0, 1)` (10025150, 10025130; 0x535DB6, 0x535E76)，因此它们不会放置任何东西。客串点击询问 `HouseExt::FindFactory(owner, type, 0, 1, 0, 1)` (10025170, 0x6AB312)。当只有没有电源或停用的工厂适合时，点击结束时没有放弃，也没有 EVA。当根本不适合时，它就会放弃股票并“无法遵守”。
+玩家完成的建筑等待着动力工厂。仅当 `FindFactory(1, 1)` 找到一个时，它的图标才显示“就绪”，否则绘制为仍在构建（100251D0，0x6A9822）。结构和防御选项卡热键询问 `FindFactory(0, 1)` (10025150, 10025130; 0x535DB6, 0x535E76)，因此它们不会放置任何东西。图标点击询问 `HouseExt::FindFactory(owner, type, 0, 1, 0, 1)` (10025170, 0x6AB312)。当只有没有电源或停用的工厂适合时，点击结束时没有放弃，也没有 EVA。当根本不适合时，它就会放弃原版并“无法遵守”。
 
-使用`AllowParallelAIQueues=no`，计算机室一次开始在每个类别（建筑物、步兵、车辆、船舶、飞机）的一座工厂建筑中进行生产：第一个尝试的人会占用该房屋的插槽，即使太穷而无法启动，而其他任何人都会等待（10024E00，0x4502F4）。当一个单位、步兵或飞机退出时（0x444119、0x444131、0x443CCA）、当工厂放弃其产品（0x4CA07A）或当建筑物被拆除（Ares'`AnnounceInvalidPointer`、0x7258D0）时，该插槽会释放。放置的结构保留了建筑物槽位：建筑物出口的钩子（0x44531F）永远不会到达，因为出口在开始时将房屋的建筑物选择设置为-1（0x444F3F），然后在钩子（0x44531B）之前进行比较失败。该键默认为 yes，这将保持库存并行生产。这是Phobos禁止阅读的同一个门（[phobos-parallel-ai-queues.md](phobos-parallel-ai-queues.md)），因此两人从不在一场游戏中行动并共享房子的插槽（`sim::ai_base_building`）。
+使用`AllowParallelAIQueues=no`，电脑阵营一次开始在每个类别（建筑物、步兵、车辆、船舶、飞机）的一座工厂建筑中进行生产：第一个尝试的人会占用该房屋的插槽，即使太穷而无法启动，而其他任何人都会等待（10024E00，0x4502F4）。当一个单位、步兵或飞机退出时（0x444119、0x444131、0x443CCA）、当工厂放弃其产品（0x4CA07A）或当建筑物被拆除（Ares'`AnnounceInvalidPointer`、0x7258D0）时，该插槽会释放。放置的结构保留了建筑物槽位：建筑物出口的钩子（0x44531F）永远不会到达，因为出口在开始时将房屋的建筑物选择设置为-1（0x444F3F），然后在钩子（0x44531B）之前进行比较失败。该键默认为 yes，这将保持原版并行生产。这是Phobos禁止阅读的同一个门（[phobos-parallel-ai-queues.md](phobos-parallel-ai-queues.md)），因此两人从不在一场游戏中行动并共享房子的插槽（`sim::ai_base_building`）。
 
 ## 建筑物
 
@@ -40,7 +40,7 @@ InfDeath 表的动画（InfantryExplode、FlamingInfantry、the electrocution an
 
 ## 超级武器
 
-Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计算机房（10034C70，0x4FAF2A）。 AI 的攻击性 SW 目标扫描会跳过隐形物体，而不会绘制它们（10034C50，0x50CFAA）。
+Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电脑阵营（10034C70，0x4FAF2A）。 AI 的攻击性 SW 目标扫描会跳过隐形物体，而不会绘制它们（10034C50，0x50CFAA）。
 
 ## 已经同等
 
@@ -49,7 +49,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 ## 残差
 
 - 存储点（0x44D755、0x709B4E；ares-tiberium.md）。存储本身移植到`sim::ares_tiberium_storage`。
-- Doggie（0x51F628、0x518CB3、0x51ABD7、0x5200C1）、`DeathAnims=` 所有者（0x51849A）、Mission_Guard 的 SW 门（0x449716）和 ICBM 箱的 Ares Nuke 类型（0x6CEEB0）：在零售数据上处于休眠状态。
+- Doggie（0x51F628、0x518CB3、0x51ABD7、0x5200C1）、`DeathAnims=` 所有者（0x51849A）、Mission_Guard 的 SW 门（0x449716）和 ICBM 箱的 Ares Nuke 类型（0x6CEEB0）：在原版数据上处于休眠状态。
 - 演示和输入：`Message.SilosNeeded` (0x4F8C23)、Money SW 工具提示 (0x6A932B)、观察条 (0x6AA0CA、0x6AA164)、两栖水声 (0x51D799) 和Phobos外子弹动画的 MakeInfantryOwner (0x469C4E)。
 - 驻守（0x51DF38、0x51DFFD、0x518434）。
 
@@ -241,7 +241,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `553D06` | LoadProgressMgr_Draw_LSBrief | `1001DF70` | 较早移植 |
 | `69B670` | HTExt_PickRandom_AI | `1001DD30` | 等价：加权AI随机国家 |
 | `69B774` | HTExt_PickRandom_Human | `1001DD50` | 等效：加权人类随机国家 (`skirmish_session`) |
-| `6AA0CA` | StripClass_Draw_DrawObserverBackground | `1001E160` | 剩余：观察者脱衣舞艺术（ares-country-presentation.md：仅限库存图片） |
+| `6AA0CA` | StripClass_Draw_DrawObserverBackground | `1001E160` | 剩余：观察者脱衣舞艺术（ares-country-presentation.md：仅限原版图片） |
 | `6AA164` | StripClass_Draw_DrawObserverFlag | `1001E1E0` | 残差：观察者带标志（相同） |
 | `72B690` | LoadScreenPal_Load | `1001E0E0` | 较早移植 |
 | `752B70` | 玩嘲讽 | `1001E130` | 先前移植（File.Taunt） |
@@ -250,9 +250,9 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
-| `469C4E` | BulletClass_DetonateAt_DamageAnimSelected | `10025C90` | 残留：Phobos之外的子弹伤害动画 MakeInfantryOwner（休眠：没有零售 AnimList 动画具有 MakeInfantry）；其 -15 ZAdjust 等于 Explosion_Z_Adjust |
+| `469C4E` | BulletClass_DetonateAt_DamageAnimSelected | `10025C90` | 残留：Phobos之外的子弹伤害动画 MakeInfantryOwner（休眠：没有原版 AnimList 动画具有 MakeInfantry）；其 -15 ZAdjust 等于 Explosion_Z_Adjust |
 | `5183DE` | InfantryClass_ReceiveDamage_InfantryVirus1 | `10025EF0` | 移植：paradrop InfantryVirus 所有者，不保留 SpawnsParticle (`emit_inline_virus_particle`) |
-| `51849A` | InfantryClass_ReceiveDamage_DeathAnim | `10025D60` | 剩余：`DeathAnims=` 所有者：库存 DeathAnims 梯级未移植（零售时处于休眠状态） |
+| `51849A` | InfantryClass_ReceiveDamage_DeathAnim | `10025D60` | 剩余：`DeathAnims=` 所有者：原版 DeathAnims 梯级未移植（原版时处于休眠状态） |
 | `518575` | InfantryClass_ReceiveDamage_InfantryVirus1 | `10025EF0` | 移植：非人类步兵病毒所有者，相同 |
 | `5185C8` | InfantryClass_ReceiveDamage_InfDeath | `10025DE0` | 较早移植 |
 | `518698` | InfantryClass_ReceiveDamage_Anims | `10025D20` | ported: InfantryExplode owner (`InfantryDeathPostlude::commit`) |
@@ -289,7 +289,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 |---|---|---|---|
 | `518CB3` | InfantryClass_ReceiveDamage_Doggie | `10025AD0` | 残留：狗狗受伤时恐慌（休眠） |
 | `51ABD7` | InfantryClass_SetDestination_Doggie | `10025B00` | 残差：狗狗站起来动（休眠） |
-| `51F628` | InfantryClass_Guard_Doggie | `10025960` | 残留：小狗坐在泰矿上（休眠：无零售`Doggie=yes`） |
+| `51F628` | InfantryClass_Guard_Doggie | `10025960` | 残留：小狗坐在泰矿上（休眠：无原版`Doggie=yes`） |
 | `5200C1` | InfantryClass_UpdatePanic_Doggie | `10025B50` | 残留物：小狗对泰矿的恐慌（休眠） |
 
 ### 步兵/Hooks.Saboteur.cpp
@@ -307,11 +307,11 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 |---|---|---|---|
 | `43BE50` | BuildingClass_DTOR_HasAnySW | `10034980` | equivalent: the destructor's Update_Owned_Supers already uses `provided_supers` (`world::lifecycle`) |
 | `4463F0` | BuildingClass_Place_SuperWeaponAnimsA | `10034A60` | 较早移植 |
-| `44656D` | BuildingClass_Place_SuperWeaponAnimsB | `10034AE0` | 等效：跳过库存第二个循环 (`open_super_weapon_anims`) |
+| `44656D` | BuildingClass_Place_SuperWeaponAnimsB | `10034AE0` | 等效：跳过原版第二个循环 (`open_super_weapon_anims`) |
 | `4468F4` | BuildingClass_Place_AnnounceSW | `100349D0` | 较早移植 |
-| `449716` | BuildingClass_Mi_Guard_HasFirstSW | `100349B0` | 残留：Mission_Guard 的 SuperWeapon 门未移植（休眠：零售中没有武装 SW 建筑） |
+| `449716` | BuildingClass_Mi_Guard_HasFirstSW | `100349B0` | 残留：Mission_Guard 的 SuperWeapon 门未移植（休眠：原版中没有武装 SW 建筑） |
 | `450F9E` | BuildingClass_ProcessAnims_SuperWeaponsA | `10034AF0` | 较早移植 |
-| `451132` | BuildingClass_ProcessAnims_SuperWeaponsB | `10034B60` | 等效：跳过库存第二遍 |
+| `451132` | BuildingClass_ProcessAnims_SuperWeaponsB | `10034B60` | 等效：跳过原版第二遍 |
 | `457630` | BuildingClass_SWAvailable | `10034BB0` | 较早移植 |
 | `457690` | BuildingClass_SW2Available | `10034B70` | 较早移植 |
 | `4AC20C` | DisplayClass_LeftMouseButtonUp | `10034BF0` | ported: with the Ares superweapons on, an Ares action names the armed type, a stock action names it only when it is the armed type's `Action=`, and anything else names none (`commands::special_place_type`) |
@@ -338,6 +338,6 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `6CC2B0` | SuperClass_NameReadiness | `100356A0` | 较早移植 |
 | `6CC390` | SuperClass_Launch | `100355C0` | 较早移植 |
 | `6CEE96` | SuperWeaponTypeClass_FindIndex | `10035A20` | 等效：自定义 SW `Type=` 名称在 SuperWeaponType 读取器中解析 |
-| `6CEEB0` | SuperWeaponTypeClass_FindFirstOfAction | `100359A0` | 剩余：ICBM 板条箱还带有Ares核型 SW（休眠：零售 NukeSpecial 具有 Action=Nuke） |
+| `6CEEB0` | SuperWeaponTypeClass_FindFirstOfAction | `100359A0` | 剩余：ICBM 板条箱还带有Ares核型 SW（休眠：原版 NukeSpecial 具有 Action=Nuke） |
 | `6CEF84` | SuperWeaponTypeClass_GetAction | `10035A40` | 较早移植 |
 | `6D49D1` | TacticalClass_Draw_TimerVisibility | `10035A80` | ported: `SW.TimerVisibility` (`AresSuperWeaponPresentation`) through IsTimerVisible `10032E80` (`sim::superweapon::ares_timer_visible`), asked before the timer lines (`app/presentation/super_timers.rs`) |

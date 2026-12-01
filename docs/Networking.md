@@ -1356,10 +1356,8 @@ reason 1; `lan-0xbb-join-timeout-return` sends no answer and waits out the norma
 600 × 16 ms join timer.
 
 After building the normal app with `--profile fast`, run the host with
-`--shell-capture lan-live-host --width 800 --height 600 --cursor-x 400
---cursor-y 300 --output <new-host-directory> --lan-bind 127.0.0.1:32100
---lan-peer 127.0.0.1:32110`. Run the guest with `lan-live-guest`, a separate output
-directory, and the bind/peer endpoints exchanged. The output manifest's
+`--shell-capture lan-live-host --width 800 --height 600 --cursor-x 400 --cursor-y 300 --output <new-host-directory> --lan-bind 127.0.0.1:32100
+--lan-peer 127.0.0.1:32110`. Run the guest with `lan-live-guest`, a separate output directory, and the bind/peer endpoints exchanged. The output manifest's
 `lan.rounds[n].runtime.native_checksums` records per-frame checksums for each
 round. The live targets drive real Move/Stop input, results, a rematch in the
 host's reopened room and Main Menu return across two games.
@@ -1374,8 +1372,7 @@ The second round still uses `--lan-map`. Each round records `setup_catalog`
 before loading and `gameplay_rules` afterward, so the comparison can confirm
 that the history changed the first world and that its choices were then cleared.
 
-`sim-bench --state-isolation-report <new.json> --map XMP03T4.MAP --seed 73
---client-timing --isolation-mode wol --isolation-humans 1 --computers 1`
+`sim-bench --state-isolation-report <new.json> --map XMP03T4.MAP --seed 73 --client-timing --isolation-mode wol --isolation-humans 1 --computers 1`
 provides the complementary headless comparison. Run it in separate processes,
 first without a history, then with one or more `--prior-map <map>` arguments.
 Equal `target` values cover the Rules owner, world construction and every
@@ -1471,13 +1468,11 @@ match as in gamemd. After the shared 300-frame prefix each writes
 `<output>.prefix.json` and waits for its peer's damaged FRAMEINFO checksum; each must
 then get the out-of-sync dialog, press Stop and come back to the settled LAN lobby. The
 `lan-fault-proxy` tool does the damage and is absent from game builds; build it with
-`python -m tools.cargo_run -- build --profile fast -p vera20k-core --features
-test-support --bin lan-fault-proxy`. Start it first with `--host-proxy
+`python -m tools.cargo_run -- build --profile fast -p vera20k-core --features test-support --bin lan-fault-proxy`. Start it first with `--host-proxy
 127.0.0.1:32120 --guest-proxy 127.0.0.1:32130 --host 127.0.0.1:32100 --guest
 127.0.0.1:32110 --timeout 1800`, then the host with `--lan-bind 127.0.0.1:32100
 --lan-peer 127.0.0.1:32130` and the guest with `--lan-bind 127.0.0.1:32110 --lan-peer
-127.0.0.1:32120`, so each player reaches the other only through the proxy. Once both
-prefix files exist, write `ARM` and a newline to the proxy's standard input: it then
+127.0.0.1:32120`, so each player reaches the other only through the proxy. Once both prefix files exist, write `ARM` and a newline to the proxy's standard input: it then
 flips one bit of the checksum in the next command-free FRAMEINFO each way and passes
 every other datagram unchanged. Write `STOP` after both captures finish. The proxy
 prints one JSON line per step on standard output, and exits with an error if armed

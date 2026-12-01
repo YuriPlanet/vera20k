@@ -44,18 +44,18 @@ Ein Super, der nach Fire_SW (ClickFire abgelehnt) noch aufgeladen ist, alarmiert
 
 ## Bereits gleichwertig
 
-Benutzerdefinierte Fundamente nutzen bereits ihre gesamten Zellenlisten, die exakte Deduplizierung abgedeckter Zellen, ihre eigene Breite und Radarform sowie unbegrenzte Platzierungsvorschauen. Das Ländermenü hat keine Obergrenze von 0,9 und die Zufallsauswahl verwendet die Ares-Gewichte. eine fehlende Werft oder Basiseinheit wird behandelt; FindBuildable ist der bestehende Kandidatentest; Die zweite SuperWeapon-Animation ist erfolgreich und das Super-Update des Zerstörers stimmt überein. Kampagne GameOptions hält SuperWeapons an. Der Code zitiert jeden Hook.
+Benutzerdefinierte Fundamente nutzen bereits ihre gesamten Zellenlisten, die exakte Deduplizierung abgedeckter Zellen, ihre eigene Breite und Radarform sowie unbegrenzte Platzierungsvorschauen. Das Ländermenü hat keine Obergrenze von 0,9 und die Zufallsauswahl verwendet die Ares-Gewichte. eine fehlende Werft oder Basiseinheit wird behandelt; FindBuildable ist der bestehende Kandidatentest; die zweite SuperWeapon-Animation ist erfolgreich und das Super-Update des Zerstörers stimmt überein. Kampagne GameOptions hält SuperWeapons an. Der Code zitiert jeden Hook.
 
 ## Reste
 
 - Die Speicher-Pips (0x44D755, 0x709B4E; ares-tiberium.md). Der Speicher selbst ist in `sim::ares_tiberium_storage` portiert.
-- Doggie (0x51F628, 0x518CB3, 0x51ABD7, 0x5200C1), Besitzer von `DeathAnims=` (0x51849A), SW-Tor von Mission_Guard (0x449716) und der Ares-Nuke-Typ der Interkontinentalraketenkiste (0x6CEEB0): ruhend auf Einzelhandelsdaten.
+- Doggie (0x51F628, 0x518CB3, 0x51ABD7, 0x5200C1), Besitzer von `DeathAnims=` (0x51849A), SW-Tor von Mission_Guard (0x449716) und der Ares-Nuke-Typ der Interkontinentalraketenkiste (0x6CEEB0): ruhend auf Retail-Daten.
 - Präsentation und Eingabe: `Message.SilosNeeded` (0x4F8C23), der Money SW-Tooltip (0x6A932B), der Beobachterstreifen (0x6AA0CA, 0x6AA164), das amphibische Wassergeräusch (0x51D799) und der MakeInfantryOwner der Bullet-Animation außerhalb von Phobos (0x469C4E).
 - GarrisonedIn (0x51DF38, 0x51DFFD, 0x518434).
 
 ## Hakentisch
 
-Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; Der Code zitiert den Hook. Nicht zutreffend: Es existiert kein VERA-Gegenstück. Von der 3.0-DLL entfernte Hooks werden nicht aufgeführt.
+Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; der Code zitiert den Hook. Nicht zutreffend: Es existiert kein VERA-Gegenstück. Von der 3.0-DLL entfernte Hooks werden nicht aufgeführt.
 
 ### Building/Hooks.cpp
 
@@ -180,7 +180,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `44531F` | BuildingClass_KickOutUnit_BuildingType | `10024D80` | nicht anwendbar: nicht erreichbar, der Exit setzt die Auswahl, die der 0x44531B-Vergleich liest, auf -1 bei 0x444F3F |
 | `4502F4` | BuildingClass_Update_Factory | `10024E00` | ported: serial AI queues under `AllowParallelAIQueues=no` (`factory_ai::parallel_start_allowed`, `RuleSet::serial_ai_queues_act`) |
 | `4CA07A` | FactoryClass_AbandonProduction | `10024EE0` | ported: any factory's abandoned product frees its slot (`factory_lifecycle::settle_abandoned`) |
-| `509140` | HouseClass_Update_Factories_Queues | `10025100` | portiert: Das BuildingType-Update aktualisiert auch die Kampf-(Verteidigungs-)Warteschlange (`update_factory_queue`); Das Flag zum Neuzeichnen der Seitenleiste ist Präsentation |
+| `509140` | HouseClass_Update_Factories_Queues | `10025100` | portiert: Das BuildingType-Update aktualisiert auch die Kampf-(Verteidigungs-)Warteschlange (`update_factory_queue`); das Flag zum Neuzeichnen der Seitenleiste ist Präsentation |
 | `50B370` | HouseClass_ShouldDisableCameo | `10024F80` | portiert: ersetzt CheckBuildLimit für jeden Aufrufer (BuildLimitRemaining abzüglich der Warteschlange, das gehaltene Objekt wird einmal gezählt, das AirportBound-Limit geht weiter zu BuildLimit, einer verwendbaren Factory) |
 | `535DB6` | SetStructureTabCommandClass_Execute_Power | `10025150` | ported: the structure-tab hotkey asks a powered factory (`dispatch::ready_tab_factory`) |
 | `535E76` | SetDefenseTabCommandClass_Execute_Power | `10025130` | ported: the defense-tab hotkey asks a powered factory (`dispatch::ready_tab_factory`) |
@@ -250,9 +250,9 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
-| `469C4E` | BulletClass_DetonateAt_DamageAnimSelected | `10025C90` | Rest: Kugelschadensanim MakeInfantryOwner außerhalb von Phobos (ruhend: keine Einzelhandels-AnimList-Animation hat MakeInfantry); sein -15 ZAdjust entspricht Explosion_Z_Adjust |
+| `469C4E` | BulletClass_DetonateAt_DamageAnimSelected | `10025C90` | Rest: Kugelschadensanim MakeInfantryOwner außerhalb von Phobos (ruhend: keine Retail-AnimList-Animation hat MakeInfantry); sein -15 ZAdjust entspricht Explosion_Z_Adjust |
 | `5183DE` | InfantryClass_ReceiveDamage_InfantryVirus1 | `10025EF0` | portiert: Paradrop InfantryVirus-Besitzer, ohne SpawnsParticle gehalten (`emit_inline_virus_particle`) |
-| `51849A` | InfantryClass_ReceiveDamage_DeathAnim | `10025D60` | Rest: `DeathAnims=` Besitzer: Der Stock DeathAnims-Sprung ist nicht portiert (ruht im Einzelhandel) |
+| `51849A` | InfantryClass_ReceiveDamage_DeathAnim | `10025D60` | Rest: `DeathAnims=` Besitzer: Der Stock DeathAnims-Sprung ist nicht portiert (ruht im Retail) |
 | `518575` | InfantryClass_ReceiveDamage_InfantryVirus1 | `10025EF0` | portiert: NotHuman InfantryVirus-Besitzer, gleich |
 | `5185C8` | InfantryClass_ReceiveDamage_InfDeath | `10025DE0` | früher portiert |
 | `518698` | InfantryClass_ReceiveDamage_Anims | `10025D20` | ported: InfantryExplode owner (`InfantryDeathPostlude::commit`) |
@@ -260,7 +260,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `518755` | InfantryClass_ReceiveDamage_Anims | `10025D20` | portiert: Stromschlag-Animationsbesitzer |
 | `5187BB` | InfantryClass_ReceiveDamage_Anims | `10025D20` | portiert: InfantryHeadPop-Besitzer |
 | `518821` | InfantryClass_ReceiveDamage_Anims | `10025D20` | portiert: InfantryNuked Besitzer |
-| `51887B` | InfantryClass_ReceiveDamage_InfantryVirus2 | `10025F50` | portiert: InfantryVirus-Besitzer; Ein Aufrufertyp löscht das Konvertieren |
+| `51887B` | InfantryClass_ReceiveDamage_InfantryVirus2 | `10025F50` | portiert: InfantryVirus-Besitzer; ein Aufrufertyp löscht das Konvertieren |
 | `518A96` | InfantryClass_ReceiveDamage_InfantryMutate | `10025EB0` | portiert: InfantryMutate-Besitzer von MakeInfantryOwner |
 | `518B93` | InfantryClass_ReceiveDamage_Anims | `10025D20` | portiert: InfantryBrute Besitzer |
 | `6E232E` | ActionClass_PlayAnimAt | `10025C20` | portiert: TAction PlayAnimAt MakeInfantry Besitzer (`trigger_play_anim_at_waypoint`) |
@@ -289,7 +289,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 |---|---|---|---|
 | `518CB3` | InfantryClass_ReceiveDamage_Doggie | `10025AD0` | Rest: Hundepanik bei Verletzung (ruhend) |
 | `51ABD7` | InfantryClass_SetDestination_Doggie | `10025B00` | Rest: Doggie steht auf, um sich zu bewegen (ruhend) |
-| `51F628` | InfantryClass_Guard_Doggie | `10025960` | Rest: Hundesitz auf Tiberium (ruhend: kein Einzelhandel `Doggie=yes`) |
+| `51F628` | InfantryClass_Guard_Doggie | `10025960` | Rest: Hundesitz auf Tiberium (ruhend: kein Retail `Doggie=yes`) |
 | `5200C1` | InfantryClass_UpdatePanic_Doggie | `10025B50` | Rest: Hundepanik auf Tiberium (ruhend) |
 
 ### Infanterie/Haken.Saboteur.cpp
@@ -309,7 +309,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `4463F0` | BuildingClass_Place_SuperWeaponAnimsA | `10034A60` | früher portiert |
 | `44656D` | BuildingClass_Place_SuperWeaponAnimsB | `10034AE0` | Äquivalent: überspringt die zweite Standardschleife (`open_super_weapon_anims`) |
 | `4468F4` | BuildingClass_Place_AnnounceSW | `100349D0` | früher portiert |
-| `449716` | BuildingClass_Mi_Guard_HasFirstSW | `100349B0` | Rest: Das SuperWeapon-Tor von Mission_Guard ist nicht portiert (inaktiv: kein bewaffnetes SW-Gebäude im Einzelhandel) |
+| `449716` | BuildingClass_Mi_Guard_HasFirstSW | `100349B0` | Rest: Das SuperWeapon-Tor von Mission_Guard ist nicht portiert (inaktiv: kein bewaffnetes SW-Gebäude im Retail) |
 | `450F9E` | BuildingClass_ProcessAnims_SuperWeaponsA | `10034AF0` | früher portiert |
 | `451132` | BuildingClass_ProcessAnims_SuperWeaponsB | `10034B60` | Äquivalent: überspringt den zweiten Durchgang der Aktie |
 | `457630` | BuildingClass_SWAvailable | `10034BB0` | früher portiert |
@@ -338,6 +338,6 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `6CC2B0` | SuperClass_NameReadiness | `100356A0` | früher portiert |
 | `6CC390` | SuperClass_Launch | `100355C0` | früher portiert |
 | `6CEE96` | SuperWeaponTypeClass_FindIndex | `10035A20` | aufgelöst |
-| `6CEEB0` | SuperWeaponTypeClass_FindFirstOfAction | `100359A0` | Rest: Die Interkontinentalraketenkiste nimmt auch einen Ares-Nuke-Typ-SW auf (ruhend: Einzelhandels-NukeSpecial hat Action=Nuke) |
+| `6CEEB0` | SuperWeaponTypeClass_FindFirstOfAction | `100359A0` | Rest: Die Interkontinentalraketenkiste nimmt auch einen Ares-Nuke-Typ-SW auf (ruhend: Retail-NukeSpecial hat Action=Nuke) |
 | `6CEF84` | SuperWeaponTypeClass_GetAction | `10035A40` | früher portiert |
 | `6D49D1` | TacticalClass_Draw_TimerVisibility | `10035A80` | ported: `SW.TimerVisibility` (`AresSuperWeaponPresentation`) through IsTimerVisible `10032E80` (`sim::superweapon::ares_timer_visible`), asked before the timer lines (`app/presentation/super_timers.rs`) |

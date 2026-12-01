@@ -26,7 +26,7 @@ ShowPowerPlantEnhancerRange=true
 ShowPowerPlantEnhancerRange=false
 ```
 
-当建筑物的列表非空且 `Amount` 不为 0 或 `Factor` 不为 1 时，建筑物就是增强器。Phobos 的 `BuildingClass_GetPowerOutput_Enhancer` 钩子 (`0x44E826`) 替换库存输出总和：
+当建筑物的列表非空且 `Amount` 不为 0 或 `Factor` 不为 1 时，建筑物就是增强器。Phobos 的 `BuildingClass_GetPowerOutput_Enhancer` 钩子 (`0x44E826`) 替换原版输出总和：
 
 - 没有电源 (`HasPower`) 或 EMP 输出为 0 的工厂；
 - 每个所有者的增强器都处于活动状态，有动力，命名植物（或已安装的升级）类型，位于植物的`Range`内`ObjectClass::Distance_To`（`0x5F6440`，平面，减去植物的基础），并且位于其类型的`MaxCount`乘以`Factor`并添加`Amount`（`BuildingTypeExt::GetEnhancedPower`）；

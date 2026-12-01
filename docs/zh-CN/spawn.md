@@ -17,7 +17,7 @@ vera20k --version
 vera20k --probe --version
 ```
 
-两者都打印探针的`version`和`build_identity`（如下），没有其他任何内容，没有游戏文件夹、零售文件或规则：
+两者都打印探针的`version`和`build_identity`（如下），没有其他任何内容，没有游戏文件夹、原版文件或规则：
 
 ```json
 {"version":"0.3.9:<network build>","build_identity":{"package_version":"0.3.9","network_build":"<sha-256>","phobos":true,"npatch":true,"verax":true,"target":"macos","commit":"00f524cc8…"}}
@@ -54,7 +54,7 @@ vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod]
 ```
 
 - `digest`：对象的 SHA-256 的前 16 个十六进制数字为不带 `digest` 的紧凑 JSON，键按所示顺序排列。相同的部分在每个平台上都会给出相同的摘要。
-- `files`：`rules_digest` 的每个组件一个部分，按其顺序：`rules`（没有选项开关的规则根，由 `settings` 命名）、`langrule`（仅在读取时）、`art`、`ai`、`mode`（模式的 INI；没有 INI 的模式没有）、`theater:<ini name>` 表示每个剧院的 INI INI、`tiles`（剧院平铺游戏文件夹更改），以及 mod `mod_files`（其文件夹）和`map_additions`（如果有的话）。如果没有模组，剧院部分是零售安装的副本（`source``retail`，未更改），`tiles`是`absent`：原始游戏将其文件夹的地形文件留给每场比赛（[Networking](Networking.md)），因此它们不属于任何部分。 `name` 是文件名，而不是路径； `digest` 部分摘要的前 16 个十六进制数字，或 `absent`； `source` `retail`（原始存档）、`loose`（游戏文件夹中的文件）、`mix:<archive>`（另一个存档的小写名称，例如`expandmd99.mix`）、`mod`或`unknown`； `changed`是否与零售版不同。 `sections` 中更改的 INI 名称与零售副本不同的部分（添加、删除或更改）进行排序，最多 20 个，并将其余部分计入 `sections_more` 中。 `ai`部分和`rules_digest`命名游戏文件夹的AI INI。没有计算机的网络比赛会读取零售副本 ([Networking](Networking.md))，因此两个仅在 `ai` 方面不同的游戏将一起进行这样的比赛，尽管它们的摘要不同：比较 `rules_digest` 的启动器将它们像以前一样分开。
+- `files`：`rules_digest` 的每个组件一个部分，按其顺序：`rules`（没有选项开关的规则根，由 `settings` 命名）、`langrule`（仅在读取时）、`art`、`ai`、`mode`（模式的 INI；没有 INI 的模式没有）、`theater:<ini name>` 表示每个剧院的 INI INI、`tiles`（剧院平铺游戏文件夹更改），以及 mod `mod_files`（其文件夹）和`map_additions`（如果有的话）。如果没有模组，剧院部分是原版安装的副本（`source``retail`，未更改），`tiles`是`absent`：原始游戏将其文件夹的地形文件留给每场比赛（[Networking](Networking.md)），因此它们不属于任何部分。 `name` 是文件名，而不是路径； `digest` 部分摘要的前 16 个十六进制数字，或 `absent`； `source` `retail`（原始存档）、`loose`（游戏文件夹中的文件）、`mix:<archive>`（另一个存档的小写名称，例如`expandmd99.mix`）、`mod`或`unknown`； `changed`是否与原版版不同。 `sections` 中更改的 INI 名称与原版副本不同的部分（添加、删除或更改）进行排序，最多 20 个，并将其余部分计入 `sections_more` 中。 `ai`部分和`rules_digest`命名游戏文件夹的AI INI。没有计算机的网络比赛会读取原版副本 ([Networking](Networking.md))，因此两个仅在 `ai` 方面不同的游戏将一起进行这样的比赛，尽管它们的摘要不同：比较 `rules_digest` 的启动器将它们像以前一样分开。
 - `settings`：选项切换游戏玩法（`terrain_deformation`、`superweapon_limit` 和`building_production_queue`，它们在关闭时被忽略，并且仅在单人游戏中打开：网络启动将其关闭，正如探测器报告的那样），Ares 设置作为摘要计数（`on` 或`off`，其中设置决定打开哪个游戏； `auto` 用于自动和打开游戏自动打开的设置，例如在没有 mod 的情况下关闭），`ares.mix` 是否已安装，`kratos: true` 当启动规则启用 Kratos 时（关闭时省略），`resources` 下列出的 INI 根和剧院后缀是否都是 YR（`ini_roots_stock`），`ra2: true` 当 [RA2 Mode](ra2-mode.md) 为打开（关闭时省略），以及 mod（`title` 和 `version`，来自其 `mod.ini`，否则其文件夹名称；`version` 为空，没有）。当 mod 需要 Ares 或游戏以 YR 以外的其他名称读取这些 INI 根或档案之一时，`resources` 将它们命名为摘要比较它们，小写：`requires_ares`、`roots`（规则、艺术、AI、模式和地图目录）和 `archives`（扩展和地图前缀、多人游戏和主题档案、电影前缀）；否则它就会被排除在外。声音、EVA、主题、战役、任务和地图选择的根源都不在其中：摘要不会比较它们的名字。
 - `mod_check`：带有带有`mod-files.txt`的mod，其文件来自该列表（`changed`，`missing`，`extra`，每个最多20个路径）；否则为空。它可以命名 `mod_files` 部分遗漏的文件：仅显示、播放或讲述某些内容的文件，例如 `.csf` ([Networking](Networking.md))。
 
@@ -64,7 +64,7 @@ vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod]
 
 ## 共享启动 <a id="shared-starts"></a>
 
-在玩家可以共享开始的模式（战斗、自由混战、ManBattle、围攻、邪恶；非合作）中，两个或更多玩家可以编写相同的明确`[SpawnLocations] MultiN`开始。然后他们一起控制一个学院，就像在 VERA 自己的房间中选择相同开始的玩家一样 ([Networking](Networking.md))。起始时`SourceIndex` 最低的人类领先：众议院扮演领导者的`Side`、`Color` 和团队，而其他玩家的则被忽略。无论何时计算房屋，房屋都计算一次：地图的开始、最多八个房屋的不同颜色、多人游戏启动所需的两名游戏参与者以及模式允许的团队。每个玩家都有自己的`SourceIndex`、接力补助金和`ResumePings` 条目，因此`PlayerCount` 和 30 名参与者的限制仍然算作每个人。人工智能永远不会与人类或另一个人工智能共享起点；观众仍然没有；在合作中，像以前一样拒绝重复启动。首先检查探头的`shared_starts`。
+在玩家可以共享开始的模式（战斗、自由混战、ManBattle、围攻、邪恶；非合作）中，两个或更多玩家可以编写相同的明确`[SpawnLocations] MultiN`开始。然后他们一起控制一个学院，就像在 VERA 自己的房间中选择相同开始的玩家一样 ([Networking](Networking.md))。起始时`SourceIndex` 最低的人类领先：众议院扮演领导者的`Side`、`Color` 和团队，而其他玩家的则被忽略。无论何时计算房屋，房屋都计算一次：地图的开始、最多八个房屋的不同颜色、多人游戏启动所需的两名游戏参与者以及模式允许的团队。每个玩家都有自己的`SourceIndex`、中继补助金和`ResumePings` 条目，因此`PlayerCount` 和 30 名参与者的限制仍然算作每个人。人工智能永远不会与人类或另一个人工智能共享起点；观众仍然没有；在合作中，像以前一样拒绝重复启动。首先检查探头的`shared_starts`。
 
 ## 随机地图
 
@@ -76,7 +76,7 @@ vera20k --generate-map (--code <VR1-…> | --sed <file>) --output <map-file> [--
 
 无论哪种情况，输入都是共享代码，或者是 `.SED` 文件，其 `[RandomMap]` 部分包含选项：
 
-|关键|价值观 |
+|关键|值 |
 | --- | --- |
 | `Width`, `Height` | 相同的值：0 到 3 表示小到非常大，4 到 7 表示 160、250、350 和 500 个单元 |
 | `NumPlayers` | 2至120；可供离线玩超过 30 次的地图 |
@@ -98,7 +98,7 @@ vera20k --generate-map (--code <VR1-…> | --sed <file>) --output <map-file> [--
 
 该文件仅取决于选项、此构建的生成器和游戏文件，因此相同的输入在 Windows、macOS、Linux 和浏览器中生成相同的字节。模组的文件会改变它：房间通过`--no-mod`。 VERA.INI 的 Ares 设置和选项开关不会被读取。另一个 VERA 版本可能会从相同的代码创建另一个映射，然后摘要检查会报告该映射。
 
-在浏览器中，`generate_map(input)` 获取代码或 `.SED` 文本并返回`{ report, bytes }` 的承诺：`report` 是上面的 JSON 行，`bytes` 是文件。它读取使用 `import_file` 导入的零售文件，而不是 mod，并使用 `Error` 拒绝并说明问题所在。在启动之前或启动之间调用它，如 `probe`。在线程包上，一旦主机等待`initThreadPool`，它就会在池工作线程上运行，并且页面的线程继续；否则它会在页面的线程上运行，并一直保留该线程直到制作地图。
+在浏览器中，`generate_map(input)` 获取代码或 `.SED` 文本并返回`{ report, bytes }` 的Promise：`report` 是上面的 JSON 行，`bytes` 是文件。它读取使用 `import_file` 导入的原版文件，而不是 mod，并使用 `Error` 拒绝并说明问题所在。在启动之前或启动之间调用它，如 `probe`。在线程包上，一旦主机等待`initThreadPool`，它就会在池工作线程上运行，并且页面的线程继续；否则它会在页面的线程上运行，并一直保留该线程直到制作地图。
 
 ## 观看 <a id="watching"></a>
 
@@ -119,13 +119,13 @@ GatewayUrl=wss://gateway.example.com   ; optional
 AdmissionTimeout=60                     ; optional
 ```
 
-票证本身就使游戏成为观察者（中继自述文件“观察者”）：玩家的票证启动一个玩家，像以前一样逐字节启动。 `ResumePings`、`ResumeCursor` 和 `Federation` 被拒绝观看门票：一名观看者加入一个接力赛，但无人返回。票据和证书必须是`MatchId`的，并且证书上必须列出所有`PlayerCount`人员的名字。
+票证本身就使游戏成为观察者（中继自述文件“观察者”）：玩家的票证启动一个玩家，像以前一样逐字节启动。 `ResumePings`、`ResumeCursor` 和 `Federation` 被拒绝观看门票：一名观看者加入一个中继赛，但无人返回。票据和证书必须是`MatchId`的，并且证书上必须列出所有`PlayerCount`人员的名字。
 
-仅当中继命令时，才可以观看人类与人工智能的比赛：其证书必须是`VO2C`，标记为单独排序（`OrderingCertificate::ordered_alone`，标志位1，请参阅[Watching](Networking.md#watching)）。如果没有标记，玩家的游戏将在本地运行其命令，中继永远不会开始比赛，并且一旦其准入等待结束，观察者的启动就会失败。有了它，玩家可以像在任何接力赛中一样通过接力进行比赛，而其连接没有其他源的观察者将一如既往地占据源 0 的座位。
+仅当中继命令时，才可以观看人类与人工智能的比赛：其证书必须是`VO2C`，标记为单独排序（`OrderingCertificate::ordered_alone`，标志位1，请参阅[Watching](Networking.md#watching)）。如果没有标记，玩家的游戏将在本地运行其命令，中继永远不会开始比赛，并且一旦其准入等待结束，观察者的启动就会失败。有了它，玩家可以像在任何中继赛中一样通过中继进行比赛，而其连接没有其他源的观察者将一如既往地占据源 0 的座位。
 
-观察者的世界位于源 0 的座位上，因为世界需要一个当前的 House，但观察者不是玩家中的任何一个：它从观察者的侧边栏开始，其中列出了每个玩家并看到整个地图，Tab 将其移动到每个玩家的视图并返回，就像 [online lobby's watcher](Networking.md#watching) 所做的那样。它不控制任何东西：它的命令被删除，并且它不向比赛发送任何内容（`SequencedSession` 的手表）。在观察者的侧栏上，它没有听到众议院的裁决。一旦比赛开始并记录下来，它的接力装置就会让其进入；在此之前，它的握手无人应答，并且游戏会再次尝试长达 240 秒（或`AdmissionTimeout`，如果更长），然后启动失败。然后，它从第一帧开始快速读取比赛，直到赶上，然后继续与玩家进行比赛。
+观察者的世界位于源 0 的座位上，因为世界需要一个当前的 House，但观察者不是玩家中的任何一个：它从观察者的侧边栏开始，其中列出了每个玩家并看到整个地图，Tab 将其移动到每个玩家的视图并返回，就像 [online lobby's watcher](Networking.md#watching) 所做的那样。它不控制任何东西：它的命令被删除，并且它不向比赛发送任何内容（`SequencedSession` 的观战）。在观察者的侧栏上，它没有听到众议院的裁决。一旦比赛开始并记录下来，它的中继装置就会让其进入；在此之前，它的握手无人应答，并且游戏会再次尝试长达 240 秒（或`AdmissionTimeout`，如果更长），然后启动失败。然后，它从第一帧开始快速读取比赛，直到赶上，然后继续与玩家进行比赛。
 
-`Token` 仅用于更新手表票，它与玩家的一样，最多存在 300 秒：一旦中继让观察者进入，则每次授予后 150 秒，并且每隔 10 秒直到有人到来，游戏会用它询问 `GET {ServiceUrl}/v1/events?after=<cursor>`，该事件以 `watch_renewed` 事件 `{"match_id": "…", "relay": {"address", "ticket", "packet_key", "payload_key", "ordering_certificate"}}` 进行响应。观察者不会向匹配服务发送任何其他内容：没有命令、报告、`finish`、`leave` 或`logout`，并且它会忽略任何其他事件。拒绝（比赛结束后401、403、409`unknown_match`，除408和429之外的任何4xx）将永久停止投票；网络故障，重试408、429或5xx。
+`Token` 仅用于更新观战票，它与玩家的一样，最多存在 300 秒：一旦中继让观察者进入，则每次授予后 150 秒，并且每隔 10 秒直到有人到来，游戏会用它询问 `GET {ServiceUrl}/v1/events?after=<cursor>`，该事件以 `watch_renewed` 事件 `{"match_id": "…", "relay": {"address", "ticket", "packet_key", "payload_key", "ordering_certificate"}}` 进行响应。观察者不会向匹配服务发送任何其他内容：没有命令、报告、`finish`、`leave` 或`logout`，并且它会忽略任何其他事件。拒绝（比赛结束后401、403、409 `unknown_match`，除408和429之外的任何4xx）将永久停止投票；网络故障，重试408、429或5xx。
 
 一旦比赛结果确定或每个玩家都离开比赛，或者当观察者关闭比赛（Esc）时，游戏就会自行结束，没有得分页面。它的`spawn_result.json` 表示`"watch": true`，`result` 始终`quit` 而没有`source_index`。其日志将发射命名为`Relay spawn: … watch=true`，一旦比赛出现在屏幕上，就会显示`External launch: match on screen at frame N`，然后每 900 帧显示`External launch: frame N`，观看者在追赶时会快速经过。
 

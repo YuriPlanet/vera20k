@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Dieser Artikel beschreibt die API und das Verhalten, die derzeit von `gui/` (Crate `vera20k-gui`) bereitgestellt werden. Siehe `docs/gui-library-api.md` für den Designentwurf (v6); In diesem Artikel werden die implementierten Teile und tatsächlichen Unterschiede aufgeführt. Die nicht implementierten Teile des Entwurfs sind in §9 aufgeführt.
+Dieser Artikel beschreibt die API und das Verhalten, die derzeit von `gui/` (Crate `vera20k-gui`) bereitgestellt werden. Siehe `docs/gui-library-api.md` für den Designentwurf (v6); in diesem Artikel werden die implementierten Teile und tatsächlichen Unterschiede aufgeführt. Die nicht implementierten Teile des Entwurfs sind in §9 aufgeführt.
 
 Die Bibliothek ist nur für den Knotenbaum, das Eingaberouting, den Dialogstapel und den Steuerungsstatus verantwortlich. **Das Zeichnen erfolgt vollständig durch den Host**: Der Host liest den Baum (Eigenschaften, `list_view`, `combo_drop_down`, `caret_visible` usw.) und zeichnet ihn mit seinem eigenen Renderer. Gui hat keine `Renderer`, `Theme`, Ressourcen oder wörtlichen Maße.
 
@@ -34,7 +34,7 @@ Die Bibliothekstests verwenden nur Dinge in `gui/`. Testen nativer Ausführungse
 ## 2. Bäume und Knoten
 
 - `Gui::new(max_nodes)`: Wenn die Anzahl der Knoten die Obergrenze erreicht, gibt `create` `Refused::Limit` zurück.
-- `create(kind, parent)`, `set(id, prop, value)`, `get(id, prop)`, `remove(id)` (zusammen mit Teilbäumen). `NodeId` Bei Algebra gibt die alte ID nach dem Löschen `Refused::Stale` zurück; Wenn der Attributwerttyp oder Knotentyp nicht übereinstimmt, wird `Refused::WrongKind` zurückgegeben.
+- `create(kind, parent)`, `set(id, prop, value)`, `get(id, prop)`, `remove(id)` (zusammen mit Teilbäumen). `NodeId` Bei Algebra gibt die alte ID nach dem Löschen `Refused::Stale` zurück; wenn der Attributwerttyp oder Knotentyp nicht übereinstimmt, wird `Refused::WrongKind` zurückgegeben.
 - `NodeSpec` Deklarativ einen Teilbaum beschreiben: `NodeSpec::new(kind).id(..).label(..).tooltip(..).with(prop, value).child(..)`; `create_tree(&spec, parent)` Alles oder nichts vervollständigen, `NodeId` der Wurzel zurückgeben.
 - Das Steuerelement wird über die Ganzzahl-ID des Hosts angesprochen (`Prop::Id`, normalerweise die Dialogressourcen-ID): `find_id(root, id)` sucht nach dem ersten in der Baumreihenfolge, `id_of(node)` schaut zurück. Es gibt keine lokalen Namen oder Handle-Typen.
 - `Rect` ist das Bildschirmpixel (nicht relativ zum übergeordneten Knoten). `Visible` und `Enabled` werden entlang der Vorfahren vererbt.
@@ -76,7 +76,7 @@ Die Bibliothekstests verwenden nur Dinge in `gui/`. Testen nativer Ausführungse
 - `pop_dialog` (Knoten gleichzeitig löschen), `raise_dialog`, `top_dialog`, `dialog_root`, `dialogs`.
 - Jedes Dialogfeld speichert seinen eigenen Zeigerstatus: Erfassen, Hover, Fokus, offenes Dropdown-Fenster. Von einem Modal abgedeckte Seiten behalten ihr gedrücktes Aussehen und ihren Fokus. `reset_pointer`, `drop_pointer_in`, `cancel_pointer` Erfassung verwerfen und schweben.
 - `set_dialog_scale(id, ShellScale)`: Native Steuerungsarithmetik, die Gerätekoordinaten wieder den Basisabmessungen zuordnet.
-- `set_base_scale(ShellScale)`: Die unskalierte Zuordnung des Hosts, d. h. die Skalierung des neuen Dialogfelds vor `set_dialog_scale` und der Basis des Schiebereglers `ScaleScreen` entsprechend seiner rechteckigen Größe `in_window`; Wenn es nicht festgelegt ist, ist es `ShellScale::IDENTITY` (das Rechteck wird so zugeordnet, wie es ist).
+- `set_base_scale(ShellScale)`: Die unskalierte Zuordnung des Hosts, d. h. die Skalierung des neuen Dialogfelds vor `set_dialog_scale` und der Basis des Schiebereglers `ScaleScreen` entsprechend seiner rechteckigen Größe `in_window`; wenn es nicht festgelegt ist, ist es `ShellScale::IDENTITY` (das Rechteck wird so zugeordnet, wie es ist).
 
 ## 4. Geben Sie ein
 
@@ -110,7 +110,7 @@ Scrollt durch die Zeile `WheelStep`, wenn Sie auf einem schwebenden `List` lande
 - Wenn sich das Dropdown-Fenster öffnet, erhält es zuerst `Enter` und `Escape`: `Enter` wählt die heiße Zeile aus und schließt sie (`ComboClosed`, `Changed`) und aktiviert die Schaltfläche `Default` nicht mehr; `Escape` schließt es einfach (kein Ereignis).
 - `Enter`: Das Fokusbearbeitungsfeld sendet zuerst `Submitted` und aktiviert dann die erste `Default`-Schaltfläche in der Dialogbaumsequenz (muss aktiviert sein, kann ausgeblendet werden). `Multiline` Das Bearbeitungsfeld fügt zuerst CRLF hinzu, und wenn der Text nur CR/LF ist, stoppt Enter hier (WOL-Paging-Antwortfeld `0x11E`).
 - `Escape`: Das Fokusbearbeitungsfeld sendet zuerst `Cancelled` und aktiviert dann die Schaltfläche `Cancel`.
-- `Tab` / `BackTab`: Vom Fokus-Bearbeitungsfeld oder dem Nicht-Bearbeitungsfeld-Stopppunkt, an dem der letzte Tab gestoppt wurde, vorwärts/rückwärts in Baumreihenfolge zwischen den sichtbaren und aktivierten Stopps im oberen Dialogfeld und Schleife (GetNextDlgTabItem); Wenn keines verfügbar ist, fahren Sie zum ersten Haltepunkt. Der Fokus verlässt das Bearbeitungsfeld, wenn er an einer anderen Stelle als `Edit` angehalten wird, und der nächste Tab wird vom Andockpunkt aus fortgesetzt. Der Host vergisst es, wenn er den Fokus setzt. Die Registerkarte bewegt sich nicht, wenn das fokussierte Bearbeitungsfeld selbst kein Dock ist. Senden Sie `FocusMoved { from, to }`.
+- `Tab` / `BackTab`: Vom Fokus-Bearbeitungsfeld oder dem Nicht-Bearbeitungsfeld-Stopppunkt, an dem der letzte Tab gestoppt wurde, vorwärts/rückwärts in Baumreihenfolge zwischen den sichtbaren und aktivierten Stopps im oberen Dialogfeld und Schleife (GetNextDlgTabItem); wenn keines verfügbar ist, fahren Sie zum ersten Haltepunkt. Der Fokus verlässt das Bearbeitungsfeld, wenn er an einer anderen Stelle als `Edit` angehalten wird, und der nächste Tab wird vom Andockpunkt aus fortgesetzt. Der Host vergisst es, wenn er den Fokus setzt. Die Registerkarte bewegt sich nicht, wenn das fokussierte Bearbeitungsfeld selbst kein Dock ist. Senden Sie `FocusMoved { from, to }`.
 - Tastatur für das Dropdown-Fenster (vom Gastgeber ausgewählt): `key_popup(key, now)`: Hotline nach oben und unten bewegen, Enter zum Auswählen, Esc zum Schließen (`ComboClosed` senden).
 - Verbrauch: Der vom Bearbeitungsfeld akzeptierte Schlüssel, die Schaltfläche wird aktiviert, der Fokus wird verschoben oder die Oberseite des Stapels ist `Modal`.
 
@@ -118,13 +118,13 @@ Scrollt durch die Zeile `WheelStep`, wenn Sie auf einem schwebenden `List` lande
 
 `focus`, `focus_in(dialog)`, `set_focus` (blinkt ohne Neustart), `focus_edit` / `focus_edit_in` (blinkt zwei Sekunden lang beim Neustart von NewEdit, wenn sich der Fokus ändert), `caret_visible(node, now)`, `caret_visible_in`.
 
-Das horizontale Scrollen des Bearbeitungsfelds (NewEdit `scroll_to_caret`, `0x00623880` wird von der ersten sichtbaren Einheit gezeichnet) wird von der GUI berechnet: `keep_caret_in_view(node, measure)` Setzen Sie `Top` auf die erste Einheit, die dafür sorgt, dass der Text vor dem Cursor in den Textbereich passt. Der Textbereich ist die Breite des Knotens `Rect`, der entsprechend der Skalierung seines Dialogfelds zurück in die Basispixelbreite konvertiert wird, minus 3 Pixel von NewEdit; Das umrahmte Bearbeitungsfeld mit `TextInset` wird auf minus 2 Pixel des linken und rechten Abstands und des Cursors geändert. `measure` ist die Textbreite der Host-Schriftart (übergeben von der Engine `BitFont::text_width`). Die Schriftart gehört dem Renderer und ist in jedem Frame variabel ((`begin_frame`, Szenenrekonstruktion, Web-Schriftarten kommen nacheinander an). Die GUI kann sie nicht für längere Zeit halten, sodass der Host ihr die Messfunktion bei der ursprünglichen Scroll-Möglichkeit verleiht; Wiederholte Anrufe ändern das Ergebnis nicht.
+Das horizontale Scrollen des Bearbeitungsfelds (NewEdit `scroll_to_caret`, `0x00623880` wird von der ersten sichtbaren Einheit gezeichnet) wird von der GUI berechnet: `keep_caret_in_view(node, measure)` Setzen Sie `Top` auf die erste Einheit, die dafür sorgt, dass der Text vor dem Cursor in den Textbereich passt. Der Textbereich ist die Breite des Knotens `Rect`, der entsprechend der Skalierung seines Dialogfelds zurück in die Basispixelbreite konvertiert wird, minus 3 Pixel von NewEdit; das umrahmte Bearbeitungsfeld mit `TextInset` wird auf minus 2 Pixel des linken und rechten Abstands und des Cursors geändert. `measure` ist die Textbreite der Host-Schriftart (übergeben von der Engine `BitFont::text_width`). Die Schriftart gehört dem Renderer und ist in jedem Frame variabel ((`begin_frame`, Szenenrekonstruktion, Web-Schriftarten kommen nacheinander an). Die GUI kann sie nicht für längere Zeit halten, sodass der Host ihr die Messfunktion bei der ursprünglichen Scroll-Möglichkeit verleiht; Wiederholte Anrufe ändern das Ergebnis nicht.
 
 ## 5. Ereignisse
 
 `drain_events()` Rückkehr in der Befehl des Auftretens `UiEvent`：`Activated`, `Hovered`, `Pressed`, `Changed { value, final_ }`, `ListSelected`, `ListDoubleClicked`, `Scrolled { top }`, `ComboOpened`,  `ComboClosed`, `TextChanged`, `Submitted`, `Cancelled`, `FocusMoved`, `PressedOutside`, `DragStarted`, `DragMoved`, `Dropped`. Der Host selbst ruft `set` auf, ohne ein Ereignis zu generieren. Soundeffekte werden vom Moderator basierend auf Ereignissen abgespielt.
 
-Ereignisse, die nicht entfernt wurden, werden zusammengeführt (`append_events`, das `DialogController` der Engine wird auch beim Sammeln verwendet): Der nicht entfernte Eintritts-Hover wird beim Verlassen ausgeglichen; Das `Scrolled` neben demselben Knoten behält nur den neuesten (die erste Zeile wird vom Knoten gelesen). Andere Ereignisse werden nicht zusammengeführt.
+Ereignisse, die nicht entfernt wurden, werden zusammengeführt (`append_events`, das `DialogController` der Engine wird auch beim Sammeln verwendet): Der nicht entfernte Eintritts-Hover wird beim Verlassen ausgeglichen; das `Scrolled` neben demselben Knoten behält nur den neuesten (die erste Zeile wird vom Knoten gelesen). Andere Ereignisse werden nicht zusammengeführt.
 
 ## 6. Lese- und Gastgeberunterstützung
 

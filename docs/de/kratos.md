@@ -12,9 +12,9 @@ VERA20K startet eine Rust-native Portierung von [Kratos PP](https://github.com/C
 
 ## Der Kratos-Schalter
 
-Kratos spielt in einem Spiel, dessen Regeln, Grafik, Modus oder Karte einen Schlüssel enthalten, den nur ein Kratos-Leser liest (`src/rules/kratos_switch.rs`). Der liegend schießende Leser verwendet das endgültige Infanteriebild nach Regel-, Modus- und Kartenüberschreibungen. Sein ART liest Reisen mit den verarbeiteten Regeln; Die Antwort wird einmal entschieden, wenn die Regeln projiziert und mit ihnen gespeichert werden, sodass ein Speichern, ein Wiederholen und jeder Spieler in einem Online-Spiel sie erneut aus denselben Dateien erreichen kann. Das Protokoll benennt den entscheidenden Schlüssel, z.B. `Kratos plays in this game: [GI] PrimaryCrawlingFLH is a Kratos key`, damit ein Modder sehen kann, warum.
+Kratos spielt in einem Spiel, dessen Regeln, Grafik, Modus oder Karte einen Schlüssel enthalten, den nur ein Kratos-Leser liest (`src/rules/kratos_switch.rs`). Der liegend schießende Leser verwendet das endgültige Infanteriebild nach Regel-, Modus- und Kartenüberschreibungen. Sein ART liest Reisen mit den verarbeiteten Regeln; die Antwort wird einmal entschieden, wenn die Regeln projiziert und mit ihnen gespeichert werden, sodass ein Speichern, ein Wiederholen und jeder Spieler in einem Online-Spiel sie erneut aus denselben Dateien erreichen kann. Das Protokoll benennt den entscheidenden Schlüssel, z.B. `Kratos plays in this game: [GI] PrimaryCrawlingFLH is a Kratos key`, damit ein Modder sehen kann, warum.
 
-Ein Schlüssel, den ein Stock-, Ares- oder Phobos-Leser auch in diesem Abschnitt liest, schaltet Kratos nicht ein: Kratos-Leser analysieren mit diesen Lesern, wie es Phobos tut, und ein Schlüssel, bei dem zwei Erweiterungen gelesen werden, schaltet keinen von beiden ein. In den Einzelhandelsdaten ist kein Kratos-Schlüssel enthalten, sodass ein Einzelhandelsspiel wie das Original gespielt wird.
+Ein Schlüssel, den ein Stock-, Ares- oder Phobos-Leser auch in diesem Abschnitt liest, schaltet Kratos nicht ein: Kratos-Leser analysieren mit diesen Lesern, wie es Phobos tut, und ein Schlüssel, bei dem zwei Erweiterungen gelesen werden, schaltet keinen von beiden ein. In den Retail-Daten ist kein Kratos-Schlüssel enthalten, sodass ein Retail-Spiel wie das Original gespielt wird.
 
 `RuleSet::kratos()` ist die Antwortsimulation und Präsentation, die man lesen kann. Ein Kratos-Schlüssel, den noch kein portiertes Stück liest, schaltet den Schalter nicht ein, sodass das Hinzufügen eines Schlüssels allein nie ein Spiel ändert.
 
@@ -26,7 +26,7 @@ Kratos PP hat keinen Hauptschalter: Durch die Installation von `Kratos.dll` wird
 - **On** spielt Kratos in jedem Spiel, sodass ein Mod, der sich nur auf die Standardwerte von Kratos verlässt, wie z. B. das anfällige `Z=20`, sie erhält, ohne einen Schlüssel zu schreiben.
 - **Aus** spielt keine: Eine Kratos-Taste schaltet nichts ein, daher liest sich ein Kratos-Mod wie das Originalspiel.
 
-Ein Mod kann auch `[Extensions] Kratos=yes` in seinem `mod.ini` deklarieren. Das führt dazu, dass dieser Start Kratos spielt, als ob die Erweiterung ausgeliefert worden wäre; Mit der Spielereinstellung „Aus“ lehnt VERA den Mod ab und sagt, wie man Kratos wieder einschaltet. Die Einstellung wird zu Beginn gelesen, wie die von Ares, und die Regeln, die ein Spiel lädt, enthalten sie, sodass ein Speichern, eine Wiedergabe und jeder Peer zur gleichen Antwort kommt.
+Ein Mod kann auch `[Extensions] Kratos=yes` in seinem `mod.ini` deklarieren. Das führt dazu, dass dieser Start Kratos spielt, als ob die Erweiterung ausgeliefert worden wäre; mit der Spielereinstellung „Aus“ lehnt VERA den Mod ab und sagt, wie man Kratos wieder einschaltet. Die Einstellung wird zu Beginn gelesen, wie die von Ares, und die Regeln, die ein Spiel lädt, enthalten sie, sodass ein Speichern, eine Wiedergabe und jeder Peer zur gleichen Antwort kommt.
 
 ## Liegend-Schussversatz
 
@@ -74,7 +74,7 @@ Kratos führt es in `TechnoStatus::CanFire_CheckWeapon` an seinem `TechnoClass::
 
 ## Originalprojekt und Autoren
 
-VERA20K implementiert das Verhalten in Rust. `Kratos.dll` wird nicht geladen und Kratos-Binärdateien werden nicht neu verteilt; Jedes portierte Stück ist aus der daneben genannten Kratos-Quelle übersetzt.
+VERA20K implementiert das Verhalten in Rust. `Kratos.dll` wird nicht geladen und Kratos-Binärdateien werden nicht neu verteilt; jedes portierte Stück ist aus der daneben genannten Kratos-Quelle übersetzt.
 
 Dieses Produkt enthält Software, die vom Kratos PP-Autor entwickelt wurde.
 
@@ -96,7 +96,7 @@ Bei den Rust-Ports handelt es sich um einzelne VERA20K-Beiträge; GitHub-Benutze
 
 ## Ein Stück hinzufügen
 
-Ein portiertes Stück liest seine Schlüssel in `kratos_read`, was diese Lesevorgänge als die eines Kratos-Lesers markiert; Der Switch zählt dann einen Schlüssel, den kein anderer Leser gefunden hat. Die Schlüssel, ihre Standardeinstellungen und ihre Klammern stammen von Kratos PP und von `gamemd.exe`, wo Kratos sie einhakt, nicht aus einer Liste; Die Adresse der nativen Site steht neben dem Rust. Ein Spiel ohne Schlüssel behält den nativen Pfad bei.
+Ein portiertes Stück liest seine Schlüssel in `kratos_read`, was diese Lesevorgänge als die eines Kratos-Lesers markiert; der Switch zählt dann einen Schlüssel, den kein anderer Leser gefunden hat. Die Schlüssel, ihre Standardeinstellungen und ihre Klammern stammen von Kratos PP und von `gamemd.exe`, wo Kratos sie einhakt, nicht aus einer Liste; die Adresse der nativen Site steht neben dem Rust. Ein Spiel ohne Schlüssel behält den nativen Pfad bei.
 
 ### Ein Stück, ein Modul
 

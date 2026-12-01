@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-发行 `ares.mix` 的游戏在每个构建中都使用这个 Rust 原生先决条件子集 ([Ares](ares.md))。其他游戏保留零售先决条件，包括`PrerequisiteProcAlternate`，并忽略`[GenericPrerequisites]`和Ares的其他通用备用列表。此支持不提供模组的规则、地图或资源。
+发行 `ares.mix` 的游戏在每个构建中都使用这个 Rust 原生先决条件子集 ([Ares](ares.md))。其他游戏保留原版先决条件，包括`PrerequisiteProcAlternate`，并忽略`[GenericPrerequisites]`和Ares的其他通用备用列表。此支持不提供模组的规则、地图或资源。
 
 ```ini
 [GenericPrerequisites]
@@ -23,7 +23,7 @@ Prerequisite=custom
 
 成员建筑和替代技术类型必须已在读取点注册；未知名称将被跳过而不分配类型。自有成员建筑或备用类型满足`custom`。正常的人类先决条件清单需要每项条目；人工智能计划建设检查会忽略替代方案。替代计数使用构造函数到析构函数的所有权，因此临时对象、工厂持有的产品和传输的单元仍然有效。
 
-保留的规则目录以`POWER`、`FACTORY`、`BARRACKS`、`RADAR`、`TECH`和`PROC`开头；自定义组按照注册顺序排列，完整索引从 6 开始。 Ares 在名称冲突时先解析 BuildingTypes；零售首先解析其六个组名称。组查找是 ASCII 大小写不敏感的，并且成员引用不会递归扩展。
+保留的规则目录以`POWER`、`FACTORY`、`BARRACKS`、`RADAR`、`TECH`和`PROC`开头；自定义组按照注册顺序排列，完整索引从 6 开始。 Ares 在名称冲突时先解析 BuildingTypes；原版首先解析其六个组名称。组查找是 ASCII 大小写不敏感的，并且成员引用不会递归扩展。
 
 每一遍读取一般成员、通用成员，然后是一般候补成员。对于`custom`，这些键是`[General] PrerequisiteCustom`、`[GenericPrerequisites] custom` 和`[General] PrerequisiteCustomAlternate`。 General 后缀将名称小写，仅将首字母 ASCII 字母大写。部分/关键读数保持精确大小写；注册保留第一组拼写。列表使用共享的 2048 字节读取器和仅逗号标记。缺失/空读保留先前的值；非空读取会替换它们，包括仅逗号列表和所有未知列表。存储的组名称限制为 31 个字节。
 
@@ -33,7 +33,7 @@ Prerequisite=custom
 
 ## 清单、底片、剧院和被盗技术
 
-TechnoTypeExt `LoadFromINIFile` (`1003DFB0`) 在 `Survivor.*` 键后读取：`Prerequisite.Lists`（默认读取整数，默认当前计数减一，至少为 0，加一；向量增长或截断），`Prerequisite.List0`..`Prerequisite.List<n>` 通过与 `Prerequisite=` 相同的 Parse `100085F0`， `Prerequisite.Negative`，然后`Prerequisite.RequiredTheaters`（非空值用其名称的 FindTheater 位替换所有剧院构造函数掩码），在 CameoPalette 之后，`Prerequisite.StolenTechs`（非空值用低于 32 的每个标记的 `atoi` 替换集合）。列表 0 是 `ObjectType::prerequisite`：Ares 使用库存读取已经使用的解析器将 `Prerequisite=` 解析到其中，一旦 CanBuild、规划器检查和电厂选择被替换，库存列表的库存读取器就不再保留。列表 1.. 和其他密钥位于 `AresPrerequisiteRules` (`rules::ares_techno_type`) 中，与 Ares 类型数据一起保存，并在恢复时对照注册表进行检查。
+TechnoTypeExt `LoadFromINIFile` (`1003DFB0`) 在 `Survivor.*` 键后读取：`Prerequisite.Lists`（默认读取整数，默认当前计数减一，至少为 0，加一；向量增长或截断），`Prerequisite.List0`..`Prerequisite.List<n>` 通过与 `Prerequisite=` 相同的 Parse `100085F0`， `Prerequisite.Negative`，然后`Prerequisite.RequiredTheaters`（非空值用其名称的 FindTheater 位替换所有剧院构造函数掩码），在 CameoPalette 之后，`Prerequisite.StolenTechs`（非空值用低于 32 的每个标记的 `atoi` 替换集合）。列表 0 是 `ObjectType::prerequisite`：Ares 使用原版读取已经使用的解析器将 `Prerequisite=` 解析到其中，一旦 CanBuild、规划器检查和电厂选择被替换，原版列表的原版读取器就不再保留。列表 1.. 和其他密钥位于 `AresPrerequisiteRules` (`rules::ares_techno_type`) 中，与 Ares 类型数据一起保存，并在恢复时对照注册表进行检查。
 
 `production::requirements_met` (`RequirementsMet @ 10021FF0`) 按 DLL 顺序回答：对于面具之外的场景剧院无法构建；当房屋拥有任何 `Prerequisite.Negative` 条目 (HouseOwnsAny `100081E0`) 时禁止；对于逆向工程类型被覆盖；当房屋的 HouseExt StolenTech 缺少必需的位时，不完整；然后是现有的覆盖、实验室、技术级别、被盗端技术、房屋、工厂所有者、外壳和技术级别答案。 CanBuild (PrereqValidate `10021B00`) 拒绝完整以下的所有答案；实验室恩惠选择仍然只选择“禁止”和“不完整”。 `production::owns_prerequisites`（`PrerequisitesMet @ 10021CA0`，人类手臂和AI发电厂过滤器）和规划者的`prerequisites_satisfied`（钩子`0x505360` -> `10024520` -> `PrerequisitesListed @ 10021C50`）接受任何一个完全满足的列表。 `SpyEffect.StolenTechIndex` 提供位 (`docs/ares-infiltration.md`)。
 

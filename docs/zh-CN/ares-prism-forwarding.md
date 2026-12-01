@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-当游戏玩 Ares ([Ares](ares.md)) 时，每个版本都会按下下面的键。其他游戏会忽略它们并保留库存的 Prism 支持：每次 Mission_Attack 访问都会招募一名支持者，奖金计入`+0x664`。
+当游戏玩 Ares ([Ares](ares.md)) 时，每个版本都会按下下面的键。其他游戏会忽略它们并保留原版的 Prism 支持：每次 Mission_Attack 访问都会招募一名支持者，奖金计入`+0x664`。
 
 ```ini
 [ATESLA]                                ; BuildingType

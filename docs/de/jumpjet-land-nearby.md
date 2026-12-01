@@ -23,7 +23,7 @@ Eine auf einen Platz bestellte Gruppe erhält bei der Befehl jeweils ein Feld. E
 
 ## Was sich durch die Option ändert
 
-Ein Sprungjet, dessen Landezelle eingenommen wird, wählt einen anderen aus: unter den Zellen innerhalb von `LandNearby=` Zellen des genommenen, die Zelle, die ihm am nächsten liegt, damit er direkt eintreten kann, die weder Wasser noch Strand ist, die kein anderes Flugobjekt hält und auf die kein anderer in der Luft befindlicher Sprungjet zusteuert. Gleich nahe gelegene Zellen werden zuerst von der unteren Reihe und dann von der unteren Spalte eingenommen; Es wird keine zufällige Ziehung ausgegeben. Wenn keine solche Zelle in Reichweite ist, schwebt sie wie im Original.
+Ein Sprungjet, dessen Landezelle eingenommen wird, wählt einen anderen aus: unter den Zellen innerhalb von `LandNearby=` Zellen des genommenen, die Zelle, die ihm am nächsten liegt, damit er direkt eintreten kann, die weder Wasser noch Strand ist, die kein anderes Flugobjekt hält und auf die kein anderer in der Luft befindlicher Sprungjet zusteuert. Gleich nahe gelegene Zellen werden zuerst von der unteren Reihe und dann von der unteren Spalte eingenommen; es wird keine zufällige Ziehung ausgegeben. Wenn keine solche Zelle in Reichweite ist, schwebt sie wie im Original.
 
 Es sieht an drei Stellen aus:
 

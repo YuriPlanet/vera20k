@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Eine VERA-Funktion; Im Originalspiel kann ein Leuchtfeuer nur auf dem Schlachtfeld platziert werden.
+Eine VERA-Funktion; im Originalspiel kann ein Leuchtfeuer nur auf dem Schlachtfeld platziert werden.
 
 Aktivieren Sie **Minimap-Beacons** auf der Seite „Steuerung“ der Optionen, im Hauptmenü oder im Menü „Esc öffnet sich während eines Spiels“. Drücken Sie dann **B** (Leuchtfeuer platzieren) und klicken Sie mit der linken Maustaste auf die Minikarte: Das Leuchtfeuer geht auf die Zelle, auf die Sie geklickt haben, als ob Sie dorthin gescrollt und auf das Schlachtfeld geklickt hätten. Es ist standardmäßig deaktiviert, wird sofort wirksam und mit Ihren anderen Optionen (`[VERA] MinimapBeacons=` in der Optionsdatei) gespeichert.
 

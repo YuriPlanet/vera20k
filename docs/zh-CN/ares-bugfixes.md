@@ -12,7 +12,7 @@ Ares 3.0 纠正了 `Misc/Bugfixes.cpp`、`Misc/Bugfixes.Safeguards.cpp`、`Misc/
 
 Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列表：0x800 缓冲区、逗号标记和 **Find，而不是 FindOrAllocate**，因此不会删除注册表保存的列表名称，并且不会为其分配类型。 Retail 注册其列表名称，但 WCLBOLT2 除外（因此天气控制器显示两个螺栓），并且系统仅注册 DamageParticleSystems 名称 (SmallGreySmokeSys)。依赖分配的装置现在注册它们的名称，并且原始分配顺序的预言机测试在没有 Ares 的情况下运行。
 
-重点测试：`sim::ares_bugfixes_tests`，加上所有者测试中的Ares案例：`techno_ai`（空中目标）、`capture_manager_tests`（建筑物命运）、`unit_repair_seek_tests`（维修间）、`failed_yard_repack_tests`（强制MCV放置）、`transport_unload`（炮手）、`temporal_tests`（顶层）、`tesla_charging_tests`（单元充电器）、`lifecycle_tests` （波浪墙），`burst`（保留索引）。其行编码固定错误的库存预言机测试采用 Ares 期望或在 Ares 播放时跳过这些行：突发索引预言机、`deploy_tests`（卸载返回）、`recruit_oracle_tests`（平方距离溢出的行）、`genetic_converter_tests`（拒绝 MakeInfantry 行）和客户端的 `pending_production_tests`。
+重点测试：`sim::ares_bugfixes_tests`，加上所有者测试中的Ares案例：`techno_ai`（空中目标）、`capture_manager_tests`（建筑物命运）、`unit_repair_seek_tests`（维修间）、`failed_yard_repack_tests`（强制MCV放置）、`transport_unload`（炮手）、`temporal_tests`（顶层）、`tesla_charging_tests`（单元充电器）、`lifecycle_tests` （波浪墙），`burst`（保留索引）。其行编码固定错误的原版预言机测试采用 Ares 期望或在 Ares 播放时跳过这些行：突发索引预言机、`deploy_tests`（卸载返回）、`recruit_oracle_tests`（平方距离溢出的行）、`genetic_converter_tests`（拒绝 MakeInfantry 行）和客户端的 `pending_production_tests`。
 
 状态：**已移植**； **演示**（绘图、声音、UI 文本：除非另有说明，否则不会移植）； **不适用**（VERA 无法达到的状态的碰撞防护，或 DLL/CRT/内存/日志记录/保存管道）； **等效**（VERA 已经在每场游戏中表现得像Ares）； **剩余**（游戏性，但其主机未移植）； **超级武器**（交给超级武器链）。
 
@@ -43,7 +43,7 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x47F9A4` | `1005C6F0` | 墙壁以主人的颜色绘制 | 介绍 |
 | `0x483BF1`, `0x565215` | `1006ADE0`, `1006AEC0` | A loaded save keeps its crates: CellClass::Load no longer clears a CRATE or WCRATE overlay (179, 242) and Map's no-init constructor no longer empties the crate slots (#895374, `Misc/Savegame.cpp`) | ported: `Simulation::restore_map_authority_after_user_load` skips `reset_crates_after_user_load` |
 | `0x48A4F9` | `1005D070` | 负伤害包根据强度选择爆炸 | ported: `detonation_anim::select_with_context` |
-| `0x4B5EB0`, `0x4B5F9E`, `0x4B619F` | `1005C8B0`, `1005C890`, `1005C870` | 在没有武器的情况下掉落吊舱拖车烟雾，报告除以零，未设置时没有 AtmosphereEntry 动画 | 超级武器：DropPod 机车（`0x004B5B70`、`0x004B6040`）尚未有端口 |
+| `0x4B5EB0`, `0x4B5F9E`, `0x4B619F` | `1005C8B0`, `1005C890`, `1005C870` | 在没有武器的情况下掉落吊舱拖车烟雾，报告除以零，未设置时没有 AtmosphereEntry 动画 | 超级武器：DropPod Locomotor（`0x004B5B70`、`0x004B6040`）尚未有端口 |
 | `0x4C6DDB` | `1005CE40` | ARCHIVE 活动不会提供没有存档的销售物品 | ported: `world_commands::execute_archive_event` |
 | `0x4CA0E3` | `1005C960` | 废弃的建筑生产清除了侧边栏指向它的指针 | n/a: 悬空指针守卫； VERA 的放置不包含对象指针 |
 | `0x4CA437` | `1005C9A0` | FactoryClass::ComputeCRC skips a crashing log | 不适用：记录 |
@@ -119,7 +119,7 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x4750EC`, `0x475107` | `1005BED0`, `1005BEF0` | ReadHouseTypesList (Owner、RequiredHouses、ForbiddenHouses、SecretHouses) 读入 0x800 缓冲区 | 移植：`object_type`房屋列表；剩余：Phobos `SuperWeaponSidebar.*Houses`（同一读者）在游戏玩 Ares 时将 0x80 保留在 `phobos` 版本中 |
 | `0x47527C`, `0x475297` | `1005BED0`, `1005BEF0` | GetAlliesBitfield 缓冲区 | 较早移植 (`read_houses_list`) |
 | `0x7274AF`, `0x7274C8`, `0x727529`, `0x727544` | `1005BED0`, `1005BEF0`, `1005C070` | 触发 `[Events]`/`[Actions]` 行读入 0x800 缓冲区 | 不适用：INI 加载程序 (`0x00525A60`) 保留一行的 511 字节，因此值永远不会填充原始 512 字节缓冲区 |
-| `0x6A9348` | `1005BF00` | 浮雕工具提示格式为 `_TRUNCATE` | 不适用：缓冲区保护； VERA 将工具提示构建为字符串 |
+| `0x6A9348` | `1005BF00` | 图标工具提示格式为 `_TRUNCATE` | 不适用：缓冲区保护； VERA 将工具提示构建为字符串 |
 | `0x70CAD8` | `1005BF80` | 与地面接触的轨道炮线不再在那里滚动可破坏的悬崖塌陷 | ported: `railgun::line_damage` |
 | `0x489562` | `1005BE20` | DamageArea 在空中接收器之后和展开行走之前滚动冲击单元的可破坏悬崖 (RandomRanged(0,99) < CollapseChance) | ported: `world_receiver::collect_area` |
 | `0x48A634`, `0x5FF86E`, `0x422FCC`, `0x550BCA`, `0x62CEC9`, `0x6D7847`, `0x420F40` | `1005E090`, `1005E190`, `1005E020`, `1005E0B0`, `1005E170`, `1005E1B0`, `1005E000` | Detail effects (warhead flash, spotlights, anims, lasers, particles, pixel sparkles, alpha shapes) stay on while the frame rate meets the game speed's target (`RulesExt::DetailsCurrentlyEnabled` `1002A6C0`: `fps >= 60/clamp(GameSpeed,1,6)` before the Rules hysteresis is asked) | presentation: not ported; `app::presentation::detail::DetailState` has no game-speed input |

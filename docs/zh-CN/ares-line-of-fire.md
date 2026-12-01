@@ -46,5 +46,5 @@ AlliedSolidTransparency=yes     ; buildings let their owner's allies through
 
 ## 未涵盖
 
-- 其他 BulletTypeExt 键：`Parachuted` (`46867F`) 和 `AttachedSystem` (`5F4FE7`)。两者都不是由零售规则规定的；零售版唯一的`Airburst=`射弹（`V3AirburstP`）不由任何武器发射。分割键和空爆尾部位于[ares-combat-sim-hooks.md](ares-combat-sim-hooks.md) 中，动画调色板 (`468379`) 位于[ares-anim-particles.md](ares-anim-particles.md) 中。
+- 其他 BulletTypeExt 键：`Parachuted` (`46867F`) 和 `AttachedSystem` (`5F4FE7`)。两者都不是由原版规则规定的；原版版唯一的`Airburst=`射弹（`V3AirburstP`）不由任何武器发射。分割键和空爆尾部位于[ares-combat-sim-hooks.md](ares-combat-sim-hooks.md) 中，动画调色板 (`468379`) 位于[ares-anim-particles.md](ares-anim-particles.md) 中。
 - 原始共享探测器的预言向量（`shared_collision_vectors.json`，其中包括锚位悬崖）仅覆盖原始步行；Ares的身体受到他们自己的测试的覆盖。

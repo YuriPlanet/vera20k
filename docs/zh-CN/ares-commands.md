@@ -17,7 +17,7 @@ FPSCounter 命令（`src/Commands/FPSCounter.h`、Ares.dll `100022F0`；文本`T
 TacticalClass_Draw_TheDarkSideOfTheMoon (Ares.dll `1006BE80`, hook `0x006D4B25`, `Misc/Surfaces.cpp`) 在战场左下角、计时器线之后和结果横幅之前从下往上打印线条 (`app::presentation::ares_tactical_text`)：
 
 - 字符串表的`TXT_RELEASE_NOTE`，当它有文本时为红色。 Ares 自己的 `ares.csf` 将其保留为空，因此 mod 将其设置为 `stringtable00.csf` 至 `stringtable99.csf`；
-- 当计数器打开时，`FPS: <rate> Avg: <average>` 呈白色：游戏在最后一秒计数的帧以及自计数开始以来的平均值 (gamemd `0x0055E33B`)。
+- 当计数器打开时，`FPS: <rate> Avg: <average>` 呈白色：游戏在最后一秒计数的帧以及自计数开始以来的均值 (gamemd `0x0055E33B`)。
 
 每条线都位于战场左边缘的一个大小相同的黑匣子上。从未设置过 Ares 3.0 可以首先打印的稳定性警告（`Ares::GetStabilityWarning`、`10003650`，不返回任何内容）。
 

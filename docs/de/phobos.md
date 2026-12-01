@@ -13,7 +13,7 @@ VERA20K kann teilweise Rust-native Unterstützung für einige Phobos-Erweiterung
 <a id="the-phobos-switch"></a>
 ## Der Phobos-Schalter
 
-Vier dieser Erweiterungen sind in jedem Build enthalten, auch im Release-Build, und spielen in einem Spiel, dessen Regeln, Modus oder Karte einen ihrer Schlüssel enthalten. Ein solcher Schlüssel schaltet Phobos für dieses Spiel ein, wie es das Laden von Phobos.dll tun würde, und das Protokoll des Spiels benennt es, z. B. `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`. `AllowParallelAIQueues`, das auch Ares liest, schaltet keine der Erweiterungen ein. Einzelhandelsdaten enthalten keinen solchen Schlüssel, daher wird ein Einzelhandelsspiel wie das Original abgespielt. Ein Speichern, eine Wiedergabe und jeder Spieler in einem Online-Spiel erreicht die gleiche Antwort mit den gleichen Regeln, dem gleichen Modus und der gleichen Karte ([Networking](Networking.md)). Die vier sind:
+Vier dieser Erweiterungen sind in jedem Build enthalten, auch im Release-Build, und spielen in einem Spiel, dessen Regeln, Modus oder Karte einen ihrer Schlüssel enthalten. Ein solcher Schlüssel schaltet Phobos für dieses Spiel ein, wie es das Laden von Phobos.dll tun würde, und das Protokoll des Spiels benennt es, z. B. `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`. `AllowParallelAIQueues`, das auch Ares liest, schaltet keine der Erweiterungen ein. Retail-Daten enthalten keinen solchen Schlüssel, daher wird ein Retail-Spiel wie das Original abgespielt. Ein Speichern, eine Wiedergabe und jeder Spieler in einem Online-Spiel erreicht die gleiche Antwort mit den gleichen Regeln, dem gleichen Modus und der gleichen Karte ([Networking](Networking.md)). Die vier sind:
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
@@ -34,7 +34,7 @@ Phobos-Builds identifizieren sich im Fenstertitel, im Startprotokoll und in der 
 Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 ```
 
-in Rot auf Schwarz, zehn Pixel vom rechten Rand der Ansicht entfernt – dieselbe Zeichenfolge, dieselbe Stelle und dieselben Farben wie der `GScreenClass::DrawText`-Hook von Phobos. Speicherungen behalten die Build-Fähigkeit und können nicht im anderen Modus geladen werden, selbst mit identischen Einzelhandels-INIs.
+in Rot auf Schwarz, zehn Pixel vom rechten Rand der Ansicht entfernt – dieselbe Zeichenfolge, dieselbe Stelle und dieselben Farben wie der `GScreenClass::DrawText`-Hook von Phobos. Speicherungen behalten die Build-Fähigkeit und können nicht im anderen Modus geladen werden, selbst mit identischen Retail-INIs.
 
 Unterstützte Erweiterungen:
 
@@ -99,7 +99,7 @@ Die hier portierten Funktionen stammen aus:
 - Fliegen-Wobble-Schalter (`FlyNoWobbles`) – **Noble_Fish**.
 - Zentrierter Pausenmenü-Hintergrund – **Starkku**.
 - Nicht fest codiertes Timer-Blinkfarbschema – **Starkku**.
-- Semantische Aliase für den Bewegungsapparat (`Locomotor=Drive` und dergleichen) – **Belonit**.
+- Semantische Aliase für den Locomotor (`Locomotor=Drive` und dergleichen) – **Belonit**.
 - Fehlender Cameo-Auftritt – **Uranusian**.
 - Kraftwerksverstärker – **secsome**, **NetsuNegi** (Reihe), **Ollerus** (`MaxCount`), **Trsdy** (EMP).
 - Kraftwerksschadensfaktor – **Otamaa**, **Ollerus**.
@@ -113,7 +113,7 @@ Die hier portierten Funktionen stammen aus:
 - Anpassung der Liegegeschwindigkeit – **TaranDahl**.
 - Typauswahl für Gebäude: **TaranDahl** (Code), **Ollerus** (Dokument).
 - Blinkende Technos bei Auswahl – **Fryone**.
-- Selbstschädigender Sprengkopf-Schalter (`AllowDamageOnSelf`) – **Starkku**; Es ist und `DamageSelf`s Luft-Fix – **NetsuNegi**.
+- Selbstschädigender Sprengkopf-Schalter (`AllowDamageOnSelf`) – **Starkku**; es ist und `DamageSelf`s Luft-Fix – **NetsuNegi**.
 - Benutzerdefinierte Schwerkraft für Projektile – **secsome**.
 - Sprengkopf-Enttarnungsschalter (`DecloakDamagedTargets`) – **Starkku**.
 - Visuelle Anpassungen und Korrekturen für Luftangriffsfackeln – **Starkku**.
@@ -124,7 +124,7 @@ Die hier portierten Funktionen stammen aus:
 
 Bei den Rust-Ports handelt es sich um einzelne VERA20K-Beiträge; GitHub-Benutzernamen benennen die zusammengeführten Pull-Anfragen, die jede Kette trugen:
 
-- **1372704087** – die hier genannten Phobos-Ketten: Schilde, benutzerdefinierte Strahlungstypen, die drei Erzketten, Superwaffen-Techno-Tore, digitale Anzeige, Platzierungsvorschau, GDI/NOD-Positionen in der Seitenleiste, automatische Infanteriebereitstellung, `FlyNoWobbles`, der Hintergrund des zentrierten Pausenmenüs, Gebäudeproduktionswarteschlange, Dehardcodierung der Gefechts-KI, Verbote der parallelen KI-Warteschlange, unbegrenzte Gefechtsfarben, die Superwaffe Seitenleiste, Liegendgeschwindigkeit, Typauswahl für Gebäude, Timer-Blinkfarbe, fehlender Cameo-Auftritt, Kraftwerksverstärker, semantische Aliase für den Bewegungsapparat, Auswahlblitz, `AllowDamageOnSelf`, `DecloakDamagedTargets`, Projektilschwerkraft, die Luftangriffs-Fackelfarben, AttachEffect mit der Kette für kritische Treffer und die nativen `$Include`/`$Inherits`-Hooks.
+- **1372704087** – die hier genannten Phobos-Ketten: Schilde, benutzerdefinierte Strahlungstypen, die drei Erzketten, Superwaffen-Techno-Tore, digitale Anzeige, Platzierungsvorschau, GDI/NOD-Positionen in der Seitenleiste, automatische Infanteriebereitstellung, `FlyNoWobbles`, der Hintergrund des zentrierten Pausenmenüs, Gebäudeproduktionswarteschlange, Dehardcodierung der Gefechts-KI, Verbote der parallelen KI-Warteschlange, unbegrenzte Gefechtsfarben, die Superwaffe Seitenleiste, Liegendgeschwindigkeit, Typauswahl für Gebäude, Timer-Blinkfarbe, fehlender Cameo-Auftritt, Kraftwerksverstärker, semantische Aliase für den Locomotor, Auswahlblitz, `AllowDamageOnSelf`, `DecloakDamagedTargets`, Projektilschwerkraft, die Luftangriffs-Fackelfarben, AttachEffect mit der Kette für kritische Treffer und die nativen `$Include`/`$Inherits`-Hooks.
 - **Krisztiaan** – der Fix für die Hakenreihenfolge bei Schildschaden/Wiederherstellung.
 - **CCDawn** – die Beschreibung des Phobos-Builds oben rechts in der taktischen Ansicht.
 

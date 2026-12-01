@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-**Status: anfängliche Android-Unterstützung.** Der Mitwirkende berichtete von einem Debug-APK, das den Einführungsfilm abspielte, das Hauptmenü erreichte und eine Einzelhandelsinstallation auf einem Android 16 arm64-Tablet (OnePlus Pad 2 Pro) importierte. Die Überprüfungskorrekturen wurden nicht auf Android-Hardware erstellt oder getestet; die früheren Ergebnisse unten bestätigen sie nicht. Die offenen Posten unten unterscheiden dies noch von einer Veröffentlichung.
+**Status: anfängliche Android-Unterstützung.** Der Mitwirkende berichtete von einem Debug-APK, das den Einführungsfilm abspielte, das Hauptmenü erreichte und eine Retail-Installation auf einem Android 16 arm64-Tablet (OnePlus Pad 2 Pro) importierte. Die Überprüfungskorrekturen wurden nicht auf Android-Hardware erstellt oder getestet; die früheren Ergebnisse unten bestätigen sie nicht. Die offenen Posten unten unterscheiden dies noch von einer Veröffentlichung.
 
 ## Layout
 
@@ -36,10 +36,8 @@ Führen Sie jeden der folgenden Befehle im Repository-Stammverzeichnis aus.
 #    %USERPROFILE%\.android, and build.gradle.kts points it into the checkout
 #    instead, so it has to be created here. android/.android/ is git-ignored.
 New-Item -ItemType Directory -Force android\.android | Out-Null
-keytool -genkeypair -keystore android\.android\debug.keystore `
-  -storepass android -alias androiddebugkey -keypass android `
-  -keyalg RSA -keysize 2048 -validity 10000 `
-  -dname "CN=Android Debug,O=Android,C=US"
+keytool -genkeypair -keystore android\.android\debug.keystore ` -storepass android -alias androiddebugkey -keypass android `
+  -keyalg RSA -keysize 2048 -validity 10000 ` -dname "CN=Android Debug,O=Android,C=US"
 rustup target add aarch64-linux-android
 
 # 1. Native library for one ABI. Shipping strips symbols: an unstripped Rust
@@ -49,8 +47,7 @@ rustup target add aarch64-linux-android
 #    cargo-ndk otherwise links at its default level (21) and fails with
 #    "ld.lld: error: unable to find library -laaudio".
 $env:CARGO_PROFILE_SHIPPING_STRIP = "symbols"
-cargo ndk -t arm64-v8a --platform 26 -o android\app\src\main\jniLibs build `
-  --profile shipping -p vera20k-android --no-default-features
+cargo ndk -t arm64-v8a --platform 26 -o android\app\src\main\jniLibs build ` --profile shipping -p vera20k-android --no-default-features
 
 # 2. Package. Point android\local.properties at the SDK first:
 #    sdk.dir=D\:\\Programming\\android-sdk
@@ -61,7 +58,7 @@ android\gradlew.bat -p android :app:assembleDebug
 
 ## Launcher-Symbol
 
-Der Desktop wählt zur Laufzeit sein Fenstersymbol aus (`src/app/window_icon.rs`): der rote Einzelhandelsstern, der aus dem `GAME.EXE` des Players gelesen wird, oder das VERA-Bild, wenn das Kontrollkästchen VERA-Symbol auf der Optionsseite aktiviert ist. Ein Launcher-Symbol muss eine im Paket kompilierte Ressource sein, daher trägt Android stattdessen beides:
+Der Desktop wählt zur Laufzeit sein Fenstersymbol aus (`src/app/window_icon.rs`): der rote Retail-Stern, der aus dem `GAME.EXE` des Players gelesen wird, oder das VERA-Bild, wenn das Kontrollkästchen VERA-Symbol auf der Optionsseite aktiviert ist. Ein Launcher-Symbol muss eine im Paket kompilierte Ressource sein, daher trägt Android stattdessen beides:
 
 - `res/mipmap-*/ic_launcher_retail.png` von `.github/release/icon.png`, der rote Stern, den die Release-Pakete bereits ausliefern – die Standardeinstellung, passend zu `[VERA] VeraIcon=false`.
 - `res/mipmap-*/ic_launcher_vera.png` von `src/app/vera_icon.png`, das Bildmaterial, das das VERA-Symbolfeld auswählt.
@@ -91,7 +88,7 @@ Für die LAN-Wiedergabe zwischen Geräten ist Folgendes erforderlich, und wenn e
 - beide auf demselben Band, wenn der Router 2,4 und 5 GHz unterschiedliche Subnetze bereitstellt;
 - Die Firewall eines Desktop-Peers ermöglicht eingehenden UDP 1234-Zugriff.
 
-Die LAN-Lobby bindet die App an WLAN, während sie geöffnet ist (`ConnectivityManager.bindProcessToNetwork`, `util::lan_network`), sodass ihre Sendungen auch dann über WLAN gesendet werden, wenn der Mobilfunk aktiv ist oder das WLAN kein Internet hat. Eine WLAN-Änderung, während die Lobbyliste angezeigt wird, öffnet die Sockets der Lobby im neuen Netzwerk wieder; Ein Wechsel während eines Raumes oder eines Spiels wartet auf die Lobby.
+Die LAN-Lobby bindet die App an WLAN, während sie geöffnet ist (`ConnectivityManager.bindProcessToNetwork`, `util::lan_network`), sodass ihre Sendungen auch dann über WLAN gesendet werden, wenn der Mobilfunk aktiv ist oder das WLAN kein Internet hat. Eine WLAN-Änderung, während die Lobbyliste angezeigt wird, öffnet die Sockets der Lobby im neuen Netzwerk wieder; ein Wechsel während eines Raumes oder eines Spiels wartet auf die Lobby.
 
 Zwei weitere Bedingungen ergeben sich aus dem Spiel:
 
@@ -103,7 +100,7 @@ Ein Gast benötigt außerdem die Karte des Gastgebers in seiner eigenen Kartenbi
 ## Bewusste Entscheidungen
 
 - **`NativeActivity`, nicht `GameActivity`.** Kleinster M0. Es verfügt über keinen IME, daher ist die Texteingabe (Spielername, Chat, Passwörter) unbrauchbar, bis P6 wählt: Winit auf `android-game-activity` umstellen oder ein Java `EditText` überlagern und JNI hinzufügen.
-- **Nur Vulkan.** Das Manifest erfordert `android.hardware.vulkan.level 0`; Nur GLES-Geräte können nicht installiert werden. Ob das vorhandene `webgl`-Fallback auf eine Laufzeitfähigkeitsprüfung portiert werden soll, liegt in der Entscheidung von P4.
+- **Nur Vulkan.** Das Manifest erfordert `android.hardware.vulkan.level 0`; nur GLES-Geräte können nicht installiert werden. Ob das vorhandene `webgl`-Fallback auf eine Laufzeitfähigkeitsprüfung portiert werden soll, liegt in der Entscheidung von P4.
 - **`configChanges` deckt alles ab, was Winit verarbeitet**, sodass Drehung und geteilter Bildschirm als Größenänderung und nicht als Aktivitätsneuaufbau erfolgen. Eine zweite Aktivität im selben Prozess kann nicht funktionieren – winit erstellt eine Ereignisschleife pro Prozess – also beendet `android_main` den Prozess, anstatt die neue Aktivität auf seinem Splash zu belassen.
 - **Systemordnerauswahl.** Der Importer fordert Lesezugriff auf den ausgewählten Baum an und schreibt nur in den privaten App-Speicher. Es ist keine Berechtigung für alle Dateien erforderlich.
 - **Vor dem Wechseln der Installation importieren.** Jede Kopie wird in ein neues privates App-Verzeichnis verschoben. Nur eine erfolgreiche Kopie aktualisiert den Spielpfad über den Eigentümer der Rust-Konfiguration, wobei andere Einstellungen und die vorherige Installation erhalten bleiben. Beim Abbrechen wird darauf gewartet, dass der Arbeiter anhält und aufräumt, bevor ein neuer Versuch gestartet werden kann.
@@ -128,7 +125,7 @@ Dies sind die Ergebnisse des ursprünglichen Autors, die als historischer Kontex
 - **Auf Hardware** (OnePlus/OPPO OPD2413, Android 16, API 36, Adreno 830): `adb install` + Start erreicht `Initialization complete` mit `Vulkan` Adapter `Adreno (TM) 830`, Oberfläche `3392x2400 Rgba8UnormSrgb`, AAudio bei 512 Frames/44100 Hz und das Protokoll bei `/data/user/0/org.vera20k/files/logs/ra2.log` – also das Datenverzeichnis, die Einstellungen, Protokollierung, Vulkan und Audiopfade funktionieren alle auf Android.
 - **Der Intro-Film wird abgespielt und durch Berühren übersprungen.** Durch Tippen während des Films wird `Touch skipped the movie` protokolliert und auf der Shell (`Loaded ra2ts_l.bik for main menu`, Musik `Drok`) gelandet, die malt.
 - **Das Fenster trägt `KEEP_SCREEN_ON`** für die Prozesslebensdauer, sodass der Film die Anzeige ohne synthetische Eingabe behält.
-- **Das Verlassen und Zurückkehren funktioniert in beide Richtungen**: Bildschirm ausschalten, dann aktivieren und HOME dann erneut betreten, beide protokollieren `Application resumed — surface rebuilt` und zeichnen das Menü erneut; Das Verlassen des Menüs und das anschließende Tippen auf das Symbol ist ein Kaltstart.
+- **Das Verlassen und Zurückkehren funktioniert in beide Richtungen**: Bildschirm ausschalten, dann aktivieren und HOME dann erneut betreten, beide protokollieren `Application resumed — surface rebuilt` und zeichnen das Menü erneut; das Verlassen des Menüs und das anschließende Tippen auf das Symbol ist ein Kaltstart.
 - **Ein erfolgreicher Import wurde durchgeführt.** Ohne Installation bietet die Karte „Spieledateien importieren“; Ordner auswählen öffnet die Systemauswahl, der ausgewählte Baum wird in `files/ra2` kopiert, `files/config.toml` wird geschrieben, die Kartennamen, die kopiert werden (`Game files: /data/user/0/org.vera20k/files/ra2`), und der nächste Start wird abgespielt. Ein Ordner ohne `ra2md.mix`/`ra2.mix` wurde vor dem Kopieren abgelehnt. Fehlgeschlagene und abgebrochene Kopien erfordern einen Gerätetest mit dem aktualisierten Importablauf.
 - Erstellen Sie die native Seite mit `--profile fast` (oder `shipping`) für alles, was Sie auf dem Gerät ausführen: Das `dev`-Profil ist langsam genug, dass der Intro-Film den Hauptthread aushungert und Android die App für eine ANR beendet.
 - Verwendete Toolchain: cmdline-tools 23.0, platform/android-36, build-tools 36.1.0, NDK 28.2.13676358, AGP 8.11.1, Gradle 8.13, JDK 19.
@@ -136,8 +133,8 @@ Dies sind die Ergebnisse des ursprünglichen Autors, die als historischer Kontex
 ## Fallstricke beim lokalen Windows-Build
 
 - Führen Sie Cargo über eine Entwickler-PowerShell aus. Ohne `INCLUDE`/`LIB` stirbt der C-Build von `ring` mit `D8050: cannot execute 'c1.dll'`.
-- Zeigen Sie `TMP`/`TEMP` auf ein Verzeichnis innerhalb der Kasse. Andernfalls schlägt der Android Clang-Treiber `unable to make temporary file: Permission denied` fehl, während `ring` seine Assembly parallel erstellt.
-- Zeigen Sie `GRADLE_USER_HOME` innerhalb der Kasse, wenn `%USERPROFILE%\.gradle` nicht beschreibbar ist: Gradle schlägt andernfalls mit `Could not initialize native services … Failed to load native library 'native-platform.dll'` fehl.
+- Zeigen Sie `TMP`/`TEMP` auf ein Verzeichnis innerhalb der Arbeitskopie. Andernfalls schlägt der Android Clang-Treiber `unable to make temporary file: Permission denied` fehl, während `ring` seine Assembly parallel erstellt.
+- Zeigen Sie `GRADLE_USER_HOME` innerhalb der Arbeitskopie, wenn `%USERPROFILE%\.gradle` nicht beschreibbar ist: Gradle schlägt andernfalls mit `Could not initialize native services … Failed to load native library 'native-platform.dll'` fehl.
 
 ## TODO
 

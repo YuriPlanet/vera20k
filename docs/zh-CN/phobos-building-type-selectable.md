@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-使用 `--features phobos` 构建，让类型选择零售 ID 匹配拒绝的建筑物，在游戏中读取Ares方式 ([Ares](ares.md))，作为 `ares.mix` 发货的选定 mod。
+使用 `--features phobos` 构建，让类型选择原版 ID 匹配拒绝的建筑物，在游戏中读取Ares方式 ([Ares](ares.md))，作为 `ares.mix` 发货的选定 mod。
 
 ```ini
 [General]                       ; rulesmd.ini
@@ -19,7 +19,7 @@ BuildingTypeSelectable=false    ; boolean, default no
 
 ## 本机站点
 
-当 CanBeSelectedNow 虚拟 (vt+0x13C) 回答 true 时，或者对于建筑物，当其类型具有 `UndeploysInto=` (`0x00732C61..0x00732C83`) 时，类型选择的 ID 匹配 (`0x00732C30`) 接纳列出类型的对象。建筑物的 CanBeSelectedNow (`0x00459C00`) 首先询问 `0x00465D40`，仅对于具有 `UndeploysInto=`（Phobos 将其命名为 `Is1x1AndUndeployable`）的 1x1 类型，其答案为 true，然后 TechnoClass 在 `0x006FC030` 处进行检查。两只手臂都需要`UndeploysInto=`，因此未经修改的游戏类型仅选择取消部署的建筑物，例如建筑场； `GAPOWR` 绝不是种子。
+当 CanBeSelectedNow 虚拟 (vt+0x13C) 回答 true 时，或者对于建筑物，当其类型具有 `UndeploysInto=` (`0x00732C61..0x00732C83`) 时，类型选择的 ID 匹配 (`0x00732C30`) 接纳列出类型的对象。建筑物的 CanBeSelectedNow (`0x00459C00`) 首先询问 `0x00465D40`，仅对于具有 `UndeploysInto=`（Phobos 将其命名为 `Is1x1AndUndeployable`）的 1x1 类型，其答案为 true，然后 TechnoClass 在 `0x006FC030` 处进行检查。两只手臂都需要`UndeploysInto=`，因此未经修改的游戏类型仅选择取消部署的建筑物，例如建造场； `GAPOWR` 绝不是种子。
 
 Phobos 在 `0x00465D40` 处的 `BuildingClass_Is1x1AndUndeployable_BuildingMassSelectable` 挂钩使其在 ID 匹配运行且设置了 `[General] BuildingTypeSelectable` 时回答 true，因此 CanBeSelectedNow 承认通过其 TechnoClass 检查的每个建筑物。当 Ares 未加载时 (`AresHelper::CanUseAres`)，挂钩会立即返回，因为两者都修补同一区域，因此 VERA 仅在 `phobos` 构建中读取开关，并且游戏以 Ares 方式读取，其中将加载 Ares.dll。
 
@@ -27,7 +27,7 @@ Phobos 在 `0x00465D40` 处的 `BuildingClass_Is1x1AndUndeployable_BuildingMassS
 
 ## VERA20K 拥有它的地方
 
-- `rules/ruleset.rs` - `GeneralRules::building_type_selectable` 和`RuleSet::structure_type_selectable`，准入谓词：零售`UndeploysInto=` 测试，或每个打开开关的建筑物。
+- `rules/ruleset.rs` - `GeneralRules::building_type_selectable` 和`RuleSet::structure_type_selectable`，准入谓词：原版`UndeploysInto=` 测试，或每个打开开关的建筑物。
 - `app/input/entity_pick.rs` - `type_select_candidates` 向谓词请求结构，而不是硬编码的`UndeploysInto` 测试。点击的调用者（T 键和侧边栏的 TypeSelect 按钮）和地图范围的舞台都经过它。
 
 ## 残差

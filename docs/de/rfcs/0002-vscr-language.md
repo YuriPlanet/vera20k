@@ -23,7 +23,7 @@ Grund: Diese unterbrechen entweder den Determinismus/die Archivierung oder versc
 ## 2. Datei und Laden
 
 - Die Erweiterung ist `.vscr`, UTF-8, LF oder CRLF; `//` ist ein Zeilenkommentar und `/* */` ist ein Blockkommentar.
-- Anweisung der ersten Zeile: `script "First Shot Nuke" version 1`. `version` ist die Sprachversion, nicht die Mod-Version; Das Laden unbekannter Sprachversionen wird direkt verweigert und erklärt.
+- Anweisung der ersten Zeile: `script "First Shot Nuke" version 1`. `version` ist die Sprachversion, nicht die Mod-Version; das Laden unbekannter Sprachversionen wird direkt verweigert und erklärt.
 - Die Obergrenze für eine einzelne Datei beträgt 256 KB; maximal 16 Skriptdateien pro Spiel.
 - Scope-Layering: Das Mod-Skript wird zuerst geladen, und das Kartenskript wird später geladen. Handler mit demselben Namen sind dateiübergreifend zulässig und werden alle in der Ladereihenfolge ausgeführt; Doppelte Namen in derselben Datei stellen einen Ladefehler dar.
 - Die Pfadauflösung ist auf das Mod-Root-/Map-Verzeichnis beschränkt und lehnt `..` und absolute Pfade ab.
@@ -51,7 +51,7 @@ Die Karte kann auch ein Segment mit demselben Namen schreiben, `File=` ist relat
 
 - Literaler Wert: `int` dezimal oder `0x` hexadezimal; `Fixed` muss mit `f` angehängt werden und eine exakte Dezimalzahl sein (`1.5f` wird von `SimFixed::lit` geparst), **wissenschaftliche Notation wird nicht akzeptiert**, um Parsing-Unterschiede zu vermeiden.
 - Die Konvertierungen sind nur explizit: `Fixed(i)`, `Int(f)` (zu Null hin abschneiden), `Bool(i)` (nicht Null ist wahr).
-- Es gibt keine Arrays, Strukturen oder String-Verkettungen; Wenn Sie „mehrere Slots“ benötigen, verwenden Sie das benannte globale/objektbezogene Flag (§9), und es gibt eine Obergrenze für die Anzahl der Slots.
+- Es gibt keine Arrays, Strukturen oder String-Verkettungen; wenn Sie „mehrere Slots“ benötigen, verwenden Sie das benannte globale/objektbezogene Flag (§9), und es gibt eine Obergrenze für die Anzahl der Slots.
 - Regeln für Handle-Lesevorgänge: `Alive(u)` / `Exists(u)` sind immer sicher; Andere Lesevorgänge von `null` oder verschwundenen Objekten sind Laufzeitfehler (§12), eine stille Rückgabe von 0 ist nicht zulässig.
 
 ## 4. Lexikon
@@ -73,7 +73,7 @@ Bei Sprachbezeichnern muss die Groß-/Kleinschreibung beachtet werden. Engine-Na
 Priorität von niedrig nach hoch: `||`, `&&`, `== != < <= > >=`, `+ -`, `* / %`, ein Yuan `! -`, Anruf/Mitglied.
 
 - `&&`, `||` Kurzschluss; Bedingung muss `bool` sein.
-- Ganzzahldivision/Modulo-Kürzung in Richtung Null; Eine Division durch Null ist ein Laufzeitfehler.
+- Ganzzahldivision/Modulo-Kürzung in Richtung Null; eine Division durch Null ist ein Laufzeitfehler.
 - Keine implizite Typkonvertierung: `int + Fixed` ist ein statischer Typfehler.
 - Nur integrierte Funktionsaufrufe, keine Benutzerfunktionen (also keine Probleme mit Rekursion/Aufrufdiagrammen). Mehrere Logikelemente werden mithilfe mehrerer Handler ausgedrückt.
 
@@ -90,13 +90,13 @@ block := "{" stmt* "}"
 ```
 
 - Variablen müssen zum Zeitpunkt der Deklaration im Blockbereich initialisiert werden.
-- Die Ober- und Untergrenze von `for` werden jeweils einmal ausgewertet und `step` ist immer 1; Der Schleifenkörper wird basierend auf der Anzahl der Schritte berechnet.
+- Die Ober- und Untergrenze von `for` werden jeweils einmal ausgewertet und `step` ist immer 1; der Schleifenkörper wird basierend auf der Anzahl der Schritte berechnet.
 - `while` Es gibt keine statische Obergrenze und das Budget wird zur Deckung der Untergrenze verwendet; Endlosschleife → das Skript wird deaktiviert (§12) und das Spiel geht weiter.
-- `return` hat keinen Wert im `void`-Handler; Es muss einen Wert im `decide`-Handler haben und alle Pfade müssen Rückgabewerte haben (statische Prüfung).
+- `return` hat keinen Wert im `void`-Handler; es muss einen Wert im `decide`-Handler haben und alle Pfade müssen Rückgabewerte haben (statische Prüfung).
 
 ## 7. Handler- und Ereignistabelle (v1 zehn Punkte)
 
-Der Name und die Unterschrift jedes Handlers sind festgelegt; Schreiben nicht implementierter Namen → lädt Fehler und listet verfügbare Namen auf (wird nicht stillschweigend ignoriert). Alle Handler werden im selben Skript in der Deklarationsreihenfolge und in den Skripten in der Ladereihenfolge registriert.
+Der Name und die Signatur jedes Handlers sind festgelegt; Schreiben nicht implementierter Namen → lädt Fehler und listet verfügbare Namen auf (wird nicht stillschweigend ignoriert). Alle Handler werden im selben Skript in der Deklarationsreihenfolge und in den Skripten in der Ladereihenfolge registriert.
 
 | Handler | Parameter | Website aufrufen | Bemerkungen |
 |---|---|---|---|
@@ -114,10 +114,10 @@ Der Name und die Unterschrift jedes Handlers sind festgelegt; Schreiben nicht im
 Timing-Regeln (im Einklang mit dem Wasm-Modul, um zukünftige Konflikte zwischen den beiden Semantiksätzen zu vermeiden):
 
 - `decide` Der Klassenhandler wird nur synchron am Engine-Übermittlungspunkt aufgerufen, ohne Warteschlange oder erneuten Eintritt, und der Befehl ist der Befehl der Objekterstellung seriell.
-- Gewöhnliche Ereignisse werden am Übermittlungspunkt in die Skriptwarteschlange geschrieben und in der Befehl ihres Eintritts in die Warteschlange zu Beginn der Modulphase des nächsten Frames übermittelt; Es gibt keine Rückrufe im selben Frame, um eine Abhängigkeit von der Wiedereintrittsreihenfolge zu vermeiden.
-- Modulphasenposition: Ende des Trigger-Schritts von `advance_master_frame` (nach der Kartentrigger-Abfrage, vor Leichentuch/Teams/Objektdrehungen/Fabriken/Häusern), gleicher Slot wie RFC 0001 §5.
+- Gewöhnliche Ereignisse werden am Übermittlungspunkt in die Skriptwarteschlange geschrieben und in der Befehl ihres Eintritts in die Warteschlange zu Beginn der Modulphase des nächsten Frames übermittelt; es gibt keine Rückrufe im selben Frame, um eine Abhängigkeit von der Wiedereintrittsreihenfolge zu vermeiden.
+- Modulphasenposition: Ende des Trigger-Schritts von `advance_master_frame` (nach der Kartentrigger-Abfrage, vor Shroud/Teams/Objektdrehungen/Fabriken/Häusern), gleicher Slot wie RFC 0001 §5.
 
-Nachfolgende Versionen werden `TargetChanged`, `FireAllowed`, `Retaliate`, `DeployAllowed`, `Promoted`, `Cloaked` usw. hinzufügen; Jedes Mal, wenn ein Punkt hinzugefügt wird, müssen der Clearing-Anrufpunkt und mögliche Aktionen in die Tabelle geschrieben werden.
+Nachfolgende Versionen werden `TargetChanged`, `FireAllowed`, `Retaliate`, `DeployAllowed`, `Promoted`, `Cloaked` usw. hinzufügen; jedes Mal, wenn ein Punkt hinzugefügt wird, müssen der Clearing-Anrufpunkt und mögliche Aktionen in die Tabelle geschrieben werden.
 
 ## 8. Host-Funktion (v1-Manifest)
 
@@ -172,12 +172,12 @@ ScriptState {
 
 - Das Budget für einen einzelnen Callback-Schritt beträgt standardmäßig `100000` Schritte (konfigurierbar), und das Gesamtbudget pro Frame beträgt `1000000` Schritte; Beide Zahlen werden nach der Messung eingefroren und in das Dokument geschrieben, anstatt im Code verstreut zu sein.
 - Abrechnung: 1 Schritt für Anweisungen, 1 Schritt für Ausdrucksknoten, Hostaufrufe werden basierend auf der Arbeitslast angehängt (Attribut lesen 1, Einzelobjektscan 1 pro Objekt, Aggregation basierend auf der Rückgabegröße).
-- Verarbeitung bei Überschreitung des Budgets: Dieser Rückruf wird **einmal** auf den nächsten Frame verschoben; Wenn der nächste Frame immer noch über dem Budget liegt → verwerfen Sie den Rückruf und zeichnen Sie das Protokoll auf, und das Skript wird nicht deaktiviert. `decide` Klasse über Budget → Den „unveränderten“ Standardwert zurückgeben (`OnTakeDamage` gibt den Originalwert zurück, `OnProductionAllowed` gibt `true` zurück), um sicherzustellen, dass die Engine weiterläuft.
-- Pro Frame werden maximal `4096` Datensätze geliefert; Wenn die Warteschlange voll ist, wird die älteste verworfen und `Notify` dem Host mitgeteilt (nur Einzelmaschine/Host).
+- Verarbeitung bei Überschreitung des Budgets: Dieser Rückruf wird **einmal** auf den nächsten Frame verschoben; wenn der nächste Frame immer noch über dem Budget liegt → verwerfen Sie den Rückruf und zeichnen Sie das Protokoll auf, und das Skript wird nicht deaktiviert. `decide` Klasse über Budget → Den „unveränderten“ Standardwert zurückgeben (`OnTakeDamage` gibt den Originalwert zurück, `OnProductionAllowed` gibt `true` zurück), um sicherzustellen, dass die Engine weiterläuft.
+- Pro Frame werden maximal `4096` Datensätze geliefert; wenn die Warteschlange voll ist, wird die älteste verworfen und `Notify` dem Host mitgeteilt (nur Einzelmaschine/Host).
 
 ## 12. Fehlerbehandlung
 
-- Ladezeitraum: Dateiname, Zeile, Spalte, Fehlercode, lesbare Informationen; Alle Fehler werden gleichzeitig gemeldet (hört nicht beim ersten Fehler auf), bis zu 32 Fehler. Skripte, die nicht geladen werden können, nehmen nicht an diesem Spiel teil und das Spiel meldet „Skript X konnte nicht geladen werden und wurde übersprungen“.
+- Ladezeitraum: Dateiname, Zeile, Spalte, Fehlercode, lesbare Informationen; alle Fehler werden gleichzeitig gemeldet (hört nicht beim ersten Fehler auf), bis zu 32 Fehler. Skripte, die nicht geladen werden können, nehmen nicht an diesem Spiel teil und das Spiel meldet „Skript X konnte nicht geladen werden und wurde übersprungen“.
 - Laufzeit: Typfehler können nicht auftreten (statisch geprüft); `null` Dereferenzierung, Division durch Null, Out-of-Bounds-Handle, Budgetüberschreitung → Das Skript ist deaktiviert, die generierten Effekte werden nicht zurückgesetzt, das Spiel fordert einmal dazu auf und schreibt ein Protokoll. Niemals in Panik geraten, niemals das Spiel unterbrechen.
 - Alle externen Daten (INI-Werte, Kartensegmente, Dateien) werden am Ausgang geklemmt: `Budget` wird in `[1000, 1000000]` geklemmt, `Stride` wird in `[1, 450]` geklemmt, übergroße/negative Zahlen werden auf den Standardwert zurückgesetzt und protokolliert.
 
@@ -186,13 +186,13 @@ ScriptState {
 - Die Rundungsregeln für Ganzzahlumbruch, `Fixed` Sättigung und `util::fixed_math` sind in diesem Dokument eingefroren; Cross-Platform verlässt sich nur auf diese Regeln und verwendet kein `f32/f64`.
 - Befehl: Skript-Ladereihenfolge → wie Dateideklarationsreihenfolge → Warteschlangen-FIFO; Objektübergreifende Ereignisse werden durch serielle Erstellung erstellt. Abfragen werden durch `(distance, creation serial)` unterbrochen.
 - Zufällig: `Random` übernimmt den Wert aus einem unabhängigen Substream, der von `(scenario seed, script slot, frame, handler, call sequence number)` abgeleitet ist, und die Domänenbezeichnung wird von den nativen und wasm-Streams getrennt; Skripte, die `Random` nicht aufrufen, haben keinen Einfluss auf die native Zufallssequenz.
-- Liest keine Wanduhren, liest keine Umgebungsvariablen, verlässt sich nicht auf die Iterationsreihenfolge von `HashMap`; Der Host durchsucht Indizes anstelle der Hash-Durchquerung.
+- Liest keine Wanduhren, liest keine Umgebungsvariablen, verlässt sich nicht auf die Iterationsreihenfolge von `HashMap`; der Host durchsucht Indizes anstelle der Hash-Durchquerung.
 
 ## 14. Beziehung zu wasm
 
 - Gemeinsam: Ereignispunkte, Hostsemantik (Eigenschaften/Aktionen/Dekoratoren/Budgetkaliber), Archivbits, Online-Digest-Einträge.
 - Nicht geteilt: Ausführungsmethode (Interpretation vs. Sandbox-Bytecode), Autoren-Toolkette, Leistungsobergrenze.
-- Auf Produktebene kann nur vscr gesendet werden; Wenn wasm in Zukunft verbunden wird, wird anstelle eines zweiten Regelsatzes ein zweites Ausführungs-Backend zur gleichen Hosttabelle hinzugefügt. Auf diese Weise degeneriert „Kann es wasm ersetzen?“ zu „Sollten wir das schwere Algorithmusmodul beibehalten“ und wird nicht zu zwei Sätzen von Semantiken, die miteinander driften.
+- Auf Produktebene kann nur vscr gesendet werden; wenn wasm in Zukunft verbunden wird, wird anstelle eines zweiten Regelsatzes ein zweites Ausführungs-Backend zur gleichen Hosttabelle hinzugefügt. Auf diese Weise degeneriert „Kann es wasm ersetzen?“ zu „Sollten wir das schwere Algorithmusmodul beibehalten“ und wird nicht zu zwei Sätzen von Semantiken, die miteinander driften.
 
 ## 15. Werkzeuge
 
@@ -202,8 +202,8 @@ ScriptState {
 
 ## 16. Version
 
-- `version 1` Die Schnittstelle ist für dieses Dokument eingefroren. Die kleine Sprachversion fügt nur den Handler-/Hostnamen hinzu und ändert nichts an der Semantik; Die große Version kann die Semantik ändern, und die Dateien der alten Version werden weiterhin gemäß der alten Semantik ausgeführt (die Engine behält zwei Sätze von Interpreterregeln bei oder weigert sich, sie zu laden und zu erklären).
-- Der Skript-Hash deckt die Dateibytes ab; Die Sprachversion und die Hostversion werden verdaut, um „unterschiedliche Semantiken für Skripte mit demselben Namen“ zu vermeiden.
+- `version 1` Die Schnittstelle ist für dieses Dokument eingefroren. Die kleine Sprachversion fügt nur den Handler-/Hostnamen hinzu und ändert nichts an der Semantik; die große Version kann die Semantik ändern, und die Dateien der alten Version werden weiterhin gemäß der alten Semantik ausgeführt (die Engine behält zwei Sätze von Interpreterregeln bei oder weigert sich, sie zu laden und zu erklären).
+- Der Skript-Hash deckt die Dateibytes ab; die Sprachversion und die Hostversion werden verdaut, um „unterschiedliche Semantiken für Skripte mit demselben Namen“ zu vermeiden.
 
 ## 17. Beispiel
 
@@ -240,7 +240,7 @@ void OnFrame() {
 
 - Der Sprachkern befindet sich in der Kernkiste: `src/script/{lexer,parser,ast,check,ir,eval,state}.rs`. Es hat keine externen Abhängigkeiten und kann unter wasm32 kompiliert werden.
 - Sampling-/Verkabelungsverstärker `src/sim/script_host.rs`: Der Besitzer der Sim sorgt für Lesen, Schreiben und Aktionen. Die Skriptseite enthält nur das Handle und kopiert nicht den Status.
-- Anlaufstellen: Ereignis-Einreichungsstelle von `trigger_runtime`, Genehmigungsstelle von `production`/`factory`, Schadens-Einreichungsstelle, Todes-Einreichungsstelle; Die Modulphasenvereinheitlichung wurde in `advance_master_frame` hinzugefügt.
+- Anlaufstellen: Ereignis-Einreichungsstelle von `trigger_runtime`, Genehmigungsstelle von `production`/`factory`, Schadens-Einreichungsstelle, Todes-Einreichungsstelle; die Modulphasenvereinheitlichung wurde in `advance_master_frame` hinzugefügt.
 - Archiv: `sim/snapshot` `ScriptState` hinzugefügt und die Migrationskette wird gemäß dem Präzedenzfall von `npatch_inputs` verarbeitet.
 - Tests: Parser (keine Panik bei fehlerhaften Eingaben), statische Prüfung, Budget (bei Überschreitung verzögern/verwerfen), Determinismus (dasselbe Skript wird zweimal mit demselben Hash ausgeführt), Archiv-Roundtrip, Ablehnung von Online-Digest-Inkonsistenzen, Isolierung von Ladefehlern.
 

@@ -15,9 +15,9 @@ lang: zh-CN
 - 一切都在每个构建中，并在游戏运行 Ares 时运行 ([ares.md](ares.md))；其他游戏保持其行为。每款游戏都有一个特意的改变：建筑物和飞机不再从`Cloakable=`中隐身（原生香草从来没有这样做过；参见[ares-bugfixes.md](ares-bugfixes.md)）。
 - INI 键：恢复的 Ares 源读取 684 个不同的键。引擎读取其中的每个游戏键。仍未读取的键是 UI 和前端键（uimd.ini `[UISettings]`、活动 `HoverSound`、电影列表、`DebugKeysEnabled`、`DirectX.Force`）以及演示键 `DamageSmokeParticleSystems` / `DamageSparksParticleSystems`。 Ares 3.0 本身从不加载`[RadiationTypes]` 或`AttachEffect.Damage`/`.DamageDelay`（DLL 中没有读取器；请参阅[ares-radiation.md](ares-radiation.md) 和[ares-attach-effect.md](ares-attach-effect.md)）。 `ares-src/report/ini_coverage.tsv` 并不详尽；使用“工具”下的按键扫描。
 - 挂钩：Ares 3.0 安装了 1448 个（`report/hooks.tsv` 还列出了 3.0 删除的 234 个 0.A 挂钩）。引擎来源引用1060；链文档给了 384 更多的处置（移植到其他地方，等效，不适用，跳过或残留）； 4 个未受影响，列在最后。残差处理仍然是一个缺口：链文档中的所有残差都收集在这个页面上，游戏玩法的残差在[Smaller gameplay residuals](#smaller-gameplay-residuals)下。
-- 在添加此页面的提交中进行测试，当时 Ares 仍是一个构建功能（RA2_DIR 设置为零售安装）：除了随后修复的一个固定装置期望（WithConst 测试）之外，失败仅是环境方面的：本地零售安装是繁体中文，因此`rules::campaign_loading::tests::campaign_mission_names_use_physical_mission_and_csf_inputs` 和六个客户端 CSF 测试（selection_navigation x4、`messages::trigger_message_csf_labels_match_original_lookup_through_retail_archive_reader`、`tooltips::retail_ifv_tip_names_its_turret_or_passenger`）与英文文本进行比较。他们在 main 上以同样的方式失败。
+- 在添加此页面的提交中进行测试，当时 Ares 仍是一个构建功能（RA2_DIR 设置为原版安装）：除了随后修复的一个固定装置期望（WithConst 测试）之外，失败仅是环境方面的：本地原版安装是繁体中文，因此`rules::campaign_loading::tests::campaign_mission_names_use_physical_mission_and_csf_inputs` 和六个客户端 CSF 测试（selection_navigation x4、`messages::trigger_message_csf_labels_match_original_lookup_through_retail_archive_reader`、`tooltips::retail_ifv_tip_names_its_turret_or_passenger`）与英文文本进行比较。他们在 main 上以同样的方式失败。
 
-## 路过发现库存缺口
+## 路过发现原版缺口
 
 没有 Ares 依赖性：当一个房屋没有候选起始单元时，Generate_Starting_Units (0x5D6D80) 会针对后面的每个房屋停止；维拉只跳过那所房子。
 
@@ -30,13 +30,13 @@ lang: zh-CN
 | 炼油厂储存 | Weeder 商店、Removed_From_Game 的 keepTiberium 臂、第五个泰矿槽、存储点（0x44D755、0x709B4E）和 `Message.SilosNeeded` 文本（需要 sim-to-client 消息事件） | [ares-tiberium.md](ares-tiberium.md) |
 | 壕沟穿越 | 只有仅选择建筑物才能获得光标并单击； Ctrl+Alt 在友方战壕上保持其默认答案； `GarrisonedIn` 未保留 | [ares-building-hooks.md](ares-building-hooks.md) |
 | 风暴区 | 除了切换（覆盖更改，触发操作 40）之外的重新计算写入器以及在风暴期间放置一个部分时，请保留旧的区域类 | [ares-firestorm.md](ares-firestorm.md) |
-| DropPod | 负计数（本机循环约 2^32 次尝试）、SetDestination 的序言和传送器臂、脚自身的运动机在吊舱飞行时进行应答、着陆超过 `DropPod=` | 的末端[ares-superweapon-types.md](ares-superweapon-types.md) |
+| DropPod | 负计数（本机循环约 2^32 次尝试）、SetDestination 的序言和传送器臂、脚自身的Locomotor在吊舱飞行时进行应答、着陆超过 `DropPod=` | 的末端[ares-superweapon-types.md](ares-superweapon-types.md) |
 | 猎人探索者 | 隧道内目标的管坐标；面向转换可能会相差一个二进制角度单位 | [ares-hunter-seeker.md](ares-hunter-seeker.md) |
 | 地形火灾 | Finish_Fire_Death 的零生命值树崩溃（致命一击首先移除树），在动画步骤之后运行传播 | [ares-combat-sim-hooks.md](ares-combat-sim-hooks.md) |
 
 ## 较小的游戏残差 <a id="smaller-gameplay-residuals"></a>
 
-该链记录了其他游戏玩法残留。他们需要一个模组密钥或者在零售数据上处于休眠状态。
+该链记录了其他游戏玩法残留。他们需要一个模组密钥或者在原版数据上处于休眠状态。
 
 |剩余 |挂钩|哪里 |
 |---|---|---|
@@ -50,8 +50,8 @@ lang: zh-CN
 | 仍未放置的重新包装的 MCV 会跳过转换尾部 | `0x449FF8` | [ares-bugfixes.md](ares-bugfixes.md) |
 | UnInit仅在Limbo失败时才宣布到期； VERA 保留广播及其顺序 | `0x5F6612` | [ares-bugfixes.md](ares-bugfixes.md) |
 | Expired Flamer/Scorch anims make no SmallFire/LargeFire anims (needs `MapClass::GetRandomCoordsNear`); retail sets neither key | `0x4250C9`, `0x42511B`, `0x42513F` | [ares-anim-particles.md](ares-anim-particles.md) |
-| 零售数据中处于休眠状态：`DeathAnims=` 所有者 Doggie、Mission_Guard 的超级武器大门、ICBM 箱的 Ares Nuke 型、Phobos外的子弹伤害动画的 MakeInfantryOwner | `0x51F628`, `0x518CB3`, `0x51ABD7`, `0x5200C1`, `0x51849A`, `0x449716`, `0x6CEEB0`, `0x469C4E` | [ares-building-house-hooks.md](ares-building-house-hooks.md) |
-| 超级武器钱：用`Money.Amount`激活电荷消耗 | 无 | [ares-superweapon-money.md](ares-superweapon-money.md) |
+| 原版数据中处于休眠状态：`DeathAnims=` 所有者 Doggie、Mission_Guard 的超级武器大门、ICBM 箱的 Ares Nuke 型、Phobos外的子弹伤害动画的 MakeInfantryOwner | `0x51F628`, `0x518CB3`, `0x51ABD7`, `0x5200C1`, `0x51849A`, `0x449716`, `0x6CEEB0`, `0x469C4E` | [ares-building-house-hooks.md](ares-building-house-hooks.md) |
+| 超级武器钱：用`Money.Amount`激活充能消耗 | 无 | [ares-superweapon-money.md](ares-superweapon-money.md) |
 | AttachEffect：`TemporalHidesAnim`和空降半程集合 | 无 | [ares-attach-effect.md](ares-attach-effect.md) |
 | 乡村电厂：没有候选人的房子本身就是致命错误（`0x1001DEF6`）； VERA 不拼接任何东西 | 无 | [ares-country-powerplants.md](ares-country-powerplants.md) |
 | Phobos 也是如此：Phobos `SuperWeaponSidebar.*Houses` 保留 0x80 缓冲区 | `0x4750EC`, `0x475107` | [ares-bugfixes.md](ares-bugfixes.md) |
@@ -86,7 +86,7 @@ Open：一对，其两种类型的 TurretCount 或 IsGattling 不同。 Native �
 - 使用 `read_ares_*` 帮助程序将 INI 读取的内容（节、键、构造函数默认值、Valueable/Nullable、解析器、Find 与 FindOrAllocate、读取顺序）精确地移植到扩展的 `src/rules/ares_*.rs` 读取器中。
 - 将钩子移植到引擎的钩子 gamemd 函数的单一所有者处，位于游戏开关后面 `RuleSet::ares`（`RuleSet::ares_form` 仅需要数据规则读取 Ares 方式保持），引用 Ares.dll 函数和 gamemd 钩子地址。
 - 新的模拟状态被保存（serde 默认）并在具有规则命名操作的所有者结构中进行世界哈希处理；建筑警卫检查这一点。
-- 每个机制一到三个重点测试。已安装的 Ares 钩子更改的库存预言机测试在没有 Ares 的游戏中保持其期望，并且 Ares 案例通过引用钩子获得了 Ares 期望。
+- 每个机制一到三个重点测试。已安装的 Ares 钩子更改的原版预言机测试在没有 Ares 的游戏中保持其期望，并且 Ares 案例通过引用钩子获得了 Ares 期望。
 - 将项目的行从此页面移动到其链文档中，并将链添加到[ares.md](ares.md)。
 
 ## 工具
@@ -128,7 +128,7 @@ for r in rows:
 
 gamemd 反编译器：在存储库外部的带注释数据库上的无头 Ghidra 项目。导入一次（`analyzeHeadless <dir>/ghidra-gamemd gamemd -import gamemd-annotated-2026-11-03.gzf`），然后使用调用`DecompInterface.decompileFunction(getFunctionContaining(addr), 120, monitor)`的后脚本反编译包含每个地址的函数。
 
-用于零售测试的零售 INI：将存储库的`extract-ini` 运行到`ini/` 中并设置`RA2_DIR`。
+用于原版测试的原版 INI：将存储库的`extract-ini` 运行到`ini/` 中并设置`RA2_DIR`。
 
 ## 未触及的钩子
 

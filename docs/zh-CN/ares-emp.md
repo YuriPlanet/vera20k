@@ -14,9 +14,9 @@ lang: zh-CN
 
 IsTypeEMPProne（内联在 isEMPImmune10062D90 中）使 BuildingType 在使用正漏极、雷达、SuperWeapon/SuperWeapon2（已解析索引）、UndeploysInto、PowersUnit、传感器、LaserFencePost 或 GapGenerator 供电时容易出现问题； InvisibleInGame 从来都不是。明确的 `ImmuneToEMP=no` 使得任何其他类型都容易发生（战争工厂、克隆缸）。除了雷达/间谍卫星和 LaserFencePost 之外，交付或效果机构中没有任何内容测试建筑物的类型：每种结果都是 gamemd 的共享所有者对停用、禁用、不可操作的建筑物所做的事情，其房屋重新检查其技术树和电源。 VERA 到达这些业主：
 
-- 工厂和施工场：Ares Deactivate1004CDC0 和 Activate1004CCB0（挂钩 70FC90/70FBE0）在转换时刷新建筑物的工厂队列（UpdateFactoryQueues10013250 -> Update_FactoriesQueues509140）。 Ares FindFactory10020D40 将已停用的工厂视为离线，因此当工厂处于 EMP 状态时，生产会暂停，而当工厂重新激活时，系统会保持解除状态。 UpdateConstructionOptions 的 hook4456E5 在众议院技术通行证中掉落了 EMPed 工厂的客串；放置和 Ares CanBuild 保留自己的答案（AtLimit，而不是 No）。当 IKnowWhatImDoing（A8E7AC，VERA 的对象放置范围）被提升时，两个钩子也会跳过激活声音。计算机工厂自己的产品（Factory_AI4500F0）读取没有停用并继续构建，就像在gamemd中一样。
+- 工厂和施工场：Ares Deactivate1004CDC0 和 Activate1004CCB0（挂钩 70FC90/70FBE0）在转换时刷新建筑物的工厂队列（UpdateFactoryQueues10013250 -> Update_FactoriesQueues509140）。 Ares FindFactory10020D40 将已停用的工厂视为离线，因此当工厂处于 EMP 状态时，生产会暂停，而当工厂重新激活时，系统会保持解除状态。 UpdateConstructionOptions 的 hook4456E5 在众议院技术遍历中掉落了 EMPed 工厂的图标；放置和 Ares CanBuild 保留自己的答案（AtLimit，而不是 No）。当 IKnowWhatImDoing（A8E7AC，VERA 的对象放置范围）被提升时，两个钩子也会跳过激活声音。计算机工厂自己的产品（Factory_AI4500F0）读取没有停用并继续构建，就像在gamemd中一样。
 - 间隙生成器：DisableStuff452480 消除命中时的间隙；下一个操作样本（43FB20 -> 4549B0）在到期后恢复它。
-- 超级武器：Ares 用 GetSuperWeaponStatuses10038F10 取代了 House Super 通行证（钩子 50AF10、10039450；授予 10039580），其提供者仅由 HasPower 供电，没有 EMP 和操作员（10062F50），并且仅在未扭曲且既不是当前也不是排队的建造/销售时才充电。 IsPowered 类型在没有供电提供商（或低功率）的情况下保持，任何其他类型在没有充电提供商的情况下保持。库存通证永远不会持有非 IsPowered 的类型。
+- 超级武器：Ares 用 GetSuperWeaponStatuses10038F10 取代了 House Super 遍历（钩子 50AF10、10039450；授予 10039580），其提供者仅由 HasPower 供电，没有 EMP 和操作员（10062F50），并且仅在未扭曲且既不是当前也不是排队的建造/销售时才充电。 IsPowered 类型在没有供电提供商（或低功率）的情况下保持，任何其他类型在没有充电提供商的情况下保持。原版通证永远不会持有非 IsPowered 的类型。
 - PowersUnit：运行边缘失去房屋的动力中心（LostPoweredCenter50E0E0）并且机器人离线；到期后的边缘将他们带回来（50E010），并且Ares PoweredUnit100454F0拒绝EMP下的中心。
 - 克隆槽：KickOutClones 的 lambda100112D0 会跳过非操作槽。
 - 特斯拉线圈：Is_Operational4555D0 拒绝 EMP 建筑物，无论其充电器如何，并且共享火灾错误 (6FC2E0) 拒绝射击。
@@ -31,13 +31,13 @@ UpdateSparkleAnim10062FD0 使用 ZAdjust -1024 绘制建筑物的闪光。
 
 建筑路径使用相同的私人 `EmpState`、房屋和动画所有者。 Installed10062B40 弄脏了 House+1FC/+5778，通过原始 452480 禁用 Stuff，并在共享 Deactivate/ResetOrdersToGuard 中保留 Focus+218。 `BuildingOnline`+660 保持独立且不变。只有第一次激活才会执行这些 House/Stuff 转换并最初保存原始 LastMission；非零刷新和上限点击保留它们。现有的 4555D0 操作适配器现在读取共享 EMP 计数器，因此火灾准入、目标准入和通电插槽消费者会看到相同的值。现有的 Building GetFireError 和延迟火灾呼叫者仍然是消防当局。首次命中和延迟准入都使用现有的任务有效选择器5B3040：存在时为当前，否则排队。当前=-1 且已排队的 Construction18 的新 Unlimboed 建筑物保留该队列； LastMission 仍然记录原始电流，而不是有效任务。一旦延迟受害者的有效任务允许停用，AI tail 10053E1A..3E 就会保存原始电流并仅调用共享的停用。它不会重复房屋失效/DisableStuff或第一次命中的建筑焦点保存/恢复；因此，共享的眩晕清除了该延迟路径上的焦点。
 
-Building43FE56 称为常见的 Techno AI。其类别branch6FABBC..C2仅跳过通用Stage前进（现有的UpdateAnimation4509DE所有者已经跳过它），然后到达flash6FAC31和尾部。结构调用者现在使用与脚相同的帖子所有者，取代了以前的手动闪光；它既不能第二次进入阶段，也不能闪烁两次。安装的Ares钩在同一到达点取代了原始 6FAF0D 的反尾翼，位于建筑物特定的加特林/维修/工厂尾翼之前。单独的原始柜台主体并不能建立活跃的零售正柜台生产者或库存错误。
+Building43FE56 称为常见的 Techno AI。其类别branch6FABBC..C2仅跳过通用Stage前进（现有的UpdateAnimation4509DE所有者已经跳过它），然后到达flash6FAC31和尾部。结构调用者现在使用与脚相同的帖子所有者，取代了以前的手动闪光；它既不能第二次进入阶段，也不能闪烁两次。安装的Ares钩在同一到达点取代了原始 6FAF0D 的反尾翼，位于建筑物特定的加特林/维修/工厂尾翼之前。单独的原始计数器主体并不能建立活跃的原版正计数器生产者或原版错误。
 
 Expiry100627F0 对 House 失效之前的运行状态进行采样。全功率使 Stuff 通过 452410 并重新激活，保持焦点。低功率到期会使 EMP 闪光消失，但会使 Stuff 禁用且 Techno 停用。恢复供电后，通过下一个建筑物操作边缘恢复保留的供电插槽；然后，实际的普通 Techno head1004B528..575 重新激活。后面的路径不会 EnableStuff 或保留 Focus：共享 Guard 重置会将其清除。结构缺乏在 100628B2 测试的脚标志，因此人工智能和人类建筑都没有排队地面单元狩猎恢复任务。
 
 效果前坐标 100536E0/10053727 是扩展效果的局部坐标；原始伤害保留其自身的影响。它的 10053660 蹦床调用现有的平面 Distance_To5F6440 所有者，忽略 Z 并忽略目标建筑物的地基。严格距离<64 会重新读取目标 GetCoords+48，而不是 Building+A4 或 TargetCoordOffset。距离 API 现在可以从同一抽象 ID 空间解析源身份，包括 Bullet 的保留位置；所有六位前 Techno 源呼叫者仍然阅读他们原来的现场接收器。没有引入第二距离内核或坐标缓存。八个原始调用者切片控制 pin63/64、高 Z、基础折扣边界、非零目标偏移、缺失目标以及与子弹位置不同的传入影响。他们在效果生成器之前停下来，并没有建立完整的 AttachEffect/武器等效性。没有保留子弹的裸组件爆炸和共享虚拟单元路线保留了其明确的影响；它们剩余的指针/调用者行为在这个普通的实时父链之外（边界/临时目标频率未测量，可能存在局部效应中心差异）。
 
-[native corpus](../../tools/rules_oracle/ares_emp.json) 增加了四种免疫、三种基础/收集器、四种连接的建筑历史和一种有界暂停/定时器控制。历史记录执行原始的 Stun70F850、选定的建筑导航/目标设置器、AssignMission5B2FD0 和安装的激活挂钩，包括非空供电插槽 3。制作人提供的 House dirty 确认和任务输入更改仍然是明确的固定输入。它限制了这条无管理器路径上的 RNG/Detach 调用，而不是整个武器对等。 `ares_emp_building_native_admission_refresh_and_slot_lifecycle` 使用这些控件，加上两个原始的有效获取器/延迟历史记录。这些使用实际的 Construction18，将当前 Move2 与排队的 Construction 进行对比，并比较已确认的 House 脏旗、原始 LastMission、已清除的 Focus、任务计时器、保留的供电插槽和未触及的 RNG。他们提供的队列更改仍然是显式输入，而不是完整的玩家放置回放。现有的生产 Unlimbo -> Enter_Idle_Mode44D6A0 队列所有者在 current=-1/queued Construction 出现的地方建立。母子弹/真实AI测试还连接了拒绝射击、低功率到期、下一头恢复和恢复塔射击；合成图像边界不是零售绘图比较。 Server Rust 检查和发布生产捕获是单独的验证步骤，而不是本机语料库声明。
+[native corpus](../../tools/rules_oracle/ares_emp.json) 增加了四种免疫、三种基础/收集器、四种连接的建筑历史和一种有界暂停/定时器控制。历史记录执行原始的 Stun70F850、选定的建筑导航/目标设置器、AssignMission5B2FD0 和安装的激活挂钩，包括非空供电插槽 3。制作人提供的 House dirty 确认和任务输入更改仍然是明确的固定输入。它限制了这条无管理器路径上的 RNG/Detach 调用，而不是整个武器对等。 `ares_emp_building_native_admission_refresh_and_slot_lifecycle` 使用这些控件，加上两个原始的有效获取器/延迟历史记录。这些使用实际的 Construction18，将当前 Move2 与排队的 Construction 进行对比，并比较已确认的 House 脏旗、原始 LastMission、已清除的 Focus、任务计时器、保留的供电插槽和未触及的 RNG。他们提供的队列更改仍然是显式输入，而不是完整的玩家放置回放。现有的生产 Unlimbo -> Enter_Idle_Mode44D6A0 队列所有者在 current=-1/queued Construction 出现的地方建立。母子弹/真实AI测试还连接了拒绝射击、低功率到期、下一头恢复和恢复塔射击；合成图像边界不是原版绘图比较。 Server Rust 检查和发布生产捕获是单独的验证步骤，而不是本机语料库声明。
 
 Airburst 儿童风扇和 AttachEffect 仍然是独立的全武器残留。父`Airburst=yes`仍然进入现有的爆炸接收器一次，EMP在普通伤害和后来的原生Airburst尾部之前运行；没有童迷消费者并不能成为抑制父母EMP的理由。上述建筑类型由其各自的所有者涵盖，而不是由该连接的样本涵盖。负功率塔比较不包括正输出建筑物（包括明确的 ImmuneToEMP=无提供者和升级添加的输出）。他们的 EMP/产出核算和下游众议院效应仍未得到证实；频率未知，明确使用可能会暴露不正确的电源可用性。从该覆盖范围差距中无法推断出本机免疫/输出行为。
 
@@ -49,7 +49,7 @@ Delivery10062320 负责第一个激活以启用EMPEffect10062B40。一架GetHeig
 
 Delivery10062320 没有测试移动器，因此 Rust 入场也没有测试。每个承认的移动者仅到达共享所有者：Deactivate的Power_Off（Hover的override516BF0将其旋转并解决；Fly的4CFD20旋转移动的着陆飞机），TechnoClass_Update1004B320的Ares停用单位停止，Teleport的停用MoveTo refusal1005D3E0，以及飞行的飞机，V3或Dreadnought火箭其中包括enableEMPEffect10062B40的崩溃。下落的物体不断下落，因为ObjectAI5F3F11测试没有失活，并且离线着陆；它的座舱盖使其免受阈值空中臂的影响。受精神控制的受害者会保留其控制者；它的所有者是控制者的房子，因此计算机控制者的受害者可以通过亨特恢复。隧道移动器保留基本 Power_Off 和不测试电源的进程 (0x728E30)。 Deactivate 的 ResetOrdersToGuard (0x70F850) 清除其目的地（vt+0x480，值为 null，单位设置器 0x741970），到达其 Stop_Moving (0x728C00)：一次挖掘变为 DugOut，一次下沉变为 PreDigOut，因此它结束了表面上的挖掘。单元格下方的一个不在单元格列表中（标记向上）且低于高度 0，因此两个聚集通道均未到达它。
 
-EMP 下的收割机不抽取矿石收集叠加层：UnitClass_Draw_OreGatherAnim（Ares.dll `10053E50`，钩 `0x0073D219`）将 IsUnderEMP (vt+0x37C) 添加到叠加抽取之前的库存拒绝（`app::presentation::instances::units` 中的 `harvest_overlay`）。
+EMP 下的收割机不抽取矿石收集叠加层：UnitClass_Draw_OreGatherAnim（Ares.dll `10053E50`，钩 `0x0073D219`）将 IsUnderEMP (vt+0x37C) 添加到叠加抽取之前的原版拒绝（`app::presentation::instances::units` 中的 `harvest_overlay`）。
 
 DisableEMPEffect100627F0 的 Foot tail (100628B2..10062972) 是一个所有者 `recover_ares_emp_foot_mission`，PoweredBy 的 DisableEMPEffect2 10062650 用 Hunt 调用它：无人驾驶的 Foot 排队并启动 Harmless；单位收割机（类型+E0E）或资源收集者（+5EC），人或计算机，排队并启动其保存的TechnoExt+14 LastMission，输入保存的守卫（100628DF..10062911）；任何其他没有人类控制的房子的脚下都会排队恢复任务未开始。战争矿工、时空矿工和奴隶矿工占据矿工分支；在此之前，奴隶矿工拿走了计算机狩猎。
 
@@ -61,9 +61,9 @@ enableEMPEffect10062B40 以announceAttack10062150 结束。 Native 首先测试 
 
 ## 投入和国家所有权
 
-`RulesPassProcessor` 跨 RULESMD、可选 LANGRULE、选定模式和场景读取保留每个达到的技术类型/弹头扩展，然后将其投影到相应的不可变 `ObjectType`/`WarheadType` 中。缺少的部分会跳过通行证。 `ini_value` 拥有共享的 Ares 整数、binary64/percent、可为 null 的 bool 和 int-or-bool 阈值读取器。构造函数默认值为 Duration=0、Cap=-1、Modifier=1、Threshold=-1、未设置 ImmuneToEMP 和未设置可为 null 的 Type Sparkle。老兵和精英 EMPIMMUNE 标志在空读取时独立保留，并在非空逗号分隔读取时替换其自己的层。
+`RulesPassProcessor` 跨 RULESMD、可选 LANGRULE、选定模式和场景读取保留每个达到的技术类型/弹头扩展，然后将其投影到相应的不可变 `ObjectType`/`WarheadType` 中。缺少的部分会跳过遍历。 `ini_value` 拥有共享的 Ares 整数、binary64/percent、可为 null 的 bool 和 int-or-bool 阈值读取器。构造函数默认值为 Duration=0、Cap=-1、Modifier=1、Threshold=-1、未设置 ImmuneToEMP 和未设置可为 null 的 Type Sparkle。老兵和精英 EMPIMMUNE 标志在空读取时独立保留，并在非空逗号分隔读取时替换其自己的层。
 
-`EMP.Sparkles` 查找现有的没有分配的 AnimType。未知或空值保留先前的绑定；明确没有人清除它。实际选择是 Warhead Sparkle，然后是可为空的 Type 覆盖，然后保留 `[General]EMPulseSparkles`。显式 null 类型覆盖会阻止回退。 General 指针使用现有的RulesClass 指针读取器/保持器。同样保留的弹头、类型和通用名称仅在游戏中以Ares方式读取时输入`effect_asset_catalog::anim_class_roots`。应用程序现有的宽容 SHP 绑定器在动画构建之前提供其物理帧边界；它的调度程序绑定集还提供渲染器的效果图集根。仅按名称存在的 ART 元数据不提供这些界限。这是新Ares生产者必需的依赖项，而不是关于主动零售 EMP 路径的声明。
+`EMP.Sparkles` 查找现有的没有分配的 AnimType。未知或空值保留先前的绑定；明确没有人清除它。实际选择是 Warhead Sparkle，然后是可为空的 Type 覆盖，然后保留 `[General]EMPulseSparkles`。显式 null 类型覆盖会阻止回退。 General 指针使用现有的RulesClass 指针读取器/保持器。同样保留的弹头、类型和通用名称仅在游戏中以Ares方式读取时输入`effect_asset_catalog::anim_class_roots`。应用程序现有的宽容 SHP 绑定器在动画构建之前提供其物理帧边界；它的调度程序绑定集还提供渲染器的效果图集根。仅按名称存在的 ART 元数据不提供这些界限。这是新Ares生产者必需的依赖项，而不是关于主动原版 EMP 路径的声明。
 
 现有的全局`AresGlobalControls` 所有者保留可为空的`[CombatDamage]EMPAIRecoverMission`。构造函数1002A360初始化其value0和present=false。无条件 before-Type-data reader679A15 ->1002B356 ->1002AB60/1002AECF 使用 ReadString2048 和现有的命名 Mission 查找 5B3910。缺失值、空值和无效值通过 RULESMD、LANGRULE、模式和场景传递保留先前的选择；命名值设置它。数字字符串和`none`不是任务别名。此读取不同于早期的进程进入阶段门控全局控制读取。新规则构造/重置清除可为空设置；同一所有者提供规则兼容性哈希。
 
@@ -83,7 +83,7 @@ Delivery10062320 应用源导向联盟/可空所有者过滤、主动铁幕、�
 
 该功能还通过Activate1004CCB0 的准入扩展了现有的共享`techno_reactivate` 所有者。选定的普通实时行驶/步行路径否决，而 Techno70EFD0 报告正 EMP； PoweredUnit100454F0 另外需要在现有房屋建筑命令中匹配计数的 PowersUnit 建筑，而无需 EMP。该门可在命令、运动或声音更改之前保护电源中心恢复呼叫者以及电磁脉冲到期。 EMP 调用者不再重复较弱的聚合计数检查。其他游戏保留原来的 70FBE0 行为。 Unit746C90 的独立 DeathFrame 覆盖和自定义 PoweredBy/其他扩展依赖项位于这个普通的活体受害者链之外。
 
-现有单元 `can_deploy_slash_unload` 所有者应用正 EMP 虚拟 veto700E47..700E53（实时单元 746C90 ->70EFD0）。在 MCV 转换可以丢弃 EMP 受害者之前，这可以通过同一 Deploy7393CC 调用者保护已经开始的人工卸载和自主 AI 部署。其他游戏保留其现有的构造函数零路径；主动零售 EMP 生产者的可达性不是从这个共享的本地消费者推断出来的。单独的 DeathFrame 虚拟覆盖仍然在普通的实时地面链之外。
+现有单元 `can_deploy_slash_unload` 所有者应用正 EMP 虚拟 veto700E47..700E53（实时单元 746C90 ->70EFD0）。在 MCV 转换可以丢弃 EMP 受害者之前，这可以通过同一 Deploy7393CC 调用者保护已经开始的人工卸载和自主 AI 部署。其他游戏保留其现有的构造函数零路径；主动原版 EMP 生产者的可达性不是从这个共享的本地消费者推断出来的。单独的 DeathFrame 虚拟覆盖仍然在普通的实时地面链之外。
 
 一名 EMP 的 `Deployer=` 步兵在其 What_Action (InfantryClass_GetActionOnObject_EMP 10053DB0，钩子 `0x51E3B0`) 的开头回答 NoDeploy，无论在线与否，并且在 Deactivated 钩子 (`0x51E440`) 之前：`ares_emp_deployer_refuses_itself` 给出光标，因为没有到达 Ares `Cursor.*` 钩子，所以单击调度它(`ares_head_hook_selection_click`)，所以点击没有命令他并保留选择。部署键询问 CanDeploySlashUnload，而不是 What_Action。
 
@@ -99,14 +99,14 @@ Delivery10062320 应用源导向联盟/可空所有者过滤、主动铁幕、�
 
 共享 INI 所有者保留 atof 现有的最近投影和显式 Ares `%lf` 切割模式。 WinMain 的预参数 PC53/chop 设置由 `tools/rules_oracle/read_double_percent.py` 固定；安装的Ares扫描仪保留该模式。对于有限十进制输入，Ares 模式使用现有的大整数依赖性将最接近的二进制 64 位值与其精确的十进制有理数进行比较，仅在需要时将一个 ULP 调整为零。溢出仍然无穷大，带符号的零保留其符号。此策略与本机阅读器控件相匹配；任意长十进制/传统 CRT 中间双舍入仍未得到证实。它不会实现第二个词法解析器，也不会改变没有 Ares 的游戏的读者。
 
-持续时间数学使用现有的确定性 PC53 算术/转换所有者。 Ares CRT100772B0 将 i32 外的值转换为 INT_MIN，这与库存 qword/low32 转换不同。原生语料库包括软件调度和普通的SSE3控件； Unicorn 不正确的 SSE3 溢出结果已被排除并记录。 Range比较长度平方以避免平台sqrt差异；精确的零/半单元和 XYZ 边界控制被固定，而任意 FSQRT 舍入边界仍然是一个小的未经验证的精度残差。
+持续时间数学使用现有的确定性 PC53 算术/转换所有者。 Ares CRT100772B0 将 i32 外的值转换为 INT_MIN，这与原版 qword/low32 转换不同。原生语料库包括软件调度和普通的SSE3控件； Unicorn 不正确的 SSE3 溢出结果已被排除并记录。 Range比较长度平方以避免平台sqrt差异；精确的零/半单元和 XYZ 边界控制被固定，而任意 FSQRT 舍入边界仍然是一个小的未经验证的精度残差。
 
 Ledger：EMP 交付/到期区块不绘制 RNG，也不调用 DetachAll；重用的 Hunt 处理程序保留其现有的节奏绘制，并且 Anim 构造函数可以针对创作的 RandomRate/bounce 设置进行绘制。计数器写入是每次实际 AI 访问的交付/上限和一次减量；停用/重新激活保留其现有的任务/目的地计时器写入。动画到期写入loop_remaining=0。建筑类型不添加自己的绘图或 DetachAll；它们的所有者保留自己的：悬停机器人坦克的停用绘制两次（Power_Off），移动的着陆飞机的停用绘制两次（Fly的Power_Off，其Stop_Moving可能会在Find_Attack_Cell中再次绘制），以及工厂队列的暂停/恢复和超级的保持/释放暂停并恢复其计时器。取消部署的副本仅写入该单元的计数器。
 
-零售山规则的真实火力回归，在地图上分层放置 EMP 枪，在 [`emp_victim_tests.rs`](../../src/sim/game_entity/emp_victim_tests.rs) 中：一名行走的计算机步兵、三名矿工、一辆尤里控制的坦克、一名坠落的伞兵、一辆悬停 APC 和一辆海蝎、一枚在发射器上倾斜的 V3 火箭、一个间谍卫星上行链路，以及玩家的矿工和基地警告。 [`emp_building_tests.rs`](../../src/sim/game_entity/emp_building_tests.rs)按照相同的规则添加了建筑类型：坦克掩体中的坦克、建筑场的保留生产、重新包装时的院子撞击、间隙发生器、心灵传感器的揭示、机器人控制中心、棱镜支持者中间充电、带有驻防建筑和克隆桶的特斯拉线圈以及没有电源的激光栅栏柱。
+原版山规则的真实火力回归，在地图上分层放置 EMP 枪，在 [`emp_victim_tests.rs`](../../src/sim/game_entity/emp_victim_tests.rs) 中：一名行走的计算机步兵、三名矿工、一辆尤里控制的坦克、一名坠落的伞兵、一辆悬停 APC 和一辆海蝎、一枚在发射器上倾斜的 V3 火箭、一个间谍卫星上行链路，以及玩家的矿工和基地警告。 [`emp_building_tests.rs`](../../src/sim/game_entity/emp_building_tests.rs)按照相同的规则添加了建筑类型：坦克掩体中的坦克、建造场的保留生产、重新包装时的院子撞击、间隙发生器、心灵传感器的揭示、机器人控制中心、棱镜支持者中间充电、带有驻防建筑和克隆桶的特斯拉线圈以及没有电源的激光栅栏柱。
 
 Delivery 的掩体测试 (10062357..10062376) 可以保护 BunkerLinkedItem 为建筑物、坦克掩体中的坦克的受害者，除非弹头穿透掩体；地堡本身就是一个普通建筑的受害者。
 
 着陆飞机的 Deactivate 达到 Fly 的 Power_Off override4CFD20：移动的飞机以 Random(20, 30) 任一方式旋转（两个场景绘制）并停止，Fly Process 在其保持离线状态时将其转动（旋转步骤 4CE5A0；`Simulation::fly_power_off`，`fly_spin_step`）。
 
-仍然打开：LaserFencePost 的栅栏部分既不会被 DisableStuff 丢弃，也不会被 EnableStuff (4533A0) 重建，因为 VERA 不会构建任何内容（触发：EMP 击中 mod 的帖子；效果：没有栅栏可掉落；频率：具有 LaserFencePost 类型的 mod）。超级通行证仍然只读取提供者自己的类型，而不是其升级的超级武器密钥（`superweapon::provided_supers` 的现有残留）。原生类型免疫扫描仪索引18/19具有合成吸气剂证据，但其生产配置含义尚未建立；共享18槽武器拥有者未扩展。本机惰性默认免疫缓存由该链上等效的不可变类型/类别决策表示，而不是作为第二个可变规则权限持久保存。原始主动零售 TS EMP 生产者的可达性未经证实，并且未声称此 Ares 扩展已修复。
+仍然打开：LaserFencePost 的栅栏部分既不会被 DisableStuff 丢弃，也不会被 EnableStuff (4533A0) 重建，因为 VERA 不会构建任何内容（触发：EMP 击中 mod 的帖子；效果：没有栅栏可掉落；频率：具有 LaserFencePost 类型的 mod）。超级遍历仍然只读取提供者自己的类型，而不是其升级的超级武器密钥（`superweapon::provided_supers` 的现有残留）。原生类型免疫扫描仪索引18/19具有合成吸气剂证据，但其生产配置含义尚未建立；共享18槽武器拥有者未扩展。本机惰性默认免疫缓存由该链上等效的不可变类型/类别决策表示，而不是作为第二个可变规则权限持久保存。原始主动原版 TS EMP 生产者的可达性未经证实，并且未声称此 Ares 扩展已修复。

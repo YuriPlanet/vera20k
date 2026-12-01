@@ -30,7 +30,7 @@ DontScore=yes              ; ... as does any DontScore/Insignificant type
 - `sim/ai_base_site.rs`：HouseClass_FindPlaceToBuild_Evaluate（`10023860`，钩`0x506306`）：`AIInnerBase.Get(CloakGenerator)`选择内部基键（`0x00506329..0x0050640D`，`SiteKey::InnerBase`）：单元中心距基本或起始单元坐标的Sqrt_Approx距离。
 - `sim/combat/techno_death.rs`：`death_announcement_event`中的FootClass_Destroyed（`10049080`，钩`0x4D98C0`）：DontScore，Insignificant和Spawned保持沉默，该行是类型的`EVA.Lost`（从未绑定到EVA目录的规则集采用Initialize的`EVA_UnitLost`），无论雷达事件是否被允许，它都会播放（`app/match_runtime/sound_dispatch.rs`）。 BuildingClass_Destroyed_UnitLost（`10013F10`，钩子`0x44D760`）头`building_death_announcement`，`BuildingClass::Death_Announcement @ 0x0044D760`的一个端口，被时间擦除，并在Ares下，BuildingClass_ReceiveDamage_Destroyed（`10014520`，钩子`0x44266B`，在DestructionEffects之后）调用。
 - `sim/ares_make_stuff_up.rs`：CanMakeStuffUp。 ValidateThings（`100677B0`，钩子`0x687C16`）在秘密实验室通过后从`finalize_scenario_post_map`运行，在每种模式下：它的25到28个规则抽奖加上日志的“Gremlins”洗牌的十个抽奖，按照DLL的顺序，保存为`AresMadeUpRules`（与模拟一起保存在其状态散列中）。 LogicClass_Update_1000（`100680F0`，钩`0x55AFB3`）主导主框架的逻辑：每第90帧，每个站立的InfantryClass行绘制`RandomRanged(0, 99)`（低于8个Panic `0x00521C10`，低于12个UnPanic `0x00521C40`），并且一个在415个轻子之上的伞降掉落其座舱盖并像炸弹一样落下跌倒率 0。
-- `sim/game_entity/emp.rs`：EMP 传送 (`10062320`) 现在可以带走 Fly 和 Jumpjet 受害者和产卵者； enableEMPEffect (`10062B40`) 使用发射器运行 updateSpawnManager，因此火箭杀伤是实时的 ([ares-emp.md](ares-emp.md))。
+- `sim/game_entity/emp.rs`：EMP 传送 (`10062320`) 现在可以带走 Fly 和 Jumpjet 受害者和生成器； enableEMPEffect (`10062B40`) 使用发射器运行 updateSpawnManager，因此火箭杀伤是实时的 ([ares-emp.md](ares-emp.md))。
 
 ## 挂钩
 
@@ -52,5 +52,5 @@ DontScore=yes              ; ... as does any DontScore/Insignificant type
 
 ## 残差
 
-- `CanMakeStuffUp` 的规则读者：`AresMadeUpRules` 回答 DLL 写入的每个值（VeteranRatio、BuildSpeed、BuildupTime、RefundPercent、GrowthRate、Stray、FlightLevel、两个坠落率、三个机组人员、HoverHeight、WindDirection、MaximumQueuedObjects、MaxWaypointPathLength、CruiseHeight、四种颜色、PoseDir、DeployDir、Gravity、IvanTimedDelay、 PlayerAutoCrush、PlayerReturnFire、PlayerScatter），但是大约 110 个 Rust 阅读网站，其中许多是没有模拟的免费功能，仍然阅读编写的规则。触发器：`CanMakeStuffUp=yes`，由非零售 INI 设置。效果：所制定的价值观仍然有效；抽签、顺序和步兵传球均与 DLL 匹配。
+- `CanMakeStuffUp` 的规则读者：`AresMadeUpRules` 回答 DLL 写入的每个值（VeteranRatio、BuildSpeed、BuildupTime、RefundPercent、GrowthRate、Stray、FlightLevel、两个坠落率、三个机组人员、HoverHeight、WindDirection、MaximumQueuedObjects、MaxWaypointPathLength、CruiseHeight、四种颜色、PoseDir、DeployDir、Gravity、IvanTimedDelay、 PlayerAutoCrush、PlayerReturnFire、PlayerScatter），但是大约 110 个 Rust 阅读网站，其中许多是没有模拟的免费功能，仍然阅读编写的规则。触发器：`CanMakeStuffUp=yes`，由非原版 INI 设置。效果：所制定的值仍然有效；抽签、顺序和步兵传球均与 DLL 匹配。
 - EMP：LaserFencePost 的栅栏重新计算 ([ares-emp.md](ares-emp.md))；包括每一个脚步移动器、隧道和着陆飞机的飞行旋转，并且覆盖每一个易受 EMP 影响的建筑物。

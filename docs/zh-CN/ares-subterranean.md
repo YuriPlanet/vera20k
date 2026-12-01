@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-没有零售尤里的复仇类型的挖掘，但`gamemd.exe`仍然携带泰伯利亚之阳的地下动力，`TunnelLocomotionClass`。 VERA20K 在每个版本中移植它，因此 mod 可以选择它：
+没有原版尤里的复仇类型的挖掘，但`gamemd.exe`仍然携带泰伯利亚之阳的地下动力，`TunnelLocomotionClass`。 VERA20K 在每个版本中移植它，因此 mod 可以选择它：
 
 ```ini
 [DIGGER]                                              ; rulesmd.ini VehicleType
@@ -24,7 +24,7 @@ DigSound=...         ; played as the unit digs in and out (retail: the nuke sire
 Dig=...              ; anim spawned as it digs in and out (retail: unset)
 ```
 
-在 VERA20K 中，`MovementZone=Subterranean` 是零售拼写`MovementZone=Subterannean` 的别名。
+在 VERA20K 中，`MovementZone=Subterranean` 是原版拼写`MovementZone=Subterannean` 的别名。
 
 剧院 INI 门，单位可以在其中以 `[TileSetNNNN] AllowBurrowing=` 出现（默认是）。
 

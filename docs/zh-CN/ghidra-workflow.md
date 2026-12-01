@@ -12,7 +12,7 @@ lang: zh-CN
 
 对于可重复的静态字节读取、反汇编、直接调用者候选者和 Ghidra 旁边的字段扫描，请使用 [the shared native inspection tool](../../tools/native_inspect.md)。它通过 oracle 所有者映射所选可执行文件的文件支持的 PE 范围。它的线性扫描不会建立指令边界、可达性或详尽的别名；在调查结果中保留这些限制。
 
-加载的 PE 映像可以包含零填充的虚拟尾部，没有原始文件字节。不要将空字符串或零读取记录为可执行文字。例如，零售 `0x889F64` 没有文件支持：检查工具拒绝一字节读取。保留该地址作为指针引导，直到建立其生产者或运行时内容。使用 `native_oracle.file_span` 验证文字范围；从加载的图像中读取零并不会建立可变数据的当前内容。
+加载的 PE 映像可以包含零填充的虚拟尾部，没有原始文件字节。不要将空字符串或零读取记录为可执行文字。例如，原版 `0x889F64` 没有文件支持：检查工具拒绝一字节读取。保留该地址作为指针引导，直到建立其生产者或运行时内容。使用 `native_oracle.file_span` 验证文字范围；从加载的图像中读取零并不会建立可变数据的当前内容。
 
 对于反编译工件、已知调用者和原生与 P-Code 堆栈帧的只读之前/演练比较，请使用 [`python -m tools.ghidra_compare`](../../tools/ghidra_compare.md)。提供明确的程序和普查路径。不完整的读取无法通过；研究结果仍然需要指令级解释而不是自动接受。
 
@@ -26,11 +26,11 @@ lang: zh-CN
 
 GhidraMCP 5.14.2 headless 可以在发送标头之前放弃大型 P-Code 回复。在`0x675210`，完全导出在 Gson 序列化中耗尽了其 2 GB Java 堆；当客户端等待时，替换的 HTTP 工作线程处于空闲状态。仅超时并不能确定反编译或服务器已停止。 `granularity=basic` 返回完整的 248,735 个操作图，同时导出每个操作一次。在这个安装的 Ghidra 12.1.2 路径中，两种模式都会获得一个新的`HighFunction`；它的 AST 解码器将每个解码操作链接到一个块中。这些块操作保留反编译的 SSA 视图。拒绝导出错误和不完整的块，并保留所有操作和变量节点宽度。这种等价特定于未更改的解码图：一般编辑的 `PcodeSyntaxTree` 也可能在其块之外包含死操作。比较工具使用块导出，仍然需要完整读取和原生帧检查。
 
-该导出忽略了 SSA 定义标识和块边缘。重复的`(space, offset, size, merge_group)`值可以描述不同的定义；不要将它们作为一种价值观加入到全球范围内。分支方向还需要原生指令和 C：在 `0x740E2B` 处，导出的 `INT_NOTEQUAL`/`CBRANCH` 目标相对于原始 `JE` 和匹配的 C 出现反转。谓词和目标单独无法确定执行哪个分支。
+该导出忽略了 SSA 定义标识和块边缘。重复的`(space, offset, size, merge_group)`值可以描述不同的定义；不要将它们作为一种值加入到全球范围内。分支方向还需要原生指令和 C：在 `0x740E2B` 处，导出的 `INT_NOTEQUAL`/`CBRANCH` 目标相对于原始 `JE` 和匹配的 C 出现反转。谓词和目标单独无法确定执行哪个分支。
 
 原始元组也可以在一条指令中重复使用。在`0x6F188A`处，地址输入与后面的`LOAD`输出具有相同的唯一元组。在该指令中每次使用之前仅解析定义；稍后的输出无法建立输入。保持条目值不透明，除非原始指令和连接的 C 确立了它们的角色。
 
-导出操作的 `seq.address` 并不证明其原生操作数角色。 Ghidra 12.1.2 可以插入带有前驱块最后地址标记的 phi-edge `COPY`。在`0x41028C`处，原生指令读取入口堆栈`+4`处的接收器，而来自堆栈`+8`的高层 P-Code`COPY`在`0x410290`处播种GUID比较循环。按该地址对操作数进行分组会报告错误的帧不匹配。在对移位进行分类之前检查原始指令和操作的块/操作数角色；保留原始诊断并单独检查原生接收器和呼叫输入。
+导出操作的 `seq.address` 并不证明其原生操作数角色。 Ghidra 12.1.2 可以插入带有前驱块最后地址标记的 phi-edge `COPY`。在`0x41028C`处，原生指令读取入口堆栈`+4`处的接收器，而来自堆栈`+8`的高层 P-Code `COPY`在`0x410290`处播种GUID比较循环。按该地址对操作数进行分组会报告错误的帧不匹配。在对移位进行分类之前检查原始指令和操作的块/操作数角色；保留原始诊断并单独检查原生接收器和呼叫输入。
 
 仓库的`NativeFrames.code` 在函数入口处跳过内存操作数。在`0x465380`处，原始`MOV EAX,[ESP+8]` (`8B 44 24 08`)读取四字节堆栈输入，而映射器报告该主体没有堆栈操作数。分别检查C语言和高层 P-Code 中的入口指令及其输入/输出；空帧地图并不能证明他们的缺席或生存。
 
@@ -38,12 +38,12 @@ GhidraMCP 5.14.2 headless 可以在发送标头之前放弃大型 P-Code 回复�
 
 ## 解释证据
 
-- 名称、签名和伪代码都是解释。解决字节/指令、接收者/参数流和实际调用者的间接歧义。附近的标签或有吸引力的反编译并不是身份证明。
+- 名称、签名和伪代码都是解释。解决字节/指令、接收者/参数流和实际调用者的间接歧义。附近的标签或有吸引力的反编译并不是ID明。
 - 根据原生读取器和调度程序检查枚举值。 YRpp `8468aab5` 声明 `BehavesLike::Smoke = 0` 和 `Gas = 1`，但 ParticleTypeClass 的 INI 读取器在 `0x8370BC` 处使用 `Gas, Smoke, Fire, Spark, Railgun` 并将该表索引存储在类型 `+0x314` (`0x6453D7..0x6453FF`) 处。 ParticleClass 的调度程序读取相同的字段并打开它 (`0x62CE43..0x62CE54`)，因此这两个标头值会错误识别原生粒子处理程序。
 - 检查指针类型：`int *p; p[0xac]` 在此 32 位目标上寻址字节偏移 `0x2b0`。整数地址的加法使用字节偏移量。
 - 对于虚拟调用，建立表/子对象所有者，读取实际槽，遵循接收器调整重击并检查调用者。检查周围的说明是否有可疑的界限；编译器生命周期管道可以类似于游戏玩法。
 - HTTP 外部参照类型反映了 Ghidra 流覆盖。在`0x70DC6A`处，原始字节`E9 11 9C 00 00`跳转到`0x717880`，而`/get_xrefs_to`报告`UNCONDITIONAL_CALL`。在从该标签派生参数存储或调用者的堆栈效果之前解码原始指令；尾部跳转不推送返回地址。
-- 查找状态编写器和初始化。可以在运行时填充零填充的图像数据。确认有效的 YR 门和零售投入；单独继承的 TS 代码并不能确定功能的适用性。
+- 查找状态编写器和初始化。可以在运行时填充零填充的图像数据。确认有效的 YR 门和原版投入；单独继承的 TS 代码并不能确定功能的适用性。
 - 没有找到绝对指针或直接分支到地址的扫描并不能确定它永远不会运行。计算指针和间接调度不在该扫描范围内。记录其覆盖范围；无法到达的声明需要断点或从flag-to-leaf的证据。
 - 寄存器跟踪扫描中丢失的字段并不能证明它未被使用。检查编译器帮助程序中的索引操作数和接收器保留。 `_chkstk`将ECX保存在`0x7CA650`并在`0x7CA678`恢复；将该调用视为普通的易失性寄存器调用会隐藏 `Find_Path` 在 `0x4D3936` 处的接收器保存及其在 `0x4D3E98` (`this+index*4+0x5E0`) 处的索引路径缓冲区访问。
 - Ghidra 12.1.2 默认忽略附加到浮动比较的 NaN 测试。在移植等式之前先阅读原始的 x87 状态测试：`0x5B38E5` 执行 `FCOMP`、`FNSTSW AX`，然后用 `TEST AH,0x40` 测试 C3；它的相等分支也接受无序操作数。反编译仅显示 INI 键入过程两侧的相等性。显示的 `NAN(...)` 是 P-Code 谓词，而不是原生函数调用的证明；检查指令和高层 P-Code。
@@ -68,7 +68,7 @@ GhidraMCP 5.14.2 headless 可以在发送标头之前放弃大型 P-Code 回复�
 - `[2026-09-30 RTTI names]`：从其槽命名的虚拟方法。类前缀是槽的所有者，它是 MSVC RTTI 层次结构中的第一个类，其 vtable 在该槽中保存此主体。该板命名插槽（包括辅助子对象的接口 vtable）和方法名称的来源：COM 接口声明、该插槽的其他命名覆盖、YRpp 的虚拟声明顺序（其长度与 RTTI vtable（前导）匹配）或删除析构函数体（标志测试，`this`、`RET 4` 上的 `operator delete` 0x7C8B3D）。 `vt_entry_<hex>`表示该方法未识别，并给出槽的字节偏移量； `_adjustor<N>` 标记一个将 `this` 移动 N 并跳转到实现的 thunk。接口槽名称、析构函数槽上错误的类前缀和构造函数名称均已更正，并且该板记录了较早的名称。当槽的方法无法识别时，更正后的前缀会保留较早的方法名称；当该早期名称的类与槽所有者无关时，该名称将被保留。如果较旧的方法名称仅与插槽不一致，则保留该名称，并且铭牌会记录该插槽的方法；其中大部分是同义词。 YRpp 为同一类别的另一个插槽提供的七个旧名称已根据其主体进行了检查并进行了更正（例如`UnitClass__DrawExtras` 0x73CEC0，现在为`UnitClass__DrawIt`）。
 - `[2026-09-30 YRpp names]`：从 YRpp 地址绑定命名的非虚拟函数或全局函数。该板说明主体的 `RET` 是否与 YRpp 声明的参数相匹配。这个名字仍然领先。一个已经有自己名字的全局保留了它；它的铭牌记录了YRpp的绑定。当 YRpp 在该槽中声明方法时，稍后的传递还会替换 YRpp 绑定地址处的 `vt_entry` 占位符，并跳过 YRpp 名称本身就是占位符的绑定（`func_3C`、`sub_53E3C0`）。一些 YRpp 地址是错误的：一些位于指令中间，有些则偏离了几个字节。所涉及的功能板块说明了这一点。
 
-这些通行证读取Ares时代的 YRpp 副本 (29d74e92)。对固定 Phobos 分叉（`reference/YRpp` at 8468aab5）的刷新，其段落引用了它，在分叉绑定地址上命名了 597 个以上函数、43 个 `vt_entry` 插槽和 4 个所有者绘制窗口过程，并标记了 185 个全局变量。每个名字都通过了`RET`检查；具有 RTTI vtable 的类的构造函数和析构函数也必须存储其类的 vtable。从他们的身体判断，随机抽取了 40 个名字和 10 个标签，其中 48 个匹配，1 个矛盾（未应用），1 个无法分辨。如果叉子在旧副本命名的地址上绑定了另一个名字，则该名字会保留下来，并且铭牌会记录叉子的绑定。分叉重命名了旧命令中的 20 个插槽名称（插槽 +0x114 为 `DrawIt`、+0x42C `GetAttackCoordinates`、+0x2A8 `TurretFacing`），并且它们被重命名。插槽 +0x104 是 `DrawIfVisible`：它测试可见性，然后调用 +0x114，因此纠正了 `ObjectClass__DrawIt` 0x5F4B10 和以错误插槽命名的两个覆盖。
+这些遍历读取Ares时代的 YRpp 副本 (29d74e92)。对固定 Phobos 分叉（`reference/YRpp` at 8468aab5）的刷新，其段落引用了它，在分叉绑定地址上命名了 597 个以上函数、43 个 `vt_entry` 插槽和 4 个所有者绘制窗口过程，并标记了 185 个全局变量。每个名字都通过了`RET`检查；具有 RTTI vtable 的类的构造函数和析构函数也必须存储其类的 vtable。从他们的身体判断，随机抽取了 40 个名字和 10 个标签，其中 48 个匹配，1 个矛盾（未应用），1 个无法分辨。如果叉子在旧副本命名的地址上绑定了另一个名字，则该名字会保留下来，并且铭牌会记录叉子的绑定。分叉重命名了旧命令中的 20 个插槽名称（插槽 +0x114 为 `DrawIt`、+0x42C `GetAttackCoordinates`、+0x2A8 `TurretFacing`），并且它们被重命名。插槽 +0x104 是 `DrawIfVisible`：它测试可见性，然后调用 +0x114，因此纠正了 `ObjectClass__DrawIt` 0x5F4B10 和以错误插槽命名的两个覆盖。
 - 触发操作：`TActionClass__Execute` 0x6DD8B0（前叉的`TActionClass::Execute`）打开操作类型。在 fork 绑定的 131 个处理程序中，它从 case 中调用了 47 个其枚举名称。其余84个静态图像扫描没有发现调用、跳转或指针；仅凭这一点并不能证明他们从未跑步。叉子指出，执行内联大多数处理程序。从其执行案例移植操作并在那里建立活动路径。
 - `[2026-09-30 destructor audit]`：旧版本名为`__Constructor` 的析构函数，带有字节证据。
 - `[2026-09-30 duplicate names]`：多个函数共享的名称，或者不是该构造函数的函数上的`__Constructor`名称，从主体中更正。
@@ -78,14 +78,14 @@ GhidraMCP 5.14.2 headless 可以在发送标头之前放弃大型 P-Code 回复�
   - `_Copy`、`_StringObj` 和 `_FromSurface` 标记其他重载；盘子上写着每个人需要什么。
   - 如果函数不是其名称所声明的构造函数，并且其身份未经证明，则返回到其默认的 `FUN_` 名称。它的铭牌上保留着证据和早期的名字。例如 0x4CD600（`FlyLocomotionClass__Process` 0x4CCB40 每帧都会调用）和 0x718B70（仅 `TeleportLocomotionClass__Move_To` 调用）。
   - 十一个名字仍然属于多个职能。它们是显示目标名称、`CellClass` 和`SuperClass` 的两个`What_Am_I` 插槽以及两个`VXL_Sort_Rasterize` 变体的重击。
-- `vtable__<Class>` 和 `vtable__<Class>__secondary_<offset>`（十进制偏移量）标记每个具有 RTTI 完整对象定位器的 vtable。如果存在较旧的标签，则较旧的标签保持为主，列表和反编译会显示它：`vtable_BuildingClass`、`vtable_MapClass` 和其他地图和侧边栏图层，以及机车的 `<Class>__ILocomotion_vtable`、`__IUnknown_vtable` 和 `__IPiggyback_vtable`。
-- `[2026-10-04 VERA-cited names]`：Rust 代码引用为 `0x…` 或 `FUN_…` 地址的函数，仍然具有默认的 `FUN_` 名称，根据其指令、调用者和接收者命名；该铭牌提供了证据和引用的 Rust 文件。 191 个函数被命名。对于其中的 11 个，唯一的匹配是 `bink_data.rs` 中 FFmpeg 表正文中的数字，而不是引用；它们仅根据其代码命名。十一个匹配的函数在图像中的任何地方都没有调用、跳转或存储指针；他们保留`FUN_`，他们的铭牌说明了身体的作用。扫描错过了没有`0x`编写的引用（例如`comparison410A40`），因此一些引用的函数仍然是`FUN_`。 Rust 代码引用的开关表有一个铭牌，列出了它们的情况。没有接收器的函数上的前缀（静态初始化器和帮助器，例如 `Shell__`、`Rmg__` 和 `Planning__`）是模块标签，而不是类声明。该通行证被记录为[`2026-10-04-vera-cited-names.json`](../../tools/ghidra_pass/passes/2026-10-04-vera-cited-names.json)，以便在数据库的其他副本上回放。
+- `vtable__<Class>` 和 `vtable__<Class>__secondary_<offset>`（十进制偏移量）标记每个具有 RTTI 完整对象定位器的 vtable。如果存在较旧的标签，则较旧的标签保持为主，列表和反编译会显示它：`vtable_BuildingClass`、`vtable_MapClass` 和其他地图和侧边栏层，以及Locomotor的 `<Class>__ILocomotion_vtable`、`__IUnknown_vtable` 和 `__IPiggyback_vtable`。
+- `[2026-10-04 VERA-cited names]`：Rust 代码引用为 `0x…` 或 `FUN_…` 地址的函数，仍然具有默认的 `FUN_` 名称，根据其指令、调用者和接收者命名；该铭牌提供了证据和引用的 Rust 文件。 191 个函数被命名。对于其中的 11 个，唯一的匹配是 `bink_data.rs` 中 FFmpeg 表正文中的数字，而不是引用；它们仅根据其代码命名。十一个匹配的函数在图像中的任何地方都没有调用、跳转或存储指针；他们保留`FUN_`，他们的铭牌说明了身体的作用。扫描错过了没有`0x`编写的引用（例如`comparison410A40`），因此一些引用的函数仍然是`FUN_`。 Rust 代码引用的开关表有一个铭牌，列出了它们的情况。没有接收器的函数上的前缀（静态初始化器和帮助器，例如 `Shell__`、`Rmg__` 和 `Planning__`）是模块标签，而不是类声明。该遍历被记录为[`2026-10-04-vera-cited-names.json`](../../tools/ghidra_pass/passes/2026-10-04-vera-cited-names.json)，以便在数据库的其他副本上回放。
 - `[2026-11-04 trigger-class audit]`：在 `TechnoClass__ChangeOwner` 0x7014A0、`TechnoClass__RecordKill` 0x702D40 和 `NotifyBridgeSpanCollapse` 0x575EE0 上，对 VERA 笔记已过时的板进行更正（称为未移植的代码已移植）。记录为[`2026-11-04-trigger-audit-notes.json`](../../tools/ghidra_pass/passes/2026-11-04-trigger-audit-notes.json)。
 - `[2026-11-05 lighting audit]`：照明审核中的十个重命名以及纠正陈旧照明板的段落。曾经以nuke flash命名的计时屏幕功能为`ChronoScreenEffect__Start` 0x53B460、`__Update` 0x53B560和`__RenderDistortion` 0x53BBA0； `Init_Bulk_Data` 0x531680（一次`Show_Loading_Screen`）什么也不绘制； `BulletClass__DrawVoxel` 0x46B0C0 是`VoxelAnim__Draw`。光掩模 0x83E1AC 和 0x829C20 获得了板。记录为[`2026-11-05-lighting-audit.json`](../../tools/ghidra_pass/passes/2026-11-05-lighting-audit.json)。
 
 析构函数和 COM 接口方法名称取决于字节。对于从 YRpp 声明顺序中获取的 2,356 个方法名称，将每个主体的 `ret N` 与 YRpp 声明的参数进行比较：没有一个显示移位槽，并且一槽移位会更改其中大约 60% 的弹出字节。槽 +0x2F4 的两个主体（`GetLastFlightMapCoords`，以前的`GetSomeCellStruct`）弹出一个指针：fork 声明它们返回的 CellStruct 的隐藏返回缓冲区。来自 YRpp 顺序、YRpp 地址绑定和较早覆盖的 40 个名称的随机样本均与它们的主体相匹配； 10 是通过槽的其他覆盖来判断的琐碎物体。
 
-没有注明日期的段落的名称早于这些通行证；以自己的盘来判断或者重新推导。 2026-09-30 阶段的脚本、计划和结果位于 `LOCAL.md` 中列出的计算机本地研究文件夹中。
+没有注明日期的段落的名称早于这些遍历；以自己的盘来判断或者重新推导。 2026-09-30 阶段的脚本、计划和结果位于 `LOCAL.md` 中列出的计算机本地研究文件夹中。
 
 ## 功能边界
 
@@ -194,7 +194,7 @@ UnitTypeClass 过程还纠正了两个错误的名称：LandType 名称转换器
 
 对不确定的身份保持匿名。引用需要解码端点、操作数和引用类型；检查是否有重复项。类型、原型或边界修复属于授权的分析修复任务，可以恢复先前的定义。一旦授予该范围，就不必为每次编辑都请求许可。立即回读结构修复，包括布局/偏移和受影响的反编译。字节补丁、批量重新分析和不相关的数据库更改需要自己的任务范围。
 
-存在数据库的多个副本。将通行证记录为[`ApplyGhidraPass.java`](../../tools/ghidra_pass.md) 的分类帐，以便其他副本可以回放它而不是重做它。
+存在数据库的多个副本。将遍历记录为[`ApplyGhidraPass.java`](../../tools/ghidra_pass.md) 的分类帐，以便其他副本可以回放它而不是重做它。
 
 每个共享程序使用一名编写者并协调影响其他工作人员证据的更改。允许小的连贯注释批次。检查每个项目的结果，显式保存预期的程序，并在不相关的工作或移交之前读回更改。提交的分析事务不是磁盘保存。超时后，在重试之前检查实际状态；准确报告部分或未保存的工作。
 
@@ -247,7 +247,7 @@ UnitTypeClass 过程还纠正了两个错误的名称：LandType 名称转换器
 - 锁定的 8 字节返回可以停止调用者的反编译器。 StreamPlayer__GetEndTime (0x408140) 返回 EDX:EAX (`mov eax, [ecx+0x20]; mov edx, [ecx+0x24]`)。在任何约定下键入 `ulonglong`、`longlong` 或 `undefined8`，它都会使其唯一的调用者 VoxClass__PlayNextQueued（0x752760，它用 ADC 添加一半，并将无符号总和与另一个调用的 64 位结果进行比较）失败，并显示 `Free varnode has multiple descendants` ([Varnode::addDescend](https://github.com/NationalSecurityAgency/ghidra/blob/c0f584bf229fffba61b36431f3ce30c0c3e4e682/Ghidra/Features/Decompiler/src/decompile/cpp/varnode.cc#L330-L340))。 4 字节返回显示高半部分为`extraout_EDX`。默认的 `undefined` 返回将大小留给反编译器，反编译器推断出其中的 64 位值（暂存，2026 年 10 月 12 日）。输入 64 位返回值后反编译调用者。
 - 主体作为整个寄存器转发的寄存器`bool`（`mov ebx, ecx`，后来的`push ebx`）在转发时将其高字节显示为`in_register_`，例如`CONCAT31(in_register_00000005, fOfficial)` 在 ScenarioClass__Post_Map_Init (0x68692A) 中。调用者仅设置 CL，因此 `bool` 保留； PRE 评论解释了转发。 `BOOL` 会将工件移至每个调用者中。
 - 对于主体是裸 RET (Stub__DebugLog 0x4068E0) 的 printf 样式接收器，`void __cdecl (char * pszFormat, ...)` 将每个调用的参数保留在其调用者的反编译中。
-- 新的 `Type propagation algorithm not settling` 警告需要本地生产者和消费者检查以及工件和帧比较。 Ghidra 12.1.2 的 [seven-round guard](https://github.com/NationalSecurityAgency/ghidra/blob/c0f584bf229fffba61b36431f3ce30c0c3e4e682/Ghidra/Features/Decompiler/src/decompile/cpp/coreaction.cc#L5425-L5467) 可以在检查下一轮是否改变任何内容之前停止推理。仅删除警告后，`0x574600` 的匹配私有回放与相同的最终 P-Code 和 C 收敛；该结果仅涵盖该候选人。其他调用者反复在 8 和 12 字节之间交替推断的坐标位置。这些推断的宽度不会建立原生写入跨度：`0x4C93D0` 和 `0x565660` 各自将一个 DWORD 写入其输出缓冲区。检查每个警告函数中的实际字节偏移量、结果使用者和分支输入，并记录未解析的虚拟目标或生命周期。保持既定的本地接收者、争论和返回契约；更改它们以消除警告可以隐藏潜在的分析问题。在屏幕级通行证（2026-10-07）中，警告遵循基础链的深度。 `TabClass__RemoveCommandBarButtons`，它只通过vtable调用，用`this`类型的TabClass发出警告，其`pVtable`向下六个碱基。它反编译干净类型的 SidebarClass 或 PowerClass，并且展平基础没有帮助。键入屏幕单例 MouseClass 会向 1,082 个读者中的 9 个发出警告，但没有其他任何信息。
+- 新的 `Type propagation algorithm not settling` 警告需要本地生产者和消费者检查以及工件和帧比较。 Ghidra 12.1.2 的 [seven-round guard](https://github.com/NationalSecurityAgency/ghidra/blob/c0f584bf229fffba61b36431f3ce30c0c3e4e682/Ghidra/Features/Decompiler/src/decompile/cpp/coreaction.cc#L5425-L5467) 可以在检查下一轮是否改变任何内容之前停止推理。仅删除警告后，`0x574600` 的匹配私有回放与相同的最终 P-Code 和 C 收敛；该结果仅涵盖该候选人。其他调用者反复在 8 和 12 字节之间交替推断的坐标位置。这些推断的宽度不会建立原生写入跨度：`0x4C93D0` 和 `0x565660` 各自将一个 DWORD 写入其输出缓冲区。检查每个警告函数中的实际字节偏移量、结果使用者和分支输入，并记录未解析的虚拟目标或生命周期。保持既定的本地接收者、争论和返回契约；更改它们以消除警告可以隐藏潜在的分析问题。在屏幕级遍历（2026-10-07）中，警告遵循基础链的深度。 `TabClass__RemoveCommandBarButtons`，它只通过vtable调用，用`this`类型的TabClass发出警告，其`pVtable`向下六个碱基。它反编译干净类型的 SidebarClass 或 PowerClass，并且展平基础没有帮助。键入屏幕单例 MouseClass 会向 1,082 个读者中的 9 个发出警告，但没有其他任何信息。
 - `set_function_prototype` 根据函数的旧约定应用参数，然后设置新约定。 Ghidra 仅存储没有堆栈清除的函数，并从第一步开始计算它。因此，没有存储清除的函数上的 `__fastcall` 原型也会为每个寄存器参数计算 4 个字节，并且调用者在每次调用后读取堆栈那么多字节（ECX 和 EDX 为 8 个字节）。首先仅使用堆栈参数编写`__stdcall`，然后编写`__fastcall` 原型。没有端点读取清除；暂存副本的签名普查确实如此。也没有端点写入清除或调用修复程序，并且在修复程序的目标（`__alloca_probe`）之后命名函数不会安装修复程序：只有分析会安装。两者都需要 `analyzeHeadless` 脚本并停止共享服务器，调用的签名覆盖也是如此；签名研究文件夹（参见`LOCAL.md`）有`SetPurge.java`、`SetCallFixup.java` 和`SetCallOverride.java`。对于清除未知的原生调用者清理 `__cdecl` 帮助程序，请在完整 `__cdecl` 原型之前使用零参数 `__stdcall` 前奏。 2026 年 10 月 3 日，直接输入比较器 `0x52B6A0`/`0x52B720` 存储了 8，尽管它们是裸露的原生 RET；签名和参数读回看起来正确。通过普查检查存储的清除。进一步的原型写入保留了已经有效的清除，因此此前奏无法修复现有的不正确的存储值。
 - `set_function_prototype` 在应用 `calling_convention` 之前提交已解析的签名。当第二步失败时，回复以 `Failed to set function prototype` 开头，但新签名仍保留在旧约定下。服务器仅提供 `__stdcall`、`__cdecl`、`__fastcall` 和 `__thiscall`，并且没有端点返回从未键入的 `unknown` 约定的函数：0x4093B0 在尝试恢复后保留了 `__cdecl`（暂存，2026 年 10 月 12 日）。在临时副本上尝试原型实验。
 - 服务器按位置对名为`param_N` 的参数重新编号。

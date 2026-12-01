@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Eine VERA-Funktion für Skirmish-, LAN- und Online-Räume; Das Originalspiel hat keine solche Ansicht.
+Eine VERA-Funktion für Skirmish-, LAN- und Online-Räume; das Originalspiel hat keine solche Ansicht.
 
 Im Dialogfeld „Karte generieren“ wechselt die Schaltfläche „Erweitert“ von „Einfach“ zu „Erweitert“ und dann zu „Extras“. In der erweiterten Ansicht werden jeweils sieben Schieberegler angezeigt. Eine eigene vertikale Bildlaufleiste (Pfeile oder Ziehen) scrollt die restlichen sechs in die Ansicht. Die Extras-Ansicht verfügt über Werkzeuge zum Teilen einer Karte und Auswahlmöglichkeiten, die die vom Generator erstellte Karte ergänzen. Jede Auswahl beginnt bei „Original“ oder „Aus“, und eine Karte mit allen davon ist dieselbe Karte wie zuvor. In einem Raum reisen die Extras des Gastgebers mit den Optionen der zufälligen Karte, und das Spiel jedes Spielers erstellt daraus die gleiche Karte.
 
@@ -24,7 +24,7 @@ Drei VERA-Schieberegler öffnen den erweiterten Bildlaufbereich nach den ursprü
 | Verfallene | Stellt neutrale, stromlose Kampfgebäude – Bauhof, Kaserne, Kampflabor und Kriegsfabrik – auf offenem Gelände abseits der Starts dar, entnommen aus den `[AI]` Baulisten der aktiven Regeln. |
 | Schaden | Beschädigt zufällig jedes neutrale Gebäude auf der gesamten Karte. Höhere Werte zerstören mehr Gebäude und bewirken eine schlechtere Gesundheit für eine vom Krieg zerrissene Stadt. |
 
-Wrackteile sind immer stromlos und beschädigt. Schäden betreffen technische Gebäude, Städte, Bauernhöfe und verlassene Gebäude gleichermaßen; Wo es sich mit dem Kriegsschaden-Extra überschneidet, gewinnt die schlechtere Gesundheit. Alle drei werden im `.SED` (`VeraTechBuildings`, `VeraDerelicts`, `VeraDamage`) gespeichert und fahren im Freigabecode; Ein Code aus der Zeit vor ihrer Existenz liest zurück, wobei alle drei auf 0 stehen.
+Wrackteile sind immer stromlos und beschädigt. Schäden betreffen technische Gebäude, Städte, Bauernhöfe und verlassene Gebäude gleichermaßen; wo es sich mit dem Kriegsschaden-Extra überschneidet, gewinnt die schlechtere Gesundheit. Alle drei werden im `.SED` (`VeraTechBuildings`, `VeraDerelicts`, `VeraDamage`) gespeichert und fahren im Freigabecode; ein Code aus der Zeit vor ihrer Existenz liest zurück, wobei alle drei auf 0 stehen.
 
 Der Schieberegler „Tech-Gebäude“ behält die ursprünglichen Platzierungen des Startwerts bei und fügt Gebäude auf offenem Gelände zur gewünschten Gesamtzahl hinzu. Auf einer überfüllten Karte passen möglicherweise weniger. Wracks werden abgeschaltet; Tech-Gebäude und -Städte behalten ihre gewohnte Energie.
 
@@ -38,7 +38,7 @@ Drei weitere VERA-Schieberegler folgen den Gebäudeschiebereglern im erweiterten
 | Tiere | Verstreut die `Name=Animal …` Einheiten der Regel: Kühe, Bären, Affen, Kamele und die Dinosaurier. Arten, die nur im Wasser leben, wie der Bront (`MovementZone=Water`), gehen ins Meer. |
 | Neutrale Verteidiger | Lässt vom Spieler baubare Einheiten neutral und feindselig zurück – die Infanterie, Panzer und die Marine, die ein Mensch bauen könnte (E1, GI, die Panzer, Zerstörer, U-Boote, …). Gut für bewachte Ruinen, umherziehende Patrouillen und ein umkämpftes Meer. |
 
-Für die neutralen Verteidiger wird ein Typ von `TechLevel>=0` ausgewählt, ein Besitzer, eine Bauvoraussetzung und eine Waffe; Die Unterstützungs- und Transporttypen, die ein Spieler bauen kann, werden weggelassen (die Bergleute, der Ingenieur, der Spion, das MCV), ebenso wie die Hubschrauber, die einen Flugplatz benötigen. `AllowedToStartInMultiplayer` ist bewusst nicht der Test: Die Einzelhandelsregeln markieren dort 138 Typen `no` – jedes Marineschiff, den Guardian GI und die schwereren Verwandten der Panzer darunter – was den Schieberegler früher auf sechs Basis-Infanterie- und Panzertypen beschränkte. Marinerümpfe und andere Nur-Wasser-Rümpfe fahren auf dem Wasser, sodass ein erhöhter Schieber sowohl das Meer als auch das Land bemannt.
+Für die neutralen Verteidiger wird ein Typ von `TechLevel>=0` ausgewählt, ein Besitzer, eine Bauvoraussetzung und eine Waffe; die Unterstützungs- und Transporttypen, die ein Spieler bauen kann, werden weggelassen (die Bergleute, der Ingenieur, der Spion, das MCV), ebenso wie die Hubschrauber, die einen Flugplatz benötigen. `AllowedToStartInMultiplayer` ist bewusst nicht der Test: Die Retail-Regeln markieren dort 138 Typen `no` – jedes Marineschiff, den Guardian GI und die schwereren Verwandten der Panzer darunter – was den Schieberegler früher auf sechs Basis-Infanterie- und Panzertypen beschränkte. Marinerümpfe und andere Nur-Wasser-Rümpfe fahren auf dem Wasser, sodass ein erhöhter Schieber sowohl das Meer als auch das Land bemannt.
 
 Die Typen werden aus den Regeln gelesen und nie fest codiert, sodass ein Mod seine eigenen Zivilisten, Tiere und baubaren Einheiten kostenlos erhält: Es können nur Typen erscheinen, die der Mod definiert. Infanterie behält ihre Infanteriekategorie und Fahrzeuge ihre Fahrzeugkategorie, genau so, wie sie im Typenregister des Spiels angegeben sind. Diese Schieberegler werden als `VeraCivilians`, `VeraAnimals` und `VeraWild` (0..100, nur geschrieben, wenn über 0) gespeichert und im Freigabecode gespeichert. Ein Code aus der Zeit vor ihrer Existenz liest zurück, wobei alle drei auf 0 stehen.
 
@@ -65,7 +65,7 @@ Die Typen werden aus den Regeln gelesen und nie fest codiert, sodass ein Mod sei
 | Kriegsschäden | Aus, etwas, schwer | Stadt- und Wirtschaftsgebäude werden beschädigt. Technikgebäude bleiben intakt. |
 | Landschaft | Aus, einige, viele | Verstreut Gehöfte über offenes Land, entfernt von den Stützpunkten. |
 | Wahrzeichen | Aus, Ein | In der Mitte der Karte steht ein Denkmal. |
-| Stadtzäune | Aus, Ein | Säumt die Seiten von Stadtgebäuden mit Zäunen; Die Straßen bleiben offen. |
+| Stadtzäune | Aus, Ein | Säumt die Seiten von Stadtgebäuden mit Zäunen; die Straßen bleiben offen. |
 
 Base Room und Sea Access suchen die Samen auf die Art und Weise, wie Fair Starts es tut. Die anderen Auswahlmöglichkeiten laufen, nachdem der Generator fertig ist, jeweils aus einem eigenen Zufallsstrom, sodass sie nie das verschieben, was der Startwert erzeugt hat.
 

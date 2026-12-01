@@ -67,7 +67,7 @@ VERA20k verwendet zwei Ordner: seinen eigenen Ordner und den Spieleordner. Ihre 
 | Ein `Maps` Ordner mit `.yrm`, `.map` oder `.mpr` Dateien | Fügt Ihre Karten zu Skirmish hinzu. Mods mit ihrem eigenen Client-Katalog verwenden diesen Katalog. Erstellen Sie den Ordner, falls er nicht vorhanden ist. Hier finden Sie auch Karten, die Sie online herunterladen. |
 | `vera20k.<language>.ini` | Fügt eine Sprache hinzu oder ändert den Text des Spiels. Siehe [translating](../../src/i18n/README.md). |
 
-`config.toml` ist auch hier. Dort steht, wo sich der Spielordner befindet und welche Mod gespielt werden soll; Das Mods-Menü schreibt den Mod für Sie. Das Spiel schreibt alles andere selbst, wie z. B. `VERA.INI` (Ihre Optionen und Hotkeys), `saves`, `replays` und `logs`.
+`config.toml` ist auch hier. Dort steht, wo sich der Spielordner befindet und welche Mod gespielt werden soll; das Mods-Menü schreibt den Mod für Sie. Das Spiel schreibt alles andere selbst, wie z. B. `VERA.INI` (Ihre Optionen und Hotkeys), `saves`, `replays` und `logs`.
 
 Kunst, Sounds und Dateien wie `rulesmd.ini` haben direkt in diesem Ordner keine Wirkung. Sie landen im Ordner eines Mods. Geben Sie diesen Ordner nicht an Dritte weiter, da er Ihre Online-Anmeldung enthält.
 
@@ -93,7 +93,7 @@ Ein klassischer Red Alert 2-Mod kann seine ursprünglichen Dateinamen behalten. 
 
 Wenn **Kein Mod** ausgewählt ist, wird ein `ares.mix`, das sich bereits im Spielordner befindet, ignoriert, es sei denn, [Ares setting](ares.md#the-ares-setting) ist aktiviert. auf Aus gesetzt, wird kein `ares.mix` verwendet. Ein ausgewählter Mod kann diese Kopie verwenden oder eine eigene bereitstellen, die Vorrang hat. Die optionale `langrule.ini`-Regelüberschreibung wird auch mit **Kein Mod** übersprungen, egal ob lose oder in einem Archiv. Ausgewählte Mods behalten diese Ebene aus der Installation oder dem Mod und ihre normale Digest-Prüfung bei. Dabei werden die für den übersetzten Text verwendeten `.csf`-Dateien nicht übersprungen. Andere geänderte Regeln und Geländedateien müssen weiterhin zwischen den Spielern übereinstimmen.
 
-Ein Mod ist ein externes Datenpaket. VERA20k liest seine Dateien und führt niemals seine ausführbaren Dateien, DLLs oder Launcher aus. Ein Manifest wählt Ressourcen und unterstützte Erweiterungen aus; Es wird kein neuer Motorcode installiert.
+Ein Mod ist ein externes Datenpaket. VERA20k liest seine Dateien und führt niemals seine ausführbaren Dateien, DLLs oder Launcher aus. Ein Manifest wählt Ressourcen und unterstützte Erweiterungen aus; es wird kein neuer Motorcode installiert.
 
 Es gelten weiterhin die eigenen Bedingungen eines Mods. Einige Autoren erlauben ihren Mod nicht in anderen Engines: Überprüfen Sie die Bedingungen eines Mods, bevor Sie ihn hier verwenden. VERA20k unterstützt solche Mods nicht.
 
@@ -134,7 +134,7 @@ Die Datei und ihre Abschnitte sind optional. Speichern Sie es als UTF-8, höchst
 - `Author`, `About` und `Terms` werden im Mods-Menü angezeigt, wenn der Mod ausgewählt wird: Wer hat ihn erstellt, was ist in einer oder zwei Zeilen enthalten und was andere möglicherweise mit Ihrer Arbeit machen.
 - `Needs` ist die älteste VERA20k-Version, die den Mod abspielen kann. Ein älteres Spiel sagt das und spielt ohne den Mod, und sein Mods-Menü zeigt, was der Mod braucht. Lassen Sie es weg, es sei denn, der Mod verwendet etwas, das in einer neueren Version hinzugefügt wurde.
 
-Um andere Ressourcennamen zu verwenden, fügen Sie Ladedeklarationen hinzu. Diese fiktiven Namen zeigen das Format; Der Mod muss die genannten Dateien liefern:
+Um andere Ressourcennamen zu verwenden, fügen Sie Ladedeklarationen hinzu. Diese fiktiven Namen zeigen das Format; der Mod muss die genannten Dateien liefern:
 
 ```ini
 [Files]
@@ -205,7 +205,7 @@ Um von vorne zu beginnen, löschen Sie den Ordner und drücken Sie erneut **Neue
 
 #### Überprüfen Sie die Dateien eines Mods <a id="check-a-mods-files"></a>
 
-Wählen Sie im Mods-Menü einen Mod aus und klicken Sie auf **Dateien prüfen**. Das Spiel liest jede Datei im Mod-Ordner und sagt Ihnen, wie viele es sind und welchen **Code** sie haben, wie zum Beispiel `4F2A-91C3`. Bei einem in Teilen verteilten Mod werden die zusammengestellten Dateien überprüft. Zwei Kopien mit demselben Code enthalten die gleichen verglichenen Datendateien: Der Code lässt weg, was [playing with others](#playing-with-others) auslässt, wie zum Beispiel ein übersetztes `.csf`, obwohl die Liste und die Anzahl jede Datei benennen. Halten Sie auch ihre `mod.ini` Ladedeklarationen synchron; Die Anzeigemetadaten können unterschiedlich sein.
+Wählen Sie im Mods-Menü einen Mod aus und klicken Sie auf **Dateien prüfen**. Das Spiel liest jede Datei im Mod-Ordner und sagt Ihnen, wie viele es sind und welchen **Code** sie haben, wie zum Beispiel `4F2A-91C3`. Bei einem in Teilen verteilten Mod werden die zusammengestellten Dateien überprüft. Zwei Kopien mit demselben Code enthalten die gleichen verglichenen Datendateien: Der Code lässt weg, was [playing with others](#playing-with-others) auslässt, wie zum Beispiel ein übersetztes `.csf`, obwohl die Liste und die Anzahl jede Datei benennen. Halten Sie auch ihre `mod.ini` Ladedeklarationen synchron; die Anzeigemetadaten können unterschiedlich sein.
 
 Ein Mod kann eine Liste seiner Dateien enthalten, `mod-files.txt`. Bei einem davon sagt Check Files auch, ob es sich bei Ihrer Kopie um den Mod handelt, wie ihn der Hersteller aufgelistet hat. Ist dies nicht der Fall, wird angezeigt, wie viele Dateien geändert wurden, fehlen oder nicht in der Liste enthalten sind. Die Protokolldatei `logs/ra2.log` im VERA20k-Ordner benennt jeden einzelnen. Holen Sie sich den Mod erneut, um Ihre Kopie zu reparieren.
 

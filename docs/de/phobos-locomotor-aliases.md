@@ -1,10 +1,10 @@
 ---
 layout: default
-title: "Optionale semantische Aliase für den Bewegungsapparat von Phobos"
+title: "Optionale semantische Aliase für den Locomotor von Phobos"
 lang: de
 ---
 
-# Optionale semantische Aliase für den Bewegungsapparat von Phobos
+# Optionale semantische Aliase für den Locomotor von Phobos
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
@@ -30,7 +30,7 @@ Der Alias ist ein Wert ohne führendes `{`, abgeglichen mit ASCII ohne Berücksi
 | `Ship` | Marineschiffe |
 | `Tunnel` | unterirdische Bewegung (`TunnelLocomotionClass`, [ares-subterranean.md](ares-subterranean.md)) |
 
-CLSIDs in geschweiften Klammern funktionieren weiterhin unverändert und ein Wert in geschweiften Klammern wird niemals als Alias behandelt. DropPod hat keine VERA-Bewegungsart, daher werden sein Alias und seine CLSID beide in nichts aufgelöst. `Chrono` ist kein Alias; Es behält den Teleport-Konstruktor-Seed.
+CLSIDs in geschweiften Klammern funktionieren weiterhin unverändert und ein Wert in geschweiften Klammern wird niemals als Alias behandelt. DropPod hat keine VERA-Bewegungsart, daher werden sein Alias und seine CLSID beide in nichts aufgelöst. `Chrono` ist kein Alias; es behält den Teleport-Konstruktor-Seed.
 
 ## Wo VERA20K es besitzt
 

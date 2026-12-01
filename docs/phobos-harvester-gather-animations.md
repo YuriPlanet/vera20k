@@ -61,7 +61,9 @@ own placement and palette context. Phobos can select `CustomPalette=` through
 AnimTypeExt's palette; that separate custom-animation-palette mechanism is not
 implemented here, so an authored custom palette remains a residual.
 
-RESIDUALS (trigger, effect, frequency): a missing parallel-list slot or a
+## Residuals
+
+A missing parallel-list slot or a
 non-positive frame count keeps the stock fallback described above; an authored
 `CustomPalette=` keeps `anim.pal` instead. Only custom data reaches these cases.
 

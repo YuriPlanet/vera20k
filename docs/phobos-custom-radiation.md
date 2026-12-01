@@ -109,5 +109,7 @@ makes the bare area call that `DamageAreaWithTarget` makes. A site whose
 warhead does not resolve deals no damage in either form, as native's
 missing-warhead skip does.
 
+## Residuals
+
 Building radiation currently uses the neutral direct receiver.
 This feature does not load Phobos DLLs or establish complete mod compatibility.

@@ -111,8 +111,8 @@ TogglePower=-1                          ; the IQ a computer needs to balance
 ### 第 2 部分中未涵盖
 
 - `SecretLab.GenerateOnCapture`：Ares秘密实验室重做的一部分（`SecretLab.PossibleBoons`、`UpdateSecretLab`），VERA 未移植（[ares-reverse-engineering.md](ares-reverse-engineering.md)）。
-- `MassSelectable`（`10013CF0`，钩`0x459C03`）：股票波段选择测试保持不变。
-- Mission_Open 的库存 `[AudioVisual] GateUp`/`GateDown` 声音在仅玩 Ares 的游戏中播放，首先是该类型的 `GateUpSound`/`GateDownSound`（`sim::gate_runtime`、`10015670`/`100156B0`、钩子 `0x44E550`/`0x44E61E`）；其他游戏则让他们无法玩。
+- `MassSelectable`（`10013CF0`，钩`0x459C03`）：原版波段选择测试保持不变。
+- Mission_Open 的原版 `[AudioVisual] GateUp`/`GateDown` 声音在仅玩 Ares 的游戏中播放，首先是该类型的 `GateUpSound`/`GateDownSound`（`sim::gate_runtime`、`10015670`/`100156B0`、钩子 `0x44E550`/`0x44E61E`）；其他游戏则让他们无法玩。
 - `ProduceCashDisplay` (`100117C0`) 乘坐 Ares 替换的 ProduceCash 支付（`100146E0`、`10013D40`：挂钩 `0x43FD2C`、`0x4482BD`，带有升级的现金计时器），移植到 `sim::credit_income`。升级在其主机（`10014490`，钩子`0x4409F4`）上时为其`ProduceCashDelay`启动自己的计时器，因此它首先支付`ProduceCashDelay - 1`帧。
 - `AIInnerBase` (`10023860`, hook `0x506306`) 被消耗：它选择 `FindBaseBuildingSite` (`sim::ai_base_site`) 的内部基键。
 - `IsBaseNormal`的每栋建筑`NoBaseNormal`（`Deliver.BaseNormal=no`交付）是超级武器链的。

@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Tiberian Sun ließ einen hüpfenden Trümmerbrocken ein Geräusch machen, als er auf dem Boden aufschlug. Yuri's Revenge ließ die beiden Schlüssel fallen: `gamemd.exe` trägt keinen der beiden Namen, obwohl `RULESMD.INI` sie immer noch in seinen `[VoxelAnims]` Kommentaren beschreibt. VERA liest und spielt sie wie Firestorm 2.0. Kein Einzelhandels-INI legt sie fest, daher klingen Standardspiele wie zuvor.
+Tiberian Sun ließ einen hüpfenden Trümmerbrocken ein Geräusch machen, als er auf dem Boden aufschlug. Yuri's Revenge ließ die beiden Schlüssel fallen: `gamemd.exe` trägt keinen der beiden Namen, obwohl `RULESMD.INI` sie immer noch in seinen `[VoxelAnims]` Kommentaren beschreibt. VERA liest und spielt sie wie Firestorm 2.0. Kein Retail-INI legt sie fest, daher klingen Standardspiele wie zuvor.
 
 ```ini
 ; ARTMD.INI: an animation with Bouncer=yes

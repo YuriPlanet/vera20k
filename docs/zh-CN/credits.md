@@ -139,9 +139,9 @@ GitHub 用户名标注每个链条对应的合并 PR 作者：
   脚本 68、自定义装甲、补充字符串表、按类型 SHP 建筑调色板、EVA 语音
   标签、通用生产前置、`FactoryOwners`、载具驾驶员与 KillDriver、扩展 IFV
   模式、类型选择编组、NoManualFire、Ares AttachEffect 链（地面弹头效果、
-  附带装甲/火力/速度/装填、自身附带潜影、强制显形、动画弹头与资源、弹头
+  附带装甲/火力/速度/加载、自身附带潜影、强制显形、动画弹头与资源、弹头
   阵营过滤）、HunterSeeker、阵营存续、零费与初始/虚拟充能超武、扩展 House
-  盟友列表、步兵装填与按武器弹药、按类型晋升音效、击杀赏金。
+  盟友列表、步兵加载与按武器弹药、按类型晋升音效、击杀赏金。
 - **baixiong443** — GenericWarhead、超武建筑门槛、单段/两段超武费用与
   奖励、UnitDelivery、INI include 与继承（含 ra2-mono `IniFile` 改编）。
 - **libi** — Ares 的武器光束/电弧/波视觉、弹头伤害修正与效果（铁幕时长、

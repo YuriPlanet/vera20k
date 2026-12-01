@@ -17,7 +17,7 @@ PowerSurplus=50                   ; integer, the original's own key
 PowerSurplus.ScaleToDrainAmount=0 ; integer
 ```
 
-Bevor ein Computerhaus etwas baut, das Strom verbraucht, prüft es, ob seine Leistung den Stromverbrauch und den des neuen Gebäudes deckt. Ist dies nicht der Fall, baut es zunächst ein Kraftwerk. Das Original zieht in diesem Scheck einen überschüssigen Betrag von der Ausgabe ab, belässt ihn jedoch auf Null und verwendet niemals sein eigenes `[AI] PowerSurplus=` (Einzelhandel setzt 50). Bei `EnablePowerSurplus=yes` beträgt die Reservemenge `PowerSurplus`, sodass das Haus früher Pflanzen baut und seltener der Strom ausgeht.
+Bevor ein Computerhaus etwas baut, das Strom verbraucht, prüft es, ob seine Leistung den Stromverbrauch und den des neuen Gebäudes deckt. Ist dies nicht der Fall, baut es zunächst ein Kraftwerk. Das Original zieht in diesem Prüfung einen überschüssigen Betrag von der Ausgabe ab, belässt ihn jedoch auf Null und verwendet niemals sein eigenes `[AI] PowerSurplus=` (Retail setzt 50). Bei `EnablePowerSurplus=yes` beträgt die Reservemenge `PowerSurplus`, sodass das Haus früher Pflanzen baut und seltener der Strom ausgeht.
 
 Wenn `PowerSurplus.ScaleToDrainAmount` über Null liegt, beträgt die Reservemenge stattdessen das `PowerSurplus`-fache des über diesem Betrag liegenden Abflusses des Hauses, berechnet mit doppelter Genauigkeit und auf eine ganze Zahl reduziert: Ein Haus, das die doppelte Menge abfließt, behält zweimal `PowerSurplus` Reserve. Der Abfluss ist derjenige, den das Haus zuletzt von seinen Gebäuden aus gezählt hat, und bei einem neuen Haus ist er Null.
 
@@ -32,5 +32,5 @@ Quelle: `RulesExt` liest `src/Ext/Rules/Body.cpp` (`LoadBeforeTypeData`, Hook 0x
 
 ## Reste
 
-- Die `AI.Power`-Tasten von Phobos und der Stromverbrauch der Einheit (`UnitPowerDrain`) werden nicht portiert. Ohne sie zählt Phobos den Abfluss des Originals und führt den Scheck des Originals durch, so wie es VERA tut.
+- Die `AI.Power`-Tasten von Phobos und der Stromverbrauch der Einheit (`UnitPowerDrain`) werden nicht portiert. Ohne sie zählt Phobos den Abfluss des Originals und führt den Prüfung des Originals durch, so wie es VERA tut.
 - `HouseClass::ComputerTakeover` (0x50A5C0) liest auch die Reservemenge. Nur die Nullmodem-Trennung des Originals ruft es auf (0x5F031A), und VERA hat keinen Port davon.

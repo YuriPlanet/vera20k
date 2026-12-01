@@ -129,14 +129,12 @@ Supported extensions:
 - [Finite infantry ammo](../src/sim/ammo.rs): Ares' Infantry reload dispatch
   runs through the shared Techno reload owner before the scatter/fire suffix,
   and per-weapon `Ammo` shares one count across admission, debit and reload
-  (`Update_Reload 0x10047980`, `Fire_Ammo 0x10047910`, `CanFire_Ammo
-  0x100479B0`, debit `0x100441F0`).
+  (`Update_Reload 0x10047980`, `Fire_Ammo 0x10047910`, `CanFire_Ammo 0x100479B0`, debit `0x100441F0`).
 - Warhead house filtering: `AffectsOwner` (nullable) and `AffectsEnemies`
   extend the shared receiver's ally gate to animation-only damage and
   ordinary hits alike
   ([reader](../src/rules/ares_warhead.rs), installed Ares
-  `TechnoClass_ReceiveDamage_Abilities 0x1004A950`, `CanTargetHouse
-  0x10051B70`).
+  `TechnoClass_ReceiveDamage_Abilities 0x1004A950`, `CanTargetHouse 0x10051B70`).
 - [Fourth and later Side defaults](ares-side-defaults.md): crew, engineer,
   technician, disguise, survivor divisor, AI base defences and counts,
   paradrop lists/plane, parachute animation, tooltip and message colors, and

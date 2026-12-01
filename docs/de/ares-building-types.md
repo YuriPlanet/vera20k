@@ -100,7 +100,7 @@ TogglePower=-1                          ; the IQ a computer needs to balance
 - `rules/buildup_asset_catalog.rs`: `UpdateBuildupFrames` (`1000F450`, Hooks `0x45F2B4`, `0x465A48`, `0x45EAA5`) bewertet den Aufbau in Ares' Divide-First-Order von `BuildupTime` und den Verkauf von `SellTime`; `sim/building_construction.rs` startet jeden Körpermodus mit dieser Verkaufsrate, während die Mission „Verkaufen“ lautet (`100144E0`, Haken `0x447A63`).
 - `sim/world/house_defeat.rs`: Blowup_All gibt ein Gebäude, das zuerst einem Passivhaus gehörte, an dieses zurück (`10024150`, Haken `0x4FC731`), tötet seine Bewohner, gibt es unangekündigt zurück, setzt es auf Bewachen zurück und deaktiviert ein `NeedsEngineer=`.
 - `sim/world/world_orders.rs` und die `sound_dispatch`, `eva_producers` und `input::messages` der App: `LostEvaEvent` eines erfassten Technikgebäudes und seine `Message.Lost`/`Message.Capture` Linien für den Spieler (`10013E40`, Haken `0x44840B`).
-- `sim/ares_degrade.rs`: Leistungsabfall bei jedem `DamageDelay` (`100247A0`, Haken `0x4F8B08`); Die Abläufe des Timers werden vom Frame abgeleitet (der House-Konstruktor startet ihn bei Frame 0 und der Hook startet ihn bei jedem Ablauf neu).
+- `sim/ares_degrade.rs`: Leistungsabfall bei jedem `DamageDelay` (`100247A0`, Haken `0x4F8B08`); die Abläufe des Timers werden vom Frame abgeleitet (der House-Konstruktor startet ihn bei Frame 0 und der Hook startet ihn bei jedem Ablauf neu).
 - `sim/ares_toggle_power.rs`: Computer-Leistungsausgleich (`UpdateTogglePower 100228A0`, Hook `0x4F8440`) bis `GoOffline` und `GoOnline`.
 - `sim/base_plan_generation.rs`: `AIBuildCounts`/`AIExtraCounts` kopiert in die AI-Build-Liste (`10023940`, Hook `0x505C95`).
 - `ObjectType::base_reservation_writer_eligible`: `AIBaseNormal` entscheidet, ob die KI-Basisreservierung das Gebäude zählt (`IsBaseNormal 10011810`, Hooks `0x440C08`, `0x445A72`, `0x456370`).
@@ -112,7 +112,7 @@ TogglePower=-1                          ; the IQ a computer needs to balance
 
 - `SecretLab.GenerateOnCapture`: Teil der Überarbeitung des Ares Secret Lab (`SecretLab.PossibleBoons`, `UpdateSecretLab`), die VERA nicht portiert ([ares-reverse-engineering.md](ares-reverse-engineering.md)).
 - `MassSelectable` (`10013CF0`, Haken `0x459C03`): Der Standardbandauswahltest bleibt bestehen.
-- Die Standard-Sounds `[AudioVisual] GateUp`/`GateDown` von Mission_Open spielen in einem Spiel, das nur Ares spielt, mit dem Typ `GateUpSound`/`GateDownSound` zuerst (`sim::gate_runtime`, `10015670`/`100156B0`, Hooks `0x44E550`/`0x44E61E`); Bei anderen Spielen werden sie nicht gespielt.
+- Die Standard-Sounds `[AudioVisual] GateUp`/`GateDown` von Mission_Open spielen in einem Spiel, das nur Ares spielt, mit dem Typ `GateUpSound`/`GateDownSound` zuerst (`sim::gate_runtime`, `10015670`/`100156B0`, Hooks `0x44E550`/`0x44E61E`); bei anderen Spielen werden sie nicht gespielt.
 - `ProduceCashDisplay` (`100117C0`) nutzt Ares' ersetzte ProduceCash-Auszahlung (`100146E0`, `10013D40`: Hooks `0x43FD2C`, `0x4482BD`, mit den Cash-Timern der Upgrades), portiert in `sim::credit_income`. Ein Upgrade startet seinen eigenen Timer für sein `ProduceCashDelay`, wenn es auf seinem Host (`10014490`, Hook `0x4409F4`) platziert wird, sodass es später zuerst `ProduceCashDelay - 1` Frames zahlt.
 - `AIInnerBase` (`10023860`, Hook `0x506306`) wird verbraucht: Er wählt den inneren Basisschlüssel von `FindBaseBuildingSite` (`sim::ai_base_site`).
 - `IsBaseNormal`s pro Gebäude `NoBaseNormal` (eine `Deliver.BaseNormal=no` Lieferung) ist die Superwaffenkette.

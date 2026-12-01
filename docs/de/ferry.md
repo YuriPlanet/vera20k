@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Eine VERA-Funktion; Das Originalspiel hat keine solche Befehl.
+Eine VERA-Funktion; das Originalspiel hat keine solche Befehl.
 
 Wählen Sie einen oder mehrere Transporter aus, die am Abholort stehen, drücken Sie die **Fähre**-Taste (standardmäßig J) und klicken Sie mit der linken Maustaste auf den Abholort. Jeder Transporter transportiert dann Einheiten von seinem Standort zur angeklickten Stelle und kommt zurück, um weitere Einheiten zu holen, bis ihm gesagt wird, dass er etwas anderes tun soll. Der Drop-Spot ist die Zelle, zu der ein Verschieben-Klick dort den Transport senden würde. Durch einen zweiten Tastendruck oder einen Rechtsklick wird der aktivierte Klick wieder gelöscht.
 

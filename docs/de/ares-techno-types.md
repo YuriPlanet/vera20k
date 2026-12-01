@@ -78,7 +78,7 @@ Nachladen fügt `ReloadAmount` (oder `EmptyReloadAmount` zu einer leeren Zählun
 
 ## Nicht abgedeckt
 
-- `DamageSparksParticleSystems`; Der Rest ist in Teil 2 unten.
+- `DamageSparksParticleSystems`; der Rest ist in Teil 2 unten.
 - Ein `Missile.Weapon` ohne `Projectile=`: Ares dereferenziert den Null-BulletType; VERA zündet es ohne.
 - Ein Null-`Strength=`-Typ: Die Rauch- und Funkenschleusen von Ares vergleichen ein NaN-Gesundheitsverhältnis mit nicht beschädigt, wohingegen die Bestandstests von VERA sie weiterhin als beschädigt einstufen.
 
@@ -112,7 +112,7 @@ GetSelfHealAmount (10044E80) ersetzt die virtuelle Berechtigung (Hook 0x70BE80) 
 
 ## Stürze und Transporte
 
-ObjectClass_Update_MaxFallRate (10049BA0, Hook 0x5F3FB2) schrittweiset jeden fallenden Techno mit seinem `FallRate.*` (Standard 1, auch freier Fall) und wählt den Arm mit dem Parachute-Zeiger (+0x88) statt +84 aus; ein Objekt ohne TechnoType (ein flammender Typ) Schritte 1 in beide Richtungen; Die Stock-Freifall-Wiedergabe (`drop_as_bomb_oracle_tests`) läuft nur ohne Ares. `AirRate` entscheidet allein über den Körperzähler eines fliegenden Fußes (100493D0, Haken 0x4DA8B2). `NoManualUnload` lässt den Selbstklick eines Einheitentransports und eines Flugzeugs ohne Aktion (1004BEF0, 0x740031; 10048A90, 0x417DD2) und lehnt einen ungebunkerten Transport in CanDeploySlashUnload ab (10049E70, 0x700EEC); `NoManualEnter` lehnt die Passagierreihen ab (1004BEA0, 0x74031A; 100176E0, 0x51ED8E).
+ObjectClass_Update_MaxFallRate (10049BA0, Hook 0x5F3FB2) schrittweiset jeden fallenden Techno mit seinem `FallRate.*` (Standard 1, auch freier Fall) und wählt den Arm mit dem Parachute-Zeiger (+0x88) statt +84 aus; ein Objekt ohne TechnoType (ein flammender Typ) Schritte 1 in beide Richtungen; die Stock-Freifall-Wiedergabe (`drop_as_bomb_oracle_tests`) läuft nur ohne Ares. `AirRate` entscheidet allein über den Körperzähler eines fliegenden Fußes (100493D0, Haken 0x4DA8B2). `NoManualUnload` lässt den Selbstklick eines Einheitentransports und eines Flugzeugs ohne Aktion (1004BEF0, 0x740031; 10048A90, 0x417DD2) und lehnt einen ungebunkerten Transport in CanDeploySlashUnload ab (10049E70, 0x700EEC); `NoManualEnter` lehnt die Passagierreihen ab (1004BEA0, 0x74031A; 100176E0, 0x51ED8E).
 
 ## Geben Sie Rollen ein
 
@@ -138,7 +138,7 @@ ObjectClass_Update_MaxFallRate (10049BA0, Hook 0x5F3FB2) schrittweiset jeden fal
 
 Diese Schlüssel werden gelesen (`ResidualTypeRules` in `rules/ares_techno_type.rs`) und nichts verbraucht sie:
 
-- `Carryall.Allowed`, `Carryall.SizeLimit`: VERA hat keine Carryall-Tasche (Haken 0x417D75, 0x416E37); Der Einzelhandel hat keine Tragetaschen.
+- `Carryall.Allowed`, `Carryall.SizeLimit`: VERA hat keine Carryall-Tasche (Haken 0x417D75, 0x416E37); der Retail hat keine Tragetaschen.
 - `DigIn`, `DigOut`, `DigInSound`, `DigOutSound` werden jetzt verbraucht ([ares-subterranean.md](ares-subterranean.md)).
 - `Convert.Deploy` und `InitialPayload.Types`/`.Nums` werden jetzt verbraucht ([ares-transports.md](ares-transports.md)).
 - `CanBeReversed`, `ReversedAs` und `Unsellable` werden jetzt verbraucht ([ares-reverse-engineering.md](ares-reverse-engineering.md)).

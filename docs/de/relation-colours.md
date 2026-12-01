@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Eine VERA-Funktion; Das Originalspiel hat keine solche Ansicht.
+Eine VERA-Funktion; das Originalspiel hat keine solche Ansicht.
 
 Da sich viele Spieler auf der Karte befinden, ist es schwierig, ihre Farben voneinander zu unterscheiden. Drücken Sie die Taste **Beziehungsfarben** (standardmäßig Alt+A), und das Spiel zeichnet stattdessen jeden anhand seiner Einstellung zu Ihnen an: Ihre eigene Seite ist blau, Ihre Verbündeten sind grün und Ihre Feinde sind rot. Drücken Sie die Taste erneut, um die echten Spielerfarben anzuzeigen.
 

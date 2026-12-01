@@ -10,7 +10,7 @@ lang: de
 
 `[VERA] SidebarColumns=` wählt aus, wie viele Build-Bilder eine Seitenleistenzeile enthält. gamemd legt zwei ab (GetVisibleSlotCount `0x006AC430` zählt `2 * rows`), und VERA kann drei bis fünf innerhalb derselben 168-Pixel-Seitenleiste ablegen, indem es die Zellen verkleinert. Dies ist ein VERA-Anzeigemodus: `sim/` liest ihn nie, daher sind Speicherungen, Wiedergaben, Netzwerksynchronisierung und die KI nicht betroffen.
 
-Legen Sie es unter **Optionen → Benutzeroberfläche → Seitenleisten-Spalten** fest. Es gilt sofort und wird als `[VERA] SidebarColumns=` in `VERA.INI` gespeichert; Der Profilschreiber speichert den Schlüssel erneut mit den anderen `[VERA]`-Werten, und auch das direkte Bearbeiten der Datei funktioniert.
+Legen Sie es unter **Optionen → Benutzeroberfläche → Seitenleisten-Spalten** fest. Es gilt sofort und wird als `[VERA] SidebarColumns=` in `VERA.INI` gespeichert; der Profilschreiber speichert den Schlüssel erneut mit den anderen `[VERA]`-Werten, und auch das direkte Bearbeiten der Datei funktioniert.
 
 | Wert | Spalten |
 |---|---|
@@ -29,17 +29,17 @@ Bei einer Höhe von 1080 Pixeln enthält der Streifen dann etwa 25, 35 und 45 Ze
 
 ## Die Schaltflächenrahmen der Zeile
 
-SIDE2, der Zeilenhintergrund, ist eine 168x50-Bitmap, die die beiden Schaltflächenrahmen des Originals darstellt: einen 22-Pixel-Feldrand, zwei 63-Pixel-Zellen und einen 20-Pixel-Rand. Wenn Sie dieses Paar auf eine größere Zahl ausdehnen, werden die Frames gestaucht und es bleiben immer noch zwei davon übrig, sodass VERA oberhalb von zwei Spalten aufhört, die ganze Zeile zu zeichnen. Es schneidet eine Zelle aus der Grafik aus und zeichnet sie einmal pro Spalte, skaliert mit dem Cameo, das sie enthält, und malt dann die beiden Kanten des Panels wieder in ihrer eigenen Breite. Die Umrandung verläuft durchgehend und jedes leere Feld erhält einen eigenen Rahmen; Beim zweispaltigen Layout wird weiterhin die unberührte Zeilenbitmap gezeichnet.
+SIDE2, der Zeilenhintergrund, ist eine 168x50-Bitmap, die die beiden Schaltflächenrahmen des Originals darstellt: einen 22-Pixel-Feldrand, zwei 63-Pixel-Zellen und einen 20-Pixel-Rand. Wenn Sie dieses Paar auf eine größere Zahl ausdehnen, werden die Frames gestaucht und es bleiben immer noch zwei davon übrig, sodass VERA oberhalb von zwei Spalten aufhört, die ganze Zeile zu zeichnen. Es schneidet eine Zelle aus der Grafik aus und zeichnet sie einmal pro Spalte, skaliert mit dem Cameo, das sie enthält, und malt dann die beiden Kanten des Panels wieder in ihrer eigenen Breite. Die Umrandung verläuft durchgehend und jedes leere Feld erhält einen eigenen Rahmen; beim zweispaltigen Layout wird weiterhin die unberührte Zeilenbitmap gezeichnet.
 
 ## Was es kostet
 
-Ein Cameo ist eine 60x48-Bitmap und wird daher in diesen Größen neu abgetastet. In drei Spalten sind noch die Bilder und die Preiszeile zu lesen; Bei fünf Spalten ist ein Bild 22 x 18 groß und die Beschriftung „Bereit“ hat keinen Platz. Wählen Sie also die Anzahl aus, die Sie tatsächlich anstreben können. Hover-Umrisse, Klicks, Tooltips und Uhren folgen den kleineren Zellen.
+Ein Cameo ist eine 60x48-Bitmap und wird daher in diesen Größen neu abgetastet. In drei Spalten sind noch die Bilder und die Preiszeile zu lesen; bei fünf Spalten ist ein Bild 22 x 18 groß und die Beschriftung „Bereit“ hat keinen Platz. Wählen Sie also die Anzahl aus, die Sie tatsächlich anstreben können. Hover-Umrisse, Klicks, Tooltips und Uhren folgen den kleineren Zellen.
 
 Bei der Größe „Große Seitenleiste“ zeichnet die Seitenleiste mit ihren eigenen 1,5-fachen Pixeln und kopiert sie 1:1, sodass eine Zelle in der Größe gezeichnet wird, die im Rahmen angezeigt wird: Ein dreispaltiges Cameo ist eine 58,5-Pixel-Zelle, keine 39-Pixel-Zelle, die nachträglich vergrößert wird. Die Bilder bleiben so scharf, wie es die Größe der Seitenleiste zulässt, anstatt ein zweites Resampling zu durchlaufen.
 
 ## Mit `veraui.ini`
 
-Das `[Layout.Cameos] Columns=` eines Mods legt immer noch das Raster fest; Die Wahl des Spielers wird nach dem Layout angewendet und bestimmt die Zählung anhand der Spanne, die das Layout lässt. `2` lässt die eigenen Nummern eines Layouts in Ruhe. Der `ColumnWidth=` des Mods wird als Quelle des Spans berücksichtigt, sodass ein Layout, das seine Spalten bereits einschränkt, kleinere Zellen anstelle von Überlappungen ergibt.
+Das `[Layout.Cameos] Columns=` eines Mods legt immer noch das Raster fest; die Wahl des Spielers wird nach dem Layout angewendet und bestimmt die Zählung anhand der Spanne, die das Layout lässt. `2` lässt die eigenen Nummern eines Layouts in Ruhe. Der `ColumnWidth=` des Mods wird als Quelle des Spans berücksichtigt, sodass ein Layout, das seine Spalten bereits einschränkt, kleinere Zellen anstelle von Überlappungen ergibt.
 
 ## Reste
 

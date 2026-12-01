@@ -52,4 +52,4 @@ Der Multiplayer-Regelüberblick enthält eine Version, die durch diese Änderung
 
 ## Mit den Originalkarten verglichen
 
-Jede Einzelhandelskarte mit hohen Brücken wurde geladen und jede Brückenzelle verglichen: Alle 12.324 Zellen auf den 74 Karten erhalten die Deckebene, die die ursprüngliche Regel vorgibt.
+Jede Retail-Karte mit hohen Brücken wurde geladen und jede Brückenzelle verglichen: Alle 12.324 Zellen auf den 74 Karten erhalten die Deckebene, die die ursprüngliche Regel vorgibt.

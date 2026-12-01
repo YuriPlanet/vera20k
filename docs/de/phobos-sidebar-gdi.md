@@ -15,7 +15,7 @@ Erstellen Sie mit `--features phobos`, um die fest codierte Seitenleisten-Koordi
 Sidebar.GDIPositions=         ; boolean
 ```
 
-Die erste Seite in `[Sides]` ist standardmäßig `yes` (GDI-Positionen); Jede andere Seite ist standardmäßig `no` (NOD-Positionen) und entspricht dem Konstruktor `ArrayIndex == 0` von Phobos `SideExt`. Die Taste ändert nur die Koordinaten von Tab, Cameo, Reparieren/Verkaufen, oberer Taste, Bildlauf und Power-Leiste; Das SIDE MIX-Design und die Chromhöhen der Seite folgen weiterhin dem Seitenthema.
+Die erste Seite in `[Sides]` ist standardmäßig `yes` (GDI-Positionen); jede andere Seite ist standardmäßig `no` (NOD-Positionen) und entspricht dem Konstruktor `ArrayIndex == 0` von Phobos `SideExt`. Die Taste ändert nur die Koordinaten von Tab, Cameo, Reparieren/Verkaufen, oberer Taste, Bildlauf und Power-Leiste; das SIDE MIX-Design und die Chromhöhen der Seite folgen weiterhin dem Seitenthema.
 
 Quelle: `SideExt::Sidebar_GDIPositions` und `SideExt::Initialize` (`src/Ext/Side/Body.cpp`); Haken `0x534FA7` (`Prep_For_Side`), `0x652EAB` (Radar), `0x6A5090`/`0x6A51E9` (Seitenleistenpositionen/GUI) und `0x63FB5D`/`0x6403DF` (Stromleiste) in `src/Ext/Side/Hooks.SidebarGDIPositions.cpp`.
 

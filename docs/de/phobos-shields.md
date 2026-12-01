@@ -69,13 +69,13 @@ Shield.ReceivedDamage.MinMultiplier=1.0 ; floating point value
 Shield.ReceivedDamage.MaxMultiplier=1.0 ; floating point value
 ```
 
-Ein Techno erzeugt nur dann einen Schild, wenn der gebundene Eintrag aufgelöst wird und `Strength` über Null liegt; Die Punkte beginnen bei `min(InitialStrength, Strength)`.
+Ein Techno erzeugt nur dann einen Schild, wenn der gebundene Eintrag aufgelöst wird und `Strength` über Null liegt; die Punkte beginnen bei `min(InitialStrength, Strength)`.
 
 ## Schaden
 
 Der von Phobos installierte Hook `0x701900+0x6` läuft am Eingang von `TechnoClass::ReceiveDamage` und läuft, bevor sich die Rüstung von gamemd teilt (`src/Ext/Techno/Hooks.ReceiveDamage.cpp`). VERAs Bühne befindet sich an der gleichen Stelle: `sim::shield::pre_receive_damage` läuft vor `combat::damage::receive_damage` und ersetzt den Empfängereingang durch seinen verbleibenden Schaden.
 
-- Ein Schild absorbiert nur, solange er Punkte hat und online ist; Ein verzogenes Objekt, ein Nullpaket, ein `Immune`/`TypeImmune` Ziel und ein aktiver Eiserner Vorhang/Kraftschild lassen den Treffer unverändert. VERA verfügt über keinen Ares `PenetratesIronCurtain`-Leser, daher blockiert jeder aktive Vorhang die Absorption.
+- Ein Schild absorbiert nur, solange er Punkte hat und online ist; ein verzogenes Objekt, ein Nullpaket, ein `Immune`/`TypeImmune` Ziel und ein aktiver Eiserner Vorhang/Kraftschild lassen den Treffer unverändert. VERA verfügt über keinen Ares `PenetratesIronCurtain`-Leser, daher blockiert jeder aktive Vorhang die Absorption.
 - `Shield.Penetrate=yes` (vorbehaltlich `Shield.Penetrate.Types`) lässt den gesamten Treffer durch, ebenso wie ein psychedelischer Sprengkopf, es sei denn, der Schildtyp stellt `ImmuneToBerserk=yes` ein.
 - Der Schaden des Schildes verwendet seine eigene Panzerung: `InheritArmorFromTechno` mit den erlaubten/unzulässigen Namenstoren, ansonsten ist der Typ `Armor=`. `ApplyArmorMult` dividiert zuerst durch den Rüstungsmultiplikator des Techno, wie es der native `GetCurrentArmorMultiplier` Pfad tut, dann wendet der gemeinsame Sprengkopfkern Falloff und die Verse der Schildpanzerung an.
 - `AbsorbPercent` erleidet Schaden durch den Schild; `PassPercent` bezieht sich auf die Gesundheit, gemessen am Rohwert des Empfängers (nicht am Schild-Rüstungs-Kernel). Beide Schilder verwenden diese Koeffizienten und passende Sprengkopfüberschreibungen.
@@ -93,13 +93,13 @@ Der von Phobos installierte Hook `0x701900+0x6` läuft am Eingang von `TechnoCla
 - `Pips`/`Pips.Building` Wählen Sie den grün/gelb/roten PIPS.SHP-Rahmen über die Abschirmungszustandsschwellen aus; ein Eintrag, dessen X `-1` ist, fällt auf `[AudioVisual] Pips.Shield`/`Pips.Shield.Building` zurück, dann auf das native 16/5.
 - `Pips.HideIfNoStrength` unterdrückt die Leiste eines defekten Schildes und die gefüllte Zählung wird im aktiven Zustand auf `round(hp / Strength * length)` und im Offline-Zustand auf `0` begrenzt.
 
-Benutzerdefinierte `Pips.Background`-Namen und der Hintergrund pro Typ werden analysiert, aber die Zeichnung verwendet weiterhin den Standard-PIPBRD-Streifen; Das Laden des benutzerdefinierten Hintergrunds bleibt geöffnet.
+Benutzerdefinierte `Pips.Background`-Namen und der Hintergrund pro Typ werden analysiert, aber die Zeichnung verwendet weiterhin den Standard-PIPBRD-Streifen; das Laden des benutzerdefinierten Hintergrunds bleibt geöffnet.
 
 ## Erholung
 
-`TechnoExt::OnEarlyUpdate -> ShieldClass::AI` läuft von `TechnoClass_AI @ 0x6F9E50+0x5`. VERAs `sim::shield::tick` läuft an derselben Grenze nach dem zeitlichen Prolog der Kategorie in `sim::world::techno_ai`. Zeitstrahlbesuche unterbrechen die Wiederherstellung durch `ShieldClass::AI_Temporal`-Semantik; Die normale Wiederherstellung wird erst ausgeführt, nachdem das Objekt seine Techno-KI wieder aufnehmen kann.
+`TechnoExt::OnEarlyUpdate -> ShieldClass::AI` läuft von `TechnoClass_AI @ 0x6F9E50+0x5`. VERAs `sim::shield::tick` läuft an derselben Grenze nach dem zeitlichen Prolog der Kategorie in `sim::world::techno_ai`. Zeitstrahlbesuche unterbrechen die Wiederherstellung durch `ShieldClass::AI_Temporal`-Semantik; die normale Wiederherstellung wird erst ausgeführt, nachdem das Objekt seine Techno-KI wieder aufnehmen kann.
 
-Bei einem kaputten Schild zählt der Respawn-Timer herunter und stellt `Respawn` wieder her (Prozent von `Strength` bei -1..=1, andernfalls der wörtliche Betrag); Bei einem beschädigten Schild macht der Selbstheilungstimer dasselbe mit `SelfHealing`. Die Preise betragen `* 900` Frames. `Powered` Shields gehen offline, während ihr Gebäude keinen Strom hat. Durch das Offlineschalten oder einen temporalen Strahl wird der aktive Wiederherstellungstimer angehalten und an der Stelle fortgesetzt, an der er angehalten wurde. Ein Chronosphären-Warp unterdrückt die Wiederherstellung, während das Objekt bewegungsunfähig ist, aber sein Countdown läuft weiter, bis der Warp-In die KI wieder aufnimmt.
+Bei einem kaputten Schild zählt der Respawn-Timer herunter und stellt `Respawn` wieder her (Prozent von `Strength` bei -1..=1, andernfalls der wörtliche Betrag); bei einem beschädigten Schild macht der Selbstheilungstimer dasselbe mit `SelfHealing`. Die Preise betragen `* 900` Frames. `Powered` Shields gehen offline, während ihr Gebäude keinen Strom hat. Durch das Offlineschalten oder einen temporalen Strahl wird der aktive Wiederherstellungstimer angehalten und an der Stelle fortgesetzt, an der er angehalten wurde. Ein Chronosphären-Warp unterdrückt die Wiederherstellung, während das Objekt bewegungsunfähig ist, aber sein Countdown läuft weiter, bis der Warp-In die KI wieder aufnimmt.
 
 ## Wo VERA20K es besitzt
 
@@ -120,12 +120,12 @@ Diese Kette besitzt Schaden, Erholung, Break/Respawn-Status, die Schildleiste un
 
 - Benutzerdefinierte `Pips.Background`/Hintergrundnamen pro Typ: Es wird nur der Standard-PIPBRD-Streifen gezeichnet.
 - Eine Gebäude-Slot-Animation, deren Typ `ShouldUseCellDrawer=` fehlt, behält ihr Zelllicht ohne den Schild `Tint.Intensity`; sein Farbwort trägt immer noch `Tint.Color`.
-- `IsBrokenAndNonRespawning` steuert die Leiste nur vom `Respawn=` des Schildtyps; Der Gefechtskopf `Respawn` Timer-Modifikator, der ihn überschreiben kann, wird nicht gelesen.
+- `IsBrokenAndNonRespawning` steuert die Leiste nur vom `Respawn=` des Schildtyps; der Gefechtskopf `Respawn` Timer-Modifikator, der ihn überschreiben kann, wird nicht gelesen.
 - Ein negativer Treffer auf einen Schild entfernt nicht den Parasiten (`ShieldClass.cpp` `ParasiteEatingMe` Arm des Angreifers).
 - `BreakAnim`, `HitAnim`, `HitFlash*`, `IdleAnim*`, `Respawn.Anim` und die `BreakWeapon`/`Respawn.Weapon` Detonationen: Es wird keine Animation oder Selbstfeuer erzeugt.
 - `SelfHealing.EnabledBy` und `AllowTransfer`/`AllowTransfer.Convert` werden gelesen, aber nicht verbraucht.
 - Typkonvertierungs-/Bereitstellungstransfer (`SyncShieldToAnother`, `ConvertCheck`) und die Effekte des Gefechtskopfes `Shield.Break`, `Shield.BreakAnim`, `Shield.BreakWeapon`, `Shield.HitAnim`, `Shield.SkipHitAnim`, `Shield.HitFlash`, `Shield.AttachTypes`/`RemoveTypes` werden nicht portiert.
-- Ares EMP schaltet einen Schild noch nicht offline (`IsUnderEMP` in nativer Sprache); Nur die Gebäudekraft und die Warppfade sperren es.
+- Ares EMP schaltet einen Schild noch nicht offline (`IsUnderEMP` in nativer Sprache); nur die Gebäudekraft und die Warppfade sperren es.
 - Der Schild-Rüstungs-Ersatz bei Zielen/Bedrohung (`CanBeTargeted`, `TechnoClass_ReplaceArmorWithShields` bei `0x70CF39`/`0x6F7D31`/`0x6FCB64`/ `0x708AEB`) wird nicht portiert; Akquisitionen und Bedrohungen zeigen immer noch die eigene Rüstung des Techno.
 
 Diese verändern die absorbierten/wiederhergestellten Punkte nicht; Sie verändern das Aussehen, den Klang und die Reaktion des Schildes auf Typänderungen.

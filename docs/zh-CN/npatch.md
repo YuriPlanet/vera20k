@@ -26,7 +26,7 @@ NPSE 的海军车辆选择使用现有的移动选择所有者。众议院更新
 
 旧版`[General] EnableAIBuildLimitation=yes` 开关与`BuildLimit=`（NPExt ext173 读卡器`0xC2D132`、门`0xC2CF67`）进行相同的比较。它默认为否。这是与[older NPExt release](https://ppmforums.com/topic-29537/npatch-extended-finally-released/)的兼容性； NPSE #359 用 `AIBuildLimit=` 替换了全局开关。如果 VERA 规则集显式设置两者，则这两个约束在生产开始之前适用。清除选择不会跳过不满意的建筑规划节点或保证移动选择器选择无上限类型。
 
-`[General] DisableParallelAIQueues=` 默认为否，需要 `npatch`。 NPatch Extended (ext173) 拼写相同的全局开关`DisableAIParallelProduction=`（“我们是否应该阻止人工智能工厂‘克隆’单位”）。 ext173 的 `ReadGeneral` 钩子到达 `0xC2BDDA..0xC2BDE7` 处的读取器，它在 `Rules+0x641` 处的 `EnableAIBuildLimitation` 之前写入 `Rules+0x640`； `0xC2D482` 控制相同的五个柜台。 VERA 首先读取 NPSE 名称，当 ext173 名称不存在或无法解析时，会转至 ext173 名称。 [PR #2877](https://github.com/YuriPlanet/vera20k/pull/2877) 讨论的 2022 时代修订版设置了每种类型的名称；这里只咨询`[General]`，因此类型部分键保持未读状态，而不是驱动此全局开关。 NPSE 本机读取器保留当前字节 (`0xC30303..0xC3031A`)；规则构造函数将其归零 (`0x66569B`)。如果是，Factory_AI 在兼容性、分配和建造之前保留五个房屋生产计数器之一（`0xC2F07C`）：飞机、陆地车辆、海军车辆、步兵和建筑物。仅由 `Naval=` 分割的车辆。现有的 House AI 生产所有者保存并散列这些计数器。
+`[General] DisableParallelAIQueues=` 默认为否，需要 `npatch`。 NPatch Extended (ext173) 拼写相同的全局开关`DisableAIParallelProduction=`（“我们是否应该阻止人工智能工厂‘克隆’单位”）。 ext173 的 `ReadGeneral` 钩子到达 `0xC2BDDA..0xC2BDE7` 处的读取器，它在 `Rules+0x641` 处的 `EnableAIBuildLimitation` 之前写入 `Rules+0x640`； `0xC2D482` 控制相同的五个计数器。 VERA 首先读取 NPSE 名称，当 ext173 名称不存在或无法解析时，会转至 ext173 名称。 [PR #2877](https://github.com/YuriPlanet/vera20k/pull/2877) 讨论的 2022 时代修订版设置了每种类型的名称；这里只咨询`[General]`，因此类型部分键保持未读状态，而不是驱动此全局开关。 NPSE 本机读取器保留当前字节 (`0xC30303..0xC3031A`)；规则构造函数将其归零 (`0x66569B`)。如果是，Factory_AI 在兼容性、分配和建造之前保留五个房屋生产计数器之一（`0xC2F07C`）：飞机、陆地车辆、海军车辆、步兵和建筑物。仅由 `Naval=` 分割的车辆。现有的 House AI 生产所有者保存并散列这些计数器。
 
 移动设备在其本地班级入学前缀处退出释放，之后的安置可能会失败； Unlimbo 成功后释放建筑物（`0xC33940`、`0xC2F184`、`0xC2F1A3`）。放弃在退款前释放所持有对象的房屋（`0xC2EFB4`）。启动失败和 PointerExpired 保留其保留。释放独立于开关运行，并将带符号的负计数钳位为零，与原始挂钩相匹配。
 
@@ -54,6 +54,6 @@ Ares、Phobos 和 NPatch 是正交且可混合的。 Ares 存在于每个版本�
 cargo run --release --bin vera20k --features phobos,npatch
 ```
 
-当 Ares 运行或编译其他功能时，每个实现的功能都必须保持工作。一条链可能依赖于另一个**功能自己的**状态（例如，只有 Phobos 类型读取的 Phobos 密钥），但它不能假设其他功能不存在，并且它不能重新拥有另一个功能已经拥有的状态。当两个扩展接触同一个本地站点时，其中一个扩展会凭借本地优先级获胜，而另一个则保留自己的所有者 - Phobos 辐射激活取代零售扩展，而零售替代则保留用于缺乏功能的构建，这是遵循的模式。
+当 Ares 运行或编译其他功能时，每个实现的功能都必须保持工作。一条链可能依赖于另一个**功能自己的**状态（例如，只有 Phobos 类型读取的 Phobos 密钥），但它不能假设其他功能不存在，并且它不能重新拥有另一个功能已经拥有的状态。当两个扩展接触同一个本地站点时，其中一个扩展会凭借本地优先级获胜，而另一个则保留自己的所有者 - Phobos 辐射激活取代原版扩展，而原版替代则保留用于缺乏功能的构建，这是遵循的模式。
 
 构建功能是按组合记录的：一个组合的保存无法加载到另一个组合中，因此混合构建永远不会读取由单扩展构建写入的保存。

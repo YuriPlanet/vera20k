@@ -134,11 +134,11 @@ AttachEffect.SameSourceOnly=no            ; match only same-source instances
 - `rules/attach_effect.rs`：`[AttachEffectTypes]`目录（`AttachEffectTypeClass`，`Enumerable`，其条目在每个到达的规则传递上重新读取自己的部分，保留缺失键的先前值）。
 - `rules/phobos_crit.rs` 和`sim/combat/crit.rs`：`Crit.*` 块和每目标弹头通过；参见[critical hits](phobos-critical-hit.md)。
 - `rules/warhead_type.rs`和`rules/object_type.rs`：上面列出了弹头侧和TechnoType侧`AttachEffect.*`。
-- `sim/attach_effect.rs`：一个实例的计时状态和每帧AI行走——初始延迟、重新创建延迟、持续时间刷新、持续时间刻度以及每个效果显示的动画（`AttachEffectClass::AI`）。
+- `sim/attach_effect.rs`：一个实例的计时状态和每帧AI行走——初始延迟、重新创建延迟、持续时间刷新、持续时间tick以及每个效果显示的动画（`AttachEffectClass::AI`）。
 - `sim/game_entity/attach_effect.rs`：运营商侧附加站点（`CreateAndAttach` 门、堆叠计数、源屋）。
 - `sim/combat/world_receiver.rs`：伤害时武器 - 死亡时过期/复仇武器（`0x702050`），反射伤害，以及在本地区域伤害之前运行 AttachEffect 列表和暴击的每个目标通道（`BulletClass_Detonate 0x46920B`，`MapClass_DamageArea 0x489286`）。
 - `sim/combat/fire_error.rs`和武器侧门：`Required`/`Disallowed`类型和组、计数、`CheckOnFirer`、`IgnoreFromSameSource`、`SameSourceOnly`、`Required.Any`/`Disallowed.Any`、`Required.Houses`/`Disallowed.Houses` (`TechnoClass_CanFire 0x6FC339`)。
-- 演示：色调块为现有的损伤色调通道提供信息；航母的`ForceDecloak`贯穿了库存斗篷的过渡。
+- 演示：色调块为现有的损伤色调通道提供信息；航母的`ForceDecloak`贯穿了原版斗篷的过渡。
 
 ## 残差
 

@@ -42,7 +42,7 @@ Phobos installs it over Ares' `SuperWeaponTypeClass::IsAvailable` (`src/Misc/Hoo
 the Ares gates stay in place and the Phobos ones wrap them. The techno vectors are
 `ValueableVector<TechnoTypeClass*>`: each token is resolved across every techno family
 (`TechnoTypeClass::Find`), unknown names are skipped, a reached list replaces the retained one and an
-absent key retains it. The listed building gates — retail `AuxBuilding=` and Ares
+absent key retains it. The building gates listed above — retail `AuxBuilding=` and Ares
 `SW.AuxBuildings`/`SW.NegBuildings` — stay with their existing owners.
 
 ## Where VERA20K owns it

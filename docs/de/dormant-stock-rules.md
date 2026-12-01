@@ -1,14 +1,14 @@
 ---
 layout: default
-title: "Der Einzelhandel lässt die Lagerregeln aus"
+title: "Der Retail lässt die Lagerregeln aus"
 lang: de
 ---
 
-# Der Einzelhandel lässt die Lagerregeln aus
+# Der Retail lässt die Lagerregeln aus
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-gamemd liest einige Regelschlüssel, die die Einzelhandels-INIs niemals einschalten. Ein Mod oder eine Karte, die sie festlegt, erhält in jedem Build auch das Verhalten von gamemd in VERA. Die Erweiterungsteile, die denselben Code einbinden, werden mit dem Kettendokument ihrer Erweiterung aufgelistet.
+gamemd liest einige Regelschlüssel, die die Retail-INIs niemals einschalten. Ein Mod oder eine Karte, die sie festlegt, erhält in jedem Build auch das Verhalten von gamemd in VERA. Die Erweiterungsteile, die denselben Code einbinden, werden mit dem Kettendokument ihrer Erweiterung aufgelistet.
 
 <a id="assaulters"></a>
 ## Angreifer
@@ -22,7 +22,7 @@ Ein Infanterist, der kein `Occupier=`, sondern ein `Assaulter=` ist, darf ein Ga
 
 - Jeder Insasse wird, als letzter an erster Stelle, durch `BuildingClass::KillOccupants @ 0x004585C0` getötet: Das `AssaultAnim=` der Hauptwaffe des Angreifers wird an der Schussöffnung dieses Insassen abgespielt (`MuzzleFlash<n>=` im Bild, ZAdjust -200), und der Insasse verlässt das Spiel ohne Todesanimation;
 - gamemd-Bücher töten jeweils falsch herum: Der Record_The_Kill des Angreifers läuft mit dem Insassen als Mörder (`0x004586D6`). Das Haus des Bewohners erhält den Kill und das Haus des Angreifers einen Verlust, und der Bewohner erhält die Erfahrung;
-- das Gebäude behält seinen Besitzer; Ein ziviles Gebäude kehrt bei seiner nächsten KI in sein ziviles Haus zurück, beispielsweise wenn seine Bewohner es verlassen.
+- das Gebäude behält seinen Besitzer; ein ziviles Gebäude kehrt bei seiner nächsten KI in sein ziviles Haus zurück, beispielsweise wenn seine Bewohner es verlassen.
 - Der Angreifer geht nicht hinein: Er lässt sein Ziel fallen und rennt aus dem Gebäude.
 
 Code: `sim::passenger::can_dock_occupier_garrison`, `add_garrison_occupant` und `passenger::garrison_eject::kill_building_occupants`. Bei Ares begrenzt `Assaulter.Level` die Gebäude, die ein Angreifer erobern darf, und der Kill wird ihm zugewiesen ([ares-transports.md](ares-transports.md), [ares-bugfixes.md](ares-bugfixes.md)).

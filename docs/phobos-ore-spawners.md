@@ -61,7 +61,7 @@ values therefore select that bounded maximum.
 `AdjacentCellsInRange` walks YRpp's `CellSpreadEnumerator`, so a `Range=1`
 spawner searches nine cells — the centre first, then ring 1 with gamemd's own
 CellSpread table's offsets 2 and 4 swapped — and `Range=2` searches that table's
-21. The covered set is the same disk a `CellSpread=2` warhead damages; the walk
+21 cells. The covered set is the same disk a `CellSpread=2` warhead damages; the walk
 order is not, so a Phobos spawner and a stock one pick different neighbours for
 the same RNG state. The centre is a candidate and `CanTiberiumGerminate` refuses
 it, as it refuses every cell a live spawner occupies.
@@ -78,7 +78,7 @@ nonblank name retains the previous one.
 `INI_EX::ReadString` returns zero for an absent or empty value, so neither
 changes the reference.
 
-RESIDUALS (trigger, effect, frequency):
+## Residuals
 
 - A `SpawnsTiberium.Type=` outside `[Tiberiums]`, when the source holds no
   ore and needs that fallback, dereferences a null `TiberiumClass::Array`

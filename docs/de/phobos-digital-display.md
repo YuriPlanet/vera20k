@@ -73,7 +73,7 @@ DigitalDisplay.Health.FakeAtDisguise= ; boolean; unset inherits [AudioVisual] (t
 `sim::digital_display::values_for_display` ist der einzige Eigentümer der Zuordnung von einem Infotyp zu `(value, maximum)`; es liest nur den beibehaltenen Zustand. Die Präsentation überspringt eine Anzeige, wenn der Wert negativ oder das Maximum nicht positiv ist, passend zu Phobos.
 
 - Health liest den Zustand der Entität und das `Strength` des Typs. `DigitalDisplay.Health.FakeAtDisguise` ersetzt das Maximum durch `Strength` des verschleierten Typs und skaliert den aktuellen Wert, wenn der Betrachter nicht mit dem Eigentümer verbündet ist.
-- Shield liest die Phobos-Schildpunkte und gibt `Strength` ein; Ein kaputter, nicht wiederauflebender Schild zieht nichts.
+- Shield liest die Phobos-Schildpunkte und gibt `Strength` ein; ein kaputter, nicht wiederauflebender Schild zieht nichts.
 - Munition, Passagiere, Tiberium, Insassen und Erfahrung lesen die vorhandenen Munitions-, Fracht-, Lager-, Garnisons- und Veteranenbesitzer (`VeteranRatio * Cost`, mit dem Doppelten als Maximum).
 - MindControl liest die Zählung des Capture-Managers und `MaxControlNodes`.
 - Spawns liest lebendige/angedockte/startende Zählungen. Der Start ist aktiv, jedoch nicht angedockt, die Kategorie Phobos `CountLaunchingSpawns`. SpawnTimer scannt die `Regenerating` Slots und behält die kleinste verbleibende Zeit ungleich Null bei.
@@ -107,11 +107,11 @@ Es wird kein Simulationsstatus hinzugefügt: Die Funktion besteht aus Regeln plu
 
 - `HealthBar.Permanent=` ist nicht portiert. Sein `0x6F5E37` Hook führt die Verkleidungsprüfungen durch, fügt einen Shroud-Test hinzu und `HealthBar.Permanent.PipScale`; Bis das landet, werden nur schwebende oder ausgewählte Technos-Shows angezeigt und `ShowType=idle` zeichnet nie.
 - `Shape=` erhält `.shp`, wenn der Name fehlt, wie es beim SHP-Reader von Phobos der Fall ist, aber ein späterer Durchgang, bei dem eine Datei benannt wird, die nicht geladen werden kann, ersetzt das frühere Bild, anstatt es beizubehalten.
-- `PassengerKill` und `AutoDeath` haben keine Eigentümer in VERA; Diese Einträge werden nie gezeichnet, selbst wenn sie verfasst wurden.
+- `PassengerKill` und `AutoDeath` haben keine Eigentümer in VERA; diese Einträge werden nie gezeichnet, selbst wenn sie verfasst wurden.
 - Nur Ares-`SuperWeapons=`-Namen sind nur in einem Spiel verfügbar, das nach der Ares-Art ([Ares](ares.md)) gelesen wird. `InfoIndex` 3+ zieht in keinem anderen Spiel ein Unentschieden.
 - `FactoryProcess` zeigt die gebäudeeigene Fabrik. Der Phobos-Index 0 für ein nicht-primäres menschliches Gebäude liest die primäre Fabrik des Hauses und Index 2 wählt die separate primäre Verteidigung aus; VERA hat eine Primärseite pro Fabrikkategorie, daher zeichnen diese beiden Arme nichts anstelle des Fortschritts eines anderen Gebäudes.
 - Bei den Tiberiumbeträgen handelt es sich um ganze Lagerballen von VERAs `Storage` Besitzer, nicht um native Float-Credit-Slots.
 - Jede Textanzeige zeichnet ihren eigenen Hintergrund und dann ihre Glyphen in Listenreihenfolge. Alle SHP-Anzeigen eines übergeordneten Elements werden nach den Textanzeigen dieses übergeordneten Elements übermittelt, unabhängig von ihrer Befehl in `DigitalDisplayTypes=`. Nur überlappende Text/SHP-Paare konnten bemerkt werden.
 - Der `VisibleToHouses`-Standard des Konstruktors ist `All`. Die mitgelieferte Phobos-Dokumentation zeigt in ihrem Beispiel `owner`, aber der Quellkonstruktor ist hier maßgeblich.
-- Benutzerdefinierte `Shape=`-Rahmenursprünge werden wie gespeichert (nicht zentriert) angewendet und entsprechen `BlitterFlags::None`; Eine für zentrierte Zeichnungen erstellte Form kann anders aussehen.
+- Benutzerdefinierte `Shape=`-Rahmenursprünge werden wie gespeichert (nicht zentriert) angewendet und entsprechen `BlitterFlags::None`; eine für zentrierte Zeichnungen erstellte Form kann anders aussehen.
 - `ValueAsTimer` Formtrenner verwenden den Zeichenrahmen `%`: Phobos `ShapeTextPrinter::SignSequence` hat kein `:` und die Basis des zusätzlichen Rahmens wird nach Gesundheitsfarbe und nicht nach Symbol ausgewählt. Eine Form, die ein separates `:`-Band aus dem UI-Dokument reserviert, wird es nicht zeichnen. Für diese Eigenart ist die Quelle des Dokuments maßgeblich.

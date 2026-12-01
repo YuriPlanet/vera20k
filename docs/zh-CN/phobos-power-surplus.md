@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-这些键使计算机房在规划其基地时保留一些备用电源。它们在每个版本中都可以工作：在规则、模式或地图中键入 Phobos 即可打开游戏中的 Phobos ([the Phobos switch](phobos.md#the-phobos-switch))，并且计算机房中没有 Phobos 时就没有备用电源，就像原始版本一样。
+这些键使电脑阵营在规划其基地时保留一些备用电源。它们在每个版本中都可以工作：在规则、模式或地图中键入 Phobos 即可打开游戏中的 Phobos ([the Phobos switch](phobos.md#the-phobos-switch))，并且电脑阵营中没有 Phobos 时就没有备用电源，就像原始版本一样。
 
 ```ini
 [AI]
@@ -17,7 +17,7 @@ PowerSurplus=50                   ; integer, the original's own key
 PowerSurplus.ScaleToDrainAmount=0 ; integer
 ```
 
-在计算机房建造消耗电力的东西之前，它会检查其输出是否覆盖其消耗加上新建筑的消耗；如果没有，它首先建造一座发电厂。原始版本在该检查中从输出中扣除了备用金额，但将其保留为零，并且从不使用自己的 `[AI] PowerSurplus=`（零售集 50）。有了`EnablePowerSurplus=yes`，多余的电量就是`PowerSurplus`，因此房子可以更快地建造工厂，并且更少出现电力不足的情况。
+在电脑阵营建造消耗电力的东西之前，它会检查其输出是否覆盖其消耗加上新建筑的消耗；如果没有，它首先建造一座发电厂。原始版本在该检查中从输出中扣除了备用金额，但将其保留为零，并且从不使用自己的 `[AI] PowerSurplus=`（原版集 50）。有了`EnablePowerSurplus=yes`，多余的电量就是`PowerSurplus`，因此房子可以更快地建造工厂，并且更少出现电力不足的情况。
 
 当`PowerSurplus.ScaleToDrainAmount`大于零时，备用量是`PowerSurplus`乘以房屋排水量超过该量，以双精度计算并削减为整数：房屋排水量是该量的两倍，则备用量是`PowerSurplus`的两倍。排水沟是房子最后从其建筑物中计算出来的排水沟，而新房子的排水沟为零。
 

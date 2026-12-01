@@ -140,8 +140,7 @@ when cloned into their own manager. Do not use this route to fork a callback typ
   probe and marks each call `replaced with injection: alloca_probe`. Where a CRT string
   helper probes a size computed at run time, ESP has no constant offset after it, and
   the decompiler warns `Unable to track spacebase fully for stack`. The
-  repository's [`ghidra_compare
-  frames`](../tools/ghidra_compare.md#stack-frames-against-the-native-instructions)
+  repository's [`ghidra_compare frames`](../tools/ghidra_compare.md#stack-frames-against-the-native-instructions)
   command compares the decompiler's offsets with ESP computed from the code. Typing the
   function pointer does not change the pop: the decompiler applies a pointer's prototype
   only after its stack analysis (`ActionDeindirect`). Typed slots can cost more than they
@@ -493,8 +492,7 @@ constructors, ReadINI, the other methods and the reads through their type pointe
 - `FootClass` (0x6C0 bytes) is flat from +0 like TechnoClass: the TechnoClass rows
   +0..+0x520 are copied in, then 66 own fields. The server's naming policy prefixed 28
   older names in the copy (`Health` is `nHealth` there), so fix a chain field in both
-  structs. `UnitClass`, `InfantryClass` and `AircraftClass` embed `FootClass
-  base_FootClass` at +0. Corrected names include `NavQueue` +0x5AC (once `EnterQueue`),
+  structs. `UnitClass`, `InfantryClass` and `AircraftClass` embed `FootClass base_FootClass` at +0. Corrected names include `NavQueue` +0x5AC (once `EnterQueue`),
   the attack-move order +0x5C4..+0x5D1 (`MegaMission`, `pMegaDestination`,
   `pMegaTarget`, `fHaveAttackMoveTarget`; once `TarCom_*`), the path directions +0x5E0
   (one int[24] kept as `nPathDirections` and `aPathDirections_1`), `cTubeIndex` +0x684,
@@ -742,8 +740,7 @@ Checked 2026-10-01, struct tools:
   and `modify_struct_field`, and a per-call `strict_mode` does not change that. Struct
   types, `sbyte` and the plain `pointer` type keep the name as given. A `uint` field
   gets `dw`, and a `char *` field `p`: `pszFilename` comes back as `pPszFilename`.
-  Readbacks spell `unsigned char` as `uchar` and a pointer to pointer as `T *
-  *`, so a plan compared with readbacks must use those spellings.
+  Readbacks spell `unsigned char` as `uchar` and a pointer to pointer as `T * *`, so a plan compared with readbacks must use those spellings.
 - A retype clears the field name. Pass `new_name` to `modify_struct_field`;
   `modify_struct_field_type` always drops the name.
 - No struct tool clears a field in place. `remove_struct_field` deletes the component
@@ -842,8 +839,7 @@ Receiver tools, checked on staging copies:
   (0x408140) returns EDX:EAX (`mov eax, [ecx+0x20]; mov edx, [ecx+0x24]`). Typed
   `ulonglong`, `longlong` or `undefined8` under any convention, it made its only
   caller, VoxClass__PlayNextQueued (0x752760, which adds the halves with ADC and
-  compares the sum unsigned with another call's 64-bit result), fail with `Free varnode
-  has multiple descendants`
+  compares the sum unsigned with another call's 64-bit result), fail with `Free varnode has multiple descendants`
   ([Varnode::addDescend](https://github.com/NationalSecurityAgency/ghidra/blob/c0f584bf229fffba61b36431f3ce30c0c3e4e682/Ghidra/Features/Decompiler/src/decompile/cpp/varnode.cc#L330-L340)).
   A 4-byte return showed the high half as `extraout_EDX`. The default `undefined`
   return leaves the size to the decompiler, which inferred the 64-bit value there
@@ -853,8 +849,7 @@ Receiver tools, checked on staging copies:
   `CONCAT31(in_register_00000005, fOfficial)` in ScenarioClass__Post_Map_Init
   (0x68692A). The callers set only CL, so `bool` stays; a PRE comment explains the
   forward. `BOOL` would move the artifact into every caller.
-- For a printf-style sink whose body is a bare RET (Stub__DebugLog 0x4068E0), `void
-  __cdecl (char * pszFormat, ...)` keeps each call's arguments in its callers'
+- For a printf-style sink whose body is a bare RET (Stub__DebugLog 0x4068E0), `void __cdecl (char * pszFormat, ...)` keeps each call's arguments in its callers'
   decompiles.
 - A new `Type propagation algorithm not settling` warning needs native producer and
   consumer checks alongside artifact and frame comparisons. Ghidra 12.1.2's
@@ -894,8 +889,7 @@ Receiver tools, checked on staging copies:
   with the census. Further prototype writes preserve an already valid purge, so this
   prelude cannot repair an existing incorrect stored value.
 - `set_function_prototype` commits the parsed signature before it applies
-  `calling_convention`. When that second step fails, the reply starts with `Failed to
-  set function prototype`, but the new signature stays, under the old convention. The
+  `calling_convention`. When that second step fails, the reply starts with `Failed to set function prototype`, but the new signature stays, under the old convention. The
   server offers only `__stdcall`, `__cdecl`, `__fastcall` and `__thiscall`, and no
   endpoint returns a function to the `unknown` convention of one never typed: 0x4093B0
   kept `__cdecl` after an attempt to restore it (staging, 2026-10-12). Try prototype

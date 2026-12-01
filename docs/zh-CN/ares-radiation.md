@@ -14,7 +14,7 @@ lang: zh-CN
 - `WeaponTypeExt::ExtData::LoadFromINIFile` (`10055520`) 读取不到 `RadType` 密钥； `Rad_Type` (+0xAC) 由构造函数`100548B0` 清除并且仅被序列化。
 - `Ext/WeaponType/Hooks.RadSite.cpp` (`4691D5`, `65B593`, `65B5CE`, `65B63E`, `65B6A0`, `65B6CA`, `65B6F2`, `65B73A`, `65B843`, `65B8B9`, `487CB0`) 中 `Rad_Type` 的每个 RadSite 使用者都被注释掉并且不存在来自 3.0 钩子表。
 
-因此，玩 Ares 的游戏保留零售辐射所有者（`sim::radiation`，规则 `Rad*` 键），并且既不读取 `[RadiationTypes]` 也不读取武器 `RadType=`。 `phobos` 构建将Phobos所有者（`rules::phobos_radiation`、`docs/phobos-custom-radiation.md`）保留在其中，就像在任何其他游戏中一样；没有第二个要合并的目录。
+因此，玩 Ares 的游戏保留原版辐射所有者（`sim::radiation`，规则 `Rad*` 键），并且既不读取 `[RadiationTypes]` 也不读取武器 `RadType=`。 `phobos` 构建将Phobos所有者（`rules::phobos_radiation`、`docs/phobos-custom-radiation.md`）保留在其中，就像在任何其他游戏中一样；没有第二个要合并的目录。
 
 | gamemd 钩子 | Ares.dll | 名称 |处置|
 | --- | --- | --- | --- |

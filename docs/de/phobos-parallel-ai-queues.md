@@ -33,7 +33,7 @@ Quelle: `RulesExt` liest `src/Ext/Rules/Body.cpp` ein, der TechnoType liest `src
 - `rules/phobos_switch.rs` – ob Phobos (`RuleSet::phobos`) spielt, was `RuleSet::parallel_ai_queues_act` für jeden Hook unten zu Ares' Gate hinzufügt.
 - `rules/ruleset.rs` – Projektions- und Konfigurations-Hash.
 - `rules/object_type.rs` – pro Typ `ForbidParallelAIQueues=`.
-- `sim/ai_base_building.rs` – der Fabrikplatz pro Haus pro Kategorie, den auch die seriellen Warteschlangen von Ares unter `AllowParallelAIQueues=no` verwenden ([ares-building-house-hooks.md](ares-building-house-hooks.md)); Das Tor lässt nur einen der beiden in einem Spiel agieren.
+- `sim/ai_base_building.rs` – der Fabrikplatz pro Haus pro Kategorie, den auch die seriellen Warteschlangen von Ares unter `AllowParallelAIQueues=no` verwenden ([ares-building-house-hooks.md](ares-building-house-hooks.md)); das Tor lässt nur einen der beiden in einem Spiel agieren.
 - `sim/production/factory_ai.rs` – das Starttor.
 - `sim/production/production_queue.rs` – die vorläufige Freigabe des Einheiten-/Infanterie-/Flugzeugausgangs, bevor FreeRadio und die Platzierung erneut versucht werden.
 - `sim/production/factory_lifecycle.rs` – die Abbruchfreigabe.

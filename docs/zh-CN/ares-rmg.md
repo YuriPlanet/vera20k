@@ -26,7 +26,7 @@ Vehicles=TRUCKA,TRUCKB,COP,EUROC,SUVW,SUVB,FTRK,AMBU
 ## 它的作用
 
 - 地形列表从群岛开始，剧场列表获得雪后沙漠；维拉的厄本跟着他们。
-- 城市区域框打开城市区域。 Surprise Me 选择地形，然后剧院从列出的条目中，从一个原始主要抽奖的低位设置盒子，然后像库存一样抽出其余部分。
+- 城市区域框打开城市区域。 Surprise Me 选择地形，然后剧院从列出的条目中，从一个原始主要抽奖的低位设置盒子，然后像原版一样抽出其余部分。
 - 设置该框后，在区域重置后，生成的地图最多可以在市区进行十次尝试。每个区域都有一个由 100 到 2000 个单元组成的铺面区域，铺设东西向道路，然后是带有十字路口和中央隔离带的南北向道路，在铺砌地面上放置中立`[Urban] Structures`，一到五个中立`[Urban]`步兵或车辆，以及铺砌广场。
 - 修复了在每个游戏中读取Ares方式的问题，除了最后一个，每个游戏都采用：
   - 长于宽度的低桥面板未放置`ValidateLowBridgeDeckArea`。
@@ -64,7 +64,7 @@ Vehicles=TRUCKA,TRUCKB,COP,EUROC,SUVW,SUVB,FTRK,AMBU
 
 ## VERA20K 拥有它的地方
 
-- `map/rmg/phases/urban_areas.rs` 端口 gamemd 的城市通行证，库存生成从不调用：`0x005A5020`（驱动程序）、`0x005A5360`（区域增长）、`0x005A7640`（边界）、`0x005A5B50`（道路，包括 `0x005A6D80`、`0x005A7070`、`0x005A76E0` 和 `Tile_Is_Median @ 0x00486730`）、`0x005A6510`（结构）、 `0x005A6920`（脚），`0x005A78D0` 和`0x005A7B40`（广场）。 `AreaIsPavedClear @ 0x005A7250` 的覆盖字节位于`phases/area.rs` 中。
+- `map/rmg/phases/urban_areas.rs` 端口 gamemd 的城市遍历，原版生成从不调用：`0x005A5020`（驱动程序）、`0x005A5360`（区域增长）、`0x005A7640`（边界）、`0x005A5B50`（道路，包括 `0x005A6D80`、`0x005A7070`、`0x005A76E0` 和 `Tile_Is_Median @ 0x00486730`）、`0x005A6510`（结构）、 `0x005A6920`（脚），`0x005A78D0` 和`0x005A7B40`（广场）。 `AreaIsPavedClear @ 0x005A7250` 的覆盖字节位于`phases/area.rs` 中。
 - 城市交换机是`RmgOptions::urban_areas`，写入种子为`UrbanAreas=`（VERA密钥），因此启动再生和每个网络对等点都会生成相同的地图。没有密钥的种子需要`GenerateUrbanAreas=`。
 - 城市建筑、步兵和车辆在桥梁小屋和科技建筑之后作为中立实体被排放；每个构造函数都是一个 `RmgConstructionPhase::UrbanAreas` 跟踪行，作为一个场景单词回放。他们遵循 VERA 自己的城镇（`phases/urban.rs`、`VeraUrban=`），这是一个可能在同一张地图上运行的单独扩展。
 - `rules/native_processing.rs` `registers_urban_type` 回答类型查找； `rmg/tech_catalog.rs` `resolve_ares_urban` 解析了这些列表，其中有来自艺术 `Foundation=` 的足迹，如科技大楼。

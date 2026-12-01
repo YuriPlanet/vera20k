@@ -10,7 +10,7 @@ lang: de
 
 Ein Spiel, das `ares.mix` ausliefert, liest diese Schlüssel in jedem Build ([Ares](ares.md)). Andere Spiele behalten ihr Drei-Seiten-Verhalten bei.
 
-`[Sides]` registriert bereits eine beliebige Anzahl von Nebenidentitäten; Das `Side=` eines Landes wählt eines aus. Ares 3.0 fügt jeder zugewiesenen Seite ein `SideExt` hinzu. Für eine vierte oder spätere Seite fallen die Getter auf die alliierten Bestandswerte zurück, während die eigene Sektion einer Seite sie ersetzen kann:
+`[Sides]` registriert bereits eine beliebige Anzahl von Nebenidentitäten; das `Side=` eines Landes wählt eines aus. Ares 3.0 fügt jeder zugewiesenen Seite ein `SideExt` hinzu. Für eine vierte oder spätere Seite fallen die Getter auf die alliierten Bestandswerte zurück, während die eigene Sektion einer Seite sie ersetzen kann:
 
 | Schlüssel | Standard auf der vierten Seite (Ares 3.0) | Verbraucher |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ Ein Spiel, das `ares.mix` ausliefert, liest diese Schlüssel in jedem Build ([Ar
 | `Sidebar.YuriFileNames` | nein | Dateinamen der Seitenleiste |
 | `EVA.Tag` | Index 0 (Alliierte) | EVA-Warteschlange |
 
-Jeder Score-Name wird einzeln ersetzt, so wie `0x1002F270` jedes SideExt-Feld über den GameMD-Puffer kopiert, sodass ein Ares-Spiel niemals die 640-weiten `*SM.SHP`-Formen auswählt: `SideExt::initialize` enthält immer einen mittleren Namen. Der SideExt-Reader behält auch `HunterSeeker` bei, das beim Hunter Seeker-Start ([ares-hunter-seeker.md](ares-hunter-seeker.md)) lautet. `DialogBackground.*` speist den Shell-Dialog chrome: Der Hook bei `0x622223` (Körper `0x1002FB50`) ersetzt das Bild und die Palette der Seite durch die drei seitlich ausgewählten Hintergründe, während beide geladenen Slots nicht null sind, und wird bei `0x62226A` fortgesetzt; Der Zweig ohne Sitzung bei `0x62225F` bleibt `PUDLGBGN.SHP`, da der Hook ihn nicht patcht. Der Game-Load-Writer `0x1002ECC0` füllt jeden Slot nur, wenn sein Name festgelegt und die Datei geladen wird, sodass eine fehlende oder nicht ladbare Datei die Aktienauswahl beibehält. `GraphicalText.*` wird vom Sieges-/Niederlage-Banner verbraucht: `Game_LoadUI_LoadSideData` (`0x1002F4A0`) lädt die beiden Dateien der lokalen Seite über den Writer bei `0x1002ECC0` in die Overlay-Slots, und der Draw-Hook `0x1002FAD0` (Patch-Site `0x6D4E79`) liest jeden Slot über `0x1002DF00` / `0x1002DF10`, die auf das Literal von InitGame zurückgreifen `GRFXTXT` Oberfläche pro Schlitz.
+Jeder Score-Name wird einzeln ersetzt, so wie `0x1002F270` jedes SideExt-Feld über den GameMD-Puffer kopiert, sodass ein Ares-Spiel niemals die 640-weiten `*SM.SHP`-Formen auswählt: `SideExt::initialize` enthält immer einen mittleren Namen. Der SideExt-Reader behält auch `HunterSeeker` bei, das beim Hunter Seeker-Start ([ares-hunter-seeker.md](ares-hunter-seeker.md)) lautet. `DialogBackground.*` speist den Shell-Dialog chrome: Der Hook bei `0x622223` (Körper `0x1002FB50`) ersetzt das Bild und die Palette der Seite durch die drei seitlich ausgewählten Hintergründe, während beide geladenen Slots nicht null sind, und wird bei `0x62226A` fortgesetzt; der Zweig ohne Sitzung bei `0x62225F` bleibt `PUDLGBGN.SHP`, da der Hook ihn nicht patcht. Der Game-Load-Writer `0x1002ECC0` füllt jeden Slot nur, wenn sein Name festgelegt und die Datei geladen wird, sodass eine fehlende oder nicht ladbare Datei die Aktienauswahl beibehält. `GraphicalText.*` wird vom Sieges-/Niederlage-Banner verbraucht: `Game_LoadUI_LoadSideData` (`0x1002F4A0`) lädt die beiden Dateien der lokalen Seite über den Writer bei `0x1002ECC0` in die Overlay-Slots, und der Draw-Hook `0x1002FAD0` (Patch-Site `0x6D4E79`) liest jeden Slot über `0x1002DF00` / `0x1002DF10`, die auf das Literal von InitGame zurückgreifen `GRFXTXT` Oberfläche pro Schlitz.
 
 ## Lesersemantik
 
@@ -57,7 +57,7 @@ Native Spans, die aus der installierten Ares 3.0-DLL gelesen werden (der NPSE `A
 
 ## Reste
 
-- Der Name des Gefechtsthemas wird einmal aufgelöst, wenn das Punktemodell erstellt wird, während native das Feld der Seite bei jedem `0x5C9B75`-Aufruf neu liest; Ein lokaler Player, dessen `HouseClass+0x1F5` sich nach dem Terminal-Snapshot ändert, behält das Thema des bereits gestarteten Dialogs bei.
+- Der Name des Gefechtsthemas wird einmal aufgelöst, wenn das Punktemodell erstellt wird, während native das Feld der Seite bei jedem `0x5C9B75`-Aufruf neu liest; ein lokaler Player, dessen `HouseClass+0x1F5` sich nach dem Terminal-Snapshot ändert, behält das Thema des bereits gestarteten Dialogs bei.
 - Das Dialogpaar wird einmal pro Spielladevorgang aufgelöst: Der Shell Chrome Atlas behält die drei Seitenslots und wird gelöscht, wenn ein Ladevorgang ein anderes Paar auflöst, sodass eine Seite, die ihr `DialogBackground.*` zwischen Spielen ändert, beim nächsten Mal neu erstellt wird. Slot 0 (`PUDLGBGN`) ist Prozesskunst und wurde nie wieder aufgebaut.
 - Ein benutzerdefinierter `AI.BaseDefenseCounts` Vektor, der kürzer als die Schwierigkeitszeile ist, wird vom Preflight als fehlender Schwierigkeitsgrad abgelehnt. Beim nativen Lesen über den Vektor hinaus handelt es sich um undefinierte Daten.
 - Beim Speichern werden die neuen Felder gespeichert. Ein Speicherstand von einem älteren Build mit der eingestellten `ares`-Funktion wird nicht geladen.

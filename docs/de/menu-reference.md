@@ -12,7 +12,7 @@ Jede Seite und jedes Menü, die ein Spieler während oder außerhalb eines Spiel
 
 **Anmerkungen**
 
-- Einzelhandelsetiketten (Tasten, die mit `GUI:`, `STT:`, `TXT_` beginnen) stammen vom `ra2md.csf` des Spielers. VERAs eigene Etiketten stammen von `src/i18n/vera20k.en.ini`.
+- Retail-Etiketten (Tasten, die mit `GUI:`, `STT:`, `TXT_` beginnen) stammen vom `ra2md.csf` des Spielers. VERAs eigene Etiketten stammen von `src/i18n/vera20k.en.ini`.
 - 【】 gibt an, wo ein Wert gespeichert wird. Ein `[Section] Key` ohne Dateinamen befindet sich in VERA.INI.
 - „Nur dieser Lauf“ bedeutet, dass der Wert im Speicher verbleibt und beim Neustart des Spiels zurückgesetzt wird.
 
@@ -161,12 +161,12 @@ In a match
 
 ## 3. Legacy-Seiten, die Spieler nicht erreichen können
 
-Diese Einzelhandelsseiten werden nur im Diagnoseerfassungsmodus (`native_shell_ui`) geöffnet und werden daher in den obigen Listen nicht aufgeführt:
+Diese Retail-Seiten werden nur im Diagnoseerfassungsmodus (`native_shell_ui`) geöffnet und werden daher in den obigen Listen nicht aufgeführt:
 
 - WOL-Begrüßungsseite, Legacy-Anmeldung, Meine Informationen, Buddy-Liste, Gebietsschema-Seite
 - Die Clan-, Turnier-, News- und Seitenschaltflächen sowie die Kanalliste der Legacy-Lobby
-- Die Einzelhandels-LAN- und Online-Raumseiten
-- Die 8 Kontrollkästchen für WOL-Optionen im Einzelhandel außer „Musik abspielen“.
+- Die Retail-LAN- und Online-Raumseiten
+- Die 8 Kontrollkästchen für WOL-Optionen im Retail außer „Musik abspielen“.
 
 ## 4. Bekannte Probleme
 
@@ -205,11 +205,11 @@ Entfernen Sie hier ein Element, sobald es repariert ist.
 
 - Das Exit Game des Front-End-Esc-Menüs wird ohne Bestätigung beendet; Zuerst wird im Hauptmenü nach Spiel beenden gefragt.
 - Der Titel „Spieloptionen“ des In-Game-Menüs hat denselben Namen wie die Seite „Spieloptionen“ in der Spalte „Optionen“, bei der es sich um eine andere Seite handelt.
-- Esc öffnet das In-Game-Menü, schließt es jedoch nie; Auf der Tastaturseite löscht Esc stillschweigend nicht gespeicherte Tastenzuweisungen.
+- Esc öffnet das In-Game-Menü, schließt es jedoch nie; auf der Tastaturseite löscht Esc stillschweigend nicht gespeicherte Tastenzuweisungen.
 
 **Fehlende oder ineffektive Funktionen**
 
-- Quick Match hat keine Präferenzen; Die Seite „Meine Informationen“, auf der sie festgelegt wurden, ist nicht erreichbar.
-- Freunde können nur über die Spielerkarte hinzugefügt werden; Es gibt keine Buddy-Listenseite.
+- Quick Match hat keine Präferenzen; die Seite „Meine Informationen“, auf der sie festgelegt wurden, ist nicht erreichbar.
+- Freunde können nur über die Spielerkarte hinzugefügt werden; es gibt keine Buddy-Listenseite.
 - Die Suche nach Updates schlägt unter Android immer fehl.
 - Zum Überspringen der Intro-Filme, zum Beenden des Abspanns und zum Öffnen des Esc-Menüs ist die Esc-Taste erforderlich, die ein reiner Touch-Player möglicherweise nicht hat.

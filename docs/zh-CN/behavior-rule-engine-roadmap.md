@@ -17,7 +17,7 @@ lang: zh-CN
 ### 1.1 与原版、Phobos、地图触发器的关系
 
 1. **默认编入所有构建，按需自动打开**  
-   新引擎全部代码直接进默认构建（包括发布版和 Wasm），不用 `cfg(feature = "...")` 隔离。游戏加载规则与地图时，通过 `RuleSet::vera_behaviors()` 记录是否读到 `[VeraBehaviors]`、`[VeraRules]`、`Vera.*=` 等配置节或键（写法参照 [phobos_switch.rs](../../src/rules/phobos_switch.rs) 和 [ares_switch.rs](../../src/rules/ares_switch.rs)），同时支持由 [模式重构计划](mode-core-plan.md) 中的 `MatchSpec` / `RulePolicy` 启用对应规则包。原版三套预设（`stock_campaign`、`stock_multiplayer`、`stock_cooperative`）和不带新键的零售地图保持关闭，模拟循环直接跳过相关逻辑，不占额外内存，也不影响原版状态哈希。
+   新引擎全部代码直接进默认构建（包括发布版和 Wasm），不用 `cfg(feature = "...")` 隔离。游戏加载规则与地图时，通过 `RuleSet::vera_behaviors()` 记录是否读到 `[VeraBehaviors]`、`[VeraRules]`、`Vera.*=` 等配置节或键（写法参照 [phobos_switch.rs](../../src/rules/phobos_switch.rs) 和 [ares_switch.rs](../../src/rules/ares_switch.rs)），同时支持由 [模式重构计划](mode-core-plan.md) 中的 `MatchSpec` / `RulePolicy` 启用对应规则包。原版三套预设（`stock_campaign`、`stock_multiplayer`、`stock_cooperative`）和不带新键的原版地图保持关闭，模拟循环直接跳过相关逻辑，不占额外内存，也不影响原版状态哈希。
 2. **统一承载单位 AE 并接管 Phobos `[AttachEffectTypes]`**  
    加载边界新增编译器 `rules::phobos_ae_compiler`，把 Phobos `[AttachEffectTypes]`、单位 `AttachEffect.*` 与武器附加条件翻译成同一套内部定义。等现有 Phobos AE 回归测试在新引擎上全部验证等价后，直接删掉 [sim/attach_effect.rs](../../src/sim/attach_effect.rs) 的 `6,087` 行旧运行时并拿掉 AE 的 `#[cfg(feature = "phobos")]`，全仓只保留一套行为实现。
 3. **保留原版地图触发器，两边留三个互通接口**  
@@ -567,7 +567,7 @@ flowchart LR
 
 | 阶段 | 核心目标 | 步骤 | 前置 | 预计 PR | 主要产出 |
 |---|---|---|---|---|---|
-| **Phase 0** | 目录结构、开关、快照和守护基准 | `B01–B03` | 无 | 1 | `rules::behavior_catalog`、`RuleSet::vera_behaviors()`、`BehaviorWorld`、存档布局与 `--release` 基线 |
+| **Phase 0** | 目录结构、开关、快照和守护基准 | `B01–B03` | 无 | 1 | `rules::behavior_catalog`、`RuleSet::vera_behaviors()`、`BehaviorWorld`、存档布局与 `--release` 基准 |
 | **Phase 1** | 单单位生命周期、时间轮、缓存与基础持续态 | `B04–B06` | `Phase 0` | 1–2 | `Duration/HoldDuration/Delay/Interval/Cooldown/Cumulative/Mark`、约束求值、`Status/ImmuneTo/Silence/DamageModifier/PreventDeath` |
 | **Phase 2** | 事件订阅、全部单位触发、24 项瞬间效果与受力 | `B07–B09` | `Phase 1` | 2 | 零盲扫事件索引、全部单位事件、24 项效果、`ExclusiveSlotTable`、`Stand` 与 `ExternalImpulseTrack` |
 | **Phase 3** | 五域宿主、`AllOf` 锁存、5 级变量、记录器与算子 | `B10–B12` | `Phase 2` | 1–2 | `World/House/Spatial/Group`、`AllOf+Latch`、按需 `RecorderStore`、强类型 `Operator` |
@@ -579,9 +579,9 @@ flowchart LR
 
 | 步骤 | 要做的事 | 负责模块 | 前置 | 不要做什么 | 怎么算完成（Done When） |
 |---|---|---|---|---|---|
-| **B01** | 在 `src/rules/behavior_catalog.rs` 和 `vera_behavior_switch.rs` 建立 7 张开放表和 `ParamSlot`，用 `ini_value.rs` 读取，在 `RuleSet` 暴露 `vera_behaviors()`。 | `rules`、[ruleset.rs](../../src/rules/ruleset.rs) | 无 | 不用 `cfg(feature)`；`rules/` 不引 `sim/`/`map/`；读表不 `unwrap`。 | 零售 INI 加载下开关为 `false`；格式错乱的 INI 输出定位报错并安全跳过。 |
+| **B01** | 在 `src/rules/behavior_catalog.rs` 和 `vera_behavior_switch.rs` 建立 7 张开放表和 `ParamSlot`，用 `ini_value.rs` 读取，在 `RuleSet` 暴露 `vera_behaviors()`。 | `rules`、[ruleset.rs](../../src/rules/ruleset.rs) | 无 | 不用 `cfg(feature)`；`rules/` 不引 `sim/`/`map/`；读表不 `unwrap`。 | 原版 INI 加载下开关为 `false`；格式错乱的 INI 输出定位报错并安全跳过。 |
 | **B02** | 建立 `src/sim/behavior_engine/mod.rs` 的 `BehaviorWorld`，接入 [world/mod.rs](../../src/sim/world/mod.rs)、[snapshot.rs](../../src/sim/snapshot.rs) 和 [world_hash.rs](../../src/sim/world/world_hash.rs)。 | `sim::behavior_engine` | `B01` | 不使用 `#[serde(flatten)]`；未启用时零分配、不改原版哈希。 | [snapshot-layout.rs](../../src/bin/snapshot-layout.rs) 正常出布局号；读档前后 `state_hash()` 一致。 |
-| **B03** | 在 [architecture_guards.rs](../../src/architecture_guards.rs) 加依赖与禁浮点守卫；跑 20k × 30 `--release` [sim-bench.rs](../../src/bin/sim-bench.rs) 留基线；`group_tests tag` 登记新测试组。 | [architecture_guards.rs](../../src/architecture_guards.rs) | `B02` | 不改变原版活动对象执行顺序。 | 零售基准哈希与改前一致，帧耗时无上升。 |
+| **B03** | 在 [architecture_guards.rs](../../src/architecture_guards.rs) 加依赖与禁浮点守卫；跑 20k × 30 `--release` [sim-bench.rs](../../src/bin/sim-bench.rs) 留基准；`group_tests tag` 登记新测试组。 | [architecture_guards.rs](../../src/architecture_guards.rs) | `B02` | 不改变原版活动对象执行顺序。 | 原版基准哈希与改前一致，帧耗时无上升。 |
 | **B04** | 实现 `LiveBehavior` 生命周期、`TimingWheel`、延迟、冷却、叠层上限、`Groups`/`Mark`，以及 `OnBehaviorStart` / `OnBehavior` / `OnBehaviorExpire`。 | `sim::behavior_engine` | `B03` | 没挂行为的单位不分配堆内存也不进时间轮。 | 回归测试验证延迟、冷却、过期原因与叠层上限；20k 空载零开销。 |
 | **B05** | 实现约束求值器（全部 21 项条件）和 `ComputedStatBlock` 缓存（只在行为增删或断电切换时重算）。 | `sim::behavior_engine` | `B04` | 不在移动和索敌内循环每次扫行为列表。 | 全部条件求值与停电暂停/复电恢复测试通过。 |
 | **B06** | 实现首批持续状态：`Status`、`Mark`、`Silence`、`DisableThreatSearch`、`SearchOnAllies`、`ImmuneTo`、`DamageModifier`、`PreventDeath`、`NoSelect`/`NoCommand`/`NoLegalTarget`/`PowerOff`。 | `sim` 战斗与命令入口 | `B05` | 不改动无行为单位的默认战斗逻辑。 | 测试覆盖 `PreventDeath` 留 1 血、`ImmuneTo` 挡 `OnHitBy`、`DamageModifier` 改伤和 `PowerOff` 断电。 |
@@ -596,9 +596,9 @@ flowchart LR
 | **B15** | 把新操作码与能力协商写入 `MultiplayerAgreement` 与 [联机规范](../Networking.md)，验证混版本与回滚提示。 | `net`、[Networking.md](../Networking.md) | `B14` | 不允许改了协议不测混版本表现。 | 新老客户端组房给出清晰本地化提示，不卡死、不掉步。 |
 | **B16** | 实现 `rules::phobos_ae_compiler`，覆盖 18 项 `DiscardOn`、`ExpireWeapon`、`RevengeWeapon`、`ReflectDamage`、`ArmorMultiplier` 条件动画与武器门控。 | `rules::phobos_ae_compiler` | `B15` | 不修改 Phobos INI 原本容错语法。 | 全部现有 Phobos AE 单元测试在新内核上对照双跑通过。 |
 | **B17** | 切换全部战斗与实体消费点到 `BehaviorWorld`，删除旧 `src/sim/attach_effect.rs`（`6,087` 行）及 `game_entity/attach_effect.rs` 重复状态机。 | `sim::behavior_engine`、[world_receiver.rs](../../src/sim/combat/world_receiver.rs) | `B16` | 全仓不留两套并存的 AE 实现。 | 所有旧引用清理干净，`snapshot-layout` 正常，回归全绿。 |
-| **B18** | 移除遗留在 AE 上的 `#[cfg(feature = "phobos")]`，改由 [phobos_switch.rs](../../src/rules/phobos_switch.rs) 数据探测打开；更新 [phobos-attach-effect.md](../../docs/phobos-attach-effect.md)。 | [ruleset.rs](../../src/rules/ruleset.rs)、[phobos_switch.rs](../../src/rules/phobos_switch.rs) | `B17` | 零售数据不得误开启 Phobos AE。 | 不带 `--features phobos` 的默认构建跑通全量 AE 测试。 |
+| **B18** | 移除遗留在 AE 上的 `#[cfg(feature = "phobos")]`，改由 [phobos_switch.rs](../../src/rules/phobos_switch.rs) 数据探测打开；更新 [phobos-attach-effect.md](../../docs/phobos-attach-effect.md)。 | [ruleset.rs](../../src/rules/ruleset.rs)、[phobos_switch.rs](../../src/rules/phobos_switch.rs) | `B17` | 原版数据不得误开启 Phobos AE。 | 不带 `--features phobos` 的默认构建跑通全量 AE 测试。 |
 | **B19** | 落地 [trigger_runtime.rs](../../src/sim/trigger_runtime.rs) 三点互通（事件点、`globals_set`/`locals_set`、`BridgeLegacyTrigger`），并接入 `MatchSpec` / `RulePolicy` 与 `ScenarioDirector` 后端。 | `sim::behavior_engine::bridge`、[trigger_runtime.rs](../../src/sim/trigger_runtime.rs) | `B18` | 不得破坏现有原版战役与遭遇战回归。 | 原版写 `Global` 触发新规则、新规则反手 `Force` 原版触发，以及模式清单通过 `ScenarioDirector` 启停规则全通。 |
-| **B20** | 补充无头 INI 环路诊断到 [headless_scenario.rs](../../src/headless_scenario.rs)；完成 20k × 30 `--release` 压测、[.github/workflows/wasm.yml](../../.github/workflows/wasm.yml) 检查与零售 INI 测试。 | 全仓集成 | `B19` | 不得放过任何 `SKIPPED` 的零售测试。 | 第 7 章全部指标与约束达标。 |
+| **B20** | 补充无头 INI 环路诊断到 [headless_scenario.rs](../../src/headless_scenario.rs)；完成 20k × 30 `--release` 压测、[.github/workflows/wasm.yml](../../.github/workflows/wasm.yml) 检查与原版 INI 测试。 | 全仓集成 | `B19` | 不得放过任何 `SKIPPED` 的原版测试。 | 第 7 章全部指标与约束达标。 |
 
 ---
 
@@ -610,7 +610,7 @@ flowchart LR
 
 | 测试项 | 负载场景 | 合格要求 |
 |---|---|---|
-| 未启用零售基准 | 原版规则 20,000 单位 × 30 阵营 | 热路径额外耗时 **`0.00 ms/帧`**，额外内存 **`0 B`**，终局哈希不变 |
+| 未启用原版基准 | 原版规则 20,000 单位 × 30 阵营 | 热路径额外耗时 **`0.00 ms/帧`**，额外内存 **`0 B`**，终局哈希不变 |
 | 缓存查询与时间轮 | 20,000 单位直读 `ComputedStatBlock` + 2,000 单位运行周期行为 | 总耗时 **`< 0.8 ms/帧`** |
 | 高频事件分发 | 单帧 500 次集火触发 `OnTakeDamage` / `OnHitBy` / 算子折叠，其余空闲 | 事件分发 **`< 0.6 ms/帧`**，空闲单位零耗时 |
 | 区域搜索 | 单帧 200 次半径 5 格 `SearchArea` | 空间索引查询 **`< 0.5 ms/帧`** |
@@ -631,4 +631,4 @@ flowchart LR
 
 1. 每次从最新 `origin/main` 拉小分支，按 [项目规则](../../AGENTS.md) 先写 1–3 个能复现问题的边界回归测试再改代码。
 2. 所有 Cargo 命令走 `python -m tools.cargo_run -- <参数>`；新增测试模块后运行 `python -m tools.group_tests tag` 归组到 [src/Cargo.toml](../../src/Cargo.toml)。
-3. 改过快照结构跑 [snapshot-layout.rs](../../src/bin/snapshot-layout.rs) 与存读档测试；改过热路径跑 `--release` `sim-bench` 前后对照；涉及 Phobos/零售流程时开启 `VERA20K_REQUIRE_RETAIL_INI=1` 和 `VERA20K_REQUIRE_RETAIL_ASSETS=1`，确认零 `SKIPPED`。
+3. 改过快照结构跑 [snapshot-layout.rs](../../src/bin/snapshot-layout.rs) 与存读档测试；改过热路径跑 `--release` `sim-bench` 前后对照；涉及 Phobos/原版流程时开启 `VERA20K_REQUIRE_RETAIL_INI=1` 和 `VERA20K_REQUIRE_RETAIL_ASSETS=1`，确认零 `SKIPPED`。

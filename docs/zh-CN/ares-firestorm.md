@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-Ares 3.0 恢复了泰伯利亚之阳的风暴墙作为超级武器（`Type=Firestorm`、SW_Firewall），在排水时为房屋的 `Firestorm.Wall=` 建筑部分提供动力。搭载 `ares.mix` 的游戏会在每个版本中读取以下按键 ([Ares](ares.md))；其他游戏保留库存`FirestormWall=` 路径。
+Ares 3.0 恢复了泰伯利亚之阳的风暴墙作为超级武器（`Type=Firestorm`、SW_Firewall），在排水时为房屋的 `Firestorm.Wall=` 建筑部分提供动力。搭载 `ares.mix` 的游戏会在每个版本中读取以下按键 ([Ares](ares.md))；其他游戏保留原版`FirestormWall=` 路径。
 
 ```ini
 [SuperWeaponTypes]
@@ -51,9 +51,9 @@ DamageToFirestormDamageCoefficient=0.0 ; drain frames lost per point of damage
 
 ## VERA20K 拥有它的地方
 
-- `rules/ares_firestorm.rs`：RulesExt`+0xF0..+0x108`（`1002AAF0`，`1002A800`）； `rules/ares_building_type.rs`：`Firestorm.Wall` (`+0x5D`) 和 `IsTrench` (`+0x84`)； `rules/object_type.rs` 和`rules/ares_bullet_type.rs`：股票`IgnoresFirestorm=` (`0x005F92D0`)； `rules/superweapon_type.rs`：和SW_Firewall::LoadFromINI (`10071620`)一样。
+- `rules/ares_firestorm.rs`：RulesExt `+0xF0..+0x108`（`1002AAF0`，`1002A800`）； `rules/ares_building_type.rs`：`Firestorm.Wall` (`+0x5D`) 和 `IsTrench` (`+0x84`)； `rules/object_type.rs` 和`rules/ares_bullet_type.rs`：原版`IgnoresFirestorm=` (`0x005F92D0`)； `rules/superweapon_type.rs`：和SW_Firewall::LoadFromINI (`10071620`)一样。
 - `sim/ares_firestorm.rs`：发生火灾的房屋（HouseClass+0x1FA，保存并散列）和每个部分的框架（Building+0x61C，保存并散列）； SetFirestormState `10022590`、UpdateFirewall `10013280`、UpdateFirewallLinks `10013630`、IsActiveFirestormWall `10012770`、ImmolateVictim、FindFirstFirestorm（`10014DF0`、钩子`0x5880A0`）、buildLines `100113D0`、放置阴影（钩子下的`0x006D59D0`） `0x6D5455`/`0x6D5A5C`) 和 SetFirestormState 对各部分单元格的区域批处理。
-- `sim/superweapon/firewall.rs`：通过`superweapon/fire.rs` 和`superweapon/mod.rs` 中的电荷消耗所有者激活`100715C0`，停用`100715F0`。
+- `sim/superweapon/firewall.rs`：通过`superweapon/fire.rs` 和`superweapon/mod.rs` 中的充能消耗所有者激活`100715C0`，停用`100715F0`。
 - 挂钩站点：构建 Update `0x440378` (`techno_ai.rs`)、Put `0x440D01` 和 Remove `0x445DF4` (`lifecycle.rs`)、ReceiveDamage `0x4423E7` (`combat/world_receiver.rs`)、CanSell `0x449518` (`production_sell.rs`)、GetCurrentFrame `0x43EFB3` (`building_art.rs`)、脚部更新`0x4DA53E` 和 InfantryAI `0x51BD4C` (`object_turn.rs`)、Can_Enter_Cell `0x51C4C8` 和 `0x73F7B0` (`object_entry.rs`)、Fire `0x6FF008`/`0x6FF860` 和 `0x4688BD` (`combat/projectile_delivery.rs`) 的 Inviso 手臂，子弹更新 `0x467B94` (`projectile.rs`, `world/projectile_collision.rs`)、Place_Production `0x4FB257` 和 ExitObject `0x445355` (`production_placement.rs`、`ai_base_building.rs`)、低功耗挂钩 `0x4F8C97` (`house_eva.rs`，它还测试每个 `BuildConst=` 条目)、触发操作 92/93 (`trigger_runtime_ares.rs`) 和客户端运行状况栏 `0x6F64CB` （`app/presentation/ui_overlays.rs`）。
 
 ## 不包括在内

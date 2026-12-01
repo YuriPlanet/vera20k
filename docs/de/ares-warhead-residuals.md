@@ -24,7 +24,7 @@ DontScore=yes              ; ... as does any DontScore/Insignificant type
 
 ## Wo VERA20K es besitzt
 
-- `sim/game_entity/emp.rs`: `ares_cell_spread_items`, der eine Port von getCellSpreadItems (`10076660`) mit includeInAir, die applyIronCurtain (`10052890`), applyAttachedEffect (`10052700`) und CreateEMPulse (`10062240`) alle übergeben: die Zellenlisten, dann jedes FootClass-Objekt, dessen Standort innerhalb von `CellSpread * 256` liegt und dessen GetHeight über 0 liegt; Der abschließende GetCoords-Test halbiert die Distanz eines Flugzeugs in der Luft.
+- `sim/game_entity/emp.rs`: `ares_cell_spread_items`, der eine Port von getCellSpreadItems (`10076660`) mit includeInAir, die applyIronCurtain (`10052890`), applyAttachedEffect (`10052700`) und CreateEMPulse (`10062240`) alle übergeben: die Zellenlisten, dann jedes FootClass-Objekt, dessen Standort innerhalb von `CellSpread * 256` liegt und dessen GetHeight über 0 liegt; der abschließende GetCoords-Test halbiert die Distanz eines Flugzeugs in der Luft.
 - `sim/powered_by.rs`: EnableEMPEffect2 (`10062980`) nimmt einen Fuß aus seinem Team (`leave_team`, `0x006EA870`), wählt ein ausgewähltes Opfer nach Deaktivieren erneut aus und führt updateSpawnManager (`10063070`) und SuspendWork des Slave-Managers aus; DisableEMPEffect2 (`10062650`) führt updateSpawnManager und ResumeWork aus. updateSpawnManager-Tasten auf dem EMP-Zähler (Techno+0x504), sodass eine PoweredBy-Deaktivierung allein die Spawn-Timer fortsetzt und nicht pausiert, wie in Ares. TechnoExt::Destroy (`10044300`) ist `ares_techno_destroy`.
 - `sim/team_script_vm/team_ai.rs`: TeamClass_AttackedBy_Retaliate (`1003A180`, Haken `0x6EB432`) ersetzt den toten Schwanz von `TeamClass::Took_Damage @ 0x006EB380`. IsCloseEnoughToAttackCoords (vt+0x3B0, `0x006F7930`) ist CanFireAt der Zelle in den GetCoords des Zentrums mit der Wahl von SelectWeapon (`techno_can_fire_at_target`).
 - `sim/ai_base_site.rs`: HouseClass_FindPlaceToBuild_Evaluate (`10023860`, Hook `0x506306`): `AIInnerBase.Get(CloakGenerator)` wählt den inneren Basisschlüssel aus (`0x00506329..0x0050640D`, `SiteKey::InnerBase`): den Sqrt_Approx-Abstand des Zellzentrums von der Basis- oder Startzellenkoordinate.
@@ -38,7 +38,7 @@ DontScore=yes              ; ... as does any DontScore/Insignificant type
 |---|---|---|---|
 | (Helfer) | `10076660` | Helpers::Alex::getCellSpreadItems | portiert: der In-Air-FootClass-Pass und die Halbdistanz |
 | (Helfer) | `10062980` | EMPulse::EnableEMPEffect2 | portiert: Team-, Neuauswahl-, Spawn- und Slave-Updates |
-| (Helfer) | `10062650` | EMPulse::DisableEMPEffect2 | portiert: Spawn- und Slave-Updates; Seine Fußwiederherstellung ist der Besitzer des EMP-Schwanzes |
+| (Helfer) | `10062650` | EMPulse::DisableEMPEffect2 | portiert: Spawn- und Slave-Updates; seine Fußwiederherstellung ist der Besitzer des EMP-Schwanzes |
 | (Helfer) | `10063070` | EMPulse::updateSpawnManager | portiert |
 | `6EB432` | `1003A180` | TeamClass_AttackedBy_Retaliate | portiert |
 | `506306` | `10023860` | HouseClass_FindPlaceToBuild_Evaluate | portiert (ein Spiel ohne Ares behält den normalen Schlüssel für `CloakGenerator=`) |
@@ -52,5 +52,5 @@ DontScore=yes              ; ... as does any DontScore/Insignificant type
 
 ## Reste
 
-- Regelleser von `CanMakeStuffUp`: `AresMadeUpRules` beantwortet jeden Wert, den die DLL geschrieben hat (VeteranRatio, BuildSpeed, BuildupTime, RefundPercent, GrowthRate, Stray, FlightLevel, beide Fallraten, die drei Besatzungen, HoverHeight, WindDirection, MaximumQueuedObjects, MaxWaypointPathLength, CruiseHeight, vier Farben, PoseDir, DeployDir, Gravity, IvanTimedDelay, PlayerAutoCrush, PlayerReturnFire, PlayerScatter), aber die ~110 Rust-Leseseiten, viele in kostenlosen Funktionen ohne die Simulation, lesen immer noch die verfassten Regeln. Auslöser: `CanMakeStuffUp=yes`, gesetzt durch keine Einzelhandels-INI. Wirkung: Die erstellten Werte bleiben in Kraft; Die Auslosungen, ihre Befehl und der Infanteriepass stimmen mit der DLL überein.
-- EMP: Zaunneuberechnung eines LaserFencePost ([ares-emp.md](ares-emp.md)); Alle Foot Mover, Tunnel und ein gelandeter Flugzeug-Fly-Spin sind inbegriffen, und jedes EMP-anfällige Gebäude ist abgedeckt.
+- Regelleser von `CanMakeStuffUp`: `AresMadeUpRules` beantwortet jeden Wert, den die DLL geschrieben hat (VeteranRatio, BuildSpeed, BuildupTime, RefundPercent, GrowthRate, Stray, FlightLevel, beide Fallraten, die drei Besatzungen, HoverHeight, WindDirection, MaximumQueuedObjects, MaxWaypointPathLength, CruiseHeight, vier Farben, PoseDir, DeployDir, Gravity, IvanTimedDelay, PlayerAutoCrush, PlayerReturnFire, PlayerScatter), aber die ~110 Rust-Leseseiten, viele in kostenlosen Funktionen ohne die Simulation, lesen immer noch die verfassten Regeln. Auslöser: `CanMakeStuffUp=yes`, gesetzt durch keine Retail-INI. Wirkung: Die erstellten Werte bleiben in Kraft; die Auslosungen, ihre Befehl und der Infanteriepass stimmen mit der DLL überein.
+- EMP: Zaunneuberechnung eines LaserFencePost ([ares-emp.md](ares-emp.md)); alle Foot Mover, Tunnel und ein gelandeter Flugzeug-Fly-Spin sind inbegriffen, und jedes EMP-anfällige Gebäude ist abgedeckt.

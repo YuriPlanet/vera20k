@@ -107,7 +107,7 @@ modes = "example-modes.ini"
 map_catalog = "example-maps.pkt"
 ```
 
-`yr` ist das Standardprofil und verwendet das Standard-Triplett. `custom` erfordert alle drei Regel-/Art-/KI-Namen. `auto` validiert das Stammtriplett; Es wird kein Mod entdeckt. Die optionalen Einträge verwenden dieselben Standardeinstellungen und dieselben Validierungen wie `[Files]`. Host-`[ini]`-Einstellungen wählen keine Archivnamen aus.
+`yr` ist das Standardprofil und verwendet das Standard-Triplett. `custom` erfordert alle drei Regel-/Art-/KI-Namen. `auto` validiert das Stammtriplett; es wird kein Mod entdeckt. Die optionalen Einträge verwenden dieselben Standardeinstellungen und dieselben Validierungen wie `[Files]`. Host-`[ini]`-Einstellungen wählen keine Archivnamen aus.
 
 ## Inspektion
 

@@ -28,12 +28,12 @@ lang: zh-CN
 
 ## 粒子系统扩展
 
-当 `HoldsWhat` 粒子类型没有 `UseLineTrail` 且没有 AlphaImage 艺术且行为类似于系统时，Ares 3.0 会模拟烟雾、火花或轨道炮系统本身（Ares 将低于 2 的粒子 `BehavesLike` 映射到 `value == 0`，因此持有没有 `BehavesLike` 类型的烟雾系统也算在内）。每个零售 Smoke、Spark 和 Railgun 系统均符合资格。这样的系统保留两个记录向量而不是 ParticleClass 子项，并按照 Ares 自己的顺序从同步的 Scenario 流中提取，因此记录是模拟状态：它们与系统 (`ParticleSystem::ares`) 一起保存并折叠到世界哈希中。所有者：`sim::particles::ares_system`。只要游戏的 Ares 开关 (`RuleSet::ares`) 打开，构造函数就会分配扩展，因此零售数据会保留库存粒子。
+当 `HoldsWhat` 粒子类型没有 `UseLineTrail` 且没有 AlphaImage 艺术且行为类似于系统时，Ares 3.0 会模拟烟雾、火花或轨道炮系统本身（Ares 将低于 2 的粒子 `BehavesLike` 映射到 `value == 0`，因此持有没有 `BehavesLike` 类型的烟雾系统也算在内）。每个原版 Smoke、Spark 和 Railgun 系统均符合资格。这样的系统保留两个记录向量而不是 ParticleClass 子项，并按照 Ares 自己的顺序从同步的 Scenario 流中提取，因此记录是模拟状态：它们与系统 (`ParticleSystem::ares`) 一起保存并折叠到世界哈希中。所有者：`sim::particles::ares_system`。只要游戏的 Ares 开关 (`RuleSet::ares`) 打开，构造函数就会分配扩展，因此原版数据会保留原版粒子。
 
 | 钩 | Ares.dll |行为 |状态 |
 | --- | --- | --- | --- |
 | `0x62DF05`（构造函数结束`0x0062DC50`） | `10028D10` -> `100267E0` | 从类型所持有的粒子中选取模式 | ported: `AresParticleSystemExt::for_system`, `Simulation::spawn_particle_system` |
-| `0x62FD60`（AI入口，至其`ret``0x62FE43`） | `100290D0` -> `10026C70` | `UpdateSpark`、`UpdateRailgun` 或 `UpdateSmoke`，然后是库存生命周期计数，只有在其记录也消失后才退役已完成的系统 | ported: `system_ai::tick_particle_system`, `ares_system::update`; the stock tail `finish_system_visit` counts the records |
+| `0x62FD60`（AI入口，至其`ret``0x62FE43`） | `100290D0` -> `10026C70` | `UpdateSpark`、`UpdateRailgun` 或 `UpdateSmoke`，然后是原版生命周期计数，只有在其记录也消失后才退役已完成的系统 | ported: `system_ai::tick_particle_system`, `ares_system::update`; the stock tail `finish_system_visit` counts the records |
 | `0x62E380`（SpawnParticle 条目，至`0x62E428`） | `100290B0` | 这样的系统不构造 ParticleClass | ported: `spawn::spawn_particle` |
 | `0x62E2AD` in DrawIt `0x0062E280` | `10029050` | 一帧灯统计Spark/Railgun记录； `ParticleCap=0` 没有给出 | ported: `combat_lights::particle_system_light` |
 | `0x6D9427` 空气层之后 | `10029100` -> `10026760` -> `10026430` | Draws every system's records in array order when Detail is above 0 and `RulesExt::DetailsCurrentlyEnabled`: points for sparks and railgun records (A and Z tests as the stock point), skipped on shroud under FogOfWar; the type's SHP frame `State` for smoke records | ported (client): `instances::particles::build_ares_particle_draws`, after every Air member |
@@ -42,12 +42,12 @@ lang: zh-CN
 
 更新（全部在场景流中，`RandomRanged(1, 0x7FFFFFFF)` 按 2^-31 缩放）：
 - `UpdateSpark` `10028370`：当`SparkSpawnFrames`持续时，一抽在17..41内将光半径（`+0xF4`）走3；在其最后一帧上，或在`SpawnSparkPercentage`（再一次绘制）下，`RandomRanged(0, cap/2) + cap/2` 火花在系统中以`X/YVelocity`、`MinZVelocity + 0..ZVelocityRange`（三次绘制）、`MaxEC + 0..MaxEC` 生命周期（一次绘制）和起始颜色（仅在设置了两个 StartColors 时才绘制）开始。 `UpdateSparkMovement` `10028900` 从 Z 步中减去 `Gravity` 两次，并消除其新单元地板下方、桥面上方或建筑物（不是 IsStrange）或 `Wall=` 覆盖层上 150 个轻子内的火花。接下来为每条记录绘制一种颜色 (`10026D30`)。
-- `UpdateRailgun` `10026E70`：在第一帧上，`(int)(ParticlesPerCoord * distance)` 记录从目标到系统的螺旋，每个都有七次绘制和 `MaxEC + 0..9` 寿命（以及彩色绘制），加上库存激光器；每条记录每帧一次速度绘制和一次颜色绘制。
+- `UpdateRailgun` `10026E70`：在第一帧上，`(int)(ParticlesPerCoord * distance)` 记录从目标到系统的螺旋，每个都有七次绘制和 `MaxEC + 0..9` 寿命（以及彩色绘制），加上原版激光器；每条记录每帧一次速度绘制和一次颜色绘制。
 - `UpdateSmoke` `10027950`：位于构造函数偏移处的任何所有者对象之后；在奇数帧上，每条记录都需要四分之一的漂移抽签（命中时还会有两次抽签）；带有 `NextParticle` 的死亡记录变为两条（终身、淡出和两次分散抽奖）；每个 `(int)SpawnFrames` 帧都会生成一条记录（两次偏移绘制和一次生命周期绘制）； `SpawnFrames` 增长`Slowdown` 直至`SpawnCutoff`。
 
 残差：
-- `UseLineTrail=`（ARTMD.INI，粒子图像的部分）不会读取粒子类型并计为 false。触发器：将其设置在粒子图像上的mod；效果：该系统运行 Ares 的模拟而不是 ParticleClass；没有任何零售形象可以做到这一点。
+- `UseLineTrail=`（ARTMD.INI，粒子图像的部分）不会读取粒子类型并计为 false。触发器：将其设置在粒子图像上的mod；效果：该系统运行 Ares 的模拟而不是 ParticleClass；没有任何原版形象可以做到这一点。
 - VERA 没有保留 `LaserFenceFrame` (`+0x618`)，因此 Spark 将 `LaserFence=yes` 大楼算作在线部分； VERA 尚未建造任何围栏部分。
 - 本机分裂陷阱（零 `SpawnFrames` 周期、零 StateAI 周期）在 VERA 中不会产生或推进任何内容；单元 VERA 无法评估的火花或烟雾记录（斜率类型高于 20）消失。
-- 演示：烟雾记录是通过ANIM.PAL绘制的，不是类型的Ares`Palette=`；跳过颜色索引没有下一个列表条目的点（Ares 读取列表后面的内容）； Detail 查询在整个 Display 遍历之后运行，而不是在 Air 层和 Top 层之间运行。
-- 一个库存的 ParticleClass 火花（一个 Ares 留下）仍然用库存列表来回答墙壁，而不是 Ares 的 `Wall=` 钩 `0x480534` (`particles::spark`)。
+- 演示：烟雾记录是通过ANIM.PAL绘制的，不是类型的Ares `Palette=`；跳过颜色索引没有下一个列表条目的点（Ares 读取列表后面的内容）； Detail 查询在整个 Display 遍历之后运行，而不是在 Air 层和 Top 层之间运行。
+- 一个原版的 ParticleClass 火花（一个 Ares 留下）仍然用原版列表来回答墙壁，而不是 Ares 的 `Wall=` 钩 `0x480534` (`particles::spark`)。

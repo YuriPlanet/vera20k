@@ -47,7 +47,7 @@ IceBreakingWeight=4.0
 在具有尤里的复仇配置文件的世界改变编辑器中：
 
 1. 使用单独的编辑器数据目录来访问您的 YR 文件。将[vera_ice.mix](../../Terrain/vera_ice.mix) 从配置文件的`FileManagerConfig.ini` 复制到搜索目录中。在`[MIXFiles]` 下，添加`N=vera_ice.mix`，将`N` 替换为下一个未使用的号码。
-2. 从库存 `SNOWMD.INI` 的编辑专用副本开始。将现有`[General]` 部分中的四个ice 条目替换为[vera_ice_tiles.ini](../../Terrain/vera_ice_tiles.ini) 中的值。附加同一文件中的五个 `[TileSet0083]` 到 `[TileSet0087]` 部分。库存雪使用图块 0–963。第一个添加的部分将间隙保留到 4096。
+2. 从原版 `SNOWMD.INI` 的编辑专用副本开始。将现有`[General]` 部分中的四个ice 条目替换为[vera_ice_tiles.ini](../../Terrain/vera_ice_tiles.ini) 中的值。附加同一文件中的五个 `[TileSet0083]` 到 `[TileSet0087]` 部分。原版雪使用图块 0–963。第一个添加的部分将间隙保留到 4096。
 3. 重新打开编辑器并加载雪图。在图块浏览器中选择 **VERA Ice 1**、**VERA Ice 2**、**VERA Ice 3** 或 **VERA Ice Shore**。使用上面的键保存您的地图。您可以通过打开冰湖示例来检查设置：其中央交叉点应在两岸显示冰，并在远离中间的地方显示开放的水池。
 4. 将完成的地图放入VERA的`Maps`文件夹中。仅与其他玩家共享地图文件。 VERA 在加载地图时提供艺术品。 [game files notice](../../LEGAL.md#game-files) 涵盖了捆绑的瓷砖艺术。
 
@@ -55,7 +55,7 @@ IceBreakingWeight=4.0
 
 ## 使用模组的冰剧场
 
-模组可以提供自己的雪冰图形。 Theatre INI 为三个冰组各分配了 64 个方块，冰岸组至少分配了一个方块。零售 `SNOWMD.INI` 用零块命名所有四组。因此，库存地图不运行冰计时器或额外的随机抽取，并且保存时会带有空的冰原。
+模组可以提供自己的雪冰图形。 Theatre INI 为三个冰组各分配了 64 个方块，冰岸组至少分配了一个方块。原版 `SNOWMD.INI` 用零块命名所有四组。因此，原版地图不运行冰计时器或额外的随机抽取，并且保存时会带有空的冰原。
 
 ```ini
 ; SNOWMD.INI (the theater), numbered as Tiberian Sun's SNOW.INI
@@ -89,6 +89,6 @@ IceGrowthEnabled=yes    ; growth and freezing over (default yes)
 - 每隔`IceGrowthRate=` 分钟，随着`IceGrowthEnabled=yes`，前两个家族的碎冰和开放水域会在地图的 IsoMapPack5 标记为冰的单元格上重新冻结。
 - 导航、雷达和小地图会跟随每次变化，并保存冰块。导航区在破冰帧结束时重建一次。
 
-Firestorm 2.0证据：Read_Theater`0x4F3950`（设置键）及其土地块`0x4F54A5..0x4F5562`（边缘和水块是水）； RandomIceSet `0x4F89B0`; Update_Ice `0x51EB40`、Smooth_Ice `0x51EF90`、Edge_Ice `0x51FB30` 及其表 `0x6D3C04`；`Crack_Ice`0x520670`； Break_Ice `0x520870` 及其足迹表`0x8058E0`； Grow_Ice`0x520D20`； Solidify_Ice`0x520EB0`； Recalc_Ice `0x52C580`; LogicClass::AI 步骤`0x506EB7..0x506F6B` 和`0x506F84`； UnitClass::Per_Cell_Process `0x651890..0x651975`;`Explosion_Damage`0x4601B4..0x46024F`； UnitClass::AI 接收器 `0x64DFA3..0x64E122` 及其漂移表 `0x80F818`；场景构造函数`0x5DAAF0..0x5DAAFB`（增长计时器）。 gamemd 读取 ReadGeneral `0x66F192`/`0x66F1B8` 和 ReadAudioVisual `0x66B523`、`0x66B543` 和 `0x66B550..0x66B596` 处的规则键，并将 `IceGrowthEnabled=` 保留在 Scenario+0x34A8 处。代号：`sim::world::ice`、`map::resolved_terrain::ice`、`rules::ice_rules`以及`sim::world::sinking`的冰臂。
+Firestorm 2.0证据：Read_Theater `0x4F3950`（设置键）及其土地块`0x4F54A5..0x4F5562`（边缘和水块是水）； RandomIceSet `0x4F89B0`; Update_Ice `0x51EB40`、Smooth_Ice `0x51EF90`、Edge_Ice `0x51FB30` 及其表 `0x6D3C04`；`Crack_Ice` 0x520670 `； Break_Ice ` 0x520870 ` 及其足迹表` 0x8058E0 `； Grow_Ice` 0x520D20 `； Solidify_Ice` 0x520EB0 `； Recalc_Ice ` 0x52C580 `; LogicClass::AI 步骤` 0x506EB7..0x506F6B ` 和` 0x506F84 `； UnitClass::Per_Cell_Process ` 0x651890..0x651975 `;` Explosion_Damage `0x4601B4..0x46024F`； UnitClass::AI 接收器 `0x64DFA3..0x64E122` 及其漂移表 `0x80F818`；场景构造函数`0x5DAAF0..0x5DAAFB`（增长计时器）。 gamemd 读取 ReadGeneral `0x66F192`/`0x66F1B8` 和 ReadAudioVisual `0x66B523`、`0x66B543` 和 `0x66B550..0x66B596` 处的规则键，并将 `IceGrowthEnabled=` 保留在 Scenario+0x34A8 处。代号：`sim::world::ice`、`map::resolved_terrain::ice`、`rules::ice_rules`以及`sim::world::sinking`的冰臂。
 
 残差：Firestorm 在每张雪地图上运行冰块，无论其设置如何； VERA 需要真正的瓷砖，因此只有部分布景的剧院没有冰块。 Firestorm在每个规则层读取之前清空裂纹声音列表； VERA 保留命名密钥的最后一层。断路器通过其 OnBridge 状态（而不是 Firestorm 的高度测试）算作桥上的，并且通过单元的桥头（而不是其桥标志）算作爆炸。火焰风暴会从单位到达的任何单元格中破裂并破裂，因此足够重的船只或气垫船会在其下方破裂开水；维拉需要将装置放在冰上。在《泰伯利亚之日》和《火焰风暴》中，只有民用`WINI`（`Weight=4.0`，地面单位）达到`IceBreakingWeight=`，并且每个悬停或两栖单位的权重默认为1.0（TechnoType构造函数`0x63ADB2`），因此它们达到的情况不会发生变化。 Firestorm 的 Take_Damage 没有读取下沉标志，因此有一个单位在冰下沉时被杀死，并爆炸并消失； VERA 保留了 gamemd 正在下沉的船体（`0x00738493`、`0x007364A1`），该船体会爆炸并最终沉没。 Firestorm 在每次中断时重建区域 (Recalc_Ice)； VERA 在帧结束时重建它们一次，因此区域连接滞后于该帧内的新土地（模拟比例偏差）。泰伯利亚之日没有发布冰块的变体图像，因此 VERA 像火风暴一样应用于主图像的土地块永远不会遇到一个； mod的变体保留自己的土地。 `Weight=` 保持浮点精度，因此阈值内的权重可能会有所不同。冰在匹配点处钩入 gamemd 自己的到达和爆炸代码，因此到达 gamemd 会提前结束（对接、登上运输机、被吸收），或者提前结束的爆炸不会造成任何裂缝。正如《Firestorm》中的那样：爆炸的破坏使击中单元四次；面向西北的方向使下沉的单位垂直向下漂流；破裂的裂缝将永远保留在冻结列表中； Edge_Ice 会重新绘制开放水域，即使它没有变化；水算作易碎，没有 `WaterSet=` 瓷砖的 0 到 12 算作水； Break_Ice 会沉没单元格地面列表 (Cell+0x70) 的占用者，而不是其上方桥面上的占用者 (Cell+0x74、`0x454780`)。 VERA 的其他沉没装置读者将沉入冰层的沉船视为沉船（没有目标，没有命令）。

@@ -112,7 +112,7 @@ Ordnen Sie das Ares ExtData-Objekt neben seinem GameMD-Eigentümer zu, geben Sie
 
 ## Einstiegspunkte des ExtData-Readers (äquivalent)
 
-Führen Sie ExtData `LoadFromINI` nach dem nativen Lesevorgang aus. VERA20K führt den passenden `src/rules/ares_*.rs` Reader am gleichen Punkt seines Typdurchlaufs aus; Jeder Schlüssel, den sie lesen, ist abgedeckt.
+Führen Sie ExtData `LoadFromINI` nach dem nativen Lesevorgang aus. VERA20K führt den passenden `src/rules/ares_*.rs` Reader am gleichen Punkt seines Typdurchlaufs aus; jeder Schlüssel, den sie lesen, ist abgedeckt.
 
 | Haken | Ares.dll | Name | Quelle |
 |---|---|---|---|
@@ -284,7 +284,7 @@ Oberflächenerstellung, VRAM- und WOL-Auflösungsprüfungen sowie ein Blitter-Pu
 
 ## Dropship-Ausrüstung (nicht anwendbar)
 
-Der Landungsschiff-Ausrüstungsbildschirm von Tiberian Sun; Kein YR-Szenario öffnet es.
+Der Landungsschiff-Ausrüstungsbildschirm von Tiberian Sun; kein YR-Szenario öffnet es.
 
 | Haken | Ares.dll | Name | Quelle |
 |---|---|---|---|
@@ -295,7 +295,7 @@ Der Landungsschiff-Ausrüstungsbildschirm von Tiberian Sun; Kein YR-Szenario öf
 
 ## Teardown der EVA-Sprachtabelle (äquivalent)
 
-Befreien Sie Ares' zusätzlichen EVA-Sprachtisch am Ausgang; Die EVA-Tabellen von VERA20K sind Eigentum von Rust-Werten.
+Befreien Sie Ares' zusätzlichen EVA-Sprachtisch am Ausgang; die EVA-Tabellen von VERA20K sind Eigentum von Rust-Werten.
 
 | Haken | Ares.dll | Name | Quelle |
 |---|---|---|---|

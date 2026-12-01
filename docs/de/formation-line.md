@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Eine VERA-Funktion; Das Originalspiel hat keine solche Befehl.
+Eine VERA-Funktion; das Originalspiel hat keine solche Befehl.
 
 Wählen Sie zwei oder mehr Einheiten aus, halten Sie die **Formationslinie**-Taste (standardmäßig F) gedrückt und ziehen Sie mit der linken Maustaste. Eine Reihe grüner Punkte folgt dem Ziehen, einer pro ausgewählter Einheit. Beim Loslassen bewegt sich jede Einheit zu ihrem eigenen Punkt, sodass sich die Gruppe entlang der gezeichneten Form aufstellt. Ein Ziehen, das zu kurz ist, um eine Linie darzustellen, ist ein gewöhnlicher Klick.
 
@@ -34,7 +34,7 @@ Halten Sie **Shift** zusammen mit der Formationslinientaste gedrückt und ziehen
 Wählen Sie zwei oder mehr Einheiten aus und drücken Sie **Formationssperre** (standardmäßig O). Die Einheiten bilden jetzt eine geschlossene Formation: Jede merkt sich, wo sie im Verhältnis zu den anderen steht, und nimmt die Zelle ein, auf die sie zusteuert, wenn sie noch in Bewegung ist. In einer Meldung wird angezeigt, wie viele Einheiten gesperrt waren.
 
 - Durch einen Bewegungs- oder Angriffsbewegungsklick auf dem Boden wird jede gesperrte Einheit an ihren eigenen Platz um die angeklickte Zelle geschickt, sodass die Gruppe in ihrer Form ankommt. Das gilt auch für eine in der Warteschlange befindliche (Shift) und eine erzwungene (Alt) Bodenbewegung. Das ursprüngliche Spiel schickte sie alle in diese eine Zelle und verbreitete sie.
-- Die Sperre gehört zu den Einheiten, nicht zur Auswahl. Eine gesperrte Formation in ein Team einfügen (Strg+1) und die Auswahl des Teams in der Form verschieben; Eine zweite Formation in einem zweiten Team behält ihre eigene Form.
+- Die Sperre gehört zu den Einheiten, nicht zur Auswahl. Eine gesperrte Formation in ein Team einfügen (Strg+1) und die Auswahl des Teams in der Form verschieben; eine zweite Formation in einem zweiten Team behält ihre eigene Form.
 - Mehrere aneinandergereihte, verriegelte Formationen behalten jeweils ihre Form und auch ihre Position zueinander.
 - Ein Teil einer für sich geordneten Formation behält seinen Teil der Form.
 - Wenn eine ausgewählte Einheit nicht gesperrt ist, ist der Klick der ursprüngliche.

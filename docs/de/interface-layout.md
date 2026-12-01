@@ -14,7 +14,7 @@ Ein Spieler kann auch [die Teile im Spiel ziehen](#a-players-own-layout) und dor
 
 ## Wohin die Datei geht
 
-Fügen Sie `veraui.ini` in Ihr [Mod-Ordner](modding.md#the-mods-folder) ein, neben die anderen Dateien oder in das `expandmdNN.mix` des Mods. Ein `veraui.ini` im [Spielordner](modding.md#the-game-folder) funktioniert auch, mit jedem Mod und ohne; Die eigene Datei des Mods gewinnt. Starten Sie das Spiel neu, nachdem Sie es geändert haben.
+Fügen Sie `veraui.ini` in Ihr [Mod-Ordner](modding.md#the-mods-folder) ein, neben die anderen Dateien oder in das `expandmdNN.mix` des Mods. Ein `veraui.ini` im [Spielordner](modding.md#the-game-folder) funktioniert auch, mit jedem Mod und ohne; die eigene Datei des Mods gewinnt. Starten Sie das Spiel neu, nachdem Sie es geändert haben.
 
 Die Datei ändert nur das, was Sie sehen. Online-Spieler benötigen nicht dieselbe Datei und es handelt sich nicht um eine der Dateien, mit denen ein Spiel verglichen wird. In einem Archiv verpackt, ist es Teil dieses Archivs, das bei einem Match wie jede andere Datei im Ordner eines Mods verglichen wird.
 
@@ -173,7 +173,7 @@ LabelColor=255,255,255
 
 ### Knöpfe und das Geld
 
-Eine Originaltaste kann einen anderen Befehl geben: `Command=` auf `Diplomacy`, `Options`, `Repair`, `Sell`, `ScrollDown` oder `ScrollUp` nimmt einen beliebigen Namen von [Commands](#commands) an. Ein Klick gibt dann diesen Befehl anstelle des Befehls der Schaltfläche aus; Das Bild und die Art und Weise, wie es angezeigt wird, bleiben unverändert.
+Eine Originaltaste kann einen anderen Befehl geben: `Command=` auf `Diplomacy`, `Options`, `Repair`, `Sell`, `ScrollDown` oder `ScrollUp` nimmt einen beliebigen Namen von [Commands](#commands) an. Ein Klick gibt dann diesen Befehl anstelle des Befehls der Schaltfläche aus; das Bild und die Art und Weise, wie es angezeigt wird, bleiben unverändert.
 
 ```ini
 [Mine.Repair]
