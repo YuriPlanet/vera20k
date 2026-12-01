@@ -105,6 +105,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::membership::team_remove_member;
 use crate::sim::team_script_vm::orders::team_member_assign_target;
 use crate::sim::team_script_vm::orders::team_member_clear_target;
 use crate::sim::team_script_vm::orders::team_member_commence;
@@ -616,7 +617,18 @@ impl Simulation {
                             .set_vehicle_seek(action.action_id != 64);
                     }
                     if self.foot_enter_nearest_occupiable(current, rules, frame_effects) {
-                        self.team_remove_member(team_id, current, true);
+                        team_remove_member(
+                            self.object_placement_scope_depth(),
+                            &mut self.substrate.entities,
+                            &mut self.substrate.call_follow_ups,
+                            &self.session,
+                            &mut self.team_script_vm,
+                            &self.houses,
+                            &mut self.trigger_runtime,
+                            team_id,
+                            current,
+                            true,
+                        );
                         self.apply_call_follow_ups(rules, frame_effects);
                     }
                     member = next;
@@ -1116,7 +1128,18 @@ impl Simulation {
                     };
                     self.apply_call_follow_ups(rules, frame_effects);
                     if found {
-                        self.team_remove_member(team_id, member, true);
+                        team_remove_member(
+                            self.object_placement_scope_depth(),
+                            &mut self.substrate.entities,
+                            &mut self.substrate.call_follow_ups,
+                            &self.session,
+                            &mut self.team_script_vm,
+                            &self.houses,
+                            &mut self.trigger_runtime,
+                            team_id,
+                            member,
+                            true,
+                        );
                         self.apply_call_follow_ups(rules, frame_effects);
                     }
                 }
@@ -1336,7 +1359,18 @@ impl Simulation {
             .get(&team_id)
             .and_then(|team| team.members().next())
         {
-            self.team_remove_member(team_id, member, false);
+            team_remove_member(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                team_id,
+                member,
+                false,
+            );
             self.apply_call_follow_ups(rules, frame_effects);
             if self
                 .team_script_vm
@@ -2449,7 +2483,18 @@ impl Simulation {
                     continue;
                 }
                 if transport && returns {
-                    self.team_remove_member(team_id, member, false);
+                    team_remove_member(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.session,
+                        &mut self.team_script_vm,
+                        &self.houses,
+                        &mut self.trigger_runtime,
+                        team_id,
+                        member,
+                        false,
+                    );
                     self.apply_call_follow_ups(rules, frame_effects);
                     team_member_clear_target(
                         &self.substrate.entities,
@@ -2512,7 +2557,18 @@ impl Simulation {
                 } else if (transport && matches!(argument, 2 | 3))
                     || (!transport && matches!(argument, 1 | 3))
                 {
-                    self.team_remove_member(team_id, member, false);
+                    team_remove_member(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.session,
+                        &mut self.team_script_vm,
+                        &self.houses,
+                        &mut self.trigger_runtime,
+                        team_id,
+                        member,
+                        false,
+                    );
                     self.apply_call_follow_ups(rules, frame_effects);
                     team_member_clear_target(
                         &self.substrate.entities,

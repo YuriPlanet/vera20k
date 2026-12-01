@@ -56,6 +56,7 @@ pub(crate) use actions::team_leader;
 #[cfg(test)]
 pub(crate) use membership::team_can_add;
 pub(crate) use membership::team_has_entered_map;
+pub(crate) use membership::team_remove_member;
 pub(crate) use membership::team_type_can_recruit;
 pub(crate) use reinforcements::create_team;
 pub(crate) use team_ai::team_stray;

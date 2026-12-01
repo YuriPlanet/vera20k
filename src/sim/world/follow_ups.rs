@@ -22,6 +22,7 @@ use crate::sim::movement::DestinationTiming;
 use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::slave_manager::reset_live_slaves;
+use crate::sim::team_script_vm::team_remove_member;
 use crate::sim::world::lifecycle::logic_objects::register_open_topped_passenger;
 use crate::sim::world::sim_combat_commit::receive_own_health_c4;
 use crate::sim::world::techno_ai::building_hit_retaliation;
@@ -383,7 +384,7 @@ pub(crate) enum CallFollowUp {
     /// trainee turns elite first (`promote`).
     HospitalExit { building: u64, promote: bool },
     /// `TeamClass::Remove_Member` (`0x006EA870`, idle entry allowed,
-    /// [`Simulation::team_remove_member`]) of `id` from `team` that its
+    /// [`crate::sim::team_script_vm::team_remove_member`]) of `id` from `team` that its
     /// callee made as its last act: Drop_Payload's landed passenger
     /// (`0x00415DF6..0x00415EAA`).
     TeamRemove { team: u64, id: u64 },
@@ -1021,7 +1022,18 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::TeamRemove { team, id } => {
-                    self.team_remove_member(team, id, false);
+                    team_remove_member(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.session,
+                        &mut self.team_script_vm,
+                        &self.houses,
+                        &mut self.trigger_runtime,
+                        team,
+                        id,
+                        false,
+                    );
                 }
                 CallFollowUp::TeamAdd { team, id } => {
                     let _ = self.team_add_member(team, id, false, rules, frame_effects);

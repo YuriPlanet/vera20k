@@ -35,6 +35,7 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::production::ProductionState;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::LifecycleOutput;
@@ -598,7 +599,12 @@ pub(crate) fn abandon_house_factories(
     effects: &mut FrameEffects<'_>,
 ) {
     for holder in sim.production.factories().owner_holders_last_first(owner) {
-        abandon_production(sim, holder, owner);
+        abandon_production(
+            &mut sim.substrate.call_follow_ups,
+            &sim.production,
+            holder,
+            owner,
+        );
         sim.apply_call_follow_ups(rules, effects);
     }
 }
@@ -610,16 +616,20 @@ pub(crate) fn abandon_house_factories(
 /// ([`crate::sim::world::CallFollowUp::SettleAbandoned`],
 /// [`crate::sim::world::CallFollowUp::DeleteFactory`]), which makes them
 /// right after this returns.
-pub(super) fn abandon_production(sim: &mut Simulation, holder: FactoryHolder, owner: InternedId) {
-    let notes = &mut sim.substrate.call_follow_ups;
-    if let Some(abandoned) = sim.production.factories().pending_abandonment(holder) {
-        notes.push(crate::sim::world::CallFollowUp::SettleAbandoned {
+pub(super) fn abandon_production(
+    call_follow_ups: &mut CallFollowUps,
+    production: &ProductionState,
+    holder: FactoryHolder,
+    owner: InternedId,
+) {
+    if let Some(abandoned) = production.factories().pending_abandonment(holder) {
+        call_follow_ups.push(crate::sim::world::CallFollowUp::SettleAbandoned {
             owner,
             holder,
             abandoned,
         });
     }
-    notes.push(crate::sim::world::CallFollowUp::DeleteFactory { holder });
+    call_follow_ups.push(crate::sim::world::CallFollowUp::DeleteFactory { holder });
 }
 
 /// `FactoryClass_AbandonProduction` at `0x4CA07A`, after the refund: the

@@ -334,7 +334,12 @@ fn ai_limit_holds(f: &Fixture, building: u64) -> bool {
 /// [`abandon_production`] of `building`'s factory with what it leaves
 /// applied, as its world callers do.
 fn abandon(f: &mut Fixture, building: u64) {
-    abandon_production(&mut f.sim, FactoryHolder::Building(building), f.owner);
+    abandon_production(
+        &mut f.sim.substrate.call_follow_ups,
+        &f.sim.production,
+        FactoryHolder::Building(building),
+        f.owner,
+    );
     f.sim.apply_call_follow_ups_for_test(&f.rules);
 }
 

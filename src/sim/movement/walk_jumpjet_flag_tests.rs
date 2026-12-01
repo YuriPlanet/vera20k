@@ -1,5 +1,6 @@
 //! E1's first stationary Move with a map-authored JumpJet flag and its retail Walk.
 use crate::rules::{ini_parser::IniFile, locomotor_type::LocomotorKind, ruleset::RuleSet};
+use crate::sim::movement::walk_admission::walk_failed_path_receiver;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::{mission::MissionId, world::Simulation};
 
@@ -81,7 +82,21 @@ fn retail_e1_jumpjet_flag_keeps_walk_through_first_short_move() {
 
 /// The failed-path receiver with what it leaves applied, as its callers do.
 fn failed_path_receiver(sim: &mut Simulation, id: u64, rules: &RuleSet) {
-    sim.walk_failed_path_receiver(id, rules).unwrap();
+    walk_failed_path_receiver(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        id,
+        rules,
+    )
+    .unwrap();
     sim.apply_call_follow_ups_for_test(rules);
 }
 
