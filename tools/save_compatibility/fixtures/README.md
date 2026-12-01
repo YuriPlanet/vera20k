@@ -77,7 +77,8 @@ flag existed. Its test checks both registries after conversion.
 
 The `1ec2905bba` writer is in PR #5250: fetch `pull/5250/head` before checking
 out the revision. Its `0xC3475E7D` layout is the first with the NPatch launch
-setting and NPExt fields.
+setting and NPExt fields; the current sparse-state writer reads it at the
+same positional bytes under layout `0xD724C1E8`.
 
 `v0.4.3.sav` comes from the v0.4.3 release commit and shares that layout. The
 `91a672bbb` writer on main adds the Wasm modules' house production state
