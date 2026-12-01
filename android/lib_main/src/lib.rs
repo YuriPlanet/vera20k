@@ -428,6 +428,21 @@ pub extern "system" fn Java_org_vera20k_VeraActivity_nativePencilHold(
     }
 }
 
+/// The activity's BACK press, asked before it finishes the task: true when a
+/// match takes it as the Escape key (`app::input::android_back`), false when
+/// the system keeps it.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_vera20k_VeraActivity_nativeBackPressed(
+    _env: jni::JNIEnv,
+    _activity: JObject,
+) -> jni::sys::jboolean {
+    let taken = vera20k::app::android_back::press();
+    if taken && let Some(proxy) = POINTER_WAKE.get() {
+        let _ = proxy.send_event(());
+    }
+    jni::sys::jboolean::from(taken)
+}
+
 /// The activity's folder-picker answer: the chosen tree as a `content://` URI,
 /// or an empty string when the player cancelled.
 #[unsafe(no_mangle)]

@@ -921,6 +921,41 @@ impl App {
         true
     }
 
+    /// Android: the activity's BACK press in a match is the Escape key's press.
+    /// An open menu closes on it first; otherwise the Escape edge runs, whose
+    /// binding opens the pause menu. Outside a match the activity keeps the
+    /// system's back, and a press left over when the match ends is dropped
+    /// (`input::android_back`).
+    #[cfg(target_os = "android")]
+    fn android_back_in_game(state: &mut AppState) {
+        if Self::in_game_menu_owns_escape(&state.match_state.match_presentation) {
+            return Self::route_in_game_menu_escape(
+                &mut state.platform,
+                &mut state.renderer,
+                &state.diag,
+                &mut state.frontend,
+                &mut state.match_state,
+                &mut state.process_assets,
+                &mut state.audio,
+                &mut state.persistence,
+            );
+        }
+        let escape = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape);
+        crate::app::input::keyboard::in_game_key_edge(
+            state,
+            crate::app::input::keyboard::InGameKeyEdge {
+                physical: KeyCode::Escape,
+                logical: &escape,
+                unmodified: &escape,
+                location: winit::keyboard::KeyLocation::Standard,
+                state: ElementState::Pressed,
+                repeat: false,
+                text: None,
+            },
+            state.match_state.paused(),
+        );
+    }
+
     /// A key on the screen's page, in the order the pages take keys.
     fn screen_key(state: &mut AppState, screen: ScreenPage, event: &KeyEvent) {
         let pressed = event.state.is_pressed();
@@ -1614,6 +1649,22 @@ fn pump_android_pointer(app: &mut App, event_loop: &ActiveEventLoop) {
                 .map(|job| job.window_id())
         });
     let Some(window_id) = window_id else { return };
+    // BACK is Escape only while a match is up: the activity asks its native
+    // side before it finishes the task (`VeraActivity.nativeBackPressed`), and
+    // the answer is what this pump last saw. A press the match does not take is
+    // dropped rather than carried into the next one.
+    crate::app::input::android_back::set_in_match(
+        app.state
+            .as_ref()
+            .is_some_and(|state| state.frontend.screen == GameScreen::InGame),
+    );
+    if crate::app::input::android_back::take()
+        && let Some(state) = app.state.as_mut()
+        && state.frontend.screen == GameScreen::InGame
+    {
+        App::android_back_in_game(state);
+        state.platform.window.request_redraw();
+    }
     let mut translated = Vec::new();
     for event in crate::app::input::android_mouse::take() {
         let in_game = app.state.as_ref().is_some_and(|state| {

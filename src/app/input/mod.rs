@@ -3,6 +3,8 @@
 //! in-game options input, tooltips, and messages.
 
 #[cfg(any(target_os = "android", test))]
+pub mod android_back;
+#[cfg(any(target_os = "android", test))]
 pub mod android_mouse;
 #[cfg(any(target_os = "android", test))]
 pub mod android_stylus;

@@ -430,6 +430,22 @@ MotionEvent button; those pulses latch the next contact as a pan. The module is
 `src/app/input/android_stylus.rs`; `android_mouse.rs` keeps the mouse and
 touchpad translation.
 
+## Back key
+
+In a match, BACK is the Escape key: it opens the pause menu, closes a menu that
+is already open, and is the credits roll's Escape where that screen is up. It
+never carries a request into the next match. Outside a match BACK keeps the
+system meaning (leave the page, then the task), so the activity finishes exactly
+as it did before.
+
+`VeraActivity` asks `nativeBackPressed()` from an `OnBackPressedCallback` before
+it finishes: `app::input::android_back` answers true only while a match is up,
+the frame pump turns that press into the Escape edge (`App::android_back_in_game`
+in `src/app/handler.rs`), and the callback falls through to the system when the
+answer is false. The manifest sets `enableOnBackInvokedCallback` so the same
+callback serves the predictive-back gesture on Android 13+; the pump drops a
+press whose match has ended in the meantime.
+
 ## Touch chat
 
 With [Touch Controls](#touch-controls) on, tap **Chat**, type a line and tap

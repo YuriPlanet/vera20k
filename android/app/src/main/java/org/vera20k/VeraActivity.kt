@@ -31,6 +31,7 @@ import android.view.inputmethod.InputMethodManager
 import com.google.androidgamesdk.GameActivity
 import android.app.ProgressDialog
 import android.content.DialogInterface
+import androidx.activity.OnBackPressedCallback
 import androidx.core.content.FileProvider
 import java.io.BufferedOutputStream
 import java.io.File
@@ -113,6 +114,22 @@ class VeraActivity : GameActivity() {
             EditorInfo.IME_FLAG_NO_FULLSCREEN,
         )
         super.onCreate(savedInstanceState)
+        // BACK in a match is the Escape key (the pause menu's key). Everywhere
+        // else the activity keeps the system's back and finishes as it always
+        // did, which is why the native answer decides whether to consume it.
+        // The dispatcher covers the key on API 26-32 and the predictive-back
+        // gesture on API 33+ (`enableOnBackInvokedCallback` in the manifest).
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    if (nativeBackPressed()) return
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    isEnabled = true
+                }
+            },
+        )
         window.decorView.setOnApplyWindowInsetsListener { _, insets ->
             updateDisplayInsets(insets)
             insets
@@ -525,6 +542,12 @@ class VeraActivity : GameActivity() {
     private external fun nativePencilAssist(eventTime: Long)
 
     private external fun nativePencilHold(x: Float, y: Float, eventTime: Long)
+
+    /**
+     * BACK, asked before the activity finishes: true when a match takes the
+     * press as its Escape key, false when the system keeps it.
+     */
+    private external fun nativeBackPressed(): Boolean
 
     private external fun nativeMouseEvent(
         deviceId: Int,
