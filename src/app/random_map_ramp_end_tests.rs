@@ -46,13 +46,12 @@ fn retail_generation_inputs(
     )
     .expect("retail Generate assets");
     let audio = crate::rules::audio_sources::AudioDefinitions::select(&assets);
-    let (_, _, rules) = crate::rules::retail_sources::load_startup_rules(
+    let rules = crate::rules::retail_sources::load_startup_rules(
         &assets,
         std::sync::Arc::clone(audio.sounds()),
         std::sync::Arc::clone(audio.eva()),
     )
-    .expect("retail Generate rules")
-    .into_parts();
+    .expect("retail Generate rules");
     let prepared = prepare_random_map_generation(
         &mut assets,
         options,

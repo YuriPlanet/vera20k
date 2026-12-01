@@ -992,9 +992,8 @@ fn ini_directives_reach_the_existing_ordered_type_processor_and_fixed_art() {
         } else {
             crate::assets::asset_manager::AssetManager::from_loose_root_for_test(dir.path())
         };
-        let (_, _, mut owner) = load_startup_rules(&assets, Default::default(), Default::default())
-            .unwrap()
-            .into_parts();
+        let mut owner =
+            load_startup_rules(&assets, Default::default(), Default::default()).unwrap();
         let mode = select_mode_ini(&assets, Some("mode.ini")).unwrap();
         let loaded = owner
             .load_scenario(

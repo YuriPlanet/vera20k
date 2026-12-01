@@ -600,13 +600,12 @@ fn load_with_inputs(
     let native_rules_owner = if let Some(owner) = process_rules {
         owner
     } else {
-        let (_, _, owner) = crate::rules::retail_sources::load_startup_rules(
+        let owner = crate::rules::retail_sources::load_startup_rules(
             &assets,
             std::sync::Arc::clone(audio_definitions.sounds()),
             std::sync::Arc::clone(audio_definitions.eva()),
         )
-        .ok_or_else(|| "load native startup rules".to_string())?
-        .into_parts();
+        .ok_or_else(|| "load native startup rules".to_string())?;
         cold_rules_owner = owner;
         &mut cold_rules_owner
     };

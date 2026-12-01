@@ -4596,13 +4596,12 @@ mod random_map_retail_tests {
                 let mut asset_manager = AssetManager::new(&ra2, MediaArchiveMode::STOCK_DIGITAL)
                     .expect("AssetManager::new");
                 let audio = crate::rules::audio_sources::AudioDefinitions::select(&asset_manager);
-                let (_, _, mut native_rules) = crate::rules::retail_sources::load_startup_rules(
+                let mut native_rules = crate::rules::retail_sources::load_startup_rules(
                     &asset_manager,
                     std::sync::Arc::clone(audio.sounds()),
                     std::sync::Arc::clone(audio.eva()),
                 )
-                .expect("retail startup Rules")
-                .into_parts();
+                .expect("retail startup Rules");
                 let initial = load_map_initial_with_assets(
                     seed_dir,
                     &mut asset_manager,

@@ -25,13 +25,12 @@ pub(super) fn run(args: &Args) -> Result<(), String> {
     let assets = AssetManager::new(&args.ra2_dir, MediaArchiveMode::STOCK_DIGITAL)
         .map_err(|error| error.to_string())?;
     let audio = vera20k_core::rules::audio_sources::AudioDefinitions::select(&assets);
-    let (_, _, mut owner) = vera20k_core::rules::retail_sources::load_startup_rules(
+    let mut owner = vera20k_core::rules::retail_sources::load_startup_rules(
         &assets,
         std::sync::Arc::clone(audio.sounds()),
         std::sync::Arc::clone(audio.eva()),
     )
-    .ok_or("retail startup Rules unavailable")?
-    .into_parts();
+    .ok_or("retail startup Rules unavailable")?;
     let mut history = Vec::new();
     for map in &args.prior_maps {
         let mut scene = load(
