@@ -781,10 +781,15 @@ fn prune_old_segments(replays_dir: &Path, keep: usize, keep_plain: usize) {
         if index < delete_from || index >= archive_until {
             continue;
         }
-        if path.extension().is_some_and(|extension| extension == "json")
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "json")
             && let Err(error) = crate::util::gzip::gzip_file(path)
         {
-            log::warn!("Could not archive diagnostic log {}: {error}", path.display());
+            log::warn!(
+                "Could not archive diagnostic log {}: {error}",
+                path.display()
+            );
         }
     }
     for (_, path) in &segments[..delete_from] {
