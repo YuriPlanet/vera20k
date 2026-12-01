@@ -1,6 +1,7 @@
 //! First port milestone: run the production core on Horizon before the desktop UI.
 
 mod input;
+mod gamepad;
 #[cfg(all(any(target_os = "horizon", test), not(feature = "client")))]
 mod match_runtime;
 
