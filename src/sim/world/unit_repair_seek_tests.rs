@@ -1142,30 +1142,22 @@ fn the_production_frame_sends_a_damaged_computer_tank_to_its_depot() {
     assert!(heads_for(&sim, tank, depot));
 }
 
-/// Mission_Repair as the Foot mission dispatch runs it: the handler, the
-/// idle entry it left, then the rate it answers.
+/// Mission_Repair through the Foot mission dispatch (`MissionClass::AI`):
+/// the handler, the idle entry it may leave, then the delay its dispatch
+/// timer takes.
 fn mission_repair(sim: &mut Simulation, id: u64, rules: &RuleSet) -> i32 {
-    match unit_mission_repair(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.production,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.house_alliances,
-        &mut sim.lifecycle_test_events,
-        &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
-        &sim.ares_tunnels,
+    crate::sim::world::dispatch_foot_mission(
+        sim,
         id,
         rules,
-    ) {
-        std::ops::ControlFlow::Break(delay) => delay,
-        std::ops::ControlFlow::Continue(()) => {
-            sim.apply_call_follow_ups_for_test(rules);
-            super::unit_mission_repair_rate(&sim.substrate.entities, id, rules)
-        }
-    }
+        &mut crate::sim::world::ObjectAiCtx::default(),
+    )
+    .unwrap();
+    sim.substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .mission
+        .dispatch_timer()
+        .delay()
 }

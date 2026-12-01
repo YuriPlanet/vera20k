@@ -48,7 +48,7 @@ use std::ops::ControlFlow;
 
 /// The rest of `UnitClass::Mission_Repair @ 0x00740EF0` with no accepted
 /// HELLO, after its world caller applied the idle entry the handler left
-/// ([`Simulation::unit_mission_repair`]): the current mission's unjittered
+/// ([`unit_mission_repair`]): the current mission's unjittered
 /// rate.
 pub(crate) fn unit_mission_repair_rate(entities: &EntityStore, id: u64, rules: &RuleSet) -> i32 {
     let mission = entities

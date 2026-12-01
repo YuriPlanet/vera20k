@@ -679,7 +679,7 @@ pub(crate) fn foot_enter_bio_reactor(
 }
 
 /// `FootClass::EnterBattleBunker @ 0x004DFCB0`. The house's occupiable
-/// buildings (House+0xE0, [`Self::house_occupiables`]) are walked from
+/// buildings (House+0xE0, [`house_occupiables`]) are walked from
 /// the last ([`pick_nearest_admitted`]); a nearer one is asked
 /// `BuildingClass::CanBeOccupiedBy` with the Foot when it is infantry,
 /// else NULL, which refuses

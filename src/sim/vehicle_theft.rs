@@ -715,6 +715,27 @@ mod tests {
     use super::*;
     use crate::sim::{house_state::HouseState, world::FrameEffects};
 
+    /// The Ares vehicle seek as its callers run it: the seek, then the notes
+    /// it left.
+    fn vehicle_seek(sim: &mut Simulation, rules: &RuleSet, driver: u64) -> bool {
+        let found = ares_enter_nearest_vehicle(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            driver,
+            rules,
+        );
+        sim.apply_call_follow_ups_for_test(rules);
+        found
+    }
+
     #[test]
     fn ares_vehicle_capture_admission_distinguishes_theft_and_civilian_driving() {
         let _ares = crate::rules::ares_switch::read_ares_way(true);
@@ -845,21 +866,7 @@ mod tests {
             ),
             None
         );
-        assert!(ares_enter_nearest_vehicle(
-            &mut sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            &sim.substrate.voxel_anims,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.house_alliances,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-            driver,
-            &rules
-        ));
-        sim.apply_call_follow_ups_for_test(&rules);
+        assert!(vehicle_seek(&mut sim, &rules, driver));
         let seeking = sim.substrate.entities.get(driver).unwrap();
         assert_eq!(
             seeking.navigation.nav_com(),
@@ -921,20 +928,7 @@ mod tests {
             ),
             None
         );
-        assert!(!ares_enter_nearest_vehicle(
-            &mut sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            &sim.substrate.voxel_anims,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.house_alliances,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-            driver,
-            &rules
-        ));
+        assert!(!vehicle_seek(&mut sim, &rules, driver));
         let stopped = sim.substrate.entities.get(driver).unwrap();
         assert!(
             !stopped

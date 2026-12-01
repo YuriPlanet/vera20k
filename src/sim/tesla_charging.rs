@@ -68,7 +68,7 @@ impl TeslaCharger {
     }
 
     /// The adjacency scan took a coil
-    /// ([`Simulation::acquire_adjacent_tesla_coil`]).
+    /// ([`acquire_adjacent_tesla_coil`]).
     pub(crate) fn engage(&mut self) {
         self.active = true;
     }
