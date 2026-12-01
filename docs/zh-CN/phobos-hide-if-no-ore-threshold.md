@@ -18,7 +18,7 @@ HideIfNoOre=true                   ; boolean, the stock gate
 HideIfNoOre.Threshold=0            ; integer
 ```
 
-`AnimTypeExt::LoadFromINI` 将密钥读取为构造函数默认值 0 的 `Valueable<int>`，因此不存在或不可解析的值会保留早期规则层设置的内容。
+`AnimTypeExt::LoadFromINI` 将键读取为构造函数默认值 0 的 `Valueable<int>`，因此不存在或不可解析的值会保留早期规则层设置的内容。
 
 `AnimClass::AI @ 0x00423AC0` 在每次访问时从其存储的 `Location` (`+0x9C`) 重写动画的隐藏字节 (`+0x19D`)：原始版本在 `CellClass::Get_Tiberium_Value @ 0x00485020` 为零时立即将其设置，而 Phobos 的 `AnimClass_AI_Early @ 0x423B95` 则用 `value <= abs(HideIfNoOre.Threshold)` 替换该等式。绝对值是在使用时获取的，而不是在读取时获取的，因此`-60` 和`60` 的行为相似； `INT_MIN` 的本机 `abs` 溢出，并且 VERA 保持相同的补码结果。只有绘图被抑制——动画自己的人工智能、伤害和预告片工作仍在继续，就像在原版门下一样。
 

@@ -103,14 +103,14 @@ CORRECT.tritanopia   = [ 1.000000, -0.332500,  0.332500;
 | 标题 + 状态帮助 + 弹出点击 + 所选行 + 面部访问器 | `src/ui/main_menu_dialogs/options/shell.rs:1072-1080`, `:935-948`, `:981-986`, `:784-790`, `:697-700` |
 | 组合面部文本 + 开放列表行 | `src/app/frontend/skirmish_shell_render/launcher_options.rs:247-257`, `:315-332` |
 | 配置文件字段/默认/读/写 | `src/app/persistence/options_profile.rs:173-177`, `:336`, `:582-586`, `:717-796` |
-| **固定大小数组** | `options_profile.rs:363-371`：`vera: [...; 31]`，最后附加密钥 |
+| **固定大小数组** | `options_profile.rs:363-371`：`vera: [...; 31]`，最后附加键 |
 | 事件链 | `src/app/persistence/options/launcher.rs:24-66`, `:101-148`, `:157-234`; `src/app/shell_main_menu.rs:86-242` |
 | 每帧访问器 | `src/app/state.rs:62-66`（`health_bar_mode()` 是模板） |
 | 国际化 | `src/i18n/vera20k.*.ini`（10 个文件）； 7 个新按键（标签、帮助、5 行）； `VERA:` 前缀；如果一种语言缺少一种语言，`src/i18n/mod.rs:1426-1432` 就会失败 |
 
 检查代码时发现两个不明显的约束：
 
-- 将新密钥附加到`vera` 数组的**末尾**。测试 `options_profile.rs:1583-1588` 断言前十个 `[VERA]` 行是连续运行的；插入中间会破坏它。
+- 将新键附加到`vera` 数组的**末尾**。测试 `options_profile.rs:1583-1588` 断言前十个 `[VERA]` 行是连续运行的；插入中间会破坏它。
 - 将新的`Setting::List` 添加到`options.rs:2172-2238` (`every_control_is_on_exactly_one_page`) 中的`every` 数组，否则测试将失败。没有黄金配置文件；两个 `formatted_sections()` 测试从数组中得出它们的期望。
 
 将枚举放在 `src/ui/` 与 `HealthBarMode` 一起（它拥有其 i18n 标签），并将矩阵常量放在 `src/render/` 中的 pass 旁边。 `rules/` 是核心，这是纯粹的演示问题；不要在那里放桌子。为该模式保留一个所有者：配置文件字段，通过一个访问器读取每一帧。
@@ -148,7 +148,7 @@ CORRECT.tritanopia   = [ 1.000000, -0.332500,  0.332500;
 通过生产代码进行集中测试，使用边界而不是扫描：
 
 1. `Off` 不发布矩阵（跳过该过程）；没有丢失信息`correction(I, shift)`保持身份，并且三种模式中的每一种都扩展为上面编译的`CORRECT`常量，行总和等于1。纯VERA-only函数不需要本机oracle或golden。
-2. `[VERA] ColorVisionMode=` 通过`apply_ini` / `transform_settings` 往返，未知值（`7`、`-1`、非数字）钳位到`Off`，同时保留无主密钥。
+2. `[VERA] ColorVisionMode=` 通过`apply_ini` / `transform_settings` 往返，未知值（`7`、`-1`、非数字）钳位到`Off`，同时保留无主键。
 3. 组装好的WGSL（共享sRGB helpers + pass body）通过naga解析并验证；一个来源涵盖了原生和 WebGL2。
 4. 源代码防护断言每个生产 `output.present(` 路径都会调用 `encode_color_vision`，因此新的同步重绘无法默默地删除过滤器（上面的加载屏幕回归）。
 

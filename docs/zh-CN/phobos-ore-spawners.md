@@ -22,7 +22,7 @@ SpawnsTiberium.CellsPerAnim=1      ; integer or min,max
 SpawnsTiberium.Particle=           ; ParticleType
 ```
 
-`TerrainTypeExt::LoadFromINI` 挂在 `TerrainTypeClass_LoadFromINI @ 0x0071E0A6` 上，每个 `TerrainTypeClass::ReadINI @ 0x0071DEA0` 遍历的末尾，并且每个 `Valueable` 读取都保留在其密钥不存在或无法解析时给出的字段。因此，后面的规则、模式或地层仅覆盖其命名的键。 `GrowthStage=`和`CellsPerAnim=`是`PartialVector2D<int>`：读取器最多扫描两个逗号分隔的整数并记录它得到了多少个，因此`4,8`是包含范围`4..=8`并且是单值拼写，反向对或两端相等的对是一个不绘制任何内容的固定值。较长的列表不是选择集——第三个值及之后的值永远不会被读取。
+`TerrainTypeExt::LoadFromINI` 挂在 `TerrainTypeClass_LoadFromINI @ 0x0071E0A6` 上，每个 `TerrainTypeClass::ReadINI @ 0x0071DEA0` 遍历的末尾，并且每个 `Valueable` 读取都保留在其键不存在或无法解析时给出的字段。因此，后面的规则、模式或地层仅覆盖其命名的键。 `GrowthStage=`和`CellsPerAnim=`是`PartialVector2D<int>`：读取器最多扫描两个逗号分隔的整数并记录它得到了多少个，因此`4,8`是包含范围`4..=8`并且是单值拼写，反向对或两端相等的对是一个不绘制任何内容的固定值。较长的列表不是选择集——第三个值及之后的值永远不会被读取。
 
 生成器的动画中点 (`TerrainClass_AI_Animated @ 0x0071C84D`) 绘制 `CellsPerAnim=`，然后用 `force=1` 调用 `CellClass::SpreadTiberium @ 0x00483780` 多次，并在第一次调用时停止，不会产生任何东西。两个 Phobos 钩子改变了这个调用：
 

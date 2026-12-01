@@ -65,7 +65,7 @@ Vehicles=TRUCKA,TRUCKB,COP,EUROC,SUVW,SUVB,FTRK,AMBU
 ## VERA20K 拥有它的地方
 
 - `map/rmg/phases/urban_areas.rs` 端口 gamemd 的城市遍历，原版生成从不调用：`0x005A5020`（驱动程序）、`0x005A5360`（区域增长）、`0x005A7640`（边界）、`0x005A5B50`（道路，包括 `0x005A6D80`、`0x005A7070`、`0x005A76E0` 和 `Tile_Is_Median @ 0x00486730`）、`0x005A6510`（结构）、 `0x005A6920`（脚），`0x005A78D0` 和`0x005A7B40`（广场）。 `AreaIsPavedClear @ 0x005A7250` 的覆盖字节位于`phases/area.rs` 中。
-- 城市交换机是`RmgOptions::urban_areas`，写入种子为`UrbanAreas=`（VERA密钥），因此启动再生和每个网络对等点都会生成相同的地图。没有密钥的种子需要`GenerateUrbanAreas=`。
+- 城市交换机是`RmgOptions::urban_areas`，写入种子为`UrbanAreas=`（VERA键），因此启动再生和每个网络对等点都会生成相同的地图。没有键的种子需要`GenerateUrbanAreas=`。
 - 城市建筑、步兵和车辆在桥梁小屋和科技建筑之后作为中立实体被排放；每个构造函数都是一个 `RmgConstructionPhase::UrbanAreas` 跟踪行，作为一个场景单词回放。他们遵循 VERA 自己的城镇（`phases/urban.rs`、`VeraUrban=`），这是一个可能在同一张地图上运行的单独扩展。
 - `rules/native_processing.rs` `registers_urban_type` 回答类型查找； `rmg/tech_catalog.rs` `resolve_ares_urban` 解析了这些列表，其中有来自艺术 `Foundation=` 的足迹，如科技大楼。
 - 该对话框的城市区域框是位于 Ares 资源矩形的`RandomMapSetupControl::UrbanAreas5000`，以及`GUI:UrbanAreas` 和`STT:RMGUrbanAreas`。 VERA 的高级视图将其第七个滑块放在那里，因此该框仅显示在基本视图中。
@@ -78,5 +78,5 @@ Vehicles=TRUCKA,TRUCKB,COP,EUROC,SUVW,SUVB,FTRK,AMBU
 - 至于科技建筑（Generate 持有 ScenarioInit），建筑和步行 `Put` 会在本地大门之后成功。脚在单位中心 `Put` 使用的子单位 0 处发射。
 - 结构门读取开始前最后一次完全重新计算的岩石地类型；后来的邮票不会刷新它，就像原生的那样。
 - 该复选框被绘制为 shell 的所有者绘制复选框； Ares 的对话框资源需要一个平面 Win32 框 (`BS_AUTOCHECKBOX | BS_FLAT`)。与本机一样，切换它既不会重新滚动也不会使预览无效，因此切换后使用地图会保留之前的预览，同时启动会使用新值重新生成。
-- Native Ares 保持切换进程是全局的，因此它的网络对等体可以不同意； VERA 的种子密钥使它们保持同步，有效的网络摘要 (`map::source::effective_network_map_digest`) 覆盖了它。
+- Native Ares 保持切换进程是全局的，因此它的网络对等体可以不同意； VERA 的种子键使它们保持同步，有效的网络摘要 (`map::source::effective_network_map_digest`) 覆盖了它。
 - 就建筑物而言，城市步行建设者每人收取一个场景词（TechnoClass `0x006F3254`）。步兵（`0x00517A50`、`0x00517CC0`）、单位（`0x007353C0` 及其直接被调用者）和步兵（`0x004D31E0`）构造函数不绘制任何其他内容；未跟踪脚 `Put` 路径（`0x0051DFF0`、`0x004D7170`）进行平局。

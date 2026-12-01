@@ -8,14 +8,14 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-每个构建都会读取 Phobos 的规则密钥； mod、模式或地图可以设置它。默认为`no`。
+每个构建都会读取 Phobos 的规则键； mod、模式或地图可以设置它。默认为`no`。
 
 ```ini
 [General]
 BuildingProductionQueue=no ; boolean
 ```
 
-玩家可以通过“选项”中的“**游戏玩法→构建生产队列**”（`VERA.INI` 中的`[VERA] BuildingProductionQueue=yes`）将其打开。该框是一个规则开关，因为地形变形是（`rules/personal_rules.rs`）：下一个离线场景的根得到`[General] BuildingProductionQueue=yes`，因此模拟、保存、回放和规则散列都读取相同的值，并且匹配保持其开始的值。网络房间改为玩主机的盒子（`HostRules`、[room rules](Networking.md#room-rules)），主机也可以在房间的游戏选项中勾选；启动器的网络匹配 (`tools/spawn`) 没有主机，无需主机即可进行游戏。密钥是在 `phobos_read` 外部读取的，因此盒子不会打开 Phobos 的其余部分。
+玩家可以通过“选项”中的“**游戏玩法→构建生产队列**”（`VERA.INI` 中的`[VERA] BuildingProductionQueue=yes`）将其打开。该框是一个规则开关，因为地形变形是（`rules/personal_rules.rs`）：下一个离线场景的根得到`[General] BuildingProductionQueue=yes`，因此模拟、保存、回放和规则散列都读取相同的值，并且匹配保持其开始的值。网络房间改为玩主机的盒子（`HostRules`、[room rules](Networking.md#room-rules)），主机也可以在房间的游戏选项中勾选；启动器的网络匹配 (`tools/spawn`) 没有主机，无需主机即可进行游戏。键是在 `phobos_read` 外部读取的，因此盒子不会打开 Phobos 的其余部分。
 
 打开开关后，BuildingType 图标压机会附加到类别工厂正在运行或已完成的产品后面，而不是被丢弃或替换所持有的建筑物。排队建筑物的建造仅在当前已完成的建筑物放置后开始。当启用 `[VERA] ShiftQueue=` 时，VERA 现有的 Shift-Click 批处理队列也可能会附加多个构建副本。
 

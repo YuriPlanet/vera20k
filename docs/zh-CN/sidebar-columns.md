@@ -10,7 +10,7 @@ lang: zh-CN
 
 `[VERA] SidebarColumns=` 选择侧边栏行保存的构建图片数量。 gamemd 放置两个（GetVisibleSlotCount `0x006AC430` 计数 `2 * rows`），VERA 可以通过缩小单元格在同一个 168 像素侧边栏中放置三到五个。这是一种 VERA 显示模式：`sim/` 从不读取它，因此保存、回放、网络同步和 AI 不受影响。
 
-在**选项→界面→侧边栏**中设置。立即应用，并在`VERA.INI`中保存为`[VERA] SidebarColumns=`；配置文件编写器再次将密钥与其他 `[VERA]` 值一起存储，并且直接编辑文件也可以。
+在**选项→界面→侧边栏**中设置。立即应用，并在`VERA.INI`中保存为`[VERA] SidebarColumns=`；配置文件编写器再次将键与其他 `[VERA]` 值一起存储，并且直接编辑文件也可以。
 
 |价值|专栏 |
 |---|---|

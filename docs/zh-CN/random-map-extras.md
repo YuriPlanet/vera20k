@@ -113,7 +113,7 @@ ToxicHaze=70,80,120,60
 - `src/map/rmg/tech_catalog.rs`：将模组的平民、动物和可建造单位从规则解析到生成滑块从中提取的目录中。
 - `src/map/rmg/build.rs`（`war_damage`、`apply_derelicts_and_damage`）和`src/map/rmg/settings.rs`（情绪）。
 - `src/map/rmg/phases/tech_buildings.rs`：原创技术展示位置。科技建筑滑块添加到`embellish.rs` 中。
-- `src/map/rmg/options.rs`：`.SED` 密钥和共享代码。
+- `src/map/rmg/options.rs`：`.SED` 键和共享代码。
 - `src/ui/skirmish_shell/layout.rs` 和`state/random_map_setup.rs`：高级行及其滚动条。
 - `src/ui/skirmish_shell/state/random_map_extras.rs`：附加视图。
 - `src/app/os_clipboard.rs`：剪贴板。

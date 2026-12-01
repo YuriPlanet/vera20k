@@ -21,7 +21,7 @@ lang: zh-CN
 
 ## 残差
 
-- **R1，Ares 战役菜单配置。** 触发器：uimd.ini `[UISettings]` `CampaignList`、`CampaignListSize`、`ShowSummary`、`ShowDebugCampaigns`、`Campaign1` 到 `Campaign4` 以及 `.Image`、`.Palette`、`.Subline`、`.Tooltip` 和规则战役密钥`DebugOnly`、`HoverSound`、`Summary`。效果：最多四个带有自己的艺术、标题和战役的徽章（Ares默认为盟军和苏联，如引擎中所示，徽章击中区域的宽度为五分之四），或者每个战役的列表，带有摘要、悬停声音和播放按钮。为什么开放：它需要一个uimd.ini `[UISettings]` 阅读器、一个活动扩展、四个标志的 shell 状态（`CampaignSide` 通过七个文件有两个固定变体，包括捕获诊断）和一个列表页面；目前还不存在。
+- **R1，Ares 战役菜单配置。** 触发器：uimd.ini `[UISettings]` `CampaignList`、`CampaignListSize`、`ShowSummary`、`ShowDebugCampaigns`、`Campaign1` 到 `Campaign4` 以及 `.Image`、`.Palette`、`.Subline`、`.Tooltip` 和规则战役键`DebugOnly`、`HoverSound`、`Summary`。效果：最多四个带有自己的艺术、标题和战役的徽章（Ares默认为盟军和苏联，如引擎中所示，徽章击中区域的宽度为五分之四），或者每个战役的列表，带有摘要、悬停声音和播放按钮。为什么开放：它需要一个uimd.ini `[UISettings]` 阅读器、一个活动扩展、四个标志的 shell 状态（`CampaignSide` 通过七个文件有两个固定变体，包括捕获诊断）和一个列表页面；目前还不存在。
 - **R2，无限的玩家颜色。** 触发：uimd.ini `[Colors]` `Count` 以上 8 个（最多 16 个）、`Slot%d.ColorScheme`、`.Tooltip`、`.DisplayColor` 和 `Observer.*` 键。效果：大厅提供按方案名称选择的`Count`颜色，从`Count`中随机抽取颜色，观察者采用颜色`Count`，`SessionClass`按名称将颜色槽映射到`[Colors]`方案。为什么打开：不存在uimd.ini阅读器，并且引擎自己的列表与Ares的编号不同。 VERA 的大厅从规则 `[SkirmishColors]` ([lobby player colours](skirmish-colors.md)) 中列出最多三十种颜色：前八种保留优先级 0..=7，观察者保留 8，其他采用 9..=30，并且随机颜色保留在前八种，而一种是空闲的。 Ares 将其插槽编号为 0..`Count`-1，为观察者提供 `Count` 并从所有插槽中绘制随机颜色。如果没有 uimd.ini `[Colors]` 部分，Ares 的默认值等于引擎的前八种颜色，下面的每个颜色行都适用它们。
 
 ## 处置

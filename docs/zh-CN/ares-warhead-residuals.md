@@ -41,7 +41,7 @@ DontScore=yes              ; ... as does any DontScore/Insignificant type
 | （助手） | `10062650` | EMPulse::DisableEMPEffect2 | 移植：生成和从属更新；它的脚恢复是EMP尾部的主人 |
 | （助手） | `10063070` | EMPulse::updateSpawnManager | 移植 |
 | `6EB432` | `1003A180` | TeamClass_AttackedBy_Retaliate | 移植 |
-| `506306` | `10023860` | HouseClass_FindPlaceToBuild_Evaluate | 移植（没有 Ares 的游戏保留 `CloakGenerator=` 的普通密钥） |
+| `506306` | `10023860` | HouseClass_FindPlaceToBuild_Evaluate | 移植（没有 Ares 的游戏保留 `CloakGenerator=` 的普通键） |
 | `4D98C0` | `10049080` | FootClass_Destroyed | 脚类_毁坏移植 |
 | `44D760` | `10013F10` | BuildingClass_Destroyed_UnitLost | 移植 |
 | `44266B` | `10014520` | BuildingClass_ReceiveDamage_Destroyed | BuildingClass_ReceiveDamage_Destroyed移植 |

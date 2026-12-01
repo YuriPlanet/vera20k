@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-使用`--features phobos`构建并设置`[General] SkirmishUnlimitedColors=yes`，让生成器将任何`[Colors]`条目作为玩家颜色。该功能是 Phobos `Phobos.INI.cpp`，在 `0x0052D21F`（6 个字节）处挂钩 `InitRules_ThingsThatShouldntBeSerailized`，它使用 `CCINIClass::ReadBool` 读取密钥，然后为剩下的过程修补 `Game_GetLinkedColor` (`0x0069A310`)。
+使用`--features phobos`构建并设置`[General] SkirmishUnlimitedColors=yes`，让生成器将任何`[Colors]`条目作为玩家颜色。该功能是 Phobos `Phobos.INI.cpp`，在 `0x0052D21F`（6 个字节）处挂钩 `InitRules_ThingsThatShouldntBeSerailized`，它使用 `CCINIClass::ReadBool` 读取键，然后为剩下的过程修补 `Game_GetLinkedColor` (`0x0069A310`)。
 
 ```ini
 [General]
@@ -43,8 +43,8 @@ inc eax
 ## 残差
 
 - 遭遇战外壳在此模式下列出了 YR 的八种下拉颜色；该功能仅更改接收到的索引的解析方式，如 Phobos 文档。 VERA 的 [extra lobby colours](skirmish-colors.md) 不会在键打开的情况下列出，因为钩子为每个索引赋予了自己的含义。
-- 保存记录玩家优先级，而不是模式。加载在其他设置下使用该功能进行的保存会重新解析优先级，这与在会话之间编辑密钥的行为相同。
+- 保存记录玩家优先级，而不是模式。加载在其他设置下使用该功能进行的保存会重新解析优先级，这与在会话之间编辑键的行为相同。
 - `-2` 是大厅的随机/观察者标记，而不是条目：挂钩为其返回 `-3`，这不会寻址 `[Colors]` 条目。 VERA 将其固定在条目 0，其中未触及的启动器路径将使观察者采用默认方案。
 - 超过 `[Colors]` 末尾的索引会回退到默认方案斜坡，而不是像本机数组那样读取列表。
 - 原版（非`phobos`）构建采用YR的八个优先级和VERA的额外大厅颜色从spawn.ini（[skirmish colours](skirmish-colors.md)）9到30，并拒绝8，观察者的以及超过30的任何颜色。
-- VERA从每个场景的分层规则中读取密钥； Phobos 在启动时从 RULESMD.INI 中读取一次（`0x0052D21F`），因此只有在 VERA 中模式或映射 INI 才能更改它。
+- VERA从每个场景的分层规则中读取键； Phobos 在启动时从 RULESMD.INI 中读取一次（`0x0052D21F`），因此只有在 VERA 中模式或映射 INI 才能更改它。

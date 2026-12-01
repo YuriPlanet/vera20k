@@ -37,7 +37,7 @@ Ares hook715857 在 715876 处恢复，消除了原来的成功组限制，而�
 执行结果必须单独报告；以下是回归覆盖范围，而不是全场景原版/原生像素平价认证。
 
 - `ares_palette_requests_use_retained_names_and_resolve_each_loaded_group`：生产规则层和固定 ART、空的最终图像调色板保留、单独的成功文件、丢失文件和功能禁用的准入。
-- `building_palette_groups_survive_refresh_and_palette_texture_growth`：使用生产读取器、图集和批处理着色器忽略 GPU 回归。它加载后期的第二个主体/MAKE 对，缺少文件和 TerrainPalette，增长真实的图集行纹理，然后绘制源行超过 255 的真实精灵（第二个自定义调色板打开，TerrainPalette 关闭）。 GPU 读回将其与低行的相同生产精灵进行比较； OFF 还断言第二个主体重用已经驻留的 Unit 后备行。重新绑定后还会绘制保留的旧页面并与新图集进行比较。使用相同的 SHP 和阵营但不同组的幸存动画在快照往返后请求单独的密钥，在没有任何捐赠者建筑物的情况下刷新，并根据各自的调色板行进行绘制。此测试需要 wgpu 适配器和显式 `--ignored` 执行。
+- `building_palette_groups_survive_refresh_and_palette_texture_growth`：使用生产读取器、图集和批处理着色器忽略 GPU 回归。它加载后期的第二个主体/MAKE 对，缺少文件和 TerrainPalette，增长真实的图集行纹理，然后绘制源行超过 255 的真实精灵（第二个自定义调色板打开，TerrainPalette 关闭）。 GPU 读回将其与低行的相同生产精灵进行比较； OFF 还断言第二个主体重用已经驻留的 Unit 后备行。重新绑定后还会绘制保留的旧页面并与新图集进行比较。使用相同的 SHP 和阵营但不同组的幸存动画在快照往返后请求单独的键，在没有任何捐赠者建筑物的情况下刷新，并根据各自的调色板行进行绘制。此测试需要 wgpu 适配器和显式 `--ignored` 执行。
 - 现有的达到绑定和丢失文件回归仍然是控制。 `a_custom_palette_building_gives_its_destroy_anim_the_palette_scheme` 和 `palette_binding_failed_request_does_not_shadow_or_inherit_loaded_group` 保留原版行为 OFF 并断言无条件 Ares 赋值 ON。 `destroy_anim_retains_each_loaded_palette_and_house_fallback_after_save` 使用真正的致命接收器和源退休、不同的组、丢失的文件、普通建筑、TerrainPalette、资源哈希和序列化。 `retail_statue_bakes_against_the_theater_lib_palette` 检查现有原版资源路径并需要本地原版资产。
 
 MAKE 覆盖范围使用通用合成资源。没有特定 mod 的资产、加载程序特殊情况、客户端配置或路径是此功能的一部分。

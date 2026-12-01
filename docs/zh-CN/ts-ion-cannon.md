@@ -34,7 +34,7 @@ IonCannonDamage=751
 IonCannonWarhead=IonCannonWH
 ```
 
-- 类型的键只能从列出该类型的文件以及该类型之后读取的文件中读取，顺序为 RULESMD、模式 INI、映射。列出 `IonCannonSpecial` 的 mod 的 RULESMD.INI 获取原版密钥。列出它的地图必须给出`Type=IonCannon`、`Action=IonCannon` 以及其余部分；没有它们，该类型就没有`Type=`，并且它的图标什么也不做。
+- 类型的键只能从列出该类型的文件以及该类型之后读取的文件中读取，顺序为 RULESMD、模式 INI、映射。列出 `IonCannonSpecial` 的 mod 的 RULESMD.INI 获取原版键。列出它的地图必须给出`Type=IonCannon`、`Action=IonCannon` 以及其余部分；没有它们，该类型就没有`Type=`，并且它的图标什么也不做。
 - 玩家点击图标，然后点击一个单元格。爆炸落在该牢房的中心，即其水平高度；斜坡不会升高它。它与触发动作具有相同的爆炸效果：环和光束、`IonCannonDamage=` 和 `IonCannonWarhead=`（首先在桥面上，然后是地面）、闪光以及使附近单位晃动 79 帧的涟漪。
 - 使用`Action=IonCannon`。如果没有 Ares，单击会发射第一个与 `Action=` 匹配的超级武器，因此另一个超级武器使用的操作（例如 `Nuke`）会发射该超级武器；Ares游戏发射武装型。如果没有目标操作，图标会立即在单元格 0,0 处触发。
 - 它在开火时不会播放任何声音，也不会播放 EVA 线，就像《Firestorm》中那样。

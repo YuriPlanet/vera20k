@@ -37,6 +37,6 @@ VeraX 不捆绑第三方二进制文件或源代码。其想法和相关演示�
 
 ## 命名空间
 
-`--features verax` 编译`rules::VERAX_ENABLED`。仅 VeraX 的读者在 `#[cfg(feature = "verax")]` 下获取密钥和命令。 AutoLoad的分布和范围是VeraX输入策略；其普通的输入命令和登机入场重用本地派生的发动机所有者（`FootClass::ClickedAction``0x004D74E0`，`UnitClass::Receive_Radio``0x00737430`）。 VeraX 与其他扩展正交：它与每个版本都拥有的 Ares 结合 ([Ares](ares.md))，并与 `phobos` 和 `npatch` (`--features phobos,npatch,verax`) 结合。两个扩展接触一个本机站点的兼容性规则和模式位于 [NPatch compatibility](npatch.md#cross-extension-compatibility) 中。
+`--features verax` 编译`rules::VERAX_ENABLED`。仅 VeraX 的读者在 `#[cfg(feature = "verax")]` 下获取键和命令。 AutoLoad的分布和范围是VeraX输入策略；其普通的输入命令和登机入场重用本地派生的发动机所有者（`FootClass::ClickedAction``0x004D74E0`，`UnitClass::Receive_Radio``0x00737430`）。 VeraX 与其他扩展正交：它与每个版本都拥有的 Ares 结合 ([Ares](ares.md))，并与 `phobos` 和 `npatch` (`--features phobos,npatch,verax`) 结合。两个扩展接触一个本机站点的兼容性规则和模式位于 [NPatch compatibility](npatch.md#cross-extension-compatibility) 中。
 
 简体中文：[扩展支持与原作者](../zh-CN/credits.md)。

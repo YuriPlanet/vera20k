@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-Ares 3.0 在 gamemd 分配 UnitTab 的位置注册其键盘命令（CommandClassCallback_Register、hook `0x533058`、Ares.dll `10002A80`、`Ares.Commands.cpp`），按以下顺序：AIControl（仅适用于 `-AI-CONTROL`）、MapSnapshot、DumpTypes、DumpMemory、DumpAIBasePlan、FPSCounter 和 TogglePower。 VERA 将它们注册在其命令列表 (`app::input::hotkeys::catalog`) 中的同一位置，并在 Ares 演奏时在键盘页面上列出它们。它们的名称、类别和描述来自 CSF（`TXT_TOGGLE_POWER`、`TXT_INTERFACE`、`TXT_TOGGLE_POWER_DESC`、...）。没有一个有默认密钥。
+Ares 3.0 在 gamemd 分配 UnitTab 的位置注册其键盘命令（CommandClassCallback_Register、hook `0x533058`、Ares.dll `10002A80`、`Ares.Commands.cpp`），按以下顺序：AIControl（仅适用于 `-AI-CONTROL`）、MapSnapshot、DumpTypes、DumpMemory、DumpAIBasePlan、FPSCounter 和 TogglePower。 VERA 将它们注册在其命令列表 (`app::input::hotkeys::catalog`) 中的同一位置，并在 Ares 演奏时在键盘页面上列出它们。它们的名称、类别和描述来自 CSF（`TXT_TOGGLE_POWER`、`TXT_INTERFACE`、`TXT_TOGGLE_POWER_DESC`、...）。没有一个有默认键。
 
 ## FPSCounter 和发行说明
 

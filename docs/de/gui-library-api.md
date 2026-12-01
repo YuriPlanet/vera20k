@@ -640,7 +640,7 @@ pub enum ActivateOn { Release, Press }
 ### 8.6 `InputResult` und Hierarchie
 
 - `input()` gibt `consumed` zurück.
-- Host-Regeln (§14.2): Von der Bibliothek verbrauchte Ereignisse werden nicht mehr an den Spiel-Hotkey weitergeleitet; Nicht verbrauchte Ereignisse kommen ins Spiel.
+- Host-Regeln (§14.2): Von der Bibliothek verbrauchte Ereignisse werden nicht mehr an den Spiel-Hotkey weitergeleitet; nicht verbrauchte Ereignisse kommen ins Spiel.
 - Verbrauchsregeln:
   - Maus: wird verbraucht, wenn auf einen sichtbaren und interaktiven Knoten oder ein `Modal` Dialogfeld gedrückt wird; `Popup` extern gedrückt wird nicht verbraucht (§6.4). Der Knoten von `HitTest = 0` empfängt keine Zeiger.
   - Tastatur:

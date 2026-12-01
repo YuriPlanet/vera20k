@@ -13,7 +13,7 @@ VERA20K 可以为某些 Phobos 扩展构建部分 Rust 原生支持。它不加�
 <a id="the-phobos-switch"></a>
 ## Phobos开关
 
-每个受支持的扩展都属于每个构建，发布构建也不例外，并且在其规则、模式或地图持有其键之一的游戏中生效。这样的键会为该游戏打开 Phobos，就像加载 Phobos.dll 一样，并且游戏的日志将其命名为，例如`Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`。 `AllowParallelAIQueues`（Ares也读取该内容）不会打开这两个扩展。原版数据没有这样的密钥，因此原版游戏就像原始游戏一样进行。一次保存、一次回放以及在线比赛中的每个玩家都从相同的规则、模式和地图中得出相同的答案（[Networking](Networking.md)）。已经这样生效的链：
+每个受支持的扩展都属于每个构建，发布构建也不例外，并且在其规则、模式或地图持有其键之一的游戏中生效。这样的键会为该游戏打开 Phobos，就像加载 Phobos.dll 一样，并且游戏的日志将其命名为，例如`Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`。 `AllowParallelAIQueues`（Ares也读取该内容）不会打开这两个扩展。原版数据没有这样的键，因此原版游戏就像原始游戏一样进行。一次保存、一次回放以及在线比赛中的每个玩家都从相同的规则、模式和地图中得出相同的答案（[Networking](Networking.md)）。已经这样生效的链：
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
@@ -70,7 +70,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Critical hits](phobos-critical-hit.md)（每个弹头`Crit.*`机会，额外伤害，第二弹头和动画，`ImmuneToCrit`，等级能力）
 - [Selection flash](phobos-selection-flash.md)（`[AudioVisual] SelectionFlashDuration`在`[Phobos] ShowFlashOnSelecting`后面）
 - [Semantic locomotor aliases](phobos-locomotor-aliases.md)（`Locomotor=Drive` 和带括号的 CLSID 旁边的朋友）
-- [Airstrike target eligibility](phobos-airstrike-targets.md)（每个技术类型`AllowAirstrike`，每个弹头`AirstrikeTargets`，以及非建筑物的物体目标）
+- [Airstrike target eligibility](phobos-airstrike-targets.md)（每个TechnoType`AllowAirstrike`，每个弹头`AirstrikeTargets`，以及非建筑物的物体目标）
 
 ## 原始项目和作者
 

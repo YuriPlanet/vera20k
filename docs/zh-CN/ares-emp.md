@@ -61,7 +61,7 @@ enableEMPEffect10062B40 以announceAttack10062150 结束。 Native 首先测试 
 
 ## 投入和国家所有权
 
-`RulesPassProcessor` 跨 RULESMD、可选 LANGRULE、选定模式和场景读取保留每个达到的技术类型/弹头扩展，然后将其投影到相应的不可变 `ObjectType`/`WarheadType` 中。缺少的部分会跳过遍历。 `ini_value` 拥有共享的 Ares 整数、binary64/percent、可为 null 的 bool 和 int-or-bool 阈值读取器。构造函数默认值为 Duration=0、Cap=-1、Modifier=1、Threshold=-1、未设置 ImmuneToEMP 和未设置可为 null 的 Type Sparkle。老兵和精英 EMPIMMUNE 标志在空读取时独立保留，并在非空逗号分隔读取时替换其自己的层。
+`RulesPassProcessor` 跨 RULESMD、可选 LANGRULE、选定模式和场景读取保留每个达到的TechnoType/弹头扩展，然后将其投影到相应的不可变 `ObjectType`/`WarheadType` 中。缺少的部分会跳过遍历。 `ini_value` 拥有共享的 Ares 整数、binary64/percent、可为 null 的 bool 和 int-or-bool 阈值读取器。构造函数默认值为 Duration=0、Cap=-1、Modifier=1、Threshold=-1、未设置 ImmuneToEMP 和未设置可为 null 的 Type Sparkle。老兵和精英 EMPIMMUNE 标志在空读取时独立保留，并在非空逗号分隔读取时替换其自己的层。
 
 `EMP.Sparkles` 查找现有的没有分配的 AnimType。未知或空值保留先前的绑定；明确没有人清除它。实际选择是 Warhead Sparkle，然后是可为空的 Type 覆盖，然后保留 `[General]EMPulseSparkles`。显式 null 类型覆盖会阻止回退。 General 指针使用现有的RulesClass 指针读取器/保持器。同样保留的弹头、类型和通用名称仅在游戏中以Ares方式读取时输入`effect_asset_catalog::anim_class_roots`。应用程序现有的宽容 SHP 绑定器在动画构建之前提供其物理帧边界；它的调度程序绑定集还提供渲染器的效果图集根。仅按名称存在的 ART 元数据不提供这些界限。这是新Ares生产者必需的依赖项，而不是关于主动原版 EMP 路径的声明。
 
@@ -109,4 +109,4 @@ Delivery 的掩体测试 (10062357..10062376) 可以保护 BunkerLinkedItem 为�
 
 着陆飞机的 Deactivate 达到 Fly 的 Power_Off override4CFD20：移动的飞机以 Random(20, 30) 任一方式旋转（两个场景绘制）并停止，Fly Process 在其保持离线状态时将其转动（旋转步骤 4CE5A0；`Simulation::fly_power_off`，`fly_spin_step`）。
 
-仍然打开：LaserFencePost 的栅栏部分既不会被 DisableStuff 丢弃，也不会被 EnableStuff (4533A0) 重建，因为 VERA 不会构建任何内容（触发：EMP 击中 mod 的帖子；效果：没有栅栏可掉落；频率：具有 LaserFencePost 类型的 mod）。超级遍历仍然只读取提供者自己的类型，而不是其升级的超级武器密钥（`superweapon::provided_supers` 的现有残留）。原生类型免疫扫描仪索引18/19具有合成吸气剂证据，但其生产配置含义尚未建立；共享18槽武器拥有者未扩展。本机惰性默认免疫缓存由该链上等效的不可变类型/类别决策表示，而不是作为第二个可变规则权限持久保存。原始主动原版 TS EMP 生产者的可达性未经证实，并且未声称此 Ares 扩展已修复。
+仍然打开：LaserFencePost 的栅栏部分既不会被 DisableStuff 丢弃，也不会被 EnableStuff (4533A0) 重建，因为 VERA 不会构建任何内容（触发：EMP 击中 mod 的帖子；效果：没有栅栏可掉落；频率：具有 LaserFencePost 类型的 mod）。超级遍历仍然只读取提供者自己的类型，而不是其升级的超级武器键（`superweapon::provided_supers` 的现有残留）。原生类型免疫扫描仪索引18/19具有合成吸气剂证据，但其生产配置含义尚未建立；共享18槽武器拥有者未扩展。本机惰性默认免疫缓存由该链上等效的不可变类型/类别决策表示，而不是作为第二个可变规则权限持久保存。原始主动原版 TS EMP 生产者的可达性未经证实，并且未声称此 Ares 扩展已修复。

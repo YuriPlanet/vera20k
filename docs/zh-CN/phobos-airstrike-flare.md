@@ -24,7 +24,7 @@ AirstrikeLineColor=           ; R,G,B, defaults to [AudioVisual]
 
 ## 本地站点
 
-- `TechnoClass::DrawAirstrikeFlare @ 0x00705860` 的红色到橙色色调来自 `0x00705905` 的主 `RandomRanged(190,270)`。Phobos `TechnoClass_DrawAirstrikeFlare_LineColor` (`0x007058F6`) 在`0x00705976` 继续比赛，过了那个抽签。相反，它从同一流中绘制`RandomRanged(745,1000)`，通过它缩放线条的绘图技术类型的`AirstrikeLineColor`，并保留点的未缩放颜色。它还为整条线提供其两端深度中较小的一个加上`AirstrikeLineZAdjust`，因此到较低目标的线不再被剪辑。
+- `TechnoClass::DrawAirstrikeFlare @ 0x00705860` 的红色到橙色色调来自 `0x00705905` 的主 `RandomRanged(190,270)`。Phobos `TechnoClass_DrawAirstrikeFlare_LineColor` (`0x007058F6`) 在`0x00705976` 继续比赛，过了那个抽签。相反，它从同一流中绘制`RandomRanged(745,1000)`，通过它缩放线条的绘图TechnoType的`AirstrikeLineColor`，并保留点的未缩放颜色。它还为整条线提供其两端深度中较小的一个加上`AirstrikeLineZAdjust`，因此到较低目标的线不再被剪辑。
 - 只有当目标端是较高端时（`0x0070597E`），原版业才会画出点。Phobos `TechnoClass_DrawAirstrikeFlare_DotColor` (`0x0070597A`) 总是画它。
 - 建筑物空袭目标或攻击所有者将 `TintColorAirstrike` 键入其颜色词（`BuildingClass_Draw_TintColor`、`0x0043D386`）。 Phobos 将解析后的`LaserTargetColor` 与`GeneralUtils::GetColorFromColorAdd` 进行转换，这仅保留原版的落入开关的RGB565 情况：`31,0,0` 给出`0xF800`，而不是原版的`0xFC00`。
 

@@ -19,7 +19,7 @@ lang: zh-CN
 | `ParaDrop.Aircraft=` | `GetParadropPlane @ 0x1001BCB0`（字段`+0x154`）：国家索引，除非它是`-1`（从未设置，或`none`），然后是该方的`+0x74`，然后是`PDPLANE`。 |
 | `Parachute.Anim=` | `GetParachuteAnim @ 0x1001BBC0`（字段`+0x158`）：国家动画，否则一方的吸气剂位于`0x1002E0F0`，否则文字`PARACH`。仅当该类型没有自己的降落伞时，顶篷钩才会到达它。 |
 
-每个密钥都是`Valueable`，而不是`Nullable`。不存在或为空的值会保留该字段（ReadString 返回 0），未知的类型名称也会保留该字段； `none`/`<none>` 清除飞机和座舱盖，列表值替换整个列表。没有 `<default>` 形式：将类型列表留空是推迟的事情。该块由公共国家读取器`0x1001C5D0`读取，`0x1001C530`在一次性`ParentCountry=`复制（`HouseTypeExt::InheritSettings @ 0x1001BDC0`）之后为每个INI（规则，模式和地图）运行`0x1001C530`，因此子级自己的密钥会覆盖它继承的密钥。 paradrop 发送的单位是模拟状态，因此字段在 `ares-country-paradrop-v1` 下输入保留的国家/地区扩展和状态哈希。
+每个键都是`Valueable`，而不是`Nullable`。不存在或为空的值会保留该字段（ReadString 返回 0），未知的类型名称也会保留该字段； `none`/`<none>` 清除飞机和座舱盖，列表值替换整个列表。没有 `<default>` 形式：将类型列表留空是推迟的事情。该块由公共国家读取器`0x1001C5D0`读取，`0x1001C530`在一次性`ParentCountry=`复制（`HouseTypeExt::InheritSettings @ 0x1001BDC0`）之后为每个INI（规则，模式和地图）运行`0x1001C530`，因此子级自己的键会覆盖它继承的键。 paradrop 发送的单位是模拟状态，因此字段在 `ares-country-paradrop-v1` 下输入保留的国家/地区扩展和状态哈希。
 
 ## 超级武器钥匙
 
@@ -36,7 +36,7 @@ SW_ParaDrop::LoadFromINI (`0x10073F70`) 在超级武器部分读取默认飞机 
 
 ## 消费者
 
-`[TechnoType] Parachute.Anim=`选择在国家和侧面之前掉落的步兵、车辆或飞机自己的座舱盖。 TechnoTypeExt 的构造函数将指针初始化为 null (`1003C884`)，其每层读取器 (`1003E385`、`Valueable::Read1000EB20`) 保留缺席、空和未知名称。 `none` 或`<none>` 清除指针并恢复国家/地区回退。 `ObjectClass_SpawnParachuted_Animation` 挂钩（`5F5ADD`、Ares.dll `10047C60`）替换了原版规则+BBC 加载，并使用此选择在 `5F5AE3` 处恢复。共享的 Canopy 资产闭合绑定了所有三个层以进行模拟和绘图。当类型级密钥在规则或地层中由其自身提供时，还可以启用其读取器和 Ares 行为。
+`[TechnoType] Parachute.Anim=`选择在国家和侧面之前掉落的步兵、车辆或飞机自己的座舱盖。 TechnoTypeExt 的构造函数将指针初始化为 null (`1003C884`)，其每层读取器 (`1003E385`、`Valueable::Read1000EB20`) 保留缺席、空和未知名称。 `none` 或`<none>` 清除指针并恢复国家/地区回退。 `ObjectClass_SpawnParachuted_Animation` 挂钩（`5F5ADD`、Ares.dll `10047C60`）替换了原版规则+BBC 加载，并使用此选择在 `5F5AE3` 处恢复。共享的 Canopy 资产闭合绑定了所有三个层以进行模拟和绘图。当类型级键在规则或地层中由其自身提供时，还可以启用其读取器和 Ares 行为。
 
 - `sim::superweapon::paradrop::ares_launch`（SW_ParaDrop::激活`0x10073CD0`，通过`superweapon::fire`中的Ares重定向）解析代理家族的国家、边和`[General]`列表上的超级武器飞机，以及SideExt飞机和`PDPLANE`之前的国家飞机。
 - `sim::aircraft::drop_payload` 从飞机下方的牢房中心投放一名非步兵乘客（AircraftClass_Paradrop_Units `0x10048BA0`，钩 `0x415CA6`）。

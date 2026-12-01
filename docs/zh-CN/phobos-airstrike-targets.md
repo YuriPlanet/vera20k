@@ -18,7 +18,7 @@ AllowAirstrike=               ; boolean, unset keeps the vanilla rule
 AirstrikeTargets=buildings    ; none|infantry|units|buildings|aircraft|all
 ```
 
-`AirstrikeTargets` 是一个逗号列表，不区分大小写读取并进行修剪。未指定目标的令牌会将整个密钥保留为默认值`buildings`。 `aircraft`读取`units`位：Phobos的资格测试不单独考虑飞机。
+`AirstrikeTargets` 是一个逗号列表，不区分大小写读取并进行修剪。未指定目标的令牌会将整个键保留为默认值`buildings`。 `aircraft`读取`units`位：Phobos的资格测试不单独考虑飞机。
 
 `AllowAirstrike` unset 在每个站点都保持原版规则：建筑物遵循`CanC4`，所有其他类型都是有效目标。光标对建筑物保持`InvisibleInGame` 拒绝。
 

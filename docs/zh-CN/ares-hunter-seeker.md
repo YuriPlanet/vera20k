@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-搭载 `ares.mix` 的游戏可识别 `Type=HunterSeeker` 并在每个版本中读取其扩展密钥 ([Ares](ares.md))；其他游戏没有。
+搭载 `ares.mix` 的游戏可识别 `Type=HunterSeeker` 并在每个版本中读取其扩展键 ([Ares](ares.md))；其他游戏没有。
 
 启动处理程序遵循已安装的 Ares `SW_HunterSeeker::Activate` (`0x10072850`) 及其构建回调 (`0x10072190`)。配置保留在排序的规则处理器中；生成的单位使用现有的建造、放置、任务、目标和清理所有者。
 

@@ -35,7 +35,7 @@ frame = (28 - bucket) & 31
 
 ## 本地站点
 
-- `BuildingTypeClass::ReadINI` `0x00464450..0x00464647` 从规则 INI 中读取密钥。
+- `BuildingTypeClass::ReadINI` `0x00464450..0x00464647` 从规则 INI 中读取键。
 - Grand_Opening `0x00446580..0x004466D5` 会在建筑物第一次打开时为具有炮塔且不是 `TurretAnimIsVoxel` 的建筑物构建 slot-9 动画。
 - 该帧来自 `0x007F4890` 处的表格，写在`0x004466BE` (Grand_Opening)、`0x0045127F` (每一帧) 和`0x0044FE10` (地图加载)。
 

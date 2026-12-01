@@ -21,7 +21,7 @@ PrerequisiteCustomAlternate=TANK,INF
 Prerequisite=custom
 ```
 
-成员建筑和替代技术类型必须已在读取点注册；未知名称将被跳过而不分配类型。自有成员建筑或备用类型满足`custom`。正常的人类先决条件清单需要每项条目；人工智能计划建设检查会忽略替代方案。替代计数使用构造函数到析构函数的所有权，因此临时对象、工厂持有的产品和传输的单位仍然有效。
+成员建筑和替代TechnoType必须已在读取点注册；未知名称将被跳过而不分配类型。自有成员建筑或备用类型满足`custom`。正常的人类先决条件清单需要每项条目；人工智能计划建设检查会忽略替代方案。替代计数使用构造函数到析构函数的所有权，因此临时对象、工厂持有的产品和传输的单位仍然有效。
 
 保留的规则目录以`POWER`、`FACTORY`、`BARRACKS`、`RADAR`、`TECH`和`PROC`开头；自定义组按照注册顺序排列，完整索引从 6 开始。 Ares 在名称冲突时先解析 BuildingTypes；原版首先解析其六个组名称。组查找是 ASCII 大小写不敏感的，并且成员引用不会递归扩展。
 
@@ -33,7 +33,7 @@ Prerequisite=custom
 
 ## 清单、底片、剧院和被盗技术
 
-TechnoTypeExt `LoadFromINIFile` (`1003DFB0`) 在 `Survivor.*` 键后读取：`Prerequisite.Lists`（默认读取整数，默认当前计数减一，至少为 0，加一；向量增长或截断），`Prerequisite.List0`..`Prerequisite.List<n>` 通过与 `Prerequisite=` 相同的 Parse `100085F0`， `Prerequisite.Negative`，然后`Prerequisite.RequiredTheaters`（非空值用其名称的 FindTheater 位替换所有剧院构造函数掩码），在 CameoPalette 之后，`Prerequisite.StolenTechs`（非空值用低于 32 的每个标记的 `atoi` 替换集合）。列表 0 是 `ObjectType::prerequisite`：Ares 使用原版读取已经使用的解析器将 `Prerequisite=` 解析到其中，一旦 CanBuild、规划器检查和电厂选择被替换，原版列表的原版读取器就不再保留。列表 1.. 和其他密钥位于 `AresPrerequisiteRules` (`rules::ares_techno_type`) 中，与 Ares 类型数据一起保存，并在恢复时对照注册表进行检查。
+TechnoTypeExt `LoadFromINIFile` (`1003DFB0`) 在 `Survivor.*` 键后读取：`Prerequisite.Lists`（默认读取整数，默认当前计数减一，至少为 0，加一；向量增长或截断），`Prerequisite.List0`..`Prerequisite.List<n>` 通过与 `Prerequisite=` 相同的 Parse `100085F0`， `Prerequisite.Negative`，然后`Prerequisite.RequiredTheaters`（非空值用其名称的 FindTheater 位替换所有剧院构造函数掩码），在 CameoPalette 之后，`Prerequisite.StolenTechs`（非空值用低于 32 的每个标记的 `atoi` 替换集合）。列表 0 是 `ObjectType::prerequisite`：Ares 使用原版读取已经使用的解析器将 `Prerequisite=` 解析到其中，一旦 CanBuild、规划器检查和电厂选择被替换，原版列表的原版读取器就不再保留。列表 1.. 和其他键位于 `AresPrerequisiteRules` (`rules::ares_techno_type`) 中，与 Ares 类型数据一起保存，并在恢复时对照注册表进行检查。
 
 `production::requirements_met` (`RequirementsMet @ 10021FF0`) 按 DLL 顺序回答：对于面具之外的场景剧院无法构建；当阵营拥有任何 `Prerequisite.Negative` 条目 (HouseOwnsAny `100081E0`) 时禁止；对于逆向工程类型被覆盖；当阵营的 HouseExt StolenTech 缺少必需的位时，不完整；然后是现有的覆盖、实验室、技术级别、被盗端技术、阵营、工厂所有者、外壳和技术级别答案。 CanBuild (PrereqValidate `10021B00`) 拒绝完整以下的所有答案；实验室恩惠选择仍然只选择“禁止”和“不完整”。 `production::owns_prerequisites`（`PrerequisitesMet @ 10021CA0`，人类手臂和AI发电厂过滤器）和规划者的`prerequisites_satisfied`（钩子`0x505360` -> `10024520` -> `PrerequisitesListed @ 10021C50`）接受任何一个完全满足的列表。 `SpyEffect.StolenTechIndex` 提供位 (`docs/ares-infiltration.md`)。
 
@@ -45,6 +45,6 @@ TechnoTypeExt `LoadFromINIFile` (`1003DFB0`) 在 `Survivor.*` 键后读取：`Pr
 
 所选范围是新匹配，规则/类型加载在成员资格查询之前完成，并在游戏期间修复了备用成员资格。剩余：Ares 保存初始化标志并缓存每种类型的备用成员资格；恢复本机缓存或在填充 INI 后重新读取它超出了既定的范围。此类加载/重读可能会影响以后的刷新请求，并使侧边栏或生产资格失效。 Rust 目录持久性不演示本机缓存保存或实时重读奇偶校验。
 
-物理 INI 解析、自定义密钥注册、完整 CanBuild、整个 DLL 启动和整个 mod 奇偶校验均未经过此语料库认证。非 ASCII 区域设置大小写折叠仍然是不常见自定义 ID 的残余，并且可以更改成员身份绑定。 Rust 解析器/加载、所有权、升级和生命周期回归是单独的检查； PR 验证记录了他们的实际运行情况。
+物理 INI 解析、自定义键注册、完整 CanBuild、整个 DLL 启动和整个 mod 奇偶校验均未经过此语料库认证。非 ASCII 区域设置大小写折叠仍然是不常见自定义 ID 的残余，并且可以更改成员身份绑定。 Rust 解析器/加载、所有权、升级和生命周期回归是单独的检查； PR 验证记录了他们的实际运行情况。
 
 格式错误的嵌套泛型成员将被视为未满足。本机拥有的检查可以使用其未检查的负组代码对 BuildingType 数组进行索引；这种安全的拒绝不会重现依赖记忆的路径。

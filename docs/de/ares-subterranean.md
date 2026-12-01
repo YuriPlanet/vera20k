@@ -34,7 +34,7 @@ Ein Bewegungsbefehl durchläuft den Einheitensetzer. Eine Fahrt mit weniger als 
 
 1. Das Gerät dreht sich in Richtung des Ziels, sucht dann nach `64 / ROT / TunnelSpeed`-Frames und spielt `DigSound` und `Dig` ab;
 2. es sinkt auf 256 Leptonen unter Null und verlässt seine Zelle;
-3. es bewegt sich in einer geraden Linie, 19 Leptonen pro Rahmen, unter jeder Zelle;
+3. es bewegt sich in einer geraden Linie, 19 Leptonen pro Frame, unter jeder Zelle;
 4. In der Nähe des Ziels taucht es auf oder, wenn seine eigene Zelle blockiert ist, zielt es erneut auf eine nahegelegene passierbare Zelle (keine Zelle zerstört sie mit `C4Warhead`);
 5. es erhebt sich zum Boden, gibt den Blick um ihn herum frei und gräbt nach `64 / ROT` Frames, dann bleibt es stehen.
 

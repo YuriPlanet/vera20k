@@ -29,7 +29,7 @@ Strength=250
 - 在两种方言中，当前文档都会在其包含的文件之前被读取。后代会覆盖其包含文档，而后面的列表条目会覆盖较早的条目。 Ares 记录了相同的结果： root `[E1] Strength=200` 加上包含的 `Strength=300` 给出 `300` ([official example](https://ares-developers.github.io/Ares-docs/new/misc/include.html))； Phobos 表示，稍后读取的值会获胜。Ares在`0x474314`处的尾钩和Phobos在`0x474230`处的`CCINIClass_Load_Inheritance`在加载后都会合并。
 - 两种方言每次根加载时都会读取每个文件一次。 Ares 记录它读取的每个文件（`CCINIClass_ReadCCFile1`），跳过已记录的列出名称（不区分大小写`_stricmp`），并仅在最外层读取返回时清除记录；Phobos保留着`SavedIncludes`。列出的缺失文件会被 Ares 跳过，并在 Phobos (`Debug::FatalErrorAndExit`) 下致命。
 - 每个包含的文件本身都会通过 `LoadFromStraw` 的合并臂加载到列出它的 INI 中。使用 Ares 的解析器钩子 ([Ares INI syntax](ares-ini-syntax.md)) 来读取 Ares 方式的游戏也会做同样的事情；其他游戏由`IniFile::merge`组成。
-- 包含文件的 `[#include]` 列表加入根目录。 Ares 遍历该列表，每个嵌套级别都共享一个索引 (`CCINIClass_ReadCCFile2` `10064660`)，因此父级的剩余条目会在其子级添加的条目之前被读取。重用密钥的子条目将替换较早的条目。步行从它最后读取的条目（Ares 的 `GetKeyName` 钩子 `100651D0`）继续，并且 VERA 读取它尚未读取的第一个条目。剩余：如果子进程替换了正在行走的条目，则本机将继续从释放的内存中继续。 VERA 读取替换条目及其后面的条目。
+- 包含文件的 `[#include]` 列表加入根目录。 Ares 遍历该列表，每个嵌套级别都共享一个索引 (`CCINIClass_ReadCCFile2` `10064660`)，因此父级的剩余条目会在其子级添加的条目之前被读取。重用键的子条目将替换较早的条目。步行从它最后读取的条目（Ares 的 `GetKeyName` 钩子 `100651D0`）继续，并且 VERA 读取它尚未读取的第一个条目。剩余：如果子进程替换了正在行走的条目，则本机将继续从释放的内存中继续。 VERA 读取替换条目及其后面的条目。
 - 残留：Phobos 在每个文件后重新遍历其共享的 `$Include` 部分，跳过保存的名称。 VERA 遵循每个文件自己的 `$Include` 列表深度优先，因此对于嵌套的 Phobos 列表，父级的剩余条目会在子级列表之后读取。
 - 继承在完整的 Include 扩展之后运行。 `$Inherits=A,B` 仅复制缺失的键：子创作的值获胜，然后是第一个提供的父值。父节名称保持区分大小写。指令键不被继承。
 - 丢失文件、回调失败、丢失父项、循环和深度限制会产生带有源和参考链的结构化诊断。默认策略警告并跳过失败的引用；独立引用继续，但缺少 Phobos `$Include` 引用始终是致命的。严格的调用者在第一次诊断时拒绝拥有的候选人。

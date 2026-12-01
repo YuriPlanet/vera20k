@@ -21,7 +21,7 @@ DeformLowestLevel=-4     ; the lowest Level a dent digs to, default -4
 CraterLevel=1            ; how many dents a landing meteor makes, default 4; retail sets 1
 ```
 
-gamemd 仍然读取每个弹头的 `Deform=` 和 `DeformThreshhold=` 但从不使用它们。一旦开启，放置它们的原版弹头（HE、V3WH、DMISLWH、CMISLWH、ARTYHE、SCHOPWH、ORCAHE 和 IonCannonWH）就会在地面上留下凹痕。核导弹的`NUKE`弹头两者都没有设置，因此盒子还给了它`Deform=100%`和VERA的`DeformDepth=3`和`DeformRadius=10`，除非规则已经设置了它们。仅使用规则密钥，就可以自己给出：
+gamemd 仍然读取每个弹头的 `Deform=` 和 `DeformThreshhold=` 但从不使用它们。一旦开启，放置它们的原版弹头（HE、V3WH、DMISLWH、CMISLWH、ARTYHE、SCHOPWH、ORCAHE 和 IonCannonWH）就会在地面上留下凹痕。核导弹的`NUKE`弹头两者都没有设置，因此盒子还给了它`Deform=100%`和VERA的`DeformDepth=3`和`DeformRadius=10`，除非规则已经设置了它们。仅使用规则键，就可以自己给出：
 
 ```ini
 [NUKE]

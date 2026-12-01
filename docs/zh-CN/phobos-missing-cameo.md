@@ -25,13 +25,13 @@ MissingCameo=XXICON.SHP       ; filename, including the .shp or .pcx extension
 
 PCX臂拉过原版手柄，因此需要`XXICON.SHP`来加载；没有它，该类型就不会绘制任何内容。带有两个扩展名的名称首先尝试`.shp` 臂，然后尝试`.pcx` 臂。
 
-该密钥适用于 TechnoType 图标和 SuperWeaponType 图标； Phobos 挂钩 `ReadINI`/`Load` 对。具有自己的图标艺术的类型不受影响。
+该键适用于 TechnoType 图标和 SuperWeaponType 图标； Phobos 挂钩 `ReadINI`/`Load` 对。具有自己的图标艺术的类型不受影响。
 
 ## VERA20K 拥有它的地方
 
 - `rules/native_processing.rs`：每个规则传递在其类型主体之前读取`MissingCameo`，就像`RulesExt::ExtData::LoadBeforeTypeData` (`0x679A15`) 一样，通过32 字节`PhobosFixedString` 缓冲区。值为空的后面的传递会保留较早的传递，而场景重置会保留该值。
 - `rules/ruleset.rs`：`GeneralRules::missing_cameo`，从保留标量发布并默认为`DEFAULT_MISSING_CAMEO`。公开为`RuleSet::missing_cameo`。
-- `render/sidebar_cameo_atlas.rs`：`render_cameo`首先尝试声明的、图像派生的和遗留的SHP候选者，然后`render_missing_cameo`； `render_superweapon_cameo` 对没有 `SidebarImage=` 的图标执行相同的操作。 `render_missing_cameo`应用上面的两个手臂，`render_pcx_cameo`由Ares `CameoPCX`和这个密钥共享。
+- `render/sidebar_cameo_atlas.rs`：`render_cameo`首先尝试声明的、图像派生的和遗留的SHP候选者，然后`render_missing_cameo`； `render_superweapon_cameo` 对没有 `SidebarImage=` 的图标执行相同的操作。 `render_missing_cameo`应用上面的两个手臂，`render_pcx_cameo`由Ares `CameoPCX`和这个键共享。
 
 ## 残差
 

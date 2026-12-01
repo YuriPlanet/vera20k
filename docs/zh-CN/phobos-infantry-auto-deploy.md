@@ -27,7 +27,7 @@ InfantryAutoDeploy=       ; boolean, defaults to [General]
 ## VERA20K 拥有它的地方
 
 - `rules/ruleset.rs` — `[General] InfantryAutoDeploy` 和 `RuleSet::infantry_auto_deploy_for`。
-- `rules/object_type.rs` — 每个类型的密钥，仅针对 `InfantryTypes` 读取。
+- `rules/object_type.rs` — 每个类型的键，仅针对 `InfantryTypes` 读取。
 - `sim/movement/foot_approach.rs` — `approach_target` 进入 `approach_infantry_deploy_arm`，原版 Doing 27..30 条目也使用 `0x00522378..0x005224C6` 的一个端口，当键解析为 true 时，在 Foot 体之后。
 
 ## 残差

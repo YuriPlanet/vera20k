@@ -48,7 +48,7 @@ SuperWeapon=ExampleStrike
 - `SW.AITargeting=Offensive` 是处理程序默认值，在类型的第一个规则传递时设置一次，因此仅在后面的层中成为 GenericWarhead 的类型会保留其存储的第一个 `Type` 处理程序的模式。目标、约束、手动/自动掩码和范围属于通用 SWType 元数据，与 `Type=UnitDelivery` 和 `Type=HunterSeeker` 共享；它们在有效负载中不会重复。
 - `SW.UseAITargeting=yes` 使左键单击队列成为自动选择器，而不是输入目标光标。不会根据不同的手动掩码再次检查选择器的结果。脚本启动保留其显式单元格。
 - `SW.AutoFire=yes` 还启用了人屋策略挂钩。 `SW.ManualFire` 仅在启用自动射击时限制图标。后台 AI 故障不会产生本地拒绝消息。
-- `SW.Designators`/`SW.Inhibitors` 按构造顺序解析现有类别不同的技术类型。 `SW.AnyDesignator`/`SW.AnyInhibitor` 使用相同的收集器。 `DesignatorRange`/`InhibitorRange` 是可为空的整数覆盖；省略使用 Sight，无效的后续值保留较早的覆盖。
+- `SW.Designators`/`SW.Inhibitors` 按构造顺序解析现有类别不同的TechnoType。 `SW.AnyDesignator`/`SW.AnyInhibitor` 使用相同的收集器。 `DesignatorRange`/`InhibitorRange` 是可为空的整数覆盖；省略使用 Sight，无效的后续值保留较早的覆盖。
 - `Message.InsufficientFunds` 和`Message.CannotFire` 使用现有的CSF、消息列表、颜色、过期和插入声音所有者。 `Message.FirerColor` 和 `Message.Color` 选择样式。准备工作先于资金，然后是 UseAI 限制；失败的排队 UseAI 选择器也会警告其所属玩家。
 
 共享解析器可识别已安装的 Ares 表的 21 种模式名称。这并不是说每个选择器都已实现：Stealth、Base、MultiMissile、EnemyBase 和 LightningRandom 仍然拒绝选择。二级防守首选单位作家也正在等待中。原版重定向的超级武器保留其现有调度，直到其 Ares 依赖项被移植。生产路径重点关注 PsychicDominator 选择，包括第一最大联系、指定/禁止和排队拒绝。

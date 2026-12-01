@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-使用`--features phobos`构建以注册`[RadiationTypes]`，将物体武器与`RadType=`绑定，并读取每种类型的辐射密钥。默认构建保留原始的单个全局 `[Radiation]` 配置。
+使用`--features phobos`构建以注册`[RadiationTypes]`，将物体武器与`RadType=`绑定，并读取每种类型的辐射键。默认构建保留原始的单个全局 `[Radiation]` 配置。
 
 每个武器的`RadType=` 命名一个`[RadiationTypes]` 条目；不存在、为空或未知的名称会绑定默认的 `Radiation` 条目，该条目读取普通的 `[Radiation]` 部分。每个键都可以为空：省略的键会回退到全局值，因此省略键的后面的规则层会保留较早层的读取。
 
@@ -57,7 +57,7 @@ RadHasInvoker=false                ; boolean
 
 `RadHasOwner` 和 `RadHasInvoker` 归因于站点的损坏。仅当绑定类型需要时，`RadSiteExt::CreateInstance` 才会将起爆弹的阵营和发射器复制到站点上，合并保留现有站点的副本，并且每个脚部伤害调用将它们传递到`ReceiveDamage` - 阵营作为其源阵营（本地联盟和信用规则），发射器作为其源对象。没有旗帜的类型则两者都保留，因此它的辐射会中性地照射到每栋阵营。
 
-建筑物通过 `BuildingClass_AI_Radiation @ 0x0043FB23` 接收Phobos构建中的辐射，该分支遵循 `0x0043FB20` 处的操作边缘样本。它为每个活动建筑物运行建筑物地基单位上的每个框架，按绑定类型对每个单位的站点进行分组，将每种类型的总水平固定在其 `RadLevelMax` 上，并通过其自己的弹头将其 `RadLevelFactor` 应用到建筑物。共享门是`RadApplicationDelay.Building`；它的默认 `0` 意味着“跳过”，因此即使具有该功能，原版规则也会使建筑物免受影响，并且 mod 通过设置延迟来选择加入。免疫建筑物、扭曲和时间状态会跳过分支，并且该类型的弹头诗句仍然决定伤害。 Phobos 的钩子测试每个站点的 `RadBuildingDamageMaxCount` 计数器，它永远不会增加，因此该密钥在那里没有可观察到的效果，在这里也没有。
+建筑物通过 `BuildingClass_AI_Radiation @ 0x0043FB23` 接收Phobos构建中的辐射，该分支遵循 `0x0043FB20` 处的操作边缘样本。它为每个活动建筑物运行建筑物地基单位上的每个框架，按绑定类型对每个单位的站点进行分组，将每种类型的总水平固定在其 `RadLevelMax` 上，并通过其自己的弹头将其 `RadLevelFactor` 应用到建筑物。共享门是`RadApplicationDelay.Building`；它的默认 `0` 意味着“跳过”，因此即使具有该功能，原版规则也会使建筑物免受影响，并且 mod 通过设置延迟来选择加入。免疫建筑物、扭曲和时间状态会跳过分支，并且该类型的弹头诗句仍然决定伤害。 Phobos 的钩子测试每个站点的 `RadBuildingDamageMaxCount` 计数器，它永远不会增加，因此该键在那里没有可观察到的效果，在这里也没有。
 
 `RadSiteWarhead.Detonate` 将站点的足部伤害转化为弹头在目标处爆炸，而不是直接 `ReceiveDamage` 呼叫，因此弹头自己的 `CellSpread`、诗句和效果适用于受害者周围。 `RadSiteWarhead.Detonate.Full`选择`WarheadTypeExt::DetonateAt`形式，然后运行普通的爆炸动画和闪光；如果没有它，站点将进行`DamageAreaWithTarget` 进行的裸露区域调用。弹头无法解析的站点不会造成任何形式的伤害，就像本地人的弹头缺失跳跃一样。
 

@@ -21,7 +21,7 @@ CenterPauseMenuBackground=false  ; boolean, default no
 
 ## VERA20K 拥有它的地方
 
-- `rules/phobos_pause_menu.rs` — 从加载的`UIMD.INI` 读取密钥。
+- `rules/phobos_pause_menu.rs` — 从加载的`UIMD.INI` 读取键。
 - `ui/shell/in_game_shell.rs` — `InGameShellLayout::with_centered_background`，钩子的算术，应用于`0x0072FC60` 生成的布局。
 - `app/loading/init_helpers.rs` — 从同一文件中读取超级武器侧边栏设置旁边的开关。
 - `app/frontend/skirmish_shell_render/in_game_shell.rs` - 当活动游戏 shell 布局时应用它，因此暂停菜单、游戏控制、中止和外交都共享放置 `0x72F540` 油漆。

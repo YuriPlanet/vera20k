@@ -8,13 +8,13 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-当游戏玩Ares ([Ares](ares.md)) 时，每个构建都会运行普通的地面受害者和类型拥有的自身效果，具有有序的脚步速度、技术火力/装甲/ROF 和临时隐形能力。没有Ares的游戏就没有附件向量、更新、伤害预效或动画根。快照包含自动快照布局摘要中的新状态；旧的布局被拒绝。
+当游戏玩Ares ([Ares](ares.md)) 时，每个构建都会运行普通的地面受害者和类型拥有的自身效果，具有有序的脚步速度、Techno 火力/装甲/ROF 和临时隐形能力。没有Ares的游戏就没有附件向量、更新、伤害预效或动画根。快照包含自动快照布局摘要中的新状态；旧的布局被拒绝。
 
 ## 所有者和命令
 
-保留的规则注册表拥有`AresWarheadRules`：EMP 和 AttachEffect 共享现有的 House 准入功能，而不是维护单独的副本。 WarheadExt 构造函数 `10051890` 提供默认值。读取器 `10058A50` 通过现有的 Ares 标量读取器和注册的 AnimType 查找按本机顺序读取 15 个 AttachEffect 键。丢失和无效的密钥保留实时值。 `AttachEffect.Damage`、`AttachEffect.DamageDelay` 和 `AttachEffect.Warhead`（`Misc/AttachEffect.cpp` 的残余损伤概念）在源代码中被注释掉，`10058A50` 中不存在；安装的 Ares 无法读取它们，因此随着时间的推移，附加效果不会造成任何伤害，并且 VERA 无法读取任何密钥。 `RuleSet` 项目配置；它的动画在模拟构建之前进入现有的资产闭合和物理框架绑定。
+保留的规则注册表拥有`AresWarheadRules`：EMP 和 AttachEffect 共享现有的 House 准入功能，而不是维护单独的副本。 WarheadExt 构造函数 `10051890` 提供默认值。读取器 `10058A50` 通过现有的 Ares 标量读取器和注册的 AnimType 查找按本机顺序读取 15 个 AttachEffect 键。丢失和无效的键保留实时值。 `AttachEffect.Damage`、`AttachEffect.DamageDelay` 和 `AttachEffect.Warhead`（`Misc/AttachEffect.cpp` 的残余损伤概念）在源代码中被注释掉，`10058A50` 中不存在；安装的 Ares 无法读取它们，因此随着时间的推移，附加效果不会造成任何伤害，并且 VERA 无法读取任何键。 `RuleSet` 项目配置；它的动画在模拟构建之前进入现有的资产闭合和物理框架绑定。
 
-`GameEntity::attach_effects` 拥有对应于 TechnoExt+20 的有序实例和隐藏动画标志。每个实例都保留其描述符标识（弹头或类别限定的技术类型）、动画、剩余持续时间和第一个源阵营。它被保存并散列。其他地方没有额外的计时器、效果列表或指针注册表。
+`GameEntity::attach_effects` 拥有对应于 TechnoExt+20 的有序实例和隐藏动画标志。每个实例都保留其描述符标识（弹头或类别限定的TechnoType）、动画、剩余持续时间和第一个源阵营。它被保存并散列。其他地方没有额外的计时器、效果列表或指针注册表。
 
 安装的子弹钩 `46920B -> 100536E0` 在 EMP 回调之前捕获现场射击者的阵营，然后在 EMP 之后和普通伤害（包括零伤害命中）之前调用 AttachEffect `10052700`。两种效果均调用同一个收集器 `10076660` 端口（单位列表加上空中 FootClass 通道）。 House、健康、live/limbo、绝对诗句和原生铁幕计时器决定入场； EMP 免疫不会拒绝 AttachEffect。
 

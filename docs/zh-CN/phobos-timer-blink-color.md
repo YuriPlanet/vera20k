@@ -27,7 +27,7 @@ TimerBlinkColorScheme=LightGrey ; a name from [Colors]
 
 ## VERA20K 拥有它的地方
 
-- `rules/native_processing.rs`：每个规则传递通过共享 `ValueableIdx<ColorScheme>` 读取器（`IniSection::read_ares_color_scheme_index`，2048 字节缓冲区）和传递的 `[Colors]` 查找来读取 Phobos 的 `RulesExt::ExtData::LoadBeforeTypeData` 执行的密钥（在 `RulesClass::Process` 读取该传递的 `[Colors]` 之后挂钩 `0x679A15`）。
+- `rules/native_processing.rs`：每个规则传递通过共享 `ValueableIdx<ColorScheme>` 读取器（`IniSection::read_ares_color_scheme_index`，2048 字节缓冲区）和传递的 `[Colors]` 查找来读取 Phobos 的 `RulesExt::ExtData::LoadBeforeTypeData` 执行的键（在 `RulesClass::Process` 读取该传递的 `[Colors]` 之后挂钩 `0x679A15`）。
 - `rules/ruleset.rs`：`GeneralRules::timer_blink_color_scheme`，运行时方案索引这些通道离开。
 - `app/presentation/super_timers.rs`：`blink_rgb` 打印条目`R / 2` 而不是本机`BLINK_SCHEME`（`PrintTimerOnTactical_BlinkColor`、`0x6D4CD9`）。
 

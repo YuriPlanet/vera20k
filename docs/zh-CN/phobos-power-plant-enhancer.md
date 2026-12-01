@@ -36,7 +36,7 @@ ShowPowerPlantEnhancerRange=false
 
 ## VERA20K 拥有它的地方
 
-- `rules/object_type.rs`：每个类型的密钥，用Phobos的阅读器读取（`Valueable<Leptons>`到`ReadDouble`，`Nullable<float>`用于`Factor`，其`<default>`和`none`将其重置为0）。
+- `rules/object_type.rs`：每个类型的键，用Phobos的阅读器读取（`Valueable<Leptons>`到`ReadDouble`，`Nullable<float>`用于`Factor`，其`<default>`和`none`将其重置为0）。
 - `rules/phobos_power_plant_enhancer.rs`：`[AudioVisual]` 开关。
 - `sim/power_system.rs`：阵营权力评估中的`enhanced_power`和`scaled_power_plant_output`； `util/native_x87.rs` 的`object_planar_distance` 是共享的`0x5F6440` 算术。
 - `app/presentation/radial_indicators.rs`：放置环； `app/persistence/phobos_settings.rs` 读取客户端开关。

@@ -57,7 +57,7 @@ EngineerAlwaysCaptureTech=yes
 - `SolidHeight`、`SolidLevel`、`SubjectToBuildings` 和`AlliedSolidTransparency` 属于[line-of-fire chain](ares-line-of-fire.md)。
 - 销售、捕获、降级和电源键：下面的第 2 部分。
 
-## 第 2 部分：销售、退货、捕获、电源和 AI 密钥
+## 第 2 部分：销售、退货、捕获、电源和 AI 键
 
 ```ini
 [GAPOWR]                                ; rulesmd.ini BuildingType
