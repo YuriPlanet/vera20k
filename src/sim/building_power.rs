@@ -2,6 +2,7 @@
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::world::house_is_human_player;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 /// Building43B882 initializes this latch to one. It is independent of
@@ -121,7 +122,7 @@ impl Simulation {
         self.houses.request_house_tech_tree_recheck(owner);
         self.set_building_stuff_enabled(id, false, rules);
         //4523DE speaks before509140; the online arm reverses that order.
-        if self.house_is_human_player(owner) {
+        if house_is_human_player(&self.session, &self.houses, owner) {
             self.sound_events.emit(SimSoundEvent::HouseEva {
                 event: "EVA_BuildingOffLine",
                 owner,
@@ -168,7 +169,7 @@ impl Simulation {
         if let Some(category) = factory {
             crate::sim::production::update_factory_queue(self, rules, owner, category, effects);
         }
-        if self.house_is_human_player(owner) {
+        if house_is_human_player(&self.session, &self.houses, owner) {
             self.sound_events.emit(SimSoundEvent::HouseEva {
                 event: "EVA_BuildingOnLine",
                 owner,

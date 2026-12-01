@@ -9,6 +9,7 @@ use super::tests::{
 use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::map::entities::EntityCategory;
+use crate::sim::world::selected_weapon_fire_error;
 use vera20k_wasm_ext::Status;
 
 const UNSUPPORTED: i32 = Status::Unsupported as i32;
@@ -500,7 +501,20 @@ fn a_gi_reads_its_nearby_enemies_and_its_target() {
     aim(&mut scene, target);
     let error = {
         let runtime = &scene.runtime;
-        runtime.simulation.selected_weapon_fire_error(
+        selected_weapon_fire_error(
+            &runtime.simulation.substrate.occupancy,
+            &runtime.simulation.substrate.entities,
+            &runtime.simulation.substrate.voxel_anims,
+            &runtime.simulation.interner,
+            &runtime.simulation.terrain_objects,
+            &runtime.simulation.session,
+            &runtime.simulation.fog,
+            &runtime.simulation.house_alliances,
+            &runtime.simulation.active_wave_links,
+            &runtime.simulation.houses,
+            runtime.simulation.resolved_terrain.as_ref(),
+            runtime.simulation.overlay_grid.as_ref(),
+            &runtime.simulation.power_states,
             &runtime.resources.rules,
             attacker,
             TargetKind::Entity(target),
@@ -582,7 +596,11 @@ fn a_war_factory_reads_its_door() {
     };
     assert_eq!(write(&mut scene, factory, 0), Status::Ok);
     assert_eq!(scene.sim().ext_module_door(factory), Some(false));
-    assert_eq!(host_read(&mut scene, factory as i64, "DoorOpen"), ok(1), "the door runs on");
+    assert_eq!(
+        host_read(&mut scene, factory as i64, "DoorOpen"),
+        ok(1),
+        "the door runs on"
+    );
     assert_eq!(write(&mut scene, plant, 1), Status::Unsupported);
     assert_eq!(write(&mut scene, factory, -1), Status::Ok);
     assert_eq!(scene.sim().ext_module_door(factory), None);
@@ -634,7 +652,20 @@ fn types_read_their_names_points_and_buildability() {
                 .all_objects()
                 .enumerate()
                 .filter(|(_, object)| {
-                    crate::sim::production::buildable_by_player(shared, rules, house, object)
+                    crate::sim::production::buildable_by_player(
+                        &shared.substrate.entities,
+                        &shared.interner,
+                        &shared.type_tech_levels,
+                        &shared.production,
+                        &shared.session,
+                        &shared.debug_tools,
+                        &shared.houses,
+                        &shared.trigger_runtime,
+                        &shared.ext_modules,
+                        rules,
+                        house,
+                        object,
+                    )
                 })
                 .map(|(id, _)| super::type_ref(NAME_TECHNO_TYPE, id as u32))
                 .collect()
@@ -676,7 +707,10 @@ fn types_read_their_names_points_and_buildability() {
             ("MTNK".to_owned(), Status::Ok)
         );
         assert_eq!(host.get(mtnk, name).expect("get"), (id, Status::Ok));
-        assert_eq!(host.reader().read(mtnk, name).expect("read"), (id, Status::Ok));
+        assert_eq!(
+            host.reader().read(mtnk, name).expect("read"),
+            (id, Status::Ok)
+        );
         assert_eq!(
             host.get(mtnk, prop("Points")).expect("get"),
             (i64::from(points), Status::Ok)

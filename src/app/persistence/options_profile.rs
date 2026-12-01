@@ -44,6 +44,11 @@ const NET_ID_UNITS: usize = 0xC8;
 /// the capacity is ours: a device name is at most `\\.\DISPLAY` plus a few
 /// digits, and 64 leaves room for a backend that names screens differently.
 const DISPLAY_CAPACITY: usize = 64;
+
+/// Destination units `[VERA] AudioOutput=`'s ReadString copies into. A VERA key:
+/// cpal prints a device as `host:id`, a WASAPI endpoint as
+/// `wasapi:{0.0.0.00000000}.{guid}` (62 bytes); 256 leaves room for longer ids.
+const AUDIO_OUTPUT_CAPACITY: usize = 256;
 const SCREEN_SIZE_UNSET: i32 = -1;
 const DEFAULT_SCREEN_WIDTH: i32 = 800;
 const DEFAULT_SCREEN_HEIGHT: i32 = 600;
@@ -167,6 +172,12 @@ pub(crate) struct RetailOptionsProfile {
     /// camera, continuously (`app::input::camera::wheel_zoom`). Off by
     /// default; this is a local camera preference.
     pub(crate) mouse_wheel_zoom: bool,
+    /// `[VERA] TouchControls=`: Android's battles play with the touch
+    /// overlay (`app::mobile_hud`) in place of the sidebar and the command
+    /// bar. Read as each battle begins (`touch_hud::set_enabled`), so a change
+    /// applies from the next battle. On by default; no other build attaches
+    /// that overlay, so elsewhere it does nothing.
+    pub(crate) touch_controls: bool,
     /// `[VERA] RightClickOrders=`: left selects, right issues context orders,
     /// and a double-click on an object selects its type on screen (the T key's
     /// screen pass, done without the key). VERA-only input preference; off by
@@ -194,6 +205,15 @@ pub(crate) struct RetailOptionsProfile {
     /// art through the smooth shader (`BatchRenderer::draw_chrome`). Off by
     /// default; presentation only.
     pub(crate) smooth_online_menus: bool,
+    /// `[VERA] WideMainMenu=`: the main menu, Single Player, Movies & Credits, the offline
+    /// Skirmish page and Options fill a window wide enough for each (their
+    /// `wide` layouts).
+    /// Named for the first of them. Off by default; presentation only.
+    pub(crate) wide_main_menu: bool,
+    /// `[VERA] SkirmishPanelMap=`: the wide Skirmish page has its map preview
+    /// in the right panel, not large under the player rows. Its Switch Layout
+    /// button sets it. Off by default; presentation only.
+    pub(crate) skirmish_panel_map: bool,
     /// `[VERA] VSync=`: the window presents in step with the display
     /// (`GpuContext::set_vsync`). On by default; untick it for lower input
     /// latency, with tearing. Presentation only.
@@ -356,6 +376,11 @@ pub(crate) struct RetailOptionsProfile {
     /// stays here and opens on the system's choice, like [`Self::zoom`]'s
     /// unknown steps.
     pub(crate) display: crate::ui::main_menu_dialogs::options::DisplayTarget,
+    /// `[VERA] AudioOutput=`: the output device the player picked in Options,
+    /// as cpal names it; empty follows the system default. A device unplugged
+    /// now stays here and plays on the default until it is back
+    /// (`audio::output_health`).
+    pub(crate) audio_output: String,
     /// `[VERA] DetailedEvaText=`: VERA-only accessibility text. When on, the
     /// app posts a line naming the unit or building behind EVA lines whose
     /// voice never names it. Client presentation only: no sim, audio, state
@@ -453,6 +478,7 @@ impl Default for RetailOptionsProfile {
             skip_intro: false,
             show_string_keys: false,
             mouse_wheel_zoom: false,
+            touch_controls: true,
             right_click_orders: false,
             lock_cursor: false,
             vera_icon: false,
@@ -460,6 +486,8 @@ impl Default for RetailOptionsProfile {
             hd_radar: false,
             smooth_sidebar: false,
             smooth_online_menus: false,
+            wide_main_menu: false,
+            skirmish_panel_map: false,
             vsync: true,
             render_interpolation: true,
             high_refresh_rate_in_battle: false,
@@ -492,6 +520,7 @@ impl Default for RetailOptionsProfile {
             online_name: String::new(),
             online_locale: 0,
             display: crate::ui::main_menu_dialogs::options::DisplayTarget::Auto,
+            audio_output: String::new(),
             detailed_eva_text: false,
             convenience_help: false,
             building_production_queue: false,
@@ -514,7 +543,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 51],
+    pub(crate) vera: [(&'static str, String); 55],
 }
 
 impl RetailOptionsLoad {
@@ -747,6 +776,7 @@ impl RetailOptionsProfile {
             self.skip_intro = vera.read_bool("SkipIntro", legacy_skip);
             self.show_string_keys = vera.read_bool("ShowStringKeys", self.show_string_keys);
             self.mouse_wheel_zoom = vera.read_bool("MouseWheelZoom", self.mouse_wheel_zoom);
+            self.touch_controls = vera.read_bool("TouchControls", self.touch_controls);
             self.right_click_orders = vera.read_bool("RightClickOrders", self.right_click_orders);
             self.lock_cursor = vera.read_bool("LockCursor", self.lock_cursor);
             self.vera_icon = vera.read_bool("VeraIcon", self.vera_icon);
@@ -757,6 +787,9 @@ impl RetailOptionsProfile {
             self.smooth_sidebar = vera.read_bool("SmoothSidebar", self.smooth_sidebar);
             self.smooth_online_menus =
                 vera.read_bool("SmoothOnlineMenus", self.smooth_online_menus);
+            self.wide_main_menu = vera.read_bool("WideMainMenu", self.wide_main_menu);
+            self.skirmish_panel_map =
+                vera.read_bool("SkirmishPanelMap", self.skirmish_panel_map);
             self.vsync = vera.read_bool("VSync", self.vsync);
             self.render_interpolation =
                 vera.read_bool("RenderInterpolation", self.render_interpolation);
@@ -862,6 +895,9 @@ impl RetailOptionsProfile {
             if let Some(value) = vera.read_name("Display", DISPLAY_CAPACITY) {
                 self.display =
                     crate::ui::main_menu_dialogs::options::DisplayTarget::from_ini_value(value);
+            }
+            if let Some(value) = vera.read_name("AudioOutput", AUDIO_OUTPUT_CAPACITY) {
+                self.audio_output = value.to_owned();
             }
         }
     }
@@ -981,11 +1017,16 @@ impl RetailOptionsProfile {
                     format_bool(self.mouse_wheel_zoom).to_string(),
                 ),
                 (
+                    "TouchControls",
+                    format_bool(self.touch_controls).to_string(),
+                ),
+                (
                     "RightClickOrders",
                     format_bool(self.right_click_orders).to_string(),
                 ),
                 ("HouseColorStrength", self.house_color_strength.to_string()),
                 ("Display", self.display.ini_value().to_owned()),
+                ("AudioOutput", self.audio_output.clone()),
                 ("LockCursor", format_bool(self.lock_cursor).to_string()),
                 ("VeraIcon", format_bool(self.vera_icon).to_string()),
                 ("GraphicsAPI", self.graphics_api.ini_value().to_owned()),
@@ -1001,6 +1042,11 @@ impl RetailOptionsProfile {
                 (
                     "SmoothOnlineMenus",
                     format_bool(self.smooth_online_menus).to_string(),
+                ),
+                ("WideMainMenu", format_bool(self.wide_main_menu).to_string()),
+                (
+                    "SkirmishPanelMap",
+                    format_bool(self.skirmish_panel_map).to_string(),
                 ),
                 ("VSync", format_bool(self.vsync).to_string()),
                 (
@@ -2001,10 +2047,12 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let unset = load_snapshot(&startup, &output).retained_profile;
         // The lock starts off, its icon is the red star, the radar is native
         // and the sidebar and online menus sharp, and map previews are VERA's
-        // own; all six round-trip.
+        // own, and the main menu 4:3 and wide Skirmish's map large; all
+        // eight round-trip.
         assert!(!unset.lock_cursor && !unset.vera_icon);
         assert!(!unset.hd_radar && !unset.smooth_sidebar && unset.hd_map_previews);
-        assert!(!unset.smooth_online_menus);
+        assert!(!unset.smooth_online_menus && !unset.wide_main_menu);
+        assert!(!unset.skirmish_panel_map);
         assert_eq!(unset.graphics_api, GraphicsApi::Auto);
         let changed = RetailOptionsProfile {
             lock_cursor: true,
@@ -2013,6 +2061,8 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             hd_radar: true,
             smooth_sidebar: true,
             smooth_online_menus: true,
+            wide_main_menu: true,
+            skirmish_panel_map: true,
             hd_map_previews: false,
             ..RetailOptionsProfile::default()
         }
@@ -2020,7 +2070,8 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let changed = load_snapshot(&startup, &changed).retained_profile;
         assert!(changed.lock_cursor && changed.vera_icon);
         assert!(changed.hd_radar && changed.smooth_sidebar && !changed.hd_map_previews);
-        assert!(changed.smooth_online_menus);
+        assert!(changed.smooth_online_menus && changed.wide_main_menu);
+        assert!(changed.skirmish_panel_map);
         assert_eq!(changed.graphics_api, GraphicsApi::DirectX12);
         // A hand-typed key reads in any case and spelling the player may use;
         // nonsense means auto.
@@ -2128,6 +2179,24 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             load_snapshot(&startup, &auto).retained_profile.display,
             DisplayTarget::Auto
         );
+        // The picked audio output comes back by its id; blank follows the
+        // system default.
+        let id = "wasapi:{0.0.0.00000000}.{714675b0-811f-40ca-88b2-19e4cfed530b}";
+        let picked = RetailOptionsProfile {
+            audio_output: id.to_owned(),
+            ..RetailOptionsProfile::default()
+        }
+        .transform_settings(b"[Video]\r\nScreenWidth=800\r\n");
+        assert_eq!(
+            load_snapshot(&startup, &picked)
+                .retained_profile
+                .audio_output,
+            id
+        );
+        assert_eq!(
+            load_snapshot(&startup, &auto).retained_profile.audio_output,
+            ""
+        );
     }
 
     #[test]
@@ -2194,6 +2263,22 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             let profile = load_snapshot(&startup, input.as_bytes()).retained_profile;
             assert_eq!(profile.online_locale, kept, "{value}");
         }
+    }
+
+    /// Android's Touch Controls box: on until `VERA.INI` says otherwise, and
+    /// written back when turned off.
+    #[test]
+    fn touch_controls_default_on_and_round_trip() {
+        let startup = RetailStartupOptions::default();
+        let mut profile = load_snapshot(&startup, b"[VERA]\n").retained_profile;
+        assert!(profile.touch_controls);
+        profile.touch_controls = false;
+        let written = profile.transform_settings(b"[VERA]\n");
+        assert!(
+            !load_snapshot(&startup, &written)
+                .retained_profile
+                .touch_controls
+        );
     }
 
     #[test]

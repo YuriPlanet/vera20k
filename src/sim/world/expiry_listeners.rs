@@ -638,7 +638,7 @@ mod tests {
         let mut entities = EntityStore::new();
         entities.insert(attacker(1, 3));
         let mut controller = GameEntity::test_default(2, "YURI", "Russians", 12, 12);
-        controller.capture_manager = Some(Box::new(CaptureManagerState::with_victims_for_test(
+        controller.install_capture_manager(Box::new(CaptureManagerState::with_victims_for_test(
             3,
             false,
             &[3],
@@ -674,7 +674,7 @@ mod tests {
         assert_eq!(reach(&mut index, &mut stores, 3), [2, 3, 5, 6]);
         // A walk over every entity makes it re-read them all.
         for entity in stores.entities.values_mut() {
-            entity.capture_manager = None;
+            entity.clear_capture_manager();
             entity.parasite.set_eater_for_test(None);
         }
         assert_eq!(reach(&mut index, &mut stores, 3), [3, 5]);
@@ -776,7 +776,7 @@ mod tests {
         );
         manager.set_current_target_for_test(Some(TargetKind::Entity(6)));
         manager.set_queued_target_for_test(Some(TargetKind::Cell(3, 3)));
-        launcher.spawn_manager = Some(Box::new(manager));
+        launcher.install_spawn_manager(Box::new(manager));
         let mut entities = EntityStore::new();
         entities.insert(launcher);
         let mut stores = Stores {
@@ -793,8 +793,7 @@ mod tests {
         let launcher = stores.entities.get_mut(1).unwrap();
         let note = launcher.note_names();
         launcher
-            .spawn_manager
-            .as_mut()
+            .spawn_manager_mut_for_test()
             .unwrap()
             .queue_target(Some(TargetKind::Entity(7)), note);
         assert_eq!(reach(&mut index, &mut stores, 7), [1]);
@@ -955,7 +954,10 @@ mod tests {
         let local = stores.anims.allocate_local_id();
         stores.anims.insert(presentation_anim(local));
         stores.anims.set_owner_entity_for_test(local, Some(3));
-        let _ = stores.anims.get_mut(local).expect("the local anim is stored");
+        let _ = stores
+            .anims
+            .get_mut(local)
+            .expect("the local anim is stored");
         assert_eq!(reach(&mut index, &mut stores, 3), [3]);
     }
 

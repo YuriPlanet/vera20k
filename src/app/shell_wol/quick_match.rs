@@ -246,7 +246,7 @@ fn with_transcript(
     renderer: &RendererState,
     f: impl FnOnce(&mut WolQuickMatchPage, &dyn Fn(&mut WolQuickMatchPage, LanChatLine)),
 ) {
-    let layout = layout(&renderer.gpu);
+    let layout = layout(frontend.wol.as_ref(), &renderer.gpu);
     let rect = layout
         .rect_of(crate::ui::wol_quick_match::TRANSCRIPT)
         .unwrap_or_default();
@@ -283,8 +283,13 @@ pub(crate) fn append_line(
     with_transcript(frontend, renderer, |ui, add| add(ui, line));
 }
 
-pub(crate) fn layout(gpu: &GpuContext) -> WolQuickMatchLayout {
-    shell_layout::on(gpu, WolQuickMatchLayout::new)
+pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolQuickMatchLayout {
+    shell_layout::on_wide(
+        gpu,
+        super::wide_pages(wol),
+        WolQuickMatchLayout::new,
+        WolQuickMatchLayout::widened,
+    )
 }
 
 /// The status help under the pointer (`0x006040B0`).
@@ -294,7 +299,7 @@ pub(crate) fn status_key(wol: Option<&WolVisit>) -> Option<&str> {
 
 /// Builds and places `0x117`'s widgets; under a box they take no pointer.
 pub(crate) fn sync(frontend: &mut FrontendState, renderer: &RendererState) -> Option<NodeId> {
-    let layout = layout(&renderer.gpu);
+    let layout = layout(frontend.wol.as_ref(), &renderer.gpu);
     let boxed = App::wol_box_owns_input(frontend.wol.as_ref());
     let root = leaf::sync(
         &mut frontend.shell_controller,
@@ -410,6 +415,8 @@ pub(super) fn run(
 
 /// The refusal that names the changed game files (`{files}`).
 const CHANGED_FILES: &str = "VERA:QuickMatchChangedFiles";
+/// The refusal that names the original game's edited archives (`{files}`).
+const EDITED_FILES: &str = "VERA:QuickMatchEditedFiles";
 
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
@@ -422,11 +429,11 @@ use crate::app::shell_network_setup::agreement::{
 use crate::audio::sfx::SfxPlayer;
 use crate::render::gpu::GpuContext;
 use crate::util::config::GameConfig;
-use winit::window::Window;
 
 /// VERA: Quick Match pairs players who agreed on nothing, so it plays the
 /// original game. A mod fails the pre-match check. Rules, Art, AI or mode
-/// INIs that differ, by root or changed file, fail the join's rules hash
+/// INIs that differ, by root, changed file or the original game's own files
+/// (a missing patch 1.001, an edited archive), fail the join's rules hash
 /// (`0x0079BA60`, silently in Quick Match) against any opponent without the
 /// same; every other change (another compared INI root, the theater suffix,
 /// other changed game files, the Ares setting On) fails the start's rules
@@ -447,6 +454,8 @@ fn original_game_refusal(
         OriginalGameChange::Ares(_) => "VERA:QuickMatchAresSetting",
         OriginalGameChange::Kratos => "VERA:QuickMatchKratos",
         OriginalGameChange::ChangedFiles(_) => CHANGED_FILES,
+        OriginalGameChange::Unpatched => "VERA:QuickMatchUnpatched",
+        OriginalGameChange::EditedOriginalFiles(_) => EDITED_FILES,
     })
 }
 
@@ -463,8 +472,12 @@ pub(super) fn lobbies_listed(state: &mut AppState) {
             key,
             lobby::QuickMatchBoxThen::Return,
         );
-        if key == CHANGED_FILES {
-            let files = changed_files_text(state.process_assets.changed_game_files());
+        let files = match key {
+            CHANGED_FILES => Some(state.process_assets.changed_game_files()),
+            EDITED_FILES => Some(state.process_assets.original_files().edited.as_slice()),
+            _ => None,
+        };
+        if let Some(files) = files.map(changed_files_text) {
             lobby::replace_box_body(
                 state.frontend.wol.as_mut(),
                 &crate::i18n::tr_fill(key, &[("files", &files)]),
@@ -1861,7 +1874,7 @@ pub(crate) fn expire_stage(wol: Option<&mut WolVisit>) {
 
 pub(super) fn cursor_moved(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -1886,7 +1899,7 @@ pub(super) fn cursor_moved(
 #[must_use]
 pub(super) fn mouse(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -2281,6 +2294,83 @@ mod tests {
             original_game_refusal(Some("My Mod"), &changes),
             Some("VERA:QuickMatchNoMod")
         );
+    }
+
+    /// The original game's own files keep a game out of the original game's
+    /// rooms though no game-folder file changes them, and Quick Match says
+    /// how to fix each: without `expandmd01.mix` the rules are `ra2md.mix`'s,
+    /// Yuri's Revenge without patch 1.001; an `expandmd01.mix` with other
+    /// rules is named. A game-folder copy is a changed file and names no
+    /// archive. The retail install is the original game.
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_patch_or_an_edited_original_archive_ends_quick_match() {
+        use crate::app::process_assets::ProcessAssets;
+        use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
+        let Some((root, retail)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        let patch = "expandmd01.mix";
+        let dir = crate::map::source::test_support::TestDirectory::new("qm-original-files");
+        let mut retail_patch = None;
+        for entry in std::fs::read_dir(&root).unwrap() {
+            let name = entry.unwrap().file_name();
+            if name.eq_ignore_ascii_case(patch) {
+                retail_patch = Some(name);
+            } else {
+                std::os::unix::fs::symlink(root.join(&name), dir.path().join(&name)).unwrap();
+            }
+        }
+        let retail_patch = retail_patch.expect("the retail install's expandmd01.mix");
+        // Never through a link into the retail install.
+        let write = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            assert!(std::fs::symlink_metadata(&path).is_err(), "{name}");
+            std::fs::write(path, bytes).unwrap();
+        };
+        let start = || {
+            let game = AssetManager::new(dir.path(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
+            let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+            process.initialize_sources_if_needed(&game).unwrap();
+            let modes = crate::skirmish_modes::skirmish_modes_from_assets(&game).unwrap();
+            process.install_native_ini_hashes(&game, &modes);
+            process
+        };
+        let unpatched = start();
+        assert_eq!(
+            original_game_changes(None, &unpatched),
+            [OriginalGameChange::Unpatched]
+        );
+        assert_eq!(
+            original_game_refusal(None, &unpatched),
+            Some("VERA:QuickMatchUnpatched")
+        );
+
+        let mut rules = retail.installed_file("rulesmd.ini").unwrap().1.to_vec();
+        rules.extend_from_slice(b"\r\n[General]\r\nBuildSpeed=.6\r\n");
+        let mix = [("rulesmd.ini", rules.as_slice())];
+        write(
+            patch,
+            &crate::map::source::test_support::make_new_format_mix_bytes(&mix),
+        );
+        let edited = start();
+        assert_eq!(
+            original_game_changes(None, &edited),
+            [OriginalGameChange::EditedOriginalFiles(&[patch.to_owned()])]
+        );
+        assert_eq!(original_game_refusal(None, &edited), Some(EDITED_FILES));
+
+        std::fs::remove_file(dir.path().join(patch)).unwrap();
+        std::os::unix::fs::symlink(root.join(&retail_patch), dir.path().join(&retail_patch))
+            .unwrap();
+        write("rulesmd.ini", &rules);
+        let loose = ["rulesmd.ini".to_owned()];
+        assert_eq!(
+            original_game_changes(None, &start()),
+            [OriginalGameChange::ChangedFiles(&loose)]
+        );
+        std::fs::remove_file(dir.path().join("rulesmd.ini")).unwrap();
+        assert_eq!(original_game_changes(None, &start()), []);
     }
 
     #[test]

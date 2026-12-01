@@ -107,6 +107,7 @@ impl App {
         if frontend.screen == GameScreen::MainMenu {
             let layout = crate::app::frontend::shell_layout::load_saved_game_layout_for_mode(
                 &renderer.gpu,
+                frontend,
                 mode,
             );
             saved_browser_rows(&layout.browser)

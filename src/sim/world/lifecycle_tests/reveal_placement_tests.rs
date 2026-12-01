@@ -3,6 +3,8 @@
 //! unlimbo and campaign discovery on cell put.
 
 use super::*;
+use crate::sim::world::playfield_membership::promote_entity_playfield_membership_after_move;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 /// CellPUT47E96E..47E9DC calls Player discovery for an unshrouded campaign
 /// cell; IsFogged5865E0 always returns false in active YR. The original
@@ -29,11 +31,21 @@ fn native_trigger_reveal_cell_put_discovers_unshrouded_campaign_resident() {
             sim.houses
                 .register(HouseState::new(house, 0, None, true, 0, 10));
         }
-        sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_grid(
-            24,
-            24,
-            crate::map::resolved_terrain::test_clear_cell,
-        ));
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            crate::map::resolved_terrain::test_grid(
+                24,
+                24,
+                crate::map::resolved_terrain::test_clear_cell,
+            ),
+        );
         *sim.fog = FogState::new(24, 24);
         let mut plane = OwnerVisibility::new(24, 24);
         if revealed {
@@ -623,7 +635,12 @@ fn techno_playfield_ctor_unlimbo_and_movement_hysteresis() {
         .get_mut(1)
         .unwrap()
         .set_in_playfield(false);
-    sim.promote_entity_playfield_membership_after_move(1);
+    promote_entity_playfield_membership_after_move(
+        sim.playfield_bounds(),
+        &mut sim.substrate.entities,
+        sim.resolved_terrain.as_ref(),
+        1,
+    );
     assert!(sim.substrate.entities.get(1).unwrap().in_playfield());
     sim.substrate
         .entities
@@ -637,7 +654,12 @@ fn techno_playfield_ctor_unlimbo_and_movement_hysteresis() {
         .unwrap()
         .position
         .set_ry_for_test(outside.1);
-    sim.promote_entity_playfield_membership_after_move(1);
+    promote_entity_playfield_membership_after_move(
+        sim.playfield_bounds(),
+        &mut sim.substrate.entities,
+        sim.resolved_terrain.as_ref(),
+        1,
+    );
     assert!(
         sim.substrate.entities.get(1).unwrap().in_playfield(),
         "ordinary Foot movement @ 0x006F511A promotes but never demotes"

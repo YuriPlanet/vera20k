@@ -796,7 +796,7 @@ pub struct FogState {
     /// this logical client's native +250/+254/+260 authority is
     /// `sight_sources`.
     /// Private to the sight owner: its reveal and release events
-    /// (`Simulation::update_object_sight_in_view`,
+    /// (`crate::sim::world::object_sight::update_object_sight_in_view`,
     /// `Simulation::release_object_sight_with_context`) are the only writers.
     sight_admissions: BTreeMap<(u64, InternedId), SightAdmission>,
     /// One native Techno+250/+254/+260 cache per logical PlayerPtr client.
@@ -806,7 +806,7 @@ pub struct FogState {
     sight_sources: BTreeMap<(u64, InternedId), SightSource>,
     /// Admissions `TechnoClass::UpdateReveal @ 0x0070AF50` makes for an
     /// alternate house (`RevealToAll=`;
-    /// `Simulation::reveal_sight_to_current_house`), keyed like
+    /// `crate::sim::world::house_sight::reveal_sight_to_current_house`), keyed like
     /// `sight_admissions`. Kept apart so the source's own release never
     /// takes them, and a viewer that also shares the source's ordinary
     /// sight holds both contributions, as native does.
@@ -850,6 +850,15 @@ pub struct FogState {
     /// Native signed-word SensorsOfHouses counters, row-major per house.
     #[serde(default)]
     sensors_by_house: BTreeMap<InternedId, Vec<i16>>,
+    /// The cell where each active unit's `SensorsSight=` circle sits, so VERA
+    /// moves and removes a Jumpjet's where it is (`sim::sensor_lifecycle`):
+    /// gamemd re-stamps a unit's circle only from PerCell, which a Jumpjet
+    /// reaches at touchdown alone. The signed
+    /// counters above stay the authority for what a house senses. Saved with
+    /// a default so older saves load; not hashed. Drawing never reads it, so
+    /// the presentation copy leaves it empty.
+    #[serde(default)]
+    unit_sensor_centers: BTreeMap<u64, (u16, u16)>,
     /// Native `CellClass+0xAC[house]` signed-word disguise-detect counters,
     /// row-major per house. Only `BuildingClass::AddDetectDisguiseAt @
     /// 0x00455A80` / `RemoveDetectDisguiseAt @ 0x00455980` write them, and
@@ -874,7 +883,7 @@ pub struct FogState {
     #[serde(skip)]
     reveal_cells: Vec<(u16, u16)>,
     /// The viewer buffer a sight reveal admits its maps into
-    /// (`Simulation::update_object_sight_in_view`), lent the same way
+    /// (`crate::sim::world::object_sight::update_object_sight_in_view`), lent the same way
     /// ([`Self::take_admitted_viewers`]). Never saved or hashed.
     #[serde(skip)]
     admitted_viewers: Vec<InternedId>,
@@ -1085,6 +1094,21 @@ impl FogState {
     /// Native signed-word SensorsOfHouses counters, row-major per house.
     pub fn sensors_by_house(&self) -> &BTreeMap<InternedId, Vec<i16>> {
         &self.sensors_by_house
+    }
+
+    /// The cell this build last deposited a unit's `SensorsSight=` circle at.
+    /// `None` means the deposit predates the bookkeeping (an older save) and
+    /// the caller falls back to the native `Foot+55C` neighbour cell.
+    pub(crate) fn unit_sensor_center(&self, id: u64) -> Option<(u16, u16)> {
+        self.unit_sensor_centers.get(&id).copied()
+    }
+
+    pub(crate) fn set_unit_sensor_center(&mut self, id: u64, cell: (u16, u16)) {
+        self.unit_sensor_centers.insert(id, cell);
+    }
+
+    pub(crate) fn clear_unit_sensor_center(&mut self, id: u64) {
+        self.unit_sensor_centers.remove(&id);
     }
 
     /// Native `CellClass+0xAC[house]` disguise-detect counters.
@@ -1638,6 +1662,7 @@ impl FogState {
     pub fn reset_sensor_counts(&mut self) {
         self.note_shared_write();
         self.sensors_by_house.clear();
+        self.unit_sensor_centers.clear();
         self.disguise_detect_by_house.clear();
     }
 

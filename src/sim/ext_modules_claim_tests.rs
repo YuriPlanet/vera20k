@@ -12,6 +12,7 @@ use super::tests::{
 use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::map::entities::EntityCategory;
+use crate::sim::ext_modules::claims::seat_mod_ai_houses;
 
 /// (the computer house's index, the player's house index).
 fn houses(scene: &HeadlessScenario) -> (usize, usize) {
@@ -160,10 +161,10 @@ fn a_mod_ai_seat_starts_claimed_only_under_a_controller() {
         wat::parse_str(r#"(module (memory (export "memory") 1))"#).expect("test module parses");
     install(&mut scene, ModuleSource::Mod, &module);
     let sim = &mut scene.runtime.simulation;
-    sim.seat_mod_ai_houses(&seats);
+    seat_mod_ai_houses(&sim.interner, &sim.houses, &mut sim.ext_modules, &seats);
     assert_eq!(sim.ext_modules().claimed_seats(ModuleSource::Mod), 0);
     sim.ext_modules.controller = true;
-    sim.seat_mod_ai_houses(&seats);
+    seat_mod_ai_houses(&sim.interner, &sim.houses, &mut sim.ext_modules, &seats);
     assert_eq!(sim.ext_modules().claimed_seats(ModuleSource::Mod), 1);
     assert_eq!(sim.ext_modules.claims.mask(computer), DOMAIN_ALL);
 }

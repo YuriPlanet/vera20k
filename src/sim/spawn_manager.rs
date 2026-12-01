@@ -63,16 +63,24 @@
 //! - Part of sim/ — depends on sim/world, sim/combat, sim/movement, rules/.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use std::collections::BTreeMap;
+
 use crate::sim::world::FrameEffects;
 use serde::{Deserialize, Serialize};
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::missile_spawn::MissileFamily;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::combat::TargetKind;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionType;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
-use crate::sim::world::{PlacementEvidence, RevealRequest, Simulation, UninitContext};
+use crate::sim::world::unlimbo_class_entry;
+use crate::sim::world::{
+    ObjectSubstrate, PlacementEvidence, RevealRequest, Simulation, UninitContext,
+};
 use crate::util::direction::DIRECTION_DELTAS;
 
 #[cfg(all(test, tests_sim_p_s))]
@@ -257,6 +265,143 @@ pub struct SpawnManagerState {
     current_target: Option<TargetKind>,
     queued_target: Option<TargetKind>,
     mode: SpawnManagerMode,
+}
+
+/// World-owned parent spawn pools. The entity's manager box is a derived
+/// read/save cache; this table is the only gameplay writer.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SpawnManagerStore {
+    records: BTreeMap<u64, SpawnManagerState>,
+}
+
+impl SpawnManagerStore {
+    pub(crate) fn get(&self, owner: u64) -> Option<&SpawnManagerState> {
+        self.records.get(&owner)
+    }
+
+    pub(crate) fn update<T>(
+        &mut self,
+        entities: &mut crate::sim::entity_store::EntityStore,
+        owner: u64,
+        mut update: impl FnMut(&mut SpawnManagerState) -> T,
+    ) -> Option<T> {
+        let record = self.records.get_mut(&owner)?;
+        let result = update(record);
+        let snapshot = record.clone();
+        if let Some(entity) = entities.get_mut(owner) {
+            entity.install_spawn_manager(Box::new(snapshot));
+        }
+        Some(result)
+    }
+
+    pub(crate) fn import_cache(
+        &mut self,
+        entity: &crate::sim::game_entity::GameEntity,
+        owner: u64,
+    ) {
+        if let Some(manager) = entity.spawn_manager().cloned() {
+            self.records.insert(owner, manager);
+        }
+    }
+
+    fn rebuild(&mut self, entities: &crate::sim::entity_store::EntityStore) {
+        self.records = entities
+            .iter_sorted()
+            .filter_map(|(id, entity)| entity.spawn_manager().cloned().map(|manager| (id, manager)))
+            .collect();
+    }
+
+    fn remove(&mut self, entities: &mut crate::sim::entity_store::EntityStore, owner: u64) {
+        self.records.remove(&owner);
+        if let Some(entity) = entities.get_mut(owner) {
+            entity.clear_spawn_manager();
+        }
+    }
+}
+
+impl ObjectSubstrate {
+    pub(crate) fn spawn_manager(&self, owner: u64) -> Option<&SpawnManagerState> {
+        self.spawn_managers.get(owner).or_else(|| {
+            self.entities
+                .get(owner)
+                .and_then(|entity| entity.spawn_manager())
+        })
+    }
+
+    pub(crate) fn update_spawn_manager<T>(
+        &mut self,
+        owner: u64,
+        update: impl FnMut(&mut SpawnManagerState) -> T,
+    ) -> Option<T> {
+        if self.spawn_managers.get(owner).is_none() {
+            self.import_spawn_manager_cache(owner);
+        }
+        self.spawn_managers
+            .update(&mut self.entities, owner, update)
+    }
+
+    pub(crate) fn clear_spawn_manager_target(&mut self, owner: u64) {
+        let Some(note) = self
+            .entities
+            .get_mut(owner)
+            .map(|entity| entity.note_names())
+        else {
+            return;
+        };
+        self.update_spawn_manager(owner, |manager| manager.queue_target(None, note));
+    }
+
+    pub(crate) fn import_spawn_manager_cache(&mut self, owner: u64) {
+        if let Some(entity) = self.entities.get(owner) {
+            self.spawn_managers.import_cache(entity, owner);
+        }
+    }
+
+    pub(crate) fn sync_spawn_manager_cache(&mut self, owner: u64) {
+        let Some(manager) = self.spawn_managers.get(owner).cloned() else {
+            return;
+        };
+        if self
+            .entities
+            .get(owner)
+            .and_then(|entity| entity.spawn_manager())
+            == Some(&manager)
+        {
+            return;
+        }
+        if let Some(entity) = self.entities.get_mut(owner) {
+            entity.install_spawn_manager(Box::new(manager));
+        }
+    }
+
+    pub(crate) fn rebuild_spawn_managers(&mut self) {
+        self.spawn_managers.rebuild(&self.entities);
+        #[cfg(debug_assertions)]
+        self.debug_assert_spawn_managers();
+    }
+
+    pub(crate) fn remove_spawn_manager(&mut self, owner: u64) {
+        self.spawn_managers.remove(&mut self.entities, owner);
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn debug_assert_spawn_managers(&self) {
+        for (id, entity) in self.entities.iter_sorted() {
+            debug_assert_eq!(
+                entity.spawn_manager(),
+                self.spawn_managers.get(id),
+                "spawn manager cache differs from its authoritative record"
+            );
+        }
+        debug_assert_eq!(
+            self.spawn_managers.records.len(),
+            self.entities
+                .iter_sorted()
+                .filter(|(_, entity)| entity.spawn_manager().is_some())
+                .count(),
+            "spawn manager table contains a missing owner"
+        );
+    }
 }
 
 impl SpawnManagerState {
@@ -1054,9 +1199,6 @@ fn kill_all_spawns(host: &mut impl SpawnHost) {
         slot.timer = CdTimer::started(frame, duration);
     }
 }
-
-// ---------------------------------------------------------------------------
-// Production
 // ---------------------------------------------------------------------------
 
 /// `TechnoClass::AI`'s SpawnManager call (`0x006FA94C..0x006FA958`) for one
@@ -1073,6 +1215,7 @@ pub(crate) fn spawn_manager_ai(
         UninitContext::new(rules).with_effects(frame_effects),
     ) {
         ai(&mut host);
+        host.sync_cache();
     }
 }
 
@@ -1099,6 +1242,7 @@ pub(crate) fn commit_spawn_manager_pool(
             fill_slot(&mut host, index);
         }
     }
+    host.sync_cache();
 }
 
 /// [`pointer_expired`] for one listening manager, from
@@ -1126,6 +1270,7 @@ pub(crate) fn notify_pointer_expired(
         UninitContext::new(rules).with_effects(frame_effects),
     ) {
         pointer_expired(&mut host, expired_id);
+        host.sync_cache();
     }
 }
 
@@ -1145,6 +1290,7 @@ pub(crate) fn clear_all_spawn_targets(
         UninitContext::new(rules).with_effects(frame_effects),
     ) {
         clear_all_targets(&mut host);
+        host.sync_cache();
     }
 }
 
@@ -1167,6 +1313,7 @@ pub(crate) fn kill_all_spawns_with_context(
 ) {
     if let Some(mut host) = WorldSpawn::new(sim, owner_id, context) {
         kill_all_spawns(&mut host);
+        host.sync_cache();
     }
 }
 
@@ -1180,15 +1327,21 @@ struct WorldSpawn<'a, 'c> {
 impl<'a, 'c> WorldSpawn<'a, 'c> {
     /// A host for an owner that carries a manager.
     fn new(sim: &'a mut Simulation, owner_id: u64, context: UninitContext<'c>) -> Option<Self> {
-        sim.substrate
-            .entities
-            .get(owner_id)
-            .is_some_and(|owner| owner.spawn_manager.is_some())
-            .then_some(Self {
-                sim,
-                owner_id,
-                context,
-            })
+        if sim.substrate.spawn_managers.get(owner_id).is_none() {
+            if sim.substrate.spawn_manager(owner_id).is_none() {
+                return None;
+            }
+            sim.substrate.import_spawn_manager_cache(owner_id);
+        }
+        Some(Self {
+            sim,
+            owner_id,
+            context,
+        })
+    }
+
+    fn sync_cache(&mut self) {
+        self.sim.substrate.sync_spawn_manager_cache(self.owner_id);
     }
 
     fn child_type(&self, child: u64) -> Option<&crate::rules::object_type::ObjectType> {
@@ -1210,25 +1363,24 @@ impl SpawnHost for WorldSpawn<'_, '_> {
     }
 
     fn manager(&mut self) -> &mut SpawnManagerState {
+        if let Some(owner) = self.sim.substrate.entities.get_mut(self.owner_id) {
+            // A slot's child and the targets are names the pointer-expiry index reads.
+            let _ = owner.note_names();
+        }
         self.sim
             .substrate
-            .entities
-            .get_mut(self.owner_id)
-            .and_then(|owner| {
-                // A slot's child and the targets are names the
-                // pointer-expiry index reads.
-                let _ = owner.note_names();
-                owner.spawn_manager.as_mut()
-            })
+            .spawn_managers
+            .records
+            .get_mut(&self.owner_id)
             .expect("a spawn manager keeps its owner for the call")
     }
 
     fn manager_ref(&self) -> &SpawnManagerState {
         self.sim
             .substrate
-            .entities
-            .get(self.owner_id)
-            .and_then(|owner| owner.spawn_manager.as_ref())
+            .spawn_managers
+            .records
+            .get(&self.owner_id)
             .expect("a spawn manager keeps its owner for the call")
     }
 
@@ -1238,7 +1390,7 @@ impl SpawnHost for WorldSpawn<'_, '_> {
 
     fn pool_is_cmisl(&self) -> bool {
         let rules = self.context.rules();
-        cmisl_pool(self.sim, rules, self.manager_ref().spawn_type)
+        cmisl_pool(&self.sim.interner, rules, self.manager_ref().spawn_type)
     }
 
     fn pool_is_spawn_missile(&self) -> bool {
@@ -1334,7 +1486,10 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         };
         let sim = &*self.sim;
         crate::sim::combat::can_fire_at_target(
-            sim,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
             rules,
             &sim.interner,
             self.owner_id,
@@ -1345,7 +1500,10 @@ impl SpawnHost for WorldSpawn<'_, '_> {
                 overlay_grid: sim.overlay_grid.as_ref(),
                 overlay_registry: self.context.registry(),
                 alliances: Some(&sim.house_alliances),
-                buildings: Some(crate::sim::combat::line_of_fire::CellBuildings::of(sim)),
+                buildings: Some(crate::sim::combat::line_of_fire::CellBuildings::of(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                )),
             },
         )
     }
@@ -1416,7 +1574,16 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         // The Unlimbo direction: the owner's PrimaryFacing `Current()` rounded
         // to a DirType (`0x006B74E9..0x006B74FC`).
         let launch_dir = owner.body_facing_dir(frame);
-        let Some(launch) = launch_coordinate(self.sim, rules, self.owner_id, burst_parity) else {
+        let Some(launch) = launch_coordinate(
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.session.binary_frame(),
+            rules,
+            self.owner_id,
+            burst_parity,
+        ) else {
             return;
         };
         // The child's Unlimbo (vt+0xD8, `0x006B7505`) at that coordinate and
@@ -1442,10 +1609,30 @@ impl SpawnHost for WorldSpawn<'_, '_> {
             .context
             .reborrow()
             .with_unlimbo_facing(Some(launch_dir));
-        let Some((position, placement)) =
-            self.sim
-                .unlimbo_class_entry(child, requested, PlacementEvidence::EvaluateMark, rules)
-        else {
+        let Some((position, placement)) = unlimbo_class_entry(
+            self.sim.playfield_bounds(),
+            self.sim.object_placement_scope_depth(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.raw_cell_occupation,
+            &mut self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.debug_tools,
+            &mut self.sim.scenario_rng,
+            &self.sim.fog,
+            &self.sim.house_alliances,
+            &self.sim.team_script_vm,
+            &self.sim.houses,
+            self.sim.path_grid.as_deref(),
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.overlay_grid.as_ref(),
+            &self.sim.ares_firestorm,
+            child,
+            requested,
+            PlacementEvidence::EvaluateMark,
+            rules,
+        ) else {
             return;
         };
         let _ = self.sim.try_reveal_entity_with_context(
@@ -1487,7 +1674,26 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         else {
             return;
         };
-        self.sim.spawn_named_anim(
+        spawn_named_anim(
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &mut self.sim.terrain_objects,
+            &self.sim.ore_growth_config,
+            &mut self.sim.ore_growth_state,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.native_unique_ids,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.sound_events,
+            &mut self.sim.projectiles,
+            &mut self.sim.waves,
+            &mut self.sim.resolved_terrain,
+            &self.sim.shared_cell_dummy,
+            &mut self.sim.overlay_grid,
+            &mut self.sim.smudge_grid,
+            &mut self.sim.dirty_cells,
+            &mut self.sim.alpha_shapes,
             rules,
             anim,
             crate::sim::anim_class::AnimWorldCoord {
@@ -1658,21 +1864,23 @@ fn adjacent_cell(rx: u16, ry: u16, direction: u8) -> (u16, u16) {
 /// flat-ground FLH, a lepton or two off. Frequency: launches from slopes.
 /// Risk: the launch coordinate seeds the missile's hashed Location.
 fn launch_coordinate(
-    sim: &Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
     rules: &RuleSet,
     owner_id: u64,
     burst_parity: Option<i32>,
 ) -> Option<crate::sim::components::DriveCoord> {
     use crate::sim::combat::fire_coord;
 
-    let spawn_type = sim
-        .substrate
-        .entities
+    let spawn_type = entities
         .get(owner_id)
-        .and_then(|owner| owner.spawn_manager.as_ref())?
+        .and_then(|owner| owner.spawn_manager())?
         .spawn_type;
-    let owner = sim.substrate.entities.get(owner_id)?;
-    let obj = sim.object_type(owner.type_ref(), rules)?;
+    let owner = entities.get(owner_id)?;
+    let obj = interner.object_type(owner.type_ref(), rules)?;
     let weapon = crate::sim::combat::combat_weapon::primary_for_tier(obj, owner.veterancy.rank())
         .and_then(|id| rules.weapon(id));
     let burst = burst_parity.unwrap_or_else(|| owner.seldom.weapon_burst.index());
@@ -1683,7 +1891,11 @@ fn launch_coordinate(
             .map_or_else(Default::default, |art| art.second_spawn_offset)
     };
     let fire = fire_coord::fire_coordinate(
-        sim,
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        binary_frame,
         rules,
         &fire_coord::FireSource::of_entity(owner),
         obj,
@@ -1700,7 +1912,7 @@ fn launch_coordinate(
         y: fire.coord.y,
         z: fire.coord.z.wrapping_add(LAUNCH_Z_LIFT_LEPTONS),
     };
-    if cmisl_pool(sim, rules, spawn_type) {
+    if cmisl_pool(interner, rules, spawn_type) {
         coord.x = coord.x.wrapping_sub(CMISL_LAUNCH_OFFSET_LEPTONS[0]);
         coord.y = coord.y.wrapping_sub(CMISL_LAUNCH_OFFSET_LEPTONS[1]);
     }
@@ -1712,8 +1924,12 @@ fn launch_coordinate(
 /// (`0x006B7513`); a type name names one type, so the name compare is that
 /// test. It stays separate from the family the pool's flag and kamikaze wait
 /// read, so a mod whose CMislType is also its V3 or DMisl type keeps both.
-fn cmisl_pool(sim: &Simulation, rules: &RuleSet, spawn_type: InternedId) -> bool {
-    sim.interner
+fn cmisl_pool(
+    interner: &crate::sim::intern::StringInterner,
+    rules: &RuleSet,
+    spawn_type: InternedId,
+) -> bool {
+    interner
         .resolve(spawn_type)
         .eq_ignore_ascii_case(&rules.missile_spawn.cmisl.type_name)
 }

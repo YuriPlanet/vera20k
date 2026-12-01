@@ -38,7 +38,6 @@ use crate::app::renderer_state::RendererState;
 use crate::render::bit_font::BitFont;
 use crate::render::gpu::GpuContext;
 use crate::ui::shell::controller::DialogController;
-use winit::window::Window;
 
 #[derive(Debug)]
 pub(crate) enum Dialog {
@@ -548,7 +547,7 @@ pub(super) fn cursor_moved(
 
 /// Three rows a wheel notch.
 pub(super) fn wheel(
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     lines: f32,
@@ -568,7 +567,7 @@ pub(super) fn wheel(
 
 /// A held arrow's repeat; the deadline of the next one.
 fn poll_scroll(
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     frontend: &mut FrontendState,
 ) -> Option<Instant> {
@@ -593,7 +592,7 @@ pub(super) fn enter(message_box: Option<&ShellMessageBox>) -> Option<bool> {
 
 impl App {
     pub(super) fn open_add_mod(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -614,7 +613,7 @@ impl App {
     /// inside the app's own storage on Android and a desktop mod's folder is
     /// the same operation.
     pub(super) fn open_append_import(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -638,7 +637,7 @@ impl App {
     /// that arrives after Add Mod closed is deleted.
     #[cfg(target_os = "android")]
     fn drain_picked_part(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -680,7 +679,7 @@ impl App {
     }
 
     fn show_import_selection(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -703,7 +702,7 @@ impl App {
 
     /// `shell_box` for `dialog`, in place of any box already open.
     fn show_import_box(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -727,7 +726,7 @@ impl App {
     }
 
     pub(super) fn mod_import_drop(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -1172,7 +1171,7 @@ impl App {
     }
 
     fn mod_import_failed(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -1191,7 +1190,7 @@ impl App {
     }
 
     fn mod_import_notice(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,

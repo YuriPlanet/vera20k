@@ -24,7 +24,8 @@
 //! off-mission clear (`0x006FA5E8`) and a healer's drops (`0x006FA9D8`), a
 //! hurt self-healer's pulse (`0x006FA743`) and a hurt type's damage sparks.
 //!
-//! At the end of a turn the pass asks [`ai_rests`], and whether a trigger
+//! After the object pass every Unit and Infantryman is asked [`ai_rests`]
+//! ([`Simulation::mark_resting_after_pass`]), and whether a trigger
 //! has given the object a sound for `ObjectClass::AI`'s sound block
 //! (`0x005F3E78`); when it rests without one, the store marks it steady.
 //! Every mutable hand-out clears the mark, and so does a new sound
@@ -50,10 +51,38 @@
 use super::Simulation;
 use super::techno_ai::{ObjectAiCtx, ObjectAiOutcome};
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
+use crate::rules::sound_ini::SoundReference;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionId;
+use crate::sim::occupancy::HiddenOccupationGrid;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::ActiveWaveLinks;
+use crate::sim::world::LogicVector;
+use crate::sim::world::TypeTechLevels;
+use crate::sim::world::idle_sleep::IdleSleep;
+use crate::sim::world::idle_sleep::extension_steps_unsorted;
+use crate::sim::world::planning::PlanningState;
+use crate::sim::world::quiet_units::quiet_candidate;
+
+/// One object's resting marks to publish: its id, whether it goes quiet and
+/// then whether its ground Process rests too
+/// ([`Simulation::quiet_candidate`]), and whether it goes steady.
+type RestMark = (u64, Option<bool>, bool);
 
 impl Simulation {
     /// Whether `id` is steady now: its AI visit may be counted while nothing
@@ -71,7 +100,30 @@ impl Simulation {
         rules: &RuleSet,
         ctx: &mut ObjectAiCtx<'_>,
     ) -> ObjectAiOutcome {
-        if !self.substrate.entities.is_steady(id) || self.steady_visit_acts(id, rules) {
+        if !self.substrate.entities.is_steady(id)
+            || steady_visit_acts(
+                self.playfield_bounds(),
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.type_tech_levels,
+                &self.terrain_objects,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &self.unit_voice_visit_interest,
+                &self.active_wave_links,
+                &self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.power_states,
+                &self.planning,
+                id,
+                rules,
+            )
+        {
             return self.object_ai_visit_one_with_effects(id, rules, ctx);
         }
         self.idle_sleep.steady += 1;
@@ -84,41 +136,96 @@ impl Simulation {
         // The `+0xC4` step (`0x006FA646`) and the stage clock, the visit's
         // two writes (`world::techno_ai::common_body`).
         self.substrate.entities.count_mission_ai_visit(id);
-        super::techno_ai::stage_step(self, id);
+        super::techno_ai::stage_step(
+            &mut self.substrate.entities,
+            self.session.binary_frame(),
+            id,
+        );
         ObjectAiOutcome::visited()
     }
+}
 
-    /// Whether steady `id`'s visit acts on more than its counter and stage
-    /// clock this frame: its mission handler or passive block is due, its
-    /// estimated health moves, the client waits on its voice, a target step
-    /// that reads more than the object asks, or a house heal arm heals it.
-    fn steady_visit_acts(&self, id: u64, rules: &RuleSet) -> bool {
-        use super::techno_ai::{
-            allied_target_drops, house_heal_frame, house_heals, illegal_target_drop_frame,
-            target_reach_asks,
-        };
-        let frame = self.session.binary_frame();
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return true;
-        };
-        entity.mission_handler_due(frame)
-            || entity
-                .estimated_health
-                .recovers(entity.health.current(), frame)
-            || (entity.passive_scan.timer().due(frame)
-                && super::techno_ai::passive_block_acts(self, id, rules))
-            || self.unit_voice_visit_interest.contains(&id)
-            || (entity.attack_target.target().is_some()
-                && (illegal_target_drop_frame(frame)
-                    || target_reach_asks(self, id, entity)
-                    || allied_target_drops(self, id, rules)))
-            || (house_heal_frame(frame, rules)
-                && self
-                    .interner
-                    .object_type(entity.type_ref(), rules)
-                    .is_none_or(|object| house_heals(&self.houses, entity, object, frame, rules)))
-    }
+/// Whether steady `id`'s visit acts on more than its counter and stage
+/// clock this frame: its mission handler or passive block is due, its
+/// estimated health moves, the client waits on its voice, a target step
+/// that reads more than the object asks, or a house heal arm heals it.
+fn steady_visit_acts(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    unit_voice_visit_interest: &std::collections::BTreeSet<u64>,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    planning: &PlanningState,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    use super::techno_ai::{
+        allied_target_drops, house_heal_frame, house_heals, illegal_target_drop_frame,
+        target_reach_asks,
+    };
+    let frame = session.binary_frame();
+    let Some(entity) = entities.get(id) else {
+        return true;
+    };
+    entity.mission_handler_due(frame)
+        || entity
+            .estimated_health
+            .recovers(entity.health.current(), frame)
+        || (entity.passive_scan.timer().due(frame)
+            && super::techno_ai::passive_block_acts(
+                occupancy,
+                entities,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                fog,
+                alliances,
+                active_wave_links,
+                teams,
+                houses,
+                terrain,
+                overlays,
+                power_states,
+                planning,
+                id,
+                rules,
+            ))
+        || unit_voice_visit_interest.contains(&id)
+        || (entity.attack_target.target().is_some()
+            && (illegal_target_drop_frame(frame)
+                || target_reach_asks(teams, id, entity)
+                || allied_target_drops(
+                    playfield_bounds,
+                    entities,
+                    interner,
+                    type_tech_levels,
+                    session,
+                    alliances,
+                    houses,
+                    terrain,
+                    id,
+                    rules,
+                )))
+        || (house_heal_frame(frame, rules)
+            && interner
+                .object_type(entity.type_ref(), rules)
+                .is_none_or(|object| house_heals(houses, entity, object, frame, rules)))
+}
 
+impl Simulation {
     /// Check mode: what steady `id`'s visit must leave. Once a frame, on a
     /// visit that leaves the stage clock as it is, the state hash too.
     fn steady_check(&mut self, id: u64) -> super::idle_sleep::SleepCheck {
@@ -142,44 +249,160 @@ impl Simulation {
         }
         self.sleep_check("steady AI", id, expected, hash)
     }
+}
 
-    /// `id`'s turn is over: mark it steady if [`ai_rests`] holds and no
-    /// trigger has given it a sound.
-    pub(super) fn steady_after_turn(&mut self, id: u64, rules: &RuleSet) {
-        if !self.idle_sleep.is_on()
-            || !matches!(
-                self.substrate.entities.category_of(id),
-                Some(EntityCategory::Unit | EntityCategory::Infantry)
+/// Whether `id` goes steady: the steady gates and [`ai_rests`] hold for
+/// the state the pass left it in, and no trigger has given it a sound.
+/// Read-only, so [`Self::mark_resting_after_pass`] may ask every object
+/// side by side before it publishes the marks.
+pub(super) fn steady_candidate(
+    hidden_occupation: &HiddenOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
+    idle_sleep: &IdleSleep,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    if !idle_sleep.is_on()
+        || !matches!(
+            entities.category_of(id),
+            Some(EntityCategory::Unit | EntityCategory::Infantry)
+        )
+        || entities.is_steady(id)
+        || object_custom_sounds.contains_key(&id)
+        || extension_steps_unsorted(rules)
+        || session.uses_local_player_shroud()
+        || !session.rule_policy().allows_idle_object_sleep()
+    {
+        return false;
+    }
+    let frame = session.binary_frame();
+    entities.get(id).is_some_and(|entity| {
+        interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object| {
+                ai_rests(entity, object, frame, rules)
+                    // The healer drops (`0x006FA9D8`): only a healer's
+                    // target goes.
+                    && (entity.attack_target.target().is_none()
+                        || !super::techno_ai::combat_damage_heals(entities, interner, entity, object, rules))
+                    // The Behind indicator: no Cell of its that could
+                    // hide it, whatever stands there.
+                    && super::techno_ai::behind_indicator_coord(hidden_occupation, entities, terrain_objects, terrain, id, entity, object)
+                        .and_then(super::techno_ai::behind_indicator_cell)
+                        .is_none_or(|(rx, ry)| {
+                            hidden_occupation.count(rx, ry) == 0
+                        })
+            })
+    })
+}
+
+/// The resting marks of the object at `index` in the live Logic order,
+/// or `None` when it has none to publish. Read-only.
+fn resting_candidate_at(
+    logic: &LogicVector,
+    hidden_occupation: &HiddenOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
+    idle_sleep: &IdleSleep,
+    terrain: Option<&ResolvedTerrainGrid>,
+    index: usize,
+    rules: &RuleSet,
+    speed: crate::sim::movement::SpeedRules<'_>,
+) -> Option<RestMark> {
+    let id = *logic.as_slice().get(index)?;
+    let quiet = quiet_candidate(
+        entities,
+        interner,
+        idle_sleep,
+        session.binary_frame(),
+        id,
+        rules,
+        speed,
+    );
+    let steady = steady_candidate(
+        hidden_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        object_custom_sounds,
+        idle_sleep,
+        terrain,
+        id,
+        rules,
+    );
+    (quiet.is_some() || steady).then_some((id, quiet, steady))
+}
+
+/// Ask every live object, after the object pass, whether it goes quiet
+/// or steady, and publish the marks in Logic order (VERA-only,
+/// sim-scale; results unchanged). The questions only read, so they are
+/// asked side by side on every core.
+///
+/// They were asked at the end of each object's own turn. [`rests`] and
+/// [`ai_rests`] hold for an object's state at whatever moment they are
+/// asked, and every mutable hand-out after that clears the mark, so
+/// asking once the pass is over marks an object by the state its next
+/// turn starts from: one a later object wrote after its turn is asked
+/// about what that write left. A mark only lets the object's own next
+/// turn skip steps that would find their state off.
+///
+/// The sleep mark is not asked here (`idle_sleep::sleep_after_turn`):
+/// its owner note has to be the power the object's own turn ran under.
+///
+/// [`rests`]: super::quiet_units::rests
+pub(super) fn mark_resting_after_pass(
+    logic: &LogicVector,
+    hidden_occupation: &HiddenOccupationGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
+    houses: &Houses,
+    idle_sleep: &IdleSleep,
+    terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+) {
+    if !idle_sleep.is_on() {
+        return;
+    }
+    let marks = {
+        let speed = crate::sim::movement::SpeedRules::new(rules, interner, houses);
+        crate::sim::parallel::filter_map_indices(logic.len(), |index| {
+            resting_candidate_at(
+                logic,
+                hidden_occupation,
+                &*entities,
+                interner,
+                terrain_objects,
+                session,
+                object_custom_sounds,
+                idle_sleep,
+                terrain,
+                index,
+                rules,
+                speed,
             )
-            || self.substrate.entities.is_steady(id)
-            || self.object_custom_sounds.contains_key(&id)
-            || self.extension_steps_unsorted(rules)
-            || self.session.uses_local_player_shroud()
-            || !self.session.rule_policy().allows_idle_object_sleep()
-        {
-            return;
+        })
+    };
+    for (id, quiet, steady) in marks {
+        if let Some(locomotor_rests) = quiet {
+            entities.set_quiet(id);
+            if locomotor_rests {
+                entities.set_locomotor_resting(id);
+            }
         }
-        let frame = self.session.binary_frame();
-        let steady = self.substrate.entities.get(id).is_some_and(|entity| {
-            self.interner
-                .object_type(entity.type_ref(), rules)
-                .is_some_and(|object| {
-                    ai_rests(entity, object, frame, rules)
-                        // The healer drops (`0x006FA9D8`): only a healer's
-                        // target goes.
-                        && (entity.attack_target.target().is_none()
-                            || !super::techno_ai::combat_damage_heals(self, entity, object, rules))
-                        // The Behind indicator: no Cell of its that could
-                        // hide it, whatever stands there.
-                        && super::techno_ai::behind_indicator_coord(self, id, entity, object)
-                            .and_then(super::techno_ai::behind_indicator_cell)
-                            .is_none_or(|(rx, ry)| {
-                                self.substrate.hidden_occupation.count(rx, ry) == 0
-                            })
-                })
-        });
         if steady {
-            self.substrate.entities.set_steady(id);
+            entities.set_steady(id);
         }
     }
 }
@@ -188,7 +411,7 @@ impl Simulation {
 /// type `object`) but those [`Simulation::steady_ai_visit`] asks about finds
 /// it off at `frame` and at every later frame while its state stays as it
 /// is. The healer drops and the Behind indicator's Cell are asked apart
-/// ([`Simulation::steady_after_turn`]).
+/// ([`Simulation::steady_candidate`]).
 ///
 /// What a busy object fails comes first, so most answer after a few reads
 /// (every term only reads, so the order changes no answer).
@@ -243,11 +466,11 @@ fn ai_rests(entity: &GameEntity, object: &ObjectType, frame: u32, rules: &RuleSe
         // ObjectClass::AI's fall block.
         && !entity.is_falling_down()
         // The bomb, the managers and the cloak steps.
-        && entity.bomb.is_none()
-        && entity.slave_manager.is_none()
-        && entity.capture_manager.is_none()
-        && entity.spawn_manager.is_none()
-        && entity.cloak.is_none()
+        && entity.bomb().is_none()
+        && entity.slave_manager().is_none()
+        && entity.capture_manager().is_none()
+        && entity.spawn_manager().is_none()
+        && entity.cloak().is_none()
         && !super::techno_ai_cloak::cloak_producer_ticks(entity, object, rules.ares())
         // The flash countdown (Techno6FAC31) and the damage sparks.
         && !entity.flashing.counting()

@@ -9,7 +9,12 @@ use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::map::entities::EntityCategory;
 use crate::sim::command::{Command, CommandEnvelope, ModuleMessageRecord};
+use crate::sim::ext_modules::client_outbox::take_client_outbox;
+use crate::sim::ext_modules::messages::receive_module_message;
 use crate::sim::intern::InternedId;
+use crate::sim::world::decode_native_command_record;
+use crate::sim::world::encode_module_message_record;
+use crate::sim::world::encode_stop_record;
 
 fn escape(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("\\{b:02x}")).collect()
@@ -131,12 +136,16 @@ fn a_message_reaches_on_message_before_on_frame() {
         .expect("module installs");
     let (house, _) = house_and_unit(&scene);
     let sim = &mut scene.runtime.simulation;
-    let record = sim
-        .encode_module_message_record(house, 1, &[42, 7])
+    let record = encode_module_message_record(&sim.session, &sim.houses, house, 1, &[42, 7])
         .expect("the message encodes");
-    let decoded = sim
-        .decode_native_command_record(&record, sim.session.tick())
-        .expect("the record decodes");
+    let decoded = decode_native_command_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &record,
+        sim.session.tick(),
+    )
+    .expect("the record decodes");
     assert_eq!(decoded.owner, house);
     assert_eq!(
         decoded.payload,
@@ -185,11 +194,15 @@ fn messages_past_the_limits_are_dropped() {
         .expect("module installs");
     let (house, _) = house_and_unit(&scene);
     let send = |scene: &mut HeadlessScenario, source: u8, data: &[u8]| {
-        scene
-            .runtime
-            .simulation
-            .receive_module_message(house, source, data)
-            .is_ok()
+        receive_module_message(
+            &scene.runtime.simulation.session,
+            &scene.runtime.simulation.houses,
+            &mut scene.runtime.simulation.ext_modules,
+            house,
+            source,
+            data,
+        )
+        .is_ok()
     };
     assert!(!send(&mut scene, 0, b"x"), "no mod module");
     assert!(!send(&mut scene, 2, b"x"), "no third source");
@@ -256,17 +269,17 @@ fn notifications_go_to_the_client_outbox() {
         .expect("module installs");
     assert_eq!(super::notify_id(scene.sim(), "BOUGHT"), Some(id));
     assert_eq!(super::notify_id(scene.sim(), "Sold"), None);
-    scene.runtime.simulation.take_client_outbox();
+    take_client_outbox(&mut scene.runtime.simulation.ext_modules);
     scene.tick();
     assert_eq!(mem_i32(&scene, 0, 8), 256);
-    let outbox = scene.runtime.simulation.take_client_outbox();
+    let outbox = take_client_outbox(&mut scene.runtime.simulation.ext_modules);
     assert_eq!(outbox.notifies.len(), 256);
     let first = &outbox.notifies[0];
     assert_eq!(
         (first.to, first.source, first.id, first.data.as_slice()),
         (to, vera20k_wasm_ext::client::Source::Map, id, &b"abc"[..])
     );
-    assert!(scene.runtime.simulation.take_client_outbox().is_empty());
+    assert!(take_client_outbox(&mut scene.runtime.simulation.ext_modules).is_empty());
 }
 
 /// With a module installed, a player's order raises `Commanded` for the
@@ -288,16 +301,17 @@ fn forwarded_events_reach_the_outbox_only_with_modules() {
     for run in [&mut plain, &mut scene] {
         let (house, unit) = house_and_unit(run);
         let sim = &mut run.runtime.simulation;
-        let record = sim.encode_stop_record(house, unit).expect("Stop encodes");
+        let record =
+            encode_stop_record(&sim.session, &sim.houses, house, unit).expect("Stop encodes");
         let tick = sim.session.tick();
         sim.queue_command(CommandEnvelope::synchronized(record, tick));
         for _ in 0..4 {
             run.tick();
         }
     }
-    assert!(plain.runtime.simulation.take_client_outbox().is_empty());
+    assert!(take_client_outbox(&mut plain.runtime.simulation.ext_modules).is_empty());
     let (house, unit) = house_and_unit(&scene);
-    let outbox = scene.runtime.simulation.take_client_outbox();
+    let outbox = take_client_outbox(&mut scene.runtime.simulation.ext_modules);
     let commanded = outbox
         .sim_events
         .iter()
@@ -427,11 +441,7 @@ fn ui_reinforcements_round_trip() {
     let ui = std::fs::read(ui_path.trim()).expect("ui.wasm reads");
     let client = vera20k_wasm_ext::ClientModule::load(&ui, vera20k_wasm_ext::Limits::MAP)
         .unwrap_or_else(|e| panic!("ui.wasm loads: {e}"));
-    for export in [
-        "client_on_start",
-        "client_on_render",
-        "client_on_events",
-    ] {
+    for export in ["client_on_start", "client_on_render", "client_on_events"] {
         assert!(client.has_export(export), "ui.wasm exports {export}");
     }
     let Some(mut scene) = scenario() else { return };
@@ -479,15 +489,14 @@ fn ui_reinforcements_round_trip() {
     let to = house_ref(house_index(&scene, house));
     let buy = |scene: &mut HeadlessScenario| {
         let sim = &mut scene.runtime.simulation;
-        let record = sim
-            .encode_module_message_record(house, 1, &[1])
+        let record = encode_module_message_record(&sim.session, &sim.houses, house, 1, &[1])
             .expect("the message encodes");
         let tick = sim.session.tick();
         sim.queue_command(CommandEnvelope::synchronized(record, tick));
         for _ in 0..8 {
             scene.tick();
         }
-        let outbox = scene.runtime.simulation.take_client_outbox();
+        let outbox = take_client_outbox(&mut scene.runtime.simulation.ext_modules);
         outbox
             .notifies
             .iter()
@@ -514,7 +523,119 @@ fn ui_reinforcements_round_trip() {
     notified += buy(&mut scene);
     let log = scene.runtime.simulation.ext_modules_mut().take_log();
     eprintln!("ui-reinforcements log: {log:?}");
-    assert_eq!(scene.sim().ext_modules().status()[0].1, None, "rules.wasm runs");
+    assert_eq!(
+        scene.sim().ext_modules().status()[0].1,
+        None,
+        "rules.wasm runs"
+    );
     assert_eq!(rhinos(&scene), before + 1, "a second purchase is refused");
     assert_eq!(notified, 1);
+}
+
+/// The house-control demo (`sdk/examples/house-control`, RFC 0001 0.3.0),
+/// when `VERA20K_TEST_HOUSE_CONTROL` names its `rules.wasm|ui.wasm`: the
+/// client module loads, and each panel message switches its control for
+/// the sender. The Kirov grant opens the ZEP past the sender's side; the
+/// other toggles set `InstantProduction`, `IgnorePrerequisites`, a house
+/// `BuildTimeMultiplier` of 0.25 and the live `[General] BuildSpeed=`.
+#[test]
+fn house_control_demo_switches_its_controls() {
+    use vera20k_wasm_ext::{SimHost, Status};
+    let Some(paths) = std::env::var("VERA20K_TEST_HOUSE_CONTROL").ok() else {
+        return;
+    };
+    let (rules_path, ui_path) = paths
+        .split_once('|')
+        .expect("VERA20K_TEST_HOUSE_CONTROL is rules.wasm|ui.wasm");
+    let ui = std::fs::read(ui_path.trim()).expect("ui.wasm reads");
+    let client = vera20k_wasm_ext::ClientModule::load(&ui, vera20k_wasm_ext::Limits::MAP)
+        .unwrap_or_else(|e| panic!("ui.wasm loads: {e}"));
+    for export in ["client_on_start", "client_on_render", "client_on_events"] {
+        assert!(client.has_export(export), "ui.wasm exports {export}");
+    }
+    let Some(mut scene) = scenario() else { return };
+    let bytes = std::fs::read(rules_path.trim()).expect("rules.wasm reads");
+    scene
+        .runtime
+        .simulation
+        .install_ext_module(&scene.runtime.resources.rules, ModuleSource::Map, &bytes)
+        .expect("rules.wasm installs");
+    let (house, _) = house_and_unit(&scene);
+    let reference = house_ref(house_index(&scene, house));
+    let send = |scene: &mut HeadlessScenario, op: u8| {
+        let sim = &mut scene.runtime.simulation;
+        let record = encode_module_message_record(&sim.session, &sim.houses, house, 1, &[op])
+            .expect("the message encodes");
+        let tick = sim.session.tick();
+        sim.queue_command(CommandEnvelope::synchronized(record, tick));
+        for _ in 0..8 {
+            scene.tick();
+        }
+    };
+    let read = |scene: &mut HeadlessScenario, name: &str| {
+        let runtime = &mut scene.runtime;
+        runtime
+            .simulation
+            .with_module_host(&runtime.resources.rules, ModuleSource::Map, |host| {
+                host.get(reference, super::tests::prop(name))
+            })
+            .expect("a valid read")
+    };
+    let zep_buildable = |scene: &HeadlessScenario| {
+        let sim = scene.sim();
+        let rules = &scene.runtime.resources.rules;
+        crate::sim::production::buildable_by_player(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            house,
+            rules.object("ZEP").expect("ZEP"),
+        )
+    };
+    assert!(!zep_buildable(&scene), "no Kirov before the grant");
+    send(&mut scene, 5);
+    assert!(zep_buildable(&scene), "the grant opens the Kirov");
+    send(&mut scene, 1);
+    assert_eq!(
+        read(&mut scene, "InstantProduction"),
+        (0b11_1111, Status::Ok)
+    );
+    send(&mut scene, 2);
+    assert_eq!(read(&mut scene, "IgnorePrerequisites"), (1, Status::Ok));
+    send(&mut scene, 3);
+    assert_eq!(
+        read(&mut scene, "BuildTimeMultiplier"),
+        (1 << 14, Status::Ok)
+    );
+    send(&mut scene, 3);
+    assert_eq!(
+        read(&mut scene, "BuildTimeMultiplier"),
+        (1 << 16, Status::Ok)
+    );
+    let speed = scene.runtime.resources.rules.production.build_speed;
+    send(&mut scene, 4);
+    assert_ne!(
+        scene
+            .sim()
+            .production
+            .live_rules()
+            .build_speed(&scene.runtime.resources.rules),
+        speed
+    );
+    send(&mut scene, 4);
+    assert_eq!(
+        scene
+            .sim()
+            .production
+            .live_rules()
+            .build_speed(&scene.runtime.resources.rules),
+        speed
+    );
 }

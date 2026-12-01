@@ -7,7 +7,15 @@ use crate::map::map_file::MapFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::movement::ground_pose::set_object_height;
 use crate::sim::rng::SimRng;
+use crate::sim::trigger_runtime::events::has_occurred;
+use crate::sim::trigger_runtime::events::register_live_trigger_event;
+use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
+use crate::sim::trigger_runtime::lifecycle::validate_restored_trigger_runtime;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::install_fixture_path_grid;
+use crate::sim::world::intern_rule_type_ids;
 use crate::util::save_codec;
 use serde_json::{Value, json};
 
@@ -179,7 +187,7 @@ fn explosion_damage_tag_chain_respects_depth_and_recovers_on_a_small_stack() {
             );
             sim.session.install_waypoints(&map.waypoints);
             for (index, &target) in targets.iter().enumerate() {
-                sim.attach_object_trigger_tag(target, Some(&format!("TAG{index:02}")));
+                attach_object_trigger_tag(&sim.session, &mut sim.scenario_rng, &mut sim.trigger_runtime, target, Some(&format!("TAG{index:02}")));
             }
             super::tests::event_ingress_damage(
                 &mut sim,
@@ -208,7 +216,7 @@ fn explosion_damage_tag_chain_respects_depth_and_recovers_on_a_small_stack() {
                 "real damage reaches the refused Tag"
             );
             assert!(
-                !sim.global_variables()[9],
+                !global_variables(&sim.trigger_runtime)[9],
                 "the next nested Spring is refused"
             );
             sim.trigger_runtime.action_trace.clear();
@@ -222,7 +230,7 @@ fn explosion_damage_tag_chain_respects_depth_and_recovers_on_a_small_stack() {
                 &mut FrameEffects::default(),
             );
             assert!(
-                sim.global_variables()[10],
+                global_variables(&sim.trigger_runtime)[10],
                 "the next production damage dispatch recovers"
             );
             assert_eq!(sim.trigger_runtime.action_trace, [(28, 10)]);
@@ -255,7 +263,26 @@ fn retail_no_dock_crash_springs_41_before_record_kill() {
         .set_country_for_test(Some(owner));
     // Supplied airborne idle-entry boundary; the separate game replay uses
     // ordinary Move from the ground to reach this no-dock caller naturally.
-    sim.set_object_height(
+    set_object_height(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.building_upgrade_art_names,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         aircraft,
         object.flight_level(rules.general.flight_level),
         &rules,
@@ -276,10 +303,16 @@ fn retail_no_dock_crash_springs_41_before_record_kill() {
          DEATH=1,28,0,29,0,0,0,0,A\n",
     );
     assert_eq!(
-        resolve_trigger_house(&sim, Some("Americans"), &rules),
+        resolve_trigger_house(&sim.interner, &sim.houses, Some("Americans"), &rules),
         Some(owner)
     );
-    sim.attach_object_trigger_tag(aircraft, Some("TAG"));
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        aircraft,
+        Some("TAG"),
+    );
     let tag = sim.trigger_runtime.attachments[&TagAttachment::Object(aircraft)];
     sim.trigger_runtime.dispatch_trace.clear();
     sim.clear_lifecycle_test_events_for_test();
@@ -294,10 +327,10 @@ fn retail_no_dock_crash_springs_41_before_record_kill() {
     });
     // Crash4DEC0F raises41 before RecordKill4DEC51 can raise29. The sole
     // Repeat1 attachment must detach on41, excluding the linked29 action.
-    assert!(sim.global_variables()[41]);
-    assert!(!sim.global_variables()[29]);
+    assert!(global_variables(&sim.trigger_runtime)[41]);
+    assert!(!global_variables(&sim.trigger_runtime)[29]);
     assert_eq!(sim.trigger_runtime.dispatch_trace, [(tag, 41)]);
-    assert!(!sim.object_has_trigger_tag(aircraft));
+    assert!(!object_has_trigger_tag(&sim.trigger_runtime, aircraft));
     assert_eq!(sim.houses[&owner].stats().units_lost(), 1);
     assert_eq!(sim.lifecycle_test_events_for_test().iter().filter(|event| {
         matches!(event, LifecycleTestEvent::RecordKillBookkeeping { stable_id } if *stable_id == aircraft)
@@ -317,7 +350,31 @@ fn live_crash_with_attacker_keeps_both_41_visits() {
     let (mut sim, rules, _overlays, houses) = event_ingress_fixture();
     let victim = spawn_event_ingress_unit(&mut sim, &rules, houses[0], (15, 15));
     let attacker = spawn_event_ingress_unit(&mut sim, &rules, houses[1], (17, 15));
-    sim.set_object_height(victim, 512, &rules, &mut FrameEffects::default());
+    set_object_height(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.building_upgrade_art_names,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        victim,
+        512,
+        &rules,
+        &mut FrameEffects::default(),
+    );
     install_event_ingress_map(
         &mut sim,
         &rules,
@@ -327,7 +384,13 @@ fn live_crash_with_attacker_keeps_both_41_visits() {
          [Actions]\nHIT=1,28,0,38,0,0,0,0,A\nFIRST=1,28,0,41,0,0,0,0,A\n\
          [Tags]\nTAG=2,Crash,HIT\n",
     );
-    sim.attach_object_trigger_tag(victim, Some("TAG"));
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        victim,
+        Some("TAG"),
+    );
     sim.trigger_runtime.dispatch_trace.clear();
     assert!(sim.foot_crash(victim, Some(attacker), &rules, &mut FrameEffects::default(),));
     // Crash4DEBEC/4DEC0F/4DEC36: the persistent Tag survives all three
@@ -343,8 +406,10 @@ fn live_crash_with_attacker_keeps_both_41_visits() {
     );
     // ResetTimers726400 clears only13/51 completion bits. These discrete
     // nodes remain latched and may spring again during later RecordKill visits.
-    assert!(sim.global_variables()[38] && sim.global_variables()[41]);
-    assert!(sim.object_has_trigger_tag(victim));
+    assert!(
+        global_variables(&sim.trigger_runtime)[38] && global_variables(&sim.trigger_runtime)[41]
+    );
+    assert!(object_has_trigger_tag(&sim.trigger_runtime, victim));
 }
 
 #[test]
@@ -355,7 +420,31 @@ fn crash_stops_when_a_real_tag_action_uninits_before_or_during_record_kill() {
         assert!(!rules.object("TAGUNIT").unwrap().crashable);
         // Supplied shared-Foot boundary: C4 on this non-Crashable Unit
         // reaches UnInit, rather than an Aircraft's nested dead-HP Crash.
-        sim.set_object_height(victim, 512, &rules, &mut FrameEffects::default());
+        set_object_height(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.houses,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            sim.bridge_state.as_ref(),
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            victim,
+            512,
+            &rules,
+            &mut FrameEffects::default(),
+        );
         install_event_ingress_map(
             &mut sim,
             &rules,
@@ -365,7 +454,13 @@ fn crash_stops_when_a_real_tag_action_uninits_before_or_during_record_kill() {
                  [Actions]\nKILL=1,32,0,0,0,0,0,0,A\n[Tags]\nTAG=2,Kill,KILL\n",
             ),
         );
-        sim.attach_object_trigger_tag(victim, Some("TAG"));
+        attach_object_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            victim,
+            Some("TAG"),
+        );
         let (accepted, draws) = crate::sim::rng::trace_draws(|| {
             sim.foot_crash(victim, None, &rules, &mut FrameEffects::default())
         });
@@ -421,7 +516,12 @@ fn damage_event_predicates_match_original_discrete_controls() {
             ),
         );
         let typ = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
-        let tag = sim.shared_trigger_tag(typ);
+        let tag = shared_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            typ,
+        );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let trigger_type = sim.trigger_runtime.trigger(live).unwrap().type_index;
         let events = &sim.trigger_runtime.definitions.trigger_types[trigger_type].events;
@@ -454,7 +554,16 @@ fn damage_event_predicates_match_original_discrete_controls() {
         install_rng_boundary(&mut sim, &corpus["predicate_rng"]["full_seed31"]);
         let mut persistence = integer(&case["initial_persistence"]) != 0;
         let mut predicate = |sim: &mut Simulation| {
-            sim.has_occurred(
+            has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
                 0,
                 TagEventInput {
                     kind: integer(&case["raised"]),
@@ -518,7 +627,12 @@ fn damage_event_single_register_history_matches_original() {
          [Tags]\nTAG=2,Damage,DAMAGE\n[Events]\nDAMAGE=1,38,0,0\n",
     );
     let typ = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
-    let tag = sim.shared_trigger_tag(typ);
+    let tag = shared_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        typ,
+    );
     let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
     let trigger_type = sim.trigger_runtime.trigger(live).unwrap().type_index;
     let history = corpus["register_history"].as_array().unwrap();
@@ -543,7 +657,17 @@ fn damage_event_single_register_history_matches_original() {
         );
         assert!(row["actor_owner"].is_null());
         let (result, draws) = crate::sim::rng::trace_draws(|| {
-            sim.register_live_trigger_event(
+            register_live_trigger_event(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
                 live,
                 TagEventInput {
                     kind: integer(&row["raised"]),
@@ -697,7 +821,7 @@ fn retail_damage_scene(route: &Value) -> Option<RetailDamageScene> {
     let mut sim = Simulation::with_seed(31);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(false));
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     crate::sim::scenario_bootstrap::initialize_map_roster_houses(
         &mut sim,
@@ -705,11 +829,32 @@ fn retail_damage_scene(route: &Value) -> Option<RetailDamageScene> {
         &rules,
         Some(&map.ini),
     );
-    sim.install_team_ai_registry(&teams, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &teams,
+        &rules,
+    );
     let eva =
         EvaRegistry::from_ini(&IniFile::from_bytes(assets.get_ref("EVAMD.INI").unwrap()).unwrap());
-    sim.initialize_trigger_definitions(&excerpt, &teams, Some(&eva), None, None);
-    sim.classify_map_triggers(&rules);
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &excerpt,
+        &teams,
+        Some(&eva),
+        None,
+        None,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
     // Declared clear geometry isolates the selected received-damage route.
     // Retail rules/roster/definitions remain intact; whole campaign timing,
     // terrain, animation asset binding and world RNG parity are not claimed.
@@ -734,7 +879,7 @@ fn retail_damage_scene(route: &Value) -> Option<RetailDamageScene> {
         )
         .into(),
     );
-    sim.install_fixture_path_grid(Some(&path));
+    install_fixture_path_grid(&mut sim.path_grid, Some(&path));
     sim.install_resolved_terrain_for_new_map(terrain);
     sim.set_playfield_bounds_for_test(Some(bounds));
     sim.set_playfield_size_height_for_test(Some(32));
@@ -796,7 +941,12 @@ fn retail_all05_first_damage_creates_defense_team_from_existing_units() {
         integer(&route["native_event"]["conditions"][0]["kind"])
     );
     assert_eq!(
-        resolve_trigger_house(&sim, definition.owner.as_deref(), &rules),
+        resolve_trigger_house(
+            &sim.interner,
+            &sim.houses,
+            definition.owner.as_deref(),
+            &rules
+        ),
         Some(owner)
     );
     let team_type = sim
@@ -1077,16 +1227,50 @@ fn retail_all06_red_damage_runs_parliament_destroy_attached_synchronously() {
     assert_eq!(retained.refs, retained_refs);
     assert_eq!(retained.pending, integer(&native_tag["pending"]) != 0);
     assert!(sim.trigger_runtime.logic_tags.contains(&tag));
-    sim.validate_restored_trigger_runtime(rules.ares_form())
-        .unwrap();
+    validate_restored_trigger_runtime(
+        &sim.substrate.logic,
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.spotlights,
+        &sim.substrate.particle_systems,
+        &sim.substrate.pending_delete,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        &sim.waves,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &sim.trigger_runtime,
+        rules.ares_form(),
+    )
+    .unwrap();
     let bytes = save_codec::serialize(&sim.trigger_runtime).unwrap();
     let mut restored: TriggerRuntime = save_codec::deserialize(&bytes).unwrap();
     assert_eq!(restored, *sim.trigger_runtime);
     restored.action_trace = std::mem::take(&mut sim.trigger_runtime.action_trace);
     restored.dispatch_trace = std::mem::take(&mut sim.trigger_runtime.dispatch_trace);
     *sim.trigger_runtime = restored;
-    sim.validate_restored_trigger_runtime(rules.ares_form())
-        .unwrap();
+    validate_restored_trigger_runtime(
+        &sim.substrate.logic,
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.spotlights,
+        &sim.substrate.particle_systems,
+        &sim.substrate.pending_delete,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        &sim.waves,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &sim.trigger_runtime,
+        rules.ares_form(),
+    )
+    .unwrap();
     // A repeated direct hit or deferred retirement must not book another
     // death after the nested receiver already completed it.
     let hit = EntityDamageEvent::direct_receiver(

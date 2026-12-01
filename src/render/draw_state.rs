@@ -633,7 +633,7 @@ mod tests {
             (15, true, true, 15),
         ] {
             cloak.set_building_stage_for_test(stage);
-            building.cloak = Some(Box::new(cloak));
+            building.set_cloak_for_test(Some(Box::new(cloak)));
             let building = if sensed {
                 sensed_by_the_player(&building)
             } else {

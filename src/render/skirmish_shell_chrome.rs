@@ -144,6 +144,17 @@ pub type SkirmishShellChromeEntry = ChromeAtlasEntry;
 
 pub struct SkirmishShellChromeAtlas {
     pub texture: BatchTexture,
+    /// VERA: the player's own pictures, behind the wide pages in place of
+    /// the blurred ones.
+    pub(crate) wide_pictures: crate::render::movie_backdrop::PlayerPictures,
+    /// VERA: the offline Skirmish background, blurred, behind its wide page.
+    pub(crate) wide_background: Option<crate::render::movie_backdrop::MovieBackdrop>,
+    /// VERA: Choose Map's background, blurred, behind its wide page.
+    pub(crate) wide_choose_map_background:
+        Option<crate::render::movie_backdrop::MovieBackdrop>,
+    /// VERA: the generic shell background, blurred, behind wide Options and
+    /// the other wide pages that show it at 4:3.
+    pub(crate) wide_shell_background: Option<crate::render::movie_backdrop::MovieBackdrop>,
     pub right_panel_top_sdtp: Option<SkirmishShellChromeEntry>,
     pub right_panel_top_highlight_sdtp_frame1: Option<SkirmishShellChromeEntry>,
     pub right_panel_tile_sdbtnbkgd: Option<SkirmishShellChromeEntry>,
@@ -174,6 +185,9 @@ pub struct SkirmishShellChromeAtlas {
     /// Style identity for rebuilding this derived atlas when the Options
     /// preview changes the selected source family.
     pub yr_original_style: bool,
+    /// VERA: whether it holds the wide pages' art above, which it builds only
+    /// while `[VERA] WideMainMenu=` is on; identity like the style.
+    pub(crate) wide: bool,
     /// The setup-family background pair, slot 0 at exactly 640 wide and slot 1
     /// otherwise: shared by offline Skirmish `0x102` and the LAN/WOL pages
     /// `0xBB/0xBC/0xBD/0xC2/0xC9`. YR style selects the Cooperative setup art
@@ -468,6 +482,8 @@ pub fn build_skirmish_shell_chrome_atlas(
     yr_original_style: bool,
     extra_flags: &[String],
     dialog_background: Option<(&str, &str)>,
+    wide: bool,
+    settings_dir: Option<&std::path::Path>,
 ) -> Option<SkirmishShellChromeAtlas> {
     let shell = load_palette(assets, "SHELL.PAL")?;
     let shell2 = load_palette(assets, "SHELL2.PAL")?;
@@ -718,6 +734,30 @@ pub fn build_skirmish_shell_chrome_atlas(
         Need::Optional,
     );
 
+    // VERA: the wide pages' blurred backgrounds and the player's pictures,
+    // only while `[VERA] WideMainMenu=` is on (`wide`); the shell builds the
+    // atlas again when it changes (`App::ensure_skirmish_shell_chrome`).
+    let blurred = |label: &str| {
+        let piece = art.pieces.iter().find(|piece| piece.label == label)?;
+        wide.then(|| crate::render::movie_backdrop::MovieBackdrop::still(gpu, batch, piece))
+    };
+    // The picture the 4:3 page shows, in the same order of preference.
+    let shell_background = "mnscrnl.shp:shell#0";
+    let wide_background = [
+        Some("client-skirmish-background"),
+        Some("mod-setup-large"),
+        yr_original_style.then_some("mnscrnlcoopgamesetup.shp#0"),
+        Some(shell_background),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(blurred);
+    let wide_choose_map_background = blurred("mnscrnlcustomizebattle.shp#0");
+    let wide_shell_background = blurred(shell_background);
+    let wide_pictures = crate::render::movie_backdrop::PlayerPictures::new(
+        wide.then(|| crate::render::movie_backdrop::picture_folder(settings_dir))
+            .flatten(),
+    );
     let (texture, labels) = art.pack(gpu, batch, "Skirmish shell chrome")?;
     let get = |label: &str| labels.get(label);
     let first = |label: &str| labels.frame(label, 0);
@@ -725,7 +765,12 @@ pub fn build_skirmish_shell_chrome_atlas(
     let sdbtnanm: [_; 17] = labels.frames("sdbtnanm.shp");
     Some(SkirmishShellChromeAtlas {
         texture,
+        wide_pictures,
+        wide_background,
+        wide_choose_map_background,
+        wide_shell_background,
         yr_original_style,
+        wide,
         setup_backgrounds: setup_background_pair(yr_original_style, first, get),
         client_skirmish_background: get("client-skirmish-background"),
         launcher_warning_frames: labels.run("sdwrnanm.shp"),

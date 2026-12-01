@@ -7,9 +7,13 @@ use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::locomotor::{LocomotorState, MovementLayer};
 use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
 use crate::sim::world::Simulation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::install_fixture_path_grid;
+use crate::sim::world::next_cell_object;
 use crate::util::fixed_math::{SIM_ONE, SIM_ZERO, SimFixed};
 
 #[test]
@@ -38,7 +42,9 @@ fn retained_cell_virtuals_read_dummy_without_relooking_up_its_live_coordinate() 
         super::navcom::nav_target_coordinate(
             crate::sim::components::NavTargetRef::cell(0, 0),
             None,
-            &sim,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
             Some(terrain),
             None,
         )
@@ -48,7 +54,9 @@ fn retained_cell_virtuals_read_dummy_without_relooking_up_its_live_coordinate() 
     assert_eq!(
         super::ground_pose::target_get_coords(
             crate::sim::combat::TargetKind::Cell(0, 0),
-            &sim,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
             Some(&cells)
         ),
         Some(expected),
@@ -257,7 +265,7 @@ fn walk_tick(sim: &mut Simulation, terrain: &ResolvedTerrainGrid, grid: &PathGri
         .into(),
     );
     crate::sim::arena_fixture::supply_native_map(sim);
-    sim.install_fixture_path_grid(Some(grid));
+    install_fixture_path_grid(&mut sim.path_grid, Some(grid));
     sim.session.set_tick_for_test(u64::from(frame));
     sim.session.set_binary_frame_for_test(frame);
     sim.process_ground_locomotor_stats_for_test(1, Some(&rules), None)
@@ -276,7 +284,7 @@ fn tick_with_rules(
     rules: Option<&RuleSet>,
 ) {
     *sim.resolved_terrain = Some(terrain.clone());
-    sim.install_fixture_path_grid(Some(grid));
+    install_fixture_path_grid(&mut sim.path_grid, Some(grid));
     sim.session.set_tick_for_test(u64::from(frame));
     sim.session.set_binary_frame_for_test(frame);
     sim.process_ground_locomotor_stats_for_test(1, rules, None)
@@ -961,7 +969,14 @@ fn forced_track_terminal_samples_full_head_xy_before_relink() {
     let entity = mover(&mut sim, LocomotorKind::Drive);
     insert(&mut sim, entity);
     *sim.resolved_terrain = Some(terrain.clone());
-    assert!(sim.force_track(
+    assert!(force_track(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
         1,
         0x47,
         DriveCoord {
@@ -971,7 +986,6 @@ fn forced_track_terminal_samples_full_head_xy_before_relink() {
         },
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None,
-        &mut crate::sim::world::FrameEffects::default(),
     ));
     if sim.path_grid.is_none() {
         *sim.path_grid = Some(std::sync::Arc::new(grid.clone()));
@@ -1310,7 +1324,9 @@ fn a_building_on_a_ramp_is_targeted_at_its_floor() {
     let coord = super::navcom::nav_target_coordinate(
         crate::sim::components::NavTargetRef::Object { id: 1 },
         None,
-        &sim,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.terrain_objects,
         sim.resolved_terrain.as_ref(),
         Some((&rules, &sim.interner)),
     )
@@ -1336,18 +1352,40 @@ fn two_marked_units() -> Simulation {
         entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
         entity.position.set_exact_z_leptons_for_test(Some(0));
         sim.substrate.entities.insert(entity);
-        assert!(sim.foot_mark_put(
+        assert!(foot_mark_put(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.houses,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            &mut sim.overlay_grid,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
             id,
             crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            &mut crate::sim::world::FrameEffects::default()
+            None
         ));
     }
     sim
 }
 
 fn next_in_cell(sim: &Simulation, id: u64) -> Option<crate::sim::occupancy::CellObjectMember> {
-    sim.next_cell_object(crate::sim::occupancy::CellObjectMember::Entity(id))
+    next_cell_object(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        crate::sim::occupancy::CellObjectMember::Entity(id),
+    )
 }
 
 /// SetHeight (`0x005F5FA0`) on a marked object runs its Mark(UP) and
@@ -1388,11 +1426,10 @@ fn set_height_on_an_unmarked_object_writes_z_without_marking_it() {
         Some(30)
     );
 
-    assert!(sim.foot_mark_remove(
+    assert!(sim.foot_mark_remove_for_test(
         1,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        &mut crate::sim::world::FrameEffects::default()
+        None
     ));
     sim.set_object_height(
         1,

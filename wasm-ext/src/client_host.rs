@@ -297,7 +297,7 @@ pub(crate) fn node_find(g: &mut dyn Guest, ptr: i32, len: i32, out: i32) -> R<i3
 /// and `extra` bytes copied out of module memory, both charged per byte. An
 /// unknown client action kind is invalid.
 pub(crate) fn action(g: &mut dyn Guest, kind: i32, target: i64, ptr: i32, len: i32) -> R<i32> {
-    if !(client_action::PLAY_SOUND..=client_action::REGISTER_HOTKEY).contains(&kind) {
+    if !(client_action::PLAY_SOUND..=client_action::BEGIN_PLACEMENT).contains(&kind) {
         return Err(fail(
             g,
             Invalid(format!("unknown client action kind {kind}")),

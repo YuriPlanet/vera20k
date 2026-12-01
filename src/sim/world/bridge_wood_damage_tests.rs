@@ -22,7 +22,7 @@ fn export(scene: &HeadlessScenario, phase: &str) {
     let sim = scene.sim();
     let result = json!({
         "phase":phase, "frame":sim.session.binary_frame(),
-        "navigation":navigation_snapshot(sim, phase, points()),
+        "navigation":navigation_snapshot(sim.zone_grid.as_ref(), sim.resolved_terrain.as_ref(), sim.bridge_state.as_ref(), sim.overlay_grid.as_ref(), sim.session.binary_frame(), sim.session.tick(), phase, points()),
         "entities":sim.entities().values().filter(|e|
             (111..=120).contains(&e.position.rx()) && (51..=67).contains(&e.position.ry())
         ).map(|e| json!({"type":sim.resolve(e.type_ref()),"entity":e})).collect::<Vec<_>>(),

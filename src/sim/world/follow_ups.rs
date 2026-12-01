@@ -1,0 +1,891 @@
+//! What the world's producers leave for the world, and the world's
+//! application of it: the anims' follow-ups
+//! ([`crate::sim::anim_class::AnimFollowUp`], held by the `AnimStore`), the
+//! discoveries' ([`DiscoveryFollowUp`], held by [`DiscoveryFollowUps`]) and
+//! what a call leaves for the world caller that made it: the locomotors'
+//! stops, head commits' crate pickups, damage, Tag raises and the other
+//! class calls a callee makes as its last act ([`CallFollowUp`], held by
+//! [`CallFollowUps`]).
+
+use std::collections::VecDeque;
+
+use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::AnimFollowUp;
+use crate::sim::components::NavTargetRef;
+use crate::sim::intern::InternedId;
+
+use super::{FrameEffects, Simulation};
+use crate::sim::anim_class::AnimStore;
+use crate::sim::combat::EntityDamageEvent;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::movement::DestinationTiming;
+use crate::sim::movement::assign_null_destination;
+use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::world::sim_combat_commit::receive_own_health_c4;
+use crate::sim::world::techno_ai::building_hit_retaliation;
+use crate::sim::world::world_commands::techno_select_voice;
+
+/// What a new discovery leaves for the world when its caller is the sight
+/// walk's cell notification, a Foot's cell entry or a Foot's Place_Down
+/// ([`super::lifecycle::leave_techno_discovery`]); a caller holding the
+/// whole world runs it at once ([`Simulation::discover_techno`]). gamemd
+/// runs both inside DiscoveredBy (`TechnoClass 0x006F4960`, Building
+/// `0x0044D5D0`).
+/// Sim-scale deviation: left, it runs after the turn, frame step, House,
+/// command dispatch or load step that made the discovery, never in a later
+/// frame. What the discovery decides (its bits, Ambush's Hunt, the power
+/// invalidation, Ares's recheck, House `+0x1F4`, the built type, whether the
+/// building opens) it decides at once, except after a due Tag event, which
+/// gamemd reads after the Tag's callbacks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DiscoveryFollowUp {
+    /// Tag event 4 (`0x006F4A03..0x006F4A18`), which the object's Tag or a
+    /// listening module was due, then the rest of the discovery as gamemd
+    /// reads it after the Tag's callbacks: Ares's recheck, House `+0x1F4` and
+    /// the Building tail.
+    TagEvent { id: u64, viewer: InternedId },
+    /// The Grand_Opening (`0x00445F80`) the Building tail admitted, with
+    /// ScenarioInit as it stood at the discovery.
+    GrandOpening {
+        id: u64,
+        scenario_initialization: bool,
+    },
+}
+
+impl DiscoveryFollowUp {
+    /// Whether one the world held to the end of its producer still applies
+    /// when the world comes to it ([`Simulation::apply_world_follow_ups`]).
+    /// A Tag event fires for an object still stored, even one that died
+    /// since its discovery (residual: there its "discovered" event follows
+    /// its death's). A Grand_Opening runs only for a building still alive on
+    /// the map. Residual: gamemd opened it at the discovery, before its Limbo
+    /// took the opening back; that Limbo revokes the type's self-heal whether
+    /// or not the building opened (`0x004459AE`). Opening it after its Limbo
+    /// would leave its house the self-heal for good and start the opening
+    /// anims of a building off the map. One run at once, or after its own
+    /// Tag event, does not ask: gamemd's Building tail (`0x0044D5D0`) opens a
+    /// building its Tag event destroyed.
+    fn still_applies(self, entities: &EntityStore) -> bool {
+        match self {
+            Self::TagEvent { id, .. } => entities.contains(id),
+            Self::GrandOpening { id, .. } => entities
+                .get(id)
+                .is_some_and(|entity| entity.is_object_alive() && !entity.in_limbo()),
+        }
+    }
+}
+
+/// The discoveries' follow-ups waiting for the world ([`DiscoveryFollowUp`]),
+/// in the order they were left. Never saved, compared or hashed: the world
+/// applies them in the frame that left them.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DiscoveryFollowUps(Vec<DiscoveryFollowUp>);
+
+impl DiscoveryFollowUps {
+    /// Leave `follow_up` for the world.
+    pub(crate) fn push(&mut self, follow_up: DiscoveryFollowUp) {
+        self.0.push(follow_up);
+    }
+
+    /// Whether any waits.
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Take every waiting one, in order, leaving none.
+    pub(crate) fn take(&mut self) -> Vec<DiscoveryFollowUp> {
+        std::mem::take(&mut self.0)
+    }
+}
+
+/// A follow-up of either store, in the applier's order.
+enum WorldFollowUp {
+    Anim(AnimFollowUp),
+    Discovery(DiscoveryFollowUp),
+}
+
+/// Whether anything waits for [`Self::apply_world_follow_ups`].
+#[inline]
+pub(crate) fn has_world_follow_ups(
+    anims: &AnimStore,
+    discovery_follow_ups: &crate::sim::world::DiscoveryFollowUps,
+) -> bool {
+    anims.has_follow_ups() || !discovery_follow_ups.is_empty()
+}
+
+/// What the anims and discoveries left, the anims' first: one store does
+/// not see the other's order.
+fn take_world_follow_ups(
+    anim_store: &mut AnimStore,
+    discovery_follow_ups: &mut crate::sim::world::DiscoveryFollowUps,
+) -> Vec<WorldFollowUp> {
+    let anims = anim_store.take_follow_ups();
+    let discoveries = discovery_follow_ups.take();
+    anims
+        .into_iter()
+        .map(WorldFollowUp::Anim)
+        .chain(discoveries.into_iter().map(WorldFollowUp::Discovery))
+        .collect()
+}
+
+impl Simulation {
+    /// Apply what the anims and discoveries left for the world, the anims'
+    /// first (sim-scale deviation: gamemd runs each where it was made, so a
+    /// discovery's tail and an anim's can come in the other order). What
+    /// applying one leaves applies right after it and before the next, as
+    /// gamemd nests it in that one's call; there it runs mid-call, here after
+    /// the call (sim-scale deviation).
+    pub(crate) fn apply_world_follow_ups(
+        &mut self,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        let mut pending = VecDeque::from(take_world_follow_ups(
+            &mut self.substrate.anims,
+            &mut self.substrate.discovery_follow_ups,
+        ));
+        while let Some(follow_up) = pending.pop_front() {
+            match follow_up {
+                WorldFollowUp::Anim(follow_up) => {
+                    self.apply_anim_follow_up(follow_up, rules, frame_effects)
+                }
+                WorldFollowUp::Discovery(follow_up) => {
+                    if follow_up.still_applies(&self.substrate.entities) {
+                        self.apply_discovery_follow_up(follow_up, rules, frame_effects)
+                    }
+                }
+            }
+            for nested in take_world_follow_ups(
+                &mut self.substrate.anims,
+                &mut self.substrate.discovery_follow_ups,
+            )
+            .into_iter()
+            .rev()
+            {
+                pending.push_front(nested);
+            }
+        }
+    }
+}
+
+/// What a call leaves for the world caller that made it
+/// ([`CallFollowUps`]): where gamemd's `Stop_Moving` (ILocomotion `+0x48`)
+/// reaches damage or the aircraft setter, the Fly, Jumpjet and Tunnel stops'
+/// self-destruct and Fly's re-target, and the tails that follow a stop in
+/// Foot's null destination and Fly's Power_Off; the crate pickup a head
+/// commit asks for ([`CallFollowUp::PickupCrate`]); a `ReceiveDamage` or
+/// `Apply_area_damage` a callee leaves as its last act
+/// ([`CallFollowUp::Damage`]); and a Tag raise a callee leaves as its last
+/// act ([`CallFollowUp::Tag`]), with the rest of its caller's native body
+/// where that reads what the raise's actions change; the represented
+/// Target and destination setters a callee calls as its last act, whose
+/// read-only preflight answers at the call ([`CallFollowUp::Target`],
+/// [`CallFollowUp::Destination`]); and the other class calls a callee
+/// makes as its last act without reading their answer: a scatter, an idle
+/// entry, a destination, a Stun, a Limbo, a slave reset, a (de)activation,
+/// a bullet's Fire, a parasite's exit, a captive's Guard, a building's
+/// stuff and a lifted object's release. Every function holding the world applies them
+/// right after its call into such a chain returns
+/// ([`Simulation::apply_call_follow_ups`]), before it reads the owner
+/// again: a unit its stop destroys is dead when the caller looks.
+/// Sim-scale deviation (the stops): gamemd runs each inside its stop; here what the
+/// chain does after the stop on its way out runs first. Foot's null
+/// destination and Fly's Power_Off leave their own tails behind the stop's
+/// follow-ups, so they keep their order; the other callers do nothing after
+/// the stop, except on the owners the residuals below name. Walk's pending
+/// deploy waits only while a Wasm module decides `DeployAllowed` (VERA's own
+/// feature, asked with the world); without one it runs in the stop.
+/// - RESIDUAL: a Tunnel infantryman whose accepted action at Health 0
+///   re-enters Stop_Driver (`0x0051DAF0`, its Can_Enter_Cell call and second
+///   stop) finishes Do_Action before his stop's self-destruct. Mods only:
+///   retail gives no infantry a Tunnel locomotor.
+/// - RESIDUAL: a teleporting Unit (`Teleporter=`) with a Jumpjet or Tunnel
+///   locomotor active at its pad takes its arm's reassign, mission and
+///   Enter before its stop's follow-up. Retail data can give one: the
+///   Magnetron's `LocomotorBeam` (`IsLocomotor=yes`, Jumpjet) on a Chrono
+///   Miner still lifted and moving, whose landing search then fails. Not
+///   traced to a mission that reaches the arm; the miner still dies when
+///   the world call that reached it returns.
+/// - RESIDUAL: a train car with a Jumpjet or Tunnel locomotor active lets
+///   the cars after it stop before its stop's follow-up.
+/// - RESIDUAL: what a Walk or Jumpjet stop leaves (a Wasm `DeployAllowed`
+///   deploy; a Rocketeer whose landing search fails destroys himself)
+///   follows the writes its caller makes after the stop: the PerCell range
+///   stop's `+0x5E0` clear (`0x004D882F..0x004D896E`), scatter-or-stop's
+///   speed and `+0x5E0` writes (`75B7E1..75B828`; while its stop left a
+///   note, its class setter waits behind it, so the refusal gate
+///   `0x0051AA49` still reads Doing), and navigation finish's `75BF38` speed
+///   write, head clear and second Walk stop, which also precede its
+///   setter's null tail. Neither the deploy nor the self-destruct reads
+///   them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallFollowUp {
+    /// `ReceiveDamage` of the owner's own Health with `C4Warhead=`, ignoring
+    /// defenses ([`Simulation::receive_own_health_c4`]), then the stop's
+    /// write on the owner's locomotor, if it still has one.
+    SelfDestruct { id: u64, then: SelfDestructTail },
+    /// Fly's re-target (`0x004CD0F7`, `0x004CD124`) through the aircraft's
+    /// class setter (vt+0x480, [`Simulation::assign_aircraft_destination`]),
+    /// for an owner still stored.
+    AircraftDestination {
+        id: u64,
+        target: Option<NavTargetRef>,
+    },
+    /// The rest of Foot's null destination after its stop
+    /// ([`crate::sim::movement::navcom::foot_null_destination`]): NavCom cleared again
+    /// (`0x004D96BC`), so a re-target's NavCom does not survive, and the
+    /// timer tail (`0x004D96C2..0x004D9707`).
+    FootNullTail { id: u64 },
+    /// The rest of Fly's Power_Off after its stop
+    /// ([`crate::sim::world::fly_orders::fly_power_off`]): the fall counter cleared and the
+    /// base flag write (`0x0055A910`), after the re-target's Move_To, which
+    /// refuses an unpowered owner.
+    PowerOffTail { id: u64 },
+    /// Walk's pending deploy (Stop callback `0x00521B40`) while a Wasm
+    /// module decides `DeployAllowed`: the unforced Do_Action(Deploy) the
+    /// module is asked about first ([`Simulation::infantry_request_deploy`]),
+    /// for an owner still stored. The callback has dropped the pending byte.
+    PendingDeploy { id: u64 },
+    /// `CellClass::PickupCrate` (`0x00481A00`) for Foot `id` at `cell`, which
+    /// held a crate when a head commit took its step there
+    /// ([`crate::sim::movement::track_host::leave_crate_pickup`]): Drive and Ship's Force_Track
+    /// (`0x004B0D1B`, `0x006A03EB`), Drive's finalize tail (`0x004B46E6`, Ship
+    /// `0x006A3D15`), Walk's FindSubCellDest (`0x0075C56C`) and Mech's head
+    /// (`0x005B1894`). The pickup reads the cell and the owner again.
+    /// Sim-scale deviation: gamemd picks the crate up inside the commit and a
+    /// false answer drops the head; here the head stays. So a Unit crate's
+    /// vehicle lands beside the cell its picker already holds instead of on
+    /// it (`0x0048231E`), or, boxed in with no free cell nearby, the crate
+    /// pays money instead (`0x00482454`); a crate Tag that kills the picker
+    /// does so after its step; a bunker's sell release picks up after it
+    /// clears both links and breaks the contact. The crate's effects land
+    /// when the host's world caller returns, in the same frame.
+    PickupCrate { id: u64, cell: (i16, i16) },
+    /// A `ReceiveDamage` or `Apply_area_damage` its callee made as its last
+    /// act ([`DamageNote`]). The world caller commits it right after the call
+    /// returns, as gamemd commits it before the call returns, so nothing runs
+    /// between.
+    Damage(DamageNote),
+    /// A presentation light request (`0x0048A620`) its callee made after a
+    /// damage call it left, so it keeps its place among the lights that
+    /// damage's deaths request.
+    Light(crate::sim::combat::CombatLightRequest),
+    /// A Tag raise its callee made as its last act
+    /// ([`crate::sim::trigger_runtime::TagNote`]). The world caller raises
+    /// it right after the call returns, as gamemd raises it before the call
+    /// returns, so nothing runs between.
+    Tag(crate::sim::trigger_runtime::TagNote),
+    /// The rest of `TechnoClass::Select @ 0x006FBFA0` after its Tag event 33
+    /// (`0x006FBFD0..0x006FBFE4`), for the object `id` it selected: VoiceSelect
+    /// (`0x006FBFE9..0x006FC018`) as the frame's voice latch admits it, then
+    /// the planning-node add (`0x006FC020`).
+    SelectTail { id: u64 },
+    /// The rest of a surviving building's hit response after
+    /// NotifyUnderAttack (`0x00442980` on): building `id`'s retaliation
+    /// against `source` ([`building_hit_retaliation`]).
+    BuildingHitTail { id: u64, source: u64 },
+    /// Ares' grinder refund for the hijacker of the ground `vehicle` it ate,
+    /// after the grinder's Tag events (Ares.dll 100498D0 / 1004C460).
+    HijackerRefund { vehicle: u64, grinder: u64 },
+    /// `TechnoClass::Scatter(source, flags)` (vtable `+0x174`,
+    /// [`Simulation::scatter`]) its callee asked of `id` as its last act, or
+    /// in a walk of a list it selected first. Hover's found path
+    /// (`hover_found_path`) still reloads its own retry count after its
+    /// ally-cell scatter; the scatter reads none of it. The world caller makes it right
+    /// after the call returns; a bridge change the Infantry's immediate
+    /// Process answers reaches the frame's navigation requests, as the
+    /// callers' bridge answers did. A receiver error (malformed live state)
+    /// is logged and leaves that receiver in place; the frame goes on.
+    Scatter {
+        id: u64,
+        source: Option<crate::sim::components::DriveCoord>,
+        flags: crate::sim::movement::ScatterFlags,
+    },
+    /// `Enter_Idle_Mode` (vtable `+0x484`,
+    /// [`crate::sim::world::enter_idle_mode`]) its callee made on `id` as its
+    /// last act, whose answer it did not read.
+    Idle { id: u64 },
+    /// `Assign_Destination(NULL)` (vtable `+0x480`,
+    /// [`assign_null_destination`]) its callee made on `id` as its last act.
+    NullDestination { id: u64 },
+    /// `Stun` (Foot `0x004D5660`, Techno vt+0x3A0, [`Simulation::stun`]) a
+    /// sinking start made on `id` as its last act.
+    Stun { id: u64 },
+    /// `SlaveManagerClass`'s reset of every live slave to Guard
+    /// (`Simulation::reset_live_slaves`), which a manager state change
+    /// (`0x006B0C80`, `0x006B0CC0`, `0x006B0D10`) made on `master`'s manager
+    /// as its last act.
+    ResetSlaves { master: u64 },
+    /// A slave's `Limbo` (`InfantryClass::Limbo @ 0x0051DF10`,
+    /// [`Simulation::techno_limbo_with_context`]) whose answer its caller
+    /// does not read.
+    Limbo { id: u64 },
+    /// `TechnoClass::Deactivate` ([`Simulation::techno_deactivate`]) its
+    /// callee made on `id` as its last act.
+    Deactivate { id: u64 },
+    /// `TechnoClass::Reactivate` ([`Simulation::techno_reactivate`]) its
+    /// callee made on `id` as its last act.
+    Reactivate { id: u64 },
+    /// Unit's destination setter (vt+0x480, `0x00741970`,
+    /// [`Simulation::set_unit_destination`]) a Unit scatter made on `id` as
+    /// its last act, whose answer it did not read.
+    UnitDestination {
+        id: u64,
+        target: NavTargetRef,
+        clear_queue: bool,
+    },
+    /// `BulletClass::Fire` of a bullet its callee built as its last act
+    /// ([`crate::sim::combat::admit_fired_bullet`]), fired with the weapon
+    /// `weapon` names. The callee allocated `bullet_id` and drew what the
+    /// construction draws; admission's own draws follow them.
+    AdmitBullet {
+        weapon: InternedId,
+        bullet_id: u64,
+        bullet: crate::sim::combat::FiredBullet,
+    },
+    /// `ParasiteClass::ExitUnit` ([`Simulation::parasite_exit_unit`]) a
+    /// forced release made on `owner`'s parasite as its last act.
+    ParasiteExit { owner: u64 },
+    /// The captive's orders reset to Guard (vt+0x3D0,
+    /// [`Simulation::reset_orders_to_guard`]) a capture made as its last act.
+    GuardOrders { id: u64 },
+    /// A building's stuff switched on or off
+    /// ([`Simulation::set_building_stuff_enabled`]) as its callee's last act:
+    /// off for a returned tech building (`DisableStuff @ 0x00452480`, Ares
+    /// `10024150`), on after an owner change (`0x004484AF`, `0x004484C6`).
+    BuildingStuff { id: u64, enabled: bool },
+    /// The lifted object's release (`0x004D9509`,
+    /// [`Simulation::release_locomotor`]) Foot's destination admission made
+    /// on `id`, which still holds its target, as its last act.
+    ReleaseLift { id: u64 },
+    /// The Target setter (vt+0x3C8, [`Simulation::assign_target_represented`])
+    /// its callee made on `id` as its last act, after the setter's read-only
+    /// preflight answered the callee ([`Simulation::leave_target_represented`]).
+    /// `discard_effects`: the callee gave the setter fresh frame effects, so
+    /// its presentation and module records go nowhere, as they went before.
+    Target {
+        id: u64,
+        target: Option<crate::sim::combat::TargetKind>,
+        discard_effects: bool,
+    },
+    /// The destination setter (vt+0x480 with mode 1,
+    /// [`Simulation::assign_destination_represented`]) its callee made on
+    /// `id` as its last act, after the setter's read-only preflight answered
+    /// the callee ([`Simulation::leave_destination_represented`]).
+    Destination {
+        id: u64,
+        target: Option<NavTargetRef>,
+    },
+}
+
+/// One damage call a callee leaves for its world caller
+/// ([`CallFollowUp::Damage`]), committed through the same transaction as a
+/// call made with the world: its deaths, explosions, sounds and the
+/// navigation requests the frame's end takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DamageNote {
+    /// One object's `ReceiveDamage`
+    /// ([`Simulation::commit_direct_damage_receiver`]).
+    Object(EntityDamageEvent),
+    /// `Apply_area_damage @ 0x00489280` of the warhead `origin.2` names
+    /// ([`crate::sim::combat::world_receiver::apply_area_damage`]).
+    Area {
+        impact: crate::sim::projectile::ProjectileCoord,
+        damage: i32,
+        affects_tiberium: bool,
+        origin: (u64, Option<InternedId>, InternedId),
+    },
+}
+
+/// What a stop's self-destruct writes on the owner's locomotor after the
+/// damage ([`CallFollowUp::SelfDestruct`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SelfDestructTail {
+    /// Fly loses its destination (`0x004CD273`).
+    FlyDestination,
+    /// Jumpjet loses its destination (`0x0054B6BC`).
+    JumpjetDestination,
+    /// Tunnel's Destination is nulled (`0x00728C00`).
+    TunnelDestination,
+}
+
+impl SelfDestructTail {
+    fn apply(self, locomotor: &mut LocomotorState) {
+        match self {
+            Self::FlyDestination => {
+                if let Some(fly) = locomotor.fly_runtime_mut() {
+                    fly.clear_destination();
+                }
+            }
+            Self::JumpjetDestination => {
+                if let Some(jumpjet) = locomotor.jumpjet_runtime_mut() {
+                    jumpjet.clear_failed_stop_destination();
+                }
+            }
+            Self::TunnelDestination => {
+                if let Some(tunnel) = locomotor.tunnel_runtime_mut() {
+                    tunnel.set_destination(crate::sim::movement::tunnel_movement::NULL_COORD);
+                }
+            }
+        }
+    }
+}
+
+/// What calls left for their world callers ([`CallFollowUp`]), in the
+/// order they were left. Never saved, compared or hashed: the caller that
+/// called into a chain that leaves them applies them before it goes on.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CallFollowUps(Vec<CallFollowUp>);
+
+impl CallFollowUps {
+    /// Leave `follow_up` for the world.
+    pub(crate) fn push(&mut self, follow_up: CallFollowUp) {
+        self.0.push(follow_up);
+    }
+
+    /// Leave a damage call for the world caller ([`CallFollowUp::Damage`]).
+    pub(crate) fn damage(&mut self, note: DamageNote) {
+        self.push(CallFollowUp::Damage(note));
+    }
+
+    /// Leave a Tag raise for the world caller ([`CallFollowUp::Tag`]).
+    pub(crate) fn tag(&mut self, note: crate::sim::trigger_runtime::TagNote) {
+        self.push(CallFollowUp::Tag(note));
+    }
+
+    /// Leave `id`'s Scatter for the world caller ([`CallFollowUp::Scatter`]).
+    pub(crate) fn scatter(
+        &mut self,
+        id: u64,
+        source: Option<crate::sim::components::DriveCoord>,
+        flags: crate::sim::movement::ScatterFlags,
+    ) {
+        self.push(CallFollowUp::Scatter { id, source, flags });
+    }
+
+    /// Leave `id`'s idle entry for the world caller ([`CallFollowUp::Idle`]).
+    pub(crate) fn idle(&mut self, id: u64) {
+        self.push(CallFollowUp::Idle { id });
+    }
+
+    /// Leave `id`'s null destination for the world caller
+    /// ([`CallFollowUp::NullDestination`]).
+    pub(crate) fn null_destination(&mut self, id: u64) {
+        self.push(CallFollowUp::NullDestination { id });
+    }
+
+    /// Leave `id`'s represented Target setter for the world caller
+    /// ([`CallFollowUp::Target`]).
+    pub(crate) fn target(
+        &mut self,
+        id: u64,
+        target: Option<crate::sim::combat::TargetKind>,
+        discard_effects: bool,
+    ) {
+        self.push_alone(CallFollowUp::Target {
+            id,
+            target,
+            discard_effects,
+        });
+    }
+
+    /// Leave `id`'s represented destination setter for the world caller
+    /// ([`CallFollowUp::Destination`]).
+    pub(crate) fn destination(&mut self, id: u64, target: Option<NavTargetRef>) {
+        self.push_alone(CallFollowUp::Destination { id, target });
+    }
+
+    /// Leave `bullet`'s Fire with `weapon` for the world caller
+    /// ([`CallFollowUp::AdmitBullet`]).
+    pub(crate) fn admit_bullet(
+        &mut self,
+        interner: &mut crate::sim::intern::StringInterner,
+        weapon: &crate::rules::weapon_type::WeaponType,
+        bullet_id: u64,
+        bullet: crate::sim::combat::FiredBullet,
+    ) {
+        let weapon = interner.intern(&weapon.id);
+        self.push_alone(CallFollowUp::AdmitBullet {
+            weapon,
+            bullet_id,
+            bullet,
+        });
+    }
+
+    /// Leave `follow_up` as its callee's last act. Nothing waits before
+    /// it: every world caller applies what a call left before it goes on,
+    /// so the world caller applies this one next, with what it passes.
+    fn push_alone(&mut self, follow_up: CallFollowUp) {
+        debug_assert!(
+            self.0.is_empty(),
+            "a note its world caller did not apply: {:?}",
+            self.0
+        );
+        self.push(follow_up);
+    }
+
+    /// How many wait: compared around a call, whether it left any.
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether any waits.
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn take(&mut self) -> Vec<CallFollowUp> {
+        std::mem::take(&mut self.0)
+    }
+
+    /// Put what applying one note left at the front of `pending`, in the
+    /// order it was left, keeping this queue's allocation.
+    fn move_to_front_of(&mut self, pending: &mut VecDeque<CallFollowUp>) {
+        for nested in self.0.drain(..).rev() {
+            pending.push_front(nested);
+        }
+    }
+
+    /// Take back an applied queue's emptied buffer, so the notes left after
+    /// it reuse its allocation instead of allocating per drain.
+    fn reuse(&mut self, buffer: VecDeque<CallFollowUp>) {
+        debug_assert!(buffer.is_empty());
+        if self.0.is_empty() && buffer.capacity() > self.0.capacity() {
+            self.0 = Vec::from(buffer);
+        }
+    }
+}
+
+impl Simulation {
+    /// Apply what calls left for the world ([`CallFollowUp`]), in
+    /// order: every function holding the world calls this right after each
+    /// call into a chain that leaves them. What applying one leaves applies
+    /// right after it and before the next, as gamemd nests it in that one's
+    /// call.
+    #[inline]
+    pub(crate) fn apply_call_follow_ups(
+        &mut self,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        if !self.substrate.call_follow_ups.is_empty() {
+            self.apply_left_call_follow_ups(rules, frame_effects);
+        }
+    }
+
+    /// [`Self::apply_call_follow_ups`] without the frame's effects, for a
+    /// test that calls a function which leaves notes, as its world caller
+    /// would right after the call.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn apply_call_follow_ups_for_test(&mut self, rules: &RuleSet) {
+        self.apply_call_follow_ups(rules, &mut FrameEffects::default());
+    }
+
+    #[cold]
+    fn apply_left_call_follow_ups(
+        &mut self,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        let mut pending = VecDeque::from(self.substrate.call_follow_ups.take());
+        while let Some(follow_up) = pending.pop_front() {
+            match follow_up {
+                CallFollowUp::SelfDestruct { id, then } => {
+                    receive_own_health_c4(
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &mut self.interner,
+                        id,
+                        rules,
+                    );
+                    self.apply_call_follow_ups(rules, frame_effects);
+                    // The owner as the damage left it.
+                    if let Some(locomotor) = self
+                        .substrate
+                        .entities
+                        .get_mut(id)
+                        .and_then(|entity| entity.locomotor.as_mut())
+                    {
+                        then.apply(locomotor);
+                    }
+                }
+                CallFollowUp::AircraftDestination { id, target } => {
+                    if self.substrate.entities.contains(id) {
+                        self.assign_aircraft_destination(id, target, rules, frame_effects);
+                    }
+                }
+                CallFollowUp::FootNullTail { id } => {
+                    let timing = DestinationTiming::from_rules(self.session.binary_frame(), rules);
+                    if let Some(entity) = self.substrate.entities.get_mut(id) {
+                        let note = entity.note_names();
+                        entity.navigation.store_nav_com(None, note);
+                        timing.accept(entity);
+                    }
+                }
+                CallFollowUp::PowerOffTail { id } => {
+                    if let Some(locomotor) = self
+                        .substrate
+                        .entities
+                        .get_mut(id)
+                        .and_then(|entity| entity.locomotor.as_mut())
+                    {
+                        if let Some(fly) = locomotor.fly_runtime_mut() {
+                            fly.clear_fall();
+                        }
+                        locomotor.power_off();
+                    }
+                }
+                CallFollowUp::PendingDeploy { id } => {
+                    if self.substrate.entities.contains(id)
+                        && let Err(cause) =
+                            self.infantry_request_deploy(id, false, rules, frame_effects)
+                    {
+                        log::debug!("infantry {id} pending deploy: {cause}");
+                    }
+                }
+                CallFollowUp::PickupCrate { id, cell } => {
+                    let _ = crate::sim::crates::pickup_crate(
+                        self,
+                        rules,
+                        rules.overlay_registry(),
+                        cell,
+                        id,
+                        frame_effects,
+                    );
+                }
+                CallFollowUp::Damage(note) => self.commit_damage_note(note, rules, frame_effects),
+                CallFollowUp::Light(request) => self.combat_light_requests.emit(request),
+                CallFollowUp::Tag(note) => self.raise_tag_note(note, rules, frame_effects),
+                CallFollowUp::SelectTail { id } => {
+                    techno_select_voice(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.session,
+                        &mut self.main_rng,
+                        &mut self.sound_events,
+                        &self.houses,
+                        id,
+                        rules,
+                        frame_effects,
+                    );
+                    self.planning_select_tail_node(
+                        id,
+                        super::UninitContext::new(rules).with_effects(frame_effects),
+                    );
+                }
+                CallFollowUp::BuildingHitTail { id, source } => {
+                    building_hit_retaliation(
+                        &self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.substrate.voxel_anims,
+                        &self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &self.active_wave_links,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
+                        self.overlay_grid.as_ref(),
+                        &self.power_states,
+                        id,
+                        source,
+                        rules,
+                    );
+                }
+                CallFollowUp::HijackerRefund { vehicle, grinder } => {
+                    crate::sim::reverse_engineering::refund_ground_hijacker(
+                        &self.substrate.entities,
+                        &self.session,
+                        &mut self.houses,
+                        vehicle,
+                        grinder,
+                        rules,
+                    );
+                }
+                CallFollowUp::Scatter { id, source, flags } => {
+                    match self.scatter(
+                        id,
+                        source,
+                        flags,
+                        rules,
+                        Some(rules.overlay_registry()),
+                        frame_effects,
+                    ) {
+                        Ok(true) => self.navigation_requests.bridge_changed(),
+                        Ok(false) => {}
+                        Err(cause) => log::warn!("{id} did not scatter: {cause}"),
+                    }
+                }
+                CallFollowUp::Idle { id } => {
+                    super::enter_idle_mode(
+                        self,
+                        id,
+                        rules,
+                        Some(rules.overlay_registry()),
+                        frame_effects,
+                    );
+                }
+                CallFollowUp::NullDestination { id } => {
+                    assign_null_destination(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &self.team_script_vm,
+                        &self.houses,
+                        self.zone_grid.as_ref(),
+                        &self.path_grid,
+                        &self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        self.overlay_grid.as_ref(),
+                        &self.ares_firestorm,
+                        &self.ares_tunnels,
+                        &self.trigger_runtime,
+                        id,
+                        rules,
+                    );
+                }
+                CallFollowUp::Stun { id } => {
+                    self.stun(
+                        id,
+                        super::UninitContext::new(rules).with_effects(frame_effects),
+                    );
+                }
+                CallFollowUp::ResetSlaves { master } => {
+                    self.reset_live_slaves(master, rules, frame_effects);
+                }
+                CallFollowUp::Limbo { id } => {
+                    let _ = self.techno_limbo_with_context(
+                        id,
+                        super::UninitContext::new(rules).with_effects(frame_effects),
+                    );
+                }
+                CallFollowUp::Deactivate { id } => self.techno_deactivate(id, rules, frame_effects),
+                CallFollowUp::Reactivate { id } => self.techno_reactivate(id, rules, frame_effects),
+                CallFollowUp::UnitDestination {
+                    id,
+                    target,
+                    clear_queue,
+                } => {
+                    let _ =
+                        self.set_unit_destination(id, target, rules, clear_queue, frame_effects);
+                }
+                CallFollowUp::AdmitBullet {
+                    weapon,
+                    bullet_id,
+                    bullet,
+                } => {
+                    // The callee named a weapon the rules hold.
+                    if let Some(weapon) = self.interner.weapon_type(weapon, rules) {
+                        crate::sim::combat::admit_fired_bullet(
+                            self, rules, weapon, bullet_id, bullet,
+                        );
+                    }
+                }
+                CallFollowUp::ParasiteExit { owner } => {
+                    self.parasite_exit_unit(owner, rules, frame_effects);
+                }
+                CallFollowUp::GuardOrders { id } => {
+                    self.reset_orders_to_guard(id, rules, frame_effects);
+                }
+                CallFollowUp::BuildingStuff { id, enabled } => {
+                    self.set_building_stuff_enabled(id, enabled, rules);
+                }
+                CallFollowUp::ReleaseLift { id } => {
+                    self.release_locomotor(
+                        id,
+                        true,
+                        rules,
+                        Some(rules.overlay_registry()),
+                        frame_effects,
+                    );
+                }
+                // The preflight answered at the callee and nothing ran since,
+                // so the setter's own preflight answers the same.
+                CallFollowUp::Target {
+                    id,
+                    target,
+                    discard_effects,
+                } => {
+                    let set = if discard_effects {
+                        self.assign_target_represented(
+                            id,
+                            target,
+                            rules,
+                            &mut FrameEffects::empty(),
+                        )
+                    } else {
+                        self.assign_target_represented(id, target, rules, frame_effects)
+                    };
+                    if let Err(error) = set {
+                        log::warn!("left Target setter for {id}: {error}");
+                    }
+                }
+                CallFollowUp::Destination { id, target } => {
+                    if let Err(error) =
+                        self.assign_destination_represented(id, target, rules, frame_effects)
+                    {
+                        log::warn!("left destination setter for {id}: {error}");
+                    }
+                }
+            }
+            self.substrate
+                .call_follow_ups
+                .move_to_front_of(&mut pending);
+        }
+        self.substrate.call_follow_ups.reuse(pending);
+    }
+
+    /// Commit one damage call a callee left ([`DamageNote`]). Its frame
+    /// notices reach the frame's end as navigation requests
+    /// ([`super::damage_consequences::DamageConsequences::commit`]).
+    fn commit_damage_note(
+        &mut self,
+        note: DamageNote,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        let registry = Some(rules.overlay_registry());
+        match note {
+            DamageNote::Object(event) => {
+                self.commit_direct_damage_receiver(rules, registry, event, frame_effects);
+            }
+            DamageNote::Area {
+                impact,
+                damage,
+                affects_tiberium,
+                origin,
+            } => {
+                // The callee named a warhead the rules hold.
+                if let Some(warhead) = self.interner.warhead_type(origin.2, rules) {
+                    crate::sim::combat::world_receiver::apply_area_damage(
+                        self,
+                        rules,
+                        registry,
+                        impact,
+                        damage,
+                        warhead,
+                        affects_tiberium,
+                        origin,
+                        frame_effects,
+                    );
+                }
+            }
+        }
+    }
+}

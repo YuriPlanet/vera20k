@@ -90,7 +90,10 @@ use join::join_error_reply;
 pub(crate) use join::{
     KEPT_OUT_JOIN_ERROR, ROOM_NAME_TAKEN, WATCH_MATCH_ACTIVE, WATCH_UNKNOWN_MATCH, WATCHERS_FULL,
 };
-use join::{WATCH_LIST_TAG, created, enter_game_as_guest, join_failed_tail, joined, request_games};
+use join::{
+    QUEUED_LIST_TAG, RUNNING_LIST_TAG, RUNNING_NOT_WATCHABLE, WATCH_LIST_TAG, created,
+    enter_game_as_guest, join_failed_tail, joined, request_games,
+};
 pub(crate) use runners::host_setup_left;
 use runners::new_runner;
 #[cfg(test)]
@@ -106,7 +109,6 @@ use visit::{
 };
 pub(super) use visit::{page_target, visit_ends};
 pub(crate) use visit::{visit_lobby, visiting};
-use winit::window::Window;
 
 /// The list wait `0x0077F120` gives up after 30 s.
 const LIST_WAIT: Duration = Duration::from_millis(30_000);
@@ -126,6 +128,11 @@ const GAMES_PERIOD: Duration = Duration::from_millis(5_000);
 const LOBBIES_PERIOD: Duration = Duration::from_millis(53_000);
 /// Refresh `0x55D` disables itself for `SetTimer(0x55D, 3000)`.
 const REFRESH_HOLD: Duration = Duration::from_millis(3000);
+/// VERA: how long the room a player waits to join may be missing from both
+/// the game list and the running matches before the wait ends. A room whose
+/// next match starts is in neither while its players connect and probe (up
+/// to a minute).
+const NEXT_ROOM_GONE: Duration = Duration::from_millis(120_000);
 /// RESIDUAL: a custom game's channel takes 7 users natively (`0xC3`'s proc
 /// `0x0078DB70` sets `[0xB77DC4] = 7` at `0x0078DC57`, which `0x00789B60`
 /// copies into the record); VERA's takes every network slot, for 30 players.
@@ -446,13 +453,53 @@ pub(crate) struct WolLobby {
     deferred: Option<Result<WolJoined, u32>>,
     /// `0x00789960`'s record while its password popup `0xE1` runs.
     joining: Option<WolChannel>,
-    /// VERA: the running matches the modern list offers to watch.
+    /// VERA: the running matches the modern list shows, those to watch
+    /// first.
     matches: Vec<service::WolMatch>,
     /// This public lobby has already warned about a failed watch-list refresh.
     watch_list_stale: bool,
     /// VERA: the public lobby this player looks round from their game room
     /// ([`visit_lobby`]).
     visit: Option<LobbyVisit>,
+    /// VERA: the room of a running match this player waits to join.
+    next_room: Option<NextRoom>,
+}
+
+/// VERA: the room of a running match this player waits to join once the
+/// match ends (docs/Networking.md, the game list). The player stays in the
+/// chat lobby meanwhile; [`join_next_room`] joins.
+#[derive(Debug)]
+struct NextRoom {
+    /// [`WolChannel::id`].
+    id: String,
+    /// The room's name when the player asked, for the lines about the wait.
+    name: String,
+    /// Since when neither list has shown the room.
+    unseen_since: Option<Instant>,
+}
+
+impl NextRoom {
+    /// The room, open again in the game list. By its id: while its match
+    /// plays, another room may take its name.
+    fn listed<'a>(&self, games: &'a [WolChannel]) -> Option<&'a WolChannel> {
+        games.iter().find(|channel| channel.id == self.id)
+    }
+
+    /// Whether the room may still open: a list shows it, or it has been
+    /// missing from both for less than [`NEXT_ROOM_GONE`].
+    fn still_there(
+        &mut self,
+        games: &[WolChannel],
+        matches: &[service::WolMatch],
+        now: Instant,
+    ) -> bool {
+        if self.listed(games).is_some() || matches.iter().any(|watch| watch.room_id == self.id) {
+            self.unseen_since = None;
+            return true;
+        }
+        let since = *self.unseen_since.get_or_insert(now);
+        now < since + NEXT_ROOM_GONE
+    }
 }
 
 /// VERA: the public lobby a game room's member visits (docs/lobby-protocol.md
@@ -547,22 +594,40 @@ impl WolLobby {
     pub(crate) fn interactive(&self) -> bool {
         (self.shown || self.ui.popup.is_some()) && self.message.is_none() && self.wait.is_none()
     }
+
+    /// VERA: this player waits to join the room `room_id` once its match
+    /// ends.
+    fn waits_for(&self, room_id: &str) -> bool {
+        self.next_room
+            .as_ref()
+            .is_some_and(|next| next.id == room_id)
+    }
 }
 
 pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolLobbyLayout {
-    shell_layout::on(gpu, |w, h, scale| match lobby(wol) {
-        Some(lobby) => lobby.ui.layout(w, h, scale),
-        None => WolLobbyLayout::new(w, h, scale, &PAGE),
-    })
+    shell_layout::on_wide(
+        gpu,
+        super::wide_pages(wol),
+        |w, h, scale| match lobby(wol) {
+            Some(lobby) => lobby.ui.layout(w, h, scale),
+            None => WolLobbyLayout::new(w, h, scale, &PAGE),
+        },
+        WolLobbyLayout::widened,
+    )
 }
 
 /// [`layout`] as the online page's chat view lays it out, whichever view
 /// shows: the log the lobby's chat wraps its messages to.
 pub(crate) fn chat_layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolLobbyLayout {
-    shell_layout::on(gpu, |w, h, scale| match lobby(wol) {
-        Some(lobby) => lobby.ui.chat_layout(w, h, scale),
-        None => WolLobbyLayout::new(w, h, scale, &PAGE),
-    })
+    shell_layout::on_wide(
+        gpu,
+        super::wide_pages(wol),
+        |w, h, scale| match lobby(wol) {
+            Some(lobby) => lobby.ui.chat_layout(w, h, scale),
+            None => WolLobbyLayout::new(w, h, scale, &PAGE),
+        },
+        WolLobbyLayout::widened,
+    )
 }
 
 fn lobby(wol: Option<&WolVisit>) -> Option<&WolLobby> {
@@ -619,8 +684,8 @@ pub(super) fn lobbies(wol: Option<&WolVisit>) -> &[WolChannel] {
     lobby(wol).map_or(&[], |lobby| &lobby.lobbies)
 }
 
-/// VERA: the running matches the modern list offers to watch; a watch
-/// row's `record` indexes them.
+/// VERA: the running matches the modern list shows; a match row's
+/// `record` indexes them.
 pub(crate) fn watch_matches(wol: Option<&WolVisit>) -> &[service::WolMatch] {
     lobby(wol).map_or(&[], |lobby| &lobby.matches)
 }
@@ -1271,6 +1336,24 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
             );
         }
     }
+    // VERA: a player whose own original game files keep them out of the
+    // original game's rooms hears it on arrival, before any join or Quick
+    // Match is refused (`agreement::original_files_notice`).
+    if let Some(notice) = (!postmatch)
+        .then(|| setup::agreement::original_files_notice(&state.process_assets))
+        .flatten()
+    {
+        crate::app::shell_lan::append_chat(
+            &state.renderer,
+            &mut state.frontend,
+            &state.match_state,
+            &state.process_assets,
+            LanChatLine {
+                text: notice.encode_utf16().collect(),
+                color: wol_chat::WARNING_COLOR,
+            },
+        );
+    }
     show_wait(
         &mut state.frontend,
         &state.process_assets,
@@ -1666,7 +1749,13 @@ fn refill_games(frontend: &mut FrontendState, process_assets: &ProcessAssets) {
         }
     }
     if lobby.ui.is_modern() {
-        rows.extend(watch_rows(&lobby.matches, &crate::i18n::tr(WATCH_LIST_TAG)));
+        let tags = MatchTags {
+            watch: &crate::i18n::tr(WATCH_LIST_TAG),
+            running: &crate::i18n::tr(RUNNING_LIST_TAG),
+            queued: &crate::i18n::tr(QUEUED_LIST_TAG),
+        };
+        let next_room = lobby.next_room.as_ref().map(|next| next.id.as_str());
+        rows.extend(watch_rows(&lobby.matches, &tags, next_room));
         // VERA: the online page's filter row hides the rest.
         let filter = frontend.wol_lobby_globals.room_filter;
         let search = lobby.ui.search_text();
@@ -1713,9 +1802,23 @@ fn room_heading(
     )
 }
 
+/// The modern list's tags of running matches: one to watch, one the player
+/// may not watch, and one whose room they wait to join.
+struct MatchTags<'a> {
+    watch: &'a str,
+    running: &'a str,
+    queued: &'a str,
+}
+
 /// Matches follow open rooms. The match ID keys selection across refreshes.
 /// Older listings without a descriptive header retain their viewer counts.
-fn watch_rows(matches: &[service::WolMatch], tag: &str) -> Vec<WolGameRow> {
+/// VERA: a match the player may not watch is greyed and tagged running, or
+/// queued while they wait to join its room `next_room`, with its room's lock.
+fn watch_rows(
+    matches: &[service::WolMatch],
+    tags: &MatchTags,
+    next_room: Option<&str>,
+) -> Vec<WolGameRow> {
     matches
         .iter()
         .enumerate()
@@ -1725,14 +1828,23 @@ fn watch_rows(matches: &[service::WolMatch], tag: &str) -> Vec<WolGameRow> {
             } else {
                 &watch.name
             };
+            let heading = room_heading(&watch.name, watch.summary.as_ref(), &watch.map);
+            let (text, greyed, tag) = if watch.watchable {
+                let counted = || format!("{name} {}/{}", watch.watchers, watch.max_watchers);
+                let full = watch.watchers >= watch.max_watchers;
+                (heading.unwrap_or_else(counted), full, tags.watch)
+            } else {
+                let queued = watch.waitable() && next_room == Some(watch.room_id.as_str());
+                let tag = if queued { tags.queued } else { tags.running };
+                (heading.unwrap_or_else(|| name.clone()), true, tag)
+            };
             WolGameRow {
                 record,
                 name: watch.match_id.clone(),
-                text: room_heading(&watch.name, watch.summary.as_ref(), &watch.map)
-                    .unwrap_or_else(|| format!("{name} {}/{}", watch.watchers, watch.max_watchers)),
-                greyed: watch.watchers >= watch.max_watchers,
+                text,
+                greyed,
                 kind: GameTypeIcon::Plain,
-                keyed: false,
+                keyed: watch.keyed,
                 limit_icon: None,
                 ping: -1,
                 tag: Some(tag.to_owned()),
@@ -1812,7 +1924,8 @@ pub(super) fn refill_players(frontend: &mut FrontendState) {
 }
 
 /// `0x0079BA60` for the selected game row (`show` prints its refusal).
-/// VERA: a match to watch passes; its `watch` is the lobby's to refuse.
+/// VERA: a match to watch passes; its `watch` is the lobby's to refuse. One
+/// the player may not watch says so.
 fn admit_row(
     frontend: &mut FrontendState,
     match_state: &MatchState,
@@ -1831,7 +1944,18 @@ fn admit_row(
     // A visitor cannot watch or rejoin their own room. Another room's
     // admission is responsible for switching their membership.
     if row.watch {
-        return lobby.visit.is_none();
+        let watch = lobby.matches.get(row.record);
+        let watchable = watch.is_some_and(|watch| watch.watchable);
+        let visiting = lobby.visit.is_some();
+        // VERA: Join on a match the player may not watch waits for its room
+        // instead, where the lobby names it ([`wait_for_room`]); a visitor
+        // has a room of their own.
+        let waitable = !visiting && watch.is_some_and(service::WolMatch::waitable);
+        if !watchable && !waitable && show {
+            let text = crate::i18n::tr(RUNNING_NOT_WATCHABLE);
+            message_line(frontend, match_state, process_assets, renderer, text);
+        }
+        return (watchable || waitable) && !visiting;
     }
     let Some(channel) = lobby.games.get(row.record) else {
         return false;
@@ -1852,19 +1976,30 @@ fn admit_row(
         Ok(()) => true,
         Err(key) => {
             if let (true, Some(key)) = (show, key) {
-                let text = if key == crate::ui::wol_lobby::RULES_DIFFER {
-                    crate::app::shell_network_setup::agreement::rules_differ_text(
-                        &frontend.mods,
-                        process_assets,
-                    )
-                } else {
-                    process_assets.csf_text(key)
-                };
-                message_line(frontend, match_state, process_assets, renderer, text);
+                admission_refused(frontend, match_state, process_assets, renderer, key);
             }
             false
         }
     }
+}
+
+/// What a game's refused admission says in the lobby's chat.
+fn admission_refused(
+    frontend: &mut FrontendState,
+    match_state: &MatchState,
+    process_assets: &ProcessAssets,
+    renderer: &RendererState,
+    key: &str,
+) {
+    let text = if key == crate::ui::wol_lobby::RULES_DIFFER {
+        crate::app::shell_network_setup::agreement::rules_differ_text(
+            &frontend.mods,
+            process_assets,
+        )
+    } else {
+        process_assets.csf_text(key)
+    };
+    message_line(frontend, match_state, process_assets, renderer, text);
 }
 
 fn selected_channel(lobby: &WolLobby) -> Option<WolChannel> {
@@ -1932,7 +2067,7 @@ fn join_picked_lobby(state: &mut AppState, skip_full: bool, entry: bool) -> bool
 #[must_use]
 fn join_channel(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -2005,6 +2140,10 @@ fn send_join(
 ) -> Option<ClientStep> {
     let lobby = lobby_mut(frontend.wol.as_mut())?;
     lobby.pending = Some(channel.clone());
+    if game {
+        // VERA: joining a game ends the wait for another's room.
+        lobby.next_room = None;
+    }
     let switching = game && lobby.visit.is_some();
     lobby.step = if switching {
         Step::SwitchingRoom { request: None }
@@ -2201,7 +2340,7 @@ fn leave_finished(state: &mut AppState, left: bool) {
 /// The Buddy List runner goes back to its dialog loop.
 fn join_failed_locally(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -2335,7 +2474,7 @@ pub(crate) fn commit_hide(state: &mut AppState) {
 #[must_use]
 fn begin_join(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -2363,6 +2502,10 @@ fn begin_join(
         begin_watch(frontend, process_assets, match_id);
         return None;
     }
+    if let Some((id, name)) = selected_running_room(lobby) {
+        wait_for_room(frontend, match_state, process_assets, renderer, id, name);
+        return None;
+    }
     let channel = selected_channel(lobby)?;
     lobby.ui.set_commands(false, false, false);
     continue_join(
@@ -2383,7 +2526,126 @@ fn selected_match(lobby: &WolLobby) -> Option<String> {
         .selected_game()
         .filter(|row| row.watch)
         .and_then(|row| lobby.matches.get(row.record))
+        .filter(|watch| watch.watchable)
         .map(|watch| watch.match_id.clone())
+}
+
+/// VERA: the room of the selected running match, which the player may wait
+/// to join, and its name.
+fn selected_running_room(lobby: &WolLobby) -> Option<(String, String)> {
+    lobby
+        .ui
+        .selected_game()
+        .filter(|row| row.watch)
+        .and_then(|row| lobby.matches.get(row.record))
+        .filter(|watch| watch.waitable())
+        .map(|watch| (watch.room_id.clone(), watch.name.clone()))
+}
+
+/// VERA: Join on a running match the player may not watch waits for its
+/// room, or, on the room already waited for, stops waiting. The player stays
+/// in the chat lobby; [`join_next_room`] joins once the game list shows the
+/// room open again.
+fn wait_for_room(
+    frontend: &mut FrontendState,
+    match_state: &MatchState,
+    process_assets: &ProcessAssets,
+    renderer: &RendererState,
+    id: String,
+    name: String,
+) {
+    let Some(lobby) = lobby_mut(frontend.wol.as_mut()) else {
+        return;
+    };
+    let key = if lobby.waits_for(&id) {
+        lobby.next_room = None;
+        "VERA:NextRoomDropped"
+    } else {
+        lobby.next_room = Some(NextRoom {
+            id,
+            name: name.clone(),
+            unseen_since: None,
+        });
+        "VERA:NextRoomQueued"
+    };
+    refill_games(frontend, process_assets);
+    let text = crate::i18n::tr_fill(key, &[("room", &name)]);
+    message_line(frontend, match_state, process_assets, renderer, text);
+}
+
+/// VERA: the game list shows the room this player waits for open again.
+/// While the custom lobby's page takes input, as Join needs, the wait ends
+/// and the room is joined as Join on its row would; a refusal names the
+/// room, then says why.
+fn join_next_room(state: &mut AppState) -> Option<ClientStep> {
+    let takes_input = input::takes_input(&state.frontend);
+    let lobby = lobby_mut(state.frontend.wol.as_mut())?;
+    let channel = lobby.next_room.as_ref()?.listed(&lobby.games)?.clone();
+    if !(takes_input
+        && lobby.runner == Runner::Lobby
+        && matches!(lobby.step, Step::Ready)
+        && lobby.visit.is_none())
+    {
+        return None;
+    }
+    lobby.next_room = None;
+    refill_games(&mut state.frontend, &state.process_assets);
+    let observer = state.frontend.multiplayer_shell_runtime.lan_observer();
+    let context = admission_context(state.frontend.wol.as_ref(), &state.process_assets);
+    if let Err(key) = admit(&channel, observer, context) {
+        let text = crate::i18n::tr_fill("VERA:NextRoomRefused", &[("room", &channel.name)]);
+        message_line(
+            &mut state.frontend,
+            &state.match_state,
+            &state.process_assets,
+            &state.renderer,
+            text,
+        );
+        if let Some(key) = key {
+            admission_refused(
+                &mut state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &state.renderer,
+                key,
+            );
+        }
+        return None;
+    }
+    lobby_mut(state.frontend.wol.as_mut())?
+        .ui
+        .set_commands(false, false, false);
+    continue_join(
+        &mut state.frontend,
+        &state.platform.window,
+        &mut state.match_state,
+        &state.process_assets,
+        &state.renderer,
+        &state.persistence.options_profile,
+        channel,
+    )
+}
+
+/// VERA: the wait for a room that neither list has shown for
+/// [`NEXT_ROOM_GONE`] ends: it closed, or its match ended without it.
+fn check_next_room(
+    frontend: &mut FrontendState,
+    match_state: &MatchState,
+    process_assets: &ProcessAssets,
+    renderer: &RendererState,
+) {
+    let Some(lobby) = lobby_mut(frontend.wol.as_mut()) else {
+        return;
+    };
+    let Some(next) = lobby.next_room.as_mut() else {
+        return;
+    };
+    if next.still_there(&lobby.games, &lobby.matches, Instant::now()) {
+        return;
+    }
+    let name = lobby.next_room.take().map(|next| next.name);
+    let text = crate::i18n::tr_fill("VERA:NextRoomGone", &[("room", &name.unwrap_or_default())]);
+    message_line(frontend, match_state, process_assets, renderer, text);
 }
 
 /// VERA: Join on a watch row sends the lobby's `watch` for its match
@@ -2394,6 +2656,8 @@ fn begin_watch(frontend: &mut FrontendState, process_assets: &ProcessAssets, mat
         return;
     };
     lobby.ui.set_commands(false, false, false);
+    // Watching a match ends the wait for another's room.
+    lobby.next_room = None;
     lobby.step = Step::Watching {
         match_id: match_id.clone(),
         request: None,
@@ -2478,7 +2742,7 @@ pub(super) fn watch_refusal_key(code: u32) -> &'static str {
 #[must_use]
 fn continue_join(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -3238,7 +3502,7 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
 #[must_use]
 pub(super) fn poll(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,

@@ -2617,6 +2617,11 @@ fn advance_one_simulation_frame(
             &state.process_assets,
             &state.persistence,
         );
+        state
+            .match_state
+            .match_presentation
+            .electric_bolts
+            .capture_owner_sources(&state.match_state.sim_runtime);
         state.match_state.sim_runtime.lend(Box::new(job));
         if let Some(request) = mouse_scroll {
             crate::app::input::camera::commit_camera_scroll(
@@ -2727,7 +2732,7 @@ fn advance_one_simulation_frame(
         // Only Ares bounty or ProduceCashDisplay sums emit text, so this runs in every game.
         let flying_credits = &state.match_state.match_presentation.flying_credits;
         let mut queue_bounty =
-            |sim: &crate::sim::world::Simulation,
+            |sim: crate::sim::world::ClientWorld<'_>,
              rules: &crate::rules::ruleset::RuleSet,
              text: crate::sim::bounty::BountyText| {
                 flying_credits.borrow_mut().admit(sim, rules, text);
@@ -3059,7 +3064,7 @@ fn finish_simulation_frame(
                                     ))
                                     && quiet.admit(event, radar_frame)
                             }),
-                        sim,
+                        sim.client_world(),
                         rules,
                         local_owner_name.as_deref(),
                         &mut admit_radar,
@@ -3267,7 +3272,7 @@ fn finish_simulation_frame(
                             ))
                             && quiet.admit(event, radar_frame)
                     }),
-                sim,
+                sim.client_world(),
                 &resources.rules,
                 local_owner_name.as_deref(),
                 &mut admit_radar,
@@ -3594,6 +3599,8 @@ fn finish_simulation_frame(
             // VERA ferry: the routes' orders, as ordinary input for a later
             // frame.
             crate::app::input::ferry::frame_pass(&mut state.match_state);
+            // VERA guard zone: ground area defense and air patrol/rearm orders.
+            crate::app::input::guard_zone::frame_pass(&mut state.match_state);
             // VERA Auto Repair: Repair orders for damaged buildings, the same
             // way.
             crate::app::input::auto_repair::frame_pass(

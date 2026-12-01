@@ -26,14 +26,21 @@ use crate::sim::house_state::HouseState;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
 use crate::sim::movement::facing_class::FacingClass;
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::movement::jumpjet_movement::jumpjet_flight;
+use crate::sim::movement::jumpjet_movement::jumpjet_move_to;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::Simulation;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_state_access::retain_process_state_for_load;
+use crate::sim::world::sim_state_access::rng_state;
 use crate::util::retail_trig::TrigTable;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -163,8 +170,8 @@ fn supplied_world(
     let initial = &output["boundaries"][output["steps"][0]["before"].as_u64().unwrap() as usize];
     let state = &initial["state"];
     let mut sim = Simulation::with_seed(input["seed"].as_u64().unwrap());
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     sim.session
         .set_binary_frame_for_test(initial["frame"].as_u64().unwrap() as u32);
     let allocation = cell(&world["cell_allocation"]);
@@ -326,19 +333,28 @@ fn supplied_world(
         );
         *runtime = runtime.clone().with_flight_for_test(flight);
     }
-    assert!(sim.foot_mark_put(
+    assert!(foot_mark_put(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         id,
         rules,
-        Some(registry),
-        &mut crate::sim::world::FrameEffects::default()
+        Some(registry)
     ));
     if state["marked"] == 0 {
-        assert!(sim.foot_mark_remove(
-            id,
-            rules,
-            Some(registry),
-            &mut crate::sim::world::FrameEffects::default()
-        ));
+        assert!(sim.foot_mark_remove_for_test(id, rules, Some(registry)));
     } else {
         assert_eq!(state["marked"], 1);
     }
@@ -729,7 +745,6 @@ fn execute_step(
     control: &Value,
     step: &Value,
     rules: &RuleSet,
-    registry: &OverlayTypeRegistry,
 ) {
     let label = step["label"].as_str().unwrap();
     match label {
@@ -744,12 +759,7 @@ fn execute_step(
             );
         }
         "unit_stop" => {
-            let _ = sim.set_unit_null_destination(
-                actor,
-                rules,
-                Some(registry),
-                &mut crate::sim::world::FrameEffects::default(),
-            );
+            let _ = sim.set_unit_null_destination(actor, rules);
         }
         "scenario_load_seed0" => {
             // Scenario Load689470 -> PostRead683560 reseeds Scenario+218.
@@ -764,7 +774,24 @@ fn execute_step(
                 y: signed(&args[2]),
                 z: signed(&args[3]),
             };
-            sim.jumpjet_move_to(actor, request, rules).unwrap();
+            jumpjet_move_to(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &mut sim.scenario_rng,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                sim.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
+                actor,
+                request,
+                rules,
+            )
+            .unwrap();
         }
         "retained_handler_inputs" => {
             let inputs = &step["supplied_inputs"];
@@ -843,7 +870,6 @@ fn replay_steps(
     control: &Value,
     steps: &[Value],
     rules: &RuleSet,
-    registry: &OverlayTypeRegistry,
 ) {
     let boundaries = control["output"]["boundaries"].as_array().unwrap();
     for step in steps {
@@ -853,7 +879,7 @@ fn replay_steps(
             .set_binary_frame_for_test(before["frame"].as_u64().unwrap() as u32);
         assert_motion_boundary(sim, actor, control, before);
         assert_world_boundary(sim, actor, foreign, control, before);
-        execute_step(sim, actor, foreign, control, step, rules, registry);
+        execute_step(sim, actor, foreign, control, step, rules);
         assert_motion_boundary(sim, actor, control, after);
         assert_world_boundary(sim, actor, foreign, control, after);
     }
@@ -946,15 +972,7 @@ fn stock_shad_arrival_free_slot_and_stop_match_complete_native_histories() {
         let (mut sim, actor, foreign) =
             supplied_world(control, &retail.rules, &terrain_rules, &registry);
         let steps = control["output"]["steps"].as_array().unwrap();
-        replay_steps(
-            &mut sim,
-            actor,
-            foreign,
-            control,
-            steps,
-            &retail.rules,
-            &registry,
-        );
+        replay_steps(&mut sim, actor, foreign, control, steps, &retail.rules);
     }
 }
 
@@ -982,15 +1000,7 @@ fn retained_shad_state1_state3_and_water_landing_match_native_callbacks() {
         let (mut sim, actor, foreign) =
             supplied_world(control, &retail.rules, &terrain_rules, &registry);
         let steps = control["output"]["steps"].as_array().unwrap();
-        replay_steps(
-            &mut sim,
-            actor,
-            foreign,
-            control,
-            steps,
-            &retail.rules,
-            &registry,
-        );
+        replay_steps(&mut sim, actor, foreign, control, steps, &retail.rules);
     }
 }
 
@@ -1019,22 +1029,33 @@ fn native_scatter_result_survives_snapshot_and_continues_through_touchdown() {
         control,
         &steps[..checkpoint],
         &retail.rules,
-        &registry,
     );
     // Save the reached seed31/draw1 state before the native load reset. No
     // native after-state is installed as a snapshot fixture input.
-    let saved_rng = sim.rng_state();
+    let saved_rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let saved_hash = sim.state_hash();
     let bytes = GameSnapshot::save(&sim, 0, 0, "SHAD native supplied world", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
     let native_seed0_hex =
         crate::test_fixture::text("tests/fixtures/rng/mapgen_seed0_native_0x3f4.hex")
             .split_whitespace()
             .collect::<String>()
             .to_ascii_lowercase();
     let seed0 = SimRng::from_native_state_hex_for_test(&native_seed0_hex);
-    let loaded_rng = restored.rng_state();
+    let loaded_rng = rng_state(
+        &restored.scenario_rng,
+        &restored.main_rng,
+        &restored.mapgen_rng,
+    );
     assert_ne!(saved_rng.scenario, seed0.logical_state());
     assert_eq!(
         loaded_rng.scenario,
@@ -1054,15 +1075,7 @@ fn native_scatter_result_survives_snapshot_and_continues_through_touchdown() {
     let at = &control["output"]["boundaries"][reset["after"].as_u64().unwrap() as usize];
     assert_motion_boundary(&sim, actor, control, before);
     assert_world_boundary(&sim, actor, foreign, control, before);
-    execute_step(
-        &mut sim,
-        actor,
-        foreign,
-        control,
-        reset,
-        &retail.rules,
-        &registry,
-    );
+    execute_step(&mut sim, actor, foreign, control, reset, &retail.rules);
     assert_motion_boundary(&sim, actor, control, at);
     assert_world_boundary(&sim, actor, foreign, control, at);
     assert_rng(&restored, &at["state"]["rng"], "native loaded RNG handoff");
@@ -1071,7 +1084,14 @@ fn native_scatter_result_survives_snapshot_and_continues_through_touchdown() {
     let hash = sim.state_hash();
     assert_ne!(saved_hash, hash, "Scenario reset changes the world hash");
     restored.restore_after_snapshot_load().unwrap();
-    restored.rebuild_caches_after_load(
+    rebuild_caches_after_load(
+        &mut restored.interner,
+        &restored.terrain_objects,
+        &mut restored.resolved_terrain,
+        &restored.shared_cell_dummy,
+        &mut restored.bridge_explosions,
+        &mut restored.metallic_debris,
+        &mut restored.terrain_speed_config,
         sim.resolved_terrain.as_ref().unwrap().clone(),
         (*sim.terrain_speed_config).clone(),
         &retail.rules,
@@ -1090,7 +1110,6 @@ fn native_scatter_result_survives_snapshot_and_continues_through_touchdown() {
         control,
         &steps[checkpoint + 1..],
         &retail.rules,
-        &registry,
     );
     replay_steps(
         &mut restored,
@@ -1099,7 +1118,6 @@ fn native_scatter_result_survives_snapshot_and_continues_through_touchdown() {
         control,
         &steps[checkpoint + 1..],
         &retail.rules,
-        &registry,
     );
     assert_eq!(
         restored.state_hash(),

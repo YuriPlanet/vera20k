@@ -74,9 +74,38 @@ fn fixture(input: &Value) -> (Simulation, RuleSet, u64) {
     let (mut sim, _, id) = slot_test_fixture();
     for slot in input["live_slots"].as_array().unwrap() {
         let slot = integer(slot) as u8;
-        let anim = sim
-            .set_building_anim_slot(id, slot, false, false, 0, &rules)
-            .unwrap();
+        let anim = set_building_anim_slot(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            slot,
+            false,
+            false,
+            0,
+            &rules,
+        )
+        .unwrap();
         sim.substrate
             .anims
             .get_mut(anim)
@@ -161,7 +190,33 @@ fn native_refresh_corpus_replays_through_live_animation_slots() {
         }
         let (mut sim, rules, id) = fixture(input);
         let before = sim.entities().get(id).unwrap().building_art.anim_slots;
-        sim.refresh_garrison_anims(id, &rules);
+        refresh_garrison_anims(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            &rules,
+        );
         let after = sim.entities().get(id).unwrap().building_art.anim_slots;
         let expected_calls = output["calls"].as_array().unwrap();
         let mut replaced = BTreeSet::new();

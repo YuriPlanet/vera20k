@@ -1886,7 +1886,7 @@ fn draw_shell_country(
     if progress.is_some() {
         return draw_native_shell_country(registry, progress, roster, ares, role, rng);
     }
-    // Retail bans at most two of the ten countries a draw reaches; a mod
+    // Retail bans at most two of the countries a draw reaches; a mod
     // that bans every one of them fails here instead of drawing forever.
     for _ in 0..64 {
         let country = draw_native_shell_country(registry, progress, roster, ares, role, rng)?;
@@ -1947,9 +1947,7 @@ fn draw_native_shell_country(
         }
         Err(CooperativeError::NoEligibleRandomCountries)
     } else {
-        Ok(LaunchCountry::from_country_index(
-            rng.next_range_u32_inclusive(0, 9),
-        ))
+        Ok(LaunchCountry::draw_stock(rng))
     }
 }
 
@@ -2699,6 +2697,7 @@ mod tests {
             fog_of_war: true,
             multi_engineer: true,
             harvester_truce: true,
+            no_harvester_auto_attack: true,
         };
         assert_ne!(launch.options.room_options(), room);
         assert_ne!(launch.options.session_options(), session);

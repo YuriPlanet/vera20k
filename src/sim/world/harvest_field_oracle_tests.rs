@@ -259,10 +259,10 @@ pub(super) fn row_scene_with(input: &Value, edit: impl FnOnce(&mut String, &mut 
             let (x, y) = cell(archive);
             entity.set_archive_target(Some(TargetKind::Cell(x, y)));
         }
-        if let Some(miner) = entity.miner.as_mut() {
-            miner.set_harvesting_for_test(input["harvesting"] == true);
-        }
     }
+    s.sim.substrate.update_miner(s.miner, |record| {
+        record.set_harvesting_for_test(input["harvesting"] == true);
+    });
     *s.sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
     if let Some(owned) = input["owned_by_current_house"].as_bool() {
         s.sim.session.set_game_mode(
@@ -387,19 +387,13 @@ pub(super) fn compare_state(s: &Scene, row: &Value, context: &str) {
         "{context}: StageClass"
     );
     assert_eq!(
-        u64::from(
-            entity
-                .miner
-                .as_ref()
-                .is_some_and(|miner| miner.harvesting())
-        ),
+        u64::from(entity.miner().is_some_and(|miner| miner.harvesting())),
         native["harvesting"].as_u64().unwrap(),
         "{context}: Unit+0x6D2"
     );
     let count = |slot| {
         entity
-            .miner
-            .as_ref()
+            .miner()
             .into_iter()
             .flat_map(|miner| miner.cargo())
             .filter(|bale| usize::from(bale.tiberium_type.0) == slot)
@@ -469,8 +463,14 @@ fn compare_reach(s: &Scene, row: &Value, context: &str) {
     let Some(native) = row["reach_args"].as_array().and_then(|args| args.first()) else {
         return;
     };
-    let reach = crate::sim::miner::ore_scan::harvest_reach(&s.sim, &s.rules, s.miner)
-        .expect("reach request");
+    let reach = crate::sim::miner::ore_scan::harvest_reach(
+        &s.sim.substrate.entities,
+        &s.sim.interner,
+        s.sim.resolved_terrain.as_ref(),
+        &s.rules,
+        s.miner,
+    )
+    .expect("reach request");
     let rust = serde_json::json!([
         [reach.source.0, reach.source.1],
         reach.movement_zone.map_or(-1, |zone| zone as i32),
@@ -536,7 +536,16 @@ fn harvest_ore_tick_matches_the_original_tick() {
         let input = &row["input"];
         let mut s = row_scene(input);
         let ok = crate::sim::miner::miner_system::harvest_ore_tick_for_test(
-            &mut s.sim,
+            &mut s.sim.substrate,
+            &s.sim.interner,
+            &s.sim.terrain_objects,
+            &s.sim.ore_growth_config,
+            &mut s.sim.ore_growth_state,
+            &s.sim.session,
+            &mut s.sim.scenario_rng,
+            &mut s.sim.resolved_terrain,
+            &mut s.sim.overlay_grid,
+            &mut s.sim.dirty_cells,
             &s.rules,
             Some(registry()),
             s.miner,

@@ -5,9 +5,13 @@
 use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::command::Command;
 use crate::sim::components::DriveCoord;
+use crate::sim::crew_survival::building_survivor_count;
+use crate::sim::deploy::can_deploy_slash_unload;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::teleport_movement::teleport_move_to;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 const RULES: &str = "\
@@ -145,9 +149,31 @@ fn a_refused_make_infantry_anim_ends_with_its_infantryman() {
     let type_id = sim.interner.intern("GENDEATH");
     let descriptor =
         crate::sim::components::AnimClassSpawnDescriptor::new(type_id, rx, ry, sub_x, sub_y, level);
-    let anim = sim
-        .spawn_anim_at_world(&rules, descriptor, world)
-        .expect("the MakeInfantry anim");
+    let anim = spawn_anim_at_world(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        descriptor,
+        world,
+    )
+    .expect("the MakeInfantry anim");
     let russians = sim.interner.get("Russians").unwrap();
     sim.substrate.set_anim_owner_house(anim, russians);
     let before = sim.substrate.entities.keys_sorted();
@@ -204,7 +230,12 @@ fn a_sale_past_its_survivors_leaves_none_for_its_death() {
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x44A8A2);
     let shed = spawn(&mut sim, &rules, "SHED", "Russians", 10, 10);
     crate::sim::production::begin_selling(
-        &mut sim,
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.sound_events,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
         &rules,
         shed,
         crate::sim::building_construction::BuildingDown::commenced(0, false),
@@ -226,7 +257,17 @@ fn a_sale_past_its_survivors_leaves_none_for_its_death() {
             .no_survivor
             .is_set()
     );
-    assert_eq!(sim.building_survivor_count(&rules, shed), 0);
+    assert_eq!(
+        building_survivor_count(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &rules,
+            shed
+        ),
+        0
+    );
 }
 
 /// BulletClass_Fire_Overpower (1005C650, hook 0x4693B0): a vehicle's
@@ -377,13 +418,31 @@ fn a_falling_unit_cannot_deploy() {
     let rules = rules();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x700E47);
     let unit = spawn(&mut sim, &rules, "SIMPLE", "Americans", 10, 10);
-    assert!(sim.can_deploy_slash_unload(unit, &rules));
+    assert!(can_deploy_slash_unload(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        unit,
+        &rules
+    ));
     sim.substrate
         .entities
         .get_mut(unit)
         .unwrap()
         .set_falling_down_for_test(true);
-    assert!(!sim.can_deploy_slash_unload(unit, &rules));
+    assert!(!can_deploy_slash_unload(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        unit,
+        &rules
+    ));
 }
 
 /// AbstractClass_Distance2DSquared_1/2 (1005C1A0, hook 0x5F6515; 1005C240,
@@ -412,7 +471,17 @@ fn a_negative_packet_selects_an_explosion() {
         z: 0,
     };
     let picked = crate::sim::combat::detonation_anim::select(
-        &mut sim, &rules, warhead, -50, 0, coord, false,
+        &mut sim.interner,
+        &mut sim.scenario_rng,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        &sim.lightning_storm,
+        &rules,
+        warhead,
+        -50,
+        0,
+        coord,
+        false,
     )
     .map(|name| sim.interner.resolve(name).to_owned());
     assert_eq!(picked.as_deref(), Some("EXPB"));
@@ -468,7 +537,36 @@ fn an_unpowered_teleporter_refuses_a_move() {
         z: 0,
     };
     assert_eq!(
-        sim.teleport_move_to(cleg, to, &rules, false, None, &mut FrameEffects::default()),
+        teleport_move_to(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            &sim.ares_tunnels,
+            &sim.trigger_runtime,
+            cleg,
+            to,
+            &rules,
+            false,
+            None
+        ),
         Ok(false)
     );
     assert_eq!(

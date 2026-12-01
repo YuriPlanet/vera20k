@@ -8,6 +8,7 @@ use super::{
 use crate::map::actions::ActionEntry;
 use crate::rules::sound_ini::SoundReference;
 use crate::sim::intern::InternedId;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// A TeamType, TriggerType or TagType ordinal in the map's definitions.
@@ -86,37 +87,41 @@ impl Simulation {
         self.publish_trigger_effects(effects);
         handled
     }
+}
 
-    /// A map definition's ordinal by ID, ignoring case, as the map reader
-    /// resolves a name operand. Unlike the reader, it never allocates a new
-    /// definition for an unknown name.
-    pub(crate) fn stock_definition(&self, kind: StockReferenceKind, id: &str) -> Option<usize> {
-        let definitions = &self.trigger_runtime.definitions;
-        match kind {
-            StockReferenceKind::Team => definitions
-                .team_types
-                .iter()
-                .position(|team| team.eq_ignore_ascii_case(id)),
-            StockReferenceKind::Trigger => definitions
-                .trigger_types
-                .iter()
-                .position(|trigger| trigger.id.eq_ignore_ascii_case(id)),
-            StockReferenceKind::Tag => definitions
-                .tag_types
-                .iter()
-                .position(|tag| tag.id.eq_ignore_ascii_case(id)),
-        }
-    }
-
-    /// The TeamType ID `index` names (the module API's TeamType ID is the
-    /// map definitions' ordinal).
-    pub(crate) fn stock_team_type_name(&self, index: usize) -> Option<&str> {
-        self.trigger_runtime
-            .definitions
+/// A map definition's ordinal by ID, ignoring case, as the map reader
+/// resolves a name operand. Unlike the reader, it never allocates a new
+/// definition for an unknown name.
+pub(crate) fn stock_definition(
+    triggers: &TriggerRuntime,
+    kind: StockReferenceKind,
+    id: &str,
+) -> Option<usize> {
+    let definitions = &triggers.definitions;
+    match kind {
+        StockReferenceKind::Team => definitions
             .team_types
-            .get(index)
-            .map(String::as_str)
+            .iter()
+            .position(|team| team.eq_ignore_ascii_case(id)),
+        StockReferenceKind::Trigger => definitions
+            .trigger_types
+            .iter()
+            .position(|trigger| trigger.id.eq_ignore_ascii_case(id)),
+        StockReferenceKind::Tag => definitions
+            .tag_types
+            .iter()
+            .position(|tag| tag.id.eq_ignore_ascii_case(id)),
     }
+}
+
+/// The TeamType ID `index` names (the module API's TeamType ID is the
+/// map definitions' ordinal).
+pub(crate) fn stock_team_type_name(triggers: &TriggerRuntime, index: usize) -> Option<&str> {
+    triggers
+        .definitions
+        .team_types
+        .get(index)
+        .map(String::as_str)
 }
 
 /// Which definitions [`Simulation::stock_definition`] searches.

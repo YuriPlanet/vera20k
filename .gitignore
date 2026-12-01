@@ -49,6 +49,7 @@ Thumbs.db
 !/docs/capabilities.md
 !/docs/rfcs/
 !/docs/hd-art.md
+!/docs/widescreen.md
 !/docs/wasm.md
 !/docs/aarch64-linux.md
 !/docs/sim-thread.md
@@ -136,6 +137,7 @@ Thumbs.db
 !/docs/jumpjet-land-nearby.md
 !/docs/formation-line.md
 !/docs/ferry.md
+!/docs/guard-zone.md
 !/docs/auto-repair.md
 !/docs/autosave.md
 !/docs/level-bridge-decks.md
@@ -160,8 +162,11 @@ Thumbs.db
 !/docs/images/
 !/docs/images/**
 !/docs/picture-model-art.md
+!/docs/picture-model-tutorial.md
+!/docs/picture-model-tutorial.zh-CN.md
 !/docs/opus-audio.md
 !/docs/zoom-one-pass.md
+!/docs/no-harvester-auto-attack.md
 
 .mcp.json
 # Cloudflare CLI cache: holds the account ID and email wherever `cf` runs.

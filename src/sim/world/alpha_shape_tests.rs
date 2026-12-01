@@ -1,6 +1,7 @@
 use super::*;
 use crate::rules::alpha_image_assets::AlphaImage;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::anim_class::destroy_anim;
 use crate::sim::world::FrameEffects;
 
 /// A map-placed lamp's Unlimbo centres a glow on GetCoords
@@ -62,9 +63,15 @@ fn a_loaded_alpha_image_glows_from_unlimbo_until_the_purge_after_expiry() {
 
 /// Each glow's origin and AlphaImage, as the A plane draws them.
 fn glows<'a>(sim: &'a Simulation, rules: &'a RuleSet) -> Vec<([i32; 2], &'a str)> {
-    sim.alpha_shape_draws(rules)
-        .map(|draw| (draw.origin, draw.image))
-        .collect()
+    alpha_shape_draws(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.alpha_shapes,
+        sim.session.binary_frame(),
+        rules,
+    )
+    .map(|draw| (draw.origin, draw.image))
+    .collect()
 }
 
 /// Ares 3.0 `UpdateAlphaShape` (hook `0x005F3E70`) re-places a glow from its
@@ -120,10 +127,40 @@ fn ares_moves_a_glow_with_its_object() {
         &sim.interner,
     );
     sim.session.set_binary_frame_for_test(2);
-    sim.update_alpha_shape(unit, ObjectKind::Entity, &rules);
+    update_alpha_shape(
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.particle_systems,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        sim.resolved_terrain.as_ref(),
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        sim.session.binary_frame(),
+        unit,
+        ObjectKind::Entity,
+        &rules,
+    );
     assert_eq!(glows(&sim, &rules)[0].0, born, "an even frame leaves it");
     sim.session.set_binary_frame_for_test(3);
-    sim.update_alpha_shape(unit, ObjectKind::Entity, &rules);
+    update_alpha_shape(
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.particle_systems,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        sim.resolved_terrain.as_ref(),
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        sim.session.binary_frame(),
+        unit,
+        ObjectKind::Entity,
+        &rules,
+    );
     let [(after, _)] = glows(&sim, &rules)[..] else {
         panic!("one glow");
     };
@@ -169,7 +206,14 @@ fn ares_draws_the_facing_frame_and_drops_a_cloaked_technos_glow() {
     let entity = sim.substrate.entities.get_mut(unit).unwrap();
     entity.body_facing.set(0x4000, frame);
     entity.body_facing.set_rot(0);
-    let draws: Vec<_> = sim.alpha_shape_draws(&rules).collect();
+    let draws: Vec<_> = alpha_shape_draws(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.alpha_shapes,
+        sim.session.binary_frame(),
+        &rules,
+    )
+    .collect();
     assert_eq!(draws.len(), 1);
     // Eight frames: Current >> (16 - 3).
     assert_eq!(draws[0].frame, 2);
@@ -180,7 +224,19 @@ fn ares_draws_the_facing_frame_and_drops_a_cloaked_technos_glow() {
     entity.body_facing.set_rot(5);
     entity.body_facing.snap(0x4000, frame);
     entity.body_facing.set(0, frame);
-    assert_eq!(sim.alpha_shape_draws(&rules).next().unwrap().frame, 2);
+    assert_eq!(
+        alpha_shape_draws(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.alpha_shapes,
+            sim.session.binary_frame(),
+            &rules
+        )
+        .next()
+        .unwrap()
+        .frame,
+        2
+    );
     let entity = sim.substrate.entities.get_mut(unit).unwrap();
     entity.body_facing.snap(0x4000, frame);
     entity.body_facing.set_rot(0);
@@ -188,11 +244,26 @@ fn ares_draws_the_facing_frame_and_drops_a_cloaked_technos_glow() {
     let entity = sim.substrate.entities.get_mut(unit).unwrap();
     let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
     cloak.set_state_for_test(2);
-    entity.cloak = Some(Box::new(cloak));
+    entity.install_cloak(Some(Box::new(cloak)));
     assert!(glows(&sim, &rules).is_empty(), "ShouldDraw skips it");
     assert_eq!(sim.alpha_shapes.shapes.len(), 1);
     sim.session.set_binary_frame_for_test(2);
-    sim.update_alpha_shape(unit, ObjectKind::Entity, &rules);
+    update_alpha_shape(
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.particle_systems,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        sim.resolved_terrain.as_ref(),
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        sim.session.binary_frame(),
+        unit,
+        ObjectKind::Entity,
+        &rules,
+    );
     assert!(sim.alpha_shapes.shapes.is_empty(), "withheld on any frame");
 }
 
@@ -238,7 +309,33 @@ fn an_anims_glow_outlives_it_in_stock_but_not_under_ares() {
             .unwrap();
         assert_eq!(glows(&sim, &rules), [([-30, 135], "GLOW")], "ares {ares}");
 
-        sim.destroy_anim(anim, &rules);
+        destroy_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            anim,
+            &rules,
+        );
         sim.alpha_shapes.purge_disabled();
         assert_eq!(glows(&sim, &rules).len(), usize::from(!ares), "ares {ares}");
     }
@@ -262,7 +359,7 @@ fn nothing_made_at_the_origin_casts_a_glow() {
         let type_id = crate::rules::particle_type::ParticleTypeId(0);
         let mut particle = Particle::test_fixture(type_id, coord);
         particle.set_stable_id_for_test(sim.substrate.allocate_stable_id());
-        sim.unlimbo_particle_alpha_shape(&particle, &rules);
+        unlimbo_particle_alpha_shape(&mut sim.alpha_shapes, &particle, &rules);
     }
     assert_eq!(glows(&sim, &rules), [([-30, 135], "GLOW")]);
 }
@@ -285,7 +382,7 @@ fn a_particle_glow_goes_when_its_system_is_deleted_at_once() {
     let mut sim = Simulation::with_seed(5);
     let mut particle = Particle::test_fixture(type_id, glam::IVec3::new(1152, 1152, 0));
     particle.set_stable_id_for_test(sim.substrate.allocate_stable_id());
-    sim.unlimbo_particle_alpha_shape(&particle, &rules);
+    unlimbo_particle_alpha_shape(&mut sim.alpha_shapes, &particle, &rules);
     assert_eq!(glows(&sim, &rules), [([-30, 135], "GLOW")]);
 
     let system_id = sim.substrate.allocate_stable_id();

@@ -29,6 +29,10 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::passenger::PassengerRole;
 use crate::sim::pathfinding::{PathGrid, zone_map::ZoneGrid};
 use crate::sim::rng::SimRng;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::world::{FrameEffects, Simulation};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -88,8 +92,8 @@ fn world(rules: &RuleSet) -> Simulation {
         Some(bounds),
     );
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     *sim.playfield_bounds = Some(bounds);
     *sim.playfield_size_height = Some(16);
     sim.session.set_map_width_for_test(32);
@@ -101,7 +105,17 @@ fn world(rules: &RuleSet) -> Simulation {
     *sim.bridge_state = Some(bridges);
     *sim.zone_grid = Some(zones.into());
     *sim.path_grid = Some(Arc::new(path));
-    sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     let owner = sim.interner.intern("Americans");
     let mut house = HouseState::new(owner, 0, Some(owner), true, 0, 10);
     house.set_player_control_for_test(true);
@@ -290,7 +304,7 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
             "{name}: Scenario RNG"
         );
         assert!(
-            !sim.object_placement_scope_active(),
+            !object_placement_scope_active(*sim.object_placement_scope_depth),
             "{name}: the completed Rust caller balances its placement scope"
         );
         assert_eq!(

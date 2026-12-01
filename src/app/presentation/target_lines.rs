@@ -398,7 +398,13 @@ pub(crate) fn rally_target(
     if entity.category() != EntityCategory::Structure {
         return None;
     }
-    let mut target = target_get_coords(entity.archive_target()?, sim, Some(cells))?;
+    let mut target = target_get_coords(
+        entity.archive_target()?,
+        sim.entities(),
+        sim.voxel_anims(),
+        sim.terrain_objects(),
+        Some(cells),
+    )?;
     let on_bridge = cells.flags(cells.lookup_world(target.x, target.y)) & 0x100 != 0;
     target.z = query_surface_z(cells, target, on_bridge).ok()?;
     Some(target)
@@ -436,7 +442,13 @@ pub(crate) fn action_line_endpoints(
         .or(entity.navigation.nav_com())?;
     use crate::sim::movement::ground_pose::{object_location, query_surface_z, target_get_coords};
     let terrain = sim.resolved_terrain();
-    let mut end = target_get_coords(TargetKind::from(nav_target), sim, cells)?;
+    let mut end = target_get_coords(
+        TargetKind::from(nav_target),
+        sim.entities(),
+        sim.voxel_anims(),
+        sim.terrain_objects(),
+        cells,
+    )?;
     let end_cell = (
         crate::util::lepton::lepton_to_cell_packed(end.x),
         crate::util::lepton::lepton_to_cell_packed(end.y),
@@ -471,9 +483,24 @@ fn attack_line_points(
     rules: &RuleSet,
 ) -> Option<[ScreenPoint; 2]> {
     let attack = entity.attack_target.target()?;
-    let start = crate::sim::combat::fire_coord::turret_pivot_coordinate(sim, rules, entity, 0)?;
+    let start = crate::sim::combat::fire_coord::turret_pivot_coordinate(
+        sim.entities(),
+        sim.interner(),
+        sim.terrain_objects(),
+        sim.resolved_terrain(),
+        sim.session().binary_frame(),
+        rules,
+        entity,
+        0,
+    )?;
     let end = crate::sim::combat::aim_coord::led_target_coordinate(
-        sim,
+        sim.entities(),
+        sim.voxel_anims(),
+        sim.interner(),
+        sim.terrain_objects(),
+        sim.houses(),
+        sim.resolved_terrain(),
+        sim.session().binary_frame(),
         rules,
         entity.stable_id(),
         Some(attack),

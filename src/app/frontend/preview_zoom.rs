@@ -119,7 +119,7 @@ pub(crate) fn box_help(
     }
 }
 
-pub(crate) fn close(window: &winit::window::Window, frontend: &mut FrontendState) {
+pub(crate) fn close(window: &crate::app::state::PlatformWindow, frontend: &mut FrontendState) {
     if frontend.preview_zoom.take().is_some() {
         frontend.shell_controller.close(DIALOG);
         window.request_redraw();
@@ -162,7 +162,7 @@ pub(crate) fn shows_briefing(
 /// One input for the enlarged preview's dialog; true while it shows, as it
 /// takes every input. Its button closes it on activation.
 fn input(
-    window: &winit::window::Window,
+    window: &crate::app::state::PlatformWindow,
     frontend: &mut FrontendState,
     event: Option<InputEvent>,
 ) -> bool {
@@ -188,7 +188,7 @@ fn input(
 /// button's press or release, every button its one button's press. A press
 /// and then its release close it. True while it shows.
 pub(crate) fn pointer(
-    window: &winit::window::Window,
+    window: &crate::app::state::PlatformWindow,
     frontend: &mut FrontendState,
     match_input: &MatchInputState,
     pressed: Option<bool>,
@@ -207,7 +207,7 @@ pub(crate) fn pointer(
 /// its button) its default, Escape its cancel; both close it. True while it
 /// shows, as it takes every key.
 pub(crate) fn key(
-    window: &winit::window::Window,
+    window: &crate::app::state::PlatformWindow,
     frontend: &mut FrontendState,
     event: &KeyEvent,
 ) -> bool {
@@ -224,7 +224,10 @@ pub(crate) fn key(
 
 /// The wheel while the enlarged preview shows, which nothing takes. True
 /// while it shows.
-pub(crate) fn wheel(window: &winit::window::Window, frontend: &mut FrontendState) -> bool {
+pub(crate) fn wheel(
+    window: &crate::app::state::PlatformWindow,
+    frontend: &mut FrontendState,
+) -> bool {
     input(window, frontend, None)
 }
 

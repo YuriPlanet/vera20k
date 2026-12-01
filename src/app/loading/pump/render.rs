@@ -153,6 +153,8 @@ struct NativeLoadingTextDraw {
 }
 
 struct NativeLoadingFramePlan {
+    /// VERA: [`wide_quads`], under everything.
+    wide: Vec<SpriteInstance>,
     instances: Vec<SpriteInstance>,
     text_draws: Vec<NativeLoadingTextDraw>,
 }
@@ -411,16 +413,18 @@ fn build_native_loading_text_draw(
     }
 }
 
-fn clamp_loading_scissor(
-    scissor: ScissorRect,
-    render_width: u32,
-    render_height: u32,
-) -> Option<ScissorRect> {
-    let x = scissor.x.min(render_width);
-    let y = scissor.y.min(render_height);
-    let w = scissor.w.min(render_width.saturating_sub(x));
-    let h = scissor.h.min(render_height.saturating_sub(y));
-    (w > 0 && h > 0).then_some(ScissorRect { x, y, w, h })
+/// VERA: whether `scale` fits the authored screen into a window wider than
+/// 4:3, which has room for the player's own picture.
+pub(super) fn is_wide(scale: ShellScale) -> bool {
+    !scale.is_unscaled() && scale.dialog_rect().x > 0
+}
+
+/// VERA: the player's own picture in a wide window, its middle where the
+/// country's background would be, so that the map, the copy and the rows lie
+/// on the art they belong to.
+fn wide_quads(atlas: &LoadingScreenAtlas, scale: ShellScale) -> Option<Vec<SpriteInstance>> {
+    let picture = atlas.wide_picture.as_ref().filter(|_| is_wide(scale))?;
+    Some(picture.around_dialog(scale.window(), scale.dialog_rect(), BACKGROUND_DEPTH))
 }
 
 /// Build the full native loading-screen instance list (background, solid backing
@@ -435,6 +439,7 @@ fn build_native_loading_instances(
     skirmish_colors: crate::rules::skirmish_colors::SkirmishColorMode,
 ) -> Vec<SpriteInstance> {
     let mut instances = Vec::with_capacity(12);
+    let pictured = atlas.wide_picture.is_some() && is_wide(scale);
     if let Some(campaign) = campaign {
         push_campaign_loading_chrome(
             &mut instances,
@@ -447,7 +452,7 @@ fn build_native_loading_instances(
             atlas.solid_texel,
             scale,
         );
-    } else if let Some(background) = atlas.background {
+    } else if let Some(background) = atlas.background.filter(|_| !pictured) {
         // Standard art hangs off the same base origin as its row and copy,
         // mapped through the scale as they are.
         let [x, y] = scale.scale_point(base_origin);
@@ -752,6 +757,7 @@ fn build_native_loading_frame_plan(
         }
     }
     NativeLoadingFramePlan {
+        wide: wide_quads(atlas, scale).unwrap_or_default(),
         instances,
         text_draws,
     }
@@ -838,6 +844,7 @@ fn encode_native_loading_plan(
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
     let view = presenter.source_render_view();
+    let wide_buffer = batch.create_instance_buffer(gpu, &frame_plan.wide);
     let instances = frame_plan.instances;
     let text_draws = frame_plan.text_draws;
     batch.update_camera(
@@ -887,6 +894,12 @@ fn encode_native_loading_plan(
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        if let (Some(picture), Some((buffer, count))) =
+            (atlas.wide_picture.as_ref(), wide_buffer.as_ref())
+        {
+            let texture = picture.batch_texture();
+            batch.draw_with_buffer_passthrough(&mut pass, texture, buffer, *count);
+        }
         batch.draw_with_buffer_passthrough(&mut pass, &atlas.texture, &buffer, count);
         for ((draw, backing_buffer), text_buffer) in text_draws
             .iter()
@@ -902,8 +915,10 @@ fn encode_native_loading_plan(
             let Some((buffer, count)) = text_buffer.as_ref() else {
                 continue;
             };
-            let Some(scissor) =
-                clamp_loading_scissor(draw.text.scissor, gpu.config.width, gpu.config.height)
+            let Some(scissor) = draw
+                .text
+                .scissor
+                .within(gpu.config.width, gpu.config.height)
             else {
                 continue;
             };

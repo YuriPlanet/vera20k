@@ -8,6 +8,9 @@ use super::{
 };
 use crate::rules::ruleset::RuleSet;
 use crate::sim::projectile::{ProjectileDetonation, ProjectileDetonationReason, ProjectileTarget};
+use crate::sim::world::intern_rule_type_ids;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
 use crate::sim::world::{FrameEffects, LifecycleOutput, LifecycleTestEvent, Simulation};
 
 struct PrismScene {
@@ -39,7 +42,7 @@ impl PrismScene {
             );
         }
         let mut world = crate::sim::arena_fixture::rival_arena(&rules, 31);
-        world.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut world.interner, &rules);
         world.resolve_type_handles(&rules);
         let source = world
             .spawn_object("SREF", "Americans", source_rx, 16, 64, &rules)
@@ -305,7 +308,11 @@ fn retail_comet_terrain_child_keeps_construction_height_through_first_logic() {
     assert_eq!((child.1, child.2), (tree_coord, tree_coord));
     assert_eq!(
         super::fire_coord::effect_target_coordinate(
-            &scene.world,
+            &scene.world.substrate.entities,
+            &scene.world.interner,
+            &scene.world.terrain_objects,
+            scene.world.resolved_terrain.as_ref(),
+            &scene.world.shared_cell_dummy,
             &scene.rules,
             ProjectileTarget::Terrain(tree_id)
         ),
@@ -628,7 +635,11 @@ fn terrain_bullet_expiry_matches_original_live_observer() {
         )
         .with_installed_weapon(None);
         let bullet = super::projectile_delivery::FiredBullet::launched(
-            &scene.world,
+            &scene.world.substrate.entities,
+            &scene.world.interner,
+            &scene.world.terrain_objects,
+            scene.world.resolved_terrain.as_ref(),
+            &scene.world.shared_cell_dummy,
             &scene.rules,
             1,
             scene.source,
@@ -953,8 +964,10 @@ fn spawn_shrapnel_matches_the_original(ares_way: bool) {
         }
         // Native actors are supplied boundaries, but Terrain representation
         // still enters through its real constructor/registration owner.
-        world
-            .set_next_stable_object_id_for_test(row["actors"].as_array().unwrap().len() as u64 + 1);
+        set_next_stable_object_id_for_test(
+            &mut world.substrate.next_stable_object_id,
+            row["actors"].as_array().unwrap().len() as u64 + 1,
+        );
         let terrain_actors: Vec<_> = row["actors"]
             .as_array()
             .unwrap()
@@ -1310,7 +1323,11 @@ fn building_bounce_places_child_at_get_coords_and_beam_at_target_offset() {
     );
     let center = crate::sim::projectile::ProjectileCoord::new(center.x, center.y, center.z);
     let endpoint = super::fire_coord::effect_target_coordinate(
-        &scene.world,
+        &scene.world.substrate.entities,
+        &scene.world.interner,
+        &scene.world.terrain_objects,
+        scene.world.resolved_terrain.as_ref(),
+        &scene.world.shared_cell_dummy,
         &scene.rules,
         ProjectileTarget::Entity(yard),
     )

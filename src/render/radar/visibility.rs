@@ -710,7 +710,8 @@ mod tests {
         let mut tracker = super::super::tracker::RetainedRadarTracker::default();
         tracker.update_object(update(&sim), false);
         assert!(tracker.is_registered(id));
-        sim.begin_ship_sinking(id, &rules, &mut crate::sim::world::FrameEffects::default());
+        sim.begin_ship_sinking(id);
+        sim.apply_call_follow_ups_for_test(&rules);
         assert!(sim.entities().get(id).unwrap().lifecycle.object_alive());
         tracker.update_object(update(&sim), false);
         assert!(

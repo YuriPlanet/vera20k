@@ -2662,6 +2662,105 @@ impl ArtRegistry {
         Some((section.as_str(), entry.picture.as_ref()?))
     }
 
+    /// VERA (docs/picture-model-art.md, "Pictures a game folder declares"):
+    /// give every art section that declares no `Picture=` the one
+    /// `game_folder_art` declares for the same section, when `found`, which
+    /// says whether the game's archives hold a file, finds that picture and
+    /// none of the SHP names the section would load
+    /// ([`Self::shp_load_names`]): a mod's own art written for the original
+    /// SHPs then draws a picture pack's pictures for the ones the pack left
+    /// out, instead of nothing. A section the game's art does not have is
+    /// added as one with only VERA's drawing keys, as such a section in the
+    /// game's own art would be. Returns the sections that took a picture.
+    pub fn adopt_game_folder_pictures(
+        &mut self,
+        game_folder_art: &IniFile,
+        theater_ext: &str,
+        theater_name: &str,
+        mut found: impl FnMut(&str) -> bool,
+    ) -> Vec<String> {
+        let folder = Self::from_ini(game_folder_art);
+        let mut adopted = Vec::new();
+        for (section, folder_entry) in folder.entries.iter().chain(folder.vera_entries.iter()) {
+            let Some(picture) = &folder_entry.picture else {
+                continue;
+            };
+            let own = folded_entry_name(&self.entry_names, section)
+                .map(|name| (name.clone(), false))
+                .or_else(|| {
+                    folded_entry_name(&self.vera_entry_names, section)
+                        .map(|name| (name.clone(), true))
+                });
+            let names = match &own {
+                Some((name, vera)) => {
+                    let entry = if *vera {
+                        &self.vera_entries[name]
+                    } else {
+                        &self.entries[name]
+                    };
+                    if entry.picture.is_some() {
+                        continue;
+                    }
+                    Self::shp_load_names(name, entry, theater_ext, theater_name)
+                }
+                None => Self::shp_load_names(section, folder_entry, theater_ext, theater_name),
+            };
+            if names.iter().any(|name| found(name))
+                || folder
+                    .find_picture(section, picture, theater_name, |file| {
+                        found(file).then_some(())
+                    })
+                    .is_none()
+            {
+                continue;
+            }
+            match own {
+                Some((name, vera)) => {
+                    let entries = if vera {
+                        &mut self.vera_entries
+                    } else {
+                        &mut self.entries
+                    };
+                    let entry = entries.get_mut(&name).expect("entry named above");
+                    entry.picture = Some(picture.clone());
+                    entry.picture_size = entry.picture_size.or(picture.size);
+                    adopted.push(name);
+                }
+                None => {
+                    // Only the picture: the game's art has nothing else here.
+                    let mut entry = folder_entry.clone();
+                    entry.model = None;
+                    entry.cameo_picture = None;
+                    entry.alt_cameo_picture = None;
+                    self.vera_entry_names
+                        .insert(section.to_uppercase(), section.clone());
+                    self.vera_entries.insert(section.clone(), entry);
+                    adopted.push(section.clone());
+                }
+            }
+        }
+        adopted.sort_unstable();
+        adopted
+    }
+
+    /// The SHP names art section `section`, read as `entry`, loads in
+    /// `theater_name`, the generic `G` retry included
+    /// ([`crate::rules::object_image::ObjectImageLoad::shp_names`]).
+    fn shp_load_names(
+        section: &str,
+        entry: &ArtEntry,
+        theater_ext: &str,
+        theater_name: &str,
+    ) -> Vec<String> {
+        crate::rules::object_image::ObjectImageLoad {
+            image: entry.image.clone().unwrap_or_else(|| section.to_owned()),
+            theater: entry.theater,
+            new_theater: entry.new_theater,
+            generic_retry: true,
+        }
+        .shp_names(theater_ext, theater_name)
+    }
+
     /// Whether art section `section` declares `Model=`, so its voxel parts
     /// are the model's and its VXL and HVA are never opened
     /// (docs/picture-model-art.md).
@@ -2762,6 +2861,7 @@ impl ArtRegistry {
         asset_manager: &crate::assets::asset_manager::AssetManager,
         theater_name: &str,
     ) -> Option<PictureFacts> {
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let Some((file, bytes)) = self.find_picture(section, decl, theater_name, |file| {
             asset_manager.get_ref(file)
         }) else {
@@ -2774,6 +2874,26 @@ impl ArtRegistry {
             );
             return None;
         };
+        // The browser build reads the file for its header alone: a borrowed
+        // lookup would have its archive keep every picture the binders ask
+        // about (each building's body for its rubble, every animation's) in
+        // wasm memory, which never shrinks, though the atlases read the
+        // pictures they draw again through shares of their own.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let Some((file, shared)) = self.find_picture(section, decl, theater_name, |file| {
+            asset_manager.get_shared(file)
+        }) else {
+            log::warn!("[{section}] {} is not found; it has no frames", decl.file);
+            crate::rules::art_problems::report(
+                section,
+                &format!("Picture={}", decl.file),
+                "the file is not found",
+                "it draws nothing",
+            );
+            return None;
+        };
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let bytes: &[u8] = &shared;
         let header = match crate::assets::picture_file::PictureHeader::read(bytes) {
             Ok(header) => header,
             Err(error) => {
@@ -3290,9 +3410,20 @@ impl ArtRegistry {
             // rectangle it draws on its canvas (`picture_file::drawn_size`).
             if let Some(decl) = self.get(&name).and_then(|entry| entry.picture.clone()) {
                 let facts = self.picture_header(&name, &decl, asset_manager, theater_name);
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
                 let size = facts.as_ref().and_then(|facts| {
                     crate::assets::picture_file::drawn_size(
                         asset_manager.get_ref(&facts.file)?,
+                        usize::try_from(facts.frames / 2).ok()?,
+                        facts.size,
+                    )
+                });
+                // The browser build's: the picture read for this frame alone,
+                // not kept by its archive (`picture_header`).
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                let size = facts.as_ref().and_then(|facts| {
+                    crate::assets::picture_file::drawn_size(
+                        &asset_manager.get_shared(&facts.file)?,
                         usize::try_from(facts.frames / 2).ok()?,
                         facts.size,
                     )

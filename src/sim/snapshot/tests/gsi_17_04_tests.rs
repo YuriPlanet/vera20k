@@ -18,6 +18,8 @@ use crate::sim::rng::SimRng;
 use crate::sim::snapshot::{GameSnapshot, SnapshotRestoreError};
 use crate::sim::terrain_object::TerrainObjectState;
 use crate::sim::world::Simulation;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::rng_state;
 use std::collections::BTreeSet;
 
 fn tiberium_fixture() -> (RuleSet, OverlayTypeRegistry, u8) {
@@ -245,12 +247,20 @@ fn gsi_17_04_postload_rebuild_discards_saved_queues_and_uses_ground_object_list(
         1
     );
 
-    let rng_before = restored.rng_state();
+    let rng_before = rng_state(
+        &restored.scenario_rng,
+        &restored.main_rng,
+        &restored.mapgen_rng,
+    );
     let restore_output = restored
         .restore_map_authority_after_snapshot_load(&rules, &registry, None)
         .expect("all map-authority rebuild dependencies");
     assert_eq!(
-        restored.rng_state(),
+        rng_state(
+            &restored.scenario_rng,
+            &restored.main_rng,
+            &restored.mapgen_rng
+        ),
         rng_before,
         "load rebuild draws no RNG"
     );
@@ -364,12 +374,21 @@ fn postload_overlay_sweep_reads_no_cell_through_the_dummy() {
     let (rules, registry, ore_id) = tiberium_fixture_with_general("CliffBackImpassability=2\n");
     let sim = base_sim_sized(ore_id, 12, &[(0, 5)]);
     let mut restored = restore_before_map_authority(&sim);
-    restored.effective_shared_cell_dummy().stamp_coord(7, 9);
+    effective_shared_cell_dummy(
+        restored.resolved_terrain.as_ref(),
+        &restored.shared_cell_dummy,
+    )
+    .stamp_coord(7, 9);
     restored
         .restore_map_authority_after_snapshot_load(&rules, &registry, None)
         .expect("all map-authority rebuild dependencies");
     assert_eq!(
-        restored.effective_shared_cell_dummy().snapshot().coord,
+        effective_shared_cell_dummy(
+            restored.resolved_terrain.as_ref(),
+            &restored.shared_cell_dummy
+        )
+        .snapshot()
+        .coord,
         (7, 9)
     );
 }
@@ -413,7 +432,13 @@ fn oq_38_fresh_load_queue_init_counts_plain_terrain_objects_as_first_object() {
     sim.session.set_tiberium_grows_flag_for_test(true);
     sim.session.set_tiberium_spreads_flag_for_test(true);
     let stats = crate::sim::runtime::initialize_native_tiberium_queues(
-        &mut sim,
+        &sim.substrate.occupancy,
+        &sim.terrain_objects,
+        &mut sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
         &BasicSection::default(),
         &rules,
         &registry,

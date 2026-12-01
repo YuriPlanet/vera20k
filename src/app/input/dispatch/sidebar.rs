@@ -630,9 +630,7 @@ pub(in crate::app::input) fn ready_cameo_factory(
 ) -> Option<Option<u64>> {
     use crate::sim::production::AresObjectFactory;
     if !rules.ares_form() {
-        return Some(crate::sim::production::object_find_factory(
-            sim, rules, held, false, false,
-        ));
+        return Some(sim.object_find_factory(rules, held, false, false));
     }
     match crate::sim::production::ares_object_factory(sim, rules, held) {
         AresObjectFactory::Unpowered => None,

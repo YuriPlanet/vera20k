@@ -486,6 +486,33 @@ impl SidebarSurface {
             self.bar.surface.draw(pass, None, rect(self.frame.strip()));
         }
     }
+
+    /// The touch HUD's copy: only `area` of the column (frame pixels),
+    /// where its radar is. Its column floats over the battlefield, and the
+    /// rest of it, empty, would cover the battlefield black.
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    pub(crate) fn composite_area(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        scale: f32,
+        target: (u32, u32),
+        area: (u32, u32, u32, u32),
+    ) {
+        let rect = crate::app::renderer_state::scale_frame_rect(scale, target, area);
+        self.column.surface.draw(pass, None, rect);
+    }
+
+    /// The frame the surfaces are laid out for.
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    pub(crate) fn frame(&self) -> SidebarFrame {
+        self.frame
+    }
 }
 
 /// The UI camera `ui` for the sidebar's surfaces: they draw in sidebar

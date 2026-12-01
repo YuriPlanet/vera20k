@@ -952,11 +952,8 @@ fn load_with_inputs(
         crate::rules::terrain_asset_catalog::TerrainAssetLoadPhase::Fresh,
     );
     rules.bind_alpha_images(&assets);
-    let overlay_shp_ids = rules.resolved_overlay_shp_ids(
-        &assets,
-        theater.extension,
-        &map.header.theater,
-    );
+    let overlay_shp_ids =
+        rules.resolved_overlay_shp_ids(&assets, theater.extension, &map.header.theater);
     sim.construct_native_map_tubes(&map.ini)
         .map_err(|error| format!("construct native [Tubes]: {error}"))?;
     let bridge_mode = if campaign.is_some() {
@@ -2181,8 +2178,7 @@ mod retail_construction_tests {
                 "YENGINEER",
             ],
         );
-        let factory_scan = crate::sim::world::direct_greatest_threat(
-            sim,
+        let factory_scan = sim.direct_greatest_threat_for_test(
             &resources.rules,
             None,
             spawned[5],
@@ -2772,28 +2768,21 @@ mod retail_construction_tests {
                 return false;
             };
             let natbnk = placing.rules.object("NATBNK").expect("retail NATBNK");
-            crate::sim::build_site::can_place_building_at(
-                sim,
-                &placing.rules,
-                Some(placing.rules.overlay_registry()),
-                natbnk,
-                (x, y),
-                None,
-                None,
-                None,
-            ) && (-1..3).all(|dy| {
-                (-1..3).all(|dx| {
-                    let (Ok(x), Ok(y)) = (u16::try_from(rx + dx), u16::try_from(ry + dy)) else {
-                        return false;
-                    };
-                    sim.path_grid()
-                        .is_some_and(|grid| grid.is_walkable_for_infantry(x, y))
-                        && sim
-                            .occupancy()
-                            .get(x, y)
-                            .is_none_or(|cell| cell.is_empty_on(MovementLayer::Ground))
+            sim.can_place_building_at_for_test(&placing.rules, natbnk, (x, y))
+                && (-1..3).all(|dy| {
+                    (-1..3).all(|dx| {
+                        let (Ok(x), Ok(y)) = (u16::try_from(rx + dx), u16::try_from(ry + dy))
+                        else {
+                            return false;
+                        };
+                        sim.path_grid()
+                            .is_some_and(|grid| grid.is_walkable_for_infantry(x, y))
+                            && sim
+                                .occupancy()
+                                .get(x, y)
+                                .is_none_or(|cell| cell.is_empty_on(MovementLayer::Ground))
+                    })
                 })
-            })
         };
         let (rx, ry) = cells_nearest((i32::from(bx), i32::from(by)))
             .into_iter()
@@ -3282,16 +3271,7 @@ mod retail_construction_tests {
                         else {
                             return false;
                         };
-                        crate::sim::build_site::can_place_building_at(
-                            sim,
-                            &resources.rules,
-                            Some(resources.rules.overlay_registry()),
-                            yard,
-                            (x, y),
-                            None,
-                            None,
-                            None,
-                        )
+                        sim.can_place_building_at_for_test(&resources.rules, yard, (x, y))
                     })
                 })
             })
@@ -3961,10 +3941,7 @@ mod retail_construction_tests {
                         && sim.interner.resolve(entity.type_ref()) == "HARV"
                         && entity.seldom.radio_contacts.is_empty()
                         && entity.mission.current() == harvest
-                        && entity
-                            .miner
-                            .as_ref()
-                            .is_some_and(|miner| miner.cargo().len() >= 5)
+                        && entity.miner().is_some_and(|miner| miner.cargo().len() >= 5)
                 })
                 .map(|entity| entity.stable_id());
             if miner.is_some() {
@@ -4099,7 +4076,15 @@ mod retail_construction_tests {
                 .economy_mut()
                 .set_credits_for_test(credits);
             assert_eq!(
-                crate::sim::ai_build_need::check_build_need(sim, rules, soviet),
+                crate::sim::ai_build_need::check_build_need(
+                    sim.entities(),
+                    sim.interner(),
+                    sim.production(),
+                    sim.session(),
+                    sim.houses(),
+                    rules,
+                    soviet
+                ),
                 need,
                 "{credits} credits"
             );

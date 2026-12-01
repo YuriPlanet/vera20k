@@ -3,6 +3,8 @@
 use super::{FrameEffects, PlacementEvidence, Simulation};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
 
 fn hit(sim: &mut Simulation, rules: &RuleSet, target: u64) {
     let ap = sim.interner.intern("AP");
@@ -69,8 +71,8 @@ fn retail_destroyed_shipyard_leaves_power_before_its_marked_body_retires() {
         40,
         (7..30).flat_map(|y| (7..30).map(move |x| (x, y))),
     );
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let mut yards = Vec::new();
     for (x, y) in [(8, 8), (20, 20)] {
         let id = sim

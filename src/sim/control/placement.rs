@@ -545,7 +545,7 @@ impl<'a, 'b> Placement<'a, 'b> {
     /// `HouseClass::FindBaseBuildingSite` for the ordinary branch. `None` when
     /// it found nothing (it answers `(0, 0)`) or the cell does not fit `u16`.
     fn native_site(&self, ty: &ObjectType) -> Option<(u16, u16)> {
-        let (x, y) = find_base_building_site(
+        let (x, y) = crate::sim::world::autoplay_compat::find_base_building_site_sim(
             self.obs.simulation(),
             self.rules,
             self.obs.house(),

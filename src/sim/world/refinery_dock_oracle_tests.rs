@@ -29,12 +29,18 @@ use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::components::NavTargetRef;
 use crate::sim::miner::{CargoBale, MinerState, ResourceType};
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::FacingClass;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::{PathGrid, zone_map::ZoneGrid};
 use crate::sim::radio::{self, RadioMessage, RadioPayload};
+use crate::sim::slave_manager::slave_deposit;
 use crate::sim::world::Simulation;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::sim_state_access::install_session_admission;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -129,20 +135,13 @@ fn income_scene(row: &Value) -> Scene {
     wallet.set_spent_for_test(7);
     // Cached pickup values deliberately disagree. Native payment must read
     // the live signed32 Tiberium type, including negative/large Values.
-    let miner = scene
-        .sim
-        .substrate
-        .entities
-        .get_mut(scene.miner)
-        .unwrap()
-        .miner
-        .as_mut()
-        .unwrap();
-    let mut cargo = miner.cargo().to_vec();
-    for bale in &mut cargo {
-        bale.value = 1;
-    }
-    miner.set_cargo_for_test(cargo);
+    scene.sim.substrate.update_miner(scene.miner, |miner| {
+        let mut cargo = miner.cargo().to_vec();
+        for bale in &mut cargo {
+            bale.value = 1;
+        }
+        miner.set_cargo_for_test(cargo);
+    });
     scene
 }
 
@@ -167,12 +166,11 @@ fn native_income_controls_reach_unit_and_slave_payment_callers() {
                     .entities
                     .get(scene.miner)
                     .unwrap()
-                    .miner
-                    .as_ref()
+                    .miner()
                     .unwrap()
                     .cargo()
                     .to_vec();
-                scene
+                *scene
                     .sim
                     .substrate
                     .entities
@@ -181,7 +179,23 @@ fn native_income_controls_reach_unit_and_slave_payment_callers() {
                     .seldom
                     .slave =
                     crate::sim::slave_manager::SlaveLink::for_test(Some(scene.refinery), cargo);
-                scene.sim.slave_deposit(id, scene.refinery, &scene.rules);
+                slave_deposit(
+                    &mut scene.sim.substrate,
+                    &scene.sim.interner,
+                    &mut scene.sim.terrain_objects,
+                    &scene.sim.session,
+                    &mut scene.sim.native_unique_ids,
+                    &mut scene.sim.lifecycle_test_events,
+                    &mut scene.sim.projectiles,
+                    &mut scene.sim.waves,
+                    &mut scene.sim.houses,
+                    scene.sim.resolved_terrain.as_ref(),
+                    scene.sim.smudge_grid.as_ref(),
+                    &mut scene.sim.alpha_shapes,
+                    id,
+                    scene.refinery,
+                    &scene.rules,
+                );
                 assert!(
                     scene
                         .sim
@@ -201,7 +215,7 @@ fn native_income_controls_reach_unit_and_slave_payment_callers() {
                     &mut super::FrameEffects::default(),
                 );
                 let entity = scene.sim.entities().get(scene.miner).unwrap();
-                assert!(entity.miner.as_ref().unwrap().cargo().is_empty());
+                assert!(entity.miner().unwrap().cargo().is_empty());
                 assert_eq!(
                     i64::from(entity.native_stage().value()),
                     row["output"]["stage"].as_i64().unwrap()
@@ -246,12 +260,22 @@ fn virtual_purifiers_use_admitted_rules_and_the_raw_human_byte() {
         (campaign, custom_rules, true, 0),
     ] {
         let mut sim = Simulation::new();
-        sim.install_session_admission(mode, None, policy);
+        install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, policy);
         let owner = sim.intern("Americans");
         let mut house = HouseState::new(owner, 0, None, human, 0, 10);
         house.set_player_control_for_test(true);
         sim.houses.register(house);
-        assert_eq!(effective_purifier_count(&sim, &rules, owner), expected);
+        assert_eq!(
+            effective_purifier_count(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                &rules,
+                owner
+            ),
+            expected
+        );
     }
 }
 
@@ -274,7 +298,10 @@ fn virtual_purifier_wrap_and_saved_payment_use_native_inputs() {
     scene.rules.general.ai_virtual_purifiers = [i32::MAX; 3];
     assert_eq!(
         crate::sim::miner::miner_system::effective_purifier_count(
-            &scene.sim,
+            &scene.sim.substrate.entities,
+            &scene.sim.interner,
+            &scene.sim.session,
+            &scene.sim.houses,
             &scene.rules,
             scene.sim.interner.get("Americans").unwrap()
         ),
@@ -289,7 +316,16 @@ fn virtual_purifier_wrap_and_saved_payment_use_native_inputs() {
         crate::rules::tiberium_type::TiberiumTypeId(row["input"]["slot"].as_u64().unwrap() as u8);
     let bales = row["input"]["bales"].as_i64().unwrap() as i32;
     for sim in [&mut scene.sim, &mut restored] {
-        crate::sim::miner::pay_refinery_owner(sim, &scene.rules, scene.refinery, slot, bales);
+        crate::sim::miner::pay_refinery_owner(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &mut sim.houses,
+            &scene.rules,
+            scene.refinery,
+            slot,
+            bales,
+        );
         let owner = sim.interner.get("Americans").unwrap();
         assert_eq!(
             (
@@ -399,8 +435,8 @@ pub(super) fn world_with(
     );
     assert!(zones.hierarchy_for(MovementZone::Normal).is_some());
     let mut sim = Simulation::with_seed(31);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     *sim.playfield_bounds = Some(bounds);
     *sim.playfield_size_height = Some(32);
     sim.session.set_map_width_for_test(33);
@@ -409,7 +445,17 @@ pub(super) fn world_with(
     *sim.bridge_state = Some(bridges);
     *sim.zone_grid = Some(zones.into());
     *sim.path_grid = Some(Arc::new(path));
-    sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     sim
 }
 
@@ -572,17 +618,22 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
         .mission_assign_exact(miner, MissionId::from_known(current), frame)
         .unwrap();
     if let Some(queued) = input["queued"].as_str() {
-        s.sim
-            .mission_queue_exact(
-                miner,
-                MissionId::from_known(mission(queued)),
-                0,
-                frame,
-                &LiveReadyInputProvider {
-                    rules: crate::rules::ruleset::RuleSet::empty_for_test(),
-                },
-            )
-            .unwrap();
+        mission_queue_exact(
+            &s.sim.substrate.occupancy,
+            &mut s.sim.substrate.entities,
+            &s.sim.interner,
+            &s.sim.houses,
+            s.sim.resolved_terrain.as_ref(),
+            s.sim.session.binary_frame(),
+            miner,
+            MissionId::from_known(mission(queued)),
+            0,
+            frame,
+            &LiveReadyInputProvider {
+                rules: crate::rules::ruleset::RuleSet::empty_for_test(),
+            },
+        )
+        .unwrap();
     }
     let status = input["status"].as_u64().unwrap_or(0) as u32;
     let building_mission = mission(input["refinery_mission"].as_str().unwrap_or("guard"));
@@ -681,34 +732,31 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
             raw_stage[3],
             1,
         ));
-        if let Some(miner_state) = entity.miner.as_mut() {
-            miner_state.set_unload_active_for_test(input["unloading"] == true);
-            if let Some(storage) = input["storage"].as_array() {
-                miner_state.set_cargo_for_test(
-                    storage
-                        .iter()
-                        .enumerate()
-                        .flat_map(|(slot, amount)| {
-                            let tiberium_type =
-                                crate::rules::tiberium_type::TiberiumTypeId(slot as u8);
-                            let ty = s.rules.tiberium_types.get(tiberium_type).unwrap();
-                            std::iter::repeat_n(
-                                CargoBale {
-                                    tiberium_type,
-                                    resource_type:
-                                        crate::sim::tiberium::resource_type_for_tiberium_slot(
-                                            ty.id,
-                                        ),
-                                    value: ty.value as u16,
-                                },
-                                amount.as_f64().unwrap() as usize,
-                            )
-                        })
-                        .collect(),
-                );
-            }
-        }
     }
+    s.sim.substrate.update_miner(miner, |miner_state| {
+        miner_state.set_unload_active_for_test(input["unloading"] == true);
+        if let Some(storage) = input["storage"].as_array() {
+            miner_state.set_cargo_for_test(
+                storage
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(slot, amount)| {
+                        let tiberium_type = crate::rules::tiberium_type::TiberiumTypeId(slot as u8);
+                        let ty = s.rules.tiberium_types.get(tiberium_type).unwrap();
+                        std::iter::repeat_n(
+                            CargoBale {
+                                tiberium_type,
+                                resource_type:
+                                    crate::sim::tiberium::resource_type_for_tiberium_slot(ty.id),
+                                value: ty.value as u16,
+                            },
+                            amount.as_f64().unwrap() as usize,
+                        )
+                    })
+                    .collect(),
+            );
+        }
+    });
     if let Some(nav) = input.get("nav").filter(|n| !n.is_null()) {
         let nav = cell(nav);
         assert!(s.sim.set_unit_destination(
@@ -841,7 +889,7 @@ fn compare_state(s: &Scene, row: &Value, context: &str) {
 fn compare_unload(s: &Scene, row: &Value, context: &str) {
     let expected = &row["state"];
     let miner = s.sim.substrate.entities.get(s.miner).unwrap();
-    let state = miner.miner.as_ref().unwrap();
+    let state = miner.miner().unwrap();
     if miner.mission.current() == MissionId::from_known(MissionType::Unload) {
         assert_eq!(
             miner.mission.handler_state() as i64,
@@ -1053,16 +1101,23 @@ fn mission_harvest_states_two_and_three_match_the_original_dispatch() {
         }
         // Full cargo: the Harvest handler is on its return states.
         {
+            let capacity = s
+                .sim
+                .substrate
+                .miner(s.miner)
+                .expect("miner component")
+                .capacity_bales();
+            s.sim.substrate.update_miner(s.miner, |miner| {
+                miner.set_cargo_for_test(vec![
+                    CargoBale {
+                        tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
+                        resource_type: ResourceType::Ore,
+                        value: 25,
+                    };
+                    usize::from(capacity)
+                ]);
+            });
             let entity = s.sim.substrate.entities.get_mut(s.miner).unwrap();
-            let miner = entity.miner.as_mut().unwrap();
-            miner.set_cargo_for_test(vec![
-                CargoBale {
-                    tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
-                    resource_type: ResourceType::Ore,
-                    value: 25,
-                };
-                usize::from(miner.capacity_bales())
-            ]);
             entity
                 .mission
                 .set_handler_state(match input["status"].as_u64() {
@@ -1168,7 +1223,7 @@ fn ares_mission_unload_faces_the_dock_exactly() {
             &mut crate::sim::world::FrameEffects::default(),
         );
         let miner = s.sim.substrate.entities.get(s.miner).unwrap();
-        let unloading = miner.miner.as_ref().unwrap().unload_active();
+        let unloading = miner.miner().unwrap().unload_active();
         assert_eq!((delay == 5, unloading), (waits, !waits), "{name}");
     }
 }
@@ -1228,24 +1283,30 @@ fn per_cell_release_matches_the_original_track_end_arm() {
             .entities
             .get(s.miner)
             .unwrap()
-            .miner
-            .as_ref()
+            .miner()
             .is_some_and(|miner| miner.unload_active())
         {
             s.sim
                 .mission_host_promote(s.miner, s.sim.session.binary_frame(), &s.rules);
         }
         crate::sim::miner::per_cell_release_dock_contact(
-            &mut s.sim,
+            &mut s.sim.substrate,
+            &s.sim.interner,
+            &s.sim.terrain_objects,
+            &s.sim.house_alliances,
+            &mut s.sim.lifecycle_test_events,
+            &s.sim.houses,
+            s.sim.resolved_terrain.as_ref(),
+            &s.sim.ares_tunnels,
+            s.sim.session.binary_frame(),
             &s.rules,
             s.miner,
-            &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(sends(&s), oracle_sends(row), "{context}: transmit sequence");
         compare_state(&s, row, &context);
         let miner = s.sim.substrate.entities.get(s.miner).unwrap();
         assert_eq!(
-            u64::from(miner.miner.as_ref().is_some_and(|m| m.unload_active())),
+            u64::from(miner.miner().is_some_and(|m| m.unload_active())),
             row["state"]["unloading"].as_u64().unwrap(),
             "{context}: unload latch"
         );

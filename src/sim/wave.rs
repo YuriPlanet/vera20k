@@ -761,6 +761,52 @@ pub struct WaveTickResult {
     pub uninitialized: bool,
 }
 
+/// Stable form of TechnoClass +0x324: owner stable id -> exact Wave stable
+/// id. The native link is installed even for a constructor-short Wave and
+/// is cleared only by exact pointer-expiry cleanup.
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct ActiveWaveLinks(BTreeMap<u64, u64>);
+
+impl ActiveWaveLinks {
+    /// The existing Techno+324 link, including its native dying/deferred
+    /// interval. Readers must not reconstruct it from the Wave registry.
+    pub fn wave_of(&self, owner_id: u64) -> Option<u64> {
+        self.0.get(&owner_id).copied()
+    }
+
+    /// Every link, by owner.
+    pub fn iter(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.0.iter().map(|(&owner, &wave)| (owner, wave))
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// FireAt stores the Wave it made, even a constructor-short one.
+    pub(in crate::sim) fn link(&mut self, owner_id: u64, wave_id: u64) {
+        self.0.insert(owner_id, wave_id);
+    }
+
+    /// Clears `owner_id`'s link when it is to `wave_id`.
+    pub(in crate::sim) fn unlink(&mut self, owner_id: u64, wave_id: u64) {
+        if self.0.get(&owner_id) == Some(&wave_id) {
+            self.0.remove(&owner_id);
+        }
+    }
+
+    /// Clears every link to `wave_id`.
+    pub(in crate::sim) fn clear_wave(&mut self, wave_id: u64) {
+        self.0
+            .retain(|_, linked_wave_id| *linked_wave_id != wave_id);
+    }
+}
+
 /// Waves by id. Every `&mut Wave` goes through the store, which notes it in
 /// a touch log.
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

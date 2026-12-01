@@ -85,6 +85,7 @@ pub(crate) use cell_recalc::{
 };
 use cliffs::DestroyableCliffCatalog;
 pub(crate) use ice::IceTiles;
+pub(crate) use native_cell::DetachedRun;
 pub(crate) use native_cell::SavedSharedCellDummy;
 pub(crate) use native_cell::{
     CellClassProjectionView, NativeAllocatedCellCursor, NativeLocalCellCursor,

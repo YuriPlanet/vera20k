@@ -171,6 +171,7 @@ pub(crate) fn answer_kept_questions(
         &targets,
     );
     crate::app::input::ferry::armed_click_accepted(match_state);
+    crate::app::input::guard_zone::armed_click_accepted(match_state);
     crate::app::input::planning_mode::hover_node(
         platform,
         renderer,
@@ -454,6 +455,17 @@ fn find_cursor_feedback_kind(
             (true, true) => CursorFeedbackKind::Invalid,
             (false, false) => CursorFeedbackKind::Deploy,
             (false, true) => CursorFeedbackKind::NoDeploy,
+        });
+    }
+    // VERA guard zone: the armed area click shows the guard-area cursor, or
+    // its refusal outside the playfield.
+    if match_state.input.guard_zone.armed() {
+        let refused =
+            crate::app::input::guard_zone::armed_click_accepted(match_state) == Some(false);
+        return Some(if refused {
+            CursorFeedbackKind::Invalid
+        } else {
+            CursorFeedbackKind::GuardArea
         });
     }
     // PlanMgr63AC41 selects native action0 over a planning node.
@@ -1205,7 +1217,7 @@ pub(super) fn capability_cursor_for_hover(
         && rules
             .and_then(|rules| sim.interner().object_type(actor.type_ref(), rules))
             .is_some_and(|object| object.engineer)
-        && hovered_entity.is_some_and(|target| target.bomb.is_some())
+        && hovered_entity.is_some_and(|target| target.bomb().is_some())
         // Ares hook 0x51E488 (10056C00): an undetachable bomb is skipped.
         && rules.is_some_and(|rules| sim.bomb_detachable(hover.stable_id, rules))
         && sim.bomb_seen_by(hover.stable_id, actor.owner())
@@ -1982,7 +1994,9 @@ pub(crate) fn select_best_for_action(
             let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             let coords = crate::sim::movement::ground_pose::target_get_coords(
                 combat::TargetKind::Entity(id),
-                sim,
+                sim.entities(),
+                sim.voxel_anims(),
+                sim.terrain_objects(),
                 cells.as_ref(),
             )?;
             [coords.x, coords.y, coords.z]
@@ -2535,6 +2549,8 @@ fn current_cursor_clip() -> Option<(i32, i32, i32, i32)> {
 /// Whether the player's lock should hold the OS pointer right now. The clip is
 /// a system-wide setting, so it may only stand while the game window owns the
 /// foreground; a window launched behind the caller must leave the pointer free.
+/// The browser holds no pointer.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn cursor_clip_wanted(cursor_confined: bool, window_foreground: bool) -> bool {
     cursor_confined && window_foreground
 }
@@ -2549,7 +2565,7 @@ fn apply_cursor_confinement_impl(platform: &mut PlatformState, verbose: bool) {
     // reliable form of the same thing.
     #[cfg(target_os = "windows")]
     {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use raw_window_handle::RawWindowHandle;
         use std::ffi::c_void;
         use windows_sys::Win32::Foundation::{POINT, RECT};
         use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
@@ -2684,11 +2700,23 @@ fn apply_cursor_confinement_impl(platform: &mut PlatformState, verbose: bool) {
         platform.pointer_held =
             cursor_clip_wanted(platform.cursor_confined, platform.window_active);
     }
+    // The browser holds no pointer: winit cannot confine one there, and its
+    // release calls `document.exitPointerLock`, which iOS WebKit lacks, so the
+    // call threw through every frame and the page stayed black.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        let _ = verbose;
+        platform.pointer_held = false;
+    }
     // Other platforms: use winit's Confined grab. On X11 this confines the
     // pointer to the window; on pure Wayland cursor confinement is unsupported
     // and set_cursor_grab returns an error, which we log and tolerate so the
     // frame is never blocked.
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(not(any(
+        target_os = "windows",
+        target_os = "macos",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    )))]
     {
         use winit::window::CursorGrabMode;
         // Other backends expose focus through winit's activation edges; a
@@ -2798,7 +2826,11 @@ pub(crate) fn release_cursor_confinement(platform: &mut PlatformState) {
             ClipCursor(std::ptr::null());
         }
     }
-    #[cfg(not(target_os = "windows"))]
+    // The browser holds none (`apply_cursor_confinement_impl`).
+    #[cfg(not(any(
+        target_os = "windows",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    )))]
     {
         // Best-effort: releasing an already-free grab can error on some
         // compositors (pure Wayland), which we tolerate so the per-frame
@@ -3705,7 +3737,10 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         ] {
             assert_eq!(
                 crate::sim::combat::can_fire_at_target(
-                    &sim,
+                    sim.entities(),
+                    sim.terrain_objects(),
+                    sim.overlay_grid(),
+                    sim.session().binary_frame(),
                     &rules,
                     sim.interner(),
                     actor,
@@ -4002,7 +4037,8 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             actor,
             &target,
             weapon,
-            &sim,
+            sim.entities(),
+            sim.terrain_objects(),
             terrain,
             (&rules, sim.interner()),
         )
@@ -4015,7 +4051,8 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             weapon,
             &rules,
             sim.interner(),
-            &sim,
+            sim.entities(),
+            sim.terrain_objects(),
             terrain,
             &LineOfFireInputs::terrain_only(),
         ));

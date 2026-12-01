@@ -248,13 +248,7 @@ fn run_with(
         // A hidden map-picture run is desktop automation the menus start; it
         // watches its parent's lifetime and never reaches Android.
         AppLaunchMode::MapPicture(mut request) => {
-            if let Some(prepared) = request.prepared_mod.take() {
-                use crate::app::mods::ModSwitch;
-                let Some(ModSwitch::Use(folder)) = mod_switch.take() else {
-                    anyhow::bail!("--prepared-mod needs a selected mod");
-                };
-                mod_switch = Some(ModSwitch::Picture { folder, prepared });
-            }
+            mod_switch = request.take_mod_switch(mod_switch.take())?;
             crate::app::map_picture::watch_lifetime();
             crate::app::App::new_map_picture(request)
         }

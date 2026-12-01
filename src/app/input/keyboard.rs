@@ -23,7 +23,6 @@ use winit::keyboard::{Key, KeyCode, KeyLocation, NamedKey};
     target_os = "android"
 )))]
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
-use winit::window::Window;
 
 /// A keyboard edge after the front-end/dialog admission gates. Both a window
 /// event and a literal-key production capture enter this same binding owner.
@@ -280,7 +279,13 @@ fn layout_and_pointer(
         )
     };
     Some((
-        crate::app::frontend::shell_layout::keyboard_layout(&renderer.gpu, width, height, shell),
+        crate::app::frontend::shell_layout::keyboard_layout(
+            &renderer.gpu,
+            width,
+            height,
+            shell,
+            frontend.wide_menus,
+        ),
         pointer,
     ))
 }
@@ -678,7 +683,10 @@ fn apply(state: &mut AppState, events: Vec<PageEvent>) {
 }
 
 /// Poll the captured list gesture and return its next event-loop wake deadline.
-pub(crate) fn poll_scroll_repeat(window: &Window, frontend: &mut FrontendState) -> Option<Instant> {
+pub(crate) fn poll_scroll_repeat(
+    window: &crate::app::state::PlatformWindow,
+    frontend: &mut FrontendState,
+) -> Option<Instant> {
     let dialog = frontend.keyboard_dialog.as_mut()?;
     dialog.ui.poll_then(|| window.request_redraw())
 }

@@ -471,7 +471,7 @@ impl ControlBoard {
                 &&let Some(type_id)=out.primary_for_queue.get(&entity_id){
                 let accepted=issued.iter().any(|c|matches!(c,Command::QueueProduction{type_id:id}
                     if id==type_id));
-                if !accepted||!crate::sim::production::can_select_factory_primary(sim,rules,entity_id){
+                if !accepted||!crate::sim::world::autoplay_compat::can_select_factory_primary_sim(sim,rules,entity_id){
                     log::debug!("auto play: stable_u19_primary_without_queue tick={tick} producer={entity_id} accepted={accepted}");
                     continue;
                 }
@@ -791,7 +791,7 @@ impl ControlBoard {
             return false;
         }
         let envelope = CommandEnvelope::new(self.owner, sim.session().tick(), command.clone());
-        if !sim.queue_command(envelope) {
+        if !sim.issue_local_command(envelope) {
             log::debug!("auto play: refused by the command queue {command:?}");
             self.rejected += 1;
             return false;
@@ -817,7 +817,7 @@ fn has_a_factory_for(
     let Some(object) = sim.interner().object_type(type_id, rules) else {
         return false;
     };
-    crate::sim::production::find_factory(sim, rules, owner, object, false, false, false).is_some()
+    crate::sim::world::autoplay_compat::find_factory_sim(sim, rules, owner, object, false, false, false).is_some()
 }
 
 /// Whether a click could have reached this object: the player's to command.

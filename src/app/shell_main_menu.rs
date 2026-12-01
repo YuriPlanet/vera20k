@@ -23,7 +23,6 @@ use crate::ui::main_menu_shell::MainMenuShellState;
 use crate::ui::shell::page::PageCue;
 use crate::ui::single_player_shell::SinglePlayerShellState;
 use crate::util::time::{Duration, Instant};
-use winit::window::Window;
 
 /// Puts `tag`'s language in use as a pick in the Language list does:
 /// from the next frame every label reads in it, as the string table takes
@@ -75,7 +74,7 @@ pub(crate) fn refresh_string_key_labels(
 /// The String Keys hotkey: with the Developer box ticked, keys and texts
 /// swap in place; with it off, the key does nothing.
 pub(crate) fn toggle_string_keys_view(
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
@@ -218,6 +217,14 @@ fn game_installation_label(game_files: Option<&std::path::Path>) -> String {
             }
         },
     )
+}
+
+/// VERA: whether the campaign and Cooperative scores show their wide pages in
+/// this window, as their layouts decide (`CampaignScorePage::layout`,
+/// `input::coop_score::layout`).
+fn campaign_score_wide(renderer: &RendererState, frontend: &FrontendState) -> bool {
+    let (w, h) = shell_layout::shell_screen_size(&renderer.gpu);
+    frontend.wide_menus && crate::ui::shell::menu_page::wide_scale(w as i32, h as i32).is_some()
 }
 
 /// What an input handler or poll asks its entry point to run, at the point it
@@ -379,6 +386,7 @@ impl App {
                 model.side,
                 shell_layout::art_key_screen_width(&renderer.gpu),
                 art,
+                frontend.wide_menus,
             )
         });
         frontend.campaign_score_page = None;
@@ -442,6 +450,7 @@ impl App {
         process_assets: &ProcessAssets,
         side: i32,
     ) {
+        let wide = campaign_score_wide(renderer, frontend);
         frontend.campaign_score_art = process_assets.manager().and_then(|assets| {
             crate::render::main_menu_shell_chrome::build_campaign_score_art(
                 &renderer.gpu,
@@ -450,8 +459,27 @@ impl App {
                 side,
                 shell_layout::art_key_screen_width(&renderer.gpu),
                 process_assets.side_score_art(side),
+                wide,
             )
         });
+    }
+
+    /// VERA: the open campaign or Cooperative score's art again once the
+    /// window changes between its 4:3 and wide pages, whose SCRT and SCRA
+    /// differ (`build_campaign_score_art`'s `wide`).
+    pub(super) fn sync_campaign_score_art(
+        renderer: &RendererState,
+        frontend: &mut FrontendState,
+        process_assets: &ProcessAssets,
+    ) {
+        let wide = campaign_score_wide(renderer, frontend);
+        let stale = frontend
+            .campaign_score_art
+            .as_ref()
+            .filter(|art| art.wide != wide);
+        if let Some(side) = stale.map(|art| art.side) {
+            Self::prepare_campaign_score_art(renderer, frontend, process_assets, side);
+        }
     }
 
     /// Cooperative `+0xA4`'s campaign end (`0x00471420`): the side's score
@@ -491,7 +519,7 @@ impl App {
     /// `0x108` down with its slide; the match then ends and the shell resumes.
     pub(super) fn handle_score_shell_mouse(state: &mut AppState, down: Option<bool>) {
         use crate::ui::score_shell::{self as score, NEXT_PAGE, PREVIOUS_PAGE};
-        let layout = shell_layout::score_layout(&state.renderer.gpu);
+        let layout = shell_layout::score_layout(&state.renderer.gpu, state.frontend.wide_menus);
         let paged = state
             .frontend
             .score_page
@@ -533,11 +561,12 @@ impl App {
         use crate::ui::campaign_score_shell::{CampaignScoreDialog, CampaignScoreLayout};
         let (width, height) = shell_layout::shell_screen_size(&state.renderer.gpu);
         let fills_window = shell_layout::fills_window(&state.renderer.gpu);
+        let wide = state.frontend.wide_menus;
         let page = state.frontend.campaign_score_page.as_ref();
         let dialog: CampaignScoreDialog = page.map_or_else(Default::default, |page| page.dialog);
         let layout = page.map_or_else(
             || CampaignScoreLayout::compute(Default::default(), width, height, 0),
-            |page| page.layout(width, height, fills_window),
+            |page| page.layout(width, height, fills_window, wide),
         );
         (state.frontend.shell_controller).ensure_active(dialog.id());
         let rect_of = |id| layout.control_rect(id);
@@ -631,6 +660,8 @@ impl App {
         state.match_state.scenario_elapsed_clock.reset();
         state.match_state.input.zoom_level = 1.0;
         state.match_state.input.zoom_target = 1.0;
+        // VERA: the match's menus' picture (`prepare_in_game_pictures`).
+        state.frontend.in_game_pictures = Default::default();
     }
 
     /// The main menu's chrome atlas: built at startup, dropped when a match
@@ -758,7 +789,7 @@ impl App {
     /// `0x0052E119`, `0x0052E168` -> `0x006AE2C0`). Its Back returns to
     /// Single Player either way (GameMode 0, state 1, `0x0052E175`).
     pub(super) fn enter_native_skirmish_from_single_player(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
@@ -964,6 +995,9 @@ impl App {
             displays,
         );
         dialog.set_languages(crate::i18n::choices(), crate::i18n::selected_language());
+        // VERA's Output Device list reads the devices plugged in now.
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        read_audio_outputs(&mut dialog, options_profile.audio_output.clone());
         let launch = platform.launch_window_size;
         dialog.set_launch_window_size((launch.width, launch.height));
         dialog
@@ -1321,17 +1355,23 @@ impl App {
         process_assets: &ProcessAssets,
         sfx_player: &mut Option<SfxPlayer>,
         page: FamilyPage,
+        wide_main_menu: bool,
         down: Option<bool>,
     ) -> Option<u16> {
-        let layout = page.layout(gpu);
-        let enabled = page.enabled(&frontend.single_player_shell_state);
+        let layout = page.layout(gpu, wide_main_menu);
+        let enabled = page.enabled(
+            &frontend.single_player_shell_state,
+            frontend.campaign.as_ref(),
+        );
+        // `0x94` routes its pointer itself (`shell_campaign`), with its menu.
+        let stock = crate::ui::campaign_shell::CampaignMenu::Stock;
         Self::screen_page_pointer(
             frontend,
             match_state,
             process_assets,
             sfx_player,
             page.dialog(),
-            || page.nodes(),
+            || page.nodes(&stock),
             |id| layout.button_rect(id),
             enabled.as_slice(),
             down,
@@ -1520,6 +1560,7 @@ impl App {
             &state.process_assets,
             &mut state.audio.sfx_player,
             page,
+            state.persistence.options_profile.wide_main_menu,
             down,
         ) else {
             return;
@@ -2262,9 +2303,11 @@ impl App {
                 Self::open_load_saved_game_page(state)
             }
             Action::LoadSavedGame => {}
-            Action::NewCampaign => {
-                Self::open_campaign_page(&mut state.frontend, &state.persistence.options_profile)
-            }
+            Action::NewCampaign => Self::open_campaign_page(
+                &mut state.frontend,
+                &state.persistence.options_profile,
+                &mut state.process_assets,
+            ),
         }
     }
 
@@ -2344,7 +2387,7 @@ impl App {
 
     /// Open the Exit-Game confirm message box, resolving its labels from CSF.
     fn open_exit_confirm(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -2361,7 +2404,7 @@ impl App {
     }
 
     fn open_terminal_confirm(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -2428,7 +2471,7 @@ impl App {
 
     /// ShellMessageBox__Run `0x005D3490` over the empty shell backdrop.
     pub(super) fn open_shell_message_box(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -2452,7 +2495,7 @@ impl App {
 
     /// An OK box that only says `text`, in place of any box already open.
     pub(crate) fn open_shell_notice(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -2640,5 +2683,51 @@ mod status_error_tests {
         assert!(text.contains("C:/\u{6e38}\u{620f}/config.toml"), "{text}");
         assert!(text.ends_with(&format!("Details: {details}")), "{text}");
         assert!(!text.contains("boxes"), "{text}");
+    }
+}
+
+/// Fill `dialog`'s Output Device list with the playback devices the system has
+/// now, `saved` being the pick it shows.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn read_audio_outputs(
+    dialog: &mut crate::ui::main_menu_dialogs::OptionsDialogState,
+    saved: String,
+) {
+    use crate::ui::main_menu_dialogs::options::AudioOutputChoice;
+    let (outputs, default) = crate::audio::output_health::list_outputs();
+    let choice = |output: crate::audio::output_health::OutputDevice| AudioOutputChoice {
+        id: output.id,
+        name: output.name,
+        short: output.short,
+    };
+    dialog.set_audio_outputs(
+        outputs.into_iter().map(choice).collect(),
+        default.map(choice),
+        saved,
+    );
+}
+
+/// Every open Options page (the main menu's and the in-game menu's) reads the
+/// playback devices again once a second, so its Output Device list follows a
+/// default changed in the system's sound settings and devices plugged in or
+/// out. The Esc menu's settings have no Output Device list.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) fn follow_audio_outputs(
+    frontend: &mut crate::app::frontend::state::FrontendState,
+    presentation: &mut crate::app::presentation::state::MatchPresentationState,
+    now_ms: u64,
+) {
+    let dialogs = [
+        frontend.options_dialog.as_mut(),
+        presentation
+            .options_page
+            .as_mut()
+            .map(|page| &mut page.dialog),
+    ];
+    for dialog in dialogs.into_iter().flatten() {
+        if dialog.audio_outputs_due(now_ms) {
+            let saved = dialog.audio_output().to_owned();
+            read_audio_outputs(dialog, saved);
+        }
     }
 }

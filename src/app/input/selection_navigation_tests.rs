@@ -842,7 +842,7 @@ fn replay_category_history(
                 let entity = sim
                     .entity_mut_for_test(step["id"].as_u64().unwrap())
                     .unwrap();
-                entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(
+                *entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(
                     None,
                     entity.seldom.slave.cargo().to_vec(),
                 );
@@ -1864,7 +1864,7 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
             ));
         }
         if actor.slave {
-            entity.seldom.slave =
+            *entity.seldom.slave =
                 crate::sim::slave_manager::SlaveLink::for_test(Some(999), Vec::new());
         }
         if actor.bunker {

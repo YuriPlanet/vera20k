@@ -2,6 +2,8 @@
 //! retaliation order, grudges and the managers that block it.
 
 use super::*;
+use crate::sim::anim_class::present_effect_anims;
+use crate::sim::native_identity::next_native_runtime_id;
 
 /// One hit from `source` (an unarmed tank `source_cells` west of the victim)
 /// on a VICTIM tank, through the production receiver. Returns whether the
@@ -70,14 +72,43 @@ fn stock_sniper_damage_retaliation_uses_wall_context_before_sight_fallback() {
         }
         *sim.overlay_grid = Some(overlays);
         assert!(
-            combat_targeting::should_retaliate(&sim, rules, victim, source),
+            combat_targeting::should_retaliate(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                rules,
+                victim,
+                source
+            ),
             "the non-range refusal gates must admit this source"
         );
         let actor = sim.substrate.entities.get(victim).unwrap();
         assert_eq!(actor.mission.current().known(), Some(MissionType::Guard));
         assert!(actor.attack_target.target().is_none());
         let subject = super::fire_error_world::FireSubject {
-            world: &sim,
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
             rules,
             fog: Some(sim.fog.fire_view(&sim.house_alliances)),
             firer: actor,
@@ -463,7 +494,25 @@ fn gsi_04_07_should_retaliate_world_refusals() {
     for human in [false, true] {
         let (sim, rules) = tank(human);
         assert!(
-            should_retaliate(&sim, &rules, GATE_VICTIM, GATE_SOURCE),
+            should_retaliate(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                &rules,
+                GATE_VICTIM,
+                GATE_SOURCE
+            ),
             "baseline, human {human}"
         );
     }
@@ -478,7 +527,25 @@ fn gsi_04_07_should_retaliate_world_refusals() {
             .drain
             .set_target_for_test(Some(9));
         assert_eq!(
-            should_retaliate(&sim, &rules, GATE_VICTIM, GATE_SOURCE),
+            should_retaliate(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                &rules,
+                GATE_VICTIM,
+                GATE_SOURCE
+            ),
             human,
             "draining, human {human}"
         );
@@ -486,13 +553,31 @@ fn gsi_04_07_should_retaliate_world_refusals() {
     // `0x007087EB`: a slave (SlaveOwner `+0x2DC`). GetFireError's T2
     // refuses a slave as well, so this outcome does not isolate the gate.
     let (mut sim, rules) = tank(false);
-    sim.substrate
+    *sim.substrate
         .entities
         .get_mut(GATE_VICTIM)
         .unwrap()
         .seldom
         .slave = crate::sim::slave_manager::SlaveLink::for_test(Some(9), Vec::new());
-    assert!(!should_retaliate(&sim, &rules, GATE_VICTIM, GATE_SOURCE));
+    assert!(!should_retaliate(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        &rules,
+        GATE_VICTIM,
+        GATE_SOURCE
+    ));
     // `0x00708899`: the source is disguised to the victim's house as one of
     // its own (vt+0xC8).
     let (mut sim, rules) = tank(false);
@@ -505,7 +590,25 @@ fn gsi_04_07_should_retaliate_world_refusals() {
         .disguise
         .get_or_insert_with(Default::default)
         .acquire(0, None, Some(victim_owner));
-    assert!(!should_retaliate(&sim, &rules, GATE_VICTIM, GATE_SOURCE));
+    assert!(!should_retaliate(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        &rules,
+        GATE_VICTIM,
+        GATE_SOURCE
+    ));
     // `0x00708905..0x007089A5`: a human's C4 infantryman leaves a building
     // alone; a computer's does not.
     for human in [false, true] {
@@ -517,7 +620,25 @@ fn gsi_04_07_should_retaliate_world_refusals() {
             human,
         );
         assert_eq!(
-            should_retaliate(&sim, &rules, GATE_VICTIM, GATE_SOURCE),
+            should_retaliate(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                &rules,
+                GATE_VICTIM,
+                GATE_SOURCE
+            ),
             !human,
             "C4 against a building, human {human}"
         );
@@ -525,9 +646,34 @@ fn gsi_04_07_should_retaliate_world_refusals() {
     // `0x00708A2C..0x00708A54`: a member of a `Suicide=` team.
     for suicide in [false, true] {
         let (mut sim, rules) = tank(false);
-        crate::sim::team_script_vm::join_team_for_test(&mut sim, &[GATE_VICTIM], suicide, false);
+        crate::sim::team_script_vm::join_team_for_test(
+            &sim.substrate.entities,
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &[GATE_VICTIM],
+            suicide,
+            false,
+        );
         assert_eq!(
-            should_retaliate(&sim, &rules, GATE_VICTIM, GATE_SOURCE),
+            should_retaliate(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                &rules,
+                GATE_VICTIM,
+                GATE_SOURCE
+            ),
             !suicide,
             "Suicide={suicide}"
         );
@@ -541,7 +687,25 @@ fn gsi_04_07_should_retaliate_world_refusals() {
         EntityCategory::Unit,
         false,
     );
-    assert!(!should_retaliate(&sim, &rules, GATE_VICTIM, GATE_SOURCE));
+    assert!(!should_retaliate(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        &rules,
+        GATE_VICTIM,
+        GATE_SOURCE
+    ));
 }
 
 /// NPExt item 42: an AI victim that already holds an attack target keeps it
@@ -568,7 +732,25 @@ fn npatch_an_ai_victim_with_a_target_does_not_retaliate() {
             rules.set_npatch_for_test(true);
         }
         assert_eq!(
-            should_retaliate(&sim, &rules, GATE_VICTIM, GATE_SOURCE),
+            should_retaliate(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                &rules,
+                GATE_VICTIM,
+                GATE_SOURCE
+            ),
             !npatch,
             "held target, NPatch {npatch}"
         );
@@ -590,7 +772,20 @@ fn gsi_04_07_a_garrison_retaliates_with_its_occupants_weapon() {
         false,
     );
     assert!(!combat_targeting::should_retaliate(
-        &sim,
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
         &rules,
         GATE_VICTIM,
         GATE_SOURCE
@@ -613,7 +808,20 @@ fn gsi_04_07_a_garrison_retaliates_with_its_occupants_weapon() {
         .occupants_mut()
         .add_for_test(occupant_id);
     assert!(combat_targeting::should_retaliate(
-        &sim,
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
         &rules,
         GATE_VICTIM,
         GATE_SOURCE
@@ -1252,7 +1460,7 @@ fn smoke_receiver(particle_keys: &str) -> (RuleSet, crate::sim::world::Simulatio
     )))
     .expect("damage-Smoke receiver fixture");
     let mut sim = crate::sim::world::Simulation::new();
-    sim.present_effect_anims();
+    present_effect_anims(&mut sim.effect_anims);
     let source = sim
         .spawn_object("SOURCE", "SourceHouse", 6, 5, 0, &rules)
         .unwrap();
@@ -1306,7 +1514,7 @@ fn a_match_presents_picture_only_damage_smoke_linked_to_its_owner() {
 
     let (rules, mut sim, source, victim) = smoke_receiver("");
     let order = sim.live_object_order_snapshot();
-    let unique = sim.next_native_runtime_id();
+    let unique = next_native_runtime_id(&mut sim.native_unique_ids);
     let scenario = sim.scenario_rng.logical_state();
     smoke_hit(&rules, &mut sim, source, victim, 60);
     assert_eq!(slot(&sim, victim), None, "+0x310 stays empty");
@@ -1323,7 +1531,10 @@ fn a_match_presents_picture_only_damage_smoke_linked_to_its_owner() {
     assert_eq!(systems.presented_damage_smoke(victim), Some(smoke));
     assert!(systems.is_empty(), "no shared system");
     assert_eq!(sim.live_object_order_snapshot(), order);
-    assert_eq!(sim.next_native_runtime_id(), unique + 1);
+    assert_eq!(
+        next_native_runtime_id(&mut sim.native_unique_ids),
+        unique + 1
+    );
     assert_eq!(sim.scenario_rng.logical_state(), scenario);
 
     // 120 to 70 of 300, under ConditionRed's 75: a hit that would smoke.
@@ -1592,19 +1803,24 @@ fn gsi_04_07_damage_spawn_and_slave_managers_block_retaliation() {
         let mut victim = marked_entity(2, victim_type_name, 8, 5, 100, victim_owner, victim_type);
         set_mission(&mut victim, MissionType::Guard, MissionId::NONE);
         if !slave_manager_shaped {
-            victim.spawn_manager = crate::sim::spawn_manager::init_spawn_manager(
+            if let Some(manager) = crate::sim::spawn_manager::init_spawn_manager(
                 rules.object("CARRIER").expect("carrier type"),
                 &rules,
                 &mut interner,
                 0,
+            ) {
+                victim.install_spawn_manager(manager);
+            }
+            assert!(
+                victim.spawn_manager().is_some(),
+                "live SpawnManager fixture"
             );
-            assert!(victim.spawn_manager.is_some(), "live SpawnManager fixture");
         } else {
             let slave_type = rules
                 .object("SLAVEMASTER")
                 .and_then(|object| object.enslaves.as_deref())
                 .expect("resolved Enslaves profile creates native SlaveManager");
-            victim.slave_manager = Some(Box::new(crate::sim::slave_manager::SlaveManager::new(
+            victim.install_slave_manager(Box::new(crate::sim::slave_manager::SlaveManager::new(
                 interner.intern(slave_type),
                 [None; 0],
                 0,
@@ -1630,7 +1846,7 @@ fn gsi_04_07_damage_spawn_and_slave_managers_block_retaliation() {
             victim.mission.current(),
             victim.mission.suspended(),
             victim.attack_target.target(),
-            victim.spawn_manager.is_some(),
+            victim.spawn_manager().is_some(),
         )
     }
 
@@ -1706,7 +1922,7 @@ fn gsi_04_07_damage_full_capture_manager_blocks_retaliation() {
             entities.insert(controlled);
         }
         // The stock tower's link limit (`[MultipleMindControlTower] Damage=3`).
-        victim.capture_manager = Some(Box::new(
+        victim.install_capture_manager(Box::new(
             crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(
                 3, false, &links,
             ),
@@ -1731,8 +1947,7 @@ fn gsi_04_07_damage_full_capture_manager_blocks_retaliation() {
             suspended: victim.mission.suspended(),
             target: victim.attack_target.target(),
             links: victim
-                .capture_manager
-                .as_ref()
+                .capture_manager()
                 .expect("manager retained")
                 .victims()
                 .collect(),

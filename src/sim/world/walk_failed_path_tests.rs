@@ -181,23 +181,16 @@ fn obstructed_target_beyond_close_enough_redirects_only_when_the_nearby_cell_is_
 
 #[test]
 fn near_failure_returns_before_the_null_setter_and_guard_queue() {
-    let (mut sim, rules, registry) = fixture();
+    let (mut sim, rules, _) = fixture();
     human_house(&mut sim);
     let id = engineer_at(&mut sim, &rules, (10, 10));
     order_walk(&mut sim, &rules, id, (11, 10));
-    sim.infantry_stop_driver(
-        id,
-        &rules,
-        Some(&registry),
-        &mut crate::sim::world::FrameEffects::default(),
-    )
-    .unwrap();
+    sim.infantry_stop_driver(id, &rules).unwrap();
     // 0x4D40A6..0x4D40D4: Chebyshev 1 to a non-structural target returns.
     sim.finish_find_path_failure(
         id,
         DriveCoord::cell(11, 10, 0),
         &rules,
-        Some(&registry),
         &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();
@@ -216,7 +209,7 @@ fn near_failure_returns_before_the_null_setter_and_guard_queue() {
 
 #[test]
 fn receiver_records_an_impassable_current_cell() {
-    let (mut sim, rules, registry) = fixture();
+    let (mut sim, rules, _) = fixture();
     human_house(&mut sim);
     let id = engineer_at(&mut sim, &rules, (10, 10));
     // The oracle's current_water rows: LandType 2 with Foot speed 0 makes the
@@ -234,13 +227,7 @@ fn receiver_records_an_impassable_current_cell() {
     }
     order_walk(&mut sim, &rules, id, (11, 10));
     let before = sim.state_hash();
-    sim.infantry_stop_driver(
-        id,
-        &rules,
-        Some(&registry),
-        &mut crate::sim::world::FrameEffects::default(),
-    )
-    .unwrap();
+    sim.infantry_stop_driver(id, &rules).unwrap();
     let e = sim.substrate.entities.get(id).unwrap();
     assert!(e.infantry.as_ref().unwrap().cell_entry_blocked());
     assert!(e.locomotor.as_ref().unwrap().walk_destination().is_none());

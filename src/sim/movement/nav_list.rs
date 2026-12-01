@@ -5,7 +5,7 @@
 //!
 //! - Producers: ExitObject's Infantry post (`0x00444DAC`,
 //!   `production_queue::infantry_exit_tail`) and the Unit setter's
-//!   WeaponsFactory arm (`0x00742E28`, `Simulation::unit_factory_exit_arm`):
+//!   WeaponsFactory arm (`0x00742E28`, `crate::sim::movement::track_path::unit_factory_exit_arm`):
 //!   an order to a vehicle still leaving its war factory.
 //! - Consumers: Handle_Navigation_List from Infantry (`0x0051CC21`) and Unit
 //!   (`0x00738A2F`) Enter_Idle_Mode, Mission_Area_Guard's head for a
@@ -32,51 +32,57 @@
 //! Trigger: a map or mode layer that sets the key. Effect: the order replaces
 //! the current post instead of preceding it.
 
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::NavTargetRef;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
+use crate::sim::production::production_spawn::is_weapons_factory;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::{FrameEffects, Simulation};
 
-impl Simulation {
-    /// `FootClass::Queue_Navigation_List @ 0x004DA0E0`: the list takes
-    /// `target` ([`NavigationState::queue_nav_list`]). Then a Foot with no
-    /// NavCom whose mission (Get_Mission, vt+0x184) is Guard enters idle
-    /// mode (vt+0x484(0, 1), `0x004DA1A6`), unless radio contact 0 is a
-    /// `WeaponsFactory=` building (`0x0065AD30`, BuildingType `+0x16BD`).
-    /// The native null-target return (`0x004DA0EB`) has no caller here.
-    ///
-    /// [`NavigationState::queue_nav_list`]: super::navcom::NavigationState::queue_nav_list
-    pub(crate) fn queue_navigation_list(
-        &mut self,
-        id: u64,
-        target: NavTargetRef,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return;
-        };
-        let names_self = TargetKind::from(target) == TargetKind::Entity(id);
-        let note = entity.note_names();
-        entity.navigation.queue_nav_list(target, names_self, note);
-        if entity.navigation.nav_com().is_some()
-            || entity.mission.effective().known() != Some(MissionType::Guard)
-        {
-            return;
-        }
-        let factory_contact = entity
-            .seldom
-            .radio_contacts
-            .slot(0)
-            .is_some_and(|contact| self.is_weapons_factory(contact, rules));
-        if !factory_contact {
-            crate::sim::world::enter_idle_mode(self, id, rules, registry, effects);
-        }
+/// `FootClass::Queue_Navigation_List @ 0x004DA0E0`: the list takes
+/// `target` ([`NavigationState::queue_nav_list`]). Then a Foot with no
+/// NavCom whose mission (Get_Mission, vt+0x184) is Guard enters idle
+/// mode (vt+0x484(0, 1), `0x004DA1A6`), unless radio contact 0 is a
+/// `WeaponsFactory=` building (`0x0065AD30`, BuildingType `+0x16BD`).
+/// The native null-target return (`0x004DA0EB`) has no caller here. The
+/// idle entry ends the call: left for the world caller
+/// ([`crate::sim::world::CallFollowUp::Idle`]), which makes it right after
+/// this returns.
+///
+/// [`NavigationState::queue_nav_list`]: super::navcom::NavigationState::queue_nav_list
+pub(crate) fn queue_navigation_list(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    id: u64,
+    target: NavTargetRef,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get_mut(id) else {
+        return;
+    };
+    let names_self = TargetKind::from(target) == TargetKind::Entity(id);
+    let note = entity.note_names();
+    entity.navigation.queue_nav_list(target, names_self, note);
+    if entity.navigation.nav_com().is_some()
+        || entity.mission.effective().known() != Some(MissionType::Guard)
+    {
+        return;
     }
+    let factory_contact = entity
+        .seldom
+        .radio_contacts
+        .slot(0)
+        .is_some_and(|contact| is_weapons_factory(&*entities, interner, contact, rules));
+    if !factory_contact {
+        call_follow_ups.idle(id);
+    }
+}
 
+impl Simulation {
     /// `FootClass::Handle_Navigation_List @ 0x004DA030`: a Foot without a
     /// NavCom whose list has a head is sent there
     /// ([`Self::send_to_navigation_head`]).

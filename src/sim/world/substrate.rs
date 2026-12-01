@@ -481,14 +481,43 @@ pub struct ObjectSubstrate {
     /// Plain-struct entity storage (dense, in stable_id order, + infantry registry).
     /// The authoritative object store — serialized verbatim (NOT skipped).
     pub(in crate::sim) entities: Forked<EntityStore>,
-    /// Synchronous Phobos limbo hook controls; stable saves restore enabled/idle.
-    #[cfg(feature = "phobos")]
+    /// Authoritative controller→CaptureManagerClass records. Entity manager
+    /// boxes are derived read/save caches; a load rebuilds this table.
     #[serde(skip)]
-    pub(crate) phobos_limbo_control: Forked<crate::sim::house_tracking::PhobosLimboControl>,
+    pub(crate) capture_managers: Forked<crate::sim::capture_manager::CaptureManagerStore>,
+    /// Authoritative parent→SpawnManagerClass records. Entity manager boxes
+    /// are derived read/save caches; a load rebuilds this table.
+    #[serde(skip)]
+    pub(crate) spawn_managers: Forked<crate::sim::spawn_manager::SpawnManagerStore>,
+    /// Authoritative master→SlaveManagerClass records. Entity manager boxes
+    /// are derived read/save caches; a load rebuilds this table.
+    #[serde(skip)]
+    pub(crate) slave_managers: Forked<crate::sim::slave_manager::SlaveManagerStore>,
+    /// Authoritative entity→CloakRuntime records. Entity cloak boxes are
+    /// derived read/save caches; a load rebuilds this table.
+    #[serde(skip)]
+    pub(crate) cloaks: Forked<crate::sim::cloak_disguise::CloakStore>,
+    /// Authoritative entity→Miner records (harvester hold and latches). Entity
+    /// miner boxes are derived read/save caches; a load rebuilds this table.
+    #[serde(skip)]
+    pub(crate) miners: Forked<crate::sim::miner::MinerStore>,
+    /// Synchronous Phobos limbo hook controls; stable saves restore enabled/idle.
+    #[serde(skip)]
+    pub(crate) phobos_limbo_control: Forked<crate::sim::world::gated::PhobosLimboControl>,
     /// Separate AnimClass registry sharing the global object ID namespace and
     /// LogicVector with entities.
     #[serde(default)]
     pub(crate) anims: Forked<AnimStore>,
+    /// What new discoveries left for the world
+    /// ([`crate::sim::world::DiscoveryFollowUp`]); never saved: the world
+    /// applies them in the frame that left them.
+    #[serde(skip)]
+    pub(crate) discovery_follow_ups: Forked<crate::sim::world::DiscoveryFollowUps>,
+    /// What calls left for the world ([`crate::sim::world::CallFollowUp`]):
+    /// the locomotor stops' follow-ups and damage notes. Never saved: the
+    /// caller that called into the chain applies them before it goes on.
+    #[serde(skip)]
+    pub(crate) call_follow_ups: Forked<crate::sim::world::CallFollowUps>,
     /// `VoxelAnimClass` registry — the flying VXL debris a death throws. Shares
     /// the global object-ID namespace and the LogicVector with entities and
     /// anims, exactly as native's `VoxelAnimClass::Constructor` does through
@@ -549,9 +578,15 @@ impl ObjectSubstrate {
             air_slots: Forked::new(AirSlotGrid::default()),
             base_reservations: Forked::new(CellReservationGrid::new()),
             entities: Forked::new(EntityStore::new()),
-            #[cfg(feature = "phobos")]
+            capture_managers: Default::default(),
+            spawn_managers: Default::default(),
+            slave_managers: Default::default(),
+            cloaks: Default::default(),
+            miners: Default::default(),
             phobos_limbo_control: Default::default(),
             anims: Forked::new(AnimStore::default()),
+            discovery_follow_ups: Default::default(),
+            call_follow_ups: Default::default(),
             voxel_anims: Forked::new(VoxelAnimStore::default()),
             spotlights: Default::default(),
             particle_systems: Forked::new(ParticleSystemStore::default()),
@@ -731,9 +766,15 @@ super::fork::fork_helpers! {
     air_slots,
     base_reservations,
     entities,
-    #[cfg(feature = "phobos")]
+    capture_managers,
+    miners,
+    spawn_managers,
+    slave_managers,
+    cloaks,
     phobos_limbo_control,
     anims,
+    discovery_follow_ups,
+    call_follow_ups,
     voxel_anims,
     spotlights,
     particle_systems,

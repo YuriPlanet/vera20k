@@ -180,7 +180,10 @@ fn a_connection_watcher_adds_no_row_and_a_native_observer_keeps_light_grey() {
     scene.sim.install_watcher();
     assert!(scene.sim.session().observer_houses().is_empty());
     assert_eq!(rows(&scene, SKIRMISH).rows, before);
-    assert_eq!(crate::sim::crates::human_player_count(&scene.sim), 1);
+    assert_eq!(
+        crate::sim::crates::human_player_count(scene.sim.houses()),
+        1
+    );
     assert_eq!(scene.sim.houses().len(), 4);
 
     let mut classic = fixture();

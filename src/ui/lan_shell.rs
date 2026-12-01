@@ -11,7 +11,7 @@ use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::{RectPx, ShellAlign, ShellScale};
 use crate::ui::shell::layout::RectTable;
 use crate::ui::shell::layout_data;
-use crate::ui::shell::menu_page::{MenuPageButtonSpec, MenuPageLayout, MenuPageSpec};
+use crate::ui::shell::menu_page::{self, MenuPageButtonSpec, MenuPageLayout, MenuPageSpec};
 
 pub(crate) const CREATE: u16 = 0x6CC;
 pub(crate) const JOIN: u16 = 0x6CD;
@@ -738,6 +738,30 @@ impl LanLobbyLayout {
         }
     }
 
+    /// VERA's wide page (`[VERA] WideMainMenu=`): the panel as
+    /// [`menu_page::compute_wide_layout`] docks it, the rest moved to the
+    /// middle of the space left of it. None in a window no wider than 4:3.
+    pub(crate) fn wide(width: i32, height: i32) -> Option<Self> {
+        use crate::ui::shell::geom::RETAIL_SCALE;
+        let page = menu_page::compute_wide_layout(&PAGE, width as u32, height as u32)?;
+        let authored = Self::new(800, 600, RETAIL_SCALE);
+        let placed = |(id, rect)| (id, page.wide_content(rect));
+        let rects = authored.rects.iter().map(placed).collect();
+        Some(Self {
+            page,
+            rects,
+            touch_send: true,
+        })
+    }
+
+    /// VERA: the wide page's one ground behind all it has beside the panel.
+    pub(crate) fn wide_ground(&self) -> RectPx {
+        let controls = self.rects.iter().map(|(_, rect)| rect);
+        let rects = controls.chain(self.chat_text()).chain(self.chat_send());
+        let pad = (4.0 * self.page.scale.factor()).round() as i32;
+        RectPx::around(rects).unwrap_or_default().outset(pad)
+    }
+
     /// The layout with VERA's touch send key, for a platform without Enter.
     pub(crate) fn with_touch_send(mut self, on: bool) -> Self {
         self.touch_send = on;
@@ -1081,5 +1105,42 @@ mod tests {
             lobby.activate(CREATE, true),
             Some(LanLobbyAction::Create { observe: true })
         );
+    }
+
+    /// The wide lobby docks the family panel and keeps every control, at its
+    /// size, in the middle of the space beside it, on one ground.
+    #[test]
+    fn the_wide_lobby_centres_its_lists_beside_the_docked_panel() {
+        for (w, h) in [(1280, 720), (1366, 768), (1920, 1080), (1920, 1200)]
+            .into_iter()
+            .chain([(2560, 1440), (3440, 1440), (3840, 2160)])
+        {
+            let wide = LanLobbyLayout::wide(w, h).unwrap();
+            let scale = crate::ui::shell::geom::shell_scale(w, h);
+            let page = LanLobbyLayout::new(w, h, scale);
+            assert!(wide.page.is_wide() && !page.page.is_wide(), "{w}x{h}");
+            let panel_x = wide.page.right_panel.top.x;
+            let step = scale.factor().ceil() as i32 + 1;
+            let ground = wide.wide_ground();
+            assert!(ground.x >= 0 && ground.x + ground.w <= panel_x, "{w}x{h}");
+            assert!(ground.y >= 0, "{w}x{h}");
+            assert!(ground.y + ground.h <= wide.page.lower_strip.y, "{w}x{h}");
+            assert_eq!(wide.rects.iter().count(), page.rects.iter().count());
+            for (id, centred) in page.rects.iter() {
+                let placed = wide.rect(id).unwrap();
+                assert!((placed.x - centred.x).abs() <= step, "{id:#x} at {w}x{h}");
+                assert!((placed.w - centred.w).abs() <= 1, "{id:#x} at {w}x{h}");
+                assert_eq!((placed.y, placed.h), (centred.y, centred.h));
+                assert!(ground.contains(placed.x, placed.y), "{id:#x} at {w}x{h}");
+                assert!(ground.contains(placed.x + placed.w - 1, placed.y + placed.h - 1));
+            }
+            for part in [wide.chat_text().unwrap(), wide.chat_send().unwrap()] {
+                assert!(ground.contains(part.x, part.y), "{w}x{h}");
+                assert!(ground.contains(part.x + part.w - 1, part.y + part.h - 1));
+            }
+        }
+        for (w, h) in [(640, 480), (800, 600), (1024, 768), (1280, 1024)] {
+            assert!(LanLobbyLayout::wide(w, h).is_none(), "{w}x{h}");
+        }
     }
 }

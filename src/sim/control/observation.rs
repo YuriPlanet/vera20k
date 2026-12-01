@@ -669,7 +669,7 @@ impl<'a> Observation<'a> {
     /// The same online producer that backs has_producer, for planning a
     /// prospective specialist's actual starting region.
     pub fn current_producer(&self,rules:&RuleSet,ty:&ObjectType)->Option<u64> {
-        let scan=||crate::sim::production::find_factory(self.sim,rules,self.house,ty,false,true,true);
+        let scan=||crate::sim::world::autoplay_compat::find_factory_sim(self.sim,rules,self.house,ty,false,true,true);
         if let Some(cache)=self.decision_entities.as_ref().filter(|c|c.new_memos(rules))
             && let Some(id)=self.canonical_type_id(rules,ty) {
             cache.producer.read(id,TYPE_CACHE,cache.profile,scan)
@@ -690,7 +690,7 @@ impl<'a> Observation<'a> {
     /// of every affected primary, not only the new selection.
     pub(crate) fn can_switch_own_primary(&self,rules:&RuleSet,id:u64)->bool{
         if !self.owns_object(id)||self.owned_by_hand(id)
-            ||!crate::sim::production::can_select_factory_primary(self.sim,rules,id)
+            ||!crate::sim::world::autoplay_compat::can_select_factory_primary_sim(self.sim,rules,id)
         {return false;}
         let Some(ty)=self.entity_type(rules,id)else{return false;};
         self.own_entities().filter(|peer|peer.entity_id!=id
@@ -957,7 +957,7 @@ impl<'a> Observation<'a> {
         self.sim
             .entities()
             .get(entity_id)
-            .and_then(|entity| entity.miner.as_ref())
+            .and_then(|entity| entity.miner())
             .map(|miner| miner.cargo().len() as u32)
     }
 
@@ -972,7 +972,7 @@ impl<'a> Observation<'a> {
         let victim = self.sim.entities().get(victim_id)?;
         let controller_id = victim.seldom.mind_control.controller()?;
         let controller = self.sim.entities().get(controller_id)?;
-        let original = controller.capture_manager.as_ref()?
+        let original = controller.capture_manager()?
             .original_owner(victim_id)?;
         if original != self.house
             || !self.visible_enemy_contains(controller_id)
@@ -1209,7 +1209,7 @@ impl<'a> Observation<'a> {
     pub fn grinder_refund(&self, rules: &RuleSet, actor: u64) -> Option<i32> {
         let entity = self.sim.entities().get(actor)?;
         (entity.owner() == self.house)
-            .then(|| crate::sim::production::techno_refund(self.sim, rules, actor))?
+            .then(|| crate::sim::world::autoplay_compat::techno_refund_sim(self.sim, rules, actor))?
     }
 
     /// Whether a harvester's hold is full: it should be on its way to a
@@ -1218,7 +1218,7 @@ impl<'a> Observation<'a> {
         self.sim
             .entities()
             .get(entity_id)
-            .and_then(|entity| entity.miner.as_ref())
+            .and_then(|entity| entity.miner())
             .map(|miner| miner.is_full())
     }
 
@@ -1327,7 +1327,7 @@ impl<'a> Observation<'a> {
     /// Native ownership/country options and extension availability remain
     /// authoritative; this is not a new grant.
     pub(crate) fn strategic_power_available(&self,rules:&RuleSet,name:&str)->bool {
-        crate::sim::superweapon::super_weapon_available(self.sim,rules,self.house,name)
+        crate::sim::world::autoplay_compat::super_weapon_available_sim(self.sim,rules,self.house,name)
     }
 
     /// What the house's factory of `category` holds right now, in one read.
@@ -1532,7 +1532,7 @@ impl<'a> Observation<'a> {
         { return false; }
         let Some(actor) = self.sim.entities().get(controller) else { return false; };
         let Some(kind) = self.sim.object_type(actor.type_ref(), rules) else { return false; };
-        if actor.capture_manager.is_none() { return false; }
+        if actor.capture_manager().is_none() { return false; }
         let Some(weapon) = crate::sim::combat::combat_weapon::current_weapon(
             actor, kind, self.sim.entities(), rules, self.sim.interner())
         else { return false; };
@@ -1590,7 +1590,7 @@ impl<'a> Observation<'a> {
     pub(crate) fn naval_contact_visible(&self,id:u64)->bool {
         if !self.visible_enemy_contains(id) {return false;}
         self.sim.entities().get(id).is_some_and(|e|
-            !e.cloak.as_ref().is_some_and(|cloak|cloak.is_fully_cloaked())
+            !e.cloak().is_some_and(|cloak|cloak.is_fully_cloaked())
                 || self.sim.fog().has_sensor_for_house(self.house,e.position.rx(),e.position.ry()))
     }
 
@@ -2015,7 +2015,7 @@ impl<'a> Observation<'a> {
             && self.sim.entities().get(site).is_some_and(|b|
                 b.bunker.occupant().is_none()&&!b.building_up()&&!b.building_down()
                 && self.sim.object_type(b.type_ref(),rules).is_some_and(|ty|ty.bunker))
-            && crate::sim::radio::receive::can_load_query(self.sim,site,actor,rules)
+            && crate::sim::world::autoplay_compat::can_load_query_sim(self.sim,site,actor,rules)
                 ==crate::sim::radio::RadioResponse::Roger
     }
 
@@ -2036,7 +2036,7 @@ impl<'a> Observation<'a> {
                 e.category()==EntityCategory::Unit
                 && self.sim.object_type(e.type_ref(),rules).is_some_and(|ty|
                     ty.movement_zone!=MovementZone::Fly && !ty.jumpjet && !ty.balloon_hover))
-            && crate::sim::radio::receive::can_load_query(self.sim,bay,actor,rules)
+            && crate::sim::world::autoplay_compat::can_load_query_sim(self.sim,bay,actor,rules)
                 ==crate::sim::radio::RadioResponse::Roger
     }
 
@@ -2283,7 +2283,7 @@ impl<'a> Observation<'a> {
             _ => {}
         }
         self.sim.infiltrator_building_action(actor, building, rules)
-            || crate::sim::passenger::building_can_be_occupied_by(self.sim, rules, building, actor)
+            || crate::sim::world::autoplay_compat::building_can_be_occupied_by_sim(self.sim, rules, building, actor)
     }
 
     /// Whether the house actually received a permanent spy effect.
@@ -2722,7 +2722,7 @@ impl<'a> Observation<'a> {
                 && self.known_water_cell(target_entity.position.rx(),target_entity.position.ry())
                 && (self.owns_object(target)||self.naval_contact_visible(target))
             {
-                let submerged=victim.underwater && target_entity.cloak.as_ref()
+                let submerged=victim.underwater && target_entity.cloak()
                     .is_some_and(|cloak|cloak.state()!=0);
                 let slot=crate::rules::combat_capability::naval_targeting_slot(unit_type,victim,submerged);
                 if slot<0 {return false;}
@@ -2771,7 +2771,7 @@ impl<'a> Observation<'a> {
     /// Whether `infantry_id` may garrison `building_id`:
     /// `BuildingClass::CanBeOccupiedBy`'s answer for this pair.
     pub fn can_garrison(&self, rules: &RuleSet, infantry_id: u64, building_id: u64) -> bool {
-        crate::sim::passenger::building_can_be_occupied_by(
+        crate::sim::world::autoplay_compat::building_can_be_occupied_by_sim(
             self.sim,
             rules,
             building_id,
@@ -2786,7 +2786,7 @@ impl<'a> Observation<'a> {
     /// The native radio/size/seat check stays behind L2's observation API;
     /// strategy code must not inspect Simulation to infer remaining capacity.
     pub fn can_enter_transport(&self, rules: &RuleSet, passenger: u64, carrier: u64) -> bool {
-        crate::sim::passenger::can_enter_transport(self.sim, rules, passenger, carrier)
+        crate::sim::world::autoplay_compat::can_enter_transport_sim(self.sim, rules, passenger, carrier)
     }
 
     pub fn passengers(&self, entity_id: u64) -> usize {
@@ -2902,9 +2902,9 @@ impl<'a> Observation<'a> {
                     && !ty.jumpjet && !ty.balloon_hover && ty.speed>0))
             .map(|u|u.entity_id).collect();
         if blockers.is_empty(){return None;}
-        let lifted=crate::sim::build_site::LiftedUnit::read_many(self.sim,
+        let lifted=crate::sim::build_site::LiftedUnit::read_many(&self.sim.substrate, self.sim.path_grid.as_deref(), self.sim.resolved_terrain(),
             std::iter::once(maker).chain(blockers.iter().copied()));
-        crate::sim::build_site::can_place_building_at(self.sim,rules,None,yard,origin,
+        crate::sim::world::autoplay_compat::can_place_building_at_sim(self.sim,rules,None,yard,origin,
             None,None,Some(&lifted)).then_some(blockers)
     }
 
@@ -2921,14 +2921,13 @@ impl<'a> Observation<'a> {
         rx: u16,
         ry: u16,
     ) -> bool {
-        crate::sim::production::is_within_build_area(
-            self.sim,
+        self.sim.is_within_build_area(
             rules,
             self.sim.interner().resolve(self.house),
             ty,
             rx,
             ry,
-        ) && crate::sim::build_site::can_place_building_at(
+        ) && crate::sim::world::autoplay_compat::can_place_building_at_sim(
             self.sim,
             rules,
             Some(rules.overlay_registry()),
@@ -2959,13 +2958,12 @@ impl<'a> Observation<'a> {
         if !matches!(unit.category(), EntityCategory::Infantry | EntityCategory::Unit) {
             return false;
         }
-        if !crate::sim::production::is_within_build_area(
-            self.sim, rules, self.sim.interner().resolve(self.house), ty, rx, ry,
+        if !self.sim.is_within_build_area( rules, self.sim.interner().resolve(self.house), ty, rx, ry,
         ) {
             return false;
         }
-        let lifted = crate::sim::build_site::LiftedUnit::read(self.sim, actor);
-        crate::sim::build_site::can_place_building_at(
+        let lifted = crate::sim::build_site::LiftedUnit::read(&self.sim.substrate, self.sim.path_grid.as_deref(), self.sim.resolved_terrain(), actor);
+        crate::sim::world::autoplay_compat::can_place_building_at_sim(
             self.sim, rules, Some(rules.overlay_registry()), ty, (rx as i16, ry as i16),
             Some(self.house), None, Some(&lifted),
         )
@@ -2994,13 +2992,12 @@ impl<'a> Observation<'a> {
                 return false;
             }
         }
-        if !crate::sim::production::is_within_build_area(
-            self.sim, rules, self.sim.interner().resolve(self.house), ty, rx, ry,
+        if !self.sim.is_within_build_area( rules, self.sim.interner().resolve(self.house), ty, rx, ry,
         ) {
             return false;
         }
-        let lifted = crate::sim::build_site::LiftedUnit::read_many(self.sim, actors.iter().copied());
-        crate::sim::build_site::can_place_building_at(
+        let lifted = crate::sim::build_site::LiftedUnit::read_many(&self.sim.substrate, self.sim.path_grid.as_deref(), self.sim.resolved_terrain(), actors.iter().copied());
+        crate::sim::world::autoplay_compat::can_place_building_at_sim(
             self.sim, rules, Some(rules.overlay_registry()), ty, (rx as i16, ry as i16),
             Some(self.house), None, Some(&lifted),
         )
@@ -3021,7 +3018,7 @@ impl<'a> Observation<'a> {
         rx: u16,
         ry: u16,
     ) -> bool {
-        crate::sim::build_site::can_place_building_at(
+        crate::sim::world::autoplay_compat::can_place_building_at_sim(
             self.sim,
             rules,
             Some(rules.overlay_registry()),
@@ -3048,7 +3045,7 @@ impl<'a> Observation<'a> {
         rx: u16,
         ry: u16,
     ) -> bool {
-        crate::sim::build_site::can_place_building_at(
+        crate::sim::world::autoplay_compat::can_place_building_at_sim(
             self.sim,
             rules,
             Some(rules.overlay_registry()),
@@ -3073,7 +3070,7 @@ impl<'a> Observation<'a> {
         cell: (u16, u16),
     ) -> bool {
         let origin = crate::sim::world::deploy_origin(cell, ty);
-        crate::sim::build_site::can_place_building_at(
+        crate::sim::world::autoplay_compat::can_place_building_at_sim(
             self.sim,
             rules,
             Some(rules.overlay_registry()),
@@ -3192,7 +3189,7 @@ impl<'a> Observation<'a> {
         if ty.invisible || (e.category()==EntityCategory::Structure && ty.invisible_in_game) {
             return false;
         }
-        !e.cloak.as_ref().is_some_and(|c|c.is_fully_cloaked())
+        !e.cloak().is_some_and(|c|c.is_fully_cloaked())
             || self.sim.fog().has_sensor_for_house(self.house,x,y)
     }
 
@@ -3243,7 +3240,7 @@ impl<'a> Observation<'a> {
         let Some(meta)=rules.super_weapon_metadata(&sw.id) else{return false;};
         let targeting=meta.targeting();
         targeting.affects_house().intersects(self.sim.ares_house_relation(self.house,e.owner()))
-            && crate::sim::superweapon::techno_affected(self.sim,e,targeting.affects_target())
+            && crate::sim::superweapon::techno_affected(self.sim.resolved_terrain(),e,targeting.affects_target())
     }
 
     /// Real remaining native Iron Curtain/Force Shield time, never a
@@ -3338,7 +3335,7 @@ impl<'a> Observation<'a> {
         object: &ObjectType,
         count_in_production: bool,
     ) -> CanBuild {
-        let scan=||can_build(self.sim,rules,self.house,object,false,count_in_production);
+        let scan=||crate::sim::world::autoplay_compat::can_build_sim(self.sim,rules,self.house,object,false,count_in_production);
         if let Some(cache)=self.decision_entities.as_ref().filter(|c|c.new_memos(rules))
             && let Some(id)=self.canonical_type_id(rules,object){
             cache.build_admission.read((id,count_in_production),TYPE_CACHE,cache.profile,scan)

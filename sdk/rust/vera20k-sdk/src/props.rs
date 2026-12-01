@@ -239,4 +239,8 @@ impl Prop {
     pub const ROTMultiplier: Prop = Prop(228);
     pub const Backdrop: Prop = Prop(229);
     pub const ImageOverride: Prop = Prop(230);
+    pub const BuildTimeMultiplier: Prop = Prop(231);
+    pub const IgnorePrerequisites: Prop = Prop(232);
+    pub const InstantProduction: Prop = Prop(233);
+    pub const ProductionQueued: Prop = Prop(234);
 }

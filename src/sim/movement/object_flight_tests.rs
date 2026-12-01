@@ -2,6 +2,8 @@
 use super::*;
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};
 use crate::sim::game_entity::GameEntity;
+use crate::sim::movement::foot_mark::foot_mark_put;
+use crate::sim::world::next_cell_object;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -211,11 +213,25 @@ fn a_falling_paratrooper_is_marked_again_at_the_head_of_its_cell() {
         infantry.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Walk));
         infantry.position.set_exact_z_leptons_for_test(Some(0));
         sim.substrate.entities.insert(infantry);
-        assert!(sim.foot_mark_put(
+        assert!(foot_mark_put(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.houses,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            &mut sim.overlay_grid,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
             id,
             crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            &mut crate::sim::world::FrameEffects::default()
+            None
         ));
     }
     assert!(begin_parachute_descent(
@@ -224,7 +240,15 @@ fn a_falling_paratrooper_is_marked_again_at_the_head_of_its_cell() {
         1000
     ));
     let next = |sim: &crate::sim::world::Simulation, id| {
-        sim.next_cell_object(crate::sim::occupancy::CellObjectMember::Entity(id))
+        next_cell_object(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            crate::sim::occupancy::CellObjectMember::Entity(id),
+        )
     };
     assert_eq!(next(&sim, 2), Some(Entity(1)));
 

@@ -157,7 +157,8 @@ fn world_queries_match_all_original_foot_coordinate_rows_and_snapshot() {
         }
         sim.substrate.entities.insert(e);
         assert_eq!(
-            sim.foot_navigation_coordinate(1).unwrap(),
+            foot_navigation_coordinate(&sim.substrate.entities, sim.resolved_terrain.as_ref(), 1)
+                .unwrap(),
             coord(&row["coordinate"]),
             "{input}"
         );
@@ -175,7 +176,12 @@ fn world_queries_match_all_original_foot_coordinate_rows_and_snapshot() {
             );
         }
         assert_eq!(
-            restored.foot_navigation_coordinate(1).unwrap(),
+            foot_navigation_coordinate(
+                &restored.substrate.entities,
+                restored.resolved_terrain.as_ref(),
+                1
+            )
+            .unwrap(),
             coord(&row["coordinate"]),
             "restored {input}"
         );
@@ -185,7 +191,12 @@ fn world_queries_match_all_original_foot_coordinate_rows_and_snapshot() {
             e.lifecycle.set_in_limbo_for_test(true);
             e.locomotor = None;
             assert_eq!(
-                sim.foot_navigation_coordinate(1).unwrap(),
+                foot_navigation_coordinate(
+                    &sim.substrate.entities,
+                    sim.resolved_terrain.as_ref(),
+                    1
+                )
+                .unwrap(),
                 coord(&row["coordinate"])
             );
         }
@@ -355,7 +366,12 @@ fn flight_queries_follow_live_altitude_producers_and_keep_jumpjet_exact_z() {
     let height =
         crate::sim::movement::air_movement::current_fly_height(e, sim.resolved_terrain.as_ref());
     assert!(height > 0);
-    assert_eq!(sim.foot_navigation_coordinate(1).unwrap().z, 104 + height);
+    assert_eq!(
+        foot_navigation_coordinate(&sim.substrate.entities, sim.resolved_terrain.as_ref(), 1)
+            .unwrap()
+            .z,
+        104 + height
+    );
     let jumpjet = entity(
         3,
         LocomotorKind::Jumpjet,

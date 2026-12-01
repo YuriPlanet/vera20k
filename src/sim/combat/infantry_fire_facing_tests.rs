@@ -1,8 +1,12 @@
 //! Fire-start owner, native prefix witnesses and connected frame regressions.
 use super::*;
 use crate::sim::movement::FacingClass;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::movement::current_speed_for_test;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::Simulation;
+use crate::sim::world::path_grid_snapshot;
+use crate::sim::world::retain_process_state_for_load;
 
 fn pair() -> EntityStore {
     let mut store = EntityStore::new();
@@ -430,7 +434,15 @@ fn production_pair(rules: &RuleSet) -> (Simulation, u64, u64) {
 fn restore_production_pair(sim: &Simulation, rules: &RuleSet) -> Simulation {
     let bytes = GameSnapshot::save(sim, 0, 0, "fire_facing", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(sim),
+    );
     restored.restore_after_snapshot_load().unwrap();
     // Terrain is rebuilt from map inputs by the load workflow, not serialized
     // with the entities. Damage must see the same subcell/ground context.
@@ -618,17 +630,20 @@ fn production_attack_during_paid_walk_step_case(boosted: bool) {
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     assert!(sim.rebuild_dynamic_navigation(&rules));
     let command = |sim: &mut Simulation, command: Command| {
-        assert!((sim.apply_command_with_overlays(
-            crate::sim::command::CommandSender::Player(None),
-            "Americans",
-            &command,
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        )).is_ok());
+        assert!(
+            (sim.apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
+                "Americans",
+                &command,
+                &rules,
+                None,
+                &mut crate::sim::world::FrameEffects::default(),
+            ))
+            .is_ok()
+        );
     };
     let frame = |sim: &mut Simulation| {
-        let grid = sim.path_grid_snapshot();
+        let grid = path_grid_snapshot(&sim.path_grid);
         sim.advance_tick(&[], Some(&rules), grid.as_deref(), None, 67);
     };
     // Walk south, then attack the enemy east of us. The turn is observable.
@@ -728,7 +743,13 @@ fn production_attack_during_paid_walk_step_case(boosted: bool) {
         if entity.foot_speed.applied_fraction() > SimFixed::ONE / SimFixed::from_num(10) {
             if boosted {
                 assert_eq!(
-                    sim.current_speed_for_test(firer, &rules),
+                    current_speed_for_test(
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.houses,
+                        firer,
+                        &rules
+                    ),
                     11,
                     "live native crate speed"
                 );

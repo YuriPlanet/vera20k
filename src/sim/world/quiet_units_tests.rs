@@ -7,6 +7,8 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::world::idle_sleep::locomotor_rest_visits;
+use crate::sim::world::idle_sleep::sleep_idle_objects;
 
 fn rules() -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(
@@ -49,7 +51,7 @@ fn tank(rules: &RuleSet, quiet: bool) -> (Simulation, PathGrid) {
         }],
         Some(rules),
     );
-    sim.sleep_idle_objects(quiet);
+    sleep_idle_objects(&mut sim.substrate.entities, &mut sim.idle_sleep, quiet);
     (sim, grid)
 }
 
@@ -99,7 +101,7 @@ fn a_quiet_tank_matches_its_twin_frame_by_frame() {
         "frames the tank ended quiet, before and after the write: {quiet_turns:?}"
     );
     assert!(
-        quiet.locomotor_rest_visits() > 100,
+        locomotor_rest_visits(&quiet.idle_sleep) > 100,
         "resting ground Process visits took the fast path"
     );
 }
@@ -114,7 +116,7 @@ fn a_resting_tank_wakes_for_a_destination_and_matches_its_twin() {
         tick(&mut loud, &rules, &loud_grid);
     }
     assert!(quiet.substrate.entities.is_locomotor_resting(1));
-    let resting_visits = quiet.locomotor_rest_visits();
+    let resting_visits = locomotor_rest_visits(&quiet.idle_sleep);
     assert!(resting_visits > 0);
     let start = crate::sim::movement::ground_pose::position_world_coord(
         &quiet.substrate.entities.get(1).unwrap().position,
@@ -128,7 +130,7 @@ fn a_resting_tank_wakes_for_a_destination_and_matches_its_twin() {
         tick(&mut quiet, &rules, &grid);
         tick(&mut loud, &rules, &loud_grid);
         if frame == 0 {
-            assert_eq!(quiet.locomotor_rest_visits(), resting_visits);
+            assert_eq!(locomotor_rest_visits(&quiet.idle_sleep), resting_visits);
         }
         assert_eq!(
             quiet.state_hash(),
@@ -158,7 +160,7 @@ fn a_resting_tank_still_samples_a_changed_cell_slope() {
         tick(&mut loud, &rules, &loud_grid);
     }
     assert!(quiet.substrate.entities.is_locomotor_resting(1));
-    let before = quiet.locomotor_rest_visits();
+    let before = locomotor_rest_visits(&quiet.idle_sleep);
     for sim in [&mut quiet, &mut loud] {
         sim.resolved_terrain
             .as_mut()
@@ -169,7 +171,7 @@ fn a_resting_tank_still_samples_a_changed_cell_slope() {
     }
     tick(&mut quiet, &rules, &grid);
     tick(&mut loud, &rules, &loud_grid);
-    assert_eq!(quiet.locomotor_rest_visits(), before + 1);
+    assert_eq!(locomotor_rest_visits(&quiet.idle_sleep), before + 1);
     assert_eq!(quiet.state_hash(), loud.state_hash());
     assert_eq!(
         quiet

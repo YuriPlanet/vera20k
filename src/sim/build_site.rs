@@ -26,11 +26,32 @@ use crate::rules::locomotor_type::SpeedType;
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_upgrades::can_install_building_upgrade;
+use crate::sim::cell_kernel::nearest_cell_object;
+use crate::sim::cell_rect::PlayfieldBounds;
+#[cfg(feature = "debug-tools")]
+use crate::sim::cheats::debug_flags_for;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::movement::foot_mark::unit_mark_up_raw_cleared;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::movement::locomotor_owner::locomotor_occupation_cleared;
+use crate::sim::movement::scatter_cell_contacts;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::occupancy::{CellObjectMember, RawCellKey};
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::cell_objects;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::{FrameEffects, Simulation};
-use std::collections::BTreeSet;
 
 /// CellClass+0x140 bit tested beside `0x400` by both the overlay and the
 /// terrain arms: a high bridge over the cell.
@@ -66,46 +87,92 @@ pub(crate) fn building_speed_type(ty: &ObjectType) -> Option<SpeedType> {
 /// clears the bits its track holds, the next Cell of a driving unit
 /// included. The test reads that state instead of writing it.
 pub struct LiftedUnit {
-    /// Every entity temporarily lifted for this read-only placement probe.
-    ids: BTreeSet<u64>,
-    /// Cells whose ground-plane vehicle bit one of the lifts clears.
-    ground_cells: BTreeSet<(u16, u16)>,
+    id: u64,
+    /// Cells whose ground-plane vehicle bit the lift clears.
+    ground_cells: Vec<(u16, u16)>,
 }
 
 impl LiftedUnit {
-    pub fn read(sim: &Simulation, id: u64) -> Self {
-        Self::read_many(sim, std::iter::once(id))
+    pub fn read(
+        substrate: &ObjectSubstrate,
+        path_grid: Option<&PathGrid>,
+        terrain: Option<&ResolvedTerrainGrid>,
+        id: u64,
+    ) -> Self {
+        let ground_cells = unit_mark_up_raw_cleared(&substrate.entities, path_grid, terrain, id)
+            .into_iter()
+            .chain(locomotor_occupation_cleared(
+                substrate, path_grid, terrain, id,
+            ))
+            .filter(|&(_, layer)| layer != MovementLayer::Bridge)
+            .map(|(at, _)| at)
+            .collect();
+        Self { id, ground_cells }
     }
 
-    /// Read the placement state with several own mobile units lifted together.
-    ///
-    /// This is deliberately a read-only probe: it does not issue Scatter or
-    /// mutate occupancy. Callers must prove every id is an eligible unit they
-    /// are allowed to move before asking whether the combined footprint fits.
+    /// Lift several own mobile units together: the union of the cells each
+    /// one clears on the ground plane. Kept for the assistant's blocker probe,
+    /// which asks whether a foundation fits once every named unit moves away.
+    /// `id` names the first unit; the ground-plane union clears the rest.
     pub fn read_many(
-        sim: &Simulation,
+        substrate: &ObjectSubstrate,
+        path_grid: Option<&PathGrid>,
+        terrain: Option<&ResolvedTerrainGrid>,
         ids: impl IntoIterator<Item = u64>,
     ) -> Self {
-        let ids: BTreeSet<u64> = ids.into_iter().collect();
+        let ids: std::collections::BTreeSet<u64> = ids.into_iter().collect();
+        let id = ids.iter().next().copied().unwrap_or(0);
         let ground_cells = ids
             .iter()
-            .flat_map(|&id| {
-                sim.unit_mark_up_raw_cleared(id)
+            .flat_map(|&unit| {
+                unit_mark_up_raw_cleared(&substrate.entities, path_grid, terrain, unit)
                     .into_iter()
-                    .chain(sim.locomotor_occupation_cleared(id))
+                    .chain(locomotor_occupation_cleared(
+                        substrate, path_grid, terrain, unit,
+                    ))
             })
             .filter(|&(_, layer)| layer != MovementLayer::Bridge)
             .map(|(at, _)| at)
             .collect();
-        Self { ids, ground_cells }
-    }
-
-    fn lifts(&self, id: u64) -> bool {
-        self.ids.contains(&id)
+        Self { id, ground_cells }
     }
 
     fn clears_ground(&self, cell: (u16, u16)) -> bool {
         self.ground_cells.contains(&cell)
+    }
+}
+
+impl Simulation {
+    /// [`can_place_building_at`] for a test outside the simulation, for no
+    /// house, on the canonical cells.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn can_place_building_at_for_test(
+        &self,
+        rules: &RuleSet,
+        ty: &ObjectType,
+        origin: (i16, i16),
+    ) -> bool {
+        can_place_building_at(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            rules,
+            Some(rules.overlay_registry()),
+            ty,
+            origin,
+            None,
+            None,
+            None,
+        )
     }
 }
 
@@ -119,10 +186,21 @@ impl LiftedUnit {
 /// type, which needs one clear cell (`0x00716260..0x00716280`).
 /// Simulation callers use the canonical lookup (`None`); presentation carries
 /// its isolated query through this same walk and every nested Cell decision.
-/// `lifted` reads the map as it stands while one or more own mobile units are
-/// lifted for the test ([`LiftedUnit`]).
-pub fn can_place_building_at(
-    sim: &Simulation,
+/// `lifted` reads the map as it stands while that Unit is lifted for the
+/// test ([`LiftedUnit`]).
+pub(crate) fn can_place_building_at(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
     ty: &ObjectType,
@@ -137,7 +215,7 @@ pub fn can_place_building_at(
     if origin == (0, 0) {
         return false;
     }
-    let Some(terrain) = sim.resolved_terrain.as_ref() else {
+    let Some(terrain) = resolved_terrain else {
         return false;
     };
     let canonical = NativeCellQuery::canonical(terrain);
@@ -148,7 +226,18 @@ pub fn can_place_building_at(
     for (dx, dy) in ty.foundation.cell_offsets() {
         let cell = cells.lookup((origin.0.wrapping_add(dx), origin.1.wrapping_add(dy)));
         if is_clear_to_build(
-            sim,
+            playfield_bounds,
+            object_placement_scope_depth,
+            occupancy,
+            raw_occupation,
+            entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            houses,
+            resolved_terrain,
+            overlays,
             rules,
             registry,
             cell,
@@ -177,7 +266,18 @@ pub fn can_place_building_at(
 /// Dummy coordinates/ground fields come from that identity without relookup.
 /// `lifted` is a Unit its caller lifts around the test ([`LiftedUnit`]).
 pub(crate) fn is_clear_to_build(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
     cell: NativeCellIdentity,
@@ -187,35 +287,57 @@ pub(crate) fn is_clear_to_build(
     native_cells: Option<&NativeCellQuery<'_>>,
     lifted: Option<&LiftedUnit>,
 ) -> bool {
+    #[cfg(not(feature = "debug-tools"))]
+    let _ = session;
+    #[cfg(not(feature = "debug-tools"))]
+    let _ = houses;
+    #[cfg(not(feature = "debug-tools"))]
+    let _ = debug_tools;
     // Original47C632 returns true while the shared A8E7AC bracket is raised.
     // Building440580 still enters449440; the bypass belongs to this cell
     // decision, not to a caller-specific skipping of Building's admission.
-    if sim.object_placement_scope_active() {
+    if object_placement_scope_active(object_placement_scope_depth) {
         return true;
     }
-    let Some(terrain) = sim.resolved_terrain.as_ref() else {
+    let Some(terrain) = resolved_terrain else {
         return false;
     };
     let canonical = NativeCellQuery::canonical(terrain);
     let cells = native_cells.unwrap_or(&canonical);
     if let Some(ty) = ty
-        && !objects_admit(sim, rules, terrain, cell, ty, house, lifted)
+        && !objects_admit(
+            occupancy,
+            raw_occupation,
+            entities,
+            interner,
+            terrain_objects,
+            rules,
+            terrain,
+            cell,
+            ty,
+            house,
+            lifted,
+        )
     {
         return false;
     }
-    if !crate::sim::cell_rect::retained_cell_is_in_playfield(cell, sim.playfield_bounds(), cells) {
+    if !crate::sim::cell_rect::retained_cell_is_in_playfield(cell, playfield_bounds, cells) {
         return false;
     }
     // Deliberate developer override; object occupancy and bounds above still apply.
     #[cfg(feature = "debug-tools")]
-    if ty.is_some() && house.is_some_and(|house| sim.debug_flags_for(house).build_anywhere) {
+    if ty.is_some()
+        && house.is_some_and(|house| {
+            debug_flags_for(session, debug_tools, houses, house).build_anywhere
+        })
+    {
         return true;
     }
     let flags = cells.flags(cell);
     let slope = cells.ground_fields(cell).1;
     if let NativeCellIdentity::Real(index) = cell {
         let (rx, ry) = (terrain.cells()[index].rx, terrain.cells()[index].ry);
-        if let Some(overlay) = sim.overlay_grid.as_ref().map(|grid| *grid.cell(rx, ry))
+        if let Some(overlay) = overlays.map(|grid| *grid.cell(rx, ry))
             && let Some(overlay_id) = overlay.overlay_id
         {
             return overlay_admits(
@@ -280,12 +402,12 @@ pub(crate) enum Flush {
 /// is heading elsewhere already (a NavCom other than its own cell,
 /// `0x0045EF9D..0x0045EFDF`), its cell is scattered
 /// (`CellClass::Scatter_Objects @ 0x00481670` with a null source, forced, on
-/// the ground list). The scan stops at the first blocker. A receiver error
-/// (malformed live state) is logged and leaves that cell's occupants in place.
+/// the ground list), each Scatter made before the next cell is read. The scan
+/// stops at the first blocker. A receiver error (malformed live state) is
+/// logged and leaves that receiver in place.
 pub(crate) fn flush_for_placement(
     sim: &mut Simulation,
     rules: &RuleSet,
-    registry: Option<&OverlayTypeRegistry>,
     ty: &ObjectType,
     origin: (i16, i16),
     house: InternedId,
@@ -303,7 +425,7 @@ pub(crate) fn flush_for_placement(
     let mut scattered = false;
     for (dx, dy) in ty.foundation.cell_offsets() {
         let cell = (origin.0.wrapping_add(dx), origin.1.wrapping_add(dy));
-        if !sim.map_cell_in_bounds(cell) {
+        if !map_cell_in_bounds(sim.playfield_bounds(), sim.playfield_size_height(), cell) {
             continue;
         }
         let (Ok(rx), Ok(ry)) = (u16::try_from(cell.0), u16::try_from(cell.1)) else {
@@ -316,7 +438,13 @@ pub(crate) fn flush_for_placement(
         if overlay.is_some_and(|overlay| !(wall_tower && overlay == OVERLAY_GAWALL)) {
             return Flush::Blocked;
         }
-        let Some(first) = sim.cell_objects((rx, ry), MovementLayer::Ground).next() else {
+        let Some(first) = cell_objects(
+            &sim.substrate.occupancy,
+            &sim.terrain_objects,
+            (rx, ry),
+            MovementLayer::Ground,
+        )
+        .next() else {
             continue;
         };
         let CellObjectMember::Entity(id) = first else {
@@ -331,7 +459,14 @@ pub(crate) fn flush_for_placement(
         if object.category() == EntityCategory::Structure {
             // Flush45EF68..45EF7B skips this host, then scans the remaining
             // foundation cells. Overlay admission above still applies.
-            if sim.can_install_building_upgrade(id, ty, house, rules) {
+            if can_install_building_upgrade(
+                &sim.substrate.entities,
+                &sim.interner,
+                id,
+                ty,
+                house,
+                rules,
+            ) {
                 continue;
             }
             return Flush::Blocked;
@@ -349,9 +484,18 @@ pub(crate) fn flush_for_placement(
         {
             continue;
         }
-        if let Err(cause) = sim.scatter_cell_contacts(cell, false, true, rules, registry, effects) {
-            log::debug!("site cell {cell:?} did not scatter: {cause}");
-        }
+        scatter_cell_contacts(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &sim.houses,
+            cell,
+            false,
+            true,
+            rules,
+        );
+        sim.apply_call_follow_ups(rules, effects);
     }
     if scattered {
         Flush::Scattered
@@ -363,7 +507,11 @@ pub(crate) fn flush_for_placement(
 /// The type-specific object tests before the playfield test
 /// (`0x0047C638..0x0047C866`).
 fn objects_admit(
-    sim: &Simulation,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
     rules: &RuleSet,
     terrain: &ResolvedTerrainGrid,
     cell: NativeCellIdentity,
@@ -371,15 +519,18 @@ fn objects_admit(
     house: Option<InternedId>,
     lifted: Option<&LiftedUnit>,
 ) -> bool {
+    let lifted_id = lifted.map(|lifted| lifted.id);
     let members: Vec<CellObjectMember> = match cell {
         NativeCellIdentity::Real(index) => {
             let cell = &terrain.cells()[index];
-            sim.cell_objects((cell.rx, cell.ry), MovementLayer::Ground)
-                .filter(|member| match member {
-                    CellObjectMember::Entity(id) => !lifted.is_some_and(|lifted| lifted.lifts(*id)),
-                    _ => true,
-                })
-                .collect()
+            cell_objects(
+                occupancy,
+                terrain_objects,
+                (cell.rx, cell.ry),
+                MovementLayer::Ground,
+            )
+            .filter(|member| Some(*member) != lifted_id.map(CellObjectMember::Entity))
+            .collect()
         }
         // The shared dummy carries no object list.
         NativeCellIdentity::Dummy => Vec::new(),
@@ -393,15 +544,13 @@ fn objects_admit(
         _ => 0,
     };
     let category = |member: &CellObjectMember| match *member {
-        CellObjectMember::Entity(id) => sim.substrate.entities.get(id).map(|e| e.category()),
+        CellObjectMember::Entity(id) => entities.get(id).map(|e| e.category()),
         CellObjectMember::Terrain(_) => None,
     };
     let is_terrain = |member: &CellObjectMember| matches!(member, CellObjectMember::Terrain(_));
     let occupation_clear = || {
         let key = RawCellKey::from_native(terrain, cell);
-        sim.substrate
-            .raw_cell_occupation
-            .bits_at(key, MovementLayer::Ground)
+        raw_occupation.bits_at(key, MovementLayer::Ground)
             & !lifted_bits
             & OCCUPATION_INFANTRY_OR_VEHICLE
             == 0
@@ -421,30 +570,26 @@ fn objects_admit(
             .copied();
         let blocker = aircraft
             .or_else(|| {
-                // Same nearest-object scoring as CellClass47C3D0, but applied
-                // to the already filtered ground list. A one-id exclusion loop
-                // can alternate forever between two lifted infantry sharing
-                // a cell; the complete filtered candidate list cannot.
-                crate::sim::cell_kernel::nearest_eligible_in_order(
-                    crate::sim::cell_kernel::CellQueryPoint { x: 0, y: 0 },
-                    members.iter().filter_map(|member| {
-                        let CellObjectMember::Entity(id) = *member else {
-                            return None;
-                        };
-                        let entity = sim.substrate.entities.get(id)?;
-                        let [x, y] =
-                            crate::sim::movement::ground_pose::object_center_xy(entity);
-                        Some((id, true, crate::sim::cell_kernel::CellQueryPoint { x, y }))
-                    }),
-                ).map(CellObjectMember::Entity)
+                let NativeCellIdentity::Real(index) = cell else {
+                    return None;
+                };
+                let cell = &terrain.cells()[index];
+                nearest_cell_object(
+                    occupancy,
+                    entities,
+                    (cell.rx, cell.ry),
+                    MovementLayer::Ground,
+                    lifted_id,
+                )
+                .map(CellObjectMember::Entity)
             })
             .or_else(|| members.iter().find(|member| is_terrain(member)).copied());
         match blocker {
             None => occupation_clear(),
             Some(CellObjectMember::Entity(id)) => {
-                sim.substrate.entities.get(id).is_some_and(|e| {
+                entities.get(id).is_some_and(|e| {
                     e.category() == EntityCategory::Structure
-                        && sim
+                        && interner
                             .object_type(e.type_ref(), rules)
                             .is_some_and(|blocker| blocker.laser_fence)
                         && Some(e.owner()) == house

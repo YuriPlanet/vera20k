@@ -33,6 +33,8 @@ use crate::ui::game_screen::GameScreen;
 use crate::util::time::{Duration, Instant};
 #[path = "ferry_lines.rs"]
 mod ferry_lines;
+#[path = "guard_zone_lines.rs"]
+mod guard_zone_lines;
 #[path = "planning_lines.rs"]
 mod planning_lines;
 
@@ -1402,7 +1404,8 @@ pub(super) fn build_ui_instances(
             tactical_line_calls.push(TacticalLineCall::Designation { id, coords, style });
         }
     };
-    let ground_strokes = ferry_lines::build_rings(match_state, view);
+    let mut ground_strokes = ferry_lines::build_rings(match_state, view);
+    ground_strokes.extend(guard_zone_lines::build_rings(match_state, view));
     let (mut target_line, planning_highlights) = planning_lines::build(
         platform,
         renderer,

@@ -155,7 +155,7 @@ pub(crate) fn show(
     frontend: &FrontendState,
     match_state: &MatchState,
     persistence: &PersistenceState,
-    event_loop: &ActiveEventLoop,
+    run: &dyn crate::app::RunHost,
     arrow: bool,
 ) {
     let offered = platform.hardware_cursor.offered.take();
@@ -166,7 +166,7 @@ pub(crate) fn show(
             frontend,
             match_state,
             persistence,
-            event_loop,
+            run,
             id,
             frame,
         )
@@ -201,7 +201,7 @@ fn prepare_image(
     frontend: &FrontendState,
     match_state: &MatchState,
     persistence: &PersistenceState,
-    event_loop: &ActiveEventLoop,
+    run: &dyn crate::app::RunHost,
     id: CursorId,
     frame: usize,
 ) -> Option<Shape> {
@@ -227,7 +227,7 @@ fn prepare_image(
     }
     let Some(image) = art
         .os_image(id, frame, scale)
-        .and_then(|image| make_image(event_loop, &image, backing))
+        .and_then(|image| make_image(run.event_loop(), &image, backing))
     else {
         log::warn!("No window-system cursor image for {id:?}; drawing the cursor in the frame");
         cursor.failed = true;
@@ -241,12 +241,20 @@ fn prepare_image(
 }
 
 #[cfg(target_os = "macos")]
-fn make_image(_event_loop: &ActiveEventLoop, image: &OsCursorImage, backing: f64) -> Option<Image> {
+fn make_image(
+    _event_loop: Option<&ActiveEventLoop>,
+    image: &OsCursorImage,
+    backing: f64,
+) -> Option<Image> {
     Image::new(image, backing)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn make_image(event_loop: &ActiveEventLoop, image: &OsCursorImage, _backing: f64) -> Option<Image> {
+fn make_image(
+    event_loop: Option<&ActiveEventLoop>,
+    image: &OsCursorImage,
+    _backing: f64,
+) -> Option<Image> {
     let source = Image::from_rgba(
         image.rgba.clone(),
         image.width,
@@ -255,7 +263,7 @@ fn make_image(event_loop: &ActiveEventLoop, image: &OsCursorImage, _backing: f64
         image.hotspot.1,
     )
     .ok()?;
-    Some(event_loop.create_custom_cursor(source))
+    Some(event_loop?.create_custom_cursor(source))
 }
 
 fn apply(platform: &mut PlatformState, next: Shown) {

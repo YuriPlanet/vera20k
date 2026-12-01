@@ -270,6 +270,8 @@ pub(crate) struct MatchInputState {
     pub(crate) planning: crate::app::input::planning_mode::PlanningInputState,
     /// VERA ferry order: the armed drop click and the local routes.
     pub(crate) ferry: super::ferry::FerryState,
+    /// VERA guard zone order: the armed area click and active ground/air guards.
+    pub(crate) guard_zone: super::guard_zone::GuardZoneState,
     /// VERA Auto Repair: the Repair orders sent and not yet seen to land.
     pub(crate) auto_repair: super::auto_repair::AutoRepairState,
     /// VERA primary rotation: the factory groups that take turns.
@@ -291,6 +293,18 @@ pub(crate) struct MatchInputState {
     /// sticky gesture lives here, beside the other pointer bytes, so the match
     /// teardown ladder resets it with them.
     pub(crate) touch_mapper: crate::app::input::touch::TouchMouseMapper,
+    /// The browser touch HUD's 框选 switch (`app::mobile_hud`): a one-finger
+    /// drag draws the select box instead of panning the camera.
+    #[cfg_attr(
+        not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        expect(dead_code, reason = "only the touch HUD sets it")
+    )]
+    /// The browser touch HUD's force-fire button: the next order is given as
+    /// with Ctrl held (`dispatch::is_ctrl_held`). Never set elsewhere.
+    pub(crate) touch_force_fire: bool,
     /// The cursor position came from a touch, not a hardware pointer. VERA
     /// internal: edge auto-scroll needs a pointer that can leave the band, and
     /// a lifted finger leaves the synthetic cursor parked. The next real
@@ -337,6 +351,10 @@ pub(crate) struct MatchInputState {
     pub(crate) building_placement_preview: Option<crate::sim::production::BuildingPlacementPreview>,
     pub(crate) foundation_latch: FoundationLatch,
     saved_building_placement: Option<SavedBuildingPlacement>,
+    /// How many placements a click handed to the simulation, and the last
+    /// one's type: what a client module's `PlacementEnded` reports
+    /// (`ui_modules`), however many render frames it missed.
+    building_placement_submits: (u32, Option<String>),
 }
 
 /// `DisplayClass +0x1174`, kept here as the foundation's top-left Cell, and `+0x1181`,
@@ -514,6 +532,13 @@ impl MatchInputState {
     }
 
     /// The building-placement section name while targeting places one.
+    /// How many building placements a click handed to the simulation, and
+    /// the last one's type.
+    pub(crate) fn building_placement_submits(&self) -> (u32, Option<&str>) {
+        let (count, kind) = &self.building_placement_submits;
+        (*count, kind.as_deref())
+    }
+
     pub(crate) fn armed_building_type(&self) -> Option<&str> {
         self.targeting_mode
             .as_ref()
@@ -671,6 +696,7 @@ impl MatchInputState {
             cursor_feedback_seen: Default::default(),
             minimap_press_button: None,
             touch_mapper: crate::app::input::touch::TouchMouseMapper::new(),
+            touch_force_fire: false,
             cursor_from_touch: false,
             selection_state: crate::sim::selection::SelectionState::new(),
             selection_order: Vec::new(),
@@ -687,6 +713,7 @@ impl MatchInputState {
             building_placement_preview: None,
             foundation_latch: FoundationLatch::default(),
             saved_building_placement: None,
+            building_placement_submits: (0, None),
             camera_x: 0.0,
             camera_y: 0.0,
             pending_camera_scroll: Default::default(),
@@ -713,6 +740,7 @@ impl MatchInputState {
             formation_locks: super::formation_lock::FormationLocks::default(),
             planning: Default::default(),
             ferry: Default::default(),
+            guard_zone: Default::default(),
             auto_repair: Default::default(),
             primary_rotation: Default::default(),
             category_navigation: Default::default(),
@@ -861,6 +889,10 @@ impl MatchInputState {
         let mode = self.targeting_mode.take();
         match mode {
             Some(crate::app::types::TargetingMode::BuildingPlacement(target)) => {
+                self.building_placement_submits = (
+                    self.building_placement_submits.0.wrapping_add(1),
+                    Some(target.type_id.clone()),
+                );
                 self.saved_building_placement = Some(SavedBuildingPlacement {
                     target,
                     preview: self.building_placement_preview.take(),
@@ -947,6 +979,7 @@ impl MatchInputState {
         // These VERA orders belong to this match, even when the next world
         // reuses the same object ids or has the same buildable types.
         self.ferry = Default::default();
+        self.guard_zone = Default::default();
         self.build_repeat = Default::default();
         self.skirmish_spawn = None;
         // The double-click chain belongs to the outgoing tactical view.
@@ -1077,9 +1110,11 @@ impl MatchInputState {
     pub(crate) fn clear_command_latches(&mut self) {
         self.formation_line.clear_key();
         self.ferry.disarm();
+        self.guard_zone.disarm();
         // A command-latch clear does not end the local planning mode. Keep
         // its physical release owner so an input lock cannot strand paths.
         self.queued_order_mode = crate::app::types::OrderMode::Move;
+        self.touch_force_fire = false;
     }
 
     /// Capture the app-owned portion of a save at the same boundary as its

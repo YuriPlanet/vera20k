@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+use crate::sim::world::sim_construction::resolve_type_handles;
 
 /// A tank and a power plant of one house on the flat arena.
 fn scene() -> (Simulation, RuleSet, u64, u64) {
@@ -18,7 +19,7 @@ fn scene() -> (Simulation, RuleSet, u64, u64) {
     let plant = sim
         .spawn_object("GAPOWR", "Americans", 16, 16, 0, &rules)
         .expect("power plant");
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     (sim, rules, tank, plant)
 }
 
@@ -39,6 +40,14 @@ fn a_turn_finds_its_own_object_without_the_id_index() {
         sim.advance_live_object_turn(tank, &rules, &mut techno_ai::ObjectAiCtx::default())
             .unwrap();
     });
+    // An idle tank's turn took 126 lookups when this ceiling was set: the
+    // ground-unit tail asks its category once and skips the aircraft-only
+    // helpers, each of which looked the object up to learn it was no
+    // aircraft. A turn may take fewer.
+    assert!(
+        lookups <= 126,
+        "an idle tank's turn took {lookups} lookups, more than its ceiling of 126"
+    );
     assert!(
         hashed <= 8,
         "the id index answered {hashed} of the turn's {lookups} lookups"
@@ -65,7 +74,12 @@ fn walk_and_mech_skip_the_drive_ship_slope_lookup() {
         sim.substrate.entities.focus(1);
 
         let before = sim.substrate.entities.lookups();
-        sim.sample_ground_locomotor_slope(1);
+        sample_ground_locomotor_slope(
+            &mut sim.substrate.entities,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            1,
+        );
         assert_eq!(
             sim.substrate.entities.lookups().0 - before.0,
             1,
@@ -127,7 +141,7 @@ fn the_object_record_stays_under_its_ceiling() {
         std::mem::size_of::<Seldom>(),
     );
     assert!(
-        main <= 1208 && seldom <= 840,
+        main <= 1176 && seldom <= 680,
         "GameEntity is {main} bytes and Seldom {seldom}"
     );
 }
@@ -143,7 +157,7 @@ struct Heard {
 impl crate::sim::world::SoundBoundary for Heard {
     fn consume(
         &mut self,
-        _: &Simulation,
+        _: crate::sim::world::ClientWorld<'_>,
         _: &RuleSet,
         events: &[crate::sim::world::SimSoundEvent],
     ) {
@@ -156,7 +170,7 @@ impl crate::sim::world::SoundBoundary for Heard {
 
     fn update_looping_sound(
         &mut self,
-        _: &Simulation,
+        _: crate::sim::world::ClientWorld<'_>,
         owner: u64,
         _: crate::sim::anim_class::AnimWorldCoord,
     ) {
@@ -234,7 +248,7 @@ fn a_fire_visit_without_a_target_keeps_its_deliveries() {
     let man = sim
         .spawn_object("E1", "Americans", 14, 14, 0, &rules)
         .expect("infantryman");
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     sim.substrate
         .entities
         .get_mut(man)

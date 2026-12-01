@@ -192,6 +192,7 @@ pub(crate) mod ares_firestorm;
 pub(crate) mod ares_prism_forwarding;
 pub mod ares_cloak_power;
 pub mod ares_mouse_cursor;
+pub mod ares_ui_settings;
 pub(crate) mod ares_veterancy;
 pub(crate) mod ares_production;
 pub(crate) mod ares_techno_type;

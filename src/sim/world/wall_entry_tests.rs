@@ -9,11 +9,18 @@ use super::*;
 #[path = "wall_replacement_retail_tests.rs"]
 mod replacement_retail_tests;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::movement::path_batch::batch_path_searches;
+use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::overlay_grid::damage_wall_overlay_with_terrain;
 use crate::sim::rng::SimRng;
 use crate::sim::world::entry_test_fixture;
+use crate::sim::world::sim_frame_upkeep::hash_state_every;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::overlay_cell_mut_for_test;
+use crate::sim::world::techno_ai::batch_target_scans;
 
 /// Wall overlays `O2` (stone, `DamageLevels=3`) and `O3` (wooden), the wall
 /// BuildingType `WALLB`, and movers armed with a `Wall=` or a `Wood=` warhead.
@@ -98,7 +105,8 @@ fn map_wall(sim: &mut Simulation, overlay: u8, data: u8) {
         .as_mut()
         .unwrap()
         .place_overlay(16, 15, overlay, data);
-    sim.overlay_cell_mut_for_test(16, 15).overlay_id = Some(overlay);
+    overlay_cell_mut_for_test(sim.resolved_terrain.as_ref(), &mut sim.overlay_grid, 16, 15)
+        .overlay_id = Some(overlay);
 }
 
 /// The class `Can_Enter_Cell` code of mover `id` for the wall cell (16, 15).
@@ -108,7 +116,28 @@ fn entry(sim: &Simulation, rules: &RuleSet, id: u64) -> Result<u8, String> {
         .as_ref()
         .unwrap()
         .native_cell_identity((16, 15));
-    sim.foot_can_enter(id, cell, InfantryEntryArgs::REPAIR, rules)
+    foot_can_enter(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        id,
+        cell,
+        InfantryEntryArgs::REPAIR,
+        rules,
+    )
 }
 
 #[test]
@@ -301,15 +330,15 @@ fn assert_retail_wall_fire_profile(
     .unwrap();
     // App apply_map_load_result installs these execution modes before the
     // first Logic turn. Headless load deliberately defaults to serial mode.
-    scene.runtime.simulation.batch_path_searches();
-    scene.runtime.simulation.batch_target_scans();
+    batch_path_searches(&mut scene.runtime.simulation.path_batch);
+    batch_target_scans(&mut scene.runtime.simulation.scan_batch);
     // Periodic frame hashes feed replay and sync checks, which nothing here
     // reads; an interval no tick reaches skips them (11-12% of each frame in
     // this unoptimized test build).
-    scene
-        .runtime
-        .simulation
-        .hash_state_every(std::num::NonZeroU64::MAX);
+    hash_state_every(
+        &mut scene.runtime.simulation.state_hash_interval,
+        std::num::NonZeroU64::MAX,
+    );
     let initial_hash = scene.sim().state_hash();
     let owner = scene.sim().session.current_house().unwrap();
     let orders: Vec<_> = profile["commands"]
@@ -591,14 +620,27 @@ fn assert_retail_wall_fire_profile(
 fn retail_unit_per_cell_removes_authored_fence_before_returning() {
     use crate::sim::world::FrameEffects;
 
+    /// The resolved cell's wall attributes, which Cell480CB0's destroy
+    /// recalculates (`recalculate_runtime_cell`).
+    type WallCell = (u8, u8, Option<u8>, bool);
+    fn wall_cell(terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>) -> WallCell {
+        let cell = terrain.and_then(|terrain| terrain.cell(43, 82)).unwrap();
+        (
+            cell.land_type,
+            cell.zone_type,
+            cell.overlay_zone_type,
+            cell.overlay_blocks,
+        )
+    }
     struct CueBoundary {
         delivered: std::cell::Cell<usize>,
         crushed: std::cell::Cell<usize>,
+        walled: std::cell::Cell<Option<WallCell>>,
     }
     impl crate::sim::world::SoundBoundary for CueBoundary {
         fn consume(
             &mut self,
-            sim: &Simulation,
+            sim: crate::sim::world::ClientWorld<'_>,
             rules: &RuleSet,
             events: &[crate::sim::world::SimSoundEvent],
         ) {
@@ -609,13 +651,9 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
                 {
                     assert_eq!((*rx, *ry), (43, 82));
                     assert_eq!(sound_id.name_in(rules), "WallCrushBlack");
-                    assert!(
-                        sim.overlay_grid
-                            .as_ref()
-                            .unwrap()
-                            .cell(43, 82)
-                            .overlay_id
-                            .is_some(),
+                    assert_eq!(
+                        Some(wall_cell(sim.resolved_terrain())),
+                        self.walled.get(),
                         "7509E0 playback boundary precedes Cell480CB0"
                     );
                     assert_eq!(
@@ -639,6 +677,7 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
     let mut cue = CueBoundary {
         delivered: std::cell::Cell::new(0),
         crushed: std::cell::Cell::new(0),
+        walled: std::cell::Cell::new(None),
     };
     let Some((root, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
@@ -684,12 +723,26 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
         );
         crate::sim::movement::target_cell_coord(at.0, at.1, Some(&cells))
     };
-    sim.foot_set_location_marked(
+    foot_set_location_marked(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         id,
         position,
         rules,
         Some(registry),
-        &mut FrameEffects::default(),
     );
     assert_eq!(
         sim.overlay_grid
@@ -699,6 +752,8 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
             .overlay_id,
         Some(wall)
     );
+    let walled = wall_cell(sim.resolved_terrain.as_ref());
+    cue.walled.set(Some(walled));
     sim.per_cell_process(
         id,
         crate::sim::movement::PerCellReason::Arrival,
@@ -707,6 +762,11 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
         &mut FrameEffects::for_sound(&mut cue),
     )
     .unwrap();
+    assert_ne!(
+        wall_cell(sim.resolved_terrain.as_ref()),
+        walled,
+        "the destroy rewrites the cell the cue read"
+    );
     assert_eq!(
         cue.crushed.get(),
         1,
@@ -1039,7 +1099,7 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
             json!(sim.dirty_cells.radar()),
             case["initial"]["radar"]["cells"]
         );
-        let cursor = sim.native_identity_cursor();
+        let cursor = native_identity_cursor(sim.native_unique_ids.as_ref());
         let mut expected_patch = case["initial_patch"]
             .as_array()
             .unwrap()
@@ -1100,7 +1160,7 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
             );
             assert_eq!(rng(sim), step["before_drain"]["rng"]);
             assert_eq!(
-                sim.native_identity_cursor(),
+                native_identity_cursor(sim.native_unique_ids.as_ref()),
                 cursor,
                 "wall Cell removal does not construct an object"
             );
@@ -1262,15 +1322,15 @@ fn retail_mtnk_move_crushes_fences_through_per_cell_with_body_rocking() {
         launch,
     )
     .unwrap();
-    scene.runtime.simulation.batch_path_searches();
-    scene.runtime.simulation.batch_target_scans();
+    batch_path_searches(&mut scene.runtime.simulation.path_batch);
+    batch_target_scans(&mut scene.runtime.simulation.scan_batch);
     // Periodic frame hashes feed replay and sync checks, which nothing here
     // reads; an interval no tick reaches skips them (11-12% of each frame in
     // this unoptimized test build).
-    scene
-        .runtime
-        .simulation
-        .hash_state_every(std::num::NonZeroU64::MAX);
+    hash_state_every(
+        &mut scene.runtime.simulation.state_hash_interval,
+        std::num::NonZeroU64::MAX,
+    );
     let owner = scene.sim().session.current_house().unwrap();
     let command: Command =
         serde_json::from_value(profile["commands"][0]["payload"].clone()).unwrap();

@@ -68,9 +68,11 @@ use vera20k_wasm_ext::{NAME_PROJECTILE, Status};
 
 use super::{ExtModules, Host, ModuleEvent, Reader, Ref, cell_ref, decode_ref, type_ref};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::intern::StringInterner;
 use crate::sim::projectile::{
     ModuleMotion, Projectile, ProjectileCoord, ProjectileTarget, ProjectileVelocity,
 };
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::Simulation;
 use crate::util::native_x87::NativeF64Bits;
 
@@ -180,9 +182,15 @@ impl ModuleProjectiles {
                 [path.kind]
                     .into_iter()
                     .chain(
-                        [path.speed, path.param[0], path.param[1], path.length, path.progress]
-                            .into_iter()
-                            .flat_map(i64::to_le_bytes),
+                        [
+                            path.speed,
+                            path.param[0],
+                            path.param[1],
+                            path.length,
+                            path.progress,
+                        ]
+                        .into_iter()
+                        .flat_map(i64::to_le_bytes),
                     )
                     .chain(path.frames.to_le_bytes())
                     .chain(
@@ -427,11 +435,15 @@ pub(crate) fn spec_target(reference: i64) -> Option<SpecTarget> {
 }
 
 /// The rules index of `projectile`'s type, −1 without one.
-fn projectile_type_index(sim: &Simulation, rules: &RuleSet, projectile: &Projectile) -> i32 {
+fn projectile_type_index(
+    interner: &StringInterner,
+    rules: &RuleSet,
+    projectile: &Projectile,
+) -> i32 {
     projectile
         .payload()
         .projectile_type()
-        .and_then(|id| rules.projectile_index(sim.interner.resolve(id)))
+        .and_then(|id| rules.projectile_index(interner.resolve(id)))
         .map_or(-1, |index| index as i32)
 }
 
@@ -448,7 +460,7 @@ impl Simulation {
             return;
         };
         let now = self.session.binary_frame();
-        let projectile_type = projectile_type_index(self, rules, projectile);
+        let projectile_type = projectile_type_index(&self.interner, rules, projectile);
         let (source, payload, at, target) = (
             projectile.source_id(),
             projectile.payload(),
@@ -459,7 +471,7 @@ impl Simulation {
             projectile.position(),
             i64::from(projectile.speed_leptons_per_frame()),
         );
-        if frame && self.binds_projectile_frame(projectile_type) {
+        if frame && binds_projectile_frame(&self.trigger_runtime, projectile_type) {
             self.ext_modules.projectiles.entry(id, now);
         }
         if !launch {
@@ -503,42 +515,49 @@ impl Simulation {
             self.ext_modules.projectiles.entry(id, now).path = Some(path);
         }
     }
+}
 
-    /// A `Fire` plan entry's module data for bullet `id`, before its
-    /// launch, so `Launch` reads it ([`ModuleProjectiles::launch_with_data`]).
-    pub(crate) fn module_projectile_data(&mut self, id: u64, data: [u8; 16]) {
-        let now = self.session.binary_frame();
-        self.ext_modules
-            .projectiles
-            .launch_with_data(id, now, data);
-    }
+/// A `Fire` plan entry's module data for bullet `id`, before its
+/// launch, so `Launch` reads it ([`ModuleProjectiles::launch_with_data`]).
+pub(crate) fn module_projectile_data(
+    ext_modules: &mut crate::sim::ext_modules::ExtModules,
+    binary_frame: u32,
+    id: u64,
+    data: [u8; 16],
+) {
+    let now = binary_frame;
+    ext_modules.projectiles.launch_with_data(id, now, data);
+}
 
-    /// Drops what modules keep for bullet `id`, which was never launched.
-    pub(crate) fn forget_module_projectile(&mut self, id: u64) {
-        self.ext_modules.projectiles.forget(id);
-    }
+/// Drops what modules keep for bullet `id`, which was never launched.
+pub(crate) fn forget_module_projectile(
+    ext_modules: &mut crate::sim::ext_modules::ExtModules,
+    id: u64,
+) {
+    ext_modules.projectiles.forget(id);
+}
 
-    /// Whether a `ProjectileFrame` decider is bound to projectile type
-    /// `projectile_type` (−1 for none).
-    fn binds_projectile_frame(&self, projectile_type: i32) -> bool {
-        u32::try_from(projectile_type).is_ok_and(|id| {
-            !self
-                .trigger_runtime
-                .module_triggers()
-                .deciders(EVENT_PROJECTILE_FRAME, 0, None, &[(NAME_PROJECTILE, id)])
-                .is_empty()
-        })
-    }
+/// Whether a `ProjectileFrame` decider is bound to projectile type
+/// `projectile_type` (−1 for none).
+fn binds_projectile_frame(triggers: &TriggerRuntime, projectile_type: i32) -> bool {
+    u32::try_from(projectile_type).is_ok_and(|id| {
+        !triggers
+            .module_triggers()
+            .deciders(EVENT_PROJECTILE_FRAME, 0, None, &[(NAME_PROJECTILE, id)])
+            .is_empty()
+    })
+}
 
-    /// Whether a bullet's flight visit asks [`Self::module_projectile_motion`]:
-    /// a `ProjectileFrame` decider exists or some bullet has a path.
-    pub(crate) fn module_flight_active(&self) -> bool {
-        !self.ext_modules.projectiles.is_empty()
-            || self
-                .trigger_runtime
-                .module_decides(EVENT_PROJECTILE_FRAME)
-    }
+/// Whether a bullet's flight visit asks [`Self::module_projectile_motion`]:
+/// a `ProjectileFrame` decider exists or some bullet has a path.
+pub(crate) fn module_flight_active(
+    triggers: &TriggerRuntime,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
+) -> bool {
+    !ext_modules.projectiles.is_empty() || triggers.module_decides(EVENT_PROJECTILE_FRAME)
+}
 
+impl Simulation {
     /// The module step for bullet `id`'s flight visit (module docs), which
     /// reaches its candidate step: `ProjectileFrame`'s answer, else its
     /// path's next point, else `None` (native flight).
@@ -550,11 +569,9 @@ impl Simulation {
         let now = self.session.binary_frame();
         let projectile = self.projectiles.get(id)?;
         let position = projectile.position();
-        let projectile_type = projectile_type_index(self, rules, projectile);
-        if self
-            .trigger_runtime
-            .module_decides(EVENT_PROJECTILE_FRAME)
-            && self.binds_projectile_frame(projectile_type)
+        let projectile_type = projectile_type_index(&self.interner, rules, projectile);
+        if self.trigger_runtime.module_decides(EVENT_PROJECTILE_FRAME)
+            && binds_projectile_frame(&self.trigger_runtime, projectile_type)
         {
             let started = self.ext_modules.projectiles.entry(id, now).started;
             let event = ModuleEvent {
@@ -564,10 +581,18 @@ impl Simulation {
                 ..ModuleEvent::new(EVENT_PROJECTILE_FRAME, id)
             };
             let mut area = Vec::new();
-            if self.decide_module_area(rules, &event, 0, &mut area).is_some()
+            if self
+                .decide_module_area(rules, &event, 0, &mut area)
+                .is_some()
                 && let Some(step) = ProjectileStep::from_bytes(&area)
             {
-                return Some(self.apply_projectile_step(id, now, position, &step));
+                return Some(apply_projectile_step(
+                    &mut self.ext_modules,
+                    id,
+                    now,
+                    position,
+                    &step,
+                ));
             }
         }
         let path = self
@@ -589,29 +614,29 @@ impl Simulation {
             detonate: done,
         })
     }
+}
 
-    /// A `ProjectileStep` as the flight's motion; its module data is kept.
-    fn apply_projectile_step(
-        &mut self,
-        id: u64,
-        now: u32,
-        position: ProjectileCoord,
-        step: &ProjectileStep,
-    ) -> ModuleMotion {
-        if step.flags & ProjectileStep::SET_DATA != 0 {
-            self.ext_modules.projectiles.entry(id, now).data = step.data;
-        }
-        let velocity = (step.flags & ProjectileStep::SET_VELOCITY != 0).then(|| {
-            let [x, y, z] = step.velocity.map(|v| velocity_component(i64::from(v)));
-            ProjectileVelocity::from_native([x, y, z])
-        });
-        let position = (step.flags & ProjectileStep::SET_POSITION != 0)
-            .then(|| clamp_step(position, step.position.map(i64::from)));
-        ModuleMotion {
-            velocity,
-            position,
-            detonate: step.flags & ProjectileStep::DETONATE != 0,
-        }
+/// A `ProjectileStep` as the flight's motion; its module data is kept.
+fn apply_projectile_step(
+    ext_modules: &mut crate::sim::ext_modules::ExtModules,
+    id: u64,
+    now: u32,
+    position: ProjectileCoord,
+    step: &ProjectileStep,
+) -> ModuleMotion {
+    if step.flags & ProjectileStep::SET_DATA != 0 {
+        ext_modules.projectiles.entry(id, now).data = step.data;
+    }
+    let velocity = (step.flags & ProjectileStep::SET_VELOCITY != 0).then(|| {
+        let [x, y, z] = step.velocity.map(|v| velocity_component(i64::from(v)));
+        ProjectileVelocity::from_native([x, y, z])
+    });
+    let position = (step.flags & ProjectileStep::SET_POSITION != 0)
+        .then(|| clamp_step(position, step.position.map(i64::from)));
+    ModuleMotion {
+        velocity,
+        position,
+        detonate: step.flags & ProjectileStep::DETONATE != 0,
     }
 }
 
@@ -624,7 +649,7 @@ impl Reader<'_> {
         let position = projectile.position();
         let [vx, vy, vz] = projectile.velocity().native().map(fixed_component);
         let value = match name {
-            "Type" => match projectile_type_index(self.sim, self.rules, projectile) {
+            "Type" => match projectile_type_index(&self.sim.interner, self.rules, projectile) {
                 -1 => return (0, Status::NotFound),
                 index => type_ref(NAME_PROJECTILE, index as u32),
             },
@@ -633,7 +658,10 @@ impl Reader<'_> {
             "X" => i64::from(position.x),
             "Y" => i64::from(position.y),
             "Z" => i64::from(position.z),
-            "Cell" => match (u16::try_from(position.x / 256), u16::try_from(position.y / 256)) {
+            "Cell" => match (
+                u16::try_from(position.x / 256),
+                u16::try_from(position.y / 256),
+            ) {
                 (Ok(x), Ok(y)) => cell_ref(x, y),
                 _ => return (0, Status::Gone),
             },

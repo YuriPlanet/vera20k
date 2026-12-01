@@ -172,7 +172,8 @@ impl LiveRoundFlow {
             .iter()
             .enumerate()
             .find_map(|(row, game)| {
-                let watch = matches.get(game.record).filter(|_| game.watch)?;
+                let watch =
+                    (matches.get(game.record)).filter(|watch| game.watch && watch.watchable)?;
                 watch
                     .names
                     .iter()

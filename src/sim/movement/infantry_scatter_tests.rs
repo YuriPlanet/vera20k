@@ -5,6 +5,8 @@ use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::rng_state;
 
 fn infantry() -> GameEntity {
     let mut e = GameEntity::test_default(1, "E1", "Allies", 5, 5);
@@ -91,7 +93,7 @@ fn player_scatter_event_gates_and_rng_prefix_match_native_gi() {
             );
             man.locomotor = Some(loco);
             let mut sim = sim_with(man);
-            sim.intern_rule_type_ids(&retail.rules);
+            intern_rule_type_ids(&mut sim.interner, &retail.rules);
             sim.resolve_type_handles(&retail.rules);
             let owner = sim.interner.intern("Allies");
             sim.houses
@@ -190,17 +192,33 @@ fn armed_teleport_destination_requires_the_current_cell_inputs() {
     )));
     assert_eq!(super::super::motion_query::is_moving(actor), Some(true));
     let before = serde_json::to_value(&*actor).unwrap();
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert!(sim.resolved_terrain.is_none());
     assert!(
-        !sim.infantry_destination_inputs_available(id, NavTargetRef::cell(13, 10), &rules, None,),
+        !infantry_destination_inputs_available(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            id,
+            NavTargetRef::cell(13, 10),
+            &rules,
+            None,
+        ),
         "armed Teleport must require its physical current Cell"
     );
     assert_eq!(
         serde_json::to_value(sim.substrate.entities.get(id).unwrap()).unwrap(),
         before
     );
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 }
 
 /// The hut caller's `Scatter(NULL, 1, 1)` rows (tools/spatial_oracle/hut_scatter)
@@ -319,14 +337,7 @@ fn forced_no_kidding_gates_match_native_walk_and_jumpjet_rows() {
             let mut sim = sim_with(man);
             let rng = sim.scenario_rng.state();
             let flags = ScatterFlags::new(flag("first_bool"), flag("second_bool"));
-            let admitted = sim
-                .infantry_scatter_admitted(
-                    1,
-                    flags,
-                    &rules,
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap();
+            let admitted = sim.infantry_scatter_admitted(1, flags, &rules).unwrap();
             assert_eq!(admitted, flag("gate_admitted"), "{row}");
             assert_eq!(sim.scenario_rng.state(), rng, "{row}");
             assert_eq!(
@@ -420,7 +431,6 @@ fn damage_gates_match_original_execution() {
                 1,
                 ScatterFlags::new(flag("forced", false), flag("no_kidding", false)),
                 &rules,
-                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         assert_eq!(admitted, row["admitted"].as_bool().unwrap(), "{input}");
@@ -459,14 +469,7 @@ fn deploy_doing_head_refuses_a_human_owner_without_both_flags() {
             sim.session.set_game_mode(
                 crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
             );
-            let admitted = sim
-                .infantry_scatter_admitted(
-                    1,
-                    flags,
-                    &rules,
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap();
+            let admitted = sim.infantry_scatter_admitted(1, flags, &rules).unwrap();
             assert_eq!(admitted, !human, "human={human} flags={flags:?}");
         }
     }

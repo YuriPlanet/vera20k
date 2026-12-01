@@ -6,6 +6,13 @@ use crate::map::{
     map_file::MapFile,
     overlay::{OverlayDataPack, OverlayEntry},
 };
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::install_authored_cell_trigger_tags;
+use crate::sim::world::install_session_mode;
+use crate::sim::world::install_waypoints;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::publish_scenario_started;
 use crate::sim::{
     overlay_grid::OverlayGrid,
     scenario_session::ScenarioGameMode,
@@ -58,9 +65,13 @@ fn scene(resource_name: &str, map_patch: &str) -> Option<(Simulation, RuleSet)> 
     let overlays = rules.overlay_registry().clone();
     let ore = overlays.id_for_name(resource_name).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 31);
-    sim.install_session_mode(ScenarioGameMode::Skirmish);
-    sim.publish_scenario_started();
-    sim.intern_rule_type_ids(&rules);
+    install_session_mode(
+        &mut sim.session,
+        &mut sim.mapgen_rng,
+        ScenarioGameMode::Skirmish,
+    );
+    publish_scenario_started(&mut sim.session);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let grid = OverlayGrid::from_generated_overlays(
         &[OverlayEntry {
@@ -80,7 +91,13 @@ fn scene(resource_name: &str, map_patch: &str) -> Option<(Simulation, RuleSet)> 
     assert_eq!(view.overlay_data, 11);
     *sim.overlay_grid_mut_for_test() = Some(grid);
     crate::sim::runtime::initialize_native_tiberium_queues(
-        &mut sim,
+        &sim.substrate.occupancy,
+        &sim.terrain_objects,
+        &mut sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
         &map.basic,
         &rules,
         &overlays,
@@ -88,10 +105,31 @@ fn scene(resource_name: &str, map_patch: &str) -> Option<(Simulation, RuleSet)> 
     )
     .unwrap();
     assert!(sim.rebuild_dynamic_navigation(&rules));
-    sim.install_waypoints(&map.waypoints);
-    sim.initialize_trigger_definitions(&map, &Default::default(), None, None, None);
-    sim.install_authored_cell_trigger_tags(&map);
-    sim.classify_map_triggers(&rules);
+    install_waypoints(&mut sim.session, &map.waypoints);
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &Default::default(),
+        None,
+        None,
+        None,
+    );
+    install_authored_cell_trigger_tags(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.resolved_terrain,
+        &mut sim.trigger_runtime,
+        &map,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
     assert_eq!(sim.anims().count(), 0);
     Some((sim, rules))
 }

@@ -4,6 +4,8 @@
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
@@ -82,42 +84,55 @@ impl Simulation {
             grid.adjust_foot_neighbor_source(resolved_terrain.as_ref(), cell, add);
         }
     }
+}
 
-    fn foot_neighbor_high_flight(&self, id: u64, rules: &crate::rules::ruleset::RuleSet) -> bool {
-        self.substrate.entities.get(id).is_some_and(|entity| {
-            crate::sim::movement::air_movement::is_high_flying(
-                entity,
-                self.resolved_terrain.as_ref(),
-                Some((rules, &self.interner)),
-            )
-        })
+fn foot_neighbor_high_flight(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> bool {
+    entities.get(id).is_some_and(|entity| {
+        crate::sim::movement::air_movement::is_high_flying(entity, terrain, Some((rules, interner)))
+    })
+}
+
+/// Foot Unlimbo4D7248..4D72BF increments before the high-flight query;
+/// high flight leaves the prior (constructor-zero) source unchanged. Return
+/// that same native +54 result for the following AirTracker admission.
+pub(crate) fn foot_neighbors_after_unlimbo(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> bool {
+    let Some(cell) = Simulation::foot_neighbor_position(&*substrate, id) else {
+        return false;
+    };
+    Simulation::adjust_foot_neighbors(resolved_terrain, &mut *overlay_grid, cell, true);
+    let high_flight = foot_neighbor_high_flight(
+        &substrate.entities,
+        interner,
+        resolved_terrain.as_ref(),
+        id,
+        rules,
+    );
+    if !high_flight {
+        substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .navigation
+            .neighbor_state_mut()
+            .cell = cell;
     }
+    high_flight
+}
 
-    /// Foot Unlimbo4D7248..4D72BF increments before the high-flight query;
-    /// high flight leaves the prior (constructor-zero) source unchanged. Return
-    /// that same native +54 result for the following AirTracker admission.
-    pub(crate) fn foot_neighbors_after_unlimbo(
-        &mut self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> bool {
-        let Some(cell) = Self::foot_neighbor_position(&self.substrate, id) else {
-            return false;
-        };
-        Self::adjust_foot_neighbors(&self.resolved_terrain, &mut self.overlay_grid, cell, true);
-        let high_flight = self.foot_neighbor_high_flight(id, rules);
-        if !high_flight {
-            self.substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .navigation
-                .neighbor_state_mut()
-                .cell = cell;
-        }
-        high_flight
-    }
-
+impl Simulation {
     /// Foot PerCell(reason2)4D8627..4D8757 skips the WHOLE migration on zero.
     /// Call only at native PerCell boundaries, never on every coordinate change.
     pub(crate) fn foot_neighbors_at_per_cell(
@@ -172,26 +187,30 @@ impl Simulation {
             );
         }
     }
+}
 
-    /// Foot ChangeOwner4DBF37..4DBF53 replaces the source without counters.
-    pub(crate) fn foot_neighbors_after_owner_change(
-        &mut self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) {
-        if let Some(cell) = Self::foot_neighbor_position(&self.substrate, id)
-            && !self.foot_neighbor_high_flight(id, rules)
-        {
-            self.substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .navigation
-                .neighbor_state_mut()
-                .cell = cell;
-        }
+/// Foot ChangeOwner4DBF37..4DBF53 replaces the source without counters.
+pub(crate) fn foot_neighbors_after_owner_change(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) {
+    if let Some(cell) = Simulation::foot_neighbor_position(&*substrate, id)
+        && !foot_neighbor_high_flight(&substrate.entities, interner, terrain, id, rules)
+    {
+        substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .navigation
+            .neighbor_state_mut()
+            .cell = cell;
     }
+}
 
+impl Simulation {
     /// Ares survivor placement10044762/100447F3 stores retained Cell+24
     /// directly, without a neighbor-count increment/decrement.
     pub(crate) fn foot_neighbors_store_retained_cell(
@@ -345,7 +364,11 @@ mod tests {
             });
             match input["operation"].as_str().unwrap() {
                 "unlimbo" => {
-                    sim.foot_neighbors_after_unlimbo(
+                    foot_neighbors_after_unlimbo(
+                        &mut sim.substrate,
+                        &sim.interner,
+                        &sim.resolved_terrain,
+                        &mut sim.overlay_grid,
                         1,
                         rules
                             .as_ref()
@@ -364,7 +387,10 @@ mod tests {
                     &mut sim.overlay_grid,
                     1,
                 ),
-                "owner_change" => sim.foot_neighbors_after_owner_change(
+                "owner_change" => foot_neighbors_after_owner_change(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    sim.resolved_terrain.as_ref(),
                     1,
                     rules
                         .as_ref()
@@ -417,7 +443,10 @@ mod tests {
         entity.set_type_ref_for_test(sim.intern("MTNK"));
         entity.set_owner_for_test(sim.intern("Americans"));
         sim.substrate.entities.insert(entity);
-        sim.set_next_stable_object_id_for_test(2);
+        crate::sim::world::set_next_stable_object_id_for_test(
+            &mut sim.substrate.next_stable_object_id,
+            2,
+        );
         sim.reveal(1);
         assert_eq!(
             sim.substrate

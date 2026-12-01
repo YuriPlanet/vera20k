@@ -13,6 +13,7 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
+use crate::sim::world::aircraft_house_waypoint_edge;
 use crate::sim::world::edge_cell::{Edge, find_paradrop_edge_cell};
 use crate::sim::world::{FrameEffects, PlacementEvidence, SimSoundEvent, Simulation};
 use crate::util::fixed_math::SimFixed;
@@ -480,8 +481,14 @@ fn mission_plane(sim: &mut Simulation, rules: &RuleSet, row: &Value) -> u64 {
             plane.position.set_exact_z_leptons_for_test(Some(1500));
             let entities = &sim.substrate.entities;
             let plane = entities.get(id).unwrap();
-            if crate::sim::combat::object_distance_to(plane.stable_id(), &target, &sim)
-                == Some(distance)
+            if crate::sim::combat::object_distance_to(
+                plane.stable_id(),
+                &target,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                &sim.projectiles,
+                sim.resolved_terrain.as_ref(),
+            ) == Some(distance)
             {
                 placed = true;
                 break 'search;
@@ -895,7 +902,11 @@ fn retail_spy_plane_drops_dummy_cells_and_picks_another_exit() {
         );
 
         let mut expected_rng = sim.scenario_rng.clone();
-        let edge = Edge::opposite_edge(sim.aircraft_house_waypoint_edge(plane));
+        let edge = Edge::opposite_edge(aircraft_house_waypoint_edge(
+            &sim.substrate.entities,
+            &sim.houses,
+            plane,
+        ));
         let expected = find_paradrop_edge_cell(
             sim.playfield_bounds(),
             sim.resolved_terrain.as_ref(),

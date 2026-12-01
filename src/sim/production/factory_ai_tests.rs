@@ -521,11 +521,31 @@ fn the_gate_compares_an_airport_bound_aircraft_by_its_own_count() {
     let heli = f.rules.object("HELI").expect("HELI is an aircraft type");
     assert!(heli.airport_bound);
     assert!(
-        crate::sim::production::can_build::check_build_limit(&f.sim, &f.rules, f.owner, heli),
+        crate::sim::production::can_build::check_build_limit(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.type_tech_levels,
+            &f.sim.production,
+            &f.sim.session,
+            &f.sim.debug_tools,
+            &f.sim.houses,
+            &f.sim.trigger_runtime,
+            &f.sim.ext_modules,
+            &f.rules,
+            f.owner,
+            heli
+        ),
         "the stock CanBuild branch compares runway pads, not the limit"
     );
     assert!(
-        !super::ai_build_limit_blocks(&f.sim, &f.rules, f.owner, heli, heli.build_limit),
+        !super::ai_build_limit_blocks(
+            &f.sim.interner,
+            &f.sim.houses,
+            &f.rules,
+            f.owner,
+            heli,
+            heli.build_limit
+        ),
         "the gate compares the house's count of the type"
     );
 }
@@ -1093,7 +1113,13 @@ fn parallel_reservation_survives_product_expiry_and_state_roundtrip() {
         !ai_limit_holds(&f, second),
         "pointer expiry does not release the reservation"
     );
-    crate::sim::production::validate_restored_factory_state(&f.sim, &f.rules).unwrap();
+    crate::sim::production::validate_restored_factory_state(
+        &f.sim.substrate.entities,
+        &f.sim.interner,
+        &f.sim.production,
+        &f.rules,
+    )
+    .unwrap();
     let saved = serde_json::to_string(f.sim.houses[&f.owner].ai_production()).unwrap();
     let state_hash = f.sim.state_hash();
     {

@@ -10,6 +10,7 @@ use crate::sim::combat::Health;
 use crate::sim::house_state::HouseState;
 use crate::sim::telemetry::{HousePopulation, TELEMETRY_SCHEMA_VERSION, TelemetrySnapshot};
 use crate::sim::world::Simulation;
+use crate::sim::world::insert_synthetic_techno_for_diagnostics;
 
 /// Minimal one-vehicle rules fixture, mirroring the animation tests' spawn
 /// setup: a voxel Unit with the fields the constructor reads.
@@ -176,7 +177,10 @@ fn spots_carry_world_positions_and_owner_indices() {
     let french = sim.interner.intern("French");
     let type_ref = sim.interner.intern("ACTOR");
     for (owner, cell) in [(americans, 3u16), (french, 60u16)] {
-        sim.insert_synthetic_techno_for_diagnostics(
+        insert_synthetic_techno_for_diagnostics(
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            sim.session.binary_frame(),
             cell,
             cell,
             0,
@@ -302,7 +306,10 @@ fn roster_keeps_identical_names_in_distinct_categories_and_reads_team_flags() {
         .register(HouseState::new(owner, 0, None, false, 0, 10));
     let mut members = Vec::new();
     for category in [EntityCategory::Unit, EntityCategory::Infantry] {
-        members.push(sim.insert_synthetic_techno_for_diagnostics(
+        members.push(insert_synthetic_techno_for_diagnostics(
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            sim.session.binary_frame(),
             3,
             3,
             0,
@@ -463,7 +470,10 @@ fn project_scale_capture_counts_thirty_houses_and_caps_twenty_thousand_spots() {
         })
         .collect();
     for index in 0..=TELEMETRY_MAX_SPOTS {
-        sim.insert_synthetic_techno_for_diagnostics(
+        insert_synthetic_techno_for_diagnostics(
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            sim.session.binary_frame(),
             (index % 100) as u16,
             (index / 100) as u16,
             0,

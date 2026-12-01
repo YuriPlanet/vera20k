@@ -12,10 +12,13 @@ use crate::sim::components::DriveCoord;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::power_system::PowerState;
 use crate::sim::rng::SimRng;
 use crate::sim::vision::OwnerVisibility;
 use crate::sim::world::load_object_lifecycle::LoadOverlayHandle;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::substrate::DeferredDeleteTicket;
 use serde_json::Value;
 
@@ -81,8 +84,8 @@ impl Scene {
         // Reuse the existing flat-map/graph owner only. Actual behavior/type
         // values below come from retail startup -> Battle -> Hills and fixed ART.
         let (mut sim, _, _) = entry_test_fixture::fixture();
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         let bounds = &control["input"]["map"]["coordinate_bounds"];
         *sim.playfield_bounds = Some(
             crate::map::playfield::PlayfieldBounds::from_normalized_local_size(
@@ -177,7 +180,7 @@ impl Scene {
     fn assert_boundary(&self, corpus: &Value, control: &Value, state: &Value, label: &str) {
         assert_rng(&self.sim, corpus, state, label);
         assert_eq!(
-            self.sim.native_identity_cursor(),
+            native_identity_cursor(self.sim.native_unique_ids.as_ref()),
             Some(int(&state["cursor"]) as u32),
             "{label}: cursor"
         );

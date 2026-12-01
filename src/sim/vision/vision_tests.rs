@@ -6,6 +6,12 @@ use crate::sim::combat::Health;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern;
+use crate::sim::world::fog_viewers;
+use crate::sim::world::prepare_fog_view_for;
+use crate::sim::world::refresh_sight_sources;
+use crate::sim::world::release_object_sight_with_context;
+use crate::sim::world::sight_height_grid;
+use crate::sim::world::update_object_sight_in_view;
 use crate::util::save_codec;
 
 /// Persistent production Simulation for source/frame regression fixtures.
@@ -81,12 +87,49 @@ fn fixture_frame_with_sight(
     );
     for &event in sight {
         match event {
-            FixtureSight::Limbo(id) => {
-                world.release_object_sight_with_context(id, context.reborrow())
-            }
+            FixtureSight::Limbo(id) => release_object_sight_with_context(
+                world.playfield_bounds(),
+                world.playfield_size_height(),
+                world.object_placement_scope_depth(),
+                &world.substrate.occupancy,
+                &mut world.substrate.entities,
+                &mut world.substrate.discovery_follow_ups,
+                &world.interner,
+                &world.session,
+                &mut world.fog,
+                &world.house_alliances,
+                &mut world.houses,
+                &world.reveal_viewers,
+                &world.path_grid,
+                world.resolved_terrain.as_ref(),
+                &mut world.dirty_cells,
+                &mut world.power_states,
+                &world.trigger_runtime,
+                id,
+                context.reborrow(),
+            ),
             FixtureSight::Unlimbo(id) => {
-                let heights = world.sight_height_grid(config);
-                world.update_object_sight_in_view(
+                let heights = sight_height_grid(
+                    &world.fog,
+                    &world.path_grid,
+                    world.resolved_terrain.as_ref(),
+                    config,
+                );
+                update_object_sight_in_view(
+                    world.object_placement_scope_depth(),
+                    &world.substrate.occupancy,
+                    &mut world.substrate.entities,
+                    &mut world.substrate.discovery_follow_ups,
+                    &world.interner,
+                    &world.session,
+                    &mut world.fog,
+                    &world.house_alliances,
+                    &mut world.houses,
+                    &world.reveal_viewers,
+                    world.resolved_terrain.as_ref(),
+                    &mut world.dirty_cells,
+                    &mut world.power_states,
+                    &world.trigger_runtime,
                     id,
                     0,
                     None,
@@ -97,7 +140,22 @@ fn fixture_frame_with_sight(
             }
         }
     }
-    world.refresh_sight_sources(
+    refresh_sight_sources(
+        world.object_placement_scope_depth(),
+        &world.substrate.occupancy,
+        &mut world.substrate.entities,
+        &mut world.substrate.discovery_follow_ups,
+        &world.interner,
+        &world.session,
+        &mut world.fog,
+        &world.house_alliances,
+        &mut world.houses,
+        &mut world.reveal_viewers,
+        &world.path_grid,
+        world.resolved_terrain.as_ref(),
+        &mut world.dirty_cells,
+        &mut world.power_states,
+        &world.trigger_runtime,
         config,
         rules.unwrap_or(crate::rules::ruleset::RuleSet::empty_for_test()),
     );
@@ -176,9 +234,50 @@ fn fixture_source_event(
     seat_fixture_clients(world, &HouseAllianceMap::new(), &[]);
     let mut context = crate::sim::world::UninitContext::default();
     if refresh {
-        world.release_object_sight_with_context(1, context.reborrow());
+        release_object_sight_with_context(
+            world.playfield_bounds(),
+            world.playfield_size_height(),
+            world.object_placement_scope_depth(),
+            &world.substrate.occupancy,
+            &mut world.substrate.entities,
+            &mut world.substrate.discovery_follow_ups,
+            &world.interner,
+            &world.session,
+            &mut world.fog,
+            &world.house_alliances,
+            &mut world.houses,
+            &world.reveal_viewers,
+            &world.path_grid,
+            world.resolved_terrain.as_ref(),
+            &mut world.dirty_cells,
+            &mut world.power_states,
+            &world.trigger_runtime,
+            1,
+            context.reborrow(),
+        );
     }
-    world.update_object_sight_in_view(1, 0, None, config, None, context);
+    update_object_sight_in_view(
+        world.object_placement_scope_depth(),
+        &world.substrate.occupancy,
+        &mut world.substrate.entities,
+        &mut world.substrate.discovery_follow_ups,
+        &world.interner,
+        &world.session,
+        &mut world.fog,
+        &world.house_alliances,
+        &mut world.houses,
+        &world.reveal_viewers,
+        world.resolved_terrain.as_ref(),
+        &mut world.dirty_cells,
+        &mut world.power_states,
+        &world.trigger_runtime,
+        1,
+        0,
+        None,
+        config,
+        None,
+        context,
+    );
     *fog = std::mem::take(&mut *world.fog);
 }
 
@@ -1479,8 +1578,16 @@ fn repeated_fog_view_builds_leave_state_hash_unchanged() {
 
     let before = sim.state_hash();
     for _ in 0..5 {
-        assert!(sim.prepare_fog_view_for("Americans"));
-        assert!(sim.prepare_fog_view_for("Russians"));
+        assert!(prepare_fog_view_for(
+            &sim.interner,
+            &mut sim.fog,
+            "Americans"
+        ));
+        assert!(prepare_fog_view_for(
+            &sim.interner,
+            &mut sim.fog,
+            "Russians"
+        ));
     }
     assert_eq!(
         sim.state_hash(),
@@ -1532,7 +1639,21 @@ fn shroud_current_sight_matches_original_native_sequences() {
                     seat_fixture_clients(&mut sight_world, &HouseAllianceMap::new(), &[]);
                     let context = crate::sim::world::UninitContext::default();
                     if op == "reveal" {
-                        sight_world.update_object_sight_in_view(
+                        update_object_sight_in_view(
+                            sight_world.object_placement_scope_depth(),
+                            &sight_world.substrate.occupancy,
+                            &mut sight_world.substrate.entities,
+                            &mut sight_world.substrate.discovery_follow_ups,
+                            &sight_world.interner,
+                            &sight_world.session,
+                            &mut sight_world.fog,
+                            &sight_world.house_alliances,
+                            &mut sight_world.houses,
+                            &sight_world.reveal_viewers,
+                            sight_world.resolved_terrain.as_ref(),
+                            &mut sight_world.dirty_cells,
+                            &mut sight_world.power_states,
+                            &sight_world.trigger_runtime,
                             count,
                             0,
                             None,
@@ -1541,7 +1662,27 @@ fn shroud_current_sight_matches_original_native_sequences() {
                             context,
                         );
                     } else {
-                        sight_world.release_object_sight_with_context(count, context);
+                        release_object_sight_with_context(
+                            sight_world.playfield_bounds(),
+                            sight_world.playfield_size_height(),
+                            sight_world.object_placement_scope_depth(),
+                            &sight_world.substrate.occupancy,
+                            &mut sight_world.substrate.entities,
+                            &mut sight_world.substrate.discovery_follow_ups,
+                            &sight_world.interner,
+                            &sight_world.session,
+                            &mut sight_world.fog,
+                            &sight_world.house_alliances,
+                            &mut sight_world.houses,
+                            &sight_world.reveal_viewers,
+                            &sight_world.path_grid,
+                            sight_world.resolved_terrain.as_ref(),
+                            &mut sight_world.dirty_cells,
+                            &mut sight_world.power_states,
+                            &sight_world.trigger_runtime,
+                            count,
+                            context,
+                        );
                         store.remove(count);
                         count -= 1;
                     }
@@ -2056,7 +2197,28 @@ fn source_release_and_zero_sight_gate_preserve_original_cached_metadata() {
     seat_fixture_clients(&mut world, &HouseAllianceMap::new(), &[]);
     let config = default_config();
     let mut context = crate::sim::world::UninitContext::default();
-    world.update_object_sight_in_view(1, 0, None, &config, None, context.reborrow());
+    update_object_sight_in_view(
+        world.object_placement_scope_depth(),
+        &world.substrate.occupancy,
+        &mut world.substrate.entities,
+        &mut world.substrate.discovery_follow_ups,
+        &world.interner,
+        &world.session,
+        &mut world.fog,
+        &world.house_alliances,
+        &mut world.houses,
+        &world.reveal_viewers,
+        world.resolved_terrain.as_ref(),
+        &mut world.dirty_cells,
+        &mut world.power_states,
+        &world.trigger_runtime,
+        1,
+        0,
+        None,
+        &config,
+        None,
+        context.reborrow(),
+    );
     let assert_cache = |world: &crate::sim::world::Simulation, expected: &serde_json::Value| {
         let source = world
             .fog
@@ -2107,7 +2269,27 @@ fn source_release_and_zero_sight_gate_preserve_original_cached_metadata() {
         cache_hash(&cleared_client),
         "the client native latch participates in the deterministic fog hash"
     );
-    world.release_object_sight_with_context(1, context.reborrow());
+    release_object_sight_with_context(
+        world.playfield_bounds(),
+        world.playfield_size_height(),
+        world.object_placement_scope_depth(),
+        &world.substrate.occupancy,
+        &mut world.substrate.entities,
+        &mut world.substrate.discovery_follow_ups,
+        &world.interner,
+        &world.session,
+        &mut world.fog,
+        &world.house_alliances,
+        &mut world.houses,
+        &world.reveal_viewers,
+        &world.path_grid,
+        world.resolved_terrain.as_ref(),
+        &mut world.dirty_cells,
+        &mut world.power_states,
+        &world.trigger_runtime,
+        1,
+        context.reborrow(),
+    );
     assert_cache(&world, &native["nested"][0]["after"]);
     assert!(
         world
@@ -2129,7 +2311,28 @@ fn source_release_and_zero_sight_gate_preserve_original_cached_metadata() {
         .seldom
         .sight
         .stamp_type_sight(0);
-    world.update_object_sight_in_view(1, 0, None, &config, None, context);
+    update_object_sight_in_view(
+        world.object_placement_scope_depth(),
+        &world.substrate.occupancy,
+        &mut world.substrate.entities,
+        &mut world.substrate.discovery_follow_ups,
+        &world.interner,
+        &world.session,
+        &mut world.fog,
+        &world.house_alliances,
+        &mut world.houses,
+        &world.reveal_viewers,
+        world.resolved_terrain.as_ref(),
+        &mut world.dirty_cells,
+        &mut world.power_states,
+        &world.trigger_runtime,
+        1,
+        0,
+        None,
+        &config,
+        None,
+        context,
+    );
     assert_cache(&world, &native["after_sight0_gate"]);
     let restored: FogState =
         save_codec::deserialize(&save_codec::serialize(&world.fog).unwrap()).unwrap();
@@ -2177,13 +2380,78 @@ fn a_release_clears_a_retained_map_that_is_no_client() {
     *world.substrate.entities = store;
     *world.interner = ti();
     seat_fixture_clients(&mut world, &HouseAllianceMap::new(), &[soviet]);
-    assert_eq!(*world.fog_viewers(), [americans]);
+    assert_eq!(
+        *fog_viewers(&world.session, &world.houses, &world.reveal_viewers),
+        [americans]
+    );
     let config = default_config();
     let mut context = crate::sim::world::UninitContext::default();
-    world.update_object_sight_in_view(1, 0, None, &config, None, context.reborrow());
-    world.update_object_sight_in_view(1, 0, Some(soviet), &config, None, context.reborrow());
+    update_object_sight_in_view(
+        world.object_placement_scope_depth(),
+        &world.substrate.occupancy,
+        &mut world.substrate.entities,
+        &mut world.substrate.discovery_follow_ups,
+        &world.interner,
+        &world.session,
+        &mut world.fog,
+        &world.house_alliances,
+        &mut world.houses,
+        &world.reveal_viewers,
+        world.resolved_terrain.as_ref(),
+        &mut world.dirty_cells,
+        &mut world.power_states,
+        &world.trigger_runtime,
+        1,
+        0,
+        None,
+        &config,
+        None,
+        context.reborrow(),
+    );
+    update_object_sight_in_view(
+        world.object_placement_scope_depth(),
+        &world.substrate.occupancy,
+        &mut world.substrate.entities,
+        &mut world.substrate.discovery_follow_ups,
+        &world.interner,
+        &world.session,
+        &mut world.fog,
+        &world.house_alliances,
+        &mut world.houses,
+        &world.reveal_viewers,
+        world.resolved_terrain.as_ref(),
+        &mut world.dirty_cells,
+        &mut world.power_states,
+        &world.trigger_runtime,
+        1,
+        0,
+        Some(soviet),
+        &config,
+        None,
+        context.reborrow(),
+    );
     assert!(world.fog.source_sight_is_latched(1, soviet));
-    world.release_object_sight_with_context(1, context);
+    release_object_sight_with_context(
+        world.playfield_bounds(),
+        world.playfield_size_height(),
+        world.object_placement_scope_depth(),
+        &world.substrate.occupancy,
+        &mut world.substrate.entities,
+        &mut world.substrate.discovery_follow_ups,
+        &world.interner,
+        &world.session,
+        &mut world.fog,
+        &world.house_alliances,
+        &mut world.houses,
+        &world.reveal_viewers,
+        &world.path_grid,
+        world.resolved_terrain.as_ref(),
+        &mut world.dirty_cells,
+        &mut world.power_states,
+        &world.trigger_runtime,
+        1,
+        context,
+    );
     for viewer in [americans, soviet] {
         assert!(!world.fog.source_sight_is_latched(1, viewer), "{viewer:?}");
     }
@@ -2207,7 +2475,28 @@ fn a_computer_houses_sight_opens_no_map_of_its_own() {
     let config = default_config();
     let mut context = crate::sim::world::UninitContext::default();
     for id in [1, 2] {
-        world.update_object_sight_in_view(id, 0, None, &config, None, context.reborrow());
+        update_object_sight_in_view(
+            world.object_placement_scope_depth(),
+            &world.substrate.occupancy,
+            &mut world.substrate.entities,
+            &mut world.substrate.discovery_follow_ups,
+            &world.interner,
+            &world.session,
+            &mut world.fog,
+            &world.house_alliances,
+            &mut world.houses,
+            &world.reveal_viewers,
+            world.resolved_terrain.as_ref(),
+            &mut world.dirty_cells,
+            &mut world.power_states,
+            &world.trigger_runtime,
+            id,
+            0,
+            None,
+            &config,
+            None,
+            context.reborrow(),
+        );
     }
     assert!(world.fog.is_cell_revealed(americans, 10, 10));
     assert!(!world.fog.is_cell_revealed(americans, 20, 20));

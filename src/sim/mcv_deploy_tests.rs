@@ -3,8 +3,13 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::NavTargetRef;
+use crate::sim::deploy::can_deploy_slash_unload;
+#[cfg(test)]
+use crate::sim::ext_modules::claim_for_test;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::movement::FacingClass;
 use crate::sim::world::TickResult;
+use crate::sim::world::install_session_admission;
 
 fn fixture(kind: &str, facing: u8, rot: u8, deploy_facing: u8) -> (Simulation, RuleSet, u64) {
     fixture_with_sound(kind, facing, rot, deploy_facing, None)
@@ -488,7 +493,13 @@ fn continuation_result_and_rotation_edge_match_original_blocks() {
             .set_handler_state(if kind == "initial" { 1 } else { 2 });
         if kind == "initial" {
             finish_initial_attempt(
-                &mut sim,
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.ext_modules,
                 id,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
             );
@@ -918,7 +929,20 @@ fn deploy_admission_matches_the_original_rows() {
         unit.unit_death_counter
             .set_for_test(int(&row["death_frame"]));
         let allowed = row["result"]["allowed"].as_bool().unwrap();
-        assert_eq!(sim.can_deploy_slash_unload(id, &rules), allowed, "{row}");
+        assert_eq!(
+            can_deploy_slash_unload(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                id,
+                &rules
+            ),
+            allowed,
+            "{row}"
+        );
         if row["entry"] == "unit_deploy" && !allowed {
             let unit = sim.substrate.entities.get_mut(id).unwrap();
             unit.seldom.mcv_deploy_pending.set_for_test(true);
@@ -1050,7 +1074,7 @@ fn mcv_deploy_hunt_follows_admitted_rules_and_house_control() {
         (campaign, campaign_managed_base, true, false),
     ] {
         let (mut sim, rules, id) = house_fixture(false, BUILDABLE);
-        sim.install_session_admission(mode, None, policy);
+        install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, policy);
         let owner = sim.interner.get("Americans").unwrap();
         sim.houses
             .get_mut(&owner)
@@ -1060,7 +1084,17 @@ fn mcv_deploy_hunt_follows_admitted_rules_and_house_control() {
         sim.substrate
             .mission_assign_exact(id, MissionId::from_known(MissionType::Guard), 0)
             .unwrap();
-        ai_queue_hunt(&mut sim, id, &rules);
+        ai_queue_hunt(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ext_modules,
+            id,
+            &rules,
+        );
         let queued = |sim: &Simulation| sim.substrate.entities.get(id).unwrap().mission.queued();
         let hunt = MissionId::from_known(MissionType::Hunt);
         let guard = MissionId::from_known(MissionType::Guard);
@@ -1075,7 +1109,17 @@ fn mcv_deploy_hunt_follows_admitted_rules_and_house_control() {
             .unwrap()
             .mission
             .set_handler_state(1);
-        finish_initial_attempt(&mut sim, id, &rules);
+        finish_initial_attempt(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ext_modules,
+            id,
+            &rules,
+        );
         assert_eq!(queued(&sim), if hunts { hunt } else { guard });
         assert!(sim.scenario_rng.logical_state() == rng);
     }
@@ -1158,20 +1202,30 @@ fn a_computer_yard_deploy_sends_its_ground_force_to_the_base() {
         let origin = sim.houses[&owner].base_origin();
         let frame = sim.session.binary_frame();
         sim.session.set_binary_frame_for_test(deploy_frame);
-        let destination = sim
-            .nearby_passable_cell(
-                (i32::from(origin.0), i32::from(origin.1)),
-                crate::sim::find_nearby_cell::NearbyArgs::plain(
-                    crate::sim::find_nearby_cell::PassabilityArgs {
-                        speed_type: crate::rules::locomotor_type::SpeedType::Foot,
-                        required_zone_id: None,
-                        movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
-                        bridge_aware_zone: false,
-                    },
-                    crate::sim::find_nearby_cell::NearbyFootprint::new(4, 4),
-                ),
-            )
-            .map(|(x, y)| NavTargetRef::cell(x + 1, y + 1));
+        let destination = nearby_passable_cell(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            (i32::from(origin.0), i32::from(origin.1)),
+            crate::sim::find_nearby_cell::NearbyArgs::plain(
+                crate::sim::find_nearby_cell::PassabilityArgs {
+                    speed_type: crate::rules::locomotor_type::SpeedType::Foot,
+                    required_zone_id: None,
+                    movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+                    bridge_aware_zone: false,
+                },
+                crate::sim::find_nearby_cell::NearbyFootprint::new(4, 4),
+            ),
+        )
+        .map(|(x, y)| NavTargetRef::cell(x + 1, y + 1));
         sim.session.set_binary_frame_for_test(frame);
         let entity = |id| sim.substrate.entities.get(id).unwrap();
         let ordered = |id| {
@@ -1239,7 +1293,15 @@ fn a_computer_mcv_on_guard_unloads_when_its_house_has_a_yard() {
         .unwrap();
     let owner = sim.interner.get("Americans").unwrap();
     assert_eq!(sim.houses[&owner].build_const_order().len(), 1);
-    assert!(guard_queues_unload(&sim, id, &rules));
+    assert!(guard_queues_unload(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.ext_modules,
+        id,
+        &rules
+    ));
     for _ in 0..8 {
         tick(&mut sim, &rules, None);
     }
@@ -1782,13 +1844,35 @@ fn a_production_claim_takes_the_mcv_off_the_house_ai_hunt() {
     assert_eq!(queued(&sim), MissionId::NONE);
 
     assert_eq!(
-        sim.claim_for_test("Americans", vera20k_wasm_ext::DOMAIN_FORCES as u8, &rules),
+        claim_for_test(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.ext_modules,
+            sim.session.binary_frame(),
+            "Americans",
+            vera20k_wasm_ext::DOMAIN_FORCES as u8,
+            &rules
+        ),
         vera20k_wasm_ext::Status::Ok
     );
     assert_eq!(queued(&sim), MissionId::NONE, "Forces leaves the MCV be");
     let all = vera20k_wasm_ext::DOMAIN_ALL as u8;
     assert_eq!(
-        sim.claim_for_test("Americans", all, &rules),
+        claim_for_test(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.ext_modules,
+            sim.session.binary_frame(),
+            "Americans",
+            all,
+            &rules
+        ),
         vera20k_wasm_ext::Status::Ok
     );
     assert_eq!(queued(&sim), guard);
@@ -1802,6 +1886,16 @@ fn a_production_claim_takes_the_mcv_off_the_house_ai_hunt() {
         .unwrap()
         .mission
         .set_handler_state(1);
-    finish_initial_attempt(&mut sim, id, &rules);
+    finish_initial_attempt(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.ext_modules,
+        id,
+        &rules,
+    );
     assert_eq!(queued(&sim), guard);
 }

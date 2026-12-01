@@ -16,7 +16,7 @@ use std::sync::{
 };
 
 use super::wire::EventBatch;
-use super::wire::{ChannelList, Envelope, Match, MatchList, Session};
+use super::wire::{ChannelList, Envelope, MatchList, Session};
 use crate::ui::chat_translation::{ChatLanguage, ChatReply};
 use serde_json::Value;
 use serde_json::json;
@@ -362,10 +362,10 @@ pub(super) enum Response {
         message: Option<String>,
     },
     Channels(ChannelList),
-    /// The matches the player can watch, or `None` from a lobby from before
-    /// watching, which answers 404.
+    /// The running matches, or `None` from a lobby from before watching,
+    /// which answers 404.
     Matches {
-        list: Option<Vec<Match>>,
+        list: Option<MatchList>,
         refused_options: Option<u64>,
     },
     Event(Envelope),
@@ -1201,7 +1201,7 @@ macro_rules! serial_driver {
         output: &Sender<Response>,
     ) {
         let list = match result {
-            Ok(list) => Some(list.matches),
+            Ok(list) => Some(list),
             // A lobby from before watching has no watch list.
             Err(RequestFailure::Status(404)) => None,
             Err(error) => {

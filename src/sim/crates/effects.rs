@@ -12,20 +12,40 @@
 //! not exactly 1.0, so no object stacks the same bonus twice.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::spawn::spawn_named_anim;
 use crate::sim::combat::veterancy;
 use crate::sim::components::DriveCoord;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::position_world_coord;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::DamageNote;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::cell_grid;
 use crate::sim::world::display_layers::DisplayLayer;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF64Bits, distance_3d_leptons};
 
 /// Which `Techno` double a multiplier crate raises.
@@ -371,7 +391,7 @@ pub(super) fn apply_gas_crate(
         let receiver = sim.resolved_terrain.as_ref().map(|terrain| {
             crate::map::resolved_terrain::NativeCellQuery::canonical(terrain).lookup(target)
         });
-        let centre = super::pickup::crate_center(sim, target, receiver);
+        let centre = super::pickup::crate_center(sim.resolved_terrain.as_ref(), target, receiver);
         // CellClass::PickupCrate481A00 passes affectsTiberium=false at
         // 481E19/481E71 (original gamemd.exe); ordinary receivers still run.
         crate::sim::combat::world_receiver::apply_area_damage(
@@ -399,14 +419,17 @@ pub(super) fn apply_tiberium_crate(
     registry: &crate::rules::overlay_types::OverlayTypeRegistry,
     cell: (i16, i16),
     base: DriveCoord,
-    frame_effects: &mut FrameEffects<'_>,
 ) -> Result<(), crate::sim::crates::RuntimeOverlayError> {
     // `0x00481EAD..0x00481ED1`: `RandomRanged(0, Tiberiums.Count - 1)` picks
     // the ore type, and a drawn 1 clamps it to 0 (`cmp edi,1`/`jne`/`xor
     // edi,edi` at `0x00481ECC..0x00481ED1`) — both paths fall into the same
     // `IncreaseTiberium(type, 1)` at `0x00481ED3..0x00481ED8`, so the arm
     // never abandons on the draw.
-    let cell_grid = sim.cell_grid();
+    let cell_grid = crate::sim::world::cell_grid(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.resolved_terrain.as_ref(),
+    );
     let tiberium_count = rules.tiberium_types.len();
     if tiberium_count == 0 {
         // Unpinned defensive edge: with no registered ore type native would
@@ -440,7 +463,6 @@ pub(super) fn apply_tiberium_crate(
             (pickup_x, pickup_y),
             type_id,
             1,
-            frame_effects,
         )? {
             placed_cells.push(placement.cell());
         }
@@ -464,15 +486,9 @@ pub(super) fn apply_tiberium_crate(
                     .try_into()
                     .unwrap_or(u16::MAX),
             );
-            if let Some(placement) = crate::sim::tiberium::place_tiberium(
-                sim,
-                rules,
-                registry,
-                target,
-                type_id,
-                1,
-                frame_effects,
-            )? {
+            if let Some(placement) =
+                crate::sim::tiberium::place_tiberium(sim, rules, registry, target, type_id, 1)?
+            {
                 placed_cells.push(placement.cell());
             }
         }
@@ -534,7 +550,11 @@ pub(super) fn apply_explosion_crate(
         // one raw direction draw, no cell snap.
         let distance = sim.scenario_rng.next_range_i32_inclusive(0, 0x200);
         let (x, y) = crate::sim::combat::inviso_scatter::random_direction_coord(
-            sim.cell_grid(),
+            cell_grid(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.resolved_terrain.as_ref(),
+            ),
             &mut sim.scenario_rng,
             center.x,
             center.y,
@@ -561,8 +581,12 @@ pub(super) fn apply_explosion_crate(
         // construction). The same owners serve TAction42's DoExplosionAt.
         // `0x0048267D` passes the constant LandType 0 (Clear), so the
         // water-splash branch never fires here.
-        if let Some(effect) = crate::sim::combat::detonation_anim::effect(
-            sim,
+        if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
+            &mut sim.interner,
+            &mut sim.scenario_rng,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            &sim.lightning_storm,
             rules,
             warhead,
             amount,
@@ -571,7 +595,31 @@ pub(super) fn apply_explosion_crate(
             scattered,
             receipt.crit_active,
         ) {
-            crate::sim::world::damage_consequences::admit_explosion_effect(sim, rules, effect);
+            crate::sim::world::damage_consequences::admit_explosion_effect(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.houses,
+                &sim.effect_anims,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
+                rules,
+                effect,
+            );
         }
         sim.combat_light_requests
             .emit(crate::sim::combat::CombatLightRequest::Impact {
@@ -590,16 +638,35 @@ pub(super) fn apply_explosion_crate(
 /// picker's `ReceiveDamage(&buf, 0, FlameDamage, NULL, 1, 0, NULL)`, then one
 /// `Apply_area_damage(mid, ftol(magnitude), 0, FlameDamage, 1, 0)`. No RNG
 /// and no sound.
+///
+/// The picker's damage and the area damage are notes its caller commits on
+/// return, before the shared pickup anim (`0x004832F5`).
 pub(super) fn apply_napalm_crate(
-    sim: &mut Simulation,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
-    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     actor_id: u64,
     cell_center: DriveCoord,
     magnitude: NativeF64Bits,
-    frame_effects: &mut FrameEffects<'_>,
 ) {
-    let mid = sim.substrate.entities.get(actor_id).map(|entity| {
+    let mid = substrate.entities.get(actor_id).map(|entity| {
         let picker = position_world_coord(&entity.position);
         DriveCoord {
             x: cell_center.x.wrapping_add(picker.x) / 2,
@@ -614,7 +681,26 @@ pub(super) fn apply_napalm_crate(
     };
     if let Some(fire_anim) = rules.anim_type_runtime_key_by_index(0) {
         // `0x004827C9..0x004827E3`: AnimClass(type, &mid, 0, 1, 0x600, 0, 0).
-        sim.spawn_named_anim(
+        spawn_named_anim(
+            object_placement_scope_depth,
+            &mut *substrate,
+            &mut *interner,
+            &mut *terrain_objects,
+            ore_growth_config,
+            &mut *ore_growth_state,
+            session,
+            &mut *rng,
+            &mut *native_unique_ids_slot,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *resolved_terrain,
+            shared_cell_dummy,
+            &mut *overlay_grid,
+            &mut *smudge_grid_slot,
+            &mut *dirty_cells,
+            &mut *alpha_shapes,
             rules,
             &fire_anim,
             crate::sim::anim_class::AnimWorldCoord {
@@ -636,11 +722,10 @@ pub(super) fn apply_napalm_crate(
     else {
         return;
     };
-    let warhead_ref = sim.interner.intern(&warhead.id);
+    let warhead_ref = interner.intern(&warhead.id);
     let amount = magnitude_amount(magnitude);
-    sim.commit_direct_damage_receiver(
-        rules,
-        registry,
+    let notes = &mut substrate.call_follow_ups;
+    notes.damage(DamageNote::Object(
         crate::sim::combat::EntityDamageEvent::direct_receiver(
             actor_id,
             amount,
@@ -653,19 +738,13 @@ pub(super) fn apply_napalm_crate(
                 arg6: false,
             },
         ),
-        frame_effects,
-    );
-    crate::sim::combat::world_receiver::apply_area_damage(
-        sim,
-        rules,
-        registry,
-        crate::sim::projectile::ProjectileCoord::new(mid.x, mid.y, mid.z),
-        amount,
-        warhead,
-        true,
-        (crate::sim::combat::RAD_NO_ATTACKER, None, warhead_ref),
-        frame_effects,
-    );
+    ));
+    notes.damage(DamageNote::Area {
+        impact: crate::sim::projectile::ProjectileCoord::new(mid.x, mid.y, mid.z),
+        damage: amount,
+        affects_tiberium: true,
+        origin: (crate::sim::combat::RAD_NO_ATTACKER, None, warhead_ref),
+    });
 }
 
 /// The ICBM arm `0x00482CA1..0x00482D56`. `FindFirstOfAction(20)` at
@@ -675,7 +754,15 @@ pub(super) fn apply_napalm_crate(
 /// (`0x00482CC9..0x00482D07`; the matched index is discarded), then
 /// `Grant(1, 0, 0)` runs on the found type's own Super (`+0x98`,
 /// `0x00482D0D..0x00482D20`). No RNG and no sound.
-pub(super) fn apply_icbm_crate(sim: &mut Simulation, rules: &RuleSet, owner: InternedId) {
+pub(super) fn apply_icbm_crate(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    super_weapons: &mut SuperWeapons,
+    rules: &RuleSet,
+    owner: InternedId,
+) {
     // The House constructor holds one Super per registered type, so a
     // registered MultiMissile type is the scan's admission.
     if crate::sim::superweapon::super_types_with_type(rules, 0)
@@ -689,15 +776,15 @@ pub(super) fn apply_icbm_crate(sim: &mut Simulation, rules: &RuleSet, owner: Int
         // Unpinned: native dereferences the null type here (`0x00482D0D`).
         return;
     };
-    let Some(type_id) = sim.interner.get(type_name) else {
+    let Some(type_id) = interner.get(type_name) else {
         return;
     };
     crate::sim::superweapon::trigger_grant_super(
-        &sim.interner,
-        &sim.session,
-        &mut sim.substrate,
-        &sim.houses,
-        &mut sim.super_weapons,
+        interner,
+        session,
+        &mut *substrate,
+        houses,
+        &mut *super_weapons,
         rules,
         owner,
         type_id,
@@ -884,7 +971,18 @@ pub(super) fn place_unit_crate(
             // `0x0048231E..0x00482366` push `(cell, Type+0x67C, -1, 0, 0, 1,
             // 1, 0, 0, 0, 1, &0, 0, 0)`: the type's SpeedType, zone -1 and
             // MovementZone Normal in the NearbyLocation shape.
-            sim.nearby_passable_cell(
+            nearby_passable_cell(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.zone_grid.as_ref(),
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
                 (i32::from(rx), i32::from(ry)),
                 NearbyArgs::plain(
                     PassabilityArgs {

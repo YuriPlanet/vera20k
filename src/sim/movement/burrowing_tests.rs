@@ -4,6 +4,7 @@ use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 use crate::rules::retail_ini_fixture::{art_registry, retail_assets, retail_rules_and_art};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
+use crate::sim::movement::ground_pose::set_object_height;
 use crate::sim::world::FrameEffects;
 
 /// Unit741970 ->7447B0 (!S,U,!DB,!T) inserts a burrowable intermediate;
@@ -73,7 +74,31 @@ fn below_ground_drive_routes_through_burrowable_cell_then_resumes_object_target(
             rules.overlay_registry(),
         )
         .unwrap();
-    sim.set_object_height(mover, -1, &rules, &mut FrameEffects::default());
+    set_object_height(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.building_upgrade_art_names,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        mover,
+        -1,
+        &rules,
+        &mut FrameEffects::default(),
+    );
     assert_eq!(
         super::air_movement::current_fly_height(
             sim.substrate.entities.get(mover).unwrap(),

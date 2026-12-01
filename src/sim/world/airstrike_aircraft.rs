@@ -14,9 +14,11 @@ use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ground_pose;
+use crate::sim::world::fly_orders::aircraft_edge_cell;
 
 #[derive(Default)]
 pub(crate) struct AirstrikeAircraftSpawn {
@@ -67,7 +69,12 @@ impl Simulation {
             (house.authored_edge(), house.waypoint_edge())
         });
         let edge = super::edge_cell::Edge::authored_or_waypoint(authored, waypoint);
-        let Some(seed) = self.aircraft_edge_cell(edge) else {
+        let Some(seed) = aircraft_edge_cell(
+            self.playfield_bounds(),
+            &mut self.scenario_rng,
+            self.resolved_terrain.as_ref(),
+            edge,
+        ) else {
             return result;
         };
         for _ in 0..count {
@@ -87,20 +94,30 @@ impl Simulation {
                 .mark();
             //65E91C..65E94F: Winged, zone -1, Normal, bridge-zone false,
             //1x1, no height/occupation/overlay gate, bridges allowed.
-            let cell = self
-                .nearby_passable_cell(
-                    (i32::from(seed.0 as i16), i32::from(seed.1 as i16)),
-                    NearbyArgs::plain(
-                        PassabilityArgs {
-                            speed_type: SpeedType::Winged,
-                            required_zone_id: None,
-                            movement_zone: MovementZone::Normal,
-                            bridge_aware_zone: false,
-                        },
-                        NearbyFootprint::SINGLE,
-                    ),
-                )
-                .unwrap_or((0, 0));
+            let cell = nearby_passable_cell(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                self.zone_grid.as_ref(),
+                self.path_grid.as_deref(),
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                self.session.binary_frame(),
+                (i32::from(seed.0 as i16), i32::from(seed.1 as i16)),
+                NearbyArgs::plain(
+                    PassabilityArgs {
+                        speed_type: SpeedType::Winged,
+                        required_zone_id: None,
+                        movement_zone: MovementZone::Normal,
+                        bridge_aware_zone: false,
+                    },
+                    NearbyFootprint::SINGLE,
+                ),
+            )
+            .unwrap_or((0, 0));
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 self.substrate.entities.get_mut(plane).unwrap(),
                 MissionId::from_known(MissionType::Attack),

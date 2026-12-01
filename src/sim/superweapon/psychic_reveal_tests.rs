@@ -9,6 +9,7 @@ use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::superweapon::chronosphere_tests::{
     charge_super, click, retail_rules_binding, world_with,
 };
+use crate::sim::world::install_session_admission;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -71,7 +72,31 @@ fn the_launch_matches_native() {
             .unwrap()
             .is_ready = charged;
         OBSERVED.set(Some(Vec::new()));
-        let launched = launch(&mut sim, &rules, owner, target.0, target.1, sw_type);
+        let launched = launch(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.super_weapons,
+            &sim.trigger_runtime,
+            &rules,
+            owner,
+            target.0,
+            target.1,
+            sw_type,
+        );
         let observed = OBSERVED.take().unwrap();
         assert_eq!(launched, charged, "{row}");
 
@@ -245,12 +270,36 @@ fn ares_reveal_exclusions_follow_the_admitted_rules_in_network_play() {
         (local, local.stock_rule_policy(class), true),
     ] {
         let (rules, mut sim, owner) = ares_scene("3,3");
-        sim.install_session_admission(mode, class, policy);
+        install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, class, policy);
         // This direct launch omits the frame's fog-dimension update.
         *sim.fog = crate::sim::vision::FogState::new(64, 64);
         let sw_type = sim.interner.get(REVEAL).unwrap();
         let sw = rules.super_weapon(REVEAL).unwrap();
-        super::ares_launch(&mut sim, &rules, owner, sw_type, sw, (7, 29));
+        super::ares_launch(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.native_allocated_cell_cursor,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.super_weapons,
+            &sim.trigger_runtime,
+            &rules,
+            owner,
+            sw_type,
+            sw,
+            (7, 29),
+        );
 
         // With Size=(24,24), (7,29) is one of RevealHelper's excluded cells.
         assert_eq!(
