@@ -1093,8 +1093,7 @@ pub fn capture_effective_count(
 ) -> Option<i32> {
     entities
         .get(controller_id)?
-        .capture_manager
-        .as_deref()
+        .capture_manager()
         .map(CaptureManagerState::count)
 }
 

@@ -428,7 +428,7 @@ pub fn bomb_seen_by(
 ) -> bool {
     entities
         .get(carrier)
-        .and_then(|entity| entity.bomb.as_ref())
+        .and_then(|entity| entity.bomb())
         .is_some_and(|bomb| bomb.seen_by & house_bit(&houses.order(), house) != 0)
 }
 
@@ -444,7 +444,7 @@ impl Simulation {
 /// carries a bomb out of limbo (`0x00438C84..0x00438CFE`); `None` stops it.
 pub fn bomb_ticking_coord(entities: &EntityStore, carrier: u64) -> Option<AnimWorldCoord> {
     let entity = entities.get(carrier)?;
-    (entity.bomb.is_some() && !entity.lifecycle.in_limbo())
+    (entity.bomb().is_some() && !entity.lifecycle.in_limbo())
         .then(|| Simulation::movement_sound_world(entity))
 }
 
@@ -459,12 +459,7 @@ impl Simulation {
 /// The cue captured by this bomb at attach. `BombListClass::UpdateAll`
 /// reads the retained `+0x50` at `0x00438C7C`, including after a load.
 pub fn bomb_ticking_sound(entities: &EntityStore, carrier: u64) -> Option<&str> {
-    entities
-        .get(carrier)?
-        .bomb
-        .as_ref()?
-        .ticking_sound
-        .as_deref()
+    entities.get(carrier)?.bomb()?.ticking_sound.as_deref()
 }
 
 impl Simulation {
@@ -491,8 +486,7 @@ impl Simulation {
             };
             if entity.lifecycle.in_limbo()
                 && entity
-                    .bomb
-                    .as_ref()
+                    .bomb()
                     .is_some_and(|bomb| bomb.ticking_sound.is_some())
             {
                 sound_events.emit(SimSoundEvent::AnimationStopped {
@@ -832,9 +826,7 @@ pub fn bomb_detachable(
     rules: &RuleSet,
 ) -> bool {
     if rules.ares_form()
-        && let Some(bomb) = entities
-            .get(carrier)
-            .and_then(|entity| entity.bomb.as_ref())
+        && let Some(bomb) = entities.get(carrier).and_then(|entity| entity.bomb())
     {
         return bomb.ares_settings(interner, rules).detachable;
     }
@@ -876,7 +868,7 @@ pub fn bomb_clock_frame(
     if rules.ares_form() {
         bomb_clock(entities, interner, carrier, rules)?.frame(frame, frames)
     } else {
-        let bomb = entities.get(carrier)?.bomb.as_ref()?;
+        let bomb = entities.get(carrier)?.bomb()?;
         bomb.clock_frame(
             frame,
             rules.combat_damage.ivan_timed_delay,
@@ -901,7 +893,7 @@ pub fn bomb_clock(
     carrier: u64,
     rules: &RuleSet,
 ) -> Option<BombClock> {
-    let bomb = entities.get(carrier)?.bomb.as_ref()?;
+    let bomb = entities.get(carrier)?.bomb()?;
     let settings = bomb.ares_settings(interner, rules);
     Some(BombClock {
         start_frame: bomb.start_frame,
@@ -935,7 +927,7 @@ pub fn bomb_images<'r>(
 ) -> &'r [String] {
     entities
         .get(carrier)
-        .and_then(|entity| entity.bomb.as_ref())
+        .and_then(|entity| entity.bomb())
         .map_or(&[], |bomb| &bomb.ares_settings(interner, rules).image)
 }
 
@@ -958,7 +950,7 @@ impl Simulation {
             .substrate
             .entities
             .get(carrier)
-            .and_then(|entity| entity.bomb.as_ref())
+            .and_then(|entity| entity.bomb())
             .is_some_and(|bomb| bomb.ares_settings(&self.interner, rules).detonate_on_sell);
         if sells {
             self.bomb_detonate(carrier, rules, overlay_registry, frame_effects);
@@ -1129,8 +1121,7 @@ impl Simulation {
             return false;
         };
         let expired = entity
-            .bomb
-            .as_ref()
+            .bomb()
             .is_some_and(|bomb| bomb.expired(self.session.binary_frame() as i32));
         if !expired || entity.lifecycle.in_limbo() {
             return false;
@@ -1186,10 +1177,7 @@ pub fn bomb_detonate_action(
     carrier: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(bomb) = entities
-        .get(carrier)
-        .and_then(|entity| entity.bomb.as_ref())
-    else {
+    let Some(bomb) = entities.get(carrier).and_then(|entity| entity.bomb()) else {
         return false;
     };
     let combat = &rules.combat_damage;
@@ -1230,7 +1218,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(carrier) else {
             return false;
         };
-        let armed = entity.bomb.is_some();
+        let armed = entity.bomb().is_some();
         self.planning_detach_actor(carrier);
         if !armed {
             return false;

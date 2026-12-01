@@ -523,9 +523,9 @@ impl<'a> FireSubject<'a> {
                             EntityCategory::Aircraft => FireTargetKind::Aircraft,
                             EntityCategory::Structure => FireTargetKind::Building,
                         },
-                        bomb: entity.bomb.is_some(),
+                        bomb: entity.bomb().is_some(),
                         bomb_fixed: self.rules.ares()
-                            && entity.bomb.is_some()
+                            && entity.bomb().is_some()
                             && !bomb_detachable(
                                 self.entities,
                                 self.interner,

@@ -1333,10 +1333,7 @@ fn ares_spread_target(
                 .filter(|member| {
                     counted(entity_store, member, |entity| {
                         hostile_and_low(interner, alliances, rules, terrain, owner, entity)
-                            && !entity
-                                .cloak
-                                .as_ref()
-                                .is_some_and(|cloak| cloak.is_fully_cloaked())
+                            && !entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
                             && (genetic
                                 || can_be_perma_mind_controlled(
                                     entity_store,
@@ -1458,10 +1455,7 @@ fn rally_entry(
                 terrain,
                 None,
             ),
-        cloaked: entity
-            .cloak
-            .as_ref()
-            .is_some_and(|cloak| cloak.is_fully_cloaked())
+        cloaked: entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
             || entity.building_cloak_stage() == 15,
     }
 }

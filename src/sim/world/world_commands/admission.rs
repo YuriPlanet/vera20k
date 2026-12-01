@@ -631,7 +631,7 @@ fn resolve_native_command_subject(
         crate::sim::command::DETONATE_OPCODE => crate::sim::command::DetonateRecord::decode(record)
             .and_then(|event| u64::try_from(event.entity_id).ok())
             .and_then(|id| entities.get(id))
-            .map_or(CommandSubject::Local, |entity| match &entity.bomb {
+            .map_or(CommandSubject::Local, |entity| match entity.bomb() {
                 Some(bomb) => CommandSubject::House(bomb.house(), Tactical),
                 None => CommandSubject::House(entity.owner(), PrimaryHouse),
             }),

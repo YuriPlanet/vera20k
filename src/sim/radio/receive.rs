@@ -629,8 +629,7 @@ pub(crate) fn can_load(
         };
         if class_refused
             || unit
-                .capture_manager
-                .as_ref()
+                .capture_manager()
                 .is_some_and(|manager| manager.has_any())
         {
             return CanLoad::Answer(RadioResponse::Negatory);
@@ -687,8 +686,7 @@ pub(crate) fn can_load(
         // only captives/mind-controlled are refused. On the RA2 profile drop
         // the Ammo==0 refusal. YR keeps the finite-count contract unchanged.
         let refused = unit
-            .capture_manager
-            .as_ref()
+            .capture_manager()
             .is_some_and(|manager| manager.has_any())
             || unit.seldom.mind_control.is_mind_controlled()
             || (!rules.ra2() && building.ammo().map_or(0, |ammo| ammo.current()) == 0);
@@ -704,8 +702,7 @@ pub(crate) fn can_load(
     // refused just as they are at the Hospital.
     if building_type.armory() && unit.category() == EntityCategory::Infantry {
         let refused = unit
-            .capture_manager
-            .as_ref()
+            .capture_manager()
             .is_some_and(|manager| manager.has_any())
             || unit.seldom.mind_control.is_mind_controlled()
             || crate::sim::docking::armory::promotions_remaining(building) <= 0;
@@ -1777,8 +1774,7 @@ pub(crate) fn unit_can_enter_radio(
         || passenger.seldom.mind_control.is_mind_controlled()
         || passenger.parasite.eater().is_some()
         || passenger
-            .capture_manager
-            .as_ref()
+            .capture_manager()
             .is_some_and(|manager| manager.has_any())
     {
         return RadioResponse::None;

@@ -1585,8 +1585,7 @@ pub(crate) fn techno_original_owner(entities: &EntityStore, id: u64) -> Option<I
     if let Some(controller) = entity.seldom.mind_control.controller() {
         entities
             .get(controller)?
-            .capture_manager
-            .as_ref()?
+            .capture_manager()?
             .original_owner(id)
     } else if entity.seldom.mind_control.house_controller().is_some() {
         entity.seldom.mind_control.house_original_owner()

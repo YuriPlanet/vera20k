@@ -299,11 +299,7 @@ impl ActionHeld {
 }
 
 pub(super) fn held_anim_hidden(entity: &crate::sim::game_entity::GameEntity) -> bool {
-    entity.lifecycle.in_limbo()
-        || entity
-            .cloak
-            .as_ref()
-            .is_some_and(|cloak| cloak.is_fully_cloaked())
+    entity.lifecycle.in_limbo() || entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
 }
 
 impl Simulation {

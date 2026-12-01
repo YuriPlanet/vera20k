@@ -391,12 +391,12 @@ pub struct GameEntity {
     miner: Option<Box<Miner>>,
     /// `SlaveManagerClass` of an `Enslaves=` master (`TechnoClass+0x2D8`).
     #[serde(default)]
-    pub(crate) slave_manager: Option<Box<crate::sim::slave_manager::SlaveManager>>,
+    slave_manager: Option<Box<crate::sim::slave_manager::SlaveManager>>,
     /// The cloak state, progress and timers, a [`CloakRuntime`] that
     /// `sim::cloak_disguise` owns; the cloak AI installs it for a cloakable
     /// object.
     #[serde(default)]
-    pub(crate) cloak: Option<Box<CloakRuntime>>,
+    cloak: Option<Box<CloakRuntime>>,
     /// Instance stealth grant; sim::cloak_disguise owns its mutations.
     #[serde(default)]
     pub(crate) stealth_ability: StealthAbility,
@@ -409,12 +409,12 @@ pub struct GameEntity {
     /// `ObjectSubstrate::capture_managers` owns the authoritative record; this
     /// cache preserves the existing save wire layout and is rebuilt on load.
     #[serde(default)]
-    pub(crate) capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
+    capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
     /// Spawn-manager pool carried by a `Spawns=` parent (V3 Launcher,
     /// Dreadnought, Boomer, Aircraft Carrier, Destroyer). Mirrors the native
     /// `TechnoClass+0x2D0` manager pointer: present iff `Spawns=` resolved.
     #[serde(default)]
-    pub(crate) spawn_manager: Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
+    spawn_manager: Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
     /// Object-level fall state, shared by Paradrop and DropAsBomb.
     #[serde(default)]
     fall: ObjectFallState,
@@ -443,7 +443,7 @@ pub struct GameEntity {
     /// owns the authoritative record; this cache preserves the existing save
     /// wire layout and is rebuilt into the list on load.
     #[serde(default)]
-    pub(crate) bomb: Option<Box<crate::sim::bomb::Bomb>>,
+    bomb: Option<Box<crate::sim::bomb::Bomb>>,
     /// Psychedelic/chaos runtime, separate from reversible mind control: a
     /// [`BerserkState`] that `combat::receiver_health` owns.
     ///

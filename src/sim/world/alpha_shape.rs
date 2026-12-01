@@ -595,10 +595,7 @@ fn alpha_shape_withheld(
     };
     if entity.in_limbo()
         || entity.deactivated.is_offline()
-        || entity
-            .cloak
-            .as_ref()
-            .is_some_and(|cloak| cloak.state() == 2)
+        || entity.cloak().is_some_and(|cloak| cloak.state() == 2)
         || crate::sim::movement::air_movement::current_fly_height(entity, terrain) < -10
     {
         return true;

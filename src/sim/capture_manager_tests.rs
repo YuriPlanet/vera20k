@@ -448,8 +448,7 @@ fn capture_takes_the_target_and_records_its_house() {
         .entities
         .get(yuri)
         .unwrap()
-        .capture_manager
-        .as_ref()
+        .capture_manager()
         .unwrap();
     assert_eq!(manager.victims().collect::<Vec<_>>(), [gi]);
     assert_eq!(
@@ -920,8 +919,7 @@ fn can_capture_gates() {
         .entities
         .get(tower)
         .unwrap()
-        .capture_manager
-        .as_ref()
+        .capture_manager()
         .unwrap();
     assert!(manager.is_full(manager.count()));
     assert!(
@@ -1720,14 +1718,8 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
         let mind = world
             .spawn_object("MIND", "Americans", 8, 8, 128, &rules)
             .unwrap();
-        let manager = world
-            .substrate
-            .entities
-            .get_mut(mind)
-            .unwrap()
-            .capture_manager
-            .as_mut()
-            .unwrap();
+        let entity = world.substrate.entities.get_mut(mind).unwrap();
+        let manager = entity.capture_manager_mut().unwrap();
         assert_eq!(json!(manager.max_control), row["context"]["manager_max"]);
         assert_eq!(
             json!(u8::from(manager.infinite)),
@@ -1914,8 +1906,7 @@ fn overload_pip_counter_obeys_finite_and_non_damaging_update_gates() {
             .entities
             .get(controller)
             .unwrap()
-            .capture_manager
-            .as_ref()
+            .capture_manager()
             .unwrap();
         assert_eq!(
             manager.overload_pip_countdown, expected_counter,
@@ -1978,8 +1969,7 @@ fn mind_control_state_round_trips_and_is_hashed() {
         .entities
         .get(yuri)
         .unwrap()
-        .capture_manager
-        .as_ref()
+        .capture_manager()
         .unwrap();
     assert_eq!(manager.original_owner(gi), Some(americans));
     assert_eq!(
@@ -1995,25 +1985,15 @@ fn mind_control_state_round_trips_and_is_hashed() {
     assert!(entity.seldom.mind_control.ring_anim.is_some());
 
     let linked = restored.state_hash();
-    restored
-        .substrate
-        .entities
-        .get_mut(yuri)
-        .unwrap()
-        .capture_manager
-        .as_mut()
-        .unwrap()
-        .overload_pip_countdown = 4;
+    {
+        let entity = restored.substrate.entities.get_mut(yuri).unwrap();
+        entity.capture_manager_mut().unwrap().overload_pip_countdown = 4;
+    }
     assert_ne!(restored.state_hash(), linked, "the pip countdown is hashed");
-    restored
-        .substrate
-        .entities
-        .get_mut(yuri)
-        .unwrap()
-        .capture_manager
-        .as_mut()
-        .unwrap()
-        .overload_pip_countdown = 5;
+    {
+        let entity = restored.substrate.entities.get_mut(yuri).unwrap();
+        entity.capture_manager_mut().unwrap().overload_pip_countdown = 5;
+    }
     assert_eq!(restored.state_hash(), linked);
     restored
         .substrate
@@ -2031,15 +2011,8 @@ fn mind_control_state_round_trips_and_is_hashed() {
         .seldom
         .mind_control = MindControlLink::controlled_by_for_test(yuri);
     let without_ring = restored.state_hash();
-    restored
-        .substrate
-        .entities
-        .get_mut(yuri)
-        .unwrap()
-        .capture_manager
-        .as_mut()
-        .unwrap()
-        .pointer_expired(gi);
+    let entity = restored.substrate.entities.get_mut(yuri).unwrap();
+    entity.capture_manager_mut().unwrap().pointer_expired(gi);
     assert_ne!(restored.state_hash(), without_ring, "the nodes are hashed");
 }
 
@@ -2697,24 +2670,14 @@ fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
     let attach_countdown = fuse_visits % cycle;
     for _ in 0..=cycle {
         let controller = scene.simulation().entities().get(mind).unwrap();
-        if controller
-            .capture_manager
-            .as_ref()
-            .unwrap()
-            .overload_countdown
-            == attach_countdown
-        {
+        if controller.capture_manager().unwrap().overload_countdown == attach_countdown {
             break;
         }
         scene.step();
     }
     let controller = scene.simulation().entities().get(mind).unwrap();
     assert_eq!(
-        controller
-            .capture_manager
-            .as_ref()
-            .unwrap()
-            .overload_countdown,
+        controller.capture_manager().unwrap().overload_countdown,
         attach_countdown
     );
     let ivan = scene
@@ -2743,14 +2706,7 @@ fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
             .unwrap()
             .expired(sim.session.binary_frame() as i32);
         if expired {
-            assert_eq!(
-                controller
-                    .capture_manager
-                    .as_ref()
-                    .unwrap()
-                    .overload_countdown,
-                0
-            );
+            assert_eq!(controller.capture_manager().unwrap().overload_countdown, 0);
             assert!(controller.health.current() <= rules.combat_damage.ivan_damage);
             let before = spark_ids(&scene);
             scene.step();
@@ -3311,8 +3267,7 @@ fn mind_control_ignore_size_false_drives_the_overload_count() {
             .entities
             .get(mind)
             .unwrap()
-            .capture_manager
-            .as_ref()
+            .capture_manager()
             .unwrap();
         assert_eq!(manager.overload_pip_state(4), Some(false));
     }
