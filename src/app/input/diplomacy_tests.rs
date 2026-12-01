@@ -423,3 +423,99 @@ fn human_rows_enable_allies_until_the_local_player_is_inactive() {
             .checked
     );
 }
+
+/// Retail layering through the production reader: RULESMD says
+/// `AlliesAllowed=no`, the Battle mode INI lays `yes` over it and Free For
+/// All keeps `no`; the ten playable countries carry Multiplay, the special
+/// Houses do not.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn retail_allies_allowed_layers_by_mode_and_rows_take_the_playable_countries() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    let Some((root, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
+        return;
+    };
+    let layered = |mode: Option<&str>| {
+        let mut layers = RulesLayerStack::new(root.clone());
+        if let Some(mode) = mode {
+            layers.push(
+                RulesLayerKind::GameMode,
+                crate::rules::retail_ini_fixture::retail_ini(mode).expect(mode),
+            );
+        }
+        RuleSet::from_processed_rules(&layers.process_with_fixed_art(&art).unwrap()).unwrap()
+    };
+    assert!(!layered(None).general.allies_allowed);
+    assert!(layered(Some("mpbattlemd.ini")).general.allies_allowed);
+    assert!(!layered(Some("mpfreeforallmd.ini")).general.allies_allowed);
+    // AllyChangeAllowed: RULESMD yes, kept by Battle; Team Game says no, so
+    // both ALLY producers refuse there (0x00731877, 0x00731989).
+    assert!(layered(None).general.ally_change_allowed);
+    assert!(layered(Some("mpbattlemd.ini")).general.ally_change_allowed);
+    let team = layered(Some("mpteammd.ini"));
+    assert!(team.general.allies_allowed && !team.general.ally_change_allowed);
+    let rules = layered(Some("mpbattlemd.ini"));
+    for country in [
+        "Americans",
+        "Alliance",
+        "French",
+        "Germans",
+        "British",
+        "Africans",
+        "Arabs",
+        "Confederation",
+        "Russians",
+        "YuriCountry",
+    ] {
+        assert!(rules.country_multiplay(country), "{country}");
+    }
+    for country in ["Neutral", "Special"] {
+        assert!(!rules.country_multiplay(country), "{country}");
+    }
+    // The insignia follow the HouseType index: Americans 0 .. YuriCountry 9.
+    assert_eq!(
+        rules.country_index("Americans").map(|index| index.0),
+        Some(0)
+    );
+    assert_eq!(
+        rules.country_index("YuriCountry").map(|index| index.0),
+        Some(9)
+    );
+}
+
+/// State_Machine 0x0048C8C6: outside campaign a House flagged to die (or
+/// won, or lost) opens no modal, nor does an undefeated one once the latch
+/// is clear; campaign skips the test.
+#[test]
+fn state_machine_refuses_modals_once_the_local_house_is_flagged() {
+    let mut fixture = fixture();
+    let player = fixture.player;
+    let house = |fixture: &Fixture| fixture.sim.houses().get(&player).cloned();
+    let live = house(&fixture);
+    assert_eq!(
+        App::state_machine_admission(true, true, live.as_ref()),
+        Some(true)
+    );
+    // A confirmed Abort cleared the latch: refused until defeated, and a
+    // defeated House relatches it.
+    assert_eq!(
+        App::state_machine_admission(true, false, live.as_ref()),
+        None
+    );
+    let mut defeated = live.clone().unwrap();
+    defeated.set_is_defeated_for_test(true);
+    assert_eq!(
+        App::state_machine_admission(true, false, Some(&defeated)),
+        Some(true)
+    );
+    assert!(fixture.sim.flag_house_to_die(player));
+    let flagged = house(&fixture);
+    assert_eq!(
+        App::state_machine_admission(true, true, flagged.as_ref()),
+        None
+    );
+    assert_eq!(
+        App::state_machine_admission(false, false, flagged.as_ref()),
+        Some(false)
+    );
+}

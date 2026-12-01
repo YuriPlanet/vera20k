@@ -411,6 +411,11 @@ fn building_crew_keeps_distinct_native_caller_placement_and_rng() {
     assert_eq!(entity.sub_cell(), Some(4));
 }
 
+fn type_name(sim: &Simulation, id: u64) -> String {
+    let entity = sim.substrate.entities.get(id).expect("entity");
+    sim.interner.resolve(entity.type_ref()).to_string()
+}
+
 /// Original44307A..443080 suppresses each survivor roll while House1F6
 /// is pending, but the443292 suffix still visits every foundation cell.
 #[test]
@@ -524,6 +529,45 @@ const ORDINARY: ReceiverCallFlags = ReceiverCallFlags {
     ignore_defenses: false,
     arg6: false,
 };
+
+/// The production rules reader and death receiver must use each side's
+/// `*Crew=` name, rather than the stock E1/E2/INIT assignment. Reusing the
+/// fixture's registered infantry types keeps this test about the binding.
+// Ares GetCrew1004C780 reads HouseType SideIndex (+BC), which this fixture's
+// undeclared countries leave at -1, and returns the Technician.
+#[test]
+fn renamed_general_crew_types_spawn_through_the_building_death_receiver() {
+    let renamed = RULES
+        .replace("AlliedCrew=E1", "AlliedCrew=E2")
+        .replace("SovietCrew=E2", "SovietCrew=INIT")
+        .replace("ThirdCrew=INIT", "ThirdCrew=E1");
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(&renamed),
+        &IniFile::from_str(ART),
+    )
+    .expect("renamed crew rules");
+
+    for (owner, expected) in [
+        ("Americans", "E2"),
+        ("Russians", "INIT"),
+        ("YuriCountry", "E1"),
+    ] {
+        let mut spawned = 0;
+        for seed in 1..=8 {
+            let mut sim = sim_with_houses(seed);
+            let plant = spawn(&mut sim, &rules, "GAPOWR", owner, 10, 10);
+            let before = sim.substrate.entities.keys_sorted();
+            kill(&mut sim, &rules, plant, ORDINARY);
+            for id in new_ids(&sim, &before) {
+                let crewman = sim.substrate.entities.get(id).unwrap();
+                assert_eq!(crewman.category(), EntityCategory::Infantry);
+                assert_eq!(type_name(&sim, id), expected, "owner {owner}, seed {seed}");
+                spawned += 1;
+            }
+        }
+        assert!(spawned > 0, "no {owner} crew reached the receiver");
+    }
+}
 
 /// A dying unit's passenger must be able to enter its cell, so these
 /// fixtures stand on the flat arena map.

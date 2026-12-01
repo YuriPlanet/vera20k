@@ -1439,6 +1439,15 @@ impl FogState {
         &self.alternate_sight_admissions
     }
 
+    /// Every alternate (`RevealToAll=`) admission, for fixtures that edit
+    /// them.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn alternate_sight_admissions_mut_for_test(
+        &mut self,
+    ) -> &mut BTreeMap<(u64, InternedId), SightAdmission> {
+        &mut self.alternate_sight_admissions
+    }
+
     /// Mark each tracked map's cleared cells ([`TrackedCells::cleared`]) that
     /// a retained footprint covers, after the frame pass's sources, as the
     /// pass's marks of every retained footprint would on an untracked map.

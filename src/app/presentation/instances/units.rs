@@ -3707,6 +3707,7 @@ pub(super) fn house_color_to_remap_row(hc: HouseColorIndex) -> u32 {
 mod tests {
     use super::*;
     use crate::app::presentation::frame::ObjectRecord;
+    use crate::render::unit_atlas::PoseTilt;
     use crate::rules::locomotor_type::LocomotorKind;
     use crate::sim::game_entity::GameEntity;
     use crate::sim::movement::locomotor::LocomotorState;
@@ -3919,6 +3920,60 @@ mod tests {
             compared += 1;
         }
         assert_eq!(compared, 4);
+    }
+
+    /// A missile draws its plain facing while CurrentPitch is zero and Rocket
+    /// Draw_Matrix's pitched pose once Move_To sets it, in any band and ahead
+    /// of the turret split.
+    #[test]
+    fn a_rocket_takes_its_pitched_pose_once_move_to_sets_its_pitch() {
+        use crate::rules::missile_spawn::MissileSpawnRules;
+        use crate::sim::components::DriveCoord;
+        use crate::sim::movement::rocket_movement::move_to;
+        let blocks = MissileSpawnRules::default();
+        let destination = DriveCoord {
+            x: 2560,
+            y: 0,
+            z: 0,
+        };
+        let launched = |block| {
+            let mut entity = GameEntity::test_default(1, "V3ROCKET", "Russians", 0, 0);
+            entity.set_category_for_test(EntityCategory::Aircraft);
+            let mut locomotor = LocomotorState::for_test_kind(LocomotorKind::Rocket);
+            let rocket = locomotor.rocket_runtime_mut().expect("a Rocket payload");
+            assert_eq!(rocket.draw_pitch().to_bits(), 0);
+            move_to(rocket, block, destination, 0);
+            entity.locomotor = Some(locomotor);
+            entity
+        };
+        // The constructor's V3 block starts at PitchInitial 0.
+        let level = launched(&blocks.v3);
+        assert_eq!(
+            body_draw(
+                &ObjectRecord::of_test(&level),
+                EntityDrawBand::Top,
+                false,
+                false
+            ),
+            BodyDraw::Composite
+        );
+        // Its CMisl block starts vertical: PitchInitial 1 quarter turn.
+        let raised = launched(&blocks.cmisl);
+        let pitch = raised
+            .locomotor
+            .as_ref()
+            .and_then(|locomotor| locomotor.rocket_runtime())
+            .map(|rocket| rocket.draw_pitch())
+            .unwrap();
+        assert!((pitch - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        for band in [EntityDrawBand::Top, EntityDrawBand::Ground] {
+            for turret_parts in [false, true] {
+                assert_eq!(
+                    body_draw(&ObjectRecord::of_test(&raised), band, false, turret_parts),
+                    BodyDraw::Pose(PoseTilt::Rocket(pitch))
+                );
+            }
+        }
     }
 
     #[test]

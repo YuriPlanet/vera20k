@@ -963,3 +963,55 @@ fn unload_matches_the_original() {
         team.check(row, case, false);
     }
 }
+
+/// Action 9 against the `deploy` rows (`0x006ED4D0`): the join-up, a
+/// `DeploysInto=` unit's Unload test, its placement question with its own
+/// cell as the origin, then the site flush for its house or the orders, the
+/// simple and infantry deployers' Unload orders, and the completion. Each
+/// member Mark lifted is put back in its cell. The rows' placement answers
+/// hold here by the `BD` beside a refused member; Flush_For_Placement is a
+/// recording stub in the oracle, and that building ends its scan here.
+#[test]
+fn deploy_matches_the_original() {
+    for (case, row) in oracle_rows("deploy").iter().enumerate() {
+        let mut team = OracleTeam::new(row, 9);
+        team.sim
+            .team_action_deploy(team.team, &team.rules, None, &mut FrameEffects::default());
+        team.check(row, case, false);
+        let owner = team.sim.interner.get("Russians");
+        for event in row["events"].as_array().unwrap() {
+            let kind = event[0].as_str().unwrap();
+            if !matches!(kind, "mark" | "can_place" | "flush") {
+                continue;
+            }
+            let index = usize::try_from(event[1].as_u64().unwrap()).unwrap();
+            let id = team.members[index];
+            let entity = team.sim.substrate.entities.get(id).unwrap();
+            let at = format!("case {case} member {index}");
+            let cell = [
+                i64::from(entity.position.rx()),
+                i64::from(entity.position.ry()),
+            ];
+            match kind {
+                "mark" => assert!(
+                    entity.lifecycle.cell_marked()
+                        && team.sim.substrate.occupancy.contains_entity(
+                            entity.position.rx(),
+                            entity.position.ry(),
+                            id
+                        ),
+                    "{at}: put back"
+                ),
+                "can_place" => {
+                    assert_eq!(event[2], serde_json::json!(cell), "{at}: origin");
+                    assert_eq!(int(&event[3]), 0, "{at}: for no house");
+                }
+                _ => {
+                    assert_eq!(event[2], serde_json::json!(cell), "{at}: flush origin");
+                    assert_eq!(event[3], "house", "{at}: flushed for its house");
+                    assert_eq!(Some(entity.owner()), owner, "{at}: its house");
+                }
+            }
+        }
+    }
+}

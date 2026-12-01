@@ -1308,6 +1308,33 @@ mod tests {
     }
 
     #[test]
+    fn a_24_bit_pcx_loads_only_with_phobos() {
+        // 2x1 in three RLE planes: magenta, then a colour. `C1 FF` is a
+        // one-byte run; a literal FF would read as a run marker.
+        let mut bytes = vec![0u8; 128];
+        bytes[0] = 0x0a;
+        bytes[2] = 1;
+        bytes[3] = 8;
+        bytes[8..10].copy_from_slice(&1u16.to_le_bytes());
+        bytes[65] = 3;
+        bytes[66..68].copy_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&[0xc1, 0xff, 17]); // red plane
+        bytes.extend_from_slice(&[0, 41]); // green plane
+        bytes.extend_from_slice(&[0xc1, 0xff, 83]); // blue plane
+        let image = super::decode_native_pcx(&bytes);
+        #[cfg(feature = "phobos")]
+        {
+            let image = image.unwrap();
+            assert_eq!([image.width, image.height], [2, 1]);
+            assert_eq!(image.rgba, [255, 0, 255, 0, 17, 41, 83, 255]);
+        }
+        #[cfg(not(feature = "phobos"))]
+        {
+            assert!(image.is_none());
+        }
+    }
+
+    #[test]
     fn pcx_source_dimensions_do_not_resize_the_native_cameo_canvas() {
         use crate::{
             assets::asset_manager::AssetManager, map::source::test_support::TestDirectory,

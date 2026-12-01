@@ -2411,6 +2411,25 @@ mod tests {
     }
 
     #[test]
+    fn megamission_repair_preserves_its_destination() {
+        let mut record = CommandRecord::decode_exact(&[0xcc; COMMAND_RECORD_LEN]).unwrap();
+        let typed = MegaMissionRecord {
+            auxiliary: MegaMissionTarget::Null,
+            house_id: 1,
+            frame: 9,
+            source_id: 7,
+            order: MegaMissionOrder::Mission {
+                mission: crate::sim::mission::MissionType::Repair,
+                target: MegaMissionTarget::Null,
+                destination: MegaMissionTarget::Object { id: 23 },
+            },
+        };
+        typed.write_into(&mut record).unwrap();
+        assert_eq!(record.payload()[5], 20);
+        assert_eq!(MegaMissionRecord::decode(&record), Some(typed));
+    }
+
+    #[test]
     fn gsi_04_07_wall_sell_raw_record_golden_and_signed_roundtrip() {
         let typed = SellWallAtCellRecord {
             house_id: 3,

@@ -1,6 +1,7 @@
 use super::*;
 use crate::map::playfield::PlayfieldBounds;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::house_diplomacy::install_house_alliances;
 use crate::util::fixed_math::SimFixed;
 
 fn rules() -> RuleSet {
@@ -303,6 +304,96 @@ fn the_weapon_rearm_countdown_blocks_the_next_auto_cloak() {
         1,
         "the rearm countdown has expired, so the auto-cloak may begin"
     );
+}
+
+/// The neighbour's House asks about the mover (`0x004D87E8..0x004D87EF`): a
+/// sensor whose House allies the mover's one way leaves it cloaked, and the
+/// mover's own one-way alliance does not.
+#[test]
+fn a_sensors_neighbour_asks_its_own_house_about_the_mover() {
+    use crate::map::houses::HouseAllianceMap;
+    use crate::sim::house_diplomacy::HouseAllianceAdmission;
+
+    let (mut sim, rules, id) = spawned_sub();
+    let cell = sim
+        .substrate
+        .entities
+        .get(id)
+        .map(|entity| (entity.position.rx(), entity.position.ry()))
+        .unwrap();
+    sim.substrate.update_cloak(id, |cloak| {
+        cloak.establish_unlimbo_fully_cloaked();
+    });
+    sim.spawn_object_at_height("DEST", "Americans", cell.0 + 1, cell.1, 0, 0, &rules)
+        .unwrap();
+    let one_way = |asker: &str, other: &str| {
+        HouseAllianceAdmission::Admitted(HouseAllianceMap::from([(
+            asker.to_ascii_uppercase(),
+            [other.to_ascii_uppercase()].into(),
+        )]))
+    };
+    install_house_alliances(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        one_way("Americans", "Soviet"),
+        &rules,
+    );
+    assert!(!uncloak_on_sensor_neighbour_after_cell_entry(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        id,
+        &rules
+    ));
+    install_house_alliances(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        one_way("Soviet", "Americans"),
+        &rules,
+    );
+    assert!(uncloak_on_sensor_neighbour_after_cell_entry(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        id,
+        &rules
+    ));
 }
 
 #[test]

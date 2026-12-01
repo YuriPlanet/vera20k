@@ -1699,6 +1699,21 @@ mod tests {
         assert!(tally_kicks(vec![0, 1, 2], &votes(&[(1, &[0])])).is_empty());
     }
 
+    /// A kick shifts the live list under the walking index: the node that
+    /// takes the kicked one's place is skipped until the next pass.
+    #[test]
+    fn a_kick_skips_the_node_that_moves_into_its_place() {
+        let votes = votes(&[(1, &[0, 2, 3]), (2, &[0, 1, 3])]);
+        assert_eq!(
+            tally_kicks(vec![0, 1, 2, 3], &votes),
+            [(1, ConnectionError::Lost)]
+        );
+        assert_eq!(
+            tally_kicks(vec![0, 2, 3], &votes),
+            [(2, ConnectionError::Lost)]
+        );
+    }
+
     /// The outvoted local node drops the others with error 0, with the same
     /// skip, and stops the pass.
     #[test]

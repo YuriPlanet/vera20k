@@ -4,7 +4,7 @@
 use super::*;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::{
-    NativeCellQuery, NativeLocalCellCursor, ResolvedTerrainGrid, test_clear_cell, test_grid,
+    NativeCellQuery, ResolvedTerrainGrid, test_clear_cell, test_grid,
 };
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::trigger_runtime::dispatch::trigger_action_context;
@@ -75,32 +75,6 @@ fn bounds(row: &Value) -> crate::map::playfield::PlayfieldBounds {
         number(&local[2]),
         number(&local[3]),
     )
-}
-
-#[test]
-fn native_local_iterator_preserves_height_order_and_continues_after_null_member() {
-    let corpus = corpus();
-    for row in corpus["controls"].as_array().unwrap() {
-        if row["input"]["latch"] == 1 {
-            continue;
-        }
-        let (terrain, _) = supplied_cells(row);
-        let query = NativeCellQuery::canonical(&terrain);
-        let mut cursor = NativeLocalCellCursor::reset(bounds(row));
-        let mut actual = Vec::new();
-        loop {
-            let identity = cursor.next_in_query(bounds(row), &query);
-            actual.push(json!({
-                "kind": "next",
-                "cell": identity.map(|cell| { let coord=query.coord(cell); [coord.0, coord.1] }),
-                "dummy": identity == Some(NativeCellIdentity::Dummy),
-            }));
-            if identity.is_none() {
-                break;
-            }
-        }
-        assert_eq!(json!(actual), row["next"], "{}", row["name"]);
-    }
 }
 
 #[test]

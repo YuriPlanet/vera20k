@@ -10,6 +10,7 @@ use crate::sim::combat::TargetKind;
 use crate::sim::combat::veterancy::VeterancyRank;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::house_state::HouseState;
+use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::power_system::PowerState;
 use crate::sim::spy_infiltration::InfiltrationEffect;
@@ -37,6 +38,8 @@ pub const HOUSES: [(&str, &str); 3] = [("owner", "H0"), ("infiltrator", "H1"), (
 pub struct Replay {
     pub sim: Simulation,
     pub rules: RuleSet,
+    owner: InternedId,
+    infiltrator: InternedId,
 }
 
 fn int(value: &Value) -> i32 {
@@ -199,7 +202,123 @@ pub fn replay(row: &Value) -> Replay {
         spy,
         &rules,
     );
-    Replay { sim, rules }
+    Replay {
+        sim,
+        rules,
+        owner,
+        infiltrator,
+    }
+}
+
+/// Each row's house, power and Super state after `0x004571E0`. The radar
+/// event and EVA lines are the app's (`sound_dispatch` replays them).
+#[test]
+fn infiltrate_matches_the_original() {
+    for row in rows() {
+        let name = row["name"].as_str().unwrap();
+        let expected = &row["expected"];
+        let Replay {
+            sim,
+            rules,
+            owner,
+            infiltrator,
+        } = replay(&row);
+        let (victim, spy) = (&sim.houses[&owner], &sim.houses[&infiltrator]);
+        assert_eq!(
+            victim.tech_recheck_pending(),
+            int(&expected["owner"]["recheck_tech"]) != 0,
+            "{name}: victim House tech request"
+        );
+        assert_eq!(
+            spy.tech_recheck_pending(),
+            int(&expected["infiltrator"]["recheck_tech"]) != 0,
+            "{name}: infiltrator House tech request"
+        );
+        assert_eq!(
+            [victim.economy().credits(), victim.economy().spent_credits()],
+            [
+                int(&expected["owner"]["balance"]),
+                int(&expected["owner"]["spent"])
+            ],
+            "{name}: the owner's money"
+        );
+        assert_eq!(
+            spy.economy().credits(),
+            int(&expected["infiltrator"]["balance"]),
+            "{name}: the spy's money"
+        );
+        let power = &sim.power_states[&owner];
+        let blackout = power.blackout_timer_for_test();
+        assert_eq!(
+            [blackout.start_frame(), blackout.duration()],
+            [
+                int(&expected["owner"]["blackout"][0]),
+                int(&expected["owner"]["blackout"][1])
+            ],
+            "{name}: the blackout timer"
+        );
+        assert_eq!(
+            power.power_recheck_for_test(),
+            int(&expected["owner"]["recheck_power"]) == 1,
+            "{name}: RecheckPower"
+        );
+        let stolen: Vec<i32> = ["T0", "T1", "T2"]
+            .into_iter()
+            .map(|kind| i32::from(spy.has_stolen_tech_for(rules.object(kind).unwrap())))
+            .collect();
+        let expected_stolen: Vec<i32> = expected["infiltrator"]["stolen"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(int)
+            .collect();
+        assert_eq!(stolen, expected_stolen, "{name}: the stolen technology");
+        assert_eq!(
+            [
+                i32::from(spy.veteran_infantry()),
+                i32::from(spy.veteran_units())
+            ],
+            [
+                int(&expected["infiltrator"]["veteran"][0]),
+                int(&expected["infiltrator"]["veteran"][1])
+            ],
+            "{name}: the veteran factories"
+        );
+        let reshrouded = expected["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event[0] == "reset_shroud");
+        assert_eq!(!victim.map_is_clear(), reshrouded, "{name}: Reset_Shroud");
+        if let Some(state) = expected.get("super") {
+            let sw = sim.interner.get("SW0").unwrap();
+            let instance = &sim.super_weapons[&owner][&sw];
+            assert_eq!(
+                (
+                    i32::from(instance.is_ready()),
+                    instance.charge_start_tick(),
+                    instance.charge_duration()
+                ),
+                (
+                    int(&state["ready"]),
+                    int(&state["timer"][0]),
+                    int(&state["timer"][1])
+                ),
+                "{name}: the Super"
+            );
+        }
+        // The sim announces whenever the owner or the spy's house is
+        // human-controlled; only the local one is here.
+        let announced = sim
+            .sound_events
+            .iter()
+            .any(|event| matches!(event, SimSoundEvent::BuildingInfiltrated { .. }));
+        assert_eq!(
+            announced,
+            !flag(&row["own"]) && row["local"] != "bystander",
+            "{name}: the announcement"
+        );
+    }
 }
 
 /// Every spy gain changes the world hash.
@@ -478,6 +597,47 @@ fn a_computer_spy_attacking_a_power_plant_goes_in() {
     );
     let frame = sim.session.binary_frame();
     assert!(sim.power_states[&americans].blackout_remaining(frame) > 0);
+}
+
+/// An `Infiltrate=` infantryman that is not an `Agent=` takes the Capture
+/// arm over a `Capturable=` building, but its PerCellProcess arm only drops
+/// its destination and scatters it from the building
+/// (`0x0051A03E..0x0051A061`): no infiltration, no capture.
+#[test]
+fn an_infiltrator_that_is_no_agent_is_scattered_from_the_building() {
+    let rules = arena_rules();
+    let (mut sim, grid) = arena(&rules);
+    let thief = spawn(&mut sim, &rules, "THIEF", "Americans", 6, 10);
+    let depot = spawn(&mut sim, &rules, "DEPOT", "Russians", 10, 10);
+    let russians = sim.interner.get("Russians").unwrap();
+    capture(&mut sim, thief, depot);
+    let mut events = Vec::new();
+    let footprint = |sim: &Simulation, id: u64| {
+        let entity = sim.entities().get(id).unwrap();
+        (entity.position.rx(), entity.position.ry())
+    };
+    let mut entered = false;
+    run_until(&mut sim, &rules, &grid, 300, &mut events, |sim| {
+        let (rx, ry) = footprint(sim, thief);
+        entered |= (10..12).contains(&rx) && (10..12).contains(&ry);
+        entered
+            && sim
+                .entities()
+                .get(thief)
+                .unwrap()
+                .navigation
+                .nav_com()
+                .is_none()
+    });
+    assert!(entered, "the infiltrator never reached the building");
+    let entity = sim.entities().get(thief).expect("the infiltrator stays");
+    assert!(entity.navigation.nav_com().is_none());
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, SimSoundEvent::BuildingInfiltrated { .. }))
+    );
+    assert_eq!(sim.entities().get(depot).unwrap().owner(), russians);
 }
 
 /// After a spy's factory infiltration, the house's later objects start

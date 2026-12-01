@@ -2871,6 +2871,8 @@ pub(crate) fn toggle_cursor_confinement(platform: &mut PlatformState) {
 
 #[cfg(all(test, tests_app_input_a_c))]
 mod tests {
+    use super::ActionDistanceTarget;
+    use super::select_best_for_action;
     use super::{
         capability_cursor_for_hover, empty_cell_cursor, force_fire_feedback, super_weapon_cursor_id,
     };
@@ -2888,6 +2890,18 @@ mod tests {
         assert!(!super::cursor_clip_wanted(true, false));
         assert!(!super::cursor_clip_wanted(false, true));
         assert!(!super::cursor_clip_wanted(false, false));
+    }
+
+    #[test]
+    fn command_bar_blocks_world_cursor_across_the_whole_strip() {
+        let frame = crate::ui::sidebar::SidebarFrame::native(800, 600);
+        // Both open and closed bars retain the bottom surface, including the
+        // spacer and unused command slots, not just the live button gadgets.
+        assert!(super::sidebar_view_hit(frame, 1.0, 568.0));
+        assert!(super::sidebar_view_hit(frame, 300.0, 580.0));
+        assert!(super::sidebar_view_hit(frame, 580.0, 599.0));
+        assert!(!super::sidebar_view_hit(frame, 300.0, 567.0));
+        assert!(!super::sidebar_view_hit(frame, 300.0, 600.0));
     }
 
     #[test]
@@ -2929,6 +2943,34 @@ mod tests {
             .as_deref()
             .unwrap();
         assert_eq!(super_weapon_cursor_id(action), Some(CursorId::Paradrop));
+    }
+
+    /// Rules for the cell-action and best-object contracts: one plain armed
+    /// tank, one unarmed truck, one unit armed only through `Secondary=`.
+    fn cell_action_rules() -> RuleSet {
+        let ini = IniFile::from_str(
+            "[InfantryTypes]\n\
+             [VehicleTypes]\n\
+             0=MTNK\n\
+             1=TRUCKA\n\
+             2=SREF\n\
+             [AircraftTypes]\n\
+             [BuildingTypes]\n\
+             [MTNK]\n\
+             Strength=300\n\
+             Primary=105mm\n\
+             [TRUCKA]\n\
+             Strength=150\n\
+             [SREF]\n\
+             Strength=200\n\
+             Secondary=105mm\n\
+             [WeaponTypes]\n\
+             0=105mm\n\
+             [105mm]\n\
+             Damage=60\n\
+             Range=5\n",
+        );
+        RuleSet::from_ini(&ini).expect("cell action rules")
     }
 
     fn stationary_attack_fixture() -> (Simulation, RuleSet, u64) {
@@ -3313,6 +3355,67 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         // target height/ground queries, restoring the source's Dummy XY.
         assert_eq!(dummy.snapshot().coord, (2, 2));
         assert_ne!(sim.state_hash(), initial_hash);
+    }
+
+    /// A berserk object scores 0 (`0x00535435`), below even an unarmed one,
+    /// however near it is.
+    #[test]
+    fn a_berserk_unit_ranks_below_every_calm_one() {
+        let rules = cell_action_rules();
+        let mut sim = Simulation::new();
+        sim.resolve_type_handles(&rules);
+
+        let tank = sim
+            .spawn_object("MTNK", "Americans", 9, 10, 0, &rules)
+            .expect("near tank");
+        let truck = sim
+            .spawn_object("TRUCKA", "Americans", 2, 2, 0, &rules)
+            .expect("far unarmed truck");
+        let best = |sim: &Simulation| {
+            select_best_for_action(
+                sim,
+                &[tank, truck],
+                ActionDistanceTarget::CellCentre(10, 10),
+                Some(&rules),
+            )
+        };
+        assert_eq!(best(&sim), Some(tank));
+        sim.entity_mut_for_test(tank)
+            .unwrap()
+            .berserk
+            .set_active_for_test(true);
+        assert_eq!(best(&sim), Some(truck));
+    }
+
+    /// Only a positive `GetWeaponDamageValue(-1)` reaches score 5
+    /// (`0x00535493`); an armed unit whose weapon heals stays at 4.
+    #[test]
+    fn a_healing_weapon_stays_below_a_damaging_one() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[VehicleTypes]\n0=MTNK\n1=MEND\n\
+             [MTNK]\nStrength=300\nPrimary=105mm\n\
+             [MEND]\nStrength=300\nPrimary=Fix\n\
+             [WeaponTypes]\n0=105mm\n1=Fix\n\
+             [105mm]\nDamage=60\nRange=5\n\
+             [Fix]\nDamage=-30\nRange=5\n",
+        ))
+        .expect("healer rules");
+        let mut sim = Simulation::new();
+        sim.resolve_type_handles(&rules);
+
+        let mender = sim
+            .spawn_object("MEND", "Americans", 9, 10, 0, &rules)
+            .expect("near mender");
+        let tank = sim
+            .spawn_object("MTNK", "Americans", 2, 2, 0, &rules)
+            .expect("far tank");
+        let best = select_best_for_action(
+            &sim,
+            &[mender, tank],
+            ActionDistanceTarget::CellCentre(10, 10),
+            Some(&rules),
+        );
+        assert_eq!(best, Some(tank));
     }
 
     /// Native51E551/51FA75: friendship does not gate the terminal hut arm.

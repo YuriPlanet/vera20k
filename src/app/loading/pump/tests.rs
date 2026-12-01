@@ -170,6 +170,35 @@ fn authored_campaign_replay_uses_campaign_prefix_and_no_stock_seats() {
     assert_eq!(startup.physical_map_file(), local_map);
 }
 
+#[test]
+fn failed_network_load_retries_its_shell_without_installing_an_offline_fallback() {
+    use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext, SessionMode};
+    let mut session = MatchSession::default();
+    session.enter_network(NetworkReturnContext::LanLobby);
+    session
+        .accept_network_setup(
+            test_launch_session(LaunchCountry::America),
+            true,
+            Some(7),
+            false,
+        )
+        .unwrap();
+    session.set_network_start_seed(77).unwrap();
+    session.prepare_network_timing(2, || 0).unwrap();
+    let startup = session.freeze_network_start(77, None).unwrap();
+    let loading = LoadingSession::from_request(LoadingRequest::network(startup));
+    assert_eq!(
+        loading.failure_policy(),
+        LoadingFailurePolicy::RetryNetworkShell
+    );
+    assert_eq!(
+        session.return_to_network_lobby(),
+        Some(NetworkReturnContext::LanLobby)
+    );
+    assert_eq!(session.shell_mode(), Some(SessionMode::Lan));
+    assert!(session.network_setup().is_none());
+}
+
 struct TestClock(u32);
 
 impl crate::app::match_bootstrap::MatchSeedClock for TestClock {
@@ -216,6 +245,106 @@ pub(super) fn prepared_campaign() -> crate::app::match_bootstrap::PreparedCampai
         &mut TestClock(31),
     )
     .expect("synthetic campaign catalog admits a selected campaign")
+}
+
+#[test]
+fn admitted_network_start_preserves_canonical_humans_and_host_seed_in_fresh_loading() {
+    use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext, SessionMode};
+    let mut launch = test_launch_session(LaunchCountry::America);
+    launch.opponents.clear();
+    launch.humans[0].slot.color_index = 6;
+    let mut guest = launch.humans[0].clone();
+    guest.name = "Guest".into();
+    guest.raw_slot_index = Some(1);
+    guest.slot.color_index = 1;
+    guest.slot.start_position = LaunchStartPosition::Position(1);
+    launch.humans.push(guest);
+    launch.local_player_index = 1;
+    let mut session = MatchSession::default();
+    session.enter_network(NetworkReturnContext::LanLobby);
+    session
+        .accept_network_setup(launch, false, Some(7), false)
+        .unwrap();
+    session.prepare_network_timing(2, || 0).unwrap();
+    let startup = session.freeze_network_start(0xabc123, None).unwrap();
+    let request = LoadingRequest::network(startup);
+    let initial = crate::app::loading::init::MapLoadInitial::from_test_map_source(
+        prefix_test_map(&[(0, 20, 24), (1, 42, 46)]),
+        crate::map::source::LoadedMapSource::Loose {
+            cache_lease: Default::default(),
+            path: std::path::PathBuf::from("mp01t4.map"),
+            payload_len: 23,
+            source_sha256: crate::util::sha256::sha256_hex(b"synthetic network map"),
+        },
+    );
+    let prepared = request.prepare_initial(initial).unwrap();
+    assert_eq!(prepared.context.match_seed(), 0xabc123);
+    assert_eq!(
+        prepared.context.startup_provenance(),
+        crate::app::loading::fresh_scenario::FreshStartupProvenance::NetworkAccepted
+    );
+    let launch = prepared.context.stock_offline_launch().session();
+    assert_eq!(launch.humans.len(), 2);
+    assert_eq!(launch.local_player_index, 1);
+    assert_eq!(launch.local_player().name, "Guest");
+    let markers =
+        selected_map_start_assignments(launch, Some(prepared.context.stock_offline_projection()));
+    assert_eq!(
+        markers
+            .iter()
+            .map(|marker| marker.participant)
+            .collect::<Vec<_>>(),
+        vec![LoadingParticipantId::Human(0), LoadingParticipantId::Local]
+    );
+    assert_eq!(session.shell_mode(), Some(SessionMode::Lan));
+    assert!(!session.host());
+}
+
+#[test]
+fn campaign_preparation_failure_retires_the_lease_with_shell_retry_policy() {
+    let mut assets = crate::app::process_assets::ProcessAssets::new(
+        crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
+        false,
+    );
+    assets.return_from_loading(AssetManager::from_loose_root_for_test(&std::env::temp_dir()));
+    let mut audio = test_audio();
+    let mut slot = None;
+    let mut startup = crate::app::match_runtime::startup::MatchStartup::default();
+    for consume_during_preparation in [false, true] {
+        replace_loading_attempt(
+            &mut slot,
+            &mut startup,
+            &mut assets,
+            &mut audio,
+            LoadingSession::from_request(LoadingRequest::campaign(prepared_campaign())),
+            10,
+        );
+        // Capture disposition while the immutable campaign request is still
+        // present: preparation can consume the slot before reporting failure.
+        let policy = slot.as_ref().unwrap().failure_policy();
+        assert_eq!(policy, LoadingFailurePolicy::RetryCampaignShell);
+        if consume_during_preparation {
+            let err = prepare_loading_session(
+                &mut assets,
+                &mut test_audio(),
+                &mut Default::default(),
+                None,
+                slot.take().unwrap(),
+                true,
+                None,
+                None,
+            )
+            .err()
+            .expect("missing config fails before a scenario can install");
+            assert!(err.to_string().contains("missing game config"));
+        }
+        assert_eq!(
+            retire_failed_loading_attempt(&mut slot, &mut startup, &mut assets, policy),
+            LoadingFailurePolicy::RetryCampaignShell,
+        );
+        assert!(slot.is_none() && assets.is_available() && !assets.is_leased());
+        assert!(startup.accepted().is_none());
+    }
 }
 
 pub(super) fn unverified_seed(value: u32) -> crate::app::match_bootstrap::MatchSeed {
@@ -297,6 +426,58 @@ fn loading_rows_draw_their_own_country_insignia_file() {
         super::loading_row_insignia(Some(&rules), Some(LoadingArtVariant::Observer), 0),
         None
     );
+}
+
+#[test]
+fn extended_country_identity_survives_without_stock_loading_art() {
+    // Human/AI creation indexes the full HouseType registry, while native
+    // stock loading art/insignia stop at9 (5534CE/4E3671).
+    for index in [10, 13, 14] {
+        let country = LaunchCountry::from_country_index(index);
+        let request = LoadingRequest::unverified_legacy_skirmish(
+            test_launch_session(country),
+            unverified_seed(1),
+        );
+        let session = LoadingSession::from_request(request);
+        assert_eq!(
+            session
+                .stage
+                .startup()
+                .launch_session()
+                .unwrap()
+                .local_slot()
+                .country,
+            country
+        );
+        let native = session.native.as_ref().unwrap();
+        assert_eq!(native.variant, NativeLoadingArt::StockOffline(None));
+        assert!(native.progress_row.participants[0].variant.is_none());
+        assert_eq!(native.local_side_index, -1);
+    }
+}
+
+#[test]
+fn ctor_only_country_side_uses_nonzero_loading_text_scheme() {
+    let schemes = [
+        ColorSchemeEntry {
+            name: "AlliedLoad".into(),
+            hsv: [1, 255, 255],
+        },
+        ColorSchemeEntry {
+            name: "SovietLoad".into(),
+            hsv: [127, 255, 255],
+        },
+    ];
+    let ramps = HouseColorRamps::from_schemes(&schemes);
+    let mut native = NativeLoadingScreenState::standard_skirmish(
+        None,
+        -1,
+        HouseColorIndex(0),
+        LoadingProgressRowSnapshot::default(),
+        NativeLoadingProgressCadence::SelectedMap,
+    );
+    native.resolve_player_colors(&schemes, &ramps);
+    assert_eq!(native.text_rgb, normalize_rgb(hsv_to_rgb(schemes[1].hsv)));
 }
 
 #[test]
@@ -803,6 +984,108 @@ fn native_loading_percentage_controls_and_completion_match_original() {
             row["complete"].as_bool().unwrap()
         );
     }
+}
+
+#[test]
+fn network_loading_wait_resends_rearms_on_regression_and_expires_before_completion() {
+    let mut wait = NetworkLoadWait::new(0, 0.5);
+    assert_eq!(wait.poll(299, 0.5), NetworkLoadPoll::Pending);
+    assert_eq!(wait.poll(300, 0.5), NetworkLoadPoll::ReportProgress);
+    assert_eq!(wait.poll(359, 0.5), NetworkLoadPoll::Pending);
+    assert_eq!(wait.poll(360, 0.5), NetworkLoadPoll::ReportProgress);
+    assert_eq!(wait.poll(1000, 0.75), NetworkLoadPoll::ReportProgress);
+    assert_eq!(wait.poll(1001, 0.5), NetworkLoadPoll::Pending);
+    assert_eq!(wait.poll(8200, 0.5), NetworkLoadPoll::ReportProgress);
+    assert_eq!(wait.poll(8201, 1.0), NetworkLoadPoll::TimedOut);
+    let mut unchanged = NetworkLoadWait::new(0, 0.5);
+    assert_eq!(unchanged.poll(3600, 0.5), NetworkLoadPoll::TimedOut);
+}
+
+/// A two-human network start whose remote player is still loading; returns the
+/// local and remote House ids.
+fn network_load_with_remote_peer(
+    context: crate::app::match_runtime::session::NetworkReturnContext,
+) -> (
+    crate::app::match_runtime::session::MatchSession,
+    MapLoadResult,
+    crate::sim::intern::InternedId,
+    crate::sim::intern::InternedId,
+) {
+    let mut launch = test_launch_session(LaunchCountry::America);
+    launch.opponents.clear();
+    launch.ai_player_count = 0;
+    let mut remote = launch.humans[0].clone();
+    remote.name = "Remote".into();
+    remote.raw_slot_index = Some(1);
+    remote.slot.color_index = 1;
+    remote.slot.start_position = LaunchStartPosition::Position(1);
+    launch.humans.push(remote);
+    let rules = crate::rules::ruleset::RuleSet::from_ini(
+        &crate::rules::ini_parser::IniFile::from_str("[Countries]\n0=Americans\n"),
+    )
+    .unwrap();
+    let descriptor =
+        crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(launch.clone())
+            .unwrap();
+    let mut sim = crate::sim::world::Simulation::new();
+    crate::sim::scenario_bootstrap::initialize_skirmish_launch_houses(
+        &mut sim,
+        &Default::default(),
+        &rules,
+        &descriptor,
+    );
+    let local = sim.interner().get("Player").unwrap();
+    let peer = sim.interner().get("Remote").unwrap();
+    let mut session = crate::app::match_runtime::session::MatchSession::default();
+    session.enter_network(context);
+    session
+        .accept_network_setup(launch, true, Some(7), false)
+        .unwrap();
+    session.prepare_network_timing(2, || 0).unwrap();
+    let mut result = super::super::transitions::fallback_map_load_result();
+    result.scenario.startup = session.freeze_network_start(1, None).unwrap();
+    result.scenario.simulation = Some(sim);
+    (session, result, local, peer)
+}
+
+#[test]
+fn loading_timeout_retires_only_live_peer_and_flags_existing_house_before_install() {
+    let (mut session, mut result, local, peer) = network_load_with_remote_peer(
+        crate::app::match_runtime::session::NetworkReturnContext::LanLobby,
+    );
+    assert!(!session.retire_cooperative_start_on_timeout(&[1]));
+    let notices = apply_network_loading_disconnects(&mut session, &mut result, &[1]);
+    assert_eq!(
+        notices,
+        vec![
+            crate::app::match_runtime::network_match::ConnectionDestroyed {
+                owner: peer,
+                key: "TXT_CONNECTION_LOST",
+                player: None,
+            }
+        ]
+    );
+    assert_eq!(session.network_connected_source_indices(), &[0]);
+    assert_eq!(
+        result
+            .scenario
+            .startup
+            .launch_session()
+            .unwrap()
+            .humans
+            .len(),
+        2
+    );
+    let sim = result.scenario.simulation.as_ref().unwrap();
+    assert!(sim.houses()[&peer].is_to_die());
+    // DestroyConnection's line names the House by its own +0x1602A.
+    assert_eq!(
+        sim.houses()[&peer].ui_name(),
+        &crate::sim::house_state::HouseUiName::Handle("Remote".into())
+    );
+    assert!(!sim.houses()[&local].is_to_die());
+    assert_eq!(sim.session().current_house(), Some(local));
+    assert!(apply_network_loading_disconnects(&mut session, &mut result, &[1]).is_empty());
 }
 
 #[cfg(target_os = "linux")]

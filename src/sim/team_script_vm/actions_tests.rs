@@ -4,15 +4,122 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::rules::rule_policy::RulePolicy;
 use crate::rules::team_ai_ini::TeamAiDefinitionSource;
+use crate::sim::combat::TargetKind;
 use crate::sim::house_state::HouseState;
+use crate::sim::team_script_vm::TeamTaskForceDefinition;
+use crate::sim::team_script_vm::TeamTaskForceEntry;
+use crate::sim::team_script_vm::TeamTypeDefinition;
+use crate::sim::team_script_vm::member_type_identity;
 use crate::sim::team_script_vm::team_ai::due_patrol_leaders;
 use crate::sim::team_script_vm::{TeamScriptAction, TeamScriptDefinition, TeamScriptVm};
+use crate::sim::tesla_charging::acquire_adjacent_tesla_coil;
+use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::batch_target_scans;
 #[cfg(test)]
 use crate::sim::world::batched_scans_used;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::rng_state;
 use crate::util::save_codec;
+
+#[test]
+fn tesla_charger_team_recalls_an_automatic_target_but_keeps_an_explicit_attack() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = retail.rules;
+    for automatic in [true, false] {
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x7E51A);
+        let coil = sim
+            .spawn_object("TESLA", "Americans", 12, 12, 0, &rules)
+            .unwrap();
+        let source = sim
+            .spawn_object("SHK", "Americans", 11, 12, 0, &rules)
+            .unwrap();
+        assert!(acquire_adjacent_tesla_coil(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
+            source,
+            &rules
+        ));
+        sim.apply_call_follow_ups_for_test(&rules);
+        if !automatic {
+            sim.assign_target_represented(
+                source,
+                Some(TargetKind::Entity(coil)),
+                &rules,
+                &mut FrameEffects::default(),
+            )
+            .unwrap();
+        }
+        let owner = sim.substrate.entities.get(source).unwrap().owner();
+        let script = sim.interner.intern("TESLA-RECALL-SCRIPT");
+        let type_id = sim.interner.intern("TESLA-RECALL-TYPE");
+        let force = sim.interner.intern("TESLA-RECALL-FORCE");
+        sim.team_script_vm.register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![TeamScriptAction {
+                action_id: 3,
+                argument: 0,
+            }],
+        });
+        sim.team_script_vm
+            .register_task_force(TeamTaskForceDefinition {
+                id: force,
+                group: -1,
+                source: TeamAiDefinitionSource::FixedAimd,
+                entries: vec![TeamTaskForceEntry {
+                    count: 1,
+                    member_type: member_type_identity(sim.substrate.entities.get(source).unwrap()),
+                }],
+            });
+        sim.team_script_vm.register_team_type(TeamTypeDefinition {
+            id: type_id,
+            script_id: script,
+            task_force_id: force,
+            priority: 0,
+            is_base_defense: false,
+            suicide: false,
+            aggressive: true,
+            combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+            base_zone_relation_enforced: true,
+            transport_crossing_required: false,
+        });
+        let team = sim
+            .team_script_vm
+            .create_team(owner, script, vec![source], 0);
+        let state = sim.team_script_vm.teams.get_mut(&team).unwrap();
+        state.team_type_id = Some(type_id);
+        state.mission_target = Some(TeamTarget::Cell { x: 25, y: 25 });
+        state.focus = state.mission_target;
+        sim.team_coordinate_move(team, &rules, None, &mut FrameEffects::default());
+        let actor = sim.substrate.entities.get(source).unwrap();
+        if automatic {
+            assert_eq!(actor.attack_target.target(), None);
+            assert!(!actor.seldom.tesla_charger.is_active());
+            assert_eq!(
+                actor.mission.effective(),
+                MissionId::from_known(MissionType::Move)
+            );
+            assert!(actor.navigation.nav_com().is_some());
+        } else {
+            assert_eq!(actor.attack_target.target(), Some(TargetKind::Entity(coil)));
+            assert!(actor.navigation.nav_com().is_none());
+        }
+    }
+}
 
 fn patrol_corpus() -> &'static serde_json::Value {
     crate::test_fixture::json("tools/team_patrol.json")
@@ -279,6 +386,55 @@ fn script17_replacement_and_next_visit_match_original_controls() {
     }
 }
 
+/// Script actions 25 (`0x006E9901`), 26 (`0x006E9921`) and 27
+/// (`0x006E993E`) play the argument's sound, movie and song, then move on,
+/// instead of leaving the team stalled on an unported action.
+#[test]
+fn sound_movie_and_music_actions_play_and_advance() {
+    let rules = rules();
+    let mut sim = Simulation::new();
+    let owner = sim.interner.intern("Russians");
+    sim.houses
+        .register(HouseState::new(owner, 1, None, false, 0, 10));
+    let script = sim.interner.intern("SOUND SCRIPT");
+    sim.team_script_vm.register_script(TeamScriptDefinition {
+        id: script,
+        source: TeamAiDefinitionSource::FixedAimd,
+        actions: [(25, 7), (26, 4), (27, 3), (25, 7)]
+            .map(|(action_id, argument)| TeamScriptAction {
+                action_id,
+                argument,
+            })
+            .to_vec(),
+    });
+    let team = sim.team_script_vm.create_team(owner, script, Vec::new(), 0);
+    {
+        let state = sim.team_script_vm.teams.get_mut(&team).unwrap();
+        state.cursor = -1;
+        state.advance_pending = true;
+    }
+    for _ in 0..3 {
+        sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
+    }
+    let state = sim.team_script_vm.team(team).unwrap();
+    assert_eq!(state.cursor(), 2);
+    assert!(state.advance_pending());
+    assert!(state.refusal().is_none());
+    assert!(matches!(
+        sim.sound_events.take_for_test().as_slice(),
+        [crate::sim::world::SimSoundEvent::VocCenteredIndex { index: 7 }]
+    ));
+    assert!(matches!(
+        sim.drain_trigger_effects().as_slice(),
+        [
+            crate::sim::trigger_runtime::TriggerEffect::FullscreenMovie { index: 4 },
+            crate::sim::trigger_runtime::TriggerEffect::MusicTheme {
+                request: crate::sim::trigger_runtime::ThemeRequest::Index(3),
+            }
+        ]
+    ));
+}
+
 /// Script34 uses Zone GetCoords, then the same ground/deck owners as the
 /// original camera-coordinate controls. An object Zone keeps its subcell XY.
 #[test]
@@ -370,6 +526,15 @@ fn script34_focuses_the_zone_at_ground_or_bridge_height_and_finishes_immediately
         assert!(sim.drain_trigger_effects().is_empty());
     }
 }
+
+/// The building tests' power plants: the Russians' own, the Americans' near
+/// and far ones, and the Germans'.
+const PLANTS: [(&str, u16, u16); 4] = [
+    ("Russians", 13, 13),
+    ("Americans", 20, 10),
+    ("Americans", 30, 10),
+    ("Germans", 16, 14),
+];
 
 /// A Russian team of three E1 at (10..=12, 10) running `actions`, with the
 /// Americans as the Russians' enemy and power plants of the given owners at
@@ -566,6 +731,24 @@ fn script59_building_gate_and_retained_ammo_route_match_original_controls() {
     }
 }
 
+/// Advance until `done` holds for the team, at most `frames` frames.
+fn run_team(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    grid: &crate::sim::pathfinding::PathGrid,
+    team: u64,
+    frames: usize,
+    done: impl Fn(&crate::sim::team_script_vm::TeamScriptState) -> bool,
+) {
+    for _ in 0..frames {
+        if sim.team_script_vm.team(team).is_none_or(&done) {
+            return;
+        }
+        let commands = sim.take_due_commands();
+        sim.advance_tick(&commands, Some(rules), Some(grid), None, 33);
+    }
+}
+
 /// Action 21 (`0x006E9650`): every member scatters from the null coordinate,
 /// forced, so each takes a neighbouring cell to walk to, and the action is
 /// finished at once.
@@ -635,6 +818,311 @@ fn scatter_sends_every_member_to_a_neighbouring_cell() {
             other => panic!("member {member} did not scatter: {other:?}"),
         }
     }
+}
+
+/// Action 46 (`0x006EE310`): entered with `first` (after action 24), the team
+/// takes the power plant its first member's search picks, skipping its own
+/// house's: by mode 2 the nearest, the Germans' (a house it is not allied
+/// with); by mode 3 the farthest, the Americans' far one. Its members are
+/// sent at it. Mode 4 picks none and the action finishes at once.
+#[test]
+fn the_team_attacks_the_building_its_first_member_finds() {
+    let rules = rules();
+    for (mode, pick) in [(2, Some(3)), (3, Some(2)), (4, None)] {
+        let mut sim = Simulation::with_seed(0x6EE310);
+        let grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
+        let (team, members, plants) = building_team(
+            &mut sim,
+            &rules,
+            &[(24, 0), (46, mode << 16), (5, 100)],
+            &PLANTS,
+        );
+        run_team(&mut sim, &rules, &grid, team, 4, |team| {
+            team.cursor() >= 2 || team.mission_target.is_some()
+        });
+        let state = sim.team_script_vm.team(team).expect("the team lives");
+        assert!(state.refusal().is_none(), "mode {mode}");
+        let Some(pick) = pick else {
+            assert_eq!(state.cursor(), 2, "mode {mode}: the action finished");
+            assert_eq!(state.mission_target, None, "mode {mode}");
+            continue;
+        };
+        assert_eq!(state.cursor(), 1, "mode {mode}");
+        assert_eq!(
+            state.mission_target,
+            Some(TeamTarget::Object(plants[pick])),
+            "mode {mode}"
+        );
+        let first = sim.substrate.entities.get(members[0]).unwrap();
+        // The fixture's E1 carries no weapon, and Foot4D5690 has no unarmed
+        // exit: GetWeaponRange answers 0 (`0x007012C0`), CanFireAt is false
+        // (`0x006F7237`), the Attack mission passes the drop arms
+        // (`0x004D5716..0x004D57E4`), the search runs no ring and the
+        // exhausted arm drops the Target (`0x004D69FB`) while setting the
+        // passable cell nearest the plant as its destination
+        // (`0x004D68E7..0x004D6A58`).
+        assert_eq!(
+            first.attack_target.target(),
+            None,
+            "mode {mode}: the unarmed first member drops its target"
+        );
+        assert!(
+            first.navigation.nav_com().is_some(),
+            "mode {mode}: the first member walks toward the plant"
+        );
+    }
+}
+
+/// Action 47 (`0x006EE3F0`): the team's mission target becomes a cell by the
+/// nearest power plant not its own (mode 2: the Germans' at (16, 14)), and
+/// its members move. Mode 4 finds none, and the action finishes at once.
+#[test]
+fn the_team_moves_to_the_building_its_first_member_finds() {
+    let rules = rules();
+    for mode in [2, 4] {
+        let mut sim = Simulation::with_seed(0x6EE3F0);
+        let grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
+        let (team, members, _) = building_team(
+            &mut sim,
+            &rules,
+            &[(24, 0), (47, mode << 16), (5, 100)],
+            &PLANTS,
+        );
+        run_team(&mut sim, &rules, &grid, team, 4, |team| team.cursor() >= 2);
+        let state = sim.team_script_vm.team(team).expect("the team lives");
+        assert!(state.refusal().is_none(), "mode {mode}");
+        if mode == 4 {
+            assert_eq!(state.cursor(), 2, "the action finished");
+            continue;
+        }
+        let Some(TeamTarget::Cell { x, y }) = state.mission_target else {
+            panic!("mode {mode}: {:?}", state.mission_target);
+        };
+        assert!(
+            x.abs_diff(16) <= 2 && y.abs_diff(14) <= 2,
+            "the cell ({x}, {y}) lies by the Germans' plant"
+        );
+        assert_eq!(state.cursor(), 1, "the team is on its way");
+        assert!(
+            members.iter().any(|&member| sim
+                .substrate
+                .entities
+                .get(member)
+                .unwrap()
+                .navigation
+                .nav_com()
+                .is_some()),
+            "the members move"
+        );
+    }
+}
+
+/// Run action 46 with `argument` (after action 24) until the team takes a
+/// mission target or finishes the action; answers the team's state.
+fn attack_building_target(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    grid: &crate::sim::pathfinding::PathGrid,
+    team: u64,
+) -> (i32, Option<TeamTarget>) {
+    run_team(sim, rules, grid, team, 4, |team| {
+        team.cursor() >= 2 || team.mission_target.is_some()
+    });
+    let state = sim.team_script_vm.team(team).expect("the team lives");
+    assert!(state.refusal().is_none());
+    (state.cursor(), state.mission_target)
+}
+
+/// The threat modes read the threat the Russians hold at each plant's
+/// GetCoords cell, one cell south-east of a 2x2 plant's Location
+/// (`0x006EEC83..0x006EECDB`), in 4x4 blocks: plant A at (11, 20) reads
+/// block (3, 5), plant B at (23, 20) block (6, 5). Without threat the first
+/// plant wins either mode, a tie keeping the first. Threat 1000 at block
+/// (1, 5) and 400 at (7, 5) spill 500 onto A's Location block and 200 onto
+/// B's GetCoords block, so mode 1 (most threat) takes B and mode 0 (least)
+/// takes A, where Location reads would pick the other.
+///
+/// Stock only: Ares 3.0 ThreatPosedEstimates_GetIndex `1005D4A0` (hook
+/// `0x0056BC54`) moves the row 21 writes away from the blocks these reads
+/// take ([`ares_threat_index_moves_a_pillbox_s_threat_off_its_cell`]).
+#[test]
+fn the_threat_modes_read_each_building_s_getcoords_cell() {
+    let rules = rules();
+    for (threat, mode, pick) in [(false, 0, 0), (false, 1, 0), (true, 0, 0), (true, 1, 1)] {
+        let mut sim = Simulation::with_seed(0x6EEBD0);
+        let grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
+        let plants = [("Americans", 11, 20), ("Americans", 23, 20)];
+        let (team, _, plants) = building_team(
+            &mut sim,
+            &rules,
+            &[(24, 0), (46, mode << 16), (5, 100)],
+            &plants,
+        );
+        let russians = sim.interner.intern("Russians");
+        let house = sim.houses.get_mut(&russians).unwrap();
+        house.clear_spatial_threat();
+        if threat {
+            house
+                .adjust_spatial_threat((5, 21), 1000, rules.ares_form())
+                .unwrap();
+            house
+                .adjust_spatial_threat((29, 21), 400, rules.ares_form())
+                .unwrap();
+        }
+        let (_, target) = attack_building_target(&mut sim, &rules, &grid, team);
+        assert_eq!(
+            target,
+            Some(TeamTarget::Object(plants[pick])),
+            "threat {threat}, mode {mode}"
+        );
+    }
+}
+
+/// The search's admission inputs (`0x006EEC27..0x006EEC6A`, `0x006EE32B`):
+/// a house the Russians are allied with is skipped unless it is
+/// `MultiplayPassive=`, and with `OnlyTargetHouseEnemy=` only the current
+/// enemy's count, none without an enemy. Mode 2 takes the nearest admitted:
+/// the Germans' plant at (16, 14), else the Americans' at (20, 10).
+#[test]
+fn the_building_search_admits_by_alliance_passivity_and_enemy() {
+    use crate::sim::team_script_vm::{TeamTaskForceDefinition, TeamTypeDefinition};
+    let rules = rules();
+    // (allied with the Germans, Germans passive, only the enemy, an enemy)
+    let cases = [
+        ((false, false, false, true), Some(3)),
+        ((true, false, false, true), Some(1)),
+        ((true, true, false, true), Some(3)),
+        ((false, false, true, true), Some(1)),
+        ((false, false, true, false), None),
+    ];
+    for ((allied, passive, only_enemy, enemy), pick) in cases {
+        let case = (allied, passive, only_enemy, enemy);
+        let mut sim = Simulation::with_seed(0x6EE310);
+        let grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
+        let (team, _, plants) = building_team(
+            &mut sim,
+            &rules,
+            &[(24, 0), (46, 2 << 16), (5, 100)],
+            &PLANTS,
+        );
+        let russians = sim.interner.intern("Russians");
+        let germans = sim.interner.intern("Germans");
+        if allied {
+            sim.house_alliances_mut_for_test()
+                .entry("RUSSIANS".into())
+                .or_default()
+                .insert("GERMANS".into());
+        }
+        sim.houses
+            .get_mut(&germans)
+            .unwrap()
+            .set_multiplay_passive_for_test(passive);
+        if !enemy {
+            sim.houses
+                .get_mut(&russians)
+                .unwrap()
+                .set_enemy_house_for_test(None);
+        }
+        if only_enemy {
+            let team_type = sim.interner.intern("BUILDING TEAMTYPE");
+            let task_force = sim.interner.intern("BUILDING TASKFORCE");
+            let vm = &mut sim.team_script_vm;
+            let script_id = vm.teams[&team].script_id;
+            vm.register_task_force(TeamTaskForceDefinition {
+                id: task_force,
+                source: TeamAiDefinitionSource::FixedAimd,
+                group: -1,
+                entries: Vec::new(),
+            });
+            vm.register_team_type(TeamTypeDefinition {
+                id: team_type,
+                script_id,
+                task_force_id: task_force,
+                priority: 0,
+                is_base_defense: false,
+                suicide: false,
+                aggressive: false,
+                combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+                base_zone_relation_enforced: true,
+                transport_crossing_required: false,
+            });
+            vm.team_type_ini
+                .get_mut(&team_type)
+                .unwrap()
+                .only_target_house_enemy = true;
+            vm.teams.get_mut(&team).unwrap().team_type_id = Some(team_type);
+        }
+        let (cursor, target) = attack_building_target(&mut sim, &rules, &grid, team);
+        match pick {
+            Some(pick) => assert_eq!(target, Some(TeamTarget::Object(plants[pick])), "{case:?}"),
+            None => assert_eq!((cursor, target), (2, None), "{case:?}"),
+        }
+    }
+}
+
+/// Through the production readers: the retail tech-capture scripts' building
+/// arguments name the Tech Oil Derrick (`131143` = mode 2, index 71) and the
+/// Tech Airport (`131142`, index 70), and the TeamTypes that run them reach
+/// only ported actions.
+#[test]
+fn the_retail_tech_capture_scripts_run_ported_actions() {
+    use crate::rules::retail_ini_fixture::retail_ini;
+    use crate::rules::team_ai_ini::TeamAiIniRegistry;
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules() else {
+        return;
+    };
+    for (name, index) in [("CAOILD", 71), ("CAAIRP", 70)] {
+        assert_eq!(rules.object(name).unwrap().base_plan_type_index, index);
+    }
+    let aimd = retail_ini("aimd.ini").expect("retail AIMD");
+    let registry = TeamAiIniRegistry::from_sources(
+        &aimd,
+        &IniFile::from_str(""),
+        RulePolicy::stock_multiplayer(),
+    );
+    let mut sim = Simulation::new();
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
+    let vm = &sim.team_script_vm;
+    let capture: Vec<_> = vm
+        .scripts
+        .values()
+        .filter(|script| {
+            script
+                .actions
+                .first()
+                .is_some_and(|action| action.action_id == 46)
+                && matches!(script.actions[0].argument, 131142 | 131143)
+        })
+        .collect();
+    assert!(!capture.is_empty());
+    for script in &capture {
+        for ares_way in [false, true] {
+            assert!(
+                script
+                    .actions
+                    .iter()
+                    .all(|action| action_is_ported(action.action_id, ares_way))
+            );
+        }
+    }
+    let running = vm
+        .team_types
+        .values()
+        .filter(|team_type| {
+            capture
+                .iter()
+                .any(|script| script.id == team_type.script_id)
+        })
+        .count();
+    assert_eq!(running, 6);
 }
 
 /// Action 9's types: an MCV that deploys into a 4x4 yard (as retail's), a simple
@@ -739,6 +1227,12 @@ impl DeployTeam {
             .advance_tick(&commands, Some(&self.rules), Some(&self.grid), None, 33);
     }
 
+    /// Runs action 9 for the team once, outside a frame.
+    fn deploy_action(&mut self) {
+        self.sim
+            .team_action_deploy(self.team, &self.rules, None, &mut FrameEffects::default());
+    }
+
     /// Whether `id` was ordered to Unload: queued, or already its mission.
     fn unloading(&self, id: u64) -> bool {
         let unload = MissionId::from_known(MissionType::Unload);
@@ -789,4 +1283,89 @@ fn script_action_9_deploys_the_team_s_mcv() {
     }
     assert_eq!(team.yards(), [(19, 21)]);
     assert!(team.past_deploy(), "the team moved on");
+}
+
+/// A Russian E1 on the yard's origin cell, which only Deploy's (-1, -1)
+/// offset reaches, passes action 9's own-cell test, so the MCV is ordered to
+/// Unload and Deploy refuses. For an owner no human controls, the refusal
+/// clears the site (`Flush_For_Placement`, `0x0073950F..0x00739536`): the E1
+/// is told to leave, and the MCV deploys on a later try. A human owner's
+/// refusal leaves the E1 where it stands, and the MCV never deploys.
+#[test]
+fn deploy_refused_for_a_computer_owner_clears_the_site() {
+    for human in [false, true] {
+        let mut team = DeployTeam::new(&[("AMCV", 20, 22)]);
+        let owner = team.sim.interner.intern("Russians");
+        team.sim
+            .houses
+            .get_mut(&owner)
+            .unwrap()
+            .set_is_human_for_test(human);
+        let e1 = team
+            .sim
+            .spawn_object_at_height("E1", "Russians", 19, 21, 0, 0, &team.rules)
+            .expect("E1 spawns");
+        team.deploy_action();
+        assert!(team.unloading(team.members[0]), "human {human}");
+        let mut told_to_leave = false;
+        for _ in 0..300 {
+            team.tick();
+            told_to_leave |= team.sim.substrate.entities.get(e1).is_some_and(|entity| {
+                entity.navigation.nav_com().is_some()
+                    || crate::sim::movement::motion_query::is_moving(&entity) == Some(true)
+            });
+            if !team.yards().is_empty() {
+                break;
+            }
+        }
+        assert_eq!(told_to_leave, !human, "human {human}");
+        let yards = if human { vec![] } else { vec![(19, 21)] };
+        assert_eq!(team.yards(), yards, "human {human}");
+    }
+}
+
+#[test]
+#[ignore = "slow; CI runs it"]
+fn script_action_51_plays_an_animation_and_finishes_the_step() {
+    // TeamClass action 51 (`0x006EF610`): a team that reaches it must not be
+    // refused; without the port the whole script froze on an unported action.
+    // The argument's high 16 bits are the AnimClass constructor's loop count,
+    // which multiplies ELECTRO's retail LoopCount.
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+    let index = retail
+        .rules
+        .anim_type_art_read_states()
+        .iter()
+        .position(|(name, _)| name == "ELECTRO")
+        .unwrap() as i32;
+    let script = format!("0=51,{}\n1=51,{index}\n2=5,300", (3 << 16) | index);
+    let Some((mut scene, team, member)) =
+        crate::sim::team_script_vm::packed_cell_tests::scene(&script, "E2", false, |_| {})
+    else {
+        return;
+    };
+    crate::sim::team_script_vm::packed_cell_tests::frame(&mut scene);
+    let sim = scene.sim();
+    let state = sim.team_script_vm.team(team).unwrap();
+    assert!(state.cursor() >= 1, "action 51 advances the cursor");
+    assert!(
+        state.refusal().is_none(),
+        "action 51 is ported, got {:?}",
+        state.refusal()
+    );
+    let mut loops: Vec<_> = sim
+        .anims()
+        .filter(|(_, anim)| {
+            anim.owner_entity() == Some(member) && sim.interner.resolve(anim.type_id()) == "ELECTRO"
+        })
+        .map(|(_, anim)| (anim.native_unique_id(), anim.runtime().loop_remaining))
+        .collect();
+    loops.sort_unstable();
+    let loops: Vec<u8> = loops.into_iter().map(|(_, loops)| loops).collect();
+    assert_eq!(loops.len(), 2, "one Anim per visit, attached to the member");
+    assert!(loops[1] > 1);
+    assert_eq!(u16::from(loops[0]), u16::from(loops[1]) * 3);
 }

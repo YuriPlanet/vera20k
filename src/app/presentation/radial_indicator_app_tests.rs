@@ -127,6 +127,131 @@ fn target_query(
 }
 
 #[test]
+fn selected_retail_superweapon_targeting_emits_native_range_loop() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+    let rules = &retail.rules;
+    let nuke = rules.super_weapon("NukeSpecial").unwrap();
+    assert_eq!(nuke.range, 7.0);
+    assert_eq!(nuke.line_multiplier, 2);
+    let sim = state(rules);
+    let control = loop_control("nuke_special_retail_7_2");
+    let first_draw = control["pulse_draws"][0].clone();
+    let mut pulse = RangePulse::default();
+    assert!(target_query(&sim, rules, None, &mut pulse).is_empty());
+    let draws = target_query(&sim, rules, Some("NukeSpecial"), &mut pulse);
+    let radii: Vec<_> = draws.iter().map(|draw| draw.radius.to_bits()).collect();
+    let expected_radii = bits_from_control(control["radii_f32_bits"].as_array().unwrap());
+    assert_eq!(radii, expected_radii, "native loop stores i/2 as f32");
+    assert!(
+        draws
+            .iter()
+            .all(|draw| { !draw.truncate_radius && !draw.pixel_radius && draw.fade && !draw.rays })
+    );
+    let base = crate::render::palette_light::house_color_rgb(
+        &rules.house_color_ramps,
+        crate::rules::house_colors::HouseColorIndex(3),
+    );
+    let native_factors: Vec<u32> = first_draw["caller_factors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|factor| factor.as_u64().unwrap() as u32)
+        .collect();
+    let expected_rgb: Vec<_> = native_factors
+        .iter()
+        .map(|&factor| crate::render::native_surface_format::interpolate_rgb8(base, [0; 3], factor))
+        .collect();
+    assert_eq!(
+        draws.iter().map(|draw| draw.rgb).collect::<Vec<_>>(),
+        expected_rgb,
+        "each Nuke ring uses its native local pulse factor from House RGB"
+    );
+    assert_eq!(
+        pulse,
+        RangePulse {
+            phase: 10,
+            direction: 1
+        }
+    );
+    assert_eq!(
+        [pulse.phase, pulse.direction],
+        [
+            first_draw["phase_direction_after"][0].as_i64().unwrap() as i32,
+            first_draw["phase_direction_after"][1].as_i64().unwrap() as i32,
+        ]
+    );
+
+    // The native caller input is [33,67,101]; these literal output triples
+    // pin the shared 0x6612C0 interpolation behavior independently of the
+    // retail ramp selected by this fixture.
+    let native_rgb: Vec<[u8; 3]> = first_draw["caller_rgb_after_adjust"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|rgb| {
+            let channels = rgb.as_array().unwrap();
+            [
+                channels[0].as_u64().unwrap() as u8,
+                channels[1].as_u64().unwrap() as u8,
+                channels[2].as_u64().unwrap() as u8,
+            ]
+        })
+        .collect();
+    let native_source = [33, 67, 101];
+    let native_rgb_from_shared_owner: Vec<_> = native_factors
+        .iter()
+        .map(|&factor| {
+            crate::render::native_surface_format::interpolate_rgb8(native_source, [0; 3], factor)
+        })
+        .collect();
+    assert_eq!(native_rgb_from_shared_owner, native_rgb);
+
+    // An unarmed frame freezes the process-lived pulse. A later active draw
+    // advances the outer phase once and restarts the ring loop from that state.
+    assert!(target_query(&sim, rules, None, &mut pulse).is_empty());
+    assert_eq!(
+        pulse,
+        RangePulse {
+            phase: 10,
+            direction: 1
+        }
+    );
+    let next = target_query(&sim, rules, Some("NukeSpecial"), &mut pulse);
+    assert_eq!(
+        pulse,
+        RangePulse {
+            phase: 20,
+            direction: 1
+        }
+    );
+    let second_draw = control["pulse_draws"][1].clone();
+    let second_factors: Vec<u32> = second_draw["caller_factors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|factor| factor.as_u64().unwrap() as u32)
+        .collect();
+    let expected_second_rgb: Vec<_> = second_factors
+        .iter()
+        .map(|&factor| crate::render::native_surface_format::interpolate_rgb8(base, [0; 3], factor))
+        .collect();
+    assert_eq!(
+        next.iter().map(|draw| draw.rgb).collect::<Vec<_>>(),
+        expected_second_rgb
+    );
+    assert_eq!(
+        [pulse.phase, pulse.direction],
+        [
+            second_draw["phase_direction_after"][0].as_i64().unwrap() as i32,
+            second_draw["phase_direction_after"][1].as_i64().unwrap() as i32,
+        ]
+    );
+}
+
+#[test]
 fn superweapon_range_ring_requires_targeting_mode_and_positive_range() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
     else {
@@ -309,6 +434,45 @@ fn retail_fractional_and_synthetic_loop_controls_reach_the_production_builder() 
             .map(|draw| draw.radius.to_bits())
             .collect::<Vec<_>>(),
         bits_from_control(synthetic["radii_f32_bits"].as_array().unwrap())
+    );
+}
+
+#[test]
+#[ignore = "slow; CI runs it"]
+fn large_concentric_outer_ring_keeps_a_bounded_expanding_ring() {
+    let patch =
+        crate::rules::ini_parser::IniFile::from_str("[NAPSIS]\nPsychicDetectionRadius=100\n");
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
+        "XMP03T4.MAP",
+        &patch,
+    ) else {
+        return;
+    };
+    let rules = &retail.rules;
+    let mut sim = state(rules);
+    let sensor = sim
+        .spawn_object("NAPSIS", "Americans", 16, 16, 0, rules)
+        .unwrap();
+    let draws = query(&sim, rules, &[sensor], 32);
+    let expanding = draws
+        .iter()
+        .find(|draw| draw.pixel_radius)
+        .expect("expanding ring");
+    assert!(expanding.radius > 32.0 && expanding.radius < 1024.0);
+    let clip = [
+        expanding.center[0] - 100,
+        expanding.center[1] - 100,
+        200,
+        200,
+    ];
+    let mut operations = Vec::new();
+    for draw in draws {
+        draw.draws(clip, |operation| operations.push(operation));
+    }
+    assert_eq!(
+        operations.len(),
+        2,
+        "only the bounded expanding ring reaches drawing"
     );
 }
 

@@ -1026,9 +1026,57 @@ pub(crate) fn right_release(frontend: &FrontendState, match_state: &mut MatchSta
 #[cfg(all(test, tests_app_input_d_z))]
 mod tests {
     use super::*;
+    use crate::map::entities::EntityCategory;
+    use crate::sim::combat::Health;
     use crate::sim::command::Command;
+    use crate::sim::game_entity::GameEntity;
     use crate::sim::house_state::HouseState;
     use crate::sim::world::Simulation;
+
+    #[test]
+    fn zoomed_planning_node_hit_connect_and_delete_use_drawn_logical_pixels() {
+        for zoom in [0.75, 1.0, 1.25, 2.0] {
+            let (mut sim, local) = populated_sim();
+            let record = sim
+                .encode_planning_order_record(
+                    local,
+                    &Command::Move {
+                        entity_id: 42,
+                        target_rx: 5,
+                        target_ry: 7,
+                    },
+                    None,
+                )
+                .unwrap();
+            let command = sim.decode_native_command_record(&record, 0).unwrap();
+            assert!(sim.apply_command("Local", &command.payload, None));
+            let coord = sim.planning_draw_graph(local, None, None).nodes[0].coord;
+            let (x, y) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
+            let mut input = crate::app::input::state::MatchInputState::new(Default::default());
+            input.camera_x = x - 100.25;
+            input.camera_y = y - 80.75;
+            input.zoom_level = zoom;
+            // Forward projection mirrors the render viewport, including its
+            // rounded camera.
+            input.cursor_x = (x as i32 - input.camera_x.round() as i32) as f32 * zoom;
+            input.cursor_y = (y as i32 - input.camera_y.round() as i32) as f32 * zoom;
+            let point = input_native_screen(&input);
+            let node = sim.planning_hover_node(local, &[], point);
+            assert!(node.is_some(), "zoom {zoom}");
+            let connect = sim
+                .encode_plan_connect_record_at_screen(local, 43, point)
+                .unwrap();
+            let command = sim.decode_native_command_record(&connect, 0).unwrap();
+            assert!(sim.apply_command("Local", &command.payload, None));
+            assert_eq!(sim.planning_paths(local).len(), 2);
+            let delete = sim
+                .encode_plan_node_delete_record_for_node(local, node.unwrap())
+                .unwrap();
+            let command = sim.decode_native_command_record(&delete, 0).unwrap();
+            assert!(sim.apply_command("Local", &command.payload, None));
+            assert!(sim.planning_paths(local).is_empty());
+        }
+    }
 
     #[test]
     fn empty_selection_click_retains_node_until_a_selection_or_right_click() {
@@ -1092,6 +1140,33 @@ mod tests {
         assert_eq!(input.highlighted_node(), None);
     }
 
+    fn populated_sim() -> (Simulation, crate::sim::intern::InternedId) {
+        let mut sim = Simulation::new();
+        let local = sim.intern("Local");
+        let kind = sim.intern("TESTUNIT");
+        sim.houses_mut_for_test()
+            .register(HouseState::new(local, 0, None, false, 0, 10));
+        for id in [42, 43] {
+            let mut entity = GameEntity::new_at_frame_zero_for_test(
+                id,
+                1,
+                1,
+                0,
+                0,
+                local,
+                Health::new(100),
+                kind,
+                EntityCategory::Unit,
+                0,
+                5,
+                false,
+            );
+            entity.lifecycle.set_in_limbo_for_test(false);
+            sim.entities_mut_for_test().insert(entity);
+        }
+        (sim, local)
+    }
+
     #[test]
     fn planning_edges_ignore_repeat_and_release_original_physical_key() {
         let mut input = PlanningInputState::default();
@@ -1116,6 +1191,27 @@ mod tests {
             input.key_transition(false, KeyCode::KeyZ, false, false),
             None
         );
+    }
+
+    #[test]
+    fn unsupported_planning_actions_never_fall_back_to_ordinary_execution() {
+        let (mut sim, local) = populated_sim();
+        for payload in [
+            Command::Stop { entity_id: 42 },
+            Command::Scatter { entity_id: 42 },
+        ] {
+            assert!(
+                queue_orders_in_sim(
+                    &mut sim,
+                    local,
+                    &[42],
+                    vec![CommandEnvelope::new(local, 0, payload)],
+                    None,
+                )
+                .is_ok_and(|added| !added)
+            );
+            assert!(sim.pending_command_snapshot().is_empty());
+        }
     }
 
     fn retail_primary_planning_fixture() -> Option<(
@@ -1257,6 +1353,56 @@ mod tests {
                 assert!(sim.planning_selection_has_capacity(owner, &[second]));
             }
         }
+    }
+
+    #[test]
+    fn planning_producer_streams_resolved_moves_in_selection_order() {
+        let (mut sim, local) = populated_sim();
+        let orders: Vec<_> = [43, 42]
+            .into_iter()
+            .map(|entity_id| {
+                CommandEnvelope::new(
+                    local,
+                    17,
+                    Command::Move {
+                        entity_id,
+                        target_rx: 5,
+                        target_ry: 7,
+                    },
+                )
+            })
+            .collect();
+        assert!(queue_orders_in_sim(&mut sim, local, &[43, 42], orders.clone(), None).unwrap());
+        let pending = sim.pending_command_snapshot();
+        assert_eq!(pending.len(), 2);
+        for (planned, ordinary) in pending.iter().zip(&orders) {
+            assert_eq!(planned.owner, ordinary.owner);
+            assert_eq!(planned.execute_tick, ordinary.execute_tick);
+            assert_eq!(
+                planned.payload,
+                Command::PlanningRecord {
+                    record: sim
+                        .encode_planning_order_record(local, &ordinary.payload, None)
+                        .unwrap()
+                }
+            );
+        }
+        assert!(
+            sim.entities()
+                .get(42)
+                .unwrap()
+                .navigation
+                .nav_com()
+                .is_none()
+        );
+        assert!(
+            sim.entities()
+                .get(43)
+                .unwrap()
+                .navigation
+                .nav_com()
+                .is_none()
+        );
     }
 
     #[test]

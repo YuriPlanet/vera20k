@@ -1371,6 +1371,31 @@ mod tests {
     }
 
     #[test]
+    fn an_inactive_player_may_only_reach_everyone() {
+        let mut chat = ChatState::default();
+        let houses = houses();
+        assert_eq!(
+            route_houses(ChatTarget::Listeners, true, &chat, &houses),
+            (vec![1, 2], false),
+            "every House listens"
+        );
+        assert_eq!(
+            route_houses(ChatTarget::Allies, true, &chat, &houses),
+            (vec![], true),
+            "an enemy is outside"
+        );
+        chat.set_listens(1, false);
+        assert_eq!(
+            route_houses(ChatTarget::Listeners, true, &chat, &houses),
+            (vec![], true)
+        );
+        assert_eq!(
+            route_houses(ChatTarget::All, true, &chat, &houses),
+            (vec![1, 2], false)
+        );
+    }
+
+    #[test]
     fn later_house_chat_and_beacons_survive_defeat_and_reset() {
         let mut chat = ChatState::default();
         let houses = [

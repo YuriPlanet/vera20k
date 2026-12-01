@@ -1796,6 +1796,37 @@ mod tests {
         );
     }
 
+    /// RevealEntireMap (a local defeat or Shroud=no) lifts the full shroud from
+    /// unseen ground for the current house alone.
+    #[test]
+    fn a_whole_map_reveal_lifts_the_full_shroud_for_the_current_house() {
+        let mut sim = crate::sim::world::Simulation::with_seed(0x577F30);
+        sim.fog_mut_for_test().set_width_for_test(8);
+        sim.fog_mut_for_test().set_height_for_test(6);
+        let local = sim.intern("Player");
+        let other = sim.intern("Computer");
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(local));
+        assert_eq!(
+            cell_fill(sim.fog(), local, 3, 2, &SHROUD_EDGE_LUT),
+            CellFill::Frame(15)
+        );
+
+        sim.reveal_entire_map(
+            Some(local),
+            crate::sim::world::UninitContext::new(crate::rules::ruleset::RuleSet::empty_for_test()),
+        );
+
+        assert_eq!(
+            cell_fill(sim.fog(), local, 3, 2, &SHROUD_EDGE_LUT),
+            CellFill::None
+        );
+        assert_eq!(
+            cell_fill(sim.fog(), other, 3, 2, &SHROUD_EDGE_LUT),
+            CellFill::Frame(15)
+        );
+    }
+
     #[test]
     fn unexplored_ground_is_dark_and_a_shroud_boundary_picks_a_frame() {
         let owner = intern::test_intern("Americans");

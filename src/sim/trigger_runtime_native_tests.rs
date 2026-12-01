@@ -7,6 +7,7 @@ use crate::rules::rule_policy::RulePolicy;
 use crate::sim::team_script_vm::create_team;
 use crate::sim::trigger_runtime::dispatch::trigger_action_context;
 use crate::sim::trigger_runtime::events::has_occurred;
+use crate::sim::trigger_runtime::events::register_live_trigger_event;
 use crate::sim::trigger_runtime::lifecycle::construct_trigger_tag;
 use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 use crate::sim::trigger_runtime::lifecycle::validate_restored_trigger_runtime;
@@ -2934,6 +2935,121 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
 }
 
 #[test]
+fn physical_team_tag_references_match_original_retention_and_long_id_controls() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::team_ai_ini::TeamAiIniRegistry;
+
+    let corpus = rows();
+    let reference = corpus
+        .iter()
+        .find(|row| row["input"]["reference_controls"] == true)
+        .unwrap();
+    let controls = reference["team_tag_controls"].as_array().unwrap();
+    assert_eq!(controls.len(), 12);
+    let team_source = |value: &Value| {
+        format!(
+            // The native field controls supply a constructed TT directly.
+            // Keep its section admitted by the full physical reader even
+            // when Tag is absent/empty; entryless sections are discarded by
+            // LoadFromStraw525A60 and are outside that isolated field prior.
+            "[TeamTypes]\n0=TT\n[TT]\nName=TT\n{}",
+            value
+                .as_str()
+                .map_or(String::new(), |value| format!("Tag={value}\n"))
+        )
+    };
+    const MAP_PREFIX: &str = "[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\n\
+        LocalSize=0,0,2,1\n[IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n";
+    for control in controls {
+        let fixed = IniFile::from_str(&team_source(&control["values"][0]));
+        for (step, expected) in control["history"].as_array().unwrap().iter().enumerate() {
+            let scenario = if step == 0 {
+                MAP_PREFIX.to_string()
+            } else {
+                format!("{MAP_PREFIX}{}", team_source(&control["values"][1]))
+            };
+            let map = crate::map::map_file::MapFile::from_bytes(scenario.as_bytes()).unwrap();
+            let teams =
+                TeamAiIniRegistry::from_sources(&fixed, &map.ini, RulePolicy::stock_campaign());
+            let definitions = RuntimeDefinitions::read_map(&map, &teams, None, None, None);
+            assert_eq!(definitions.team_types, ["TT"]);
+            assert_eq!(
+                json!(
+                    definitions
+                        .tag_types
+                        .iter()
+                        .map(|typ| typ.id.as_str())
+                        .collect::<Vec<_>>()
+                ),
+                expected["after"],
+                "{} read {step}: factory order",
+                control["name"]
+            );
+            let retained = definitions.team_tags[0];
+            let actual = retained.map_or(
+                Value::Null,
+                |index| json!({"index":index,"id":definitions.tag_types[index].id}),
+            );
+            assert_eq!(
+                actual, expected["result"],
+                "{} read {step}",
+                control["name"]
+            );
+
+            // Native Team6E8D76 consumes its stored Type+D0 pointer. The
+            // constructor must allocate a fresh live Tag from that ordinal,
+            // without resolving the raw name again or consuming an RNG draw.
+            let mut sim = Simulation::new();
+            sim.trigger_runtime.definitions = definitions;
+            let typ = sim.interner.intern("TT");
+            let before = sim.trigger_runtime.definitions.clone();
+            let (_, draws) = crate::sim::rng::trace_draws(|| {
+                attach_team_trigger_tag(
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.trigger_runtime,
+                    7,
+                    typ,
+                )
+            });
+            assert!(draws.is_empty());
+            assert_eq!(sim.trigger_runtime.definitions, before);
+            let attachment = sim.trigger_runtime.attachments.get(&TagAttachment::Team(7));
+            assert_eq!(attachment.is_some(), retained.is_some());
+            if let Some(&tag) = attachment {
+                assert_eq!(
+                    sim.trigger_runtime.tag(tag).unwrap().type_index,
+                    retained.unwrap()
+                );
+                assert_eq!(sim.trigger_runtime.tag(tag).unwrap().refs, 0);
+            }
+            let bytes = save_codec::serialize(&sim.trigger_runtime).unwrap();
+            *sim.trigger_runtime = save_codec::deserialize(&bytes).unwrap();
+            attach_team_trigger_tag(
+                &sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.trigger_runtime,
+                8,
+                typ,
+            );
+            assert_eq!(sim.trigger_runtime.definitions, before);
+            if let Some(retained) = retained {
+                let first = sim.trigger_runtime.attachments[&TagAttachment::Team(7)];
+                let second = sim.trigger_runtime.attachments[&TagAttachment::Team(8)];
+                assert_ne!(first, second);
+                assert_eq!(
+                    sim.trigger_runtime.tag(second).unwrap().type_index,
+                    retained
+                );
+            }
+        }
+        assert_eq!(control["rng_before"], control["rng_after"]);
+    }
+}
+
+#[test]
 #[ignore = "slow; CI runs it"]
 fn team_member_tag_admission_and_removal_match_original_controls() {
     use crate::rules::ini_parser::IniFile;
@@ -3139,6 +3255,428 @@ fn team_member_tag_admission_and_removal_match_original_controls() {
         actual, expected,
         "original AddMember6EA500 / RemoveMember6EA870 Tag histories"
     );
+}
+
+#[test]
+fn definition_factories_match_all_original_action_reference_controls() {
+    let corpus = rows();
+    let controls = corpus
+        .iter()
+        .find(|row| row["input"]["reference_controls"] == true)
+        .unwrap();
+    // The original controls are a continuous reader history: parameter types
+    // 1 and5 share the TeamType array, including two distinct identities whose
+    // stored24-byte IDs are equal. Replaying each truncated `before` name
+    // through FindOrAllocate would collapse that supplied native prior.
+    let mut definitions = RuntimeDefinitions::default();
+    for name in controls["initial_ids"].as_array().unwrap() {
+        let name = name.as_str().unwrap();
+        definitions.team_type(name);
+        definitions.trigger_type(name);
+        definitions.tag_type(name);
+    }
+    let mut compared = 0;
+    for row in controls["rows"].as_array().unwrap() {
+        let parameter_type = integer(&row["parameter_type"]);
+        let before: Vec<_> = match parameter_type {
+            1 | 5 => definitions.team_types.iter().map(String::as_str).collect(),
+            2 => definitions
+                .trigger_types
+                .iter()
+                .map(|typ| typ.id.as_str())
+                .collect(),
+            3 => definitions
+                .tag_types
+                .iter()
+                .map(|typ| typ.id.as_str())
+                .collect(),
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            json!(before),
+            row["before"],
+            "{}: original retained prior",
+            row["raw"]
+        );
+        let raw = row["raw"].as_str().unwrap();
+        let ini =
+            crate::rules::ini_parser::IniFile::from_str(&format!("[Actions]\nREFERENCE={raw}\n"));
+        let record = crate::map::actions::parse_actions(&ini)
+            .remove("REFERENCE")
+            .unwrap();
+        let resolved = definitions.resolve_action(record.entries()[0].clone(), None, None, None);
+        let names: Vec<_> = match parameter_type {
+            1 | 5 => definitions.team_types.iter().map(String::as_str).collect(),
+            2 => definitions
+                .trigger_types
+                .iter()
+                .map(|typ| typ.id.as_str())
+                .collect(),
+            3 => definitions
+                .tag_types
+                .iter()
+                .map(|typ| typ.id.as_str())
+                .collect(),
+            _ => unreachable!(),
+        };
+        assert_eq!(json!(names), row["after"], "{raw}: retained type order");
+        let result = match resolved.reference {
+            None => Value::Null,
+            Some(DefinitionReference::Team(index)) => json!({
+                "index": index, "id": definitions.team_types[index],
+                "name": definitions.team_types[index],
+            }),
+            Some(DefinitionReference::Trigger(index)) => {
+                let typ = &definitions.trigger_types[index];
+                json!({ "index": index, "id": typ.id, "name": typ.id,
+                    "flags": [i32::from(typ.difficulty[0]), i32::from(typ.difficulty[1]),
+                        i32::from(typ.difficulty[2]), i32::from(typ.enabled), 0],
+                    "linked": typ.linked, "event_count": typ.events.len(),
+                    "action_count": typ.actions.len() })
+            }
+            Some(DefinitionReference::Tag(index)) => {
+                let typ = &definitions.tag_types[index];
+                json!({ "index": index, "id": typ.id, "name": typ.name,
+                    "repeat": typ.repeat, "trigger": typ.trigger })
+            }
+        };
+        let mut expected = row["result"].clone();
+        if let Some(object) = expected.as_object_mut() {
+            object.remove("id_hex");
+        }
+        assert_eq!(result, expected, "{raw}: original factory return/defaults");
+        compared += 1;
+    }
+    assert_eq!(compared, 44);
+}
+
+fn stock_state(sim: &Simulation, draws: usize) -> Value {
+    let runtime = &sim.trigger_runtime;
+    let tag_name = |id: usize| {
+        runtime.definitions.tag_types[runtime.tag(id).unwrap().type_index]
+            .id
+            .clone()
+    };
+    let live_tags: Vec<_> = runtime
+        .tag_order
+        .iter()
+        .map(|&id| {
+            let tag = runtime.tag(id).unwrap();
+            let triggers: Vec<_> = tag
+                .triggers
+                .iter()
+                .map(|&id| {
+                    let live = runtime.trigger(id).unwrap();
+                    json!({ "type": runtime.definitions.trigger_types[live.type_index].id,
+                "enabled": i32::from(live.enabled), "pending": i32::from(live.pending),
+                "start": live.timer.start_frame(), "duration": live.timer.duration(),
+                "completed": live.completed })
+                })
+                .collect();
+            json!({ "type": tag_name(id), "refs": tag.refs, "pending": i32::from(tag.pending),
+            "guard": i32::from(tag.dispatch_guard), "triggers": triggers })
+        })
+        .collect();
+    let houses: serde_json::Map<_, _> = sim
+        .houses
+        .order()
+        .iter()
+        .map(|house| {
+            let tags: Vec<_> = runtime
+                .house_tags
+                .get(house)
+                .into_iter()
+                .flatten()
+                .map(|&tag| tag_name(tag))
+                .collect();
+            (sim.interner.resolve(*house).to_string(), json!(tags))
+        })
+        .collect();
+    json!({ "frame": sim.session.binary_frame(), "live_tags": live_tags,
+        "logic_tags": runtime.logic_tags.iter().map(|&tag| tag_name(tag)).collect::<Vec<_>>(),
+        "map_tags": runtime.map_tags.iter().map(|&tag| tag_name(tag)).collect::<Vec<_>>(),
+        "house_tags": houses, "rng_draws": draws, "logic_cursor": runtime.logic_cursor,
+        "dispatches": runtime.dispatch_trace.iter().map(|&(tag, kind)| (tag_name(tag), kind)).collect::<Vec<_>>() })
+}
+
+fn compare_stock_state(sim: &Simulation, draws: usize, expected: &Value) {
+    let actual = stock_state(sim, draws);
+    for (key, value) in actual.as_object().unwrap() {
+        assert_eq!(value, &expected[key], "{}: {key}", expected["phase"]);
+    }
+}
+
+#[test]
+#[ignore = "slow; CI runs it"]
+fn physical_retail_sov01_registration_and_enable_timers_match_original_at_all_difficulties() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    let Some(raw_ai) = crate::rules::retail_ini_fixture::retail_ini_bytes("aimd.ini") else {
+        return;
+    };
+    let Some(raw_eva) = crate::rules::retail_ini_fixture::retail_ini_bytes("evamd.ini") else {
+        return;
+    };
+    let Some(raw_rules) = crate::rules::retail_ini_fixture::retail_ini_bytes("rulesmd.ini") else {
+        return;
+    };
+    let Some(raw_art) = crate::rules::retail_ini_fixture::retail_ini_bytes("artmd.ini") else {
+        return;
+    };
+    let Some(raw_map) = crate::rules::retail_ini_fixture::retail_archive_bytes("SOV01UMD.MAP")
+    else {
+        return;
+    };
+    let map = crate::map::map_file::MapFile::from_bytes(&raw_map).unwrap();
+    let teams = crate::rules::team_ai_ini::TeamAiIniRegistry::from_sources(
+        &IniFile::from_bytes(&raw_ai).unwrap(),
+        &map.ini,
+        RulePolicy::stock_campaign(),
+    );
+    let eva =
+        crate::rules::sound_ini::EvaRegistry::from_ini(&IniFile::from_bytes(&raw_eva).unwrap());
+    let mut layers = RulesLayerStack::new(IniFile::from_bytes(&raw_rules).unwrap());
+    layers.push(RulesLayerKind::Scenario, map.ini.clone());
+    let processed = layers
+        .process_with_fixed_art(&IniFile::from_bytes(&raw_art).unwrap())
+        .unwrap();
+    let rules = crate::rules::ruleset::RuleSet::from_processed_rules(&processed).unwrap();
+    let roster = crate::map::houses::parse_house_roster(&map.ini, &[], Some(&rules));
+    let mut compared = 0;
+    for row in rows()
+        .into_iter()
+        .filter(|row| row["input"]["stock_prefix"] == true)
+    {
+        for (name, raw) in [
+            ("sov01umd.map", &raw_map),
+            ("aimd.ini", &raw_ai),
+            ("evamd.ini", &raw_eva),
+            ("rulesmd.ini", &raw_rules),
+        ] {
+            assert_eq!(json!(raw.len()), row["sources"][name]["bytes"]);
+            assert_eq!(
+                crate::util::sha256::sha256_hex(raw),
+                row["sources"][name]["sha256"]
+            );
+        }
+        let mut sim = Simulation::with_seed(31);
+        *sim.scenario_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
+            row["rng_before"]["scenario"].as_str().unwrap(),
+        );
+        sim.session.set_binary_frame_for_test(0);
+        // The original comparison supplies sparse initialized Cells and
+        // minimal House/Country bindings. Full terrain and House construction
+        // RNG are explicitly outside this native prefix's coverage.
+        *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+            160,
+            128,
+            crate::map::resolved_terrain::test_clear_cell,
+        ));
+        for authored in &roster.houses {
+            let house = sim.interner.intern(&authored.name);
+            let country = authored
+                .country
+                .as_deref()
+                .map(|name| sim.interner.intern(name));
+            sim.houses
+                .register(crate::sim::house_state::HouseState::new(
+                    house, 0, country, false, 0, 10,
+                ));
+        }
+        initialize_trigger_definitions(
+            &sim.session,
+            &mut sim.trigger_runtime,
+            &map,
+            &teams,
+            Some(&eva),
+            None,
+            None,
+        );
+        sim.trigger_runtime.fixture_difficulty = Some(integer(&row["input"]["difficulty"]));
+        let runtime = &sim.trigger_runtime;
+        let final_order = row["type_orders"].as_array().unwrap().last().unwrap();
+        assert_eq!(
+            json!(runtime.definitions.team_types),
+            final_order["registries"]["team_type"]
+        );
+        assert_eq!(
+            json!(
+                runtime
+                    .definitions
+                    .trigger_types
+                    .iter()
+                    .map(|typ| &typ.id)
+                    .collect::<Vec<_>>()
+            ),
+            final_order["registries"]["trigger_type"]
+        );
+        assert_eq!(
+            json!(
+                runtime
+                    .definitions
+                    .tag_types
+                    .iter()
+                    .map(|typ| &typ.id)
+                    .collect::<Vec<_>>()
+            ),
+            final_order["registries"]["tag_type"]
+        );
+        let tag_definitions: Vec<_> = runtime
+            .definitions
+            .tag_types
+            .iter()
+            .enumerate()
+            .map(|(index, typ)| {
+                json!({ "id": typ.id, "repeat": typ.repeat,
+                "trigger": typ.trigger.map(|id| &runtime.definitions.trigger_types[id].id),
+                "flags": runtime.definitions.classification(index, rules.ares_form()) })
+            })
+            .collect();
+        assert_eq!(json!(tag_definitions), row["definitions"]);
+        for selected in row["selected_triggers"].as_array().unwrap() {
+            let index = runtime
+                .definitions
+                .trigger_types
+                .iter()
+                .position(|typ| typ.id == selected["id"].as_str().unwrap())
+                .unwrap();
+            let typ = &runtime.definitions.trigger_types[index];
+            assert_eq!(json!(index), selected["index"]);
+            assert_eq!(json!(typ.owner), selected["owner"]);
+            assert_eq!(
+                json!(
+                    typ.events
+                        .iter()
+                        .map(|event| json!({"kind": event.condition.kind, "value":event.condition.value}))
+                        .collect::<Vec<_>>()
+                ),
+                selected["events"]
+            );
+            let actions: Vec<_> = typ.actions.iter().map(|action| {
+                let (mut team, mut trigger, mut tag) = (Value::Null, Value::Null, Value::Null);
+                match action.reference {
+                    Some(DefinitionReference::Team(index)) => team = json!(runtime.definitions.team_types[index]),
+                    Some(DefinitionReference::Trigger(index)) => trigger = json!(runtime.definitions.trigger_types[index].id),
+                    Some(DefinitionReference::Tag(index)) => tag = json!(runtime.definitions.tag_types[index].id),
+                    None => {},
+                }
+                json!({ "kind": action.entry.kind, "value": action.value,
+                    "parameters": action.entry.params.iter().skip(2).take(4).map(|value| crt_atoi(value)).collect::<Vec<_>>(),
+                    "team": team, "trigger": trigger, "tag": tag })
+            }).collect();
+            assert_eq!(json!(actions), selected["actions"]);
+        }
+        let ((), draws) = crate::sim::rng::trace_draws(|| {
+            install_authored_cell_trigger_tags(
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.map.resolved_terrain,
+                &mut sim.trigger_runtime,
+                &map,
+            )
+        });
+        let mut draw_count = draws.len();
+        compare_stock_state(&sim, draw_count, &row["history"][0]);
+        let ((), draws) = crate::sim::rng::trace_draws(|| {
+            classify_map_triggers(
+                &sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.houses,
+                &mut sim.trigger_runtime,
+                &rules,
+            )
+        });
+        draw_count += draws.len();
+        compare_stock_state(&sim, draw_count, &row["history"][1]);
+        sim.trigger_runtime.stop_before_action = Some(integer(&row["first_poll"]["action_kind"]));
+        let boundary = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            sim.advance_triggers(&rules, None, &mut FrameEffects::default())
+        }))
+        .expect_err("same original first gameplay-action boundary must stop the prefix");
+        assert_eq!(*boundary.downcast::<i32>().unwrap(), 46);
+        sim.trigger_runtime.stop_before_action = None;
+        compare_stock_state(&sim, draw_count, &row["history"][2]);
+        let intro_type = sim
+            .trigger_runtime
+            .definitions
+            .trigger_types
+            .iter()
+            .position(|typ| typ.id == "0DD8E18C")
+            .unwrap();
+        let intro = *sim
+            .trigger_runtime
+            .trigger_order
+            .iter()
+            .find(|&&id| sim.trigger_runtime.trigger(id).unwrap().type_index == intro_type)
+            .unwrap();
+        let setup_type = sim
+            .trigger_runtime
+            .definitions
+            .trigger_types
+            .iter()
+            .position(|typ| typ.id == "0B76DF3C")
+            .unwrap();
+        let enable = sim.trigger_runtime.definitions.trigger_types[setup_type]
+            .actions
+            .iter()
+            .find(|action| action.entry.kind == 53)
+            .unwrap()
+            .clone();
+        for (step, observation) in row["observations"].as_array().unwrap().iter().enumerate() {
+            sim.session
+                .set_binary_frame_for_test(observation["frame"].as_u64().unwrap() as u32);
+            let (returned, draws) = crate::sim::rng::trace_draws(|| {
+                if observation["phase"] == "resolved53_enable" {
+                    sim.apply_live_trigger_action(
+                        &enable,
+                        trigger_action_context(
+                            &sim.interner,
+                            &sim.houses,
+                            &sim.trigger_runtime,
+                            setup_type,
+                            None,
+                            TagEventInput::default(),
+                            &rules,
+                        ),
+                        &mut Vec::new(),
+                        &rules,
+                        None,
+                        &mut FrameEffects::default(),
+                    )
+                } else {
+                    register_live_trigger_event(
+                        sim.buildup_bypass_active(),
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.session,
+                        &mut sim.scenario_rng,
+                        &sim.team_script_vm,
+                        &sim.houses,
+                        sim.map.resolved_terrain.as_ref(),
+                        &sim.power_states,
+                        &mut sim.trigger_runtime,
+                        intro,
+                        TagEventInput {
+                            kind: 13,
+                            ..Default::default()
+                        },
+                        false,
+                        crate::rules::ruleset::RuleSet::empty_for_test(),
+                    )
+                }
+            });
+            draw_count += draws.len();
+            assert_eq!(json!(i32::from(returned)), observation["returned"]);
+            compare_stock_state(&sim, draw_count, &row["history"][step + 3]);
+        }
+        assert_eq!(
+            sim.scenario_rng.native_state_hex(),
+            row["rng_after"]["scenario"]
+        );
+        compared += 1;
+    }
+    assert_eq!(compared, 3);
 }
 
 fn supplied_definitions(input: &Value) -> RuntimeDefinitions {

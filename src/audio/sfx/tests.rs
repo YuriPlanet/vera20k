@@ -175,6 +175,21 @@ fn gsi_01_02_sfx_armed_while_inactive_retains_gain_for_restore() {
     );
 }
 
+#[test]
+fn the_taunt_stream_takes_no_master_and_no_exit_fade() {
+    let silent_masters = test_output_scales(0.0, 0.0, 0, 1.0);
+    let gain = SfxOutputGain::new(VOLUME_SCALE, SfxChannel::TauntStream);
+    assert_eq!(
+        gain.effective(silent_masters),
+        native_volume_amplitude(VOLUME_SCALE)
+    );
+    // The foreground gate is the primary buffer: it still silences it.
+    assert_eq!(
+        gain.effective(test_output_scales(1.0, 1.0, VOLUME_SCALE, 0.0)),
+        0.0
+    );
+}
+
 /// Original action21 lookup/admission controls, through the process's
 /// production retail audio reader and the actual Sfx admission owner.
 /// The captured stream is paused; no hardware completion is inferred.

@@ -118,6 +118,31 @@ fn options_hover_checkpoints_round_trip_their_names() {
 }
 
 #[test]
+fn lan_checkpoints_route_through_production_network() {
+    for &(name, target) in movies::LAN_CHECKPOINTS {
+        let checkpoint = ShellCaptureCheckpoint::parse(name).expect("LAN checkpoint");
+        assert_eq!(checkpoint.as_str(), name);
+        assert_eq!(
+            checkpoint.movies_target(),
+            Some(movies::MoviesTarget::Lan(target))
+        );
+    }
+    assert!(ShellCaptureCheckpoint::parse("lan-0xbd-offline-shortcut").is_err());
+}
+
+#[test]
+fn wol_checkpoints_route_through_production_wol() {
+    for &(name, target) in movies::WOL_CHECKPOINTS {
+        let checkpoint = ShellCaptureCheckpoint::parse(name).expect("WOL checkpoint");
+        assert_eq!(checkpoint.as_str(), name);
+        assert_eq!(
+            checkpoint.movies_target(),
+            Some(movies::MoviesTarget::Wol(target))
+        );
+    }
+}
+
+#[test]
 fn wol_checkpoints_round_trip() {
     let AppLaunchMode::ShellCapture(mut request) =
         parse_launch_args(valid_args(&new_output_path("legacy-wol"))).unwrap()
@@ -165,6 +190,267 @@ fn wol_checkpoints_round_trip() {
         ShellCaptureCheckpoint::Wol0x10EEntry(17)
     );
     assert!(ShellCaptureCheckpoint::parse("wol-0x10e-entry-tick-18").is_err());
+}
+
+#[test]
+fn campaign_start_checkpoints_select_only_the_normal_route_targets() {
+    use crate::ui::campaign_shell::CampaignSide::{Allied, Soviet};
+    for (name, target) in [
+        (
+            "campaign-all1-initial-save",
+            movies::MoviesTarget::CampaignStart {
+                side: Allied,
+                target: movies::CampaignStartTarget::InitialSaved,
+            },
+        ),
+        (
+            "campaign-sov1-initial-save",
+            movies::MoviesTarget::CampaignStart {
+                side: Soviet,
+                target: movies::CampaignStartTarget::InitialSaved,
+            },
+        ),
+        (
+            "campaign-all02-first-live-frame",
+            movies::MoviesTarget::CampaignStart {
+                side: Allied,
+                target: movies::CampaignStartTarget::ExplicitFirstLive("ALL02UMD.MAP"),
+            },
+        ),
+        (
+            "campaign-sov05-first-live-frame",
+            movies::MoviesTarget::CampaignStart {
+                side: Soviet,
+                target: movies::CampaignStartTarget::ExplicitFirstLive("SOV05UMD.MAP"),
+            },
+        ),
+        (
+            "campaign-sov07-first-live-frame",
+            movies::MoviesTarget::CampaignStart {
+                side: Soviet,
+                target: movies::CampaignStartTarget::ExplicitFirstLive("SOV07TMD.MAP"),
+            },
+        ),
+        (
+            CHECKPOINT_CAMPAIGN_ALL1_LOADING_FIRST,
+            movies::MoviesTarget::CampaignStart {
+                side: Allied,
+                target: movies::CampaignStartTarget::LoadingFirst,
+            },
+        ),
+        (
+            CHECKPOINT_CAMPAIGN_SOV1_LOADING_FIRST,
+            movies::MoviesTarget::CampaignStart {
+                side: Soviet,
+                target: movies::CampaignStartTarget::LoadingFirst,
+            },
+        ),
+        (
+            CHECKPOINT_CAMPAIGN_ALL1_FIRST_LIVE,
+            movies::MoviesTarget::CampaignStart {
+                side: Allied,
+                target: movies::CampaignStartTarget::FirstLive,
+            },
+        ),
+        (
+            CHECKPOINT_CAMPAIGN_SOV1_FIRST_LIVE,
+            movies::MoviesTarget::CampaignStart {
+                side: Soviet,
+                target: movies::CampaignStartTarget::FirstLive,
+            },
+        ),
+        (
+            "campaign-sov02-objective-expiry",
+            movies::MoviesTarget::CampaignStart {
+                side: Soviet,
+                target: movies::CampaignStartTarget::Restart(
+                    movies::RestartTarget::ObjectiveExpiry,
+                ),
+            },
+        ),
+        (
+            "campaign-sov6-alternate-home-victory",
+            movies::MoviesTarget::CampaignStart {
+                side: Soviet,
+                target: movies::CampaignStartTarget::Restart(
+                    movies::RestartTarget::AlternateHomeVictory,
+                ),
+            },
+        ),
+        (
+            CHECKPOINT_CAMPAIGN_ALL1_ABORT_RETURN,
+            movies::MoviesTarget::CampaignStart {
+                side: Allied,
+                target: movies::CampaignStartTarget::AbortReturn,
+            },
+        ),
+        (
+            CHECKPOINT_CAMPAIGN_SOV1_ABORT_RETURN,
+            movies::MoviesTarget::CampaignStart {
+                side: Soviet,
+                target: movies::CampaignStartTarget::AbortReturn,
+            },
+        ),
+        (
+            CHECKPOINT_CAMPAIGN_ALL1_ABORT_RESTART_SHOWN,
+            movies::MoviesTarget::CampaignStart {
+                side: Allied,
+                target: movies::CampaignStartTarget::Restart(movies::RestartTarget::AbortShown),
+            },
+        ),
+        (
+            CHECKPOINT_CAMPAIGN_ALL1_ABORT_RESTART,
+            movies::MoviesTarget::CampaignStart {
+                side: Allied,
+                target: movies::CampaignStartTarget::Restart(movies::RestartTarget::AbortRestarted),
+            },
+        ),
+        (
+            CHECKPOINT_CAMPAIGN_ALL1_DEFEAT_REPLAY_PROMPT,
+            movies::MoviesTarget::CampaignStart {
+                side: Allied,
+                target: movies::CampaignStartTarget::Restart(movies::RestartTarget::DefeatPrompt),
+            },
+        ),
+        (
+            CHECKPOINT_CAMPAIGN_ALL1_DEFEAT_REPLAY_NO,
+            movies::MoviesTarget::CampaignStart {
+                side: Allied,
+                target: movies::CampaignStartTarget::Restart(movies::RestartTarget::DefeatReturned),
+            },
+        ),
+        (
+            CHECKPOINT_CAMPAIGN_ALL1_DEFEAT_REPLAY_YES,
+            movies::MoviesTarget::CampaignStart {
+                side: Allied,
+                target: movies::CampaignStartTarget::Restart(movies::RestartTarget::DefeatReplayed),
+            },
+        ),
+        (
+            "campaign-all1-defeat-replay-enter",
+            movies::MoviesTarget::CampaignStart {
+                side: Allied,
+                target: movies::CampaignStartTarget::Restart(
+                    movies::RestartTarget::DefeatReturnedEnter,
+                ),
+            },
+        ),
+        (
+            "campaign-all1-defeat-replay-numpad-enter",
+            movies::MoviesTarget::CampaignStart {
+                side: Allied,
+                target: movies::CampaignStartTarget::Restart(
+                    movies::RestartTarget::DefeatReturnedNumpadEnter,
+                ),
+            },
+        ),
+        (
+            "campaign-all1-defeat-replay-escape",
+            movies::MoviesTarget::CampaignStart {
+                side: Allied,
+                target: movies::CampaignStartTarget::Restart(
+                    movies::RestartTarget::DefeatReturnedEscape,
+                ),
+            },
+        ),
+        (
+            "campaign-all1-defeat-replay-repeated-enter",
+            movies::MoviesTarget::CampaignStart {
+                side: Allied,
+                target: movies::CampaignStartTarget::Restart(
+                    movies::RestartTarget::DefeatReturnedRepeatedEnter,
+                ),
+            },
+        ),
+        (
+            CHECKPOINT_CAMPAIGN_ALL1_RESTATE,
+            movies::MoviesTarget::CampaignStart {
+                side: Allied,
+                target: movies::CampaignStartTarget::Restart(movies::RestartTarget::Restate),
+            },
+        ),
+        (
+            CHECKPOINT_CAMPAIGN_BACK_RETURN,
+            movies::MoviesTarget::CampaignBack,
+        ),
+    ] {
+        let checkpoint = ShellCaptureCheckpoint::parse(name).expect("campaign checkpoint");
+        assert_eq!(checkpoint.as_str(), name);
+        assert_eq!(checkpoint.movies_target(), Some(target));
+    }
+    for (name, target, side) in [
+        (
+            CHECKPOINT_CAMPAIGN_SOV1_OPENING_LOCKED,
+            movies::OpeningTarget::Locked,
+            Soviet,
+        ),
+        (
+            CHECKPOINT_CAMPAIGN_SOV1_OPENING_PAN,
+            movies::OpeningTarget::CameraPan,
+            Soviet,
+        ),
+        (
+            CHECKPOINT_CAMPAIGN_SOV1_OPENING_FLASH,
+            movies::OpeningTarget::Flash,
+            Soviet,
+        ),
+        (
+            CHECKPOINT_CAMPAIGN_SOV1_OPENING_ARROWS,
+            movies::OpeningTarget::Arrows,
+            Soviet,
+        ),
+        (
+            CHECKPOINT_CAMPAIGN_SOV1_OPENING_UNLOCKED,
+            movies::OpeningTarget::Unlocked,
+            Soviet,
+        ),
+        (
+            "campaign-sov1-opening-timer-running",
+            movies::OpeningTarget::TimerRunning,
+            Soviet,
+        ),
+        (
+            "campaign-sov1-opening-timer-expired",
+            movies::OpeningTarget::TimerExpired,
+            Soviet,
+        ),
+        (
+            "campaign-sov2-radar-alert",
+            movies::OpeningTarget::RadarAlert,
+            Soviet,
+        ),
+        (
+            "campaign-sov2-radar-restored",
+            movies::OpeningTarget::RadarRestored,
+            Soviet,
+        ),
+        (
+            CHECKPOINT_CAMPAIGN_SOV1_OPENING_RESTORE_UNLOCKED,
+            movies::OpeningTarget::RestoreUnlocked,
+            Soviet,
+        ),
+        (
+            CHECKPOINT_CAMPAIGN_ALL1_OPENING_LOAD_UNLOCKED,
+            movies::OpeningTarget::LoadUnlockedWhileLocked,
+            Allied,
+        ),
+    ] {
+        let checkpoint = ShellCaptureCheckpoint::parse(name).expect("opening checkpoint");
+        assert_eq!(checkpoint.as_str(), name);
+        assert_eq!(
+            checkpoint.movies_target(),
+            Some(movies::MoviesTarget::CampaignStart {
+                side,
+                target: movies::CampaignStartTarget::Opening(target),
+            })
+        );
+    }
+    for name in [
+        "campaign-tut1-first-live-frame",
+        "campaign-all1-loading-later-frame",
+    ] {
+        assert!(ShellCaptureCheckpoint::parse(name).is_err());
+    }
 }
 
 #[test]

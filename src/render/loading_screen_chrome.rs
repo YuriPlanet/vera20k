@@ -731,6 +731,11 @@ fn mandatory_shp(
 
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
+    use super::CAMPAIGN_BACKGROUND_LABEL;
+    use super::CAMPAIGN_BAR_BACKGROUND_LABEL;
+    use super::CAMPAIGN_PROGRESS_LABEL;
+    use super::CAMPAIGN_TITLE_LABEL;
+    use super::render_campaign_entries;
     use super::{
         LOADING_PREVIEW_LABEL, LoadingArtVariant, LoadingScreenWidth, MmpbRegionRect,
         PreparedLoadingPreviewRgba, mmpb_region_rect, prepared_preview_entry,
@@ -844,6 +849,58 @@ mod tests {
             .is_none(),
             "missing Country SHP skips the background and retains progress"
         );
+    }
+
+    #[test]
+    fn first_campaign_art_decodes_through_the_shared_loading_palette_and_shp_path() {
+        let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        assert!(
+            assets
+                .register_loading_archives()
+                .expect("retail loading archive setup"),
+            "LOADMD and LOAD archives must register for campaign art"
+        );
+        let mission = crate::rules::ini_parser::IniFile::from_bytes(
+            assets.get_ref("MISSIONMD.INI").expect("retail MISSIONMD"),
+        )
+        .expect("retail MISSIONMD parses");
+        for filename in ["ALL01UMD.MAP", "SOV01UMD.MAP"] {
+            let mut metadata = crate::rules::campaign_loading::CampaignLoadingMetadata::new();
+            metadata.apply_ini(&mission, filename);
+            for (width, expected_body, expected_strip_width) in [
+                (LoadingScreenWidth::W640, [640, 400], 640),
+                (LoadingScreenWidth::W800, [800, 520], 800),
+            ] {
+                let background_name = match width {
+                    LoadingScreenWidth::W640 => metadata.background_name_640(),
+                    LoadingScreenWidth::W800 => metadata.background_name_800(),
+                };
+                let rendered = render_campaign_entries(
+                    &assets,
+                    width,
+                    background_name,
+                    metadata.background_palette_name(),
+                )
+                .expect("stock first-mission loading art decodes");
+                // Full frame/canvas geometries from the physical retail
+                // shapes, not from the atlas layout implementation.
+                for (label, expected) in [
+                    (CAMPAIGN_BACKGROUND_LABEL, expected_body),
+                    (CAMPAIGN_TITLE_LABEL, [expected_strip_width, 40]),
+                    (CAMPAIGN_BAR_BACKGROUND_LABEL, [expected_strip_width, 40]),
+                    (CAMPAIGN_PROGRESS_LABEL, [456, 25]),
+                ] {
+                    let entry = rendered
+                        .iter()
+                        .find(|entry| entry.label == label)
+                        .unwrap_or_else(|| panic!("{filename} {width:?} missing {label}"));
+                    assert_eq!([entry.width, entry.height], expected, "{filename} {label}");
+                    assert_eq!(entry.rgba.len(), (expected[0] * expected[1] * 4) as usize);
+                }
+            }
+        }
     }
 
     #[test]

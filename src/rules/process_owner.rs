@@ -1468,6 +1468,7 @@ mod tests {
     use crate::map::source::test_support::TestDirectory;
     use crate::rules::native_processing::RulesLayerStack;
     use crate::rules::retail_sources::RetailRulesSources;
+    use crate::rules::rule_policy::RulePolicy;
 
     #[test]
     #[ignore = "slow; CI runs it"]
@@ -2014,6 +2015,57 @@ mod tests {
             loaded.rules.simulation_config_hash(),
             ui_fresh.rules.simulation_config_hash()
         );
+    }
+
+    #[test]
+    fn tmcj4f_runs_after_team_ai_read_and_does_not_retroactively_bind_a_member() {
+        let rulesmd = IniFile::from_str("[InfantryTypes]\n0=E1\n[E1]\nStrength=100\nTechLevel=1\n");
+        let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
+            rulesmd,
+            None,
+            IniFile::empty(),
+            Arc::default(),
+            Arc::default(),
+        )
+        .unwrap();
+        let ai_ini = IniFile::from_str(
+            "[TeamTypes]\n0=TEAM\n[TEAM]\nScript=SCRIPT\nTaskForce=TF\n\
+             [ScriptTypes]\n0=SCRIPT\n[SCRIPT]\n0=0,0\n\
+             [TaskForces]\n0=TF\n[TF]\n0=1,TMCJONLY\n",
+        );
+        let tmcj4f = IniFile::from_str(
+            "[InfantryTypes]\n0=TMCJONLY\n[TMCJONLY]\nStrength=100\nTechLevel=1\n",
+        );
+        let (loaded, ai_diagnostics) = owner
+            .load_scenario_with_post_map(
+                NativeScenarioRulesPrefix::NonCampaign(None),
+                &IniFile::empty(),
+                &tmcj4f,
+                |rules_at_ai_read| {
+                    let registry = crate::rules::team_ai_ini::TeamAiIniRegistry::from_sources(
+                        &IniFile::empty(),
+                        &ai_ini,
+                        RulePolicy::stock_multiplayer(),
+                    );
+                    let mut interner = crate::sim::intern::StringInterner::default();
+                    crate::sim::team_script_vm::TeamScriptVm::from_ini_registry(
+                        &registry,
+                        &mut interner,
+                        &rules_at_ai_read,
+                    )
+                    .1
+                },
+            )
+            .unwrap();
+
+        assert!(loaded.rules.infantry_ids.iter().any(|id| id == "TMCJONLY"));
+        assert!(ai_diagnostics.iter().any(|diagnostic| matches!(
+            diagnostic,
+            crate::sim::team_script_vm::TeamAiInstallDiagnostic::UnknownTaskForceMember {
+                member_type,
+                ..
+            } if member_type == "TMCJONLY"
+        )));
     }
 
     #[test]

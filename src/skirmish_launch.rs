@@ -1808,6 +1808,34 @@ mod tests {
     }
 
     #[test]
+    fn declared_ai_count_survives_partial_mode_effect_independently_of_constructed_rows() {
+        let mut session = random_test_session();
+        session.ai_player_count = 5;
+        assert_eq!(session.required_start_count(), 6);
+        assert_eq!(session.pre_fill_house_roster().created_house_count(), 5);
+        assert!(session.house_roster_is_consistent());
+        let restored: SkirmishLaunchSession =
+            serde_json::from_value(serde_json::to_value(&session).unwrap()).unwrap();
+        assert_eq!(restored.ai_player_count, 5);
+        assert_eq!(restored.opponents.len(), 2);
+    }
+
+    #[test]
+    fn catalog_mode_class_survives_custom_filename_and_legacy_unknown_mode_is_rejected() {
+        let mut mode = random_test_session().mode;
+        mode.class = crate::skirmish_modes::MpModeClass::Cooperative;
+        mode.id = 77;
+        mode.override_file = "custom.ini".into();
+        let mut value = serde_json::to_value(&mode).unwrap();
+        assert_eq!(
+            serde_json::from_value::<SkirmishLaunchMode>(value.clone()).unwrap(),
+            mode
+        );
+        value.as_object_mut().unwrap().remove("class");
+        assert!(serde_json::from_value::<SkirmishLaunchMode>(value).is_err());
+    }
+
+    #[test]
     fn legacy_launch_deserializes_once_and_serializes_only_canonical_humans() {
         let profile: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/map_observation.command-bar.example.json",
@@ -1920,6 +1948,27 @@ mod tests {
             ],
             SkirmishLaunchOptions::default(),
         )
+    }
+
+    #[test]
+    fn legacy_observer_input_converts_to_role_without_a_second_observer_authority() {
+        let mut value = serde_json::to_value(&random_test_session().humans[0]).unwrap();
+        value.as_object_mut().unwrap().remove("role");
+        value["observer"] = serde_json::json!(true);
+        let observer: SkirmishHumanSlot = serde_json::from_value(value.clone()).unwrap();
+        assert!(observer.is_observer());
+        assert_eq!(observer.role.native_value(), -1);
+        let serialized = serde_json::to_value(&observer).unwrap();
+        assert!(serialized.get("observer").is_none());
+        value["role"] = serde_json::json!({"Player":{"group":2}});
+        assert!(serde_json::from_value::<SkirmishHumanSlot>(value.clone()).is_err());
+        value.as_object_mut().unwrap().remove("observer");
+        let mut player: SkirmishHumanSlot = serde_json::from_value(value).unwrap();
+        player.set_observer(false);
+        assert_eq!(player.role.native_value(), 2);
+        player.set_observer(true);
+        player.set_observer(false);
+        assert_eq!(player.role.native_value(), 0);
     }
 
     #[test]

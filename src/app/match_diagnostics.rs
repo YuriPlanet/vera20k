@@ -1017,6 +1017,46 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// #1338 core regression: two different segments closed at the same
+    /// simulation tick inside the same Unix second must both survive as their
+    /// own decodable artifacts. Before the fix the second `std::fs::write`
+    /// silently replaced the first segment's file.
+    #[test]
+    fn gsi_17_08_colliding_segments_publish_side_by_side_without_overwrite() {
+        let root = test_path("collision");
+        let mut first = diagnostics_with_segment();
+        let mut second = MatchDiagnosticsState {
+            replay_log: Some(sample_log_with(0xBEEF, "restored.map", 0x5555)),
+            ..Default::default()
+        };
+
+        let first_flush = first
+            .flush_to(41, &root, 1_234)
+            .expect("first close succeeds")
+            .expect("first segment flushes");
+        let second_flush = second
+            .flush_to(41, &root, 1_234)
+            .expect("second close succeeds")
+            .expect("second segment flushes");
+
+        // The first segment keeps the canonical name for existing consumers;
+        // the colliding segment takes an incrementing suffix.
+        assert_eq!(first_flush.path, root.join("replay_tick41_1234.json"));
+        assert_eq!(second_flush.path, root.join("replay_tick41_1234_1.json"));
+        assert!(first.replay_log.is_none());
+        assert!(second.replay_log.is_none());
+
+        let first_log = ReplayLog::load(&first_flush.path).expect("first artifact decodes");
+        let second_log = ReplayLog::load(&second_flush.path).expect("second artifact decodes");
+        assert_eq!(first_log.header.seed, 0x1234);
+        assert_eq!(first_log.ticks[0].state_hash, Some(0x9abc));
+        assert_eq!(second_log.header.seed, 0xBEEF);
+        assert_eq!(second_log.ticks[0].state_hash, Some(0x5555));
+
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// The realistic in-scenario-load shape from #1338: the outgoing timeline
     /// closes at (tick, second) via the new-timeline close path, the restored
     /// timeline replays back to the same close tick, and its teardown/exit
@@ -1105,6 +1145,22 @@ mod tests {
         assert!(second.replay_log.is_none());
         assert!(second.flush_to(41, &root, 1234).unwrap().is_none());
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reserved_handle_does_not_reopen_a_replaced_path() {
+        let root = test_path("reserved-handle");
+        std::fs::create_dir_all(&root).unwrap();
+        let (path, mut file) = super::reserve_segment_path(&root, 41, 1234).unwrap();
+        let moved = root.join("original-reservation.json");
+        std::fs::rename(&path, &moved).unwrap();
+        std::fs::write(&path, b"replacement sentinel").unwrap();
+        sample_log().write_json(&mut file).unwrap();
+        drop(file);
+        assert_eq!(std::fs::read(&path).unwrap(), b"replacement sentinel");
+        assert_eq!(ReplayLog::load(&moved).unwrap().header.seed, 0x1234);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

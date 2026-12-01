@@ -4,6 +4,148 @@
 use super::*;
 
 #[test]
+fn retail_battle_hills_retains_empulse_warhead_from_rulesmd() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("Hills.mmx")
+    else {
+        return;
+    };
+    assert_eq!(
+        retail.rules.general.empulse_warhead.as_deref(),
+        Some("EMPuls"),
+        "RulesMD EMPulseWarhead survives Battle and map passes without an override"
+    );
+}
+
+#[test]
+fn empulse_warhead_pointer_keeps_native_empty_reads_and_clears_none() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+
+    assert_eq!(
+        RuleSet::from_ini(&IniFile::empty())
+            .unwrap()
+            .general
+            .empulse_warhead,
+        None,
+        "native constructor initializes Rules+0xFA0 to null"
+    );
+    let root = IniFile::from_str(
+        "[Warheads]\n0=EMPuls\n[EMPuls]\n\
+             Verses=100%,90%,80%,70%,60%,50%,40%,30%,20%,10%,0%\n\
+             [SpecialWeapons]\nEMPulseWarhead=EMPuls\n",
+    );
+    let mut layers = RulesLayerStack::new(root);
+    layers.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str("[SpecialWeapons]\nEMPulseWarhead=\n"),
+    );
+    layers.push(RulesLayerKind::Scenario, IniFile::from_str("[General]\n"));
+    let retained = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+    assert_eq!(retained.general.empulse_warhead.as_deref(), Some("EMPuls"));
+
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[SpecialWeapons]\nEMPulseWarhead=none\n"),
+    );
+    let cleared = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+    assert_eq!(cleared.general.empulse_warhead, None);
+}
+
+/// RulesClass constructor @ 0x00667588 stores 0x280 leptons; ReadGeneral
+/// @ 0x00670EDD calls ReadRange @ 0x00474620 for [General] CloseEnough.
+/// This pins the Rust reader against the absent key and physical retail
+/// input; the arithmetic claim is still instruction-level native evidence.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn close_enough_keeps_constructor_default_and_reads_retail_range() {
+    let absent = RuleSet::from_ini(&IniFile::from_str("[General]\n"))
+        .expect("rules with absent CloseEnough parse");
+    assert_eq!(absent.general.close_enough, 0x280);
+
+    let Some(ini) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
+        return;
+    };
+    assert!(
+        ini.section("General")
+            .and_then(|section| section.get_for_test("CloseEnough"))
+            .is_some(),
+        "retail General CloseEnough key is present"
+    );
+    let retail = RuleSet::from_ini(&ini).expect("retail rules parse");
+    assert_eq!(retail.general.close_enough, 576);
+}
+
+/// `[CombatDamage] PsychicRevealRadius=` (ReadInteger at `0x0066C665`)
+/// and `[AudioVisual] AllyReveal=` (ReadBool at `0x0066B318`) keep the
+/// constructor's 3 and 1 (`0x00666BCA`, `0x0066773F`) when absent;
+/// retail RULESMD.INI sets 15 and yes.
+#[test]
+fn psychic_reveal_radius_and_ally_reveal_read_over_constructor_defaults() {
+    let absent = GeneralRules::from_ini(&IniFile::from_str("[General]\nFlightLevel=500\n"));
+    assert_eq!(absent.psychic_reveal_radius, 3);
+    assert!(absent.ally_reveal);
+    let off = GeneralRules::from_ini(&IniFile::from_str(
+        "[General]\nFlightLevel=500\n[AudioVisual]\nAllyReveal=no\n",
+    ));
+    assert!(!off.ally_reveal);
+    // Both readers run whether or not [General] exists (`0x00668F36`,
+    // `0x00668F56`), and so does the case's activate sound.
+    let alone = RuleSet::from_ini_with_sounds_for_test(
+        &IniFile::from_str(
+            "[CombatDamage]\nPsychicRevealRadius=7\n[AudioVisual]\nAllyReveal=no\n\
+             PsychicRevealActivateSound=PsychicRevealActivate\n",
+        ),
+        &["PsychicRevealActivate"],
+    )
+    .unwrap()
+    .general;
+    assert_eq!((alone.psychic_reveal_radius, alone.ally_reveal), (7, false));
+    assert_eq!(
+        alone.psychic_reveal_activate_sound.as_deref(),
+        Some("PsychicRevealActivate")
+    );
+    let Some(ini) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
+        return;
+    };
+    let general = GeneralRules::from_ini(&ini);
+    assert_eq!(general.psychic_reveal_radius, 15);
+    assert!(general.ally_reveal);
+}
+
+/// `[MultiplayerDialogSettings] AlliesAllowed=` (`0x0067215B`) and `[AI]
+/// Paranoid=` (`0x00673D43`) keep the constructor's 0 and 1
+/// (`0x006672D5`, `0x00667715`) when absent, and both readers run whether
+/// or not [General] exists (`0x00668EC0`, `0x00668EC8`). The Battle mode
+/// layers MPBATTLEMD's `AlliesAllowed=yes` over RULESMD's `no`;
+/// FreeForAll's MPFREEFORALLMD says `no`.
+#[test]
+#[ignore = "slow; run when changing what it covers"]
+fn allies_allowed_and_paranoid_read_over_constructor_defaults() {
+    let absent = GeneralRules::from_ini(&IniFile::from_str("[General]\nFlightLevel=500\n"));
+    assert!(!absent.allies_allowed);
+    assert!(absent.paranoid);
+    let alone = GeneralRules::from_ini(&IniFile::from_str(
+        "[MultiplayerDialogSettings]\nAlliesAllowed=yes\n[AI]\nParanoid=no\n",
+    ));
+    assert!(alone.allies_allowed);
+    assert!(!alone.paranoid);
+    let Some(ini) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
+        return;
+    };
+    let general = GeneralRules::from_ini(&ini);
+    assert!(!general.allies_allowed);
+    assert!(general.paranoid);
+    let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    assert!(battle.rules.general.allies_allowed);
+    assert!(battle.rules.general.paranoid);
+    let free_for_all = crate::rules::retail_ini_fixture::retail_mode_rules_for_map(2, "Hills.mmx")
+        .expect("retail FreeForAll rules beside the Battle ones");
+    assert!(!free_for_all.rules.general.allies_allowed);
+    assert!(free_for_all.rules.general.paranoid);
+}
+
+#[test]
 fn unit_delivery_activation_sound_binding_keeps_known_values_across_unknown_layers() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let sounds = crate::rules::sound_ini::SoundRegistry::from_ini(&IniFile::from_str(
@@ -187,6 +329,45 @@ fn shroud_growth_controls_retain_native_defaults_through_process_reset_and_save(
 }
 
 #[test]
+fn fog_configuration_preserves_native_read_defaults_and_campaign_reset() {
+    use crate::map::basic::parse_special_flags_section;
+
+    assert_eq!(GeneralRules::default().fog_rate, default_fog_rate());
+    let mut layers = RulesLayerStack::new(IniFile::from_str("[AudioVisual]\nFogRate=.05\n"));
+    layers.push(
+        crate::rules::native_processing::RulesLayerKind::Scenario,
+        IniFile::from_str("[AudioVisual]\nfograte=invalid\n"),
+    );
+    let processed = layers.process().unwrap();
+    let (_, trace) = processed.into_ini_and_native_type_construction_trace();
+    let retained = trace
+        .into_registry_state_discarding_events()
+        .destructive_reset();
+    let after_reset = RulesLayerStack::new(IniFile::empty())
+        .process_with_fixed_art_and_registry_state(&IniFile::empty(), retained)
+        .unwrap();
+    let rules = RuleSet::from_processed_rules(&after_reset).unwrap();
+    assert_eq!(rules.general.fog_rate.bits(), (0.05_f32 as f64).to_bits());
+
+    let prior = parse_special_flags_section(&IniFile::from_str("[SpecialFlags]\nFogOfWar=yes\n"));
+    assert_eq!(prior.fog_of_war, Some(true));
+    let mut fresh = parse_special_flags_section(&IniFile::empty());
+    fresh.resolve_campaign_defaults(Some(&prior));
+    assert_eq!(fresh.fog_of_war, None);
+    let mut authored = prior.clone();
+    authored.resolve_campaign_defaults(Some(&fresh));
+    assert_eq!(authored.fog_of_war, Some(true));
+
+    if let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() {
+        assert_eq!(
+            retail.rules.general.fog_rate.bits(),
+            (0.01_f32 as f64).to_bits(),
+        );
+        assert_eq!(retail.rules.general.fog_regrowth_interval_frames(), 8);
+    }
+}
+
+#[test]
 fn resolved_bridge_animation_order_and_duplicates_affect_simulation_hash() {
     let mut rules = RuleSet::from_ini(&IniFile::from_str(
         // X and Y are registered for Ares's Find-only BridgeExplosions.
@@ -273,6 +454,28 @@ fn ore_twinkle_keys_follow_the_native_reader_sections() {
         defaults.ore_twinkle_chance, 50,
         "RulesClass constructor default 0x32"
     );
+}
+
+#[test]
+fn weight_reads_keep_the_current_value_between_rules_passes() {
+    // TechnoType ctor710C66..710C71 initializes double1.0; reader
+    //7124CF..7124EA passes that current value to ReadDouble5283D0.
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\n",
+    ));
+    for (text, expected) in [
+        ("[MTNK]\nArmor=heavy\n", SimFixed::ONE),
+        ("[MTNK]\nWeight=3.5\n", SimFixed::lit("3.5")),
+        ("[MTNK]\nSpeed=6\n", SimFixed::lit("3.5")),
+        // Native ReadDouble scans malformed authored text as zero; only
+        // an absent key retains the current field.
+        ("[MTNK]\nWeight=invalid\n", SimFixed::ZERO),
+        ("[MTNK]\nSpeed=7\n", SimFixed::ZERO),
+    ] {
+        layers.push(RulesLayerKind::Scenario, IniFile::from_str(text));
+        let rules = RuleSet::from_rules_layers(&layers).unwrap();
+        assert_eq!(rules.object("MTNK").unwrap().weight, expected);
+    }
 }
 
 #[test]

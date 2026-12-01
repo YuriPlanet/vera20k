@@ -269,6 +269,146 @@ fn test_advance_loop_wraps_to_zero() {
     assert_eq!(anim.frame_index, 0, "Should wrap to frame 0");
 }
 
+/// Production rules and ART readers establish the action records; the class
+/// owners use them directly. GI layouts supply the counts; the completed idle
+/// hint and a different Ready hint are authored completion controls below.
+fn infantry_action_fixture(
+    idle_hint: Option<&str>,
+) -> (crate::sim::world::Simulation, RuleSet, u64) {
+    infantry_action_fixture_with(idle_hint, "", &[])
+}
+
+/// [`infantry_action_fixture`] with extra `GISequence` lines and the type
+/// sounds bound against a SOUNDMD `[SoundList]` of `sound_names`.
+fn infantry_action_fixture_with(
+    idle_hint: Option<&str>,
+    sequence_lines: &str,
+    sound_names: &[&str],
+) -> (crate::sim::world::Simulation, RuleSet, u64) {
+    let ini = IniFile::from_str(
+        "[InfantryTypes]\n0=E1\n\
+         [E1]\nStrength=125\nSpeed=4\nImage=GI\n\
+         Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Infantry\n",
+    );
+    let hint = idle_hint.map_or(String::new(), |hint| format!(",{hint}"));
+    let art = IniFile::from_str(&format!(
+        "[GI]\nCrawls=yes\nSequence=GISequence\n\
+         [GISequence]\nReady=0,1,1,E\nGuard=0,1,1\nProne=86,1,6\nWalk=8,6,6\n\
+         FireUp=164,6,6\nDown=260,2,2\nCrawl=86,6,6\nUp=276,2,2\nFireProne=212,6,6\n\
+         Idle1=56,15,0{hint}\nIdle2=71,15,0,E\nDie1=134,15,0\nDie2=149,15,0\n\
+         {sequence_lines}",
+    ));
+    let mut rules =
+        RuleSet::from_ini_with_fixed_art_and_sounds_for_test(&ini, &art, sound_names).unwrap();
+    rules.install_art_data(ArtRegistry::from_ini(&art));
+    assert_eq!(
+        rules
+            .animation_sequence("E1")
+            .unwrap()
+            .infantry_action(11)
+            .unwrap()
+            .frames_per_facing,
+        15,
+        "the declared Die1 record must reach the gameplay owner"
+    );
+    let mut sim = crate::sim::world::Simulation::with_seed(0);
+    let house = sim.interner.intern("Americans");
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            house, 0, None, true, 0, 10,
+        ));
+    let id = sim
+        .construct_object_limbo_at_height(
+            "E1",
+            "Americans",
+            10,
+            10,
+            0,
+            0,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    sim.substrate
+        .entities
+        .get_mut(id)
+        .unwrap()
+        .lifecycle
+        .set_in_limbo_for_test(false);
+    assert!(sim.infantry_do_action(id, 0, false, &rules).unwrap());
+    (sim, rules, id)
+}
+
+/// Install the retained Walk +0x36 byte that `Is_Really_Moving_Now` answers
+/// (`0x0075CB20`): a moving man's head went through Process `0x0075BD25`; a
+/// stopped man was Stopped with no head (`0x0075ADEC`).
+fn set_infantry_walk_motion(sim: &mut crate::sim::world::Simulation, id: u64, moving: bool) {
+    let actor = sim.substrate.entities.get_mut(id).unwrap();
+    let locomotor = actor.locomotor.as_mut().unwrap();
+    let coord = moving.then(|| DriveCoord::cell(11, 10, 0));
+    locomotor.set_step_head(coord);
+    locomotor.set_walk_destination(coord);
+    if moving {
+        locomotor.begin_walk_motion();
+    } else {
+        locomotor.stop_walk();
+    }
+    actor
+        .foot_speed
+        .set_speed_fraction(if moving { SimFixed::ONE } else { SIM_ZERO });
+}
+
+fn assert_infantry_pose(
+    sim: &crate::sim::world::Simulation,
+    id: u64,
+    doing: i32,
+    kind: SequenceKind,
+    stage: i32,
+) {
+    let actor = sim.substrate.entities.get(id).unwrap();
+    assert_eq!(actor.mission_leaf.as_infantry().unwrap().doing(), doing);
+    assert_eq!(actor.native_stage().value(), stage);
+    assert_eq!(actor.infantry_sprite_pose(), Some((doing, stage)));
+    assert_eq!(
+        crate::rules::infantry_sequence::action_kind(doing),
+        Some(kind)
+    );
+    assert!(
+        actor.animation.is_none(),
+        "Infantry has no writable presentation clock"
+    );
+}
+
+/// `InfantryClass::Limbo @ 0x0051DF10` stops the locomotor's movement
+/// animation (`0x0051DF30`, Walk `0x0075CBC0` clears +0x36) and stores the
+/// water state's constructor sentinel (`0x0051DF38`) beside its prone and
+/// Doing stores, so the next locomotion action after Unlimbo starts from Ready.
+#[test]
+fn infantry_limbo_stops_walk_animation_and_resets_water_state() {
+    let (mut sim, rules, id) = infantry_action_fixture(Some("S"));
+    set_infantry_walk_motion(&mut sim, id, true);
+    sim.infantry_movement_actions(
+        id,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_infantry_pose(&sim, id, 3, SequenceKind::Walk, 0);
+    let actor = sim.substrate.entities.get_mut(id).unwrap();
+    actor.mission_leaf.install_infantry_water_state_fixture(1);
+    actor.infantry.as_mut().unwrap().set_is_prone_for_test(true);
+    let _ = sim.techno_limbo(id);
+    let actor = sim.substrate.entities.get(id).unwrap();
+    assert_eq!(
+        actor.locomotor.as_ref().unwrap().walk_animation_moving(),
+        Some(false)
+    );
+    let leaf = actor.mission_leaf.as_infantry().unwrap();
+    assert_eq!(leaf.water_state(), 2);
+    assert_eq!(leaf.doing(), 0);
+    assert!(!actor.infantry.as_ref().unwrap().is_prone());
+}
+
 // --- Animation component tests ---
 
 // --- Default sequence set tests ---
@@ -294,6 +434,64 @@ fn animation_catalog_rules(ready_start: u16) -> RuleSet {
         .expect("animation catalog rules with fixed ART supplied to UnitType reads");
     rules.install_art_data(ArtRegistry::from_ini(&art_ini));
     rules
+}
+
+#[test]
+fn mirage_voxel_unit_shp_layout_does_not_create_a_second_stand_walk_clock() {
+    let rules_ini = IniFile::from_str(
+        "[VehicleTypes]\n0=ACTOR\n[ACTOR]\nImage=IMAGE\nStrength=100\nWalkRate=3\nIdleRate=4\n",
+    );
+    let art = IniFile::from_str("[IMAGE]\nVoxel=yes\nFacings=8\nWalkFrames=6\nStandingFrames=1\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art).unwrap();
+    rules.install_art_data(ArtRegistry::from_ini(&art));
+    assert!(
+        rules.animation_sequence("ACTOR").is_some(),
+        "a Unit keeps its actual immutable SHP layout even when its normal body is voxel"
+    );
+    let mut sim = crate::sim::world::Simulation::new();
+    let id = sim
+        .spawn_object_limbo_at_height("ACTOR", "Americans", 3, 3, 0, 0, &rules)
+        .unwrap();
+    // Nothing switches the generic sequence: the Unit SHP draw asks
+    // Is_Moving itself.
+    for sequence in [SequenceKind::Stand, SequenceKind::Walk] {
+        let actor = sim.substrate.entities.get_mut(id).unwrap();
+        assert!(actor.is_voxel());
+        actor.body_frame_counter.set_for_test(17);
+        actor.animation = Some(Animation {
+            sequence,
+            frame_index: 3,
+            elapsed_frames: 2,
+            finished: false,
+        });
+        for now in [0, 4, 100] {
+            assert!(
+                tick_animations(
+                    &mut sim.substrate.entities,
+                    rules.animation_sequences(),
+                    &sim.session.game_options(),
+                    &sim.interner,
+                    now,
+                )
+                .is_empty()
+            );
+            let actor = sim.substrate.entities.get(id).unwrap();
+            let animation = actor.animation.as_ref().unwrap();
+            assert_eq!(
+                (
+                    animation.sequence,
+                    animation.frame_index,
+                    animation.elapsed_frames
+                ),
+                (sequence, 3, 2)
+            );
+            assert_eq!(
+                actor.body_frame_counter.get(),
+                17,
+                "only the reached Foot AI owns this counter"
+            );
+        }
+    }
 }
 
 #[test]

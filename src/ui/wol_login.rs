@@ -1289,6 +1289,49 @@ mod tests {
     }
 
     #[test]
+    fn clean_install_opens_empty_with_nickname_focus_and_only_back_and_manage() {
+        let mut page = Page::new(WolAccountGlobals::default(), Vec::new());
+        let login = WolLoginState::open(&mut page.cx());
+        assert!(page.units(NICKNAME) == 0 && page.units(PASSWORD) == 0);
+        assert_eq!(page.ui.focused_control(DIALOG), Some(NICKNAME));
+        assert!(!page.on(LOGIN, Prop::Enabled) && !page.on(FORGET, Prop::Enabled));
+        assert!(!page.on(REMEMBER, Prop::Enabled) && !page.on(REMEMBER, Prop::Checked));
+        assert!(page.globals.changed, "0x84A238 keeps its static 1");
+        assert!(login.button_enabled(&page.ui, MANAGE) && login.button_enabled(&page.ui, BACK));
+    }
+
+    #[test]
+    fn a_stored_nickname_loads_its_password_and_a_new_one_focuses_the_password() {
+        let globals = WolAccountGlobals {
+            nickname: "ALPHA".into(),
+            ..Default::default()
+        };
+        let mut page = Page::new(globals, stored());
+        let login = WolLoginState::open(&mut page.cx());
+        assert_eq!(page.globals.nickname, "Alpha");
+        assert_eq!(page.globals.password, "12345678");
+        assert!(!page.globals.changed);
+        assert!(page.on(REMEMBER, Prop::Checked) && !page.on(REMEMBER, Prop::Enabled));
+        assert!(page.on(LOGIN, Prop::Enabled) && page.on(FORGET, Prop::Enabled));
+        assert_eq!(page.ui.focused_control(DIALOG), Some(NICKNAME));
+        // Slot 32 is looked up but not listed.
+        assert_eq!(login.rows.len(), 1);
+
+        let globals = WolAccountGlobals {
+            nickname: "Newbie".into(),
+            password: "stale".into(),
+            ..Default::default()
+        };
+        let mut page = Page::new(globals, stored());
+        WolLoginState::open(&mut page.cx());
+        assert_eq!(page.globals.nickname, "Newbie");
+        assert!(page.globals.password.is_empty(), "0x497 clears 0xB7778C");
+        assert_eq!(page.ui.focused_control(DIALOG), Some(PASSWORD));
+        assert!(page.on(FORGET, Prop::Enabled) && !page.on(LOGIN, Prop::Enabled));
+        assert!(!page.on(REMEMBER, Prop::Checked));
+    }
+
+    #[test]
     fn typing_enables_login_and_remember_at_eight_password_characters() {
         let mut page = Page::new(WolAccountGlobals::default(), stored());
         let mut login = WolLoginState::open(&mut page.cx());
@@ -1336,6 +1379,29 @@ mod tests {
     }
 
     #[test]
+    fn typing_a_stored_nickname_loads_it_and_selection_loads_the_row() {
+        let mut page = Page::new(WolAccountGlobals::default(), stored());
+        let mut login = WolLoginState::open(&mut page.cx());
+        login.insert_text(&mut page.cx(), "alpha");
+        assert_eq!(page.globals.nickname, "Alpha");
+        assert_eq!(page.globals.password, "12345678");
+        assert_eq!(page.units(PASSWORD), 8);
+        assert!(page.on(LOGIN, Prop::Enabled) && page.on(REMEMBER, Prop::Checked));
+        assert!(!page.on(REMEMBER, Prop::Enabled));
+
+        let mut page = Page::new(WolAccountGlobals::default(), stored());
+        let mut login = WolLoginState::open(&mut page.cx());
+        login.select_row(&mut page.cx(), 0);
+        assert_eq!(page.ui.text(DIALOG, NICKNAME), "Alpha");
+        assert_eq!(page.globals.password, "12345678");
+        assert!(
+            !page.globals.changed
+                && page.on(LOGIN, Prop::Enabled)
+                && page.on(FORGET, Prop::Enabled)
+        );
+    }
+
+    #[test]
     fn the_auto_login_compare_tells_a_null_nickname_from_an_empty_one() {
         let mut globals = WolAccountGlobals::default();
         assert!(!globals.auto_login_names(""), "a null buffer is unequal");
@@ -1372,6 +1438,51 @@ mod tests {
         let events = page::page_events(page.ui.gui(), raw);
         assert_eq!(login.handle(&mut page.cx(), events), None);
         assert!(login.account.is_none(), "Cancel still clicked");
+    }
+
+    #[test]
+    fn forget_clears_fields_and_reports_the_found_slot() {
+        let globals = WolAccountGlobals {
+            nickname: "Alpha".into(),
+            ..Default::default()
+        };
+        let mut page = Page::new(globals, stored());
+        let mut login = WolLoginState::open(&mut page.cx());
+        assert_eq!(
+            login.activate(&mut page.cx(), FORGET),
+            Some(WolLoginAction::Forget {
+                slot: 1,
+                nickname: "Alpha".into()
+            })
+        );
+        assert!(login.rows.is_empty());
+        let globals = &page.globals;
+        assert!(globals.nickname.is_empty() && globals.password.is_empty() && globals.changed);
+        assert!(!page.on(FORGET, Prop::Enabled) && !page.on(LOGIN, Prop::Enabled));
+        assert!(!page.on(REMEMBER, Prop::Enabled));
+        assert_eq!(login.activate(&mut page.cx(), FORGET), None, "disabled");
+        assert_eq!(login.activate(&mut page.cx(), LOGIN), None, "disabled");
+        assert_eq!(
+            login.activate(&mut page.cx(), BACK),
+            Some(WolLoginAction::Close(2))
+        );
+    }
+
+    #[test]
+    fn password_is_painted_masked() {
+        let mut page = Page::new(WolAccountGlobals::default(), Vec::new());
+        let mut login = WolLoginState::open(&mut page.cx());
+        page.focus(PASSWORD);
+        login.insert_text(&mut page.cx(), "secret12");
+        let ui = &page.ui;
+        let painted = |id| {
+            ui.gui()
+                .edit_state(ui.control(DIALOG, id).unwrap())
+                .unwrap()
+                .painted_text()
+        };
+        assert_eq!(painted(PASSWORD), "********");
+        assert_eq!(painted(NICKNAME), "");
     }
 
     #[test]

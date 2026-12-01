@@ -1,6 +1,104 @@
 use super::*;
 use crate::sim::world::Simulation;
 
+/// An all-berserk selection's left release follows the best object's
+/// class rung: Infantry NoMove (`0x0051F05E`, cell `0x0051FAAB`), Unit
+/// NoMove over an object (`0x007403EB`) but 0 on the ground
+/// (`0x007404B0`), JumpJet infantry 0 on the ground, and Aircraft 0
+/// (`0x00417D7C`). The best is the nearest berserk object.
+#[test]
+fn an_all_berserk_click_follows_the_best_objects_class() {
+    use LeftRelease::{Dispatch, Nothing, Select};
+    let rules =
+        crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            "[InfantryTypes]\n0=GI\n1=JUMPJET\n[VehicleTypes]\n0=MTNK\n\
+             [AircraftTypes]\n0=ORCA\n[GI]\nStrength=125\n\
+             [JUMPJET]\nStrength=125\nJumpJet=yes\n[MTNK]\nStrength=300\n\
+             [ORCA]\nStrength=200\n",
+        ))
+        .unwrap();
+    let mut sim = Simulation::new();
+    let owner = sim.intern("Americans");
+    let mut spawn = |kind: &str, rx: u16, berserk: bool| {
+        let id = sim
+            .spawn_object(kind, "Americans", rx, 5, 0, &rules)
+            .unwrap();
+        sim.entity_mut_for_test(id)
+            .unwrap()
+            .berserk
+            .set_active_for_test(berserk);
+        id
+    };
+    let gi = spawn("GI", 3, true);
+    let jumpjet = spawn("JUMPJET", 4, true);
+    let tank = spawn("MTNK", 6, true);
+    let orca = spawn("ORCA", 8, true);
+    let friend = spawn("GI", 10, false);
+    let over_friend = HoverTargetKindWithId {
+        kind: HoverTargetKind::FriendlyUnit,
+        stable_id: friend,
+    };
+    let click = |selection: &[u64], hover: Option<&HoverTargetKindWithId>, cell| {
+        berserk_selection_click(&sim, &rules, selection, hover, cell, owner)
+    };
+    assert_eq!(click(&[gi], None, (3, 5)), Dispatch);
+    assert_eq!(click(&[gi], Some(&over_friend), (3, 5)), Dispatch);
+    assert_eq!(click(&[jumpjet], None, (3, 5)), Nothing);
+    assert_eq!(click(&[jumpjet], Some(&over_friend), (3, 5)), Dispatch);
+    assert_eq!(click(&[tank], None, (3, 5)), Nothing);
+    assert_eq!(click(&[tank], Some(&over_friend), (3, 5)), Dispatch);
+    assert_eq!(click(&[orca], None, (3, 5)), Nothing);
+    assert_eq!(click(&[orca], Some(&over_friend), (3, 5)), Select);
+    // Equal rank 0: the object nearer the clicked cell decides.
+    assert_eq!(click(&[tank, gi], None, (3, 5)), Dispatch);
+    assert_eq!(click(&[gi, tank], None, (6, 5)), Nothing);
+    // 0 over an object already selected does nothing (`0x004ABE0B`).
+    sim.entity_mut_for_test(friend)
+        .unwrap()
+        .seldom
+        .selection
+        .set_selected_for_test(true);
+    assert_eq!(
+        berserk_selection_click(&sim, &rules, &[orca], Some(&over_friend), (3, 5), owner),
+        Nothing
+    );
+}
+
+/// The Ivan's self-bomb gate counts the whole selection (`[0xA8ECC8]`):
+/// a calm Ivan clicked with a berserk escort still bombs himself, though
+/// he is the only object that can send the order.
+#[test]
+fn the_ivan_self_bomb_gate_counts_the_whole_selection() {
+    let rules =
+        crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            "[InfantryTypes]\n0=IVAN\n[IVAN]\nStrength=100\nIvan=yes\n\
+             AttackCursorOnFriendlies=yes\nBombable=yes\nPrimary=IvanBomber\n\
+             [IvanBomber]\nRange=1.5\nProjectile=Invisible\nWarhead=IvanBomb\n\
+             [Invisible]\nInviso=yes\n[IvanBomb]\nIvanBomb=yes\n",
+        ))
+        .unwrap();
+    let mut sim = Simulation::new();
+    sim.resolve_type_handles(&rules);
+    let americans = sim.intern("Americans");
+    sim.houses_mut_for_test()
+        .register(crate::sim::house_state::HouseState::new(
+            americans, 0, None, false, 0, 10,
+        ));
+    // The rung is a human player's (`0x007003ED`).
+    sim.session_mut_for_test()
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(americans));
+    let ivan = sim
+        .spawn_object("IVAN", "Americans", 3, 5, 0, &rules)
+        .unwrap();
+    assert!(friendly_ivans(&sim, &rules, &[ivan], 1, ivan, false, None).is_empty());
+    assert_eq!(
+        friendly_ivans(&sim, &rules, &[ivan], 2, ivan, false, None),
+        [(ivan, FriendlyIvanAction::Bomb)]
+    );
+}
+
 /// The retail modifier map, one row per chord. Ctrl force-fires, Alt forces
 /// a move, Ctrl+Shift is attack move and Ctrl+Alt is guard area.
 #[test]

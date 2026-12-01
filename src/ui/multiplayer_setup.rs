@@ -3245,4 +3245,17 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn setup_retains_native_row_identity_across_columns() {
+        for row in 0..8 {
+            for column in SetupColumn::ALL {
+                assert_eq!(
+                    SetupColumn::decode(column.control(row)),
+                    Some((column, row))
+                );
+            }
+        }
+        assert_eq!(SetupColumn::decode(0x6A9), None);
+    }
 }

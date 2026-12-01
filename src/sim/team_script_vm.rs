@@ -57,6 +57,8 @@ pub(crate) use actions::team_fire_once_complete;
 pub(crate) use actions::team_leader;
 pub(crate) use actions::team_scan_limit;
 pub(crate) use membership::leave_team;
+#[cfg(test)]
+pub(crate) use membership::team_can_add;
 pub(crate) use membership::team_has_entered_map;
 pub(crate) use membership::team_remove_member;
 pub(crate) use membership::team_type_can_recruit;

@@ -1472,6 +1472,54 @@ mod tests {
         assert_eq!(executed_by(100, None, Some(260)), 360 + EXECUTE_MARGIN);
     }
 
+    #[test]
+    fn cinematic_lock_rejects_tactical_commands_but_keeps_escape_options_usable() {
+        let mut sim = Simulation::new();
+        let local = sim.intern("Local");
+        let kind = sim.intern("FixtureType");
+        sim.houses_mut_for_test()
+            .register(HouseState::new(local, 0, None, true, 0, 10));
+        sim.session_mut_for_test().set_input_locked_for_test(true);
+        let before_hash = sim.state_hash();
+        let before_names = sim.interner().len();
+        for payload in [
+            Command::Stop { entity_id: 11 },
+            Command::SellBuilding { entity_id: 12 },
+            Command::ToggleRepair { entity_id: 13 },
+            Command::PlaceReadyBuilding {
+                type_id: kind,
+                rx: 20,
+                ry: 21,
+            },
+            Command::LaunchSuperWeapon {
+                sw_type_id: kind,
+                target_rx: 22,
+                target_ry: 23,
+            },
+        ] {
+            assert_eq!(schedule_command_in_sim(&mut sim, "Unknown", payload), None);
+        }
+        assert!(sim.pending_command_snapshot().is_empty());
+        assert_eq!(sim.interner().len(), before_names);
+        assert_eq!(sim.state_hash(), before_hash);
+
+        assert_eq!(
+            schedule_command_in_sim(&mut sim, "Local", Command::SetGameSpeed { speed: 4 }),
+            Some(0)
+        );
+        assert_eq!(
+            schedule_command_in_sim(&mut sim, "Local", Command::ExitMatch),
+            Some(0)
+        );
+        assert_eq!(sim.pending_command_snapshot().len(), 2);
+        sim.session_mut_for_test().set_input_locked_for_test(false);
+        assert_eq!(
+            schedule_command_in_sim(&mut sim, "Local", Command::Stop { entity_id: 11 }),
+            Some(0)
+        );
+        assert_eq!(sim.pending_command_snapshot().len(), 3);
+    }
+
     use crate::map::entities::EntityCategory;
     use crate::sim::combat::Health;
     use crate::sim::command::{Command, CommandEnvelope};
@@ -1501,6 +1549,32 @@ mod tests {
     }
 
     #[test]
+    fn a_remote_exit_marks_the_house_without_quitting_or_killing_it() {
+        // Execute_DoList 0x0064C7E7 marks House+0x248 for every sender; only
+        // the local one reaches Execute's quit byte (0x004C7917).
+        let (mut sim, local, peer) = two_human_sim();
+        schedule_command_in_sim(&mut sim, "Peer", Command::ExitMatch).unwrap();
+        assert!(run_due(&mut sim), "a remote EXIT does not end the frame");
+        assert!(!sim.quit_requested());
+        assert_eq!(sim.take_executed_exit_owner(), None);
+        assert_eq!(
+            sim.take_departed_senders(),
+            [sim.houses().index_of(peer).unwrap() as i8]
+        );
+        assert!(sim.houses()[&peer].left_game());
+        // 0x005E2BA0: the local human is undefeated, so no Flag_To_Die.
+        assert!(!sim.houses()[&peer].is_to_die());
+        assert!(!sim.houses()[&local].left_game());
+
+        // The local EXIT still quits.
+        schedule_command_in_sim(&mut sim, "Local", Command::ExitMatch).unwrap();
+        assert!(!run_due(&mut sim));
+        assert!(sim.quit_requested());
+        assert_eq!(sim.take_executed_exit_owner(), Some(local));
+        assert!(sim.take_departed_senders().is_empty());
+    }
+
+    #[test]
     fn an_exit_with_no_other_undefeated_human_flags_the_sender_to_die() {
         let (mut sim, local, peer) = two_human_sim();
         sim.houses_mut_for_test()
@@ -1510,6 +1584,28 @@ mod tests {
         schedule_command_in_sim(&mut sim, "Peer", Command::ExitMatch).unwrap();
         run_due(&mut sim);
         assert!(sim.houses()[&peer].is_to_die());
+    }
+
+    #[test]
+    fn remove_player_flags_only_a_human_house_to_die() {
+        // EventClass::Execute 0x004C7B73: IsHumanControlled, then
+        // Flag_To_Die; the payload is the House's registration index.
+        let (mut sim, _, peer) = two_human_sim();
+        let ai = sim.intern("Ai");
+        sim.houses_mut_for_test()
+            .register(HouseState::new(ai, 0, None, false, 0, 10));
+        for index in [1, 2] {
+            schedule_command_in_sim(&mut sim, "Local", Command::RemovePlayer { source: index })
+                .unwrap();
+        }
+        let record = sim
+            .encode_remove_player_record(sim.interner().get("Local").unwrap(), 1)
+            .unwrap();
+        assert_eq!(record.opcode(), crate::sim::command::REMOVE_PLAYER_OPCODE);
+        assert_eq!(&record.payload()[..4], &1i32.to_le_bytes());
+        run_due(&mut sim);
+        assert!(sim.houses()[&peer].is_to_die());
+        assert!(!sim.houses()[&ai].is_to_die());
     }
 
     #[test]
@@ -1569,6 +1665,33 @@ mod tests {
         assert!(sim.houses()[&ai].is_to_die());
         assert!(!sim.quit_requested());
         assert_eq!(sim.houses()[&local].outcome(), None);
+    }
+
+    #[test]
+    fn leave_beside_observe_runs_destruct_before_exit_in_one_frame() {
+        // 48CA34: result 3 queues DESTRUCT, then Queue_Exit; both execute in
+        // the same frame in queue order.
+        let mut sim = Simulation::new();
+        let local = sim.intern("Local");
+        sim.houses_mut_for_test()
+            .register(HouseState::new(local, 0, None, true, 0, 10));
+        sim.session_mut_for_test().set_tick_for_test(41);
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(local));
+        schedule_command_in_sim(&mut sim, "Local", Command::Destruct).unwrap();
+        schedule_command_in_sim(&mut sim, "Local", Command::ExitMatch).unwrap();
+        let order: Vec<_> = sim
+            .pending_command_snapshot()
+            .iter()
+            .map(|c| c.payload.clone())
+            .collect();
+        assert_eq!(order, [Command::Destruct, Command::ExitMatch]);
+
+        let due = sim.take_due_commands();
+        let result = sim.advance_tick(&due, None, None, None, 33);
+        assert_eq!(result.executed_commands, 2);
+        assert!(sim.houses()[&local].is_to_die());
+        assert_eq!(sim.take_executed_exit_owner(), Some(local));
     }
 
     #[test]
