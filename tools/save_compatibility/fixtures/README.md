@@ -41,6 +41,7 @@ and executes the saved command before it accepts the fixture.
 | `main-91a672bbb.sav` | `91a672bbb` (Wasm module house production, PR #5410; unit sensor cells, PR #4890) | `skirmish` |
 | `main-3d1927ff9.sav` | `3d1927ff9` (No Harvester Auto-Attack) | `skirmish` |
 | `sparse-349f00aba.sav` | `349f00aba` (sparse building facts) | `skirmish` |
+| `main-manager-stores.sav` | `7c96faba87` (manager stores in the snapshot envelope) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
