@@ -78,6 +78,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::set_building_anim_slot;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::parasite::parasite_force_release;
 use crate::sim::components::NavTargetRef;
 use crate::sim::docking::bunker_link::can_auto_deploy_here;
@@ -98,7 +99,11 @@ use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
 use crate::sim::reverse_engineering::ares_entered_grinder;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vehicle_theft::ares_enter_nearest_vehicle;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::TypeTechLevels;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_absorbers;
 use crate::sim::world::house_bunkers;
@@ -215,51 +220,61 @@ fn garrison_seek_reissues(pick: u64, nav_com: Option<NavTargetRef>, mission: Mis
     !(heading && mission == MissionId::from_known(MissionType::Capture))
 }
 
-impl Simulation {
-    /// Foot PutInGrinder4DFA70..4DFB6D, original Steam gamemd.
-    /// No radio admission, latch or reissue gate:
-    /// walk House+98 backwards, keep the first strict nearest, set its
-    /// destination, then Queue(Eaten9,0). Distance shares the existing port.
-    pub(crate) fn foot_enter_grinder(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some(foot) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let walk = walk_from_last(
-            &self.substrate.entities,
-            self.resolved_terrain.as_ref(),
-            foot,
-            house_grinders(
-                &self.substrate.entities,
-                &self.interner,
-                &self.houses,
-                foot.owner(),
-                rules,
-            ),
-        );
-        let Some(best) = pick_nearest_admitted(walk, |_| true) else {
-            return false;
-        };
-        let _ = self.assign_destination_represented(
-            id,
-            Some(NavTargetRef::object(best)),
-            rules,
-            effects,
-        );
-        let _ = self.mission_queue_exact(
-            id,
-            MissionId::from_known(MissionType::Eaten),
-            0,
-            self.session.binary_frame(),
-            &LiveReadyInputProvider { rules },
-        );
-        true
-    }
+/// Foot PutInGrinder4DFA70..4DFB6D, original Steam gamemd.
+/// No radio admission, latch or reissue gate:
+/// walk House+98 backwards, keep the first strict nearest, set its
+/// destination, then Queue(Eaten9,0), both left for the world caller in
+/// that order. Distance shares the existing port.
+pub(crate) fn foot_enter_grinder(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(foot) = entities.get(id) else {
+        return false;
+    };
+    let walk = walk_from_last(
+        entities,
+        terrain,
+        foot,
+        house_grinders(entities, interner, houses, foot.owner(), rules),
+    );
+    let Some(best) = pick_nearest_admitted(walk, |_| true) else {
+        return false;
+    };
+    let _ = crate::sim::mission::authority::leave_destination_represented(
+        entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
+        id,
+        Some(NavTargetRef::object(best)),
+        rules,
+    );
+    call_follow_ups.push(crate::sim::world::CallFollowUp::QueueMission {
+        id,
+        mission: MissionType::Eaten,
+        commence: false,
+    });
+    true
+}
 
+impl Simulation {
     /// Infantry PerCell51973C..519948 / Unit739F7D..73A234, before other
     /// building-entry arms. Unit additionally refunds cargo and its parasite.
     /// Effective Eaten and the first ground Building matching NavCom OR
@@ -663,85 +678,90 @@ pub(crate) fn foot_enter_bio_reactor(
     true
 }
 
-impl Simulation {
-    /// `FootClass::EnterBattleBunker @ 0x004DFCB0`. The house's occupiable
-    /// buildings (House+0xE0, [`Self::house_occupiables`]) are walked from
-    /// the last ([`pick_nearest_admitted`]); a nearer one is asked
-    /// `BuildingClass::CanBeOccupiedBy` with the Foot when it is infantry,
-    /// else NULL, which refuses
-    /// ([`crate::sim::passenger::building_can_be_occupied_by`]). With none
-    /// the latch clears and the answer is false. With one the latch sets
-    /// and, unless [`garrison_seek_reissues`] says otherwise, the Foot takes
-    /// the building as its destination (vt+0x480(pick, 1)) and queues
-    /// Capture to commence now (vt+0x1E8(8, 1)); the answer is true.
-    pub(crate) fn foot_enter_battle_bunker(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some(foot) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let walk = walk_from_last(
-            &self.substrate.entities,
-            self.resolved_terrain.as_ref(),
-            foot,
-            house_occupiables(
-                &self.substrate.entities,
-                &self.interner,
-                &self.houses,
-                foot.owner(),
-                rules,
-            ),
-        );
-        let best = pick_nearest_admitted(walk, |building| {
-            crate::sim::passenger::building_can_be_occupied_by(
-                self.playfield_bounds(),
-                &self.substrate.entities,
-                &self.interner,
-                &self.type_tech_levels,
-                &self.house_alliances,
-                &self.houses,
-                self.resolved_terrain.as_ref(),
-                rules,
-                building,
-                id,
-            )
-        });
-        let Some(foot) = self.substrate.entities.get_mut(id) else {
-            return false;
-        };
-        foot.seldom.building_entry.should_enter_occupiable = best.is_some();
-        let Some(best) = best else {
-            return false;
-        };
-        if !garrison_seek_reissues(best, foot.navigation.nav_com(), foot.mission.current()) {
-            return true;
-        }
-        let _ = self.assign_destination_represented(
-            id,
-            Some(NavTargetRef::object(best)),
+/// `FootClass::EnterBattleBunker @ 0x004DFCB0`. The house's occupiable
+/// buildings (House+0xE0, [`house_occupiables`]) are walked from
+/// the last ([`pick_nearest_admitted`]); a nearer one is asked
+/// `BuildingClass::CanBeOccupiedBy` with the Foot when it is infantry,
+/// else NULL, which refuses
+/// ([`crate::sim::passenger::building_can_be_occupied_by`]). With none
+/// the latch clears and the answer is false. With one the latch sets
+/// and, unless [`garrison_seek_reissues`] says otherwise, the Foot takes
+/// the building as its destination (vt+0x480(pick, 1)) and queues
+/// Capture to commence now (vt+0x1E8(8, 1)), both left for the world
+/// caller in that order; the answer is true.
+pub(crate) fn foot_enter_battle_bunker(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(foot) = entities.get(id) else {
+        return false;
+    };
+    let walk = walk_from_last(
+        &*entities,
+        terrain,
+        foot,
+        house_occupiables(&*entities, interner, houses, foot.owner(), rules),
+    );
+    let best = pick_nearest_admitted(walk, |building| {
+        crate::sim::passenger::building_can_be_occupied_by(
+            playfield_bounds,
+            &*entities,
+            interner,
+            type_tech_levels,
+            alliances,
+            houses,
+            terrain,
             rules,
-            effects,
-        );
-        let now = self.session.binary_frame();
-        let _ = mission_queue_exact(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.interner,
-            &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
+            building,
             id,
-            MissionId::from_known(MissionType::Capture),
-            1,
-            now,
-            &LiveReadyInputProvider { rules },
-        );
-        true
+        )
+    });
+    let Some(foot) = entities.get_mut(id) else {
+        return false;
+    };
+    foot.seldom.building_entry.should_enter_occupiable = best.is_some();
+    let Some(best) = best else {
+        return false;
+    };
+    if !garrison_seek_reissues(best, foot.navigation.nav_com(), foot.mission.current()) {
+        return true;
     }
+    let _ = crate::sim::mission::authority::leave_destination_represented(
+        &*entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
+        id,
+        Some(NavTargetRef::object(best)),
+        rules,
+    );
+    call_follow_ups.push(crate::sim::world::CallFollowUp::QueueMission {
+        id,
+        mission: MissionType::Capture,
+        commence: true,
+    });
+    true
+}
 
+impl Simulation {
     /// Foot GarrisonStructure(vt+0x34C), original4DFE00..4DFF3F in Steam gamemd.
     /// Admission457CE0 precedes each distance read;
     /// reverse Building registration order and strict comparison keep the
@@ -761,7 +781,22 @@ impl Simulation {
                 .get(id)
                 .is_some_and(|foot| foot.seldom.ares.vehicle_driver.vehicle_seek())
         {
-            return self.ares_enter_nearest_vehicle(id, rules, effects);
+            let found = ares_enter_nearest_vehicle(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
+            return found;
         }
         let mut best = None;
         let mut best_distance = i32::MAX;

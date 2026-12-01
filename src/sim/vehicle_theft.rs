@@ -10,7 +10,11 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::entity_object_type;
 use crate::sim::{mission::MissionType, world::Simulation};
 pub(crate) use driver_kill::ares_can_kill_driver;
@@ -164,111 +168,119 @@ pub fn ares_vehicle_capture_action(
     })
 }
 
-impl Simulation {
-    /// Installed Ares TechnoExt::FindHijackTarget10046950..10046AE0,
-    /// reached by Foot4DFE00's hook10049130 and Script67's dispatcher.
-    pub(crate) fn ares_enter_nearest_vehicle(
-        &mut self,
-        actor_id: u64,
-        rules: &RuleSet,
-        effects: &mut crate::sim::world::FrameEffects<'_>,
-    ) -> bool {
-        use crate::sim::components::NavTargetRef;
-        use crate::sim::movement::ground_pose::position_world_coord;
-        let Some(actor) = self.substrate.entities.get(actor_id) else {
-            return false;
-        };
-        if actor.category() != EntityCategory::Infantry
-            || !entity_object_type(&self.interner, actor, rules)
-                .is_some_and(|ty| ty.vehicle_thief || ty.driver_rules().can_drive())
-        {
-            return false;
-        }
-        //100469DC..10046A1E reads Object+9C/A0/A4, not GetCoords.
-        // Map-sized integer squares are exact in the native double domain;
-        // keep the comparison integral and deterministic across platforms.
-        let from = position_world_coord(&actor.position);
-        let mut best: Option<(u128, i32, u64)> = None;
-        for index in 0..self.substrate.entities.foot_registry_len() {
-            let Some(id) = self.substrate.entities.foot_registry_at(index) else {
-                continue;
-            };
-            let Some(candidate) = self.substrate.entities.get(id) else {
-                continue;
-            };
-            // VERA: No Harvester Auto-Attack keeps this automatic search off
-            // its harvesters (`docs/no-harvester-auto-attack.md`); a player's
-            // own capture order still takes one.
-            if entity_object_type(&self.interner, candidate, rules).is_some_and(|ty| {
-                self.session
-                    .no_harvester_auto_attack_spares(candidate.category(), ty)
-            }) {
-                continue;
-            }
-            let to = position_world_coord(&candidate.position);
-            let distance = [(from.x, to.x), (from.y, to.y), (from.z, to.z)]
-                .into_iter()
-                .map(|(from, to)| {
-                    let delta = i128::from(from.wrapping_sub(to));
-                    (delta * delta) as u128
-                })
-                .sum::<u128>();
-            let identity = candidate.native_unique_id();
-            if best.is_some_and(|(old_distance, old_identity, _)| {
-                distance > old_distance || distance == old_distance && identity >= old_identity
-            }) || ares_vehicle_capture_mode(
-                &self.substrate.entities,
-                &self.interner,
-                &self.session,
-                &self.house_alliances,
-                &self.houses,
-                self.resolved_terrain.as_ref(),
-                actor_id,
-                id,
-                rules,
-            )
-            .is_none()
-            {
-                continue;
-            }
-            best = Some((distance, identity, id));
-        }
-        let Some(actor) = self.substrate.entities.get_mut(actor_id) else {
-            return false;
-        };
-        actor
-            .seldom
-            .building_entry
-            .set_nearest_occupiable_seek(best.is_some());
-        actor
-            .seldom
-            .ares
-            .vehicle_driver
-            .set_vehicle_seek(best.is_some());
-        let Some((_, _, target)) = best else {
-            return false;
-        };
-        if actor.navigation.nav_com() == Some(NavTargetRef::object(target))
-            && actor.mission.current().known() == Some(MissionType::Capture)
-        {
-            return true;
-        }
-        let _ = self.assign_destination_represented(
-            actor_id,
-            Some(NavTargetRef::object(target)),
-            rules,
-            effects,
-        );
-        let _ = self.mission_queue_exact(
-            actor_id,
-            crate::sim::mission::MissionId::from_known(MissionType::Capture),
-            1,
-            self.session.binary_frame(),
-            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-        );
-        true
+/// Installed Ares TechnoExt::FindHijackTarget10046950..10046AE0,
+/// reached by Foot4DFE00's hook10049130 and Script67's dispatcher. A
+/// found vehicle becomes the destination and Capture is queued to
+/// commence now, both left for the world caller in that order.
+pub(crate) fn ares_enter_nearest_vehicle(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    actor_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    use crate::sim::components::NavTargetRef;
+    use crate::sim::movement::ground_pose::position_world_coord;
+    let Some(actor) = entities.get(actor_id) else {
+        return false;
+    };
+    if actor.category() != EntityCategory::Infantry
+        || !entity_object_type(interner, actor, rules)
+            .is_some_and(|ty| ty.vehicle_thief || ty.driver_rules().can_drive())
+    {
+        return false;
     }
+    //100469DC..10046A1E reads Object+9C/A0/A4, not GetCoords.
+    // Map-sized integer squares are exact in the native double domain;
+    // keep the comparison integral and deterministic across platforms.
+    let from = position_world_coord(&actor.position);
+    let mut best: Option<(u128, i32, u64)> = None;
+    for index in 0..entities.foot_registry_len() {
+        let Some(id) = entities.foot_registry_at(index) else {
+            continue;
+        };
+        let Some(candidate) = entities.get(id) else {
+            continue;
+        };
+        // VERA: No Harvester Auto-Attack keeps this automatic search off
+        // its harvesters (`docs/no-harvester-auto-attack.md`); a player's
+        // own capture order still takes one.
+        if entity_object_type(interner, candidate, rules)
+            .is_some_and(|ty| session.no_harvester_auto_attack_spares(candidate.category(), ty))
+        {
+            continue;
+        }
+        let to = position_world_coord(&candidate.position);
+        let distance = [(from.x, to.x), (from.y, to.y), (from.z, to.z)]
+            .into_iter()
+            .map(|(from, to)| {
+                let delta = i128::from(from.wrapping_sub(to));
+                (delta * delta) as u128
+            })
+            .sum::<u128>();
+        let identity = candidate.native_unique_id();
+        if best.is_some_and(|(old_distance, old_identity, _)| {
+            distance > old_distance || distance == old_distance && identity >= old_identity
+        }) || ares_vehicle_capture_mode(
+            &*entities, interner, session, alliances, houses, terrain, actor_id, id, rules,
+        )
+        .is_none()
+        {
+            continue;
+        }
+        best = Some((distance, identity, id));
+    }
+    let Some(actor) = entities.get_mut(actor_id) else {
+        return false;
+    };
+    actor
+        .seldom
+        .building_entry
+        .set_nearest_occupiable_seek(best.is_some());
+    actor
+        .seldom
+        .ares
+        .vehicle_driver
+        .set_vehicle_seek(best.is_some());
+    let Some((_, _, target)) = best else {
+        return false;
+    };
+    if actor.navigation.nav_com() == Some(NavTargetRef::object(target))
+        && actor.mission.current().known() == Some(MissionType::Capture)
+    {
+        return true;
+    }
+    let _ = crate::sim::mission::authority::leave_destination_represented(
+        &*entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
+        actor_id,
+        Some(NavTargetRef::object(target)),
+        rules,
+    );
+    call_follow_ups.push(crate::sim::world::CallFollowUp::QueueMission {
+        id: actor_id,
+        mission: MissionType::Capture,
+        commence: true,
+    });
+    true
+}
 
+impl Simulation {
     /// Installed Ares TechnoExt capture10045B60..10045E2B. AI hook
     /// 5203F7->100499A0 and PerCell hook519675->10049820 share this owner;
     /// their callers perform UnInit only when the returned flag says so.
@@ -703,6 +715,27 @@ mod tests {
     use super::*;
     use crate::sim::{house_state::HouseState, world::FrameEffects};
 
+    /// The Ares vehicle seek as its callers run it: the seek, then the notes
+    /// it left.
+    fn vehicle_seek(sim: &mut Simulation, rules: &RuleSet, driver: u64) -> bool {
+        let found = ares_enter_nearest_vehicle(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            driver,
+            rules,
+        );
+        sim.apply_call_follow_ups_for_test(rules);
+        found
+    }
+
     #[test]
     fn ares_vehicle_capture_admission_distinguishes_theft_and_civilian_driving() {
         let _ares = crate::rules::ares_switch::read_ares_way(true);
@@ -833,7 +866,7 @@ mod tests {
             ),
             None
         );
-        assert!(sim.ares_enter_nearest_vehicle(driver, &rules, &mut FrameEffects::default()));
+        assert!(vehicle_seek(&mut sim, &rules, driver));
         let seeking = sim.substrate.entities.get(driver).unwrap();
         assert_eq!(
             seeking.navigation.nav_com(),
@@ -895,7 +928,7 @@ mod tests {
             ),
             None
         );
-        assert!(!sim.ares_enter_nearest_vehicle(driver, &rules, &mut FrameEffects::default()));
+        assert!(!vehicle_seek(&mut sim, &rules, driver));
         let stopped = sim.substrate.entities.get(driver).unwrap();
         assert!(
             !stopped

@@ -14,6 +14,7 @@ use crate::sim::mission::MissionType;
 use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::track_path::complete_pending_order;
 use crate::sim::movement::track_path::track_navcom_stop;
+use crate::sim::movement::track_path::track_zone_drop;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// The outer Process distinguishes an immediate return from its common tail.
@@ -364,7 +365,8 @@ impl Simulation {
                 destination,
                 rules,
             ) {
-                self.track_zone_drop(id, rules, effects);
+                track_zone_drop(&mut self.substrate.call_follow_ups, id);
+                self.apply_call_follow_ups(rules, effects);
                 return false;
             }
         }

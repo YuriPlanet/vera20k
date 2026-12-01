@@ -13,16 +13,30 @@
 //! the active Building update reaches the inline44010D body.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
-use crate::sim::mission::authority::LiveReadyInputProvider;
-use crate::sim::mission::{MissionId, MissionType};
+#[cfg(all(test, tests_sim_t_z))]
+use crate::sim::mission::MissionId;
+use crate::sim::mission::MissionType;
 use crate::sim::movement::ground_pose;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
+#[cfg(all(test, tests_sim_t_z))]
+use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::world::Simulation;
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF64Bits};
 use serde::{Deserialize, Serialize};
@@ -51,6 +65,12 @@ impl TeslaCharger {
     /// Infantry51B310/51B33F and a successful charging Attack scan4D4E53.
     pub(crate) fn clear(&mut self) {
         self.active = false;
+    }
+
+    /// The adjacency scan took a coil
+    /// ([`acquire_adjacent_tesla_coil`]).
+    pub(crate) fn engage(&mut self) {
+        self.active = true;
     }
 }
 
@@ -184,93 +204,94 @@ impl Simulation {
                 .overpowered = overpowered;
         }
     }
+}
 
-    /// Foot Guard/AreaGuard adjacency. Both callers retain their own idle
-    /// placement and cadence. A successful search queues Attack synchronously
-    /// before that cadence, without commencing it here.
-    pub(crate) fn acquire_adjacent_tesla_coil(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        if entity.attack_target.target().is_some()
-            || !crate::sim::world::weapon_at_index(
-                &self.substrate.entities,
-                &self.interner,
-                rules,
-                id,
-                1,
-            )
+/// Foot Guard/AreaGuard adjacency. Both callers retain their own idle
+/// placement and cadence. A successful search takes the coil as its
+/// Target, sets the charge latch and queues Attack without commencing it,
+/// all left for the world caller, in that order, which applies them
+/// before that cadence.
+pub(crate) fn acquire_adjacent_tesla_coil(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    if entity.attack_target.target().is_some()
+        || !crate::sim::world::weapon_at_index(entities, interner, rules, id, 1)
             .and_then(|weapon| rules.weapon_warhead(weapon))
             .is_some_and(|warhead| warhead.electric_assault)
-        {
-            return false;
-        }
-        let owner = entity.owner();
-        for (dx, dy) in DIRECTION_DELTAS {
-            // 41BEA0 packs signed, truncating Location / 256, then the
-            // direction offsets wrap as words before Map5657A0.
-            let location = ground_pose::object_location(
-                self.substrate.entities.get(id).unwrap(),
-                self.resolved_terrain.as_ref(),
-            );
-            let x = crate::util::lepton::lepton_to_cell_packed(location.x).wrapping_add(dx as i16);
-            let y = crate::util::lepton::lepton_to_cell_packed(location.y).wrapping_add(dy as i16);
-            let building = if let Some(terrain) = self.resolved_terrain.as_ref() {
-                match terrain.native_cell_identity((x, y)) {
-                    crate::map::cell_index::NativeCellIdentity::Real(index) => {
-                        let cell = &terrain.cells()[index];
-                        self.substrate.occupancy.first_building_on_layer(
-                            cell.rx,
-                            cell.ry,
-                            MovementLayer::Ground,
-                        )
-                    }
-                    crate::map::cell_index::NativeCellIdentity::Dummy => None,
-                }
-            } else {
-                self.shared_cell_dummy
-                    .stamp_coord(i32::from(x), i32::from(y));
-                None
-            };
-            let Some(building) = building.filter(|&building| {
-                self.substrate.entities.get(building).is_some_and(|entity| {
-                    entity.owner() == owner
-                        && self
-                            .object_type(entity.type_ref(), rules)
-                            .is_some_and(|object| object.overpowerable)
-                })
-            }) else {
-                continue;
-            };
-            let _ = self.assign_target_represented(
-                id,
-                Some(TargetKind::Entity(building)),
-                rules,
-                effects,
-            );
-            self.substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .seldom
-                .tesla_charger
-                .active = true;
-            let _ = self.mission_queue_exact(
-                id,
-                MissionId::from_known(MissionType::Attack),
-                0,
-                self.session.binary_frame(),
-                &LiveReadyInputProvider { rules },
-            );
-            return true;
-        }
-        false
+    {
+        return false;
     }
+    let owner = entity.owner();
+    for (dx, dy) in DIRECTION_DELTAS {
+        // 41BEA0 packs signed, truncating Location / 256, then the
+        // direction offsets wrap as words before Map5657A0.
+        let location = ground_pose::object_location(entities.get(id).unwrap(), resolved_terrain);
+        let x = crate::util::lepton::lepton_to_cell_packed(location.x).wrapping_add(dx as i16);
+        let y = crate::util::lepton::lepton_to_cell_packed(location.y).wrapping_add(dy as i16);
+        let building = if let Some(terrain) = resolved_terrain {
+            match terrain.native_cell_identity((x, y)) {
+                crate::map::cell_index::NativeCellIdentity::Real(index) => {
+                    let cell = &terrain.cells()[index];
+                    occupancy.first_building_on_layer(cell.rx, cell.ry, MovementLayer::Ground)
+                }
+                crate::map::cell_index::NativeCellIdentity::Dummy => None,
+            }
+        } else {
+            shared_cell_dummy.stamp_coord(i32::from(x), i32::from(y));
+            None
+        };
+        let Some(building) = building.filter(|&building| {
+            entities.get(building).is_some_and(|entity| {
+                entity.owner() == owner
+                    && interner
+                        .object_type(entity.type_ref(), rules)
+                        .is_some_and(|object| object.overpowerable)
+            })
+        }) else {
+            continue;
+        };
+        let _ = crate::sim::mission::authority::leave_target_represented(
+            entities,
+            &mut *call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            resolved_terrain,
+            overlays,
+            id,
+            Some(TargetKind::Entity(building)),
+            rules,
+            false,
+        );
+        let notes = &mut *call_follow_ups;
+        notes.push(crate::sim::world::CallFollowUp::TeslaCharge { id });
+        notes.push(crate::sim::world::CallFollowUp::QueueMission {
+            id,
+            mission: MissionType::Attack,
+            commence: false,
+        });
+        return true;
+    }
+    false
 }
 
 impl crate::sim::world::ObjectSubstrate {

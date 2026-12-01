@@ -756,7 +756,7 @@ impl Simulation {
     /// SetDestination(NULL, 1), else Foot 0x4DF0D0 (NavCom only) then the
     /// owner's idle entry (vt+0x484), whose AL the caller may return.
     /// Returns that AL (false after the NULL setter).
-    pub(super) fn stop_or_take_next_waypoint(
+    pub(in crate::sim) fn stop_or_take_next_waypoint(
         &mut self,
         id: u64,
         rules: &RuleSet,
@@ -879,17 +879,11 @@ pub(super) fn track_navcom_stop(
     }
 }
 
-impl Simulation {
-    /// The outer Process zone drop (0x4B09EC..0x4B0A68 / 0x6A00B5..0x6A0131):
-    /// clear the head, then the shared stop/waypoint pair.
-    pub(super) fn track_zone_drop(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        self.stop_or_take_next_waypoint(id, rules, frame_effects);
-    }
+/// The outer Process zone drop (0x4B09EC..0x4B0A68 / 0x6A00B5..0x6A0131):
+/// clear the head, then the shared stop/waypoint pair, left for the world
+/// caller ([`CallFollowUp::WaypointStop`](crate::sim::world::CallFollowUp::WaypointStop)).
+pub(super) fn track_zone_drop(call_follow_ups: &mut CallFollowUps, id: u64) {
+    call_follow_ups.push(crate::sim::world::CallFollowUp::WaypointStop { id });
 }
 
 /// Foot+90 as Drive re-reads it after a synchronous setter.

@@ -756,7 +756,21 @@ pub(super) fn techno_common_steps(
     // A queued voice probes its handle only when this actor really reaches
     // this slot; recording final Logic membership would lose early exits.
     record_unit_voice_visit(&sim.unit_voice_visit_interest, &mut sim.sound_events, id);
-    berserk_step(sim, id, rules, effects);
+    berserk_step(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        id,
+        rules,
+    );
+    sim.apply_call_follow_ups(rules, effects);
     // A quiet unit holds its rank, drains nothing and is not drained, does
     // not rock, recoil or open a door (`world::quiet_units`).
     let quiet = sim.quiet(id);
@@ -964,38 +978,57 @@ pub(super) fn techno_common_steps(
 /// ([`BerserkState::count_down`](crate::sim::combat::BerserkState::count_down)).
 /// Once it calms down its target goes (`vt+0x3C8(0)`), and it queues Guard if
 /// its house is a human player's (`IsHuman`, House `+0x1EC`), else Hunt
-/// (`vt+0x1E8`). No draws. The Psychedelic arm (`combat::receiver_health`)
-/// sets the state.
+/// (`vt+0x1E8`); both are left for the world caller, in that order
+/// ([`CallFollowUp::Target`](crate::sim::world::CallFollowUp::Target),
+/// [`CallFollowUp::QueueMission`](crate::sim::world::CallFollowUp::QueueMission)).
+/// No draws. The Psychedelic arm (`combat::receiver_health`) sets the state.
 pub(super) fn berserk_step(
-    sim: &mut Simulation,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     id: u64,
     rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
 ) {
-    let Some(entity) = sim
-        .substrate
-        .entities
-        .get_mut_if(id, |entity| entity.berserk.is_active())
-    else {
+    let Some(entity) = entities.get_mut_if(id, |entity| entity.berserk.is_active()) else {
         return;
     };
     if !entity.berserk.count_down() {
         return;
     }
     let owner = entity.owner();
-    let _ = sim.assign_target_represented(id, None, rules, effects);
-    let mission = if sim.houses.get(&owner).is_some_and(|house| house.is_human()) {
+    let _ = crate::sim::mission::authority::leave_target_represented(
+        &*entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
+        id,
+        None,
+        rules,
+        false,
+    );
+    let mission = if houses.get(&owner).is_some_and(|house| house.is_human()) {
         MissionType::Guard
     } else {
         MissionType::Hunt
     };
-    let _ = sim.mission_queue_exact(
+    call_follow_ups.push(crate::sim::world::CallFollowUp::QueueMission {
         id,
-        crate::sim::mission::MissionId::from_known(mission),
-        0,
-        sim.session.binary_frame(),
-        &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-    );
+        mission,
+        commence: false,
+    });
 }
 
 /// `TechnoClass::UpdateIronTint` (`0x006F9EAF`), the first step of

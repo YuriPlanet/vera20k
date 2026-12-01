@@ -47,12 +47,15 @@ use crate::sim::movement::ScatterFlags;
 use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::navcom::navigation_target_coordinate;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::radio::{
     RadioMessage, RadioPayload, RadioResponse, transmit, transmit_object_message,
     transmit_object_message_to_contact,
 };
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::LifecycleTestEvent;
 use crate::sim::world::ObjectSubstrate;
@@ -2514,7 +2517,26 @@ fn foot_receive(
     effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
     match msg {
-        RadioMessage::MoveToCell => foot_move_here(sim, foot, payload, rules, effects),
+        RadioMessage::MoveToCell => {
+            let response = foot_move_here(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                foot,
+                payload,
+                rules,
+            );
+            sim.apply_call_follow_ups(rules, effects);
+            response
+        }
         RadioMessage::RunAway => {
             foot_run_away(sim, foot, rules, effects);
             techno_receive(sim, foot, sender, msg, payload, rules, effects)
@@ -2583,27 +2605,35 @@ fn foot_object_arms(
 /// cell of the parameter's GetCoords (`vt+0x48`) answers ALREADY_THERE.
 /// Otherwise a unit on Guard with nothing queued queues Move, a queued Enter
 /// commences when ready, the class setter takes the parameter and the mission
-/// timer restarts; ROGER.
+/// timer restarts; ROGER. The setter and the restart are left for the world
+/// caller, in that order.
 fn foot_move_here(
-    sim: &mut Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     foot: u64,
     payload: RadioPayload,
     rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
-    let Some(entity) = sim.substrate.entities.get(foot) else {
+    let Some(entity) = entities.get(foot) else {
         return RadioResponse::None;
     };
     // 0x004D913D..0x004D9189: both cells are coordinate / 256, truncated
     // toward zero; the receiver's is its Location's (`vt+0x1B8`).
-    let terrain = sim.resolved_terrain.as_ref();
+    let terrain = resolved_terrain;
     let target_cell = payload.target.and_then(|target| match target {
         NavTargetRef::Cell { rx, ry } => Some((i32::from(rx), i32::from(ry))),
         NavTargetRef::Object { id } => {
-            let coords = crate::sim::movement::ground_pose::object_get_coords(
-                sim.substrate.entities.get(id)?,
-                terrain,
-            );
+            let coords =
+                crate::sim::movement::ground_pose::object_get_coords(entities.get(id)?, terrain);
             Some((coords.x / 256, coords.y / 256))
         }
     });
@@ -2611,18 +2641,18 @@ fn foot_move_here(
     if target_cell == Some((location.x / 256, location.y / 256)) {
         return RadioResponse::AlreadyThere;
     }
-    let now = sim.session.binary_frame();
+    let now = session.binary_frame();
     // 0x004D919A..0x004D91BA.
     if entity.mission.effective() == MissionId::from_known(MissionType::Guard)
         && entity.mission.queued() == MissionId::NONE
     {
         let _ = mission_queue_exact(
-            &sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &sim.interner,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
+            occupancy,
+            &mut *entities,
+            interner,
+            houses,
+            resolved_terrain,
+            session.binary_frame(),
             foot,
             MissionId::from_known(MissionType::Move),
             0,
@@ -2631,33 +2661,47 @@ fn foot_move_here(
         );
     }
     // 0x004D91C0..0x004D91DB: queued Enter && Ready_To_Commence → Commence.
-    if sim
-        .substrate
-        .entities
+    if entities
         .get(foot)
         .is_some_and(|e| e.mission.queued() == MissionId::from_known(MissionType::Enter))
     {
         mission_host_promote(
-            &sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &sim.interner,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
+            occupancy,
+            &mut *entities,
+            interner,
+            houses,
+            resolved_terrain,
+            session.binary_frame(),
             foot,
             now,
             rules,
         );
     }
     // 0x004D91E1..0x004D91EB: the class setter vt+0x480(*P, 1).
-    let _ = sim.assign_destination_represented(foot, payload.target, rules, effects);
+    let _ = crate::sim::mission::authority::leave_destination_represented(
+        &*entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        resolved_terrain,
+        overlays,
+        foot,
+        payload.target,
+        rules,
+    );
     // 0x004D91F1..0x004D920D: UpdateTimer (+0xC8) = {Frame, -, 0}. Inside a
     // mission dispatch (Mission_Enter's DOCKING) the MissionClass::AI
     // epilogue overwrites it; reached at order time (the Infantry setter's
     // DOCKING) it stands.
-    if let Some(entity) = sim.substrate.entities.get_mut(foot) {
-        entity.mission.write_dispatch_epilogue(now as i32, 0);
-    }
+    call_follow_ups.push(crate::sim::world::CallFollowUp::MissionTimer {
+        id: foot,
+        start: now as i32,
+        delay: 0,
+    });
     RadioResponse::Roger
 }
 

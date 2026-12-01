@@ -185,11 +185,13 @@ impl Simulation {
 /// read-only preflight answers at the call ([`CallFollowUp::Target`],
 /// [`CallFollowUp::Destination`]); and the other class calls a callee
 /// makes as its last act without reading their answer: a scatter, an idle
-/// entry, a destination, a queued mission, a mission state, a Stun, a
-/// Limbo, a slave reset, a (de)activation, a house's tech recheck, an owner
-/// change and a raid's end, a hospital's or armory's exit, a team removal,
-/// a bullet's Fire, a parasite's exit, a Guard reset, an open-topped
-/// rider's logic entry, a building's stuff and a lifted object's release.
+/// entry, a destination, a queued or assigned mission, a mission state or
+/// timer, a Stun, a Limbo, a slave reset, a (de)activation, a house's tech
+/// recheck or factory refresh, an owner change and a raid's end, a
+/// hospital's or armory's exit, a team removal or rejoin, a bullet's Fire,
+/// a parasite's exit, a Guard reset, an open-topped rider's logic entry, a
+/// building's stuff, a lifted object's release, a Tesla charge and a Track
+/// zone drop's stop.
 /// A callee that leaves two keeps their native order. Every function
 /// holding the world applies them right after its call into such a chain
 /// returns ([`Simulation::apply_call_follow_ups`]), before it reads the
@@ -238,16 +240,21 @@ pub(crate) enum CallFollowUp {
         id: u64,
         target: Option<NavTargetRef>,
     },
-    /// `Queue_Mission(mission, 0)` (vt+0x1E8,
-    /// [`crate::sim::mission::authority::queue_mission`])
-    /// of `id`, which its callee made after the call its note before this
-    /// one makes, as its last act: Paradrop's Approach queues Retreat after
-    /// `Assign_Destination(NULL)` (`0x004158ED..0x00415901`), a computer
-    /// Unit's crush charge Move after its SetDestination (`0x00738535..
-    /// 0x0073866E`), the Armory Guard after its trainee's exit.
+    /// `Queue_Mission(mission, commence)` (vt+0x1E8,
+    /// [`Simulation::mission_queue_exact`]) of `id`, which its callee made
+    /// after the call its note before this one makes, as its last act; with
+    /// `commence` the mission commences at once when it is ready. Paradrop's
+    /// Approach queues Retreat after `Assign_Destination(NULL)`
+    /// (`0x004158ED..0x00415901`), a computer Unit's crush charge Move after
+    /// its SetDestination (`0x00738535..0x0073866E`), the Armory Guard after
+    /// its trainee's exit, and a seek or step that queues after its setter:
+    /// a grinder's Eaten, a bunker's or vehicle's Capture (commenced), a
+    /// calmed berserker's Guard or Hunt, a parked Move, a Tesla charge's
+    /// Attack.
     QueueMission {
         id: u64,
         mission: crate::sim::mission::MissionType,
+        commence: bool,
     },
     /// The rest of Foot's null destination after its stop
     /// ([`crate::sim::movement::navcom::foot_null_destination`]): NavCom cleared again
@@ -378,6 +385,43 @@ pub(crate) enum CallFollowUp {
     /// callee made as its last act: Drop_Payload's landed passenger
     /// (`0x00415DF6..0x00415EAA`).
     TeamRemove { team: u64, id: u64 },
+    /// `TeamClass::Add_Member(id, 0)` ([`Simulation::team_add_member`], which
+    /// asks Can_Add) of `id` to `team` that its callee made as its last act:
+    /// a released parasite's owner rejoining its team (`0x0062A759`,
+    /// `0x0062A3BC`).
+    TeamAdd { team: u64, id: u64 },
+    /// `Assign_Mission(mission)` (vt+0x1F0, `0x005B2FD0`,
+    /// [`ObjectSubstrate::mission_assign_exact`]) of `id`, which its callee
+    /// made after the destination its note before this one sets, as its last
+    /// act: Infantry's computer capture arm (`0x0051F456..0x0051F4D2`).
+    AssignMission {
+        id: u64,
+        mission: crate::sim::mission::MissionType,
+    },
+    /// The mission timer (`+0xC8`) its callee restarted on `id` as
+    /// `{start, -, delay}` after the destination its note before this one
+    /// sets, as its last act: MOVE_HERE's `{Frame, -, 0}`
+    /// (`0x004D91F1..0x004D920D`).
+    MissionTimer { id: u64, start: i32, delay: i32 },
+    /// The charge latch (Foot `+0x68E`,
+    /// [`crate::sim::tesla_charging::TeslaCharger`]) its callee set on `id`
+    /// after the Target its note before this one sets, which an Infantry
+    /// setter clears (`0x0051B310`), and before the Attack it then queues
+    /// ([`CallFollowUp::QueueMission`]): the adjacency scan's coil.
+    TeslaCharge { id: u64 },
+    /// `HouseClass::Update_FactoriesQueues` (`0x00509140`,
+    /// [`crate::sim::production::update_factory_queue`]) of `owner`'s
+    /// `category` that its callee made as its last act: Ares's
+    /// BuildingExt::UpdateFactoryQueues (`10013250`).
+    FactoryQueues {
+        owner: InternedId,
+        category: crate::sim::production::ProductionCategory,
+    },
+    /// The shared stop/waypoint pair
+    /// ([`Simulation::stop_or_take_next_waypoint`]) its callee made on `id`
+    /// as its last act, whose answer it did not read: the outer Process zone
+    /// drop (`0x004B09EC..0x004B0A68`, `0x006A00B5..0x006A0131`).
+    WaypointStop { id: u64 },
     /// Unit's destination setter (vt+0x480, `0x00741970`,
     /// [`Simulation::set_unit_destination`]) a Unit scatter made on `id` as
     /// its last act, or a computer Unit's crush charge before the Move it
@@ -677,12 +721,27 @@ impl Simulation {
                         self.assign_aircraft_destination(id, target, rules, frame_effects);
                     }
                 }
-                CallFollowUp::QueueMission { id, mission } => {
-                    crate::sim::mission::authority::queue_mission(
-                        &mut self.substrate.entities,
-                        id,
-                        mission,
-                    );
+                CallFollowUp::QueueMission {
+                    id,
+                    mission,
+                    commence,
+                } => {
+                    if commence {
+                        let now = self.session.binary_frame();
+                        let _ = self.mission_queue_exact(
+                            id,
+                            crate::sim::mission::MissionId::from_known(mission),
+                            1,
+                            now,
+                            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
+                        );
+                    } else {
+                        crate::sim::mission::authority::queue_mission(
+                            &mut self.substrate.entities,
+                            id,
+                            mission,
+                        );
+                    }
                 }
                 CallFollowUp::FootNullTail { id } => {
                     let timing = DestinationTiming::from_rules(self.session.binary_frame(), rules);
@@ -894,6 +953,39 @@ impl Simulation {
                 }
                 CallFollowUp::TeamRemove { team, id } => {
                     self.team_remove_member(team, id, false, rules, frame_effects);
+                }
+                CallFollowUp::TeamAdd { team, id } => {
+                    let _ = self.team_add_member(team, id, false, rules, frame_effects);
+                }
+                CallFollowUp::AssignMission { id, mission } => {
+                    let now = self.session.binary_frame();
+                    let _ = self.substrate.mission_assign_exact(
+                        id,
+                        crate::sim::mission::MissionId::from_known(mission),
+                        now,
+                    );
+                }
+                CallFollowUp::MissionTimer { id, start, delay } => {
+                    if let Some(entity) = self.substrate.entities.get_mut(id) {
+                        entity.mission.write_dispatch_epilogue(start, delay);
+                    }
+                }
+                CallFollowUp::TeslaCharge { id } => {
+                    if let Some(entity) = self.substrate.entities.get_mut(id) {
+                        entity.seldom.tesla_charger.engage();
+                    }
+                }
+                CallFollowUp::FactoryQueues { owner, category } => {
+                    crate::sim::production::update_factory_queue(
+                        self,
+                        rules,
+                        owner,
+                        category,
+                        frame_effects,
+                    );
+                }
+                CallFollowUp::WaypointStop { id } => {
+                    let _ = self.stop_or_take_next_waypoint(id, rules, frame_effects);
                 }
                 CallFollowUp::UnitDestination {
                     id,

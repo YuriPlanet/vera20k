@@ -72,6 +72,7 @@ pub(super) fn approach(
             notes.push(CallFollowUp::QueueMission {
                 id,
                 mission: MissionType::Retreat,
+                commence: false,
             });
         }
         Some(target) if super::nav_com_absent(&substrate.entities, id) => {
