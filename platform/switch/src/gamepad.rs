@@ -1,9 +1,9 @@
 //! Two reserved gamepad schemes, as data only.
 //!
-//! Nothing here is wired into the frame loop: the cursor still moves on the
-//! held directions and `A` still clicks, exactly as `live_frontend` does today.
-//! The tables exist so the input code and the player guide share one vocabulary
-//! for the button and chord names before either scheme is switched on.
+//! Nothing here is wired into the frame loop. The sticks already drive the
+//! pointer and the camera (`winit-horizon` reads them every frame), so they are
+//! deliberately absent from these tables: only button and chord meanings are
+//! being fixed here.
 
 #![allow(dead_code)]
 
@@ -13,7 +13,7 @@ pub enum Scheme {
     /// Direct chords, the PlayStation Red Alert layout: the sidebar stays as it
     /// is and every extra verb is a shoulder-modifier chord.
     Chorded,
-    /// Focus-based: `Y` hands the held directions to the sidebar, `X` to the
+    /// Focus-based: `Y` hands the directions to the sidebar, `X` to the
     /// minimap. Needs the sidebar and minimap focus work first.
     Focus,
 }
@@ -37,10 +37,9 @@ pub enum Button {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
-    /// Held directions move the on-screen cursor.
-    Point,
-    /// Held directions move the view instead of the cursor.
-    PanCamera,
+    /// Held directions nudge the pointer a slow step at a time; the sticks stay
+    /// the coarse pointer.
+    Nudge,
     /// Click at the cursor or the touch point.
     Confirm,
     CancelSelection,
@@ -51,7 +50,7 @@ pub enum Action {
     SidebarFocus,
     /// Held directions move the view from the minimap.
     MinimapFocus,
-    /// Held modifier: cursor moves faster.
+    /// Held on its own (see `HELD`), never a chord.
     CursorSpeed,
     RepeatBuild,
     Scatter,
@@ -78,25 +77,20 @@ const fn bind(modifiers: &'static [Button], button: Button, action: Action) -> B
     }
 }
 
+/// Verbs that take effect while the button is held, with no chord partner.
+pub const HELD: &[(Button, Action)] = &[(Button::L, Action::CursorSpeed)];
+
 /// PlayStation Red Alert's layout, mapped onto the Switch pad. Every verb rides
 /// on a shoulder modifier; no sidebar or cursor redesign is needed.
 pub const CHORDED: &[Binding] = &[
-    bind(&[], Button::Up, Action::Point),
-    bind(&[], Button::Down, Action::Point),
-    bind(&[], Button::Left, Action::Point),
-    bind(&[], Button::Right, Action::Point),
-    bind(&[Button::L], Button::Up, Action::PanCamera),
-    bind(&[Button::L], Button::Down, Action::PanCamera),
-    bind(&[Button::L], Button::Left, Action::PanCamera),
-    bind(&[Button::L], Button::Right, Action::PanCamera),
+    bind(&[], Button::Up, Action::Nudge),
+    bind(&[], Button::Down, Action::Nudge),
+    bind(&[], Button::Left, Action::Nudge),
+    bind(&[], Button::Right, Action::Nudge),
     bind(&[], Button::A, Action::Confirm),
     bind(&[], Button::B, Action::CancelSelection),
     bind(&[], Button::X, Action::CycleSpecialCursor),
     bind(&[], Button::Y, Action::ToggleSidebar),
-    bind(&[Button::R], Button::Up, Action::CursorSpeed),
-    bind(&[Button::R], Button::Down, Action::CursorSpeed),
-    bind(&[Button::R], Button::Left, Action::CursorSpeed),
-    bind(&[Button::R], Button::Right, Action::CursorSpeed),
     bind(&[Button::R], Button::A, Action::RepeatBuild),
     bind(&[Button::R], Button::B, Action::Scatter),
     bind(&[Button::R], Button::X, Action::ForceAttack),
@@ -114,25 +108,17 @@ pub const CHORDED: &[Binding] = &[
     bind(&[], Button::Plus, Action::Exit),
 ];
 
-/// Reserves the focus layout. The sidebar and minimap keep the cursor's verbs,
-/// so the chords stay short; it cannot ship before those two focus modes exist.
+/// Reserves the focus layout. The sidebar and minimap borrow the directions, so
+/// the chords stay short; it cannot ship before those two focus modes exist.
 pub const FOCUS: &[Binding] = &[
-    bind(&[], Button::Up, Action::Point),
-    bind(&[], Button::Down, Action::Point),
-    bind(&[], Button::Left, Action::Point),
-    bind(&[], Button::Right, Action::Point),
-    bind(&[Button::L], Button::Up, Action::PanCamera),
-    bind(&[Button::L], Button::Down, Action::PanCamera),
-    bind(&[Button::L], Button::Left, Action::PanCamera),
-    bind(&[Button::L], Button::Right, Action::PanCamera),
+    bind(&[], Button::Up, Action::Nudge),
+    bind(&[], Button::Down, Action::Nudge),
+    bind(&[], Button::Left, Action::Nudge),
+    bind(&[], Button::Right, Action::Nudge),
     bind(&[], Button::A, Action::Confirm),
     bind(&[], Button::B, Action::CancelSelection),
     bind(&[], Button::Y, Action::SidebarFocus),
     bind(&[], Button::X, Action::MinimapFocus),
-    bind(&[Button::R], Button::Up, Action::CursorSpeed),
-    bind(&[Button::R], Button::Down, Action::CursorSpeed),
-    bind(&[Button::R], Button::Left, Action::CursorSpeed),
-    bind(&[Button::R], Button::Right, Action::CursorSpeed),
     bind(&[Button::R], Button::A, Action::RepeatBuild),
     bind(&[Button::R], Button::B, Action::Scatter),
     bind(&[Button::R], Button::X, Action::ForceAttack),
@@ -189,19 +175,21 @@ mod tests {
     }
 
     #[test]
-    fn cursor_and_camera_keep_todays_behaviour_in_both_schemes() {
+    fn the_tables_leave_the_sticks_alone() {
         for scheme in ALL {
             for direction in [Button::Up, Button::Down, Button::Left, Button::Right] {
                 assert_eq!(
                     action_for(scheme, &[], direction),
-                    Some(Action::Point),
-                    "{scheme:?} must keep the bare direction on the cursor"
+                    Some(Action::Nudge),
+                    "{scheme:?} must leave the bare direction on the pointer"
                 );
-                assert_eq!(
-                    action_for(scheme, &[Button::L], direction),
-                    Some(Action::PanCamera),
-                    "{scheme:?} must keep L + direction on the camera"
-                );
+                for modifier in [Button::L, Button::R] {
+                    assert_eq!(
+                        action_for(scheme, &[modifier], direction),
+                        None,
+                        "{scheme:?} must not take the camera back from the right stick"
+                    );
+                }
             }
             assert_eq!(action_for(scheme, &[], Button::A), Some(Action::Confirm));
             assert_eq!(
@@ -239,5 +227,15 @@ mod tests {
                 assert_eq!(action_for(scheme, &[], button), None);
             }
         }
+    }
+
+    #[test]
+    fn holding_l_speeds_the_pointer_up_without_a_chord() {
+        assert_eq!(
+            HELD.iter()
+                .find(|(button, _)| *button == Button::L)
+                .map(|(_, action)| *action),
+            Some(Action::CursorSpeed)
+        );
     }
 }
