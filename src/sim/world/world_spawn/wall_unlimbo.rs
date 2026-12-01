@@ -57,7 +57,6 @@ impl Simulation {
                 effects,
                 game_active,
             );
-            self.apply_call_follow_ups(rules, effects);
             return None;
         }
         let rejected = Some(RevealOutcome::Failed(RevealFailure::RejectedEarly));
@@ -416,14 +415,7 @@ impl Simulation {
                 })
             });
         if let Some(fence) = own_fence {
-            // Its world caller applies the UnInit when this returns, before
-            // the building is placed.
-            self.substrate
-                .call_follow_ups
-                .push(crate::sim::world::CallFollowUp::UnInit {
-                    id: fence,
-                    effects: true,
-                });
+            self.uninit_with_context(fence, UninitContext::new(rules).with_effects(effects));
         }
     }
 

@@ -21,7 +21,7 @@
 //!   direction resets (`0x0073730E..0x00737419`).
 //!
 //! gamemd has no merge: two small visceroids come together and stay small.
-//! Ares merges them ([`Simulation::ares_visceroid_merge`], hook `0x00739F21`).
+//! Ares merges them ([`ares_visceroid_merge`], hook `0x00739F21`).
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -296,7 +296,7 @@ fn wander_cell_admits(
 /// Contact_With_Whom): a small visceroid whose NavCom (`+0x5A4`) is
 /// another small visceroid Unit, arriving in that one's cell (both
 /// GetCoords), makes it the `[General] LargeVisceroid=` type at that
-/// type's Strength ([`Self::store_techno_type`]), refreshes its cell's
+/// type's Strength ([`store_techno_type`]), refreshes its cell's
 /// threat (`TechnoClass::UpdateThreatInCell`) and leaves the game itself
 /// (UnInit, no death or kill; left for the world caller, which applies
 /// it when this returns); Per_Cell_Process ends there (`0x0073B0A5`).
@@ -364,7 +364,9 @@ pub(crate) fn ares_visceroid_merge(
     );
     substrate
         .call_follow_ups
-        .push(crate::sim::world::CallFollowUp::UnInit { id, effects: true });
+        .push(crate::sim::world::CallFollowUp::Teardown(
+            crate::sim::world::Teardown::UnInit { id, effects: true },
+        ));
     true
 }
 

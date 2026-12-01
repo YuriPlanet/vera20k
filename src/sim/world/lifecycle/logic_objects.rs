@@ -702,7 +702,9 @@ pub(crate) fn retire_particle(
         return;
     }
     let id = particle_systems.retain_detached_particle(particle);
-    call_follow_ups.push(crate::sim::world::CallFollowUp::UnInit { id, effects: false });
+    call_follow_ups.push(crate::sim::world::CallFollowUp::Teardown(
+        crate::sim::world::Teardown::UnInit { id, effects: false },
+    ));
 }
 
 impl Simulation {
@@ -1119,7 +1121,7 @@ impl Simulation {
 /// never-Fired Bullet. Its Limbo early-return performs no registration
 /// changes; destruction still uses the common observer/cleanup owner,
 /// left for the world caller
-/// ([`CallFollowUp::DestroyBullet`](crate::sim::world::CallFollowUp)), which
+/// ([`Teardown::DestroyBullet`](crate::sim::world::Teardown::DestroyBullet)), which
 /// applies it before the next constructor.
 pub(crate) fn destroy_unfired_projectile(
     display: &DisplayLayers,
@@ -1136,7 +1138,9 @@ pub(crate) fn destroy_unfired_projectile(
         "temporary Bullet {id} must not be Fired before direct destruction"
     );
     pending_delete.remove(DeferredDeleteTicket::Object(id));
-    call_follow_ups.push(crate::sim::world::CallFollowUp::DestroyBullet { id });
+    call_follow_ups.push(crate::sim::world::CallFollowUp::Teardown(
+        crate::sim::world::Teardown::DestroyBullet { id },
+    ));
 }
 
 /// Open-topped cargo entry hides the passenger but then directly restores

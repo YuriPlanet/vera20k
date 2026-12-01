@@ -432,11 +432,14 @@ fn tick_building_cloak(
     }
     match edge {
         // 0x00454E7F..0x00454E9E: the system goes through its vt+0x20 with 1.
-        Some(BuildingFadeEdge::Cloaked) => delete_natural_particle_system(
-            &mut sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            id,
-        ),
+        Some(BuildingFadeEdge::Cloaked) => {
+            delete_natural_particle_system(
+                &mut sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                id,
+            );
+            sim.apply_call_follow_ups(rules, effects);
+        }
         // 0x00454F29..0x00454F6C: with no system and a NaturalParticleLocation=
         // other than the zero coordinate (0x0089C848), Unlimbo's constructor
         // runs again. A type with a system at the zero offset gets it at
@@ -537,13 +540,8 @@ fn tick_building_cloak(
     let start = sim.substrate.update_cloak(id, |cloak| {
         cloak.start_cloaking(now, facts.cloaking_speed, false)
     });
-    // Sim-scale deviation (notes wait for the world caller): StartCloaking's
-    // Detach_All and deselect (0x00703770) apply when the cloak step returns,
-    // after the CloakSound below; nothing in between reads what they change.
     if start.is_some_and(|start| start.transitioned) {
-        sim.substrate
-            .call_follow_ups
-            .push(super::CallFollowUp::StartCloakingDetach { id });
+        start_cloaking_detach(sim, id, rules, effects);
     }
     if start.is_some_and(|start| start.play_sound) {
         emit_cloak_transition_sound(
@@ -686,12 +684,18 @@ pub(crate) fn sensor_reevaluate_stock_cloak(
 /// re-`Assign_Target` each saved one.
 ///
 /// Sim-scale deviation (notes wait for the world caller): each resident's
-/// entry applies once the sensor walk that found it returns, not between the
-/// walk's cells; a caller that walks twice (a remove, then an add) applies the
-/// first walk's entries before the second. Within one walk nothing reads what
-/// an entry changes: the walk visits each cell once, and an entry reads its
-/// own object, its cell's counts and its targeters. Dormant in stock YR, as
-/// no building sets `CloakGenerator=`.
+/// entry applies when the call that walked its cell returns to its first
+/// world caller, not between the walk's cells: after the sensor walk, and
+/// for an Ares sensor array that DisableStuff updates at its head (hook
+/// `0x004524A3`, [`set_building_stuff_enabled`]) after the rest of
+/// DisableStuff (`0x00452480`: its light, gap and anim writes). A caller that
+/// walks twice (a remove, then an add) applies the first walk's entries
+/// before the second. An entry reads its own object, its cell's bit and
+/// counts and its targeters. Dormant: VERA never writes the `CloakedByHouses`
+/// plane outside tests (`FogState::is_cloaked_by_house`), as no stock
+/// building sets `CloakGenerator=`.
+///
+/// [`set_building_stuff_enabled`]: crate::sim::building_art_admission::set_building_stuff_enabled
 pub(super) fn cloak_field_entry(
     sim: &mut Simulation,
     id: u64,
@@ -874,7 +878,7 @@ pub(super) fn cloak_field_ai_step(
 /// before it is output-equivalent: Detach_All reads the cloaker's cell, its
 /// owner, its contacts' owners, the player's sensors and each receiver's
 /// house — never the cloak state.
-pub(super) fn start_cloaking_detach(
+fn start_cloaking_detach(
     sim: &mut Simulation,
     id: u64,
     rules: &RuleSet,
@@ -1186,7 +1190,6 @@ pub(super) fn tick_stock_cloak_producer(
     sim.substrate.install_cloak_if_absent(id, frame);
     if category == EntityCategory::Structure {
         tick_building_cloak(sim, id, rules, registry, effects);
-        sim.apply_call_follow_ups(rules, effects);
         return;
     }
 

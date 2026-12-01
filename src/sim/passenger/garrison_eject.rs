@@ -39,7 +39,7 @@ use crate::sim::world::infantry_can_enter;
 use crate::sim::world::unlimbo_class_entry;
 use crate::sim::world::{
     CallFollowUp, FrameEffects, PlacementEvidence, RevealOutcome, RevealRequest, Simulation,
-    UninitContext,
+    Teardown, UninitContext,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,7 +163,8 @@ fn garrison_inside_foundation_fallback(rx: u16, ry: u16, width: u16, height: u16
 /// `KillOccupants(NULL)` (`0x00458184`) UnInits each remaining occupant
 /// (vtable `+0xF8`, `0x004585F3`), last first, with no RecordKill and no
 /// Health store. The UnInit is left for the world caller
-/// ([`CallFollowUp::UnInit`]), which applies it before the next occupant.
+/// ([`Teardown::UnInit`](crate::sim::world::Teardown::UnInit)), which
+/// applies it before the next occupant.
 pub(crate) fn uninit_garrison_passenger_without_exit(
     entities: &mut EntityStore,
     call_follow_ups: &mut CallFollowUps,
@@ -172,10 +173,10 @@ pub(crate) fn uninit_garrison_passenger_without_exit(
     if let Some(pax) = entities.get_mut(passenger_id) {
         pax.passenger_role_mut().clear_carrier_relation();
     }
-    call_follow_ups.push(CallFollowUp::UnInit {
+    call_follow_ups.push(CallFollowUp::Teardown(Teardown::UnInit {
         id: passenger_id,
         effects: true,
-    });
+    }));
 }
 
 /// `SellBuilding @ 0x00457DE0` hands each ejected occupant to its own

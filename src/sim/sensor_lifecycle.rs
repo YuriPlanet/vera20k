@@ -202,7 +202,7 @@ pub(crate) fn add_unit_sensors_at_current(
 /// even when the circle was last added elsewhere (a unit between cells,
 /// a Magnetron-lifted ship). An airborne Jumpjet unit has its circle
 /// here: VERA moves it in flight
-/// ([`Self::refresh_airborne_sensor_at_cell_change`]), where gamemd leaves
+/// ([`Simulation::refresh_airborne_sensor_at_cell_change`]), where gamemd leaves
 /// it behind.
 pub(crate) fn remove_unit_sensors_at_current(
     occupancy: &OccupancyGrid,

@@ -606,7 +606,7 @@ pub(crate) use fly_orders::fly_stop_moving;
 pub(crate) use follow_ups::has_world_follow_ups;
 pub(crate) use follow_ups::{
     CallFollowUp, CallFollowUps, DamageNote, DiscoveryFollowUp, DiscoveryFollowUps,
-    SelfDestructTail,
+    SelfDestructTail, Teardown,
 };
 pub(crate) use gap_generator::building_operational_state;
 pub(crate) use gap_generator::building_power_outage;

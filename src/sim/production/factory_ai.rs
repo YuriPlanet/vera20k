@@ -141,7 +141,6 @@ pub(crate) fn factory_ai(
         return;
     }
     start_factory(sim, rules, building, owner, factory_rtti, effects);
-    sim.apply_call_follow_ups(rules, effects);
 }
 
 /// `0x004500FA..0x00450242`: the finished object's exit once the wait is

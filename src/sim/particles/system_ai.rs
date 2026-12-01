@@ -433,7 +433,9 @@ pub(super) fn finish_system_visit(object_substrate: &mut ObjectSubstrate, id: u6
     if retires {
         object_substrate
             .call_follow_ups
-            .push(crate::sim::world::CallFollowUp::RetireParticleSystem { id });
+            .push(crate::sim::world::CallFollowUp::Teardown(
+                crate::sim::world::Teardown::RetireParticleSystem { id },
+            ));
     }
 }
 

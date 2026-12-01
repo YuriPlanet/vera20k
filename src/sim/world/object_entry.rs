@@ -1671,7 +1671,7 @@ fn full_foot_entry<'a>(
         //73F5B5..73F5DB: a small visceroid enters the cell of a small
         //visceroid Unit (0), past the contacted-Building skip and before the
         //Building branches. The two then share a cell; Ares merges them
-        //(`Simulation::ares_visceroid_merge`).
+        //(`crate::sim::visceroid::ares_visceroid_merge`).
         if !infantry
             && obj.small_visceroid
             && b.category() == EntityCategory::Unit

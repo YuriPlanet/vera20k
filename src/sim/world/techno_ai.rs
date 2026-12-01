@@ -1738,7 +1738,23 @@ fn techno_ai_shell(
                         ctx.overlay_registry,
                         id,
                         |sim, (cell_rx, cell_ry)| {
-                            sim.commit_smudge_request_inline(
+                            super::commit_smudge_request_inline(
+                                sim.object_placement_scope_depth(),
+                                &mut sim.substrate.next_stable_object_id,
+                                &sim.substrate.occupancy,
+                                &sim.substrate.raw_cell_occupation,
+                                &sim.substrate.entities,
+                                &mut sim.substrate.call_follow_ups,
+                                &sim.terrain_objects,
+                                &sim.ore_growth_config,
+                                &mut sim.ore_growth_state,
+                                &mut sim.scenario_rng,
+                                &mut sim.native_unique_ids,
+                                &mut sim.resolved_terrain,
+                                &mut sim.overlay_grid,
+                                &mut sim.smudge_grid,
+                                &mut sim.dirty_cells,
+                                sim.session.binary_frame(),
                                 rules,
                                 ctx.overlay_registry,
                                 crate::sim::combat::SmudgeSpawnRequest::BuildingSurvivor {

@@ -27,7 +27,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::map_size_diamond;
-use crate::sim::world::{CallFollowUp, FrameEffects, Simulation};
+use crate::sim::world::{CallFollowUp, FrameEffects, Simulation, Teardown};
 
 impl Simulation {
     /// Aircraft AI414FDF..415046: compare NavCom, then the live Target, with
@@ -84,13 +84,13 @@ impl Simulation {
 /// (`MapClass::IsCellInPlayfield @ 0x00578460`, mode 1) unless its type
 /// is `FlyBy=` or `FlyBack=` (AircraftType `+0xE0B`, `+0xE0C`), then
 /// against the map's `Size=` diamond (`MapClass::In_Bounds @ 0x00568300`).
-/// Outside either, an aircraft [`Self::aircraft_may_leave_map`] admits is
+/// Outside either, an aircraft [`aircraft_may_leave_map`] admits is
 /// UnInit (vt+0xF8, `0x00414F93`, `0x00414FD1`): silently, with no
 /// Death_Announcement, and its AI ends there. Native asks the predicate
 /// after each failed test; it reads only state, so asking once is the
 /// same. Returns whether it was removed. The UnInit is left for the world
-/// caller ([`CallFollowUp::UnInit`]), which applies it before anything
-/// else reads the aircraft.
+/// caller ([`Teardown::UnInit`](crate::sim::world::Teardown::UnInit)),
+/// which applies it before anything else reads the aircraft.
 pub(crate) fn remove_aircraft_off_map(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -140,7 +140,10 @@ pub(crate) fn remove_aircraft_off_map(
     {
         return false;
     }
-    call_follow_ups.push(CallFollowUp::UnInit { id, effects: true });
+    call_follow_ups.push(CallFollowUp::Teardown(Teardown::UnInit {
+        id,
+        effects: true,
+    }));
     true
 }
 

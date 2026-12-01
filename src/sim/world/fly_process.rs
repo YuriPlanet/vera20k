@@ -180,7 +180,7 @@ impl Simulation {
     ///   (`0x004CCBE9..0x004CCC49`);
     /// - the phase transitions while it lives (`0x004CD2A0`,
     ///   [`Self::complete_fly_phase`]);
-    /// - the playfield latch ([`Self::fly_playfield_latch`]).
+    /// - the playfield latch ([`fly_playfield_latch`]).
     ///
     /// Native answers Is_Moving; no caller reads it.
     pub(super) fn fly_process(
@@ -1021,8 +1021,8 @@ impl Simulation {
 /// `0x004CD510`, after the phase transitions: a Location in the playfield
 /// (`MapClass::IsCoordInPlayfield @ 0x005785F0`) sets `+0x3D5`. Outside
 /// it, a retreating owner (vt+0x184 Retreat) leaves the map
-/// ([`Self::fly_retreat_teardown`]), which is left for the world caller
-/// ([`CallFollowUp::FlyRetreatTeardown`](super::CallFollowUp)); Process
+/// ([`Simulation::fly_retreat_teardown`]), which is left for the world caller
+/// ([`Teardown::FlyRetreat`](crate::sim::world::Teardown::FlyRetreat)); Process
 /// returns right after this. Without MapClass authority (headless
 /// fixtures) nothing happens.
 fn fly_playfield_latch(
@@ -1050,7 +1050,9 @@ fn fly_playfield_latch(
         return;
     }
     if retreat {
-        call_follow_ups.push(super::CallFollowUp::FlyRetreatTeardown { id });
+        call_follow_ups.push(super::CallFollowUp::Teardown(super::Teardown::FlyRetreat {
+            id,
+        }));
     }
 }
 

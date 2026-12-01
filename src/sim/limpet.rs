@@ -319,10 +319,12 @@ pub(crate) fn limpet_fire_at(
             sound_id: rules.sound_name(report),
         });
     }
-    call_follow_ups.push(crate::sim::world::CallFollowUp::UnInit {
-        id: firer,
-        effects: true,
-    });
+    call_follow_ups.push(crate::sim::world::CallFollowUp::Teardown(
+        crate::sim::world::Teardown::UnInit {
+            id: firer,
+            effects: true,
+        },
+    ));
     true
 }
 
