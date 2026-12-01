@@ -468,7 +468,8 @@ fn native_stop_and_null_destination_histories_preserve_frame_order() {
                 .set_nav_com_for_test(Some(NavTargetRef::cell(11, 10)));
             sim.assign_destination_represented(id, None, &rules, &mut FrameEffects::default())
                 .unwrap();
-            sim.complete_pending_order(id, &rules, &mut FrameEffects::default());
+            sim.complete_pending_order(id, &rules);
+            sim.apply_call_follow_ups_for_test(&rules);
         }
         for state in row["states"].as_array().unwrap().iter().skip(1) {
             match state["stage"].as_str().unwrap() {

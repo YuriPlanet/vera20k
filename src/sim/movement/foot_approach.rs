@@ -415,7 +415,9 @@ impl Simulation {
         if super::approach_oracle_seam::take_approach_return().is_some() {
             return;
         }
-        if self.approach_unit_head(id, rules, frame_effects) {
+        let headed = self.approach_unit_head(id, rules);
+        self.apply_call_follow_ups(rules, frame_effects);
+        if headed {
             return;
         }
         // 0x0052234C..0x0052236A: an infantryman with a Target in a deploy
@@ -458,12 +460,7 @@ impl Simulation {
     /// The head of Approach ([`Self::approach_target`]) for a Unit
     /// ([`Self::unit_approach_head`]): the destination the head answers is set
     /// (vt+0x480 with 1). Answers whether the head took the call.
-    pub(crate) fn approach_unit_head(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    pub(crate) fn approach_unit_head(&mut self, id: u64, rules: &RuleSet) -> bool {
         let Some(destination) = unit_approach_head(
             &self.substrate.entities,
             &self.substrate.voxel_anims,
@@ -479,7 +476,7 @@ impl Simulation {
         ) else {
             return false;
         };
-        let _ = self.assign_destination_represented(id, Some(destination), rules, frame_effects);
+        let _ = self.leave_destination_represented(id, Some(destination), rules);
         true
     }
 

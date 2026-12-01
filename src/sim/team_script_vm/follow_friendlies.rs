@@ -185,6 +185,7 @@ impl Simulation {
                 })
             {
                 self.team_member_clear_target(id, rules);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             let Some(target) = self
                 .substrate
@@ -224,7 +225,8 @@ impl Simulation {
                     MissionType::Attack,
                     rules,
                 );
-                self.team_member_assign_target(id, target.into(), rules, frame_effects);
+                self.team_member_assign_target(id, target.into(), rules);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
         }
         // Coordinate_Move6EBF25..6EBF45 may already have marked +80 on

@@ -890,9 +890,11 @@ impl Simulation {
             MissionType::ParadropApproach,
             rules,
         );
-        self.team_member_set_destination(plane, None, rules, effects);
+        self.team_member_set_destination(plane, None, rules);
+        self.apply_call_follow_ups(rules, effects);
         let canonical_target = canonical_team_cell(self.resolved_terrain.as_ref(), target);
-        self.team_member_assign_target(plane, canonical_target, rules, effects);
+        self.team_member_assign_target(plane, canonical_target, rules);
+        self.apply_call_follow_ups(rules, effects);
         //65DC9B..65DCC6 builds CoordStruct from the literal signed start
         //cell center with Z0 (not Cell's ground GetCoords), inside A8E7AC.
         let coord = DriveCoord {
@@ -1484,7 +1486,8 @@ impl Simulation {
             rules,
             registry,
         );
-        self.team_member_set_destination(member, Some(target), rules, effects);
+        self.team_member_set_destination(member, Some(target), rules);
+        self.apply_call_follow_ups(rules, effects);
         if let Some(entity) = self.substrate.entities.get_mut(member) {
             entity
                 .foot_speed

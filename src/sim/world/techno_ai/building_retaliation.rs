@@ -348,12 +348,8 @@ impl Simulation {
                 }
             }
         } else {
-            let _ = self.assign_target_represented(
-                id,
-                Some(TargetKind::Entity(source)),
-                rules,
-                &mut crate::sim::world::FrameEffects::default(),
-            );
+            let _ =
+                self.leave_target_represented(id, Some(TargetKind::Entity(source)), rules, true);
         }
     }
 }

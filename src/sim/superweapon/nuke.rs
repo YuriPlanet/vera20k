@@ -378,7 +378,15 @@ pub(super) fn launch(
         .is_some_and(|instance| instance.is_active && instance.one_time);
     let strike = if one_time {
         // 6CDA72..6CDC85 drops NukePayload at the target, bypassing the silo.
-        sim.launch_nuke_payload_at_cell(rules, (cell.0 as i16, cell.1 as i16), None, Some(owner))
+        let strike = sim.launch_nuke_payload_at_cell(
+            rules,
+            (cell.0 as i16, cell.1 as i16),
+            None,
+            Some(owner),
+        );
+        // The payload's Fire, before the strike's sounds.
+        sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
+        strike
     } else {
         launch_from_silo(
             &mut sim.substrate,

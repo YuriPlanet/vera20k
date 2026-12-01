@@ -383,7 +383,8 @@ impl Simulation {
                 .process_ground_locomotor_one(stable_id, rules, overlay_registry, &mut ctx.effects)
                 .map(LocomotorProcess::from_ground),
             LocomotorKind::Hover => {
-                self.complete_pending_order(stable_id, rules, &mut ctx.effects);
+                self.complete_pending_order(stable_id, rules);
+                self.apply_call_follow_ups(rules, &mut ctx.effects);
                 self.process_hover_locomotor(stable_id, rules, overlay_registry, &mut ctx.effects)
                     .map(|hover| LocomotorProcess {
                         admitted: true,
@@ -400,7 +401,8 @@ impl Simulation {
                 Ok(self.process_rocket_locomotor(stable_id, rules, &mut ctx.effects))
             }
             LocomotorKind::Tunnel => {
-                self.complete_pending_order(stable_id, rules, &mut ctx.effects);
+                self.complete_pending_order(stable_id, rules);
+                self.apply_call_follow_ups(rules, &mut ctx.effects);
                 let tunnel = self.process_tunnel_locomotor(
                     stable_id,
                     rules,
@@ -432,7 +434,8 @@ impl Simulation {
             return Ok(LocomotorProcess::admitted());
         }
         let mut process = LocomotorProcess::admitted();
-        self.complete_pending_order(stable_id, rules, effects);
+        self.complete_pending_order(stable_id, rules);
+        self.apply_call_follow_ups(rules, effects);
         let jumpjet = self
             .substrate
             .entities
@@ -514,7 +517,8 @@ impl Simulation {
                 ..LocomotorProcess::default()
             });
         }
-        self.complete_pending_order(stable_id, rules, &mut ctx.effects);
+        self.complete_pending_order(stable_id, rules);
+        self.apply_call_follow_ups(rules, &mut ctx.effects);
         let sim = self;
         let mut process = LocomotorProcess::admitted();
         let teleport_armed = sim
@@ -879,7 +883,8 @@ impl Simulation {
             );
             return Ok(GroundLocomotorOutcome::default());
         }
-        self.complete_pending_order(stable_id, rules, effects);
+        self.complete_pending_order(stable_id, rules);
+        self.apply_call_follow_ups(rules, effects);
         // Walk75AC80..75AC93 keeps the walking controller installed for its
         // whole Process, including arrival and new-destination callbacks.
         // One post-order read answers the two guards the corridor would

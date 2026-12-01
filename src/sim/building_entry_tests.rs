@@ -182,7 +182,9 @@ fn can_load(sim: &mut Simulation, rules: &RuleSet, from: u64, building: u64) -> 
 }
 
 fn seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
-    sim.foot_enter_bio_reactor(id, rules, &mut FrameEffects::default())
+    let found = sim.foot_enter_bio_reactor(id, rules);
+    sim.apply_call_follow_ups_for_test(rules);
+    found
 }
 
 fn entity(sim: &Simulation, id: u64) -> &GameEntity {

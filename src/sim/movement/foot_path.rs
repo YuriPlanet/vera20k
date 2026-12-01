@@ -1204,7 +1204,9 @@ impl Simulation {
                         .ok_or("retired Find_Path follower queue receiver")?,
                     MissionId::from_known(MissionType::Move),
                 );
-                self.redirect_find_path_destination(id, destination, rules, frame_effects)?;
+                let redirected = self.redirect_find_path_destination(id, destination, rules);
+                self.apply_call_follow_ups(rules, frame_effects);
+                redirected?;
                 let peer_request = FootPathRequest::track(
                     &self.substrate.entities,
                     id,
@@ -1680,7 +1682,9 @@ impl Simulation {
         else {
             return Ok(destination);
         };
-        self.redirect_find_path_destination(id, near, rules, frame_effects)?;
+        let redirected = self.redirect_find_path_destination(id, near, rules);
+        self.apply_call_follow_ups(rules, frame_effects);
+        redirected?;
         Ok(DriveCoord::from(cell_center(near.into(), 0)))
     }
 }
@@ -2214,7 +2218,6 @@ impl Simulation {
         id: u64,
         cell: (i16, i16),
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
         //0x4D3CBF, 0x4D3DF1 and 0x4D3FBB pass Map[cell] (0x5657A0) to
         //vt+0x480: a cell with no allocation stamps the shared Dummy, whose
@@ -2223,7 +2226,7 @@ impl Simulation {
             terrain.native_cell_identity(cell);
         }
         let requested = crate::sim::components::NavTargetRef::cell(cell.0 as u16, cell.1 as u16);
-        self.assign_destination_represented(id, Some(requested), rules, frame_effects)
+        self.leave_destination_represented(id, Some(requested), rules)
             .map_err(|cause| format!("Find_Path redirect: {cause}"))
     }
 }

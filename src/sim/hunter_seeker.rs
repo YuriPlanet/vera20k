@@ -31,7 +31,6 @@ impl crate::sim::world::Simulation {
         &mut self,
         id: u64,
         rules: &crate::rules::ruleset::RuleSet,
-        effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> bool {
         use crate::map::entities::EntityCategory;
         use crate::rules::locomotor_type::LocomotorKind;
@@ -171,11 +170,11 @@ impl crate::sim::world::Simulation {
         let picked = self
             .scenario_rng
             .next_range_i32_inclusive(0, candidates.len() as i32 - 1);
-        self.assign_target_represented(
+        self.leave_target_represented(
             id,
             Some(TargetKind::Entity(candidates[picked as usize])),
             rules,
-            effects,
+            false,
         )
         .expect("live Fly target setter");
         true

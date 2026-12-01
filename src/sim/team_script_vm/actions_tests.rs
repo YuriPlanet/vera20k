@@ -569,18 +569,10 @@ fn patrol_clears_a_lost_target_then_returns_to_the_waypoint_on_the_next_visit() 
         &mut FrameEffects::default(),
     );
     for &member in &members {
-        sim.team_member_assign_target(
-            member,
-            TeamTarget::Object(old),
-            &rules,
-            &mut FrameEffects::default(),
-        );
-        sim.team_member_set_destination(
-            member,
-            Some(TeamTarget::Object(old)),
-            &rules,
-            &mut FrameEffects::default(),
-        );
+        sim.team_member_assign_target(member, TeamTarget::Object(old), &rules);
+        sim.apply_call_follow_ups_for_test(&rules);
+        sim.team_member_set_destination(member, Some(TeamTarget::Object(old)), &rules);
+        sim.apply_call_follow_ups_for_test(&rules);
     }
     sim.session
         .set_binary_frame_for_test(rules.general.patrol_scan_frames() as u32);

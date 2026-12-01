@@ -268,7 +268,8 @@ impl Simulation {
             None => (0, None),
         };
         // Every Process entry completes a deferred destination setter first.
-        self.complete_pending_order(id, rules, effects);
+        self.complete_pending_order(id, rules);
+        self.apply_call_follow_ups(rules, effects);
         if pushing {
             let Some(delta) = self.ext_modules.motions.next_push_step(id) else {
                 return Ok(None);

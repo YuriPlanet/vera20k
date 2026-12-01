@@ -306,7 +306,8 @@ fn packed_cell_dummy_keeps_its_pointer_across_restamps_and_reload() {
         sim.team_script_vm.team(team).unwrap().mission_target,
         Some(target)
     );
-    sim.team_member_assign_target(member, target, rules, &mut FrameEffects::default());
+    sim.team_member_assign_target(member, target, rules);
+    sim.apply_call_follow_ups_for_test(rules);
     let changed_token = canonical_team_cell(sim.resolved_terrain.as_ref(), (-2, 0));
     sim.team_assign_mission_target(
         team,

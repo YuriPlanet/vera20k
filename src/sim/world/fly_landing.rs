@@ -110,7 +110,8 @@ impl Simulation {
         if has_target(self) {
             return;
         }
-        self.acquire_hunter_seeker_target(id, rules, frame_effects);
+        self.acquire_hunter_seeker_target(id, rules);
+        self.apply_call_follow_ups(rules, frame_effects);
         if !has_target(self) {
             return;
         }

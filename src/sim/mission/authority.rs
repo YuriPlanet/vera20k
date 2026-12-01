@@ -733,6 +733,80 @@ impl Simulation {
         )
     }
 
+    /// [`Self::assign_target_represented`] as its caller's last act: the
+    /// setter's read-only preflight answers now, and the setter itself is
+    /// left for the world caller ([`crate::sim::world::CallFollowUp::Target`]),
+    /// which makes it right after the call returns. `discard_effects`: the
+    /// caller gave the setter fresh frame effects.
+    pub(crate) fn leave_target_represented(
+        &mut self,
+        receiver: u64,
+        requested: Option<TargetKind>,
+        rules: &RuleSet,
+        discard_effects: bool,
+    ) -> Result<(), MissionAuthorityError> {
+        self.preflight_represented(receiver, ConcreteSetterRequest::Target { requested }, rules)?;
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::Target {
+                id: receiver,
+                target: requested,
+                discard_effects,
+            });
+        Ok(())
+    }
+
+    /// [`Self::assign_destination_represented`] as its caller's last act: the
+    /// setter's read-only preflight answers now, and the setter itself is
+    /// left for the world caller
+    /// ([`crate::sim::world::CallFollowUp::Destination`]), which makes it
+    /// right after the call returns.
+    pub(crate) fn leave_destination_represented(
+        &mut self,
+        receiver: u64,
+        requested: Option<NavTargetRef>,
+        rules: &RuleSet,
+    ) -> Result<(), MissionAuthorityError> {
+        self.preflight_represented(
+            receiver,
+            ConcreteSetterRequest::Destination { requested },
+            rules,
+        )?;
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::Destination {
+                id: receiver,
+                target: requested,
+            });
+        Ok(())
+    }
+
+    /// The represented setters' preflight alone, which only reads.
+    fn preflight_represented(
+        &self,
+        receiver: u64,
+        request: ConcreteSetterRequest,
+        rules: &RuleSet,
+    ) -> Result<(), MissionAuthorityError> {
+        if !self.substrate.entities.contains(receiver) {
+            return Err(MissionAuthorityError::MissingReceiver(receiver));
+        }
+        RepresentedConcreteMissionEffects::new(rules, FrameEffects::empty()).preflight(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            receiver,
+            request,
+        )?;
+        Ok(())
+    }
+
     fn assign_destination_through(
         &mut self,
         mut effects: RepresentedConcreteMissionEffects<'_>,

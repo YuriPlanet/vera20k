@@ -302,6 +302,8 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
             spawn_ares_child(
                 world, rules, weapon, child, warhead, firer, target, location,
             );
+            // The child's Fire, before the next child's draws.
+            world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
         }
     }
 }
@@ -357,7 +359,18 @@ fn spawn_ares_child(
         location,
         velocity,
     ) {
-        super::admit_fired_bullet(world, rules, weapon, bullet_id, bullet);
+        // Fire is this child's last act: left for the world caller
+        // ([`crate::sim::world::CallFollowUp::AdmitBullet`]), which makes it
+        // right after this returns.
+        let weapon = world.interner.intern(&weapon.id);
+        world
+            .substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::AdmitBullet {
+                weapon,
+                bullet_id,
+                bullet,
+            });
     }
 }
 

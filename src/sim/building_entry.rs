@@ -560,12 +560,7 @@ impl Simulation {
     /// radio contact or its pending entry (`+0x500`) is that absorber
     /// already, it queues Enter (vt+0x1E8(7, 0)) and takes the absorber as
     /// its destination (vt+0x480(absorber, 1)); the answer is true.
-    pub(crate) fn foot_enter_bio_reactor(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    pub(crate) fn foot_enter_bio_reactor(&mut self, id: u64, rules: &RuleSet) -> bool {
         let Some(owner) = self.substrate.entities.get(id).map(GameEntity::owner) else {
             return false;
         };
@@ -639,12 +634,7 @@ impl Simulation {
             now,
             &LiveReadyInputProvider { rules },
         );
-        let _ = self.assign_destination_represented(
-            id,
-            Some(NavTargetRef::object(best)),
-            rules,
-            effects,
-        );
+        let _ = self.leave_destination_represented(id, Some(NavTargetRef::object(best)), rules);
         true
     }
 

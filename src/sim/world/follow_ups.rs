@@ -356,6 +356,24 @@ pub(crate) enum CallFollowUp {
     /// [`Simulation::release_locomotor`]) Foot's destination admission made
     /// on `id`, which still holds its target, as its last act.
     ReleaseLift { id: u64 },
+    /// The Target setter (vt+0x3C8, [`Simulation::assign_target_represented`])
+    /// its callee made on `id` as its last act, after the setter's read-only
+    /// preflight answered the callee ([`Simulation::leave_target_represented`]).
+    /// `discard_effects`: the callee gave the setter fresh frame effects, so
+    /// its presentation and module records go nowhere, as they went before.
+    Target {
+        id: u64,
+        target: Option<crate::sim::combat::TargetKind>,
+        discard_effects: bool,
+    },
+    /// The destination setter (vt+0x480 with mode 1,
+    /// [`Simulation::assign_destination_represented`]) its callee made on
+    /// `id` as its last act, after the setter's read-only preflight answered
+    /// the callee ([`Simulation::leave_destination_represented`]).
+    Destination {
+        id: u64,
+        target: Option<NavTargetRef>,
+    },
 }
 
 /// One damage call a callee leaves for its world caller
@@ -724,6 +742,34 @@ impl Simulation {
                         Some(rules.overlay_registry()),
                         frame_effects,
                     );
+                }
+                // The preflight answered at the callee and nothing ran since,
+                // so the setter's own preflight answers the same.
+                CallFollowUp::Target {
+                    id,
+                    target,
+                    discard_effects,
+                } => {
+                    let set = if discard_effects {
+                        self.assign_target_represented(
+                            id,
+                            target,
+                            rules,
+                            &mut FrameEffects::empty(),
+                        )
+                    } else {
+                        self.assign_target_represented(id, target, rules, frame_effects)
+                    };
+                    if let Err(error) = set {
+                        log::warn!("left Target setter for {id}: {error}");
+                    }
+                }
+                CallFollowUp::Destination { id, target } => {
+                    if let Err(error) =
+                        self.assign_destination_represented(id, target, rules, frame_effects)
+                    {
+                        log::warn!("left destination setter for {id}: {error}");
+                    }
                 }
             }
             self.substrate

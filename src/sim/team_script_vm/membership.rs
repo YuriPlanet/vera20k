@@ -776,6 +776,7 @@ impl Simulation {
             return false;
         };
         self.team_member_clear_target(winner, rules);
+        self.apply_call_follow_ups(rules, frame_effects);
         self.team_add_member(team_id, winner, false, rules, frame_effects);
         true
     }

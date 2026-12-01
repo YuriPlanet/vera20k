@@ -1010,7 +1010,8 @@ impl Simulation {
                         zone,
                     )
                 });
-                self.team_member_set_destination(member, cell, rules, frame_effects);
+                self.team_member_set_destination(member, cell, rules);
+                self.apply_call_follow_ups(rules, frame_effects);
             } else {
                 if mission == Some(MissionType::AreaGuard) {
                     continue;
@@ -1026,7 +1027,8 @@ impl Simulation {
                     MissionType::Guard,
                     rules,
                 );
-                self.team_member_set_destination(member, None, rules, frame_effects);
+                self.team_member_set_destination(member, None, rules);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
         }
         self.team_script_vm.restore_member_ids(members);
@@ -1469,7 +1471,9 @@ impl Simulation {
                 rules,
             );
             self.team_member_clear_target(member, rules);
-            self.team_member_set_destination(member, zone, rules, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
+            self.team_member_set_destination(member, zone, rules);
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         true
     }

@@ -10,7 +10,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::spawn_bullet_warning;
 use crate::sim::cell_kernel::{CellCoordinate, cell_center};
 use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::combat::{FiredBullet, RAD_NO_ATTACKER, admit_fired_bullet};
+use crate::sim::combat::{FiredBullet, RAD_NO_ATTACKER};
 use crate::sim::components::DriveCoord;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
@@ -244,7 +244,17 @@ impl Simulation {
             origin,
             velocity,
         ) {
-            admit_fired_bullet(self, rules, weapon, stable_id, bullet);
+            // Fire is this drop's last act: left for the world caller
+            // ([`CallFollowUp::AdmitBullet`]), which makes it right after
+            // this returns.
+            let weapon = self.interner.intern(&weapon.id);
+            self.substrate
+                .call_follow_ups
+                .push(CallFollowUp::AdmitBullet {
+                    weapon,
+                    bullet_id: stable_id,
+                    bullet,
+                });
         }
         // 6E35D1 returns true independently of Fire's Boolean result.
         Some(location)

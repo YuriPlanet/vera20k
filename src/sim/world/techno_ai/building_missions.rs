@@ -2438,12 +2438,7 @@ fn aim_turret(
 /// (`vt+0x3AC`, `0x006F7780`) is dropped; an aircraft only while it is low
 /// (`AircraftClass 0x0041B980`, the V3 and Dreadnought rockets asking their
 /// locomotor: [`crate::sim::movement::air_movement::is_low_flying`]).
-pub(super) fn range_drop(
-    sim: &mut Simulation,
-    id: u64,
-    rules: &RuleSet,
-    ctx: &mut ObjectAiCtx<'_>,
-) {
+pub(super) fn range_drop(sim: &mut Simulation, id: u64, rules: &RuleSet) {
     let Some(entity) = sim.substrate.entities.get(id) else {
         return;
     };
@@ -2499,7 +2494,7 @@ pub(super) fn range_drop(
     {
         return;
     }
-    let _ = sim.assign_target_represented(id, None, rules, &mut ctx.effects);
+    let _ = sim.leave_target_represented(id, None, rules, false);
 }
 
 /// `BuildingClass::SetTarget` (vt+0x3C8, `0x00443B90`)'s admission of a

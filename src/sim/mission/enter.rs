@@ -93,7 +93,8 @@ pub(crate) fn mission_enter(
                 radio::transmit_to_contact(sim, id, RadioMessage::Break, rules, effects);
                 crate::sim::world::enter_idle_mode(sim, id, rules, registry, effects);
             } else if !pop_nav_queue(sim, rules, id, effects) {
-                teleporter_reassign(sim, rules, id, effects);
+                teleporter_reassign(sim, rules, id);
+                sim.apply_call_follow_ups(rules, effects);
             }
         }
     }
@@ -156,12 +157,7 @@ fn pop_nav_queue(
 /// to the class setter with the flag 1. On a Unit's pad approach that re-runs
 /// the Teleporter arm and the Teleport Move_To; after the warp NavCom is NULL
 /// and the setter returns at once (`0x00741A80`).
-fn teleporter_reassign(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    id: u64,
-    effects: &mut FrameEffects<'_>,
-) {
+fn teleporter_reassign(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     let Some(entity) = sim.substrate.entities.get(id) else {
         return;
     };
@@ -175,5 +171,5 @@ fn teleporter_reassign(
     if let Some(entity) = sim.substrate.entities.get_mut(id) {
         entity.navigation.stop_moving();
     }
-    let _ = sim.assign_destination_represented(id, nav, rules, effects);
+    let _ = sim.leave_destination_represented(id, nav, rules);
 }

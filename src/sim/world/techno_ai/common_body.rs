@@ -400,12 +400,7 @@ pub(super) fn self_heal_step(
 /// cloaked-target test below is skipped (`JMP 0x00414DA1`). Returns whether
 /// it dropped one. A Cell's slot (`0x00410530`) answers false, and so does a
 /// Terrain object on the ground.
-pub(super) fn drop_airborne_target_step(
-    sim: &mut Simulation,
-    id: u64,
-    rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
-) -> bool {
+pub(super) fn drop_airborne_target_step(sim: &mut Simulation, id: u64, rules: &RuleSet) -> bool {
     let Some(crate::sim::combat::TargetKind::Entity(target_id)) = sim
         .substrate
         .entities
@@ -423,7 +418,7 @@ pub(super) fn drop_airborne_target_step(
     }) {
         return false;
     }
-    let _ = sim.assign_target_represented(id, None, rules, effects);
+    let _ = sim.leave_target_represented(id, None, rules, false);
     true
 }
 
@@ -446,12 +441,7 @@ pub(super) fn drop_airborne_target_step(
 /// (`vt+0x32C` at `0x0070D460` has no function boundary in the database; the
 /// body reads the sensor count for the passed house at the object's own cell,
 /// and returns false for a null house.)
-pub(super) fn drop_unsensed_cloaked_target_step(
-    sim: &mut Simulation,
-    id: u64,
-    rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
-) {
+pub(super) fn drop_unsensed_cloaked_target_step(sim: &mut Simulation, id: u64, rules: &RuleSet) {
     let Some(entity) = sim.substrate.entities.get(id) else {
         return;
     };
@@ -483,7 +473,7 @@ pub(super) fn drop_unsensed_cloaked_target_step(
     {
         return;
     }
-    let _ = sim.assign_target_represented(id, None, rules, effects);
+    let _ = sim.leave_target_represented(id, None, rules, false);
 }
 
 /// Tick the common `+0xC4` per-mission AI counter once per object visit
@@ -852,7 +842,9 @@ pub(super) fn techno_common_steps(
         rules,
     );
     allied_target_drop_step(sim, id, rules);
+    sim.apply_call_follow_ups(rules, effects);
     illegal_target_drop_step(sim, id, rules);
+    sim.apply_call_follow_ups(rules, effects);
     // Asked again: the steps since may have written the unit.
     if !sim.quiet(id)
         && let Some(entity) = sim
@@ -1068,7 +1060,7 @@ pub(super) fn illegal_target_drop_step(sim: &mut Simulation, id: u64, rules: &Ru
     if matches!(code, FireError::Illegal | FireError::Cant) {
         //6FA4CB dispatches class+3C8 before this object's mission handler:
         // Infantry51B1F0 clears68D/requests its action and invalidates5E0.
-        sim.assign_target_represented(id, None, rules, &mut FrameEffects::default())
+        sim.leave_target_represented(id, None, rules, true)
             .expect("the queried target-drop receiver remains present");
     }
 }
@@ -1269,7 +1261,7 @@ pub(super) fn allied_target_drop_step(sim: &mut Simulation, id: u64, rules: &Rul
     }
     //6FA46C precedes the subsequent live target re-read and illegal test.
     // Preserve class refusal and synchronous action/path effects.
-    sim.assign_target_represented(id, None, rules, &mut FrameEffects::default())
+    sim.leave_target_represented(id, None, rules, true)
         .expect("the queried allied-target receiver remains present");
 }
 

@@ -247,7 +247,8 @@ impl Simulation {
         // A PerCell/idle callback's restored destination ran synchronously in
         // native code. Publish the existing owed setter before reading the
         // class coordinates, as the active-track continuation already does.
-        self.complete_pending_order(id, rules, effects);
+        self.complete_pending_order(id, rules);
+        self.apply_call_follow_ups(rules, effects);
         if let Some(entity) = self.substrate.entities.get_mut_if(id, |entity| {
             entity.locomotor.as_ref().is_some_and(|loco| {
                 // The speed first: a unit at rest is let go without its

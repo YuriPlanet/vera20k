@@ -914,12 +914,7 @@ impl Simulation {
     /// Compatibility path for retained state or fixture-only restores without
     /// a represented class setter. Production AreaDamage calls the full world
     /// Restore synchronously before capturing the current spread cell.
-    pub(crate) fn complete_pending_order(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    pub(crate) fn complete_pending_order(&mut self, id: u64, rules: &RuleSet) {
         // A quiet unit is owed no setter (`world::quiet_units`).
         if self.quiet(id) {
             return;
@@ -956,7 +951,7 @@ impl Simulation {
         if let Some(actor) = self.substrate.entities.get_mut(id) {
             actor.navigation.stop_moving();
         }
-        self.assign_destination_represented(id, Some(requested), rules, frame_effects)
+        self.leave_destination_represented(id, Some(requested), rules)
             .expect("checked deferred destination setter");
     }
 

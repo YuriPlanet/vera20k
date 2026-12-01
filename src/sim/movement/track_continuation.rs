@@ -64,7 +64,8 @@ impl Simulation {
         // (a mission restore's `Assign_Destination(saved, 1)` from a
         // callback) ran natively before these gates, so +34 and the path
         // head already follow NavCom when they read them.
-        self.complete_pending_order(id, rules, frame_effects);
+        self.complete_pending_order(id, rules);
+        self.apply_call_follow_ups(rules, frame_effects);
         let Some(entity) = self.substrate.entities.get(id) else {
             return Ok(false);
         };

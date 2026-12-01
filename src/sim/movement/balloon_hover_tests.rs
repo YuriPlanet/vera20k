@@ -176,15 +176,9 @@ fn balloon_approach_arm_matches_the_original() {
                 .unwrap()
                 .iter()
                 .any(|call| *call == serde_json::json!(["assign_destination", true, 1]));
-            assert_eq!(
-                sim.approach_unit_head(
-                    ACTOR,
-                    &rules,
-                    &mut crate::sim::world::FrameEffects::default(),
-                ),
-                assigned,
-                "{input}"
-            );
+            let headed = sim.approach_unit_head(ACTOR, &rules);
+            sim.apply_call_follow_ups_for_test(&rules);
+            assert_eq!(headed, assigned, "{input}");
             if assigned {
                 let actor = sim.substrate.entities.get(ACTOR).unwrap();
                 assert_eq!(actor.navigation.nav_com(), answer, "{input}");

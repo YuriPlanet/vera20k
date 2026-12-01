@@ -1063,9 +1063,10 @@ impl Simulation {
                     let found = match action.action_id {
                         60 => self.foot_enter_grinder(member, rules, frame_effects),
                         61 => self.foot_enter_tank_bunker(member, rules, frame_effects),
-                        62 => self.foot_enter_bio_reactor(member, rules, frame_effects),
+                        62 => self.foot_enter_bio_reactor(member, rules),
                         _ => self.foot_enter_battle_bunker(member, rules, frame_effects),
                     };
+                    self.apply_call_follow_ups(rules, frame_effects);
                     if found {
                         self.team_remove_member(team_id, member, true, rules, frame_effects);
                     }
@@ -1931,7 +1932,8 @@ impl Simulation {
                         MissionType::Move,
                         rules,
                     );
-                    self.team_member_set_destination(member, zone, rules, frame_effects);
+                    self.team_member_set_destination(member, zone, rules);
+                    self.apply_call_follow_ups(rules, frame_effects);
                     team_member_queue_mission(
                         &self.substrate.occupancy,
                         &mut self.substrate.entities,
@@ -1952,7 +1954,8 @@ impl Simulation {
                             zone,
                         )
                     });
-                    self.team_member_set_destination(member, cell, rules, frame_effects);
+                    self.team_member_set_destination(member, cell, rules);
+                    self.apply_call_follow_ups(rules, frame_effects);
                     continue;
                 }
             }
@@ -1981,7 +1984,9 @@ impl Simulation {
                 rules,
             );
             self.team_member_clear_target(member, rules);
-            self.team_member_set_destination(member, None, rules, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
+            self.team_member_set_destination(member, None, rules);
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         self.team_script_vm.restore_member_ids(members);
     }
@@ -2113,12 +2118,13 @@ impl Simulation {
                         rules,
                     );
                     self.team_member_clear_target(member, rules);
+                    self.apply_call_follow_ups(rules, frame_effects);
                     self.team_member_set_destination(
                         member,
                         Some(TeamTarget::Object(transport)),
                         rules,
-                        frame_effects,
                     );
+                    self.apply_call_follow_ups(rules, frame_effects);
                     break 'walk;
                 }
             }
@@ -2248,8 +2254,10 @@ impl Simulation {
                 {
                     continue;
                 }
-                self.team_member_set_destination(member, None, rules, frame_effects);
+                self.team_member_set_destination(member, None, rules);
+                self.apply_call_follow_ups(rules, frame_effects);
                 self.team_member_clear_target(member, rules);
+                self.apply_call_follow_ups(rules, frame_effects);
                 team_member_queue_mission(
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,
@@ -2288,13 +2296,15 @@ impl Simulation {
                 if transport && returns {
                     self.team_remove_member(team_id, member, false, rules, frame_effects);
                     self.team_member_clear_target(member, rules);
+                    self.apply_call_follow_ups(rules, frame_effects);
                     let archive = self
                         .substrate
                         .entities
                         .get(member)
                         .and_then(GameEntity::archive_target)
                         .map(TeamTarget::from);
-                    self.team_member_set_destination(member, archive, rules, frame_effects);
+                    self.team_member_set_destination(member, archive, rules);
+                    self.apply_call_follow_ups(rules, frame_effects);
                     team_member_queue_mission(
                         &self.substrate.occupancy,
                         &mut self.substrate.entities,
@@ -2321,7 +2331,9 @@ impl Simulation {
                 {
                     self.team_remove_member(team_id, member, false, rules, frame_effects);
                     self.team_member_clear_target(member, rules);
-                    self.team_member_set_destination(member, None, rules, frame_effects);
+                    self.apply_call_follow_ups(rules, frame_effects);
+                    self.team_member_set_destination(member, None, rules);
+                    self.apply_call_follow_ups(rules, frame_effects);
                 }
             }
             if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
@@ -2461,8 +2473,10 @@ impl Simulation {
                     registry,
                 );
                 if placeable {
-                    self.team_member_set_destination(member, None, rules, frame_effects);
+                    self.team_member_set_destination(member, None, rules);
+                    self.apply_call_follow_ups(rules, frame_effects);
                     self.team_member_clear_target(member, rules);
+                    self.apply_call_follow_ups(rules, frame_effects);
                     team_member_queue_mission(
                         &self.substrate.occupancy,
                         &mut self.substrate.entities,
@@ -2942,10 +2956,12 @@ impl Simulation {
                             rules,
                         );
                         if moving {
-                            self.team_member_set_destination(member, None, rules, frame_effects);
+                            self.team_member_set_destination(member, None, rules);
+                            self.apply_call_follow_ups(rules, frame_effects);
                         }
                         if aimed {
                             self.team_member_clear_target(member, rules);
+                            self.apply_call_follow_ups(rules, frame_effects);
                         }
                     }
                 }
@@ -2992,7 +3008,8 @@ impl Simulation {
                 team.leaving_map = !in_playfield;
                 if !in_playfield {
                     for &member in &members {
-                        self.team_member_set_destination(member, None, rules, frame_effects);
+                        self.team_member_set_destination(member, None, rules);
+                        self.apply_call_follow_ups(rules, frame_effects);
                     }
                 } else {
                     // Every visit of an infantry member in the playfield sets the
@@ -3053,6 +3070,7 @@ impl Simulation {
             .unwrap_or_default();
         for member in members {
             self.team_member_clear_target(member, rules);
+            self.apply_call_follow_ups(rules, frame_effects);
             if let Some(entity) = self.substrate.entities.get_mut(member) {
                 entity
                     .seldom
@@ -3212,7 +3230,8 @@ impl Simulation {
                                     == Some(true)
                         });
                         if !still_moving && entity.attack_target.target().is_none() {
-                            self.team_member_set_destination(member, None, rules, frame_effects);
+                            self.team_member_set_destination(member, None, rules);
+                            self.apply_call_follow_ups(rules, frame_effects);
                             crate::sim::world::enter_idle_mode(
                                 self,
                                 member,
@@ -3234,6 +3253,7 @@ impl Simulation {
                         //6EBDF3..6EBE0D recalls an automatic coil charger: the
                         //class setter clears its target before Move/Commence.
                         self.team_member_clear_target(member, rules);
+                        self.apply_call_follow_ups(rules, frame_effects);
                         let Some(recalled) = self.substrate.entities.get(member) else {
                             continue;
                         };
@@ -3266,7 +3286,8 @@ impl Simulation {
                         entity = moving;
                     }
                     if entity.navigation.nav_com().is_none() {
-                        self.team_member_set_destination(member, Some(focus), rules, frame_effects);
+                        self.team_member_set_destination(member, Some(focus), rules);
+                        self.apply_call_follow_ups(rules, frame_effects);
                         let Some(sent) = self.substrate.entities.get(member) else {
                             continue;
                         };
@@ -3307,7 +3328,8 @@ impl Simulation {
                     }) || (entity.navigation.nav_com().is_none() && balloon_hover);
                     finished = false;
                     if resend {
-                        self.team_member_set_destination(member, Some(focus), rules, frame_effects);
+                        self.team_member_set_destination(member, Some(focus), rules);
+                        self.apply_call_follow_ups(rules, frame_effects);
                         let Some(resent) = self.substrate.entities.get(member) else {
                             continue;
                         };
@@ -4128,7 +4150,8 @@ impl Simulation {
                         MissionType::Capture,
                         rules,
                     );
-                    self.team_member_assign_target(member, target, rules, frame_effects);
+                    self.team_member_assign_target(member, target, rules);
+                    self.apply_call_follow_ups(rules, frame_effects);
                     let Some(capturing) = self.substrate.entities.get(member) else {
                         continue;
                     };
@@ -4168,14 +4191,17 @@ impl Simulation {
                         rules,
                     );
                     self.team_member_clear_target(member, rules);
-                    self.team_member_set_destination(member, None, rules, frame_effects);
+                    self.apply_call_follow_ups(rules, frame_effects);
+                    self.team_member_set_destination(member, None, rules);
+                    self.apply_call_follow_ups(rules, frame_effects);
                     let Some(attacking) = self.substrate.entities.get(member) else {
                         continue;
                     };
                     entity = attacking;
                 }
                 if entity.attack_target.target().is_none() {
-                    self.team_member_assign_target(member, target, rules, frame_effects);
+                    self.team_member_assign_target(member, target, rules);
+                    self.apply_call_follow_ups(rules, frame_effects);
                     let Some(aimed) = self.substrate.entities.get(member) else {
                         continue;
                     };

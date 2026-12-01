@@ -1825,7 +1825,8 @@ fn techno_ai_shell(
                 sim.ares_update_firewall(id, false, rules, ctx.overlay_registry, &mut ctx.effects);
             }
             // The range drop that ends the Update (`0x00440378`).
-            building_missions::range_drop(sim, id, rules, ctx);
+            building_missions::range_drop(sim, id, rules);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
         }
         // AircraftClass::AI reaches the shared Foot/mission work before its
         // locomotor, but promotes via Ready→Commence only after Foot returns
@@ -1846,10 +1847,11 @@ fn techno_ai_shell(
             // Ares 3.0 AACombat (1005C190, hook 0x414D36) jumps past the
             // airborne drop to the cloaked-target test: an aircraft keeps an
             // airborne Target.
-            let dropped =
-                !rules.ares() && drop_airborne_target_step(sim, id, rules, &mut ctx.effects);
+            let dropped = !rules.ares() && drop_airborne_target_step(sim, id, rules);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
             if !dropped {
-                drop_unsensed_cloaked_target_step(sim, id, rules, &mut ctx.effects);
+                drop_unsensed_cloaked_target_step(sim, id, rules);
+                sim.apply_call_follow_ups(rules, &mut ctx.effects);
             }
             if !techno_common_steps(sim, id, rules, ctx.overlay_registry, &mut ctx.effects, None) {
                 return;

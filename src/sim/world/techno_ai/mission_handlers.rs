@@ -2740,7 +2740,8 @@ fn foot_building_entry_head(
 ) -> Option<MissionHandlerEvaluation> {
     let latches = sim.substrate.entities.get(id)?.seldom.building_entry;
     if latches.should_enter_absorber() {
-        let _ = sim.foot_enter_bio_reactor(id, rules, &mut ctx.effects);
+        let _ = sim.foot_enter_bio_reactor(id, rules);
+        sim.apply_call_follow_ups(rules, &mut ctx.effects);
     } else if latches.should_enter_occupiable() {
         let _ = sim.foot_enter_battle_bunker(id, rules, &mut ctx.effects);
     } else if latches.should_enter_nearest_occupiable() {

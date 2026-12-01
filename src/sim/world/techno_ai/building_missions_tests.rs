@@ -773,7 +773,8 @@ fn the_update_tail_drops_a_target_out_of_range() {
     let rules = rules(".016", 20);
     let (mut sim, building, target) = fixture(&rules, "DEF", (15, 5));
     aim_at(&mut sim, building, target);
-    range_drop(&mut sim, building, &rules, &mut ObjectAiCtx::default());
+    range_drop(&mut sim, building, &rules);
+    sim.apply_call_follow_ups_for_test(&rules);
     assert!(
         sim.substrate
             .entities
@@ -786,7 +787,8 @@ fn the_update_tail_drops_a_target_out_of_range() {
 
     let (mut sim, building, target) = fixture(&rules, "DEF", (8, 5));
     aim_at(&mut sim, building, target);
-    range_drop(&mut sim, building, &rules, &mut ObjectAiCtx::default());
+    range_drop(&mut sim, building, &rules);
+    sim.apply_call_follow_ups_for_test(&rules);
     assert!(
         sim.substrate
             .entities

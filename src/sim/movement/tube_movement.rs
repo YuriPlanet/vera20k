@@ -694,7 +694,8 @@ impl Simulation {
     ) -> Result<TubeObjectTurn, FrameAdvanceError> {
         let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::MOVEMENT);
         let mut turn = TubeObjectTurn::default();
-        self.complete_pending_order(id, rules, effects);
+        self.complete_pending_order(id, rules);
+        self.apply_call_follow_ups(rules, effects);
         let Some(terrain) = self.resolved_terrain.as_ref() else {
             return Ok(turn);
         };
