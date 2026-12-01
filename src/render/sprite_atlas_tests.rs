@@ -507,6 +507,7 @@ fn one_object_world(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_shp_vehicle_keys_include_the_native_embedded_shadow_half() {
     let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("C3Y03MD.MAP")
     else {
@@ -2327,6 +2328,7 @@ fn a_custom_palette_type_bakes_against_the_extra_building_palette() {
 /// (`0x00627590`), and the statue's body bakes against `LIBUBN.PAL` with the
 /// house ramp over 16..31 (`0x0068C3B0`), not against the unit palette.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_statue_bakes_against_the_theater_lib_palette() {
     let Some(battle) =
         crate::rules::retail_ini_fixture::retail_battle_rules_for_map("MANHATTA.MAP")
@@ -3777,6 +3779,7 @@ fn building_type_bounds_match_native_header_recipe() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn building_type_bounds_publish_with_color_growth_type_growth_and_abort() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("RushHr.map")
     else {

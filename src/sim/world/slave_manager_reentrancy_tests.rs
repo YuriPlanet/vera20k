@@ -342,6 +342,7 @@ impl Scene {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn authored_harvest_team_tag_does_not_capture_later_dead_slaves() {
     let Some(mut s) = scene(true, true) else {
         return;
@@ -388,6 +389,7 @@ fn authored_harvest_team_tag_does_not_capture_later_dead_slaves() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn generated_slaves_without_a_team_tag_all_pass_to_the_killer() {
     let Some(mut s) = scene(true, false) else {
         return;

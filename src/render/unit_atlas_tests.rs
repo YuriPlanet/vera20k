@@ -77,6 +77,7 @@ fn a_hover_transport_needs_a_native_shadow_without_a_locomotor_warhead() {
 /// entry (73C468) on the ground. A Hover victim and a Drive victim over a
 /// ramp both need a resident native stencil for each.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_lifted_vehicles_keep_native_shadow_stencils_on_their_cell_slope() {
     use crate::render::foot_depth::DepthCell;
     use crate::render::unit_shadow::{UnitShadowContext, pose};
@@ -395,6 +396,7 @@ fn test_pad_layer_to_union_bounds() {
 /// the picture is the one the model renders for that key. A key the model
 /// does not draw stays absent and draws nothing.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn admitted_models_draw_each_picture_on_its_first_lookup() {
     use crate::rules::retail_ini_fixture::{retail_assets, retail_battle_rules};
     let Some(battle) = retail_battle_rules() else {
@@ -538,6 +540,7 @@ fn retail_vehicles_load_their_native_voxel_models() {
 /// loader arms. The Grand Cannon's long gun is GTGCANBARL, while SAM itself
 /// occupies C0 and must not be synthesized as a vehicle hull or B8 turret.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_building_voxel_turrets_load_their_native_barrels() {
     use crate::rules::retail_ini_fixture::{retail_assets, retail_battle_rules};
     let Some(battle) = retail_battle_rules() else {
@@ -621,6 +624,7 @@ fn building_voxel_filenames_match_original_loader_execution() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_building_gun_atlas_covers_frames_and_elevation_without_voxel_hulls() {
     use crate::rules::retail_ini_fixture::{retail_assets, retail_battle_rules};
     let Some(battle) = retail_battle_rules() else {
@@ -703,6 +707,7 @@ fn retail_building_gun_atlas_covers_frames_and_elevation_without_voxel_hulls() {
 /// The IFV's four retail gun assemblies must all be resident before its
 /// passenger changes. Its hull and shadow are shared across those assemblies.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_ifv_atlas_covers_all_turrets_without_replicating_its_hull() {
     use crate::rules::retail_ini_fixture::{retail_assets, retail_battle_rules};
     let Some(battle) = retail_battle_rules() else {
@@ -847,6 +852,7 @@ fn retail_ifv_models_draw_four_distinct_guns_and_share_body_and_shadow() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_count_shrink_keeps_the_loaded_native_turret() {
     use crate::rules::retail_ini_fixture::{retail_assets, retail_battle_rules_for_map_with_patch};
     use crate::rules::voxel_frame_catalog::voxel_turret_index;

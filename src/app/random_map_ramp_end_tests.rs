@@ -94,6 +94,7 @@ fn introduced_ramp_cells<'a>(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn generated_connector_uses_native_slope_piece_tileset() {
     // Ordinary .SED lifecycle parameters with a seed selected for actual
     // connector admission, after the dialog reroll. The precondition below
@@ -323,6 +324,7 @@ fn generated_connector_uses_native_slope_piece_tileset() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn generated_raised_ridge_materializes_native_cliff_faces() {
     let options = ordinary_recipe(11, 3);
     let Some((_assets, prepared, _rules)) = retail_generation_inputs(&options) else {

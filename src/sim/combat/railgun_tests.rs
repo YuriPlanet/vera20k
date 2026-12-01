@@ -148,6 +148,7 @@ fn a_railgun_shot_strikes_the_line_and_holds_its_particle_system() {
 /// carries AmbientDamage, distance 0, the weapon's Warhead, the firer and no
 /// House, as `line_damage` passes them.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn railgun_line_damage_matches_native_hits_and_ground_stop() {
     let Some(patched) = railgun_rules() else {
         return;
@@ -275,6 +276,7 @@ fn railgun_line_damage_matches_native_hits_and_ground_stop() {
 /// and builds its system without linking +0x314, so the next shot follows
 /// its ROF instead of waiting for the particles.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_detached_railgun_never_holds_its_particle_system() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let Some(patched) =

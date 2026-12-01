@@ -1,6 +1,7 @@
 use super::*;
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn generated_tree_color_survives_progress_and_thumbnail_persistence() {
     let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;

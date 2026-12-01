@@ -2938,6 +2938,7 @@ DisableableFromShell=yes
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_battle_superweapon_fields_follow_production_rules_reader() {
         let Some(retail) =
             crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")

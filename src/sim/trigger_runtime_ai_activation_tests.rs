@@ -600,6 +600,7 @@ fn ai_activation_replays_original_action_to_timer_selector_histories() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
     use crate::rules::{process_owner::NativeScenarioRulesPrefix, team_ai_ini::TeamAiIniRegistry};
     use crate::sim::house_state::HouseDifficulty;

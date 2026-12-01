@@ -491,6 +491,7 @@ fn targetless_mobile_self_click_does_not_create_a_planning_node() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_planned_tanya_plants_c4_and_continues_to_the_next_waypoint() {
     let Some((mut sim, rules, owner)) = scene() else {
         return;
@@ -826,6 +827,7 @@ fn planned_special_order_keeps_shared_nodes_after_stop_and_expired_target() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_planned_and_ordinary_harvest_extracts_ore_after_walking() {
     for planning in [false, true] {
         for dock_owner in [None, Some("Americans"), Some("Russians")] {

@@ -49,6 +49,7 @@ fn scenario_land_speed_rows_survive_nonempty_and_empty_grid_construction() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn fractional_retail_land_row_reaches_rhino_entry_and_drive() {
     use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
     use crate::sim::movement::track_process::TrackFamily;
@@ -186,6 +187,7 @@ fn fractional_retail_land_row_reaches_rhino_entry_and_drive() {
 /// `Crushable=` for every overlay identity, on empty and nonempty grids, so
 /// `0x004834A0` reads retail sandbags as a crushable wall.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn scenario_overlay_wall_flags_bind_with_the_grid() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
@@ -238,6 +240,7 @@ fn scenario_overlay_wall_flags_bind_with_the_grid() {
 /// The retail Clear test cells and land rows carry the `[Clear]` row a
 /// retail Battle scenario's rules give the production land reader.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_clear_test_rows_are_the_retail_scenario_clear_row() {
     let clear = |rules: &TerrainRules| {
         rules

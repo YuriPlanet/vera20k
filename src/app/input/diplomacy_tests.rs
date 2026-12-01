@@ -471,6 +471,7 @@ fn human_rows_enable_allies_until_the_local_player_is_inactive() {
 /// All keeps `no`; the ten playable countries carry Multiplay, the special
 /// Houses do not.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_allies_allowed_layers_by_mode_and_rows_take_the_playable_countries() {
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
     let Some((root, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {

@@ -335,6 +335,7 @@ fn originally_multiplayer_wol_keeps_its_delay_after_the_last_peer_leaves() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn real_udp_timing_commands_apply_precalc_then_adapt_to_the_slowest_peer() {
     let (mut a_live, mut b_live) = pair(73);
     a_live.mode = LiveCommandMode::Wol;
@@ -420,6 +421,7 @@ fn real_udp_timing_commands_apply_precalc_then_adapt_to_the_slowest_peer() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn three_udp_clients_keep_adaptive_timing_after_the_original_publisher_exits() {
     let mut transports: [LanUdpTransport; 3] = std::array::from_fn(|_| transport());
     let addresses: [SocketAddrV4; 3] =
@@ -564,6 +566,7 @@ fn three_udp_clients_keep_adaptive_timing_after_the_original_publisher_exits() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn three_udp_clients_recover_a_retained_frontier_across_a_timing_shrink() {
     use crate::net::event_packet::decode_frame_info;
     use crate::sim::command::{Command, MegaMissionRecord, StopRecord};
@@ -1424,6 +1427,7 @@ fn shared_house_udp_keeps_each_sources_third_party_scope() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn real_udp_mass_order_survives_backpressure_and_executes_one_shared_frame() {
     use crate::sim::command::{Command, MegaMissionRecord, StopRecord};
     use std::collections::{BTreeMap, BTreeSet};

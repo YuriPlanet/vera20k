@@ -142,6 +142,7 @@ fn a_module_pays_a_house_and_sets_a_variable_identically_on_every_run() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_runaway_module_is_disabled_and_the_match_goes_on() {
     let Some(mut scene) = scenario() else { return };
     let runaway = wat::parse_str(
@@ -189,6 +190,7 @@ fn a_runaway_module_is_disabled_and_the_match_goes_on() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_module_that_breaks_the_load_rules_never_installs() {
     let Some(mut scene) = scenario() else { return };
     let wasi = wat::parse_str(
@@ -207,6 +209,7 @@ fn a_module_that_breaks_the_load_rules_never_installs() {
 /// Not an assertion: prints the cost of one host call for the feasibility
 /// report. `vera_init` makes 50,000 `var_get` calls under the one-time budget.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn host_call_cost() {
     let Some(mut scene) = scenario() else { return };
     let module = wat::parse_str(
@@ -1115,6 +1118,7 @@ fn cell_of(scene: &HeadlessScenario, id: u64) -> (u16, u16) {
 /// An order moves a computer house's tank in the command step after it was
 /// issued; the same order for the player's house is refused.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_order_moves_a_computer_tank_and_a_players_house_is_refused() {
     let Some(mut plain) = scenario_with_computer() else {
         return;
@@ -1174,6 +1178,7 @@ fn an_order_moves_a_computer_tank_and_a_players_house_is_refused() {
 /// are processed: a GI built in the match has the new health, `rules_get`
 /// saw the old text, and `rules_set` during the match is refused.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn on_rules_changes_a_type_the_match_uses() {
     let Some((retail, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
@@ -1249,6 +1254,7 @@ fn a_mod_can_refuse_map_modules_and_a_map_can_need_a_newer_game() {
 /// `get` reads a cell's land type and height, and `find` over cells counts
 /// a 2 by 2 rectangle.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_module_reads_cells() {
     let Some(mut scene) = scenario() else { return };
     let (x, y) = cell_of(
@@ -1405,6 +1411,7 @@ fn a_saved_match_resumes_its_modules_exactly() {
 /// owner and health, which the module checks and records in local
 /// variable 6.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_module_finds_a_houses_objects_and_reads_them() {
     let Some(mut scene) = scenario() else { return };
     let sim = scene.sim();
@@ -1670,6 +1677,7 @@ pub(super) fn first_hit(
 /// A doubled `FirepowerMultiplier` doubles the GI's real shot, and the
 /// modifier stops applying in the module phase of its 150th frame.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_firepower_modifier_doubles_real_damage_and_expires_on_time() {
     let Some((mut plain, attacker, target)) = gi_duel() else {
         return;
@@ -1720,6 +1728,7 @@ fn a_firepower_modifier_doubles_real_damage_and_expires_on_time() {
 /// An unlimited modifier, its handle and its effect on the object come back
 /// from a save.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_modifier_survives_save_and_load() {
     let Some(mut live) = scenario() else { return };
     let (unit, _) = placed_unit(&live);
@@ -1784,6 +1793,7 @@ fn vars_section(entries: &[(&str, u8, u8, i64)]) -> String {
 /// scope, a `find` by object variable, saves, removal with the object, and a
 /// wrong scope stopping the module.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn declared_variables_keep_their_scopes_defaults_and_saves() {
     let Some(mut scene) = scenario() else { return };
     let (unit, house) = placed_unit(&scene);
@@ -1869,6 +1879,7 @@ fn declared_variables_keep_their_scopes_defaults_and_saves() {
 /// A module with `on_rules` runs `vera_init` once, at its rules layer, and
 /// resolves its declared variable there with the ID the match uses.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_rules_stage_module_initializes_once_with_its_variables() {
     let Some((retail, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
@@ -1905,6 +1916,7 @@ fn a_rules_stage_module_initializes_once_with_its_variables() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_module_with_a_malformed_vars_section_never_installs() {
     let Some(mut scene) = scenario() else { return };
     let mut section = vars_section(&[("Wave", 0, 0, 0)]);
@@ -1926,6 +1938,7 @@ fn a_module_with_a_malformed_vars_section_never_installs() {
 /// `set` writes Health (clamped to Strength; 0 refused), Owner and Rank
 /// through their owners.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_module_writes_health_owner_and_rank_through_their_owners() {
     let Some(mut scene) = scenario() else { return };
     let (unit, other) = placed_unit(&scene);
@@ -2025,6 +2038,7 @@ pub(super) fn params_wat(at: u32, id: i32, arg: i32, value: i64, house: i64) -> 
 /// on a free cell and runs stock action `SetGlobal` through the map trigger
 /// executor; every effect is the owners' own.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn atomic_and_stock_actions_change_the_game_through_their_owners() {
     use crate::map::entities::EntityCategory;
     let Some(mut scene) = scenario() else { return };
@@ -2144,6 +2158,7 @@ fn atomic_and_stock_actions_change_the_game_through_their_owners() {
 
 /// A direct call with house 0 is an invalid argument: the module stops.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_action_with_an_invalid_parameter_disables_the_module() {
     let Some(mut scene) = scenario() else { return };
     let module = wat::parse_str(format!(
@@ -2218,6 +2233,7 @@ fn reads_module(reads: &[(i64, &str)]) -> Vec<u8> {
 /// Appendix 7.1, 7.7 and 7.8 properties read what their owners hold; a
 /// viewpoint property answers `Unsupported` to a plain `get`.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_module_reads_object_type_and_global_properties_through_their_owners() {
     let Some(mut scene) = scenario() else { return };
     let (unit, _) = placed_unit(&scene);
@@ -2336,6 +2352,7 @@ pub(super) fn query_wat(
 /// and a cell's `Revealed` and `Passable.Foot` as the fog and the land rows
 /// hold them.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_query_reads_viewpoint_and_passability_properties_for_its_viewpoint() {
     let Some(mut scene) = scenario() else { return };
     let (unit, other) = placed_unit(&scene);
@@ -2483,6 +2500,7 @@ fn page_digests_are_xxh32() {
 /// `Wasm.Tags` on a weapon section binds the weapon; enum parameters take
 /// names; a wrong name refuses the start; a map's `Wasm.Tags` is noticed.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ini_triggers_bind_weapons_and_take_enum_names() {
     use super::ini_triggers::IniTriggers;
     let Some(mut scene) = scenario() else { return };

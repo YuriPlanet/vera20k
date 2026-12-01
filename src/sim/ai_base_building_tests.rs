@@ -401,6 +401,7 @@ fn the_building_choice_handles_nodes_as_native() {
 /// the production rules read, the nodes through [`wall_nodes`] answering
 /// `0x0042E820` with the row's buildings.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn the_walls_match_native() {
     let oracle = oracle();
     // name, AIBasePlanningSide, ProtectWithWall, foundation, bib, native
@@ -991,6 +992,7 @@ fn phobos_spare_power_puts_a_power_plant_first() {
 /// `Randomizer(0, 1)` on Scenario+0x218 picks the reactor. Stock gamemd
 /// always splices NAPOWR here.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_retail_soviet_computer_draws_between_both_nod_plants() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {

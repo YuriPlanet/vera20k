@@ -129,6 +129,7 @@ fn assert_state(wave: &Wave, native: &Value, alive: bool) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_tele_and_mtnk_read_the_native_magnetic_and_lift_inputs() {
     let map = crate::test_fixture::checkout_root()
         .join("tools/procedural_drawing_oracle/magnetic_wave/ordinary-tele-magnetic.map");
@@ -355,6 +356,7 @@ fn sonic_damage_request_uses_the_native_b4_bridge_plane() {
 
 // Ares CreateWave swaps the constructor's coordinates (ares_wave tests).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_fire_at_births_match_the_production_magnetic_commit() {
     // Each row is one original FireAt tail (0x006FF5F5..0x006FF656) for the
     // retained TELE/MTNK pose: the constructor (target coordinate first,

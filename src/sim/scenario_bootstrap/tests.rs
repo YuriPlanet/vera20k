@@ -1104,6 +1104,7 @@ fn network_zero_sight_discovery_uses_each_human_admission_and_retains_shared_has
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn network_high_discovery_bits_survive_observer_and_early_player_removal() {
     use crate::sim::world::{FrameEffects, TickLane, UninitContext};
     let extra = "[InfantryTypes]\n0=E1\n[E1]\nStrength=100\nSight=0\nOwner=Americans\nSpeed=4\nMovementZone=Normal\nSpeedType=Foot\nLocomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n";
@@ -2172,6 +2173,7 @@ fn shell_allocated_country_is_readmitted_against_post_reset_process_rules() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn current_house_precedes_map_objects_and_survives_failed_starting_mcv() {
     // Exercise the same staged population and pre-Fill launch projection
     // used by the offline app. Blocking every candidate after map-object
@@ -4304,6 +4306,7 @@ fn cooperative_refuses_a_launch_whose_observer_takes_the_last_start() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn gather_refuses_a_map_with_no_room_for_a_missing_start() {
     let refusal = prefix_refusal_before_hang_guard(|| {
         // No authored start, and a zero-width LocalSize leaves no playfield

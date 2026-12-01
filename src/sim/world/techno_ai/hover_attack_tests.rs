@@ -202,6 +202,7 @@ fn boxed_landed_unit(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn failed_hover_attack_reanchor_keeps_the_original_jumpjet_handoff() {
     let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art() else {
         return;

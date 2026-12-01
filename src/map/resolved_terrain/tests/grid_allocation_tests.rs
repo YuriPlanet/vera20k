@@ -57,6 +57,7 @@ fn build_production_grid_without_theater(
 /// exactly `M * (2N - 1)` Size-diamond cells. Rust deliberately rejects the
 /// first malformed dimension sum that would cross that native capacity.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn gsi_04_01_production_size_diamond_closes_exact_capacity_edge() {
     const N: u32 = 511;
     const M: u32 = 1;
@@ -569,6 +570,7 @@ fn bridge_publication_dummy_masked_writers_and_resize_preserve_native_residue() 
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn large_map_production_diamond_lookup_and_path_cross_512() {
     let mut map = make_map(Vec::new(), Vec::new(), Vec::new());
     map.header.width = 500;

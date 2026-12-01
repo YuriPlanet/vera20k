@@ -1677,6 +1677,7 @@ fn imageless_retail_animation_reaches_existing_gas_particle_owner() {
 /// full resolution picks for every retail type, whichever case or padding
 /// the names arrive in.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_metadata_entries_match_the_full_resolution() {
     let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art() else {
         return;
@@ -1754,6 +1755,7 @@ fn ares_art_palettes_keep_the_named_file() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn presentation_only_follows_a_long_next_chain_through_the_rules_processor() {
     // Twenty thousand anims, each `Next=` the one after; the last marks the
     // map, and a second chain ends back at its own start.
@@ -1942,6 +1944,7 @@ fn bad_picture_art_reports_one_line_per_problem() {
 /// and nothing looks for a picture (docs/picture-model-art.md, "Off"); its
 /// room CRC and multiplayer digest are those of the whole file.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_art_declares_no_picture() {
     let Some(ini) = crate::rules::retail_ini_fixture::retail_ini("artmd.ini") else {
         eprintln!("SKIPPED: retail artmd.ini is absent");

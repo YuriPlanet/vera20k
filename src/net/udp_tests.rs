@@ -483,6 +483,7 @@ fn unacknowledged_relay_leave_releases_the_route_after_bounded_attempts() {
 /// knocking, whatever holds the transport: a one-human match and the score
 /// screen have no ordered session to end.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_relay_route_silent_past_the_relays_own_limit_is_released() {
     use vera20k_relay_protocol::{SecretKey, Ticket, derive_packet_key};
 
@@ -662,6 +663,7 @@ fn relay_datagrams(socket: &UdpSocket) -> usize {
 /// that finds the relay two seconds silent the PING is back, whatever the
 /// game still sends.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_relay_route_busy_both_ways_skips_its_keepalive_until_the_relay_falls_silent() {
     use vera20k_relay_protocol::envelope::{Direction, PING, peek};
 
@@ -712,6 +714,7 @@ fn a_relay_route_busy_both_ways_skips_its_keepalive_until_the_relay_falls_silent
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn io_worker_answers_for_a_long_frame_but_not_a_stalled_or_crashed_game() {
     let (socket, _, mut wire) = started_relay();
     // The game thread last serviced at bucket 20. A one-second frame later

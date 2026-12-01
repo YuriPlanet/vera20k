@@ -92,6 +92,7 @@ fn ordinary_frame(runtime: &mut SimRuntime) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_tsunami_harv_tire_water_expiry_constructs_wake_then_first_splash() {
     let Some((root, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;

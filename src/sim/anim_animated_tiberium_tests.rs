@@ -9,6 +9,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 /// first-AI/delay gates, sets inactive on a mismatch, and still runs this
 /// visit's frame work. The next visit retires it through ordinary UnInit.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn animated_tiberium_checks_live_cell_identity_after_delay_without_cutting_the_visit() {
     let Some((mut root, mut art)) = retail_rules_and_art() else {
         return;

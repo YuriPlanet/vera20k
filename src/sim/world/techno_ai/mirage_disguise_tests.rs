@@ -554,6 +554,7 @@ fn assert_whole_unit_state(
 /// native mission timer, selected identity and all three complete RNG streams
 /// through the real object-turn host; never pre-consume a jitter in the test.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_whole_unit_ai_preserves_foot_then_mirage_rng_order_and_retention() {
     use super::mission_handlers::foot_mission_oracle_tests::{oracle, retail_rules};
     use serde_json::{Value, json};

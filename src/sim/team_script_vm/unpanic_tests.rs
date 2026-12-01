@@ -94,6 +94,7 @@ fn scene(extra: &str) -> Option<(RuleSet, Simulation, u64, u64)> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn unpanic_uses_the_type_gate_and_preserves_stance_and_clocks() {
     for (patch, rank_percent, panic_fear, unpanic_fear) in [
         ("", 0, 300, 0),

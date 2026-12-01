@@ -19,6 +19,7 @@ fn cell(value: &serde_json::Value) -> (u16, u16) {
 /// The before-AI refresh is an explicit component input, separate from the
 /// paid opening's Bullet phase. Neither history imports Rust expected values.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn light_lifecycle_matches_original_site_and_cell_boundaries() {
     assert_light_lifecycle(
         "XMP03T4.MAP",
@@ -35,6 +36,7 @@ fn light_lifecycle_matches_original_site_and_cell_boundaries() {
 /// (`0x65B5FB`), so the corpus does not hold in an Ares game either.
 #[cfg(not(feature = "phobos"))]
 #[test]
+#[ignore = "slow; CI runs it"]
 fn snow_light_lifecycle_matches_original_site_and_cell_boundaries() {
     assert_light_lifecycle(
         "XXmas.MAP",

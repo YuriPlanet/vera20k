@@ -450,6 +450,7 @@ impl Scene {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_whole_wall_autofill_constructs_retires_and_keeps_the_refused_middle() {
     let corpus =
         crate::test_fixture::json("tools/spatial_oracle/building_death_anims_wall_autofill.json");

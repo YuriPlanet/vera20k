@@ -1212,6 +1212,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn particle_frame_reader_keeps_prior_values_when_scenario_omits_keys() {
         use crate::rules::native_processing::RulesLayerKind;
 

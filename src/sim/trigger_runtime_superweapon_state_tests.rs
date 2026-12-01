@@ -111,6 +111,7 @@ fn state(sim: &Simulation, owner: InternedId, id: InternedId) -> Value {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn all03_authored_nuke_order_preserves_current_timer_and_recharges_at_override() {
     use crate::rules::team_ai_ini::TeamAiIniRegistry;
     use crate::sim::superweapon::{self, ai_fire};
@@ -334,6 +335,7 @@ fn all03_authored_nuke_order_preserves_current_timer_and_recharges_at_override()
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn dispatch_matches_original_signed_override_waypoint_and_incoming_house_gates() {
     let Some((rules, _)) = all03_inputs() else {
         return;

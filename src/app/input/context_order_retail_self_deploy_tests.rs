@@ -211,6 +211,7 @@ fn a_bunkered_unit_offers_deploy_over_itself() {
 /// (action 0, ahead of the empty hold's NoDeploy), and still deploys out of
 /// a tank bunker (`0x00740023` precedes the hook).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_no_manual_unload_transport_has_no_self_action() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let patch = crate::rules::ini_parser::IniFile::from_str("[FV]\nNoManualUnload=yes\n");

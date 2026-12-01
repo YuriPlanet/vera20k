@@ -315,6 +315,7 @@ fn eaten_arrival_uses_effective_mission_and_attack_or_navigation_identity() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn script60_walks_to_the_grinder_refunds_once_and_resumes_after_save() {
     let (mut sim, rules) = fixture();
     sim.hash_state_every(std::num::NonZeroU64::MIN);
@@ -368,6 +369,7 @@ fn script60_walks_to_the_grinder_refunds_once_and_resumes_after_save() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn sov03_authored_trigger80_teams_walk_and_recycle_all_four_civilian_types() {
     use crate::map::map_file::MapFile;
     use crate::rules::process_owner::NativeScenarioRulesPrefix;

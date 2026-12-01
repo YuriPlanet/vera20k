@@ -208,6 +208,7 @@ fn campaign_player_scan_takes_an_undiscovered_aircraft() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn guard_scan_honors_the_maps_techno_legal_target_override() {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::process_owner::NativeScenarioRulesPrefix;

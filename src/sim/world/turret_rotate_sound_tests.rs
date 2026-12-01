@@ -698,6 +698,7 @@ fn retail_rules() -> Option<RuleSet> {
 /// Cannon's own turret facing — the `FacingClass` slot
 /// `BuildingClass::Mission_Attack` aims — is the whole rotation input.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_grand_cannon_starts_and_releases_its_retail_cue() {
     let Some(rules) = retail_rules() else {
         return;
@@ -750,6 +751,7 @@ fn retail_grand_cannon_starts_and_releases_its_retail_cue() {
 /// and the target through its production setter. Everything the sound observes
 /// — the aim, the sample, the block, the handle effects — is production.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_retail_grand_cannons_mission_aim_starts_and_releases_the_retail_cue() {
     let Some(rules) = retail_rules() else {
         return;

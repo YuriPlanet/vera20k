@@ -85,6 +85,7 @@ fn defended_hit(scene: &mut HeadlessScenario, victim: u64, damage: i32) {
 /// decision-only ones it asks, stock 2 and 3, and not `MissionChanged`,
 /// which has no raise point yet.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn has_kind_lists_the_control_point_events() {
     let Some(scene) = scenario() else { return };
     let rules = &scene.runtime.resources.rules;
@@ -115,6 +116,7 @@ fn has_kind_lists_the_control_point_events() {
 /// A kill recorded without a damage commit (as a crush or a Temporal erase
 /// records it) raises `FatalDamage` with the Strength left.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_kill_without_a_damage_commit_raises_fatal_damage() {
     let Some(scene) = scenario() else { return };
     let victim = sturdy_object(&scene);
@@ -140,6 +142,7 @@ fn a_kill_without_a_damage_commit_raises_fatal_damage() {
 /// The kill of an enemy GI gives the other GI experience: `ExperienceGained`
 /// on it, `other` the victim, a positive gain.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_kill_raises_experience_gained_on_its_recipient() {
     let Some((scene, attacker, target)) = super::tests::gi_duel() else {
         return;
@@ -164,6 +167,7 @@ fn a_kill_raises_experience_gained_on_its_recipient() {
 /// The class setter's store raises `TargetChanged` with the new cell
 /// target (`other` 0, `cell` the cell).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn the_target_setter_raises_target_changed() {
     let Some(scene) = scenario() else { return };
     let (unit, _) = ground_unit(&scene);
@@ -199,6 +203,7 @@ fn the_target_setter_raises_target_changed() {
 /// An object whose experience reaches elite is promoted at its next AI
 /// sample: `Promoted` with `value` 2.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_rank_sample_raises_promoted() {
     let Some(scene) = scenario() else { return };
     let (unit, _) = ground_unit(&scene);
@@ -225,6 +230,7 @@ fn a_rank_sample_raises_promoted() {
 /// A GI's shot detonates its projectile: `Detonated` on the shooter, `id`
 /// the warhead.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_shot_raises_detonated_on_its_shooter() {
     let Some((scene, attacker, target)) = super::tests::gi_duel() else {
         return;
@@ -242,6 +248,7 @@ fn a_shot_raises_detonated_on_its_shooter() {
 /// Stock `SpiedBy` and `ThievedBy` reach a module trigger bound to the
 /// building or vehicle; `ThievedBy` holds only for the thief's house.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn spied_and_thieved_reach_module_triggers() {
     let Some((scene, attacker, target)) = super::tests::gi_duel() else {
         return;
@@ -311,6 +318,7 @@ fn spied_and_thieved_reach_module_triggers() {
 /// An occupant leaving a garrison raises `TransportExited` on itself and
 /// `PassengerRemoved` on the building, `value2` 1.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_garrison_exit_raises_the_exit_events() {
     for exited in [true, false] {
         let Some((fresh, attacker, target)) = super::tests::gi_duel() else {
@@ -347,6 +355,7 @@ fn a_garrison_exit_raises_the_exit_events() {
 /// A `DamageIncoming` decider answering 0 stops a defended hit, which
 /// otherwise hurts; an IgnoreDefenses hit is not asked.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_damage_incoming_refusal_stops_a_defended_hit() {
     let Some(mut plain) = scenario() else { return };
     let victim = sturdy_object(&plain);
@@ -368,6 +377,7 @@ fn a_damage_incoming_refusal_stops_a_defended_hit() {
 /// A `DestinationSet` decider answering 0 leaves a move order without a
 /// destination.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_destination_set_refusal_drops_the_destination() {
     use crate::sim::components::NavTargetRef;
     let Some(mut scene) = scenario() else { return };
@@ -400,6 +410,7 @@ fn a_destination_set_refusal_drops_the_destination() {
 /// A `FireAllowed` decider refusing every shot of the attacker keeps its
 /// target unhurt through an attack order.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_fire_allowed_refusal_keeps_the_target_unhurt() {
     use crate::sim::command::{Command, CommandEnvelope};
     let Some((mut scene, attacker, target)) = super::tests::gi_duel() else {
@@ -453,6 +464,7 @@ fn the_jumpjet_speed_factor_scales_its_speed() {
 /// the engine destroyed; with a negative count until `DetachAnim` of this
 /// origin takes it.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn attach_anim_holds_for_its_frames_or_until_detached() {
     use super::actions::{ATTACH_ANIM, ActionContext, DETACH_ANIM, run_action};
     let Some((mut scene, _, gi)) = super::tests::gi_duel() else {
@@ -676,6 +688,7 @@ fn attach_anim_holds_for_its_frames_or_until_detached() {
 /// `0xRRGGBB` and `TintIntensity` only additions; the newest colour wins,
 /// intensities sum, and both read back as properties.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn tint_modifiers_compose_into_the_module_tint() {
     use super::modifiers::{Modifier, ModifierOp, Stat};
     assert!(!Stat::TintColor.admits(ModifierOp::Add, 0xFF));
@@ -724,6 +737,7 @@ fn tint_modifiers_compose_into_the_module_tint() {
 /// `ImageOverride` draws a GI as another infantry type and reads back; a
 /// vehicle type is another category and refused; 0 draws it as itself.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn image_override_takes_a_type_of_the_objects_category() {
     use vera20k_wasm_ext::{NAME_TECHNO_TYPE, SimHost, Status, property_id};
     let Some((mut scene, _, gi)) = super::tests::gi_duel() else {
@@ -788,6 +802,7 @@ fn a_world_copy_keeps_the_variable_declarations() {
 /// radiation warhead's direct hit, which hurts it without one, and shows in
 /// the property; the mask takes only an override of its seven bits.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_immunity_override_nullifies_a_radiation_hit() {
     use super::modifiers::{Immunity, Modifier, ModifierOp, Stat};
     assert!(!Stat::Immunity.admits(ModifierOp::Add, 2));
@@ -954,6 +969,7 @@ fn deploying(scene: &HeadlessScenario, id: u64) -> bool {
 /// `DeployAllowed` decider refusing, the deploy is asked (`subject` the
 /// GI) and he stays standing, his Unload ended in Guard.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_deploy_allowed_refusal_keeps_a_standing_gi_standing() {
     // Two HeadlessScenarios overflow libtest's 2 MiB thread unoptimized.
     crate::test_fixture::on_game_stack(a_deploy_allowed_refusal_keeps_a_standing_gi_standing_body);
@@ -1009,6 +1025,7 @@ fn walking(scene: &HeadlessScenario, id: u64) -> bool {
 /// alone he deploys where he stops, with one that refuses he stands there,
 /// the pending byte dropped either way.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_walking_gis_pending_deploy_still_asks_deploy_allowed() {
     use crate::sim::command::Command;
     // `None` only when the retail scene is missing.
@@ -1104,6 +1121,7 @@ fn alive(scene: &HeadlessScenario, id: u64) -> bool {
 /// A Grizzly driven over an enemy GI crushes it: `Crushed` on the GI,
 /// `other` the tank. A `CrushAllowed` refusal leaves the GI alive.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_crush_raises_crushed_and_crush_allowed_can_spare_the_victim() {
     // Two HeadlessScenarios overflow libtest's 2 MiB thread unoptimized.
     crate::test_fixture::on_game_stack(
@@ -1165,6 +1183,7 @@ fn a_crush_raises_crushed_and_crush_allowed_can_spare_the_victim_body() {
 /// source, `id` the warhead, `native` the engine's answer); a refusal
 /// leaves the victim's target as it was.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_retaliate_refusal_keeps_the_victims_target() {
     let hit_from = |scene: &mut HeadlessScenario, victim: u64, source: u64| {
         let runtime = &mut scene.runtime;
@@ -1232,6 +1251,7 @@ fn a_retaliate_refusal_keeps_the_victims_target() {
 /// A Wasm module `Cloakable` override cloaks a unit (`Cloaked`), and a
 /// `ForceDecloak` override then uncloaks it (`Decloaked`).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn cloakable_and_force_decloak_raise_the_cloak_edges() {
     use super::modifiers::{ModifierOp, Stat};
     for decloak in [false, true] {
@@ -1276,6 +1296,7 @@ fn cloakable_and_force_decloak_raise_the_cloak_edges() {
 /// `Cloaked` reads CloakState 2: 0 at first, 1 once a `Cloakable`
 /// override has cloaked the unit, 0 again after a `ForceDecloak` override.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn cloaked_reads_the_cloak_state() {
     use super::modifiers::{ModifierOp, Stat};
     let Some(scene) = scenario() else { return };
@@ -1317,6 +1338,7 @@ fn cloaked_reads_the_cloak_state() {
 /// Fly's paid speed and Rocket's type speed scale by the module
 /// `SpeedMultiplier` alone, truncated toward zero; without one they stay.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn fly_and_rocket_speeds_scale_by_the_module_speed_multiplier() {
     use super::modifiers::{ModifierOp, Stat};
     let Some(mut scene) = scenario() else { return };

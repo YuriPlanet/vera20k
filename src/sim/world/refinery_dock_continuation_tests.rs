@@ -748,6 +748,7 @@ fn contact_slots_and_deposit_histories_match_original_controls() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn shared_enter_radio_and_depot_arrival_match_original_controls() {
     let c = corpus();
     let rows = c["continuation_controls"].as_array().unwrap();

@@ -145,6 +145,7 @@ fn pending_deploy_survives_snapshot_and_paid_head_completion() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
     use crate::map::resolved_terrain::test_flat_ground_grid;
     use crate::rules::art_data::ArtRegistry;

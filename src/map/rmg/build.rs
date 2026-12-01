@@ -792,6 +792,7 @@ mod tests {
     /// placed urban object follows the structures at the entity index its
     /// constructor row names.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn urban_objects_follow_the_structures_with_matching_trace_rows() {
         use crate::map::rmg::RmgConstructionPhase;
         use crate::map::rmg::phases::urban_areas::{UrbanCatalog, UrbanFoot, UrbanInputs};
@@ -857,6 +858,7 @@ mod tests {
 
     /// VERA extension: a thirty-player seed gets a start for every player.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_thirty_player_map_places_every_start() {
         let options = RmgOptions {
             num_players: 30,
@@ -878,6 +880,7 @@ mod tests {
 
     /// VERA offline Skirmish: a one-hundred-twenty-player map places every start.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_one_hundred_twenty_player_map_places_every_start() {
         let options = RmgOptions {
             num_players: 120,
@@ -1190,6 +1193,7 @@ mod tests {
     /// VERA extension: the Extras that add to a map keep the seed's starts,
     /// stand their buildings traced like the generator's own, and repeat.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn the_extras_add_to_the_finished_map() {
         use crate::map::rmg::extras::Extra;
         use crate::map::rmg::phases::urban_areas::{UrbanCatalog, UrbanStructure};
@@ -1333,6 +1337,7 @@ mod tests {
     /// buildings, and Damage wrecks neutral buildings; all at 0 the map is
     /// the original's.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn the_advanced_building_sliders_change_the_map() {
         use crate::map::rmg::phases::urban_areas::{UrbanCatalog, UrbanStructure};
         let blocks = one_by_one();
@@ -1439,6 +1444,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn the_tech_slider_preserves_seeded_ore_and_starts() {
         let tech = [TechType {
             name: "CAOILD".into(),
@@ -1477,6 +1483,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_type_two_map_with_no_fitting_tech_foundation_finishes() {
         let tech = [TechType {
             name: "Oversized".into(),
@@ -1508,6 +1515,7 @@ mod tests {
     /// them under. Each slider has its own stream, so moving one never moves
     /// another's picks, and all three repeat from the same options.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn the_neutral_foot_sliders_change_the_map() {
         use crate::map::entities::EntityCategory;
         use crate::map::rmg::phases::urban_areas::{SpawnFoots, UrbanCatalog};
@@ -1594,6 +1602,7 @@ mod tests {
     /// the map's water; the land types keep to its land. That is what makes a
     /// raised Animals or Defenders slider fill the sea too.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn water_types_spawn_on_water_and_land_types_on_land() {
         use crate::map::rmg::phases::urban_areas::{SpawnFoots, UrbanCatalog};
         let blocks = one_by_one();
@@ -1657,6 +1666,7 @@ mod tests {
     /// the seed's and so does nearly all the ground, each variant gives other
     /// fields, and a variant repeats.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn an_ore_variant_redraws_only_the_ore() {
         use crate::map::rmg::extras::Extra;
         let (settings, resolved, blocks) = (RmgSettings::default(), resolved(), one_by_one());
@@ -1704,6 +1714,7 @@ mod tests {
     /// VERA extension: the exported text of a generated map parses
     /// back to the same cells, overlays, objects and starts.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn exported_map_text_reads_back_the_generated_map() {
         let (generated, _) = generate_map(
             &options(1, 0),
@@ -1810,6 +1821,7 @@ mod tests {
     /// seed as they were, evens the ore near every start, and finds the same
     /// map on every run.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn fair_starts_even_the_ore_and_repeat() {
         let (settings, resolved, blocks) = (RmgSettings::default(), resolved(), one_by_one());
         let objects = GenerationObjects::tech(&[], false);
@@ -1933,6 +1945,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn generated_construction_trace_binds_exact_final_entities() {
         let resolved = resolved();
         let blocks = one_by_one();
@@ -1977,6 +1990,7 @@ mod tests {
     /// and the trace binds it to its entity. Retail tiles, so the sea
     /// separates islands into their own regions.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn map_type_zero_places_tech_at_start_flips() {
         let Some((settings, resolved, blocks)) = retail_inputs() else {
             return;
@@ -2140,6 +2154,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn observing_a_run_does_not_change_what_it_generates() {
         let plain = shared_run(1, 0);
         // The observer does real work at every boundary — it projects the whole
@@ -2152,6 +2167,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn every_boundary_is_reported_once_in_pipeline_order() {
         // Emit is the caller's step, so the pipeline never reaches a boundary
         // for it; everything before it reports, including the stages this
@@ -2170,6 +2186,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_skipped_stage_still_reports_its_boundary() {
         // Snow runs no rock pass, but the boundary after it is what the
         // original's last in-progress preview sits at, so it must still fire.
@@ -2519,6 +2536,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn accepted_generated_map_uses_retail_night_lighting() {
         use crate::map::lighting::parse_lighting_profiles;
         let mut settings = RmgSettings::default();

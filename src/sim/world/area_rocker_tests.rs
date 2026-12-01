@@ -31,6 +31,7 @@ fn ordinary_frame(sim: &mut Simulation, rules: &RuleSet) -> Vec<super::SimFireEv
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_kirov_bomb_impact_rocks_its_live_neighbor_then_rolls_it() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
@@ -517,6 +518,7 @@ fn has_rates(words: [u32; 4]) -> bool {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn standalone_and_in_run_area_entries_commit_receivers_then_the_same_live_rocker() {
     let mut observations = Vec::new();
     for nested in [false, true] {
@@ -550,6 +552,7 @@ fn standalone_and_in_run_area_entries_commit_receivers_then_the_same_live_rocker
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn zero_and_scenario_no_damage_stop_before_receivers_and_area_rocking() {
     for (damage, no_damage) in [(0, false), (250, true)] {
         let Some(mut scene) = AreaScene::retail("") else {
@@ -590,6 +593,7 @@ fn zero_and_scenario_no_damage_stop_before_receivers_and_area_rocking() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn central_iron_curtain_receipt_suppresses_the_area_continuation_only_when_isolated() {
     use crate::sim::superweapon::invulnerability::{InvulnKind, apply_invulnerability};
     // Native489280's near-center isolation receipt is restricted to
@@ -645,6 +649,7 @@ fn central_iron_curtain_receipt_suppresses_the_area_continuation_only_when_isola
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn real_map_layer_rocker_and_spread_gates_control_the_shared_continuation() {
     for patch in ["[BlimpHE]\nRocker=no\n", "[BlimpHE]\nCellSpread=0\n"] {
         let Some(mut scene) = AreaScene::retail(patch) else {
@@ -674,6 +679,7 @@ fn real_map_layer_rocker_and_spread_gates_control_the_shared_continuation() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn synchronous_source_death_retains_its_raw_location_for_the_original_area_argument() {
     let mut observations = Vec::new();
     for damage_self in [false, true] {
@@ -748,6 +754,7 @@ fn synchronous_source_death_retains_its_raw_location_for_the_original_area_argum
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn real_nested_death_weapon_area_rocks_after_its_nonrocking_parent_receivers() {
     for explodes in [false, true] {
         // The outer authored warhead damages retail DRON's actual armor but has zero heavy
@@ -813,6 +820,7 @@ fn real_nested_death_weapon_area_rocks_after_its_nonrocking_parent_receivers() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn real_wall_routing_still_reaches_the_area_rocker_continuation() {
     let Some(mut scene) = AreaScene::retail("") else {
         return;
@@ -893,6 +901,7 @@ fn negative_impact_uses_the_original_signed_cell_for_the_live_49_cell_span() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn primary_wall_route_reads_the_fixed_stride_alias_before_the_real_wall_is_removed() {
     let Some(mut scene) = AreaScene::retail("[BlimpHE]\nWallAbsoluteDestroyer=yes\n") else {
         return;

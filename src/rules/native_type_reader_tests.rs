@@ -318,6 +318,7 @@ fn retail_particle_systems_bind_registered_particles() {
 
 /// [`retail_particle_systems_bind_registered_particles`] read the Ares way.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_particle_systems_bind_registered_particles_read_the_ares_way() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     assert_retail_unbound_particle_systems(&[]);
@@ -1030,6 +1031,7 @@ fn type_lists_name_the_type_the_factory_found() {
 // Read the stock way: Ares reads these lists Find-only through ParseList
 // (Misc/Bugfixes.Buffer.cpp).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_published_references_are_pinned() {
     use crate::rules::retail_ini_fixture::{art_registry, retail_ini, retail_rules_and_art};
     use crate::util::fnv::{FNV1A64_OFFSET_BASIS, fnv1a64_fold_bytes};

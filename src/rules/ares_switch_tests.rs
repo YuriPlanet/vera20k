@@ -28,6 +28,7 @@ fn skirmish(owner: &mut NativeRulesProcessOwner, mode: Option<&IniFile>, map: &I
 /// Every retail mode on a retail map, and a retail campaign map with its
 /// rules overrides, hold no key that only an Ares or a Phobos reader reads.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_modes_and_maps_keep_ares_and_phobos_off() {
     let Some((root, mut assets)) = retail_assets() else {
         return;
@@ -86,6 +87,7 @@ fn retail_modes_and_maps_keep_ares_and_phobos_off() {
 /// Ares reads too, turns neither on.
 #[cfg(not(feature = "phobos"))]
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_maps_phobos_key_turns_phobos_on() {
     let Some((_, assets)) = retail_assets() else {
         return;
@@ -125,6 +127,7 @@ fn a_maps_phobos_key_turns_phobos_on() {
 /// building's AI visit runs its cloak producer. The stock `Cloakable=` alone
 /// leaves both off, as gamemd ignores it on a building.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_maps_ares_key_turns_ares_on() {
     let Some((_, assets)) = retail_assets() else {
         return;
@@ -164,6 +167,7 @@ fn a_maps_ares_key_turns_ares_on() {
 /// plays another game from the same files; on a map without an Ares key the
 /// setting keeps nothing off, and both play the same game.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn the_ares_setting_off_keeps_a_maps_ares_key_off() {
     let Some((_, assets)) = retail_assets() else {
         return;
@@ -188,6 +192,7 @@ fn the_ares_setting_off_keeps_a_maps_ares_key_off() {
 /// part of the game's configuration, so a replay or a peer with the other
 /// answer is refused.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_mix_turns_ares_on() {
     let Some((_, assets)) = retail_assets() else {
         return;
@@ -203,6 +208,7 @@ fn ares_mix_turns_ares_on() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn water_image_key_enables_ares_and_admits_the_unspawned_model() {
     let Some((_, assets)) = retail_assets() else {
         return;
@@ -223,6 +229,7 @@ fn water_image_key_enables_ares_and_admits_the_unspawned_model() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn water_image_retains_find_only_bindings_through_layers_and_save() {
     let Some((_, assets)) = retail_assets() else {
         return;

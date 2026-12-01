@@ -231,6 +231,7 @@ fn factory_flip_replay_is_bit_identical_across_runs_and_playback() {
 /// matching the native cadence receiver; delivery is covered by the separate
 /// joined output/admission comparisons, which supply actual map terrain.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_builds_step_at_the_native_frames() {
     let Some((rules_ini, art_ini)) = crate::rules::retail_ini_fixture::retail_rules_and_art()
     else {

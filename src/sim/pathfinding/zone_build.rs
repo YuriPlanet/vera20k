@@ -1466,6 +1466,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn large_map_hierarchy_preserves_ids_and_edges_above_65535() {
         let mut base = hierarchy_base(vec![zone_class::GROUND; 600 * 500], vec![1; 600 * 500]);
         for row in &mut base.raw_zone_ids_by_row {
@@ -2001,6 +2002,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     #[should_panic(expected = "zone hierarchy level 0 exceeds ZoneId capacity at real zone 65536")]
     fn gsi_04_06_hierarchy_rejects_65536th_real_zone_before_aliasing() {
         let width: u16 = 512;

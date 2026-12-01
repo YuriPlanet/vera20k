@@ -451,6 +451,7 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
 /// null owner. That scenario authors only the two Smashing list keys; it is
 /// not an unmodified stock Brute effect.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn brute_nonlethal_smash_emits_stock_and_authored_typed_warhead_debris() {
     for (elite, expectation) in [
         (false, SmashDebrisExpectation::StockMetallic),
@@ -966,6 +967,7 @@ fn compare_native_smashing_tail(retired: bool, typed: bool) {
 // `0x469AF0`) and scatters each animation itself, which shifts the stream.
 #[cfg(not(feature = "phobos"))]
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_smashing_tails_match_native_for_ordinary_retired_and_typed_bullets() {
     for (retired, typed) in [(false, false), (true, false), (false, true)] {
         compare_native_smashing_tail(retired, typed);

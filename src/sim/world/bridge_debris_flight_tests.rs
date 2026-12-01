@@ -398,6 +398,7 @@ fn compare_body(body: &BounceState, native: &str, terminal: bool, context: &str)
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_bridge_producer_primary_flight_landing_and_rng_continuation() {
     let rows: Vec<Value> = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/bridge_debris_flight.json",

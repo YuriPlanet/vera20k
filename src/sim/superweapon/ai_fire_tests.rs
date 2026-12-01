@@ -70,6 +70,7 @@ fn scripted_preference(kind: i32) -> (u16, u16) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn scripted_rally_preference_and_clear_match_original_targets_and_rng() {
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
     let data = crate::test_fixture::json("tools/spatial_oracle/trigger_superweapon_state.json");
@@ -409,6 +410,7 @@ fn category(what: &str) -> EntityCategory {
 /// the production value, cell, playfield test and pick. The Scenario stream
 /// is seeded natively in each row; the target and the stream after it match.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn the_best_rally_target_matches_native() {
     let oracle = oracle();
     let rows = rows(&oracle, "ai_best_rally_target");

@@ -231,6 +231,7 @@ mod map_wall_owner_candidate_tests {
     /// Native47D278 passes the Cell to Building5F6360, whose foundation
     /// discount tests the target's RTTI. Cell487E60 returns11, not Building6.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_authored_wall_owner_measures_building_to_cell() {
         use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
 

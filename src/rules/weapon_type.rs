@@ -806,6 +806,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_prism_laser_fields_match_original_layered_readers() {
         use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
         use crate::rules::ruleset::RuleSet;
@@ -1201,6 +1202,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn weapon_fire_flags_retail_battle_defaults_and_map_overrides() {
         let Some(stock) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
             return;

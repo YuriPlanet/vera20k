@@ -59,6 +59,7 @@ fn retail_guard_slower_no_orders_yuri_to_the_unweighted_center() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_guard_slower_center_falls_back_when_infantry_cannot_enter_water() {
     let Some(Fixture {
         sim,
@@ -102,6 +103,7 @@ fn retail_guard_slower_center_falls_back_when_infantry_cannot_enter_water() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_guard_slower_center_weights_an_unarmed_fast_member_once() {
     // YHVR has no Primary= and Speed=6 (15 leptons/frame). Foot4DBFD0's
     // NULL GetWeapon(0) test never passes, so it is counted once:

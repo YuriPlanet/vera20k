@@ -1444,6 +1444,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn nominal_survivor_tip_uses_shared_runtime_marker() {
         let patch =
             crate::rules::ini_parser::IniFile::from_str("[CTECH]\nNominal=yes\nUIName=Name:E2\n");
@@ -1716,6 +1717,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn invisible_type_refuses_nonlocal_tip_after_the_picker() {
         for (kind, input) in [
             ("HTNK", "[HTNK]\nInvisible=yes\n"),

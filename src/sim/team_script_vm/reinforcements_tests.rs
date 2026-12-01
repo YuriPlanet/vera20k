@@ -894,6 +894,7 @@ fn refinery_exit_scatters_a_fresh_limbo_infantryman_before_caller_cleanup() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn infantry_reinforcement_building_exits_release_contacts_and_skip_the_review_ring() {
     let Some((ini, art)) = retail_rules_and_art() else {
         return;
@@ -1005,6 +1006,7 @@ fn infantry_reinforcement_building_exits_release_contacts_and_skip_the_review_ri
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn reinforcement_exit_breaks_slot_zero_instead_of_the_new_members_contact() {
     let Some((ini, art)) = retail_rules_and_art() else {
         return;
@@ -1378,6 +1380,7 @@ fn droppod_reinforcements_bypass_a_nearby_refinery() {
 /// the carrier is the head owner's GetParadropPlane, here its Country's
 /// `ParaDrop.Aircraft=`, not the PDPLANE literal.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_droppod_reinforcement_carrier_is_the_countrys_paradrop_plane() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let corpus: Value = serde_json::from_str(crate::test_fixture::text(
@@ -1691,6 +1694,7 @@ fn transport_origin_fields_match_original_retained_reads_and_survive_save_hash()
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn all01_full_transport_inputs_fit_the_selected_retail_cargo_chain() {
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
     let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
@@ -1810,6 +1814,7 @@ fn all01_full_transport_inputs_fit_the_selected_retail_cargo_chain() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn full_reinforcement_members_cargo_and_scalar_cleanup_match_original() {
     let corpus: Value = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/team_full_transport.json",
@@ -1987,6 +1992,7 @@ fn full_reinforcement_members_cargo_and_scalar_cleanup_match_original() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn action7_real_members_match_original_identity_rng_placement_and_cleanup() {
     let Some((ini, art)) = retail_rules_and_art() else {
         return;

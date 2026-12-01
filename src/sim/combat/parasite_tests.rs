@@ -606,6 +606,7 @@ fn a_heal_forces_the_drone_off_and_its_running_suppression_kills_it() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_drone_fire_frames_survive_launch_parasitism_and_release() {
     let Some(ini) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
         return;

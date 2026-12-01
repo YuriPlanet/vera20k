@@ -687,6 +687,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn first_ground_occupant_and_area_receipt_match_native_naval_selection() {
         use crate::map::entities::EntityCategory;
         use crate::rules::ini_parser::IniFile;

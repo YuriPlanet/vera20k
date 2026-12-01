@@ -260,6 +260,7 @@ fn war_miner_docks_unloads_and_leaves_through_the_production_frame() {
 /// (`DockUnload=yes`, `NumberImpassableRows=3`, art `QueueingCell=4,1`) and
 /// the constructor `HarvesterDumpRate` the retail rules leave unset.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn war_miner_visit_on_retail_rules() {
     let Some(rules_ini) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
         return;
@@ -281,6 +282,7 @@ fn war_miner_visit_on_retail_rules() {
 /// proof. Payout deltas come from the consumed native money control; cadence
 /// and charging also have their own native comparisons in production/factory.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_ore_deposit_funds_the_retained_cash_stalled_build() {
     use crate::sim::production::{BuildQueueState, ProductionCategory, enqueue_by_type};
 

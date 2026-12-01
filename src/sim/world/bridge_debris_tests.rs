@@ -201,6 +201,7 @@ fn fixture(rules: &RuleSet, input: &Value) -> (Simulation, BTreeSet<(u16, u16)>)
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_bridge_debris_matches_original_producer_and_constructor_rng() {
     let corpus = native();
     let Some(rules) = retail_rules(&corpus) else {

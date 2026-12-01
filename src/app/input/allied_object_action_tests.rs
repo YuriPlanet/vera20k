@@ -85,11 +85,13 @@ fn picked_target(sim: &Simulation, target: u64) -> HoverTargetKindWithId {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_no_manual_fire_object_click_keeps_native_movement_fallback() {
     no_manual_fire_object_click(false);
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_no_manual_fire_object_click_follows_the_key_in_an_ares_game() {
     no_manual_fire_object_click(true);
 }
@@ -276,6 +278,7 @@ fn native_ivan_bomb_feedback(name: &str) -> crate::app::types::CursorFeedbackKin
 /// require AttackCursorOnFriendlies again. This ordinary non-transport target
 /// avoids asserting anything about the separate boarding/transport wrapper.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn allied_object_ivan_cursor_consumes_the_canonical_grant() {
     let Some((battle, sim, actor, target)) = ivan_grant_scene() else {
         return;
@@ -300,6 +303,7 @@ fn allied_object_ivan_cursor_consumes_the_canonical_grant() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn allied_object_ivan_click_consumes_the_canonical_grant() {
     let Some((battle, sim, actor, target)) = ivan_grant_scene() else {
         return;
@@ -313,6 +317,7 @@ fn allied_object_ivan_click_consumes_the_canonical_grant() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn allied_object_ivan_bomb_refusal_matches_native_consumer() {
     let corpus = crate::test_fixture::json("tools/spatial_oracle/allied_object_action.json");
     let mut compared = 0;
@@ -357,6 +362,7 @@ fn allied_object_ivan_bomb_refusal_matches_native_consumer() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn allied_object_action_uses_the_asking_house_and_real_owner_identity() {
     let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
     else {
@@ -422,6 +428,7 @@ fn allied_object_action_uses_the_asking_house_and_real_owner_identity() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn allied_object_shared_grants_match_original_without_forking_weapon_selection() {
     let corpus = crate::test_fixture::json("tools/spatial_oracle/allied_object_action.json");
     let ordinary_grants = [
@@ -655,6 +662,7 @@ fn allied_object_infantry_and_building_owners_answer_their_own_tails() {
 /// (Techno `0x007005BF`, kept by Building `0x0044750D`), so the arrow shows
 /// and the click neither selects nor orders.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_building_over_another_selected_building_does_nothing() {
     let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
     else {
@@ -720,6 +728,7 @@ fn a_building_over_another_selected_building_does_nothing() {
 /// (`0x0051ECFC`), his tail makes it NoMove, and the click moves him near
 /// himself. A tank's NoMove over itself orders nothing (`0x007388D5`).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_lone_selected_ivan_clicking_himself_bombs_nothing() {
     let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
     else {
@@ -807,6 +816,7 @@ fn a_lone_selected_ivan_clicking_himself_bombs_nothing() {
 /// `0x0051F114..0x0051F14F`), as the Aircraft's does: over an ally's tank
 /// wearing a tree, a GI and a tank show Move and move to it.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_ground_owner_moves_onto_an_ally_worn_as_a_tree() {
     let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
     else {
@@ -863,6 +873,7 @@ fn a_ground_owner_moves_onto_an_ally_worn_as_a_tree() {
 /// receivers. Beside an MCV the Pillbox still owns the cursor (armed ranks
 /// above unarmed), so the MCV is not sent either.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_pillbox_clicking_an_enemy_out_of_range_selects_it() {
     let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
     else {
@@ -972,6 +983,7 @@ fn ctrl_alt_on_a_member_guards_it_and_skips_an_unarmed_receiver() {
 /// moves instead, and forced under Ctrl+Alt, so it attacks the player's own
 /// tank and the cursor shows Ctrl's.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_receiver_the_player_cannot_control_answers_its_attack_rung_under_alt() {
     let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
     else {
@@ -1055,6 +1067,7 @@ fn a_receiver_the_player_cannot_control_answers_its_attack_rung_under_alt() {
 /// enemy Grizzly worn as a tree with no worn house
 /// (`0x0070EF8C..0x0070EFB2`) is attacked, and a plain one is not.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_terrain_fire_weapon_attacks_an_enemy_worn_as_a_tree() {
     let patch = crate::rules::ini_parser::IniFile::from_str(
         "[105mm]\nTerrainFire=yes\n[MTNK]\nLegalTarget=no\n",

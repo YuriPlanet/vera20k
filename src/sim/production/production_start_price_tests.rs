@@ -370,6 +370,7 @@ fn finish_history(start_before_plants: bool) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_refinery_started_after_twenty_six_real_plants_suppresses_free_unit() {
     finish_history(false);
 }

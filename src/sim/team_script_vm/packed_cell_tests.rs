@@ -196,6 +196,7 @@ pub(super) fn reload(scene: &mut HeadlessScenario) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn authored_packed_cell_team_moves_after_reload_and_finishes_at_eof() {
     // Signed packed128 coordinates, not a waypoint number (6E95B7..6E95E5).
     let target = TeamTarget::Cell { x: 36, y: 85 };
@@ -268,6 +269,7 @@ fn authored_packed_cell_team_moves_after_reload_and_finishes_at_eof() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn packed_cell_dummy_keeps_its_pointer_across_restamps_and_reload() {
     let Some((mut scene, team, member)) = scene("0=4,-1", "E2", false, |_| {}) else {
         return;

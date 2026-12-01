@@ -42,6 +42,7 @@ fn weapon_types_register_before_animation_reads_each_rules_layer() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn civilian_type_reads_preserve_physical_layers_save_and_reset() {
     // InfantryType5237A1/52455F: own-ID bool, false only at construction.
     let root = |civilian: &str| {
@@ -324,6 +325,7 @@ fn player_at_supports_one_hundred_twenty_slots_without_constructing_countries() 
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn multiplayer_side_constructs_no_country_past_vera_bound() {
     let mut full = NativeRulesRegistryState::default();
     full.families.insert(
@@ -514,6 +516,7 @@ fn nominal_type_reader_matches_executed_physical_history() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn object_alpha_image_uses_retail_values_and_retains_current_per_rules_pass() {
     use crate::rules::ruleset::RuleSet;
 
@@ -1098,6 +1101,7 @@ fn falling_rate_limits_retain_layer_and_scene_reader_history() {
 /// matching or manual constants in the simulation. The retail source authors
 /// the same -3/-100 values as RulesClass's constructor defaults.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_falling_rate_limits_survive_mode_and_map_layers() {
     use crate::rules::ruleset::RuleSet;
     let Some((ini, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
@@ -1130,6 +1134,7 @@ fn retail_falling_rate_limits_survive_mode_and_map_layers() {
 /// original5276D0 reads. Physical-empty lines and deliberately stored-empty
 /// cache values have different admission; the shared INI owner preserves it.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_trigger_reveal_radius_retains_original_reader_history() {
     use crate::rules::ruleset::RuleSet;
     let corpus: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
@@ -1191,6 +1196,7 @@ fn native_trigger_reveal_radius_retains_original_reader_history() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn campaign_difficulty_process_layers_match_original_nine_scalar_outputs() {
     use crate::rules::ruleset::{DifficultyRules, RuleSet};
     let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
@@ -1623,6 +1629,7 @@ fn bridge_animation_vectors_survive_a_continued_process_with_their_types() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_bridge_animation_vectors_match_original_reader_and_unread_d() {
     use crate::rules::{art_data::ArtRegistry, ruleset::RuleSet};
     let Some((ini, fixed_art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
@@ -1782,6 +1789,7 @@ fn projectile_flat_survives_registry_handoff_and_resets_with_its_owner() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn overlay_cell_anim_retains_its_factory_result_across_empty_reads() {
     // OverlayTypeClass::ReadINI 0x005FE867..0x005FE8A0 retains an empty
     // read, while AnimTypeClass::FindOrAllocate 0x00428B80 clears "none".

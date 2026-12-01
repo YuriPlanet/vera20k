@@ -78,6 +78,7 @@ fn found(scene: &HeadlessScenario, q: usize) -> Vec<i64> {
 /// client's. Cells read the pathfinder's zone and their obstruction, the
 /// global `AutomationAllowed` 0.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_module_reads_what_driving_a_house_needs() {
     use crate::rules::locomotor_type::MovementZone;
     let Some(mut scene) = scenario_with_computer() else {
@@ -165,6 +166,7 @@ fn a_module_reads_what_driving_a_house_needs() {
 /// `Visible` reads the viewpoint house's sight: the computer sees its own
 /// tank, the player, who has not scouted the computer's base, does not.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn visible_differs_between_the_owner_and_an_unscouted_house() {
     let Some(mut scene) = scenario_with_computer() else {
         return;
@@ -209,6 +211,7 @@ fn visible_differs_between_the_owner_and_an_unscouted_house() {
 /// reads for the GI's owner. With a house viewpoint, or none, `Engage` is
 /// `Unsupported`.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn engage_answers_for_the_viewpoint_shooter() {
     let Some((mut scene, attacker, target)) = gi_duel() else {
         return;
@@ -285,6 +288,7 @@ fn engage_answers_for_the_viewpoint_shooter() {
 /// `Factory.<Kind>.*` follow the house's factory: two GIs queued show the
 /// first in production and two entries, then the finished one ready.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn factory_properties_follow_a_queued_production() {
     use crate::sim::production::ProductionCategory;
     let Some((mut scene, _, _)) = gi_duel() else {
@@ -335,6 +339,7 @@ fn factory_properties_follow_a_queued_production() {
 /// owner narrows it. A Super reads its type, owner and readiness, and a
 /// `ChargePercent` write runs stock action 129.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn find_super_weapons_lists_the_houses_granted_supers() {
     let Some(mut scene) = scenario_with_computer() else {
         return;
@@ -452,6 +457,7 @@ fn host_read(scene: &mut HeadlessScenario, reference: i64, name: &str) -> (i64, 
 /// GetFireError's Ok. A GI is not cloaked and has no door or working body
 /// mode.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_gi_reads_its_nearby_enemies_and_its_target() {
     use crate::sim::combat::TargetKind;
     use crate::sim::combat::fire_error::FireError;
@@ -537,6 +543,7 @@ fn a_gi_reads_its_nearby_enemies_and_its_target() {
 /// opens; a power plant has no door. Neither building is in its working
 /// body mode (`Animating` 0).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_war_factory_reads_its_door() {
     let Some((mut scene, attacker, _)) = gi_duel() else {
         return;
@@ -615,6 +622,7 @@ fn a_war_factory_reads_its_door() {
 /// `Buildable` read has no viewpoint (`Unsupported`), and a Types query
 /// without a type is invalid.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn types_read_their_names_points_and_buildability() {
     use vera20k_wasm_ext::{
         Area, Clause, ClauseSubject, MAX_SCAN, NAME_STRING, NAME_TECHNO_TYPE, Op, Query,

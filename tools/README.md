@@ -116,6 +116,15 @@ wins, and `list --all` shows where every test landed:
 | `run` | starts with `slow;` or `physical`, or with `requires`/`needs` and names the retail install, archives or stock data | yes |
 | `other` | anything else, such as a recorded failure | no |
 
+A slow test that passes without the retail data, by checking only what needs none
+or by printing `SKIPPED`, is ignored as `slow; CI runs it`: CI ran it before it
+left ordinary runs and still does. The library test job (`.github/workflows/test.yml`)
+runs `python -m tools.retail_tests ci` after `cargo test --workspace --lib`; it
+runs that build's two library test executables with `--ignored --exact` on those
+tests alone, without the retail-requirement variables, and reports like `run`.
+It refuses to start outside GitHub Actions, since it runs Cargo directly; `run`
+takes these tests locally with the rest of the `run` class.
+
 An ignore reason must therefore name every input beyond `RA2_DIR` and `ini/`.
 Coverage stops there: the excluded classes stay manual, tests this platform
 compiles out are not listed, and a test that returns early on some condition other

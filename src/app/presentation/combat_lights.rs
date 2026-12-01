@@ -585,6 +585,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn map_lighting_transylv_large_flash_keeps_original_non_bright_c4_no_light_result() {
         let Some(fixture) =
             crate::rules::retail_ini_fixture::retail_battle_rules_for_map("Transylv.yro")

@@ -144,6 +144,7 @@ fn shared_outcome_clock_resumes_the_same_house_at_120_buckets_once() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn action110_stops_elapsed_before_action67_cue_and_house_wait() {
     use crate::app::match_runtime::frame_pacer::ScenarioElapsedClock;
     use crate::app::match_runtime::scenario_pause::ScenarioPauseClock;

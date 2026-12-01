@@ -850,6 +850,7 @@ fn fatal_stock_cues_reach_actual_sample_preparation_without_actor_owned_handles(
 /// (`GameSoundEvent::sound_id` against the match rules, as
 /// `SoundPlaybackInputs::consume` reads it) give back the field's text.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_staged_match_report_reads_back_as_its_rules_field() {
     use super::dispatch_sim_sound_events;
     use crate::audio::events::GameSoundEvent;

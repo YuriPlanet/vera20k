@@ -548,6 +548,7 @@ fn music_action_reaches_the_ordered_presentation_effects() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_sov01_closeout_queues_matching_triggers_without_detaching_them() {
     let Some((mut sim, rules, overlay, _)) = retail_sov01_script_context() else {
         return;
@@ -725,6 +726,7 @@ fn delete_tag_returns_safely_through_its_active_dispatcher() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_sov01_boris_tag_delete_is_immediate_and_releases_attachments() {
     let Some((mut sim, rules, overlay, _)) = retail_sov01_script_context() else {
         return;
@@ -824,6 +826,7 @@ fn retail_sov01_boris_tag_delete_is_immediate_and_releases_attachments() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_sov01_make_enemy_reaches_the_shared_diplomacy_owner() {
     let Some((mut sim, rules, overlay, _)) = retail_sov01_script_context() else {
         return;
@@ -910,6 +913,7 @@ fn retail_sov01_make_enemy_reaches_the_shared_diplomacy_owner() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_sov01_transport_hint_emits_the_named_cameo_on_the_native_clock() {
     let Some((mut sim, rules, overlay, _)) = retail_sov01_script_context() else {
         return;
@@ -1463,6 +1467,7 @@ fn all_change_house_dispatch_matches_original_selector_controls() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn all_change_house_retail_sov01_handoff_transfers_units_and_powered_buildings() {
     use crate::sim::house_state::HouseState;
     let Some((_, rules, _, map)) = retail_sov01_script_context() else {
@@ -2086,6 +2091,7 @@ fn script20_uses_country_order_and_survives_members_unlinked_by_owner_callbacks(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn script20_retail_sov01_transport_tails_set_the_authored_landing_flags() {
     use crate::rules::ruleset::CountryIdx;
     use crate::rules::team_ai_ini::TeamAiIniRegistry;
@@ -4165,6 +4171,7 @@ fn forced_trigger_branching_work_is_bounded_and_next_dispatch_gets_its_budget() 
 /// the empty Cell [B0E680]. Action32 is the only arm that reads Spring's
 /// Cell, so a Trigger forced by a Spring at a bridge must leave it intact.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_hills_forced_trigger_does_not_inherit_the_outer_bridge_cell() {
     use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
     let Some((retail, _)) = crate::rules::retail_ini_fixture::retail_assets() else {

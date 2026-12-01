@@ -169,6 +169,7 @@ fn elapsed_trigger_anim_removes_ore_before_action41_sets_no_effects() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn gem_child_retains_mineral_conversion_and_nonzero_area_preserves_nearby_ore() {
     // When Ares plays the Start draws RandomRanged(0, 99) < Debris.Chance
     // instead; the map's Cruentus ReadINI makes that certain. The scene's
@@ -320,6 +321,7 @@ fn gem_child_retains_mineral_conversion_and_nonzero_area_preserves_nearby_ore() 
 /// `Debris.Chance` never throws Debris, and the area damage takes the
 /// mineral's `ExplosionDamage`/`ExplosionWarhead` over the Rules pair.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_mineral_start_uses_debris_chance_and_explosion_keys() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let Some((mut sim, rules)) = scene(

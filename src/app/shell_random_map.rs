@@ -2308,6 +2308,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn network_generated_seed_keeps_a_complete_admissible_start_table() {
         let Some((retail_dir, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
@@ -2371,6 +2372,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn generated_raised_clear_preview_matches_original_tmp_level_colors() {
         let Some((retail_dir, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
@@ -2747,6 +2749,7 @@ mod tests {
     /// VERA: a Colossal map's preview, too large to send whole, is written
     /// halved so a room can send it; one that fits is written whole.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_preview_too_large_to_send_is_written_halved() {
         let dir = crate::map::source::test_support::TestDirectory::new("colossal-preview");
         let (width, height) = (1008u32, 512u32);

@@ -2166,6 +2166,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn terrain_blocker_response_preserves_object_target_and_move_archive() {
         // Component boundary: original 4B3B24/4C/8D returns the Terrain
         // pointer, whose null House (7F522C+3C -> 4104A0) permits Attack at

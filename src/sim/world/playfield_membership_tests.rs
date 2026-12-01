@@ -186,6 +186,7 @@ fn tick(sim: &mut Simulation, rules: &RuleSet, overlays: &OverlayTypeRegistry) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn authored_reinforcement_crosses_then_foot_ai_admits_before_the_next_process() {
     for balloon in [true, false] {
         let Some((mut sim, rules, overlays, team, actor)) = reinforcement_scene(balloon) else {

@@ -1596,6 +1596,7 @@ fn guard_auto_deploy_reaches_the_native_action_from_infantry_ai() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn walk_stop_and_pending_callback_match_original_deployment_rows() {
     let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/infantry_deploy_action.json",

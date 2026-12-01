@@ -1471,6 +1471,7 @@ mod tests {
     use crate::rules::rule_policy::RulePolicy;
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_class_lights_convert_omitted_keys_only_in_reached_sections() {
         let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
@@ -1525,6 +1526,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn class_light_history_survives_preview_failure_cancel_and_saved_rules() {
         let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
@@ -1629,6 +1631,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_crush_sounds_retain_fixed_catalog_bindings() {
         let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
@@ -1774,6 +1777,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn heal_crate_binding_survives_unknown_layers_preview_and_saved_rules() {
         let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
@@ -2738,6 +2742,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn sparky_on_fire_preserves_factory_slots_through_reread_save_and_reset() {
         let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
