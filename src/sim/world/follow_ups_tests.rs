@@ -25,8 +25,9 @@ fn arena() -> (Simulation, RuleSet, u64, u64) {
     (sim, rules, first, second)
 }
 
-/// A unit an earlier note kills takes none of its own later notes and is
-/// the target of none; it stays in the store until its removal.
+/// A unit an earlier note kills takes none of its own later notes (an owner
+/// change among them) and is the target of none; it stays in the store until
+/// its removal.
 #[test]
 fn notes_after_a_units_death_skip_it() {
     let (mut sim, rules, dead, other) = arena();
@@ -44,9 +45,18 @@ fn notes_after_a_units_death_skip_it() {
         id: other,
         target: Some(TargetKind::Entity(dead)),
     });
+    let rival = sim.substrate.entities.get(other).unwrap().owner();
+    let own = sim.substrate.entities.get(dead).unwrap().owner();
+    sim.substrate
+        .call_follow_ups
+        .push(CallFollowUp::ChangeOwner {
+            id: dead,
+            owner: rival,
+        });
     sim.apply_call_follow_ups_for_test(&rules);
     let victim = sim.substrate.entities.get(dead).expect("its removal waits");
     assert!(!victim.is_ai_alive());
+    assert_eq!(victim.owner(), own, "a dead unit changes no owner");
     assert_ne!(
         victim.mission.dispatch_timer(),
         MissionDispatchTimer::from_raw(5, 77)

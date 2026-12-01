@@ -811,6 +811,9 @@ impl Simulation {
                 master,
                 rules,
             );
+            // Sim-scale deviation (notes wait for the world caller): the
+            // Limbo (0x006AFBCC on) applies after the node's Reloading state
+            // and timer, which only the manager reads.
             limbo_slave(&mut self.substrate.call_follow_ups, slave);
             let reload = self
                 .substrate
@@ -1808,6 +1811,9 @@ impl Simulation {
         let Some(slave) = slave else {
             return;
         };
+        // Sim-scale deviation (notes wait for the world caller): the new
+        // slave's Limbo (0x006AF650) applies after its SlaveOwner and the
+        // node's state are written.
         limbo_slave(&mut self.substrate.call_follow_ups, slave);
         if let Some(entity) = self.substrate.entities.get_mut(slave) {
             entity.seldom.slave.owner = Some(master);

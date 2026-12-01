@@ -1192,6 +1192,10 @@ fn infantry_exit_tail(
         producer_id,
         spawned,
     );
+    // Sim-scale deviation (notes wait for the world caller): what the post
+    // leaves (0x00444D11..0x00444DB7) applies after the HELLO and TetherBack
+    // below (0x00444DBC..0x00444DD9), or with Ares during the clones' exits,
+    // which may apply waiting notes.
     // Ares BuildingClass_KickOutUnit_Infantry (hook 0x00444DBC -> 10041660)
     // clones before the HELLO, with the A8E7AC scope lowered around them.
     if rules.ares_form() {

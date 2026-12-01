@@ -1533,6 +1533,9 @@ pub(crate) fn temporal_clear_linked_list(
         temporal_clear_linked_list(substrate, prev, rules, effects);
     }
     substrate.temporal_clear_fields(attacker);
+    // Sim-scale deviation (notes wait for the world caller): each attacker's
+    // idle applies after the whole walk, in the order gamemd makes them as
+    // the walk unwinds (0x0071ADE0).
     temporal_owner_idle(
         &substrate.entities,
         &mut substrate.call_follow_ups,

@@ -257,7 +257,9 @@ pub(crate) fn team_fire_once_complete(
         None,
         rules,
     );
-    // FireAt rereads Foot+0x5D4 after the member setters return.
+    // Sim-scale deviation (notes wait for the world caller): FireAt rereads
+    // Foot+0x5D4 after the member setters return, here before their notes
+    // apply.
     let vm = &mut *teams;
     if let Some(team_id) = vm.member_team.get(&firer)
         && let Some(team) = vm.teams.get_mut(team_id)

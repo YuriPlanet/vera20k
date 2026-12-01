@@ -3427,6 +3427,9 @@ fn techno_repair_tick(
             crate::sim::combat::parasite::FORCED_RELEASE_SUPPRESSION_FRAMES,
         );
     }
+    // Sim-scale deviation (notes wait for the world caller): the parasite's
+    // ExitUnit (`0x0062A4A0`) applies after the smoke retirement and the
+    // full-health clamp below (6F4DAB..6F4E3B).
     // Radio6F4DAB..6F4DE5 uses the same two-clause health/height gate as
     // SelfHeal6FA75A. Its existing owner retires the retained smoke system.
     Simulation::retire_damage_smoke_after_self_heal(

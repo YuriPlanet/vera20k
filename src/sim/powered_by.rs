@@ -196,8 +196,12 @@ pub(crate) fn ares_update_spawn_manager(
         );
     }
     // Sim-scale deviation (notes wait for the world caller): every
-    // rocket's Destroy reads its Health before any of them dies (10063070
-    // kills each in turn); one an earlier death killed is skipped.
+    // rocket's Destroy reads its Health before any of them dies, where
+    // 10063070 kills each in turn. Residual: Damage notes take no dead rule,
+    // so a rocket another rocket's death killed still takes its Destroy, at
+    // Health 0, which the receiver's exact-zero arm (0x0070202E) may take as
+    // a death again. Trigger: an EMP or a lost PoweredBy source on an Ares
+    // spawner whose rocket's death kills another of its rockets; Ares only.
     let frame = binary_frame as i32;
     substrate.update_spawn_manager(id, |manager| manager.ares_hold_timers(under_emp, frame));
 }

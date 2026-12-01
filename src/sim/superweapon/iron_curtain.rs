@@ -482,6 +482,9 @@ fn foot_iron_curtain(
             crate::sim::combat::parasite::FORCED_RELEASE_SUPPRESSION_FRAMES,
         );
     }
+    // Sim-scale deviation (notes wait for the world caller): the parasite's
+    // ExitUnit (`0x0062A4A0`, from `0x004DEB6E`) applies after the paralysis
+    // restart and the curtain (`0x004DEB73..0x004DEB9D`).
     let frame = binary_frame;
     if let Some(entity) = substrate.entities.get_mut(id) {
         entity.parasite.end_paralysis(frame);

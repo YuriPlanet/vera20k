@@ -573,8 +573,9 @@ impl Simulation {
                     .path_runtime_mut()
                     .decrement_retries_left();
             } else {
-                self.finish_exhausted_walk_retry(id, rules, frame_effects)?;
+                let retry = self.finish_exhausted_walk_retry(id, rules, frame_effects);
                 self.apply_call_follow_ups(rules, frame_effects);
+                retry?;
             }
         }
         let actor = self

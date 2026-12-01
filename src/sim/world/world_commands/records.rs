@@ -128,6 +128,9 @@ pub(crate) fn house_cheer(
             );
         }
     }
+    // Sim-scale deviation (notes wait for the world caller): what each
+    // member's Do_Action (51D6F0) leaves applies after this cue, where
+    // gamemd makes it inside that member's callback.
     //50C905/50C90B: centered cue follows every member callback, even
     //when the registry is empty or every infantry refuses the action.
     if let Some(sound_id) = rules.general.cheer_sound() {

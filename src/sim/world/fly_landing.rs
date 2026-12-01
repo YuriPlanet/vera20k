@@ -739,6 +739,9 @@ pub(super) fn finish_fly_layer_transition(
     frame_effects: &mut FrameEffects<'_>,
 ) {
     if layer == Some(DisplayLayer::GROUND) {
+        // Sim-scale deviation (notes wait for the world caller): the null
+        // setter (`0x004CD2A0`'s layer arm) applies after the Tether
+        // broadcast and the sight refresh below.
         clear_fly_foot_destination(&mut substrate.call_follow_ups, id);
         crate::sim::radio::broadcast_object_message(
             &mut *substrate,

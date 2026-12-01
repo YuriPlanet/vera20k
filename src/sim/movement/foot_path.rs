@@ -743,7 +743,18 @@ impl Simulation {
                 );
                 self.apply_call_follow_ups(rules, frame_effects);
                 answer?;
-                let failure = self.finish_find_path_failure(id, goal, rules, frame_effects);
+                let failure = finish_find_path_failure(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.session,
+                    &mut self.team_script_vm,
+                    &self.houses,
+                    &mut self.trigger_runtime,
+                    self.resolved_terrain.as_ref(),
+                    id,
+                    goal,
+                );
                 self.apply_call_follow_ups(rules, frame_effects);
                 failure?;
                 Ok(FindPathResult::Failed)
@@ -1454,17 +1465,96 @@ pub(super) fn foot_path_threat_coefficient(
         .path_threat_coefficient_for_team(teams.member_avoids_threats(id))
 }
 
+/// Drive+65, which the idle mode's END test reads: the Drive's +B4 clears it
+/// and its +B8 sets it (`0x4B4BE0`, `0x4B4BF0`); another locomotor keeps its own.
+fn store_drive_end_permission(entities: &mut EntityStore, id: u64, permitted: bool) {
+    if let Some(loco) = entities
+        .get_mut(id)
+        .filter(|actor| {
+            actor
+                .locomotor
+                .as_ref()
+                .is_some_and(|loco| loco.active_kind() == LocomotorKind::Drive)
+        })
+        .and_then(|actor| actor.locomotor.as_mut())
+    {
+        loco.store_drive_end_permission(permitted);
+    }
+}
+
+/// `Find_Path` failure continuation 0x4D404A..0x4D41F0 after the receiver:
+/// a target within one cell (Chebyshev over the `+9C` cell) returns unless
+/// the target cell is structural while the actor is off a bridge
+/// (0x4D40AB..0x4D40D4); otherwise Team detachment, then the rest
+/// ([`Simulation::find_path_failure_tail`]): `SetDestination(NULL,1)`
+/// (+0x480: Infantry 0x51AA40, Unit 0x741970), `Assign_Target(NULL)`
+/// (+0x3C8: Infantry 0x51B1F0, Unit Techno 0x6FCDB0), then the
+/// House 0x50B730 split: human -> `Queue_Mission(Guard=5, 0)` (0x4D41D6),
+/// nonhuman -> `Queue_Mission(AreaGuard=11, 0)` and, with GameMode != 0,
+/// its own House's post (`Find_Passable_Cell_Near_Unit` 0x500200,
+/// [`house_return_cell`]) -> `SetDestination(cell, 1)`. The rest is left for
+/// the world caller ([`crate::sim::world::CallFollowUp::FindPathFailureTail`]),
+/// behind what the team detachment left.
+pub(crate) fn finish_find_path_failure(
+    object_placement_scope_depth: u32,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    session: &ScenarioSession,
+    teams: &mut TeamScriptVm,
+    houses: &Houses,
+    triggers: &mut TriggerRuntime,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    id: u64,
+    goal: DriveCoord,
+) -> Result<(), String> {
+    let actor = entities.get(id).ok_or("retired failed Find_Path actor")?;
+    let current = coord_cell(ground_pose::position_world_coord(&actor.position));
+    //[ESP+0x1fac] at the tail's depth is the target parameter slot, the same
+    //slot the code-6/7 redirects rewrote as [ESP+0x1fb0] one push deeper
+    //(0x4D3CD1, 0x4D3E03) and Run_AStar read as its destination: a redirected
+    //search that still fails measures against the redirected cell.
+    let target = ((goal.x / 256) as i16, (goal.y / 256) as i16);
+    if chebyshev(current, target) <= 1 {
+        if actor.on_bridge() {
+            return Ok(());
+        }
+        let terrain = resolved_terrain.ok_or("Find_Path failure requires map cells")?;
+        let cells = NativeCellQuery::canonical(terrain);
+        if cells.flags(cells.lookup(target)) & 0x100 == 0 {
+            return Ok(());
+        }
+    }
+    let left_team = teams.team_for_member(id).is_some();
+    if left_team {
+        //0x4D40DA..0x4D4134: the actor leaves its team (Remove_Member
+        //0x6EA870, idle order included) between its locomotor's +B4 and
+        //+B8, which clear and set Drive+65 (0x4B4BE0/0x4B4BF0), so the
+        //idle mode's END test refuses a piggybacked Drive. Ship's pair
+        //(0x6A4210/0x6A4220) writes its own +65, which VERA's Ship END
+        //does not read; Walk's (0x4B6650/0x4B6660) are empty.
+        store_drive_end_permission(entities, id, false);
+        leave_team(
+            object_placement_scope_depth,
+            entities,
+            call_follow_ups,
+            session,
+            teams,
+            houses,
+            triggers,
+            id,
+            false,
+        );
+    }
+    // The idle and the team's tail that Remove_Member left come before the
+    // rest, so the rest waits behind them.
+    call_follow_ups.push(crate::sim::world::CallFollowUp::FindPathFailureTail { id, left_team });
+    Ok(())
+}
+
 impl Simulation {
-    /// `Find_Path` failure continuation 0x4D404A..0x4D41F0 after the receiver:
-    /// a target within one cell (Chebyshev over the `+9C` cell) returns unless
-    /// the target cell is structural while the actor is off a bridge
-    /// (0x4D40AB..0x4D40D4); otherwise Team detachment, `SetDestination(NULL,1)`
-    /// (+0x480: Infantry 0x51AA40, Unit 0x741970), `Assign_Target(NULL)`
-    /// (+0x3C8: Infantry 0x51B1F0, Unit Techno 0x6FCDB0), then the
-    /// House 0x50B730 split: human -> `Queue_Mission(Guard=5, 0)` (0x4D41D6),
-    /// nonhuman -> `Queue_Mission(AreaGuard=11, 0)` and, with GameMode != 0,
-    /// its own House's post (`Find_Passable_Cell_Near_Unit` 0x500200,
-    /// [`Self::house_return_cell`]) -> `SetDestination(cell, 1)`.
+    /// [`finish_find_path_failure`] for a fixture, which as the world caller
+    /// applies what it leaves.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn finish_find_path_failure(
         &mut self,
         id: u64,
@@ -1472,68 +1562,44 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
-        let actor = self
+        let failure = finish_find_path_failure(
+            self.object_placement_scope_depth(),
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.session,
+            &mut self.team_script_vm,
+            &self.houses,
+            &mut self.trigger_runtime,
+            self.resolved_terrain.as_ref(),
+            id,
+            goal,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
+        failure
+    }
+
+    /// The rest of the `Find_Path` failure continuation, from `0x4D4134`
+    /// ([`finish_find_path_failure`], which leaves it as a note,
+    /// [`crate::sim::world::CallFollowUp::FindPathFailureTail`]): an actor
+    /// that `left_team` gets Drive+65 set again (its locomotor's +B8), then
+    /// `SetDestination(NULL,1)`, `Assign_Target(NULL)`, the queued mission and
+    /// a nonhuman actor's post.
+    pub(crate) fn find_path_failure_tail(
+        &mut self,
+        id: u64,
+        left_team: bool,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> Result<(), String> {
+        if left_team {
+            store_drive_end_permission(&mut self.substrate.entities, id, true);
+        }
+        let owner = self
             .substrate
             .entities
             .get(id)
-            .ok_or("retired failed Find_Path actor")?;
-        let current = coord_cell(ground_pose::position_world_coord(&actor.position));
-        //[ESP+0x1fac] at the tail's depth is the target parameter slot, the same
-        //slot the code-6/7 redirects rewrote as [ESP+0x1fb0] one push deeper
-        //(0x4D3CD1, 0x4D3E03) and Run_AStar read as its destination: a redirected
-        //search that still fails measures against the redirected cell.
-        let target = ((goal.x / 256) as i16, (goal.y / 256) as i16);
-        if chebyshev(current, target) <= 1 {
-            if actor.on_bridge() {
-                return Ok(());
-            }
-            let terrain = self
-                .resolved_terrain
-                .as_ref()
-                .ok_or("Find_Path failure requires map cells")?;
-            let cells = NativeCellQuery::canonical(terrain);
-            if cells.flags(cells.lookup(target)) & 0x100 == 0 {
-                return Ok(());
-            }
-        }
-        let owner = actor.owner();
-        if self.team_script_vm.team_for_member(id).is_some() {
-            //0x4D40DA..0x4D4134: the actor leaves its team (Remove_Member
-            //0x6EA870, idle order included) between its locomotor's +B4 and
-            //+B8, which clear and set Drive+65 (0x4B4BE0/0x4B4BF0), so the
-            //idle mode's END test refuses a piggybacked Drive. Ship's pair
-            //(0x6A4210/0x6A4220) writes its own +65, which VERA's Ship END
-            //does not read; Walk's (0x4B6650/0x4B6660) are empty.
-            let drive_end = |sim: &mut Self, permitted: bool| {
-                if let Some(loco) = sim
-                    .substrate
-                    .entities
-                    .get_mut(id)
-                    .filter(|actor| {
-                        actor
-                            .locomotor
-                            .as_ref()
-                            .is_some_and(|loco| loco.active_kind() == LocomotorKind::Drive)
-                    })
-                    .and_then(|actor| actor.locomotor.as_mut())
-                {
-                    loco.store_drive_end_permission(permitted);
-                }
-            };
-            drive_end(self, false);
-            leave_team(
-                self.object_placement_scope_depth(),
-                &mut self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.session,
-                &mut self.team_script_vm,
-                &self.houses,
-                &mut self.trigger_runtime,
-                id,
-                false,
-            );
-            drive_end(self, true);
-        }
+            .ok_or("retired failed Find_Path actor")?
+            .owner();
         //0x4D413A: the class SetDestination(NULL, true): Infantry 0x51AA40 ->
         //Foot 0x4D94B0 -> Walk 0x75ADA0, or Unit 0x741970 -> Foot 0x4D94B0 ->
         //Drive 0x4AFE00 / Ship 0x69F510.
@@ -1565,9 +1631,9 @@ impl Simulation {
             rules,
         );
         // Sim-scale deviation (notes wait for the world caller): the null
-        // setter's notes apply after Assign_Target(NULL) and the queued mission
-        // below (0x4D4149..0x4D41D6); in retail only a Wasm `DeployAllowed`
-        // deploy is among them.
+        // setter's notes apply after Assign_Target(NULL), the queued mission
+        // and the post below (0x4D4149..0x4D41D6); of them only a Wasm
+        // `DeployAllowed` deploy reads what those change.
         //4D4149 dispatches the concrete target setter, including an owned
         //Airstrike's cancellation before its TarCom changes.
         self.assign_target_represented(id, None, rules, frame_effects)
@@ -2888,6 +2954,64 @@ mod tests {
                 "only the post draws: human {human}, skirmish {skirmish}"
             );
         }
+    }
+
+    /// A computer team member's failed search first leaves its team
+    /// (Remove_Member `0x6EA870`, its idle included, `0x004D40DA..0x004D4134`),
+    /// then takes the null setter, Area Guard and its House's post (`0x004D413A`
+    /// on): the idle never sees the post's NavCom, so Area Guard stays queued.
+    #[test]
+    fn a_failed_team_member_leaves_its_team_before_its_post() {
+        use crate::sim::mission::MissionDispatchTimer;
+        use crate::sim::mission::state::MissionTestFixture;
+
+        let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+            "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=400\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+        );
+        sim.session.set_game_mode(
+            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
+        );
+        let owner = sim.intern("Americans");
+        let mut house = crate::sim::house_state::HouseState::new(owner, 0, None, false, 0, 10);
+        house.set_base_center_for_test(Some((16, 16)));
+        sim.houses.register(house);
+        let id = sim
+            .spawn_object("MTNK", "Americans", 13, 15, 0, &rules)
+            .unwrap();
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .mission
+            .apply_test_fixture(MissionTestFixture {
+                current: MissionId::from_known(MissionType::Move),
+                suspended: MissionId::NONE,
+                queued: MissionId::NONE,
+                movement_bypass_latch: 0,
+                handler_state: 0,
+                mission_start_frame: 0,
+                ai_counter: 0,
+                dispatch_timer: MissionDispatchTimer::at_frame(0),
+            });
+        crate::sim::team_script_vm::join_team_for_test(
+            &sim.substrate.entities,
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &[id],
+            false,
+            false,
+        );
+        sim.finish_find_path_failure(
+            id,
+            DriveCoord::cell(28, 28, 0),
+            &rules,
+            &mut FrameEffects::default(),
+        )
+        .unwrap();
+        assert!(sim.team_script_vm.team_for_member(id).is_none());
+        let e = sim.substrate.entities.get(id).unwrap();
+        assert!(e.navigation.nav_com().is_some(), "sent to its post");
+        assert_eq!(e.mission.queued().known(), Some(MissionType::AreaGuard));
     }
 }
 

@@ -548,6 +548,11 @@ pub(crate) enum CallFollowUp {
     /// the count (`+0x598`) again, since the UnitRepair arm's NULL
     /// (`0x007423CA`) may have emptied the queue.
     NavQueuePop { id: u64 },
+    /// The rest of a failed `Find_Path` (from `0x4D4134`,
+    /// [`Simulation::find_path_failure_tail`]): for an actor that
+    /// `left_team`, it follows the idle and team tail its Remove_Member
+    /// (`0x6EA870`) left, as in gamemd.
+    FindPathFailureTail { id: u64, left_team: bool },
 }
 
 /// One damage call a callee leaves for its world caller
@@ -658,8 +663,9 @@ fn lives(entities: &EntityStore, id: u64) -> bool {
 impl CallFollowUp {
     /// What the dead rule weighs: the object a note acts for or on, and the
     /// object it targets. `None` for a note that keeps books whoever lives
-    /// (damage, light, a Tag, a refund, Limbo, tech, owner, a raid's end,
-    /// team and factory books) and for a bullet already fired.
+    /// (damage, light, a Tag, a refund, tech, a raid's end, a team's
+    /// removals and factory books) and for a bullet already fired; a Limbo,
+    /// owner change or team join acts on its object.
     fn acted_on(&self) -> Option<(u64, Option<u64>)> {
         match *self {
             Self::SelfDestruct { id, .. }
@@ -688,7 +694,11 @@ impl CallFollowUp {
             | Self::OpenToppedLogic { id }
             | Self::BuildingStuff { id, .. }
             | Self::ReleaseLift { id }
-            | Self::NavQueuePop { id } => Some((id, None)),
+            | Self::NavQueuePop { id }
+            | Self::FindPathFailureTail { id, .. }
+            | Self::Limbo { id }
+            | Self::ChangeOwner { id, .. }
+            | Self::TeamAdd { id, .. } => Some((id, None)),
             Self::BuildingHitTail { id, source } => Some((id, Some(source))),
             Self::AircraftDestination { id, target } | Self::Destination { id, target, .. } => {
                 Some((id, target.and_then(NavTargetRef::object_id)))
@@ -702,12 +712,9 @@ impl CallFollowUp {
             | Self::Light(_)
             | Self::Tag(_)
             | Self::HijackerRefund { .. }
-            | Self::Limbo { .. }
             | Self::TechRecheck { .. }
-            | Self::ChangeOwner { .. }
             | Self::RaidOver { .. }
             | Self::TeamRemove { .. }
-            | Self::TeamAdd { .. }
             | Self::TeamRemoveTail { .. }
             | Self::FactoryQueues { .. }
             | Self::SettleAbandoned { .. }
@@ -1318,6 +1325,13 @@ impl Simulation {
                         && !entity.navigation.nav_queue().is_empty()
                     {
                         entity.navigation.pop_nav_queue_front();
+                    }
+                }
+                CallFollowUp::FindPathFailureTail { id, left_team } => {
+                    if let Err(cause) =
+                        self.find_path_failure_tail(id, left_team, rules, frame_effects)
+                    {
+                        log::debug!("{id} Find_Path failure tail: {cause}");
                     }
                 }
             }
