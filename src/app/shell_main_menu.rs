@@ -1127,12 +1127,18 @@ impl App {
             return;
         };
         if dialog.category() != Category::LauncherMain {
-            dialog.select_category(Category::LauncherMain);
-            crate::app::frontend::shell_transition::invalidate_main_menu_dialog_instance(
-                &mut state.frontend,
-            );
-            state.frontend.options_dialog = Some(dialog);
-            state.platform.window.request_redraw();
+            // Slide the current page out first, then show the page Options
+            // opens on — the same pair a category button plays (its sidebar
+            // plate retracts, then extends), not a bare category swap.
+            Self::dispatch_launcher_options_output(state, dialog);
+            Self::leave_shell_dialog(state, ShellSlideKind::Options, |state| {
+                if let Some(dialog) = state.frontend.options_dialog.as_mut() {
+                    dialog.select_category(Category::LauncherMain);
+                    crate::app::frontend::shell_transition::invalidate_main_menu_dialog_instance(
+                        &mut state.frontend,
+                    );
+                }
+            });
             return;
         }
         dialog.request_result(LauncherParentResult::Back);
