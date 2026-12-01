@@ -21,7 +21,7 @@ Ein Opfer landet in einem `ReverseEngineersVictims=yes` Gebäude (BuildingExt::E
 ## Verkauf von Einheiten auf einem Depot
 
 - FootClass::CanBeSold (`0x004D9E70`) ist `production::foot_can_be_sold`: eine Einheit oder ein Flugzeug, deren erster Funkkontakt ein Gebäude mit `UnitSell.Get(UnitRepair)` ist und deren Typ `Unsellable.Get([General] UnitsUnsellable)` fehlt (Hook `0x4D9EBD`, `10048FD0`), innerhalb von 0x80 Leptonen von der Dockkoordinate des Gebäudes dafür (Hook `0x4D9EE1`, `1005CA30`).
-- Der Verkaufsmodus über einem solchen eigenen Objekt zeigt SellUnit (Hook `0x6929FC`, `10057E70`, `app/input/cursor.rs`) und der Klick stellt das SELL-Ereignis in die Warteschlange (`app/input/commands.rs`, BandBox_LeftUps Aktion 0xD-Arm).
+- Der Verkaufsmodus über einem solchen eigenen Objekt zeigt SellUnit (Hook `0x6929FC`, `10057E70`, `app/input/cursor.rs`) und der Klick stellt das SELL-Ereignis in die Warteschlange (`app/input/commands.rs`, BandBox_LeftUps Aktion 0xD-Zweig).
 - Der Einheitenarm des SELL-Events (`0x004C6F5A..0x004C6F96`, `world_commands`) ruft On_Sold (`0x004D9F70`, `production::foot_on_sold`, gemeinsam mit dem Computerverkauf des Depots) auf, wenn ein Gebäude in der Zelle der Einheit steht: `EVA_UnitSold` und `SellSound` für den Spieler des Besitzers, die Rückerstattung, Stun, Limbo, UnInit.
 
 ## Bargeld produziert
@@ -60,4 +60,4 @@ Restbestände:
 - Die Antworten Unbuildable (`Prerequisite.RequiredTheaters`), `Prerequisite.Negative` (Verboten) und `Prerequisite.StolenTechs` (Unvollständig) von RequirementsMet werden portiert (`docs/ares-prerequisites.md`); die erneute Reverse-Engineering-Überprüfung fragt nun „RequirementsMet“ nach dem Datensatz und überspringt „Haus+1FC“ unter „Unvollständig“, wie es `10022360` tut.
 - Die drei Debug-Protokollzeilen von UpdateSecretLab werden nicht portiert.
 - `ReverseEngineered` enthält Typidentitäten als Kategorie und Regel-ID; Ares enthält Typzeiger. Äquivalent innerhalb eines Regelregisters.
-- UpdateSecretLab ist die einzige RNG-Ziehung der Kette (oben); kein Arm löst sich. Die ProduceCash-Timer sind die Timer-Schreibvorgänge der Kette, und die Tag-Ereignisse der Mühle können Triggeraktionen ausführen.
+- UpdateSecretLab ist die einzige RNG-Ziehung der Kette (oben); kein Zweig löst sich. Die ProduceCash-Timer sind die Timer-Schreibvorgänge der Kette, und die Tag-Ereignisse der Mühle können Triggeraktionen ausführen.

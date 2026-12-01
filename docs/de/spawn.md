@@ -1,10 +1,10 @@
 ---
 layout: default
-title: "Externe Markteinführungen"
+title: "Externe Starts"
 lang: de
 ---
 
-# Externe Markteinführungen
+# Externe Starts
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
@@ -126,7 +126,7 @@ Ein Kampf zwischen einem Menschen und einer KI ist nur sichtbar, wenn der Relay-
 
 Die Welt des Beobachters steht auf dem Platz von Quelle 0, weil eine Welt ein aktuelles Haus braucht, der Beobachter aber keiner der Spieler ist: Sie beginnt in der Seitenleiste des Beobachters, die jeden Spieler auflistet und die gesamte Karte sieht, und Tab verschiebt sie in die Ansicht jedes Spielers und zurück, wie es [online lobby's watcher](Networking.md#watching) tut. Es kontrolliert nichts: seinen Befehle werden verworfen und es sendet nichts in die Uhr des Spiels (`SequencedSession`). In der Seitenleiste des Beobachters ist kein Urteil des Hauses zu hören. Sein Relais lässt ihn herein, sobald das Spiel begonnen hat, und wird protokolliert. Bis dahin bleibt der Handshake unbeantwortet und das Spiel versucht es erneut für bis zu 240 Sekunden (oder `AdmissionTimeout`, falls länger), dann schlägt der Start fehl. Anschließend liest es das Spiel vom ersten Frame an mit hoher Geschwindigkeit, bis es aufgeholt hat, und spielt mit den Spielern weiter.
 
-`Token` dient nur zur Erneuerung des Wachtickets, das, wie das eines Spielers, höchstens 300 Sekunden gültig ist: Sobald der Relay-Server den Beobachter hereingelassen hat, dann 150 Sekunden nach jeder Gewährung und alle 10 Sekunden, bis einer kommt, fragt das Spiel `GET {ServiceUrl}/v1/events?after=<cursor>` nach, was mit einem `watch_renewed`-Ereignis, `{"match_id": "…", "relay": {"address", "ticket", "packet_key", "payload_key", "ordering_certificate"}}`, antwortet. Ein Beobachter sendet nichts anderes an den Match-Dienst: keinen Befehl, keinen Bericht, `finish`, `leave` oder `logout`, und er ignoriert jedes andere Ereignis. Eine Ablehnung (401, 403, 409 `unknown_match` sobald das Spiel beendet ist, alle 4xx außer 408 und 429) stoppt die Polls endgültig; bei einem Netzwerkfehler wird 408, 429 oder 5xx erneut versucht.
+`Token` dient nur zur Erneuerung des Watch-Tickets, das, wie das eines Spielers, höchstens 300 Sekunden gültig ist: Sobald der Relay-Server den Beobachter hereingelassen hat, dann 150 Sekunden nach jeder Gewährung und alle 10 Sekunden, bis einer kommt, fragt das Spiel `GET {ServiceUrl}/v1/events?after=<cursor>` nach, was mit einem `watch_renewed`-Ereignis, `{"match_id": "…", "relay": {"address", "ticket", "packet_key", "payload_key", "ordering_certificate"}}`, antwortet. Ein Beobachter sendet nichts anderes an den Match-Dienst: keinen Befehl, keinen Bericht, `finish`, `leave` oder `logout`, und er ignoriert jedes andere Ereignis. Eine Ablehnung (401, 403, 409 `unknown_match` sobald das Spiel beendet ist, alle 4xx außer 408 und 429) stoppt die Polls endgültig; bei einem Netzwerkfehler wird 408, 429 oder 5xx erneut versucht.
 
 Das Spiel endet von selbst, ohne Punkteseite, sobald das Spiel entschieden ist oder jeder Spieler es verlassen hat oder wenn der Beobachter es schließt (Esc). Sein `spawn_result.json` sagt `"watch": true`, mit `result` immer `quit` und nicht `source_index`. Das Protokoll nennt den Start `Relay spawn: … watch=true`, sagt `External launch: match on screen at frame N`, sobald das Spiel auf dem Bildschirm zu sehen ist, und dann `External launch: frame N` alle 900 Frames, die ein Beobachter schnell passiert, während er aufholt.
 

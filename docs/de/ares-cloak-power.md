@@ -43,5 +43,5 @@ DeactivateDimOperator=0.65 ; ... while missing its Operator
 
 - Die Linien `EVA_CloakedUnitDetected`/`EVA_SubterraneanUnitDetected` und `[AudioVisual]StealthSpeakDelay`/`SubterraneanSpeakDelay`: Der Radar-Tracker hat keinen EVA-Kanal. Die Schlüssel werden gelesen; keine Linienspiele.
 - Der TechnoExt SonarTimer-Begriff des Sonarimpulses ist CloakDisallowed.
-- Die deaktivierten Cursor- und Klickaktionen (`10044AD0`, die What_Action-Hooks und der deaktivierte Arm von Building ClickedAction `10016F60`) befinden sich in [ares-techno-hooks.md](ares-techno-hooks.md).
+- Die deaktivierten Cursor- und Klickaktionen (`10044AD0`, die What_Action-Hooks und der deaktivierte Zweig von Building ClickedAction `10016F60`) befinden sich in [ares-techno-hooks.md](ares-techno-hooks.md).
 - Prisma-Forward-Jammer-Retention bei der Erfassung. (PoweredBys Teambefreiung, stille Neuauswahl und die Spawn-/Slave-Manager-Updates von EnableEMPEffect2 `10062980`, DisableEMPEffect2 `10062650` und updateSpawnManager `10063070` sind in `sim/powered_by.rs`.)

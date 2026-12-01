@@ -47,6 +47,6 @@ VeteranCritChance=0.05              ; the rank ability's per-rank bonus
 
 ## Reste
 
-- Der Pro-Ziel-Pass läuft nur im normalen Schadenszweig der Kugeldetonation und in `DamageArea`; Phobos lässt es vor dem gesamten Kugelarm laufen, sodass ein Sprengkopf an einem speziellen Arm (Ivan-Bombe, Gedankenkontrolle, Temporal, Locomotor, ...) seinen kritischen Wurf und das Präfix-Ziehen überspringt.
+- Der Pro-Ziel-Pass läuft nur im normalen Schadenszweig der Kugeldetonation und in `DamageArea`; Phobos lässt es vor dem gesamten Kugelarm laufen, sodass ein Sprengkopf an einem speziellen Zweig (Ivan-Bombe, Gedankenkontrolle, Temporal, Locomotor, ...) seinen kritischen Wurf und das Präfix-Ziehen überspringt.
 - Von den Mitgliedern von `PossibleCellSpreadDetonate` liest VERA nur die AttachEffect-Listen; ein Sprengkopf, der nur ein ungelesenes Mitglied einstellt, überspringt die beiden Pufferentnahmen, die das System pro Detonation durchführt, und verschiebt so den RNG-Strom des Szenarios.
 - Die Liste pro Ziel verwendet die Bereichsempfängersammlung anstelle von Phobos‘ `getCellSpreadItemsExt`-Walk, sodass Mitgliedschaft und Befehl unterschiedlich sein können (keine Luftphase, unterschiedliche Zellfilter).

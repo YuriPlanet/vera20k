@@ -121,7 +121,7 @@ Diese Kette besitzt Schaden, Erholung, Break/Respawn-Status, die Schildleiste un
 - Benutzerdefinierte `Pips.Background`/Hintergrundnamen pro Typ: Es wird nur der Standard-PIPBRD-Streifen gezeichnet.
 - Eine Gebäude-Slot-Animation, deren Typ `ShouldUseCellDrawer=` fehlt, behält ihr Zelllicht ohne den Schild `Tint.Intensity`; sein Farbwort trägt immer noch `Tint.Color`.
 - `IsBrokenAndNonRespawning` steuert die Leiste nur vom `Respawn=` des Schildtyps; der Gefechtskopf `Respawn` Timer-Modifikator, der ihn überschreiben kann, wird nicht gelesen.
-- Ein negativer Treffer auf einen Schild entfernt nicht den Parasiten (`ShieldClass.cpp` `ParasiteEatingMe` Arm des Angreifers).
+- Ein negativer Treffer auf einen Schild entfernt nicht den Parasiten (`ShieldClass.cpp` `ParasiteEatingMe` Zweig des Angreifers).
 - `BreakAnim`, `HitAnim`, `HitFlash*`, `IdleAnim*`, `Respawn.Anim` und die `BreakWeapon`/`Respawn.Weapon` Detonationen: Es wird keine Animation oder Selbstfeuer erzeugt.
 - `SelfHealing.EnabledBy` und `AllowTransfer`/`AllowTransfer.Convert` werden gelesen, aber nicht verbraucht.
 - Typkonvertierungs-/Bereitstellungstransfer (`SyncShieldToAnother`, `ConvertCheck`) und die Effekte des Gefechtskopfes `Shield.Break`, `Shield.BreakAnim`, `Shield.BreakWeapon`, `Shield.HitAnim`, `Shield.SkipHitAnim`, `Shield.HitFlash`, `Shield.AttachTypes`/`RemoveTypes` werden nicht portiert.

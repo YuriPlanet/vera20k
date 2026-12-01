@@ -94,12 +94,12 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `459C03` | BuildingClass_CanBeSelectedNow_MassSelectable | `10013CF0` | ported: `MassSelectable` band selection (`ObjectType::band_selectable`) |
 | `4A8FF5` | MapClass_CanBuildingTypeBePlacedHere_Ignore | `10014890` | portiert: Eine NoBaseNormal-Lieferung bedient weiterhin BuildOffAlly (`is_within_build_area`) |
 | `51E4ED` | InfantryClass_GetActionOnObject_EngineerRepairable | `10014850` | früher portiert |
-| `51FA82` | InfantryClass_GetActionOnCell_EngineerRepairable | `10014810` | nicht anwendbar: der Fogged-Building-Arm von What_Action_OnCell (0x51F953..0x51FAAB) ist nicht portiert |
+| `51FA82` | InfantryClass_GetActionOnCell_EngineerRepairable | `10014810` | nicht anwendbar: der Fogged-Building-Zweig von What_Action_OnCell (0x51F953..0x51FAAB) ist nicht portiert |
 | `709B4E` | TechnoClass_DrawPipscale_SkipSkipTiberium | `100148B0` | Rest: Speicherpips (ares-tiberium.md) |
 | `7376D9` | UnitClass_ReceivedRadioCommand_DockUnload_Facing | `10014970` | früher portiert |
 | `73DF66` | UnitClass_Mi_Unload_DockUnload_Facing | `10014910` | früher portiert |
 
-### Gebäude/Hooks.Foundation.cpp
+### Building/Hooks.Foundation.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -116,7 +116,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `6D50FB` | sub_6D5030_CustomFoundation | `100155C0` | früher portiert |
 | `6D5573` | sub_6D5030_CustomFoundation | `100155C0` | früher portiert |
 
-### Haus/Hooks.BasePlan.cpp
+### House/Hooks.BasePlan.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -133,7 +133,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `5D705E` | MPGameMode_SpawnBaseUnit_BaseUnit | `10023C80` | Äquivalent: Keine Basiseinheit überspringt den Bau (`scenario_bootstrap`) |
 | `688B37` | MPGameModeClass_CreateStartingUnits_B | `10023BF0` | nicht anwendbar: Generate_Random_Units läuft nur ohne Spielmodusobjekt (0x686937); VERA startet Scharmützelhäuser über den Modus |
 
-### Haus/Hooks.cpp
+### House/Hooks.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -162,7 +162,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `522D75` | InfantryClass_Slave_UnloadAt_Storage | `10024B60` | ported: `sim::ares_tiberium_storage` (ares-tiberium.md) |
 | `73E4A2` | UnitClass_Mi_Unload_Storage | `10024BC0` | ported: `sim::ares_tiberium_storage` (ares-tiberium.md) |
 
-### Haus/Haken.100.cpp
+### House/Hooks.100.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -208,7 +208,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `6FF008` | TechnoClass_Fire_FSW | `10024C00` | früher portiert (Firestorm-Kette) |
 | `6FF860` | TechnoClass_Fire_FSW | `10024C00` | früher portiert (Firestorm-Kette) |
 
-### Haus/Körper.cpp
+### House/Body.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -246,7 +246,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `72B690` | LoadScreenPal_Load | `1001E0E0` | früher portiert |
 | `752B70` | PlayTaunt | `1001E130` | früher portiert (File.Taunt) |
 
-### Infanterie/Hooks.MakeInf.cpp
+### Infantry/Hooks.MakeInf.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -265,7 +265,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `518B93` | InfantryClass_ReceiveDamage_Anims | `10025D20` | portiert: InfantryBrute Besitzer |
 | `6E232E` | ActionClass_PlayAnimAt | `10025C20` | portiert: TAction PlayAnimAt MakeInfantry Besitzer (`trigger_play_anim_at_waypoint`) |
 
-### Infanterie/Hooks.cpp
+### Infantry/Hooks.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -283,7 +283,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `51EB48` | InfantryClass_GetActionOnObject_IvanGrinder | `100254B0` | ported: a Crazy Ivan over an allied Grinder answers Grind (mission Eaten) unless the force-fire key is down (`context_order::ares_ivan_grinds`) |
 | `5201CC` | InfantryClass_UpdatePanic_ProneWater | `100256F0` | portiert: keine Panikneigung am Strand/Wasser (`infantry_fear_turn`) |
 
-### Infanterie/Hooks.Doggie.cpp
+### Infantry/Hooks.Doggie.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -292,7 +292,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `51F628` | InfantryClass_Guard_Doggie | `10025960` | Rest: Hundesitz auf Tiberium (ruhend: kein Retail `Doggie=yes`) |
 | `5200C1` | InfantryClass_UpdatePanic_Doggie | `10025B50` | Rest: Hundepanik auf Tiberium (ruhend) |
 
-### Infanterie/Haken.Saboteur.cpp
+### Infantry/Hooks.Saboteur.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|

@@ -36,5 +36,5 @@ Quelle: `src/Ext/BulletType/Body.cpp` und `src/Ext/Bullet/Hooks.cpp` (von secsom
 ## Reste
 
 - `TechnoClass_FireAngle_6FDA00_ApplyGravity` (`0x006FDAA6`): VERA20K portiert `TechnoClass` nicht virtuell `+0x2C8` (`0x006FDA00`), sodass diese Site keine eigene Schwerkraft behält.
-- `BuildingClass_Mission_Missile_ApplyGravity` (`0x0044D074`, `0x0044D264`, `0x0044D2AE`): Diese sitzen im Nicht-Silo-Arm von Mission_Missile, den VERA20K nicht portiert (`sim/world/techno_ai/building_missile.rs`).
+- `BuildingClass_Mission_Missile_ApplyGravity` (`0x0044D074`, `0x0044D264`, `0x0044D2AE`): Diese sitzen im Nicht-Silo-Zweig von Mission_Missile, den VERA20K nicht portiert (`sim/world/techno_ai/building_missile.rs`).
 - Ein `Gravity=`, das durch die Float-Analyse unendlich gemacht wird (z. B. `1e39`), gilt als nicht gesetzt. Phobos würde die Unendlichkeit durch seine x87-Arithmetik übertragen.

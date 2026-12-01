@@ -78,7 +78,7 @@ Status: **portiert**; **Präsentation** (Zeichnungen, Sounds, UI-Text: nicht por
 | `0x6B7D50` | `1005D0A0` | CountDockedSpawns zählt tote Knoten mit einem beendeten gestoppten Timer | Präsentation: Nur Pips, NoSpawnAlt und die digitale Anzeige lesen es |
 | `0x6E20D8` | `1005D150` | DestroyAttached übergibt einen Empfänger, der überlebt, anstatt eine Schleife zu durchlaufen | portiert: `trigger_runtime` Aktion 32 (abgedeckt durch `destroy_attached_*` Tests) |
 | `0x6F661D` | `1005D280` | Letzter Gesundheitspunkt rot für ein totes Gebäude | Präsentation |
-| `0x6F7561` | `1005C450` | InRanges planarer Arm für einen Flugzeugschützen (Vanille getesteter Flugzeugtyp) | ported: `in_range::direct_reaches` |
+| `0x6F7561` | `1005C450` | InRanges planarer Zweig für einen Flugzeugschützen (Vanille getesteter Flugzeugtyp) | ported: `in_range::direct_reaches` |
 | `0x6FA2C7` | `1005D330` | Fahrer eines offenen Transporters, nicht hinter Tieren gezogen | Präsentation |
 | `0x6FC339` | `1005D200` | Ein zeitlicher Schuss von einem Gunner OpenTopped-Transporter benötigt ein eigenes TemporalImUsing | portiert: `fire_error` T22 (kein Test: benötigt eine Fire-Query-Fixture) |
 | `0x6FCA30` | `1005D2B0` | DecloakToFire: Ein Passagier eines getarnten Transportmittels antwortet CLOAKED | portiert: `fire_error` T48 (kein Test) |

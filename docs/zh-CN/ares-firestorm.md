@@ -58,7 +58,7 @@ DamageToFirestormDamageCoefficient=0.0 ; drain frames lost per point of damage
 
 ## 不包括在内
 
-- RecalcZoneType 的构建分支仅在 SetFirestormState 的批处理中运行（`map::resolved_terrain::recalc_zone_type_with_buildings`，来自`Simulation::ares_firestorm_update_pathfinding`）。 VERA 的其他 Recalc 编写器（单元格上的覆盖更改、触发操作 40 的游戏场大小调整）单独获取地形输入，并且在风暴上升时放置或删除的部分将保持其单元格的类，直到下一次切换，其中原生的放置 Recalc 立即应用分支。效果：区域通过该部分连接，直到下一个切换；无论哪种方式，路径网格都会阻止它。频率：在火灾期间建造一个区域。
+- RecalcZoneType 的构建分支仅在 SetFirestormState 的批处理中运行（`map::resolved_terrain::recalc_zone_type_with_buildings`，来自`Simulation::ares_firestorm_update_pathfinding`）。 VERA 的其他 Recalc 写入器（单元格上的覆盖更改、触发操作 40 的游戏场大小调整）单独获取地形输入，并且在风暴上升时放置或删除的部分将保持其单元格的类，直到下一次切换，其中原生的放置 Recalc 立即应用分支。效果：区域通过该部分连接，直到下一个切换；无论哪种方式，路径网格都会阻止它。频率：在火灾期间建造一个区域。
 - 沟渠线（`IsTrench`，`IsLinkable` 的另一半）通过相同的线路建筑和放置阴影连接起来，并且沟渠穿越使居住者在相邻沟渠之间移动（[ares-building-hooks.md](ares-building-hooks.md)）。
 - `FirewallToggle` 网络事件 (`0x61`)：Ares 3.0 处理它（Networking_RespondToEvent `1006A540`，SetFirestormState 切换），但从不引发它（DLL 不包含引发者；恢复的 RaiseFirewallToggle 没有调用者），因此玩家操作也不会在那里产生它。
 - 低功率掉落和点击运行的科技树重新检查，本身仅适用于本地玩家的阵营； VERA 为每个人类控制的 House 运行它们。

@@ -57,7 +57,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 
 移植：在此链中移植。等效：VERA 已经这样做了；代码引用了钩子。不适用：不存在 VERA 对应项。 3.0 DLL 删除的挂钩未列出。
 
-### 构建/Hooks.cpp
+### Building/Hooks.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -99,7 +99,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `7376D9` | UnitClass_ReceivedRadioCommand_DockUnload_Facing | `10014970` | 较早移植 |
 | `73DF66` | UnitClass_Mi_Unload_DockUnload_Facing | `10014910` | 较早移植 |
 
-### 建筑/Hooks.Foundation.cpp
+### Building/Hooks.Foundation.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -116,7 +116,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `6D50FB` | sub_6D5030_CustomFoundation | `100155C0` | 较早移植 |
 | `6D5573` | sub_6D5030_CustomFoundation | `100155C0` | 较早移植 |
 
-### 阵营/Hooks.BasePlan.cpp
+### House/Hooks.BasePlan.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -162,7 +162,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `522D75` | InfantryClass_Slave_UnloadAt_Storage | `10024B60` | ported: `sim::ares_tiberium_storage` (ares-tiberium.md) |
 | `73E4A2` | UnitClass_Mi_Unload_Storage | `10024BC0` | ported: `sim::ares_tiberium_storage` (ares-tiberium.md) |
 
-### 阵营/挂钩.100.cpp
+### House/Hooks.100.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -208,7 +208,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `6FF008` | TechnoClass_Fire_FSW | `10024C00` | 较早移植（火风暴链） |
 | `6FF860` | TechnoClass_Fire_FSW | `10024C00` | 较早移植（火风暴链） |
 
-### 阵营/身体.cpp
+### House/Body.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -246,7 +246,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `72B690` | LoadScreenPal_Load | `1001E0E0` | 较早移植 |
 | `752B70` | 玩嘲讽 | `1001E130` | 先前移植（File.Taunt） |
 
-### 步兵/Hooks.MakeInf.cpp
+### Infantry/Hooks.MakeInf.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -265,7 +265,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `518B93` | InfantryClass_ReceiveDamage_Anims | `10025D20` | 移植：步兵野蛮所有者 |
 | `6E232E` | ActionClass_PlayAnimAt | `10025C20` | 移植：TAction PlayAnimAt MakeInfantry 所有者 (`trigger_play_anim_at_waypoint`) |
 
-### 步兵/Hooks.cpp
+### Infantry/Hooks.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -283,7 +283,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `51EB48` | InfantryClass_GetActionOnObject_IvanGrinder | `100254B0` | ported: a Crazy Ivan over an allied Grinder answers Grind (mission Eaten) unless the force-fire key is down (`context_order::ares_ivan_grinds`) |
 | `5201CC` | InfantryClass_UpdatePanic_ProneWater | `100256F0` | 移植：在海滩/水上不会出现恐慌 (`infantry_fear_turn`) |
 
-### 步兵/Hooks.Doggie.cpp
+### Infantry/Hooks.Doggie.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -292,7 +292,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `51F628` | InfantryClass_Guard_Doggie | `10025960` | 残留：小狗坐在泰矿上（休眠：无原版`Doggie=yes`） |
 | `5200C1` | InfantryClass_UpdatePanic_Doggie | `10025B50` | 残留物：小狗对泰矿的恐慌（休眠） |
 
-### 步兵/Hooks.Saboteur.cpp
+### Infantry/Hooks.Saboteur.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|

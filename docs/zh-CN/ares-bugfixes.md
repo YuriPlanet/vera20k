@@ -39,7 +39,7 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x472198` | `1005C6C0` | No mind-control link to a parasite in limbo | presentation |
 | `0x47243F` | `1005C680` | 被攻陷的电脑大楼排队守卫，无缘滚滚 | ported: `capture_manager::decide_unit_fate` |
 | `0x4748A0` | `1005CC40` | ReadPip 没有默认索引失真；整数值 | ported: `IniSection::read_pip` (`rules/ini_value.rs`); a negative integer keeps the current frame |
-| `0x4759D4` | `1005CD00` | WriteEdge 具有超出范围的边缘 | 不适用：INI 编写器 |
+| `0x4759D4` | `1005CD00` | WriteEdge 具有超出范围的边缘 | 不适用：INI 写入器 |
 | `0x47F9A4` | `1005C6F0` | 墙壁以主人的颜色绘制 | 介绍 |
 | `0x483BF1`, `0x565215` | `1006ADE0`, `1006AEC0` | A loaded save keeps its crates: CellClass::Load no longer clears a CRATE or WCRATE overlay (179, 242) and Map's no-init constructor no longer empties the crate slots (#895374, `Misc/Savegame.cpp`) | ported: `Simulation::restore_map_authority_after_user_load` skips `reset_crates_after_user_load` |
 | `0x48A4F9` | `1005D070` | 负伤害包根据强度选择爆炸 | ported: `detonation_anim::select_with_context` |
