@@ -606,8 +606,9 @@ impl Input {
                 if elapsed >= Duration::from_millis(4) {
                     self.last_stick_sample = now;
                     let dt = elapsed.as_secs_f64().min(0.05);
-                    position.x = (position.x + stick.0 * 850.0 * dt).clamp(0.0, 1279.0);
-                    position.y = (position.y + stick.1 * 850.0 * dt).clamp(0.0, 719.0);
+                    let speed = pointer_speed(held);
+                    position.x = (position.x + stick.0 * speed * dt).clamp(0.0, 1279.0);
+                    position.y = (position.y + stick.1 * speed * dt).clamp(0.0, 719.0);
                 }
             }
             if *position != self.position {
@@ -755,6 +756,21 @@ fn stick_axis(value: i32) -> f64 {
         0.0
     } else {
         axis.signum() * (axis.abs() - 0.15) / 0.85
+    }
+}
+
+/// `HidNpadButton_L`. Holding it doubles the pointer's speed for the coarse
+/// moves the stick is slow at; the camera keeps its own speed.
+const PAD_L: u64 = 1 << 6;
+
+/// Pixels per second the left stick sweeps the pointer at full deflection.
+const POINTER_SPEED: f64 = 850.0;
+
+fn pointer_speed(held: u64) -> f64 {
+    if held & PAD_L != 0 {
+        POINTER_SPEED * 1.8
+    } else {
+        POINTER_SPEED
     }
 }
 
@@ -1025,6 +1041,14 @@ fn keyboard_mapping(hid_key: u16) -> Option<(KeyCode, Key, KeyLocation)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn holding_l_speeds_the_pointer_up_without_touching_the_camera() {
+        assert_eq!(pointer_speed(0), POINTER_SPEED);
+        assert_eq!(pointer_speed(PAD_L), POINTER_SPEED * 1.8);
+        // The camera's own speed stays out of the pointer's.
+        assert_eq!(pointer_speed(1 << 7), POINTER_SPEED);
+    }
 
     #[derive(Default)]
     struct Devices {
