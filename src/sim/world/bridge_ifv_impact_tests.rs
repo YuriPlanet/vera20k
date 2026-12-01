@@ -164,8 +164,8 @@ fn native_ifv_bridge_impact_orders_live_selection_debris_ids_and_rng() {
             &mut world.metallic_debris,
             &rules,
         );
-        *world.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
-            world.resolved_terrain.as_ref().unwrap(),
+        *world.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+            world.map.resolved_terrain.as_ref().unwrap(),
             true,
             rules.bridge_rules.strength,
             serde_json::from_value(stock["size"].clone()).unwrap(),
@@ -242,9 +242,9 @@ fn native_ifv_bridge_impact_orders_live_selection_debris_ids_and_rng() {
             &mut world.lifecycle_test_events,
             &mut world.projectiles,
             &mut world.waves,
-            world.resolved_terrain.as_ref(),
-            &world.shared_cell_dummy,
-            world.smudge_grid.as_ref(),
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            world.map.smudge_grid.as_ref(),
             world.session.binary_frame(),
             stable_id,
             ProjectileSpawn {

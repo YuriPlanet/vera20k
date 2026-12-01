@@ -178,6 +178,7 @@ fn retained_table_changes_config_identity_for_the_same_current_source() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_he_uses_the_native_table_then_the_admitted_map_default() {
     let Some((root, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
         return;

@@ -109,6 +109,7 @@ fn ambient_action_matches_native_controller_writes_without_resetting_timer_or_ti
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_transylv_ambient_action_reaches_native_fade_and_large_flash_request() {
     let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;

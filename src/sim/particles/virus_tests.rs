@@ -35,8 +35,8 @@ fn check_fatal_virus_shot(
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         &rules,
     );
@@ -66,7 +66,7 @@ fn check_fatal_virus_shot(
             .filter(|p| p.type_id == gas)
             .count()
     };
-    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     for _ in 0..400 {
         if count(&sim) != 0 {
             break;
@@ -133,8 +133,8 @@ fn gas_damage_can_append_animal_death_particle_to_the_ticking_system() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         &rules,
     );
@@ -162,8 +162,8 @@ fn gas_damage_can_append_animal_death_particle_to_the_ticking_system() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         kind,
         glam::IVec3::new(c.x, c.y, c.z),
@@ -212,8 +212,8 @@ fn retail_gas_snapshot_retains_global_owner_motion_and_child_cleanup() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         &rules,
     );
@@ -227,8 +227,8 @@ fn retail_gas_snapshot_retains_global_owner_motion_and_child_cleanup() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         kind,
         glam::IVec3::new(3200, 3200, 0),
@@ -264,7 +264,7 @@ fn retail_gas_snapshot_retains_global_owner_motion_and_child_cleanup() {
     // Resolved terrain is an asset-derived cache, reinstalled by the normal
     // app loader after snapshot restoration. Supply the same flat arena here.
     restored.rebuild_caches_after_load(
-        (*sim.resolved_terrain).clone().unwrap(),
+        (*sim.map.resolved_terrain).clone().unwrap(),
         Default::default(),
         &rules,
     );
@@ -278,8 +278,8 @@ fn retail_gas_snapshot_retains_global_owner_motion_and_child_cleanup() {
         &mut restored.lifecycle_test_events,
         &mut restored.projectiles,
         &mut restored.waves,
-        restored.resolved_terrain.as_ref(),
-        restored.smudge_grid.as_ref(),
+        restored.map.resolved_terrain.as_ref(),
+        restored.map.smudge_grid.as_ref(),
         &mut restored.alpha_shapes,
         &rules
     ));

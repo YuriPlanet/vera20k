@@ -69,7 +69,7 @@ fn retail_ifv_retargets_its_turret_during_an_unfinished_turn() {
             .into_iter()
             .map(|payload| CommandEnvelope::new(owner, sim.session.tick() + 1, payload))
             .collect();
-        let grid = path_grid_snapshot(&sim.path_grid);
+        let grid = path_grid_snapshot(&sim.map.path_grid);
         let output = sim.advance_tick(&orders, Some(rules), grid.as_deref(), None, 67);
         assert!(output.frame_committed, "the ordinary frame advances");
         output
@@ -89,7 +89,7 @@ fn retail_ifv_retargets_its_turret_during_an_unfinished_turn() {
         &TargetKind::Entity(first),
         &sim.substrate.entities,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     )
     .unwrap();
     assert_eq!(
@@ -133,7 +133,7 @@ fn retail_ifv_retargets_its_turret_during_an_unfinished_turn() {
         &TargetKind::Entity(second),
         &sim.substrate.entities,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     )
     .unwrap();
     assert_ne!(expected, first_aim);
@@ -148,8 +148,8 @@ fn retail_ifv_retargets_its_turret_during_an_unfinished_turn() {
             alliances: &sim.house_alliances,
             active_wave_links: &sim.active_wave_links,
             houses: &sim.houses,
-            terrain: sim.resolved_terrain.as_ref(),
-            overlays: sim.overlay_grid.as_ref(),
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
             power_states: &sim.power_states,
             rules,
             fog: None,
@@ -336,7 +336,7 @@ fn save_load_round_trip_on_kill_tick() {
             e,
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &rules,
             &sim.interner,
             sim.session.binary_frame(),
@@ -366,7 +366,7 @@ fn save_load_round_trip_on_kill_tick() {
         &mut restored.terrain_objects,
         &mut restored.projectiles,
         &mut restored.waves,
-        restored.smudge_grid.as_ref(),
+        restored.map.smudge_grid.as_ref(),
     ); // the real post-deserialize step
     assert_eq!(
         restored.state_hash(),
@@ -462,6 +462,7 @@ fn gsi_08_03_homing_projectile_widens_the_fire_tolerance_to_0x1000() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn gsi_08_04_voxel_turret_building_needs_an_exact_match_then_snaps_within_one_rot_step() {
     // `BuildingClass::GetFireError @ 0x00448010`..`0x00448045` narrows the
     // tolerance to `0x0000` when `BuildingTypeClass+0x16C5` (`TurretAnimIsVoxel=`)
@@ -713,7 +714,7 @@ fn turret_cadence_matches_the_original() {
                 sim.substrate.entities.get(1).unwrap(),
                 &sim.substrate.entities,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &rules,
                 &sim.interner,
                 frame,

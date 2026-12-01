@@ -166,10 +166,10 @@ pub(crate) fn launch(
         &sim.substrate.raw_cell_occupation,
         &sim.substrate.entities,
         &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         sim.session.binary_frame(),
         (target_rx, target_ry),
     ) else {
@@ -237,10 +237,10 @@ pub(super) fn ares_launch(
         &sim.substrate.raw_cell_occupation,
         &sim.substrate.entities,
         &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         sim.session.binary_frame(),
         target,
     ) else {
@@ -508,9 +508,10 @@ pub(super) fn send_planes(
     {
         return false;
     }
-    let plane = sim.with_object_placement_scope(|sim| {
-        sim.construct_object_limbo_at_height(plane_type, owner, 0, 0, 0, 0, rules, frame_effects)
-    });
+    let placement_bracket = sim.object_placement_scope.open();
+    let plane =
+        sim.construct_object_limbo_at_height(plane_type, owner, 0, 0, 0, 0, rules, frame_effects);
+    sim.object_placement_scope.close(placement_bracket);
     let Some(plane) = plane else {
         return false;
     };
@@ -526,7 +527,7 @@ pub(super) fn send_planes(
     let edge = Edge::authored_or_waypoint(authored, waypoint);
     let Some(cell) = find_paradrop_edge_cell(
         sim.playfield_bounds(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         edge,
         &mut sim.scenario_rng,
     ) else {
@@ -554,18 +555,18 @@ pub(super) fn send_planes(
     } else {
         0
     };
-    let placed = sim.with_object_placement_scope(|sim| {
-        sim.reveal_constructed_object_at_height(
-            plane,
-            cell.0,
-            cell.1,
-            facing as u8,
-            0,
-            PlacementEvidence::MarkSucceeded,
-            rules,
-            frame_effects,
-        )
-    });
+    let bracket = sim.object_placement_scope.open();
+    let placed = sim.reveal_constructed_object_at_height(
+        plane,
+        cell.0,
+        cell.1,
+        facing as u8,
+        0,
+        PlacementEvidence::MarkSucceeded,
+        rules,
+        frame_effects,
+    );
+    sim.object_placement_scope.close(bracket);
     if placed.is_none() && !payload.is_ares() {
         let _ = sim.discard_constructed_limbo(plane, rules, frame_effects);
         return false;

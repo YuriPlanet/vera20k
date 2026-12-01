@@ -185,10 +185,10 @@ fn supplied_world(
     // Native supplies no IsoTile registrations or TMPs. Mark's Recalc47D2B0
     // therefore takes the Clear fallback through the selected retail rules.
     crate::map::resolved_terrain::install_no_registered_tiles_test_catalog(
-        sim.resolved_terrain.as_mut().unwrap(),
+        sim.map.resolved_terrain.as_mut().unwrap(),
         terrain_rules,
     );
-    *sim.overlay_grid = Some(OverlayGrid::new(allocation.0, allocation.1));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(allocation.0, allocation.1));
     let land = signed(&world["default_land_type"]) as u8;
     let semantics = terrain_rules
         .semantics_for_land_type(land)
@@ -196,6 +196,7 @@ fn supplied_world(
     for y in 0..allocation.1 {
         for x in 0..allocation.0 {
             let terrain = sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .unwrap()
@@ -215,6 +216,7 @@ fn supplied_world(
             .semantics_for_land_type(land)
             .expect("native override land has selected retail semantics");
         let terrain = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -342,11 +344,11 @@ fn supplied_world(
         &sim.fog,
         &mut sim.lifecycle_test_events,
         &mut sim.houses,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.overlay_grid,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.overlay_grid,
         &mut sim.power_states,
         &sim.trigger_runtime,
         id,
@@ -782,10 +784,10 @@ fn execute_step(
                 &sim.terrain_objects,
                 &mut sim.scenario_rng,
                 &sim.houses,
-                sim.zone_grid.as_ref(),
-                &sim.path_grid,
-                &sim.resolved_terrain,
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                &sim.map.path_grid,
+                &sim.map.resolved_terrain,
+                sim.map.overlay_grid.as_ref(),
                 sim.session.binary_frame(),
                 actor,
                 request,
@@ -956,6 +958,7 @@ fn stock_shad_state1_scatter_publishes_before_following_translate() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_shad_arrival_free_slot_and_stop_match_complete_native_histories() {
     let Some(retail) = retail_battle_rules_for_map("XMP03T4.MAP") else {
         return;
@@ -980,6 +983,7 @@ fn stock_shad_arrival_free_slot_and_stop_match_complete_native_histories() {
 /// handler before two complete Process calls. They do not demonstrate that a
 /// full scenario/object turn produces each retained prestate.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retained_shad_state1_state3_and_water_landing_match_native_callbacks() {
     let Some(retail) = retail_battle_rules_for_map("XMP03T4.MAP") else {
         return;
@@ -1005,6 +1009,7 @@ fn retained_shad_state1_state3_and_water_landing_match_native_callbacks() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_scatter_result_survives_snapshot_and_continues_through_touchdown() {
     let Some(retail) = retail_battle_rules_for_map("XMP03T4.MAP") else {
         return;
@@ -1041,8 +1046,8 @@ fn native_scatter_result_survives_snapshot_and_continues_through_touchdown() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
     let native_seed0_hex =
@@ -1087,12 +1092,12 @@ fn native_scatter_result_survives_snapshot_and_continues_through_touchdown() {
     rebuild_caches_after_load(
         &mut restored.interner,
         &restored.terrain_objects,
-        &mut restored.resolved_terrain,
-        &restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &restored.map.shared_cell_dummy,
         &mut restored.bridge_explosions,
         &mut restored.metallic_debris,
         &mut restored.terrain_speed_config,
-        sim.resolved_terrain.as_ref().unwrap().clone(),
+        sim.map.resolved_terrain.as_ref().unwrap().clone(),
         (*sim.terrain_speed_config).clone(),
         &retail.rules,
     );

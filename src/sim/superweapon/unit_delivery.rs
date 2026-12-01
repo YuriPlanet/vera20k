@@ -278,7 +278,7 @@ fn apply(
     // Source: Ares 4f1d9299, src/Misc/SWTypes/UnitDelivery.cpp.
     if let Some(sound) = request.activation_sound.as_ref() {
         let ground = crate::sim::projectile::cell_ground_coord(
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             request.cell.0,
             request.cell.1,
         );
@@ -391,10 +391,10 @@ fn place(
             &sim.substrate.raw_cell_occupation,
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             anchor,
             NearbyArgs {
@@ -422,9 +422,9 @@ fn place(
     // the DirType (GetCellIndex & 7) << 5: the index (Y << 9) + X keeps X's
     // low three bits (Cell+0x24). A refused Put UnInits the payload.
     let placed = cell.is_some_and(|cell| {
-        let [x, y, z] = super::deck_coords(sim.resolved_terrain.as_ref(), cell);
+        let [x, y, z] = super::deck_coords(sim.map.resolved_terrain.as_ref(), cell);
         let on_bridge = super::cell_grid::cell_has_bridge_flag(
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             cell.0 as i16,
             cell.1 as i16,
         );

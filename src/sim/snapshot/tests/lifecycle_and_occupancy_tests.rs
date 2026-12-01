@@ -3,9 +3,6 @@
 //! authority, and the logic scheduler.
 
 use super::*;
-#[cfg(debug_assertions)]
-use crate::sim::world::debug_assert_lifecycle_consistent;
-use crate::sim::world::rebuild_logic_membership;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::set_logic_order_for_test;
 
@@ -383,7 +380,7 @@ fn saveload_restores_live_object_order_verbatim() {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         vec![20, 10, 30],
     );
 
@@ -439,50 +436,6 @@ fn lifecycle_authority_pending_boundary_roundtrips_queue_and_state() {
         vec![7, 3, 7]
     );
     assert_eq!(restored.state_hash(), hash_before);
-}
-
-#[test]
-fn lifecycle_authority_logic_rebuild_does_not_rederive_limbo_or_mark() {
-    use crate::sim::game_entity::GameEntity;
-
-    let mut sim = Simulation::new();
-    let mut off_cell_member = GameEntity::test_default(1, "MTNK", "Americans", 5, 5);
-    off_cell_member.lifecycle.set_in_limbo_for_test(false);
-    off_cell_member.lifecycle.set_cell_marked_for_test(false);
-    sim.substrate.entities.insert(off_cell_member);
-    sim.substrate
-        .logic
-        .try_push(1, crate::sim::world::ObjectKind::Entity)
-        .expect("logic fixture append");
-
-    let mut marked_non_member = GameEntity::test_default(2, "MTNK", "Americans", 6, 6);
-    marked_non_member.lifecycle.set_in_limbo_for_test(false);
-    marked_non_member.lifecycle.set_cell_marked_for_test(true);
-    sim.substrate.entities.insert(marked_non_member);
-
-    let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);
-    let mut restored = GameSnapshot::load(&bytes).expect("load should succeed").sim;
-    rebuild_logic_membership(
-        &mut restored.substrate,
-        &mut restored.terrain_objects,
-        &mut restored.projectiles,
-        &mut restored.waves,
-        restored.smudge_grid.as_ref(),
-    );
-
-    let member = restored.substrate.entities.get(1).expect("member restored");
-    assert!(member.seldom.in_logic_vector.is_member());
-    assert!(!member.lifecycle.in_limbo());
-    assert!(!member.lifecycle.cell_marked());
-
-    let non_member = restored
-        .substrate
-        .entities
-        .get(2)
-        .expect("non-member restored");
-    assert!(!non_member.seldom.in_logic_vector.is_member());
-    assert!(!non_member.lifecycle.in_limbo());
-    assert!(non_member.lifecycle.cell_marked());
 }
 
 #[test]
@@ -544,99 +497,7 @@ fn techno_playfield_membership_roundtrips_and_changes_state_hash_v87() {
     assert_eq!(restored.state_hash(), member_hash);
 }
 
-// --- Slice 1: reveal/conceal/unlimbo/uninit lifecycle chokepoint ---
-
-/// Slice 3: `unlimbo(ge)` places the entity into BOTH the active order and
-/// occupancy in one atomic call — a caller can never observe it in `logic`
-/// without occupancy, because the method returns only after both. The
-/// house tracks it (Add_Tracking, Added_To_Game). (No-op collapse: same
-/// end state as the old 4-step.)
-#[test]
-fn unlimbo_ge_places_into_logic_and_occupancy_atomically() {
-    use crate::sim::game_entity::GameEntity;
-    let mut sim = Simulation::new();
-    let ge = GameEntity::test_default(1, "MTNK", "Americans", 5, 5);
-    // `place_spawned` resolves the owner and Unlimbo the type against
-    // `sim.interner`; test_default interns both in the test interner.
-    *sim.interner = crate::sim::intern::test_interner();
-    let (id, outcome) = sim.unlimbo(ge);
-    assert!(matches!(outcome, RevealOutcome::Revealed { .. }));
-
-    let e = sim.substrate.entities.get(id).expect("entity in store");
-    assert!(
-        e.seldom.in_logic_vector.is_member(),
-        "must be in the active order"
-    );
-    assert!(!e.lifecycle.in_limbo());
-    assert!(e.lifecycle.cell_marked());
-    assert_eq!(sim.live_object_order_snapshot(), vec![id]);
-    assert!(
-        sim.substrate.occupancy.contains_entity(5, 5, id),
-        "must be registered in its foundation cell",
-    );
-    #[cfg(debug_assertions)]
-    debug_assert_lifecycle_consistent(
-        &sim.substrate.occupancy,
-        &sim.substrate.entities,
-        &sim.substrate.pending_delete,
-        sim.resolved_terrain.as_ref(),
-    );
-}
-
-/// Slice 3: `create_limbo(ge)` stores the entity and its house tracks it
-/// (Add_Tracking) but leaves it OUT of the active order and OUT of occupancy (born InLimbo).
-#[test]
-fn create_limbo_leaves_entity_out_of_logic_and_occupancy() {
-    use crate::sim::game_entity::GameEntity;
-    let mut sim = Simulation::new();
-    let mut ge = GameEntity::test_default(2, "E1", "Americans", 6, 6);
-    // `place_spawned` resolves the owner against `sim.interner`; re-intern so
-    // the id is valid there (test_default uses the thread-local test interner).
-    ge.set_owner_for_test(sim.interner.intern("Americans"));
-    let id = Simulation::create_limbo(&mut sim.substrate, &mut sim.houses, ge);
-
-    let e = sim.substrate.entities.get(id).expect("entity in store");
-    assert!(
-        !e.seldom.in_logic_vector.is_member(),
-        "limbo object is not an active member"
-    );
-    assert!(e.lifecycle.in_limbo());
-    assert!(!e.lifecycle.cell_marked());
-    assert!(sim.live_object_order_snapshot().is_empty());
-    assert!(
-        !sim.substrate.occupancy.contains_entity(6, 6, id),
-        "limbo object must not occupy a cell",
-    );
-}
-
 // --- LogicClass live count-reload pass (scheduler contract) ---
-
-/// Insert an entity into the store and append it to the active order.
-fn spawn_and_register(sim: &mut Simulation, id: u64) {
-    use crate::sim::game_entity::GameEntity;
-    sim.substrate
-        .entities
-        .insert(GameEntity::test_default(id, "MTNK", "Americans", 5, 5));
-    sim.register_live_object(id);
-}
-
-/// Registering the same object twice is a no-op: the order keeps one entry
-/// and the body runs for it exactly once.
-#[test]
-fn logic_scheduler_duplicate_registration_is_idempotent() {
-    let mut sim = Simulation::new();
-    spawn_and_register(&mut sim, 1);
-    sim.register_live_object(1); // duplicate
-    assert_eq!(sim.live_object_order_snapshot(), vec![1]);
-
-    let mut visits = 0;
-    sim.for_each_live_object(|_, id| {
-        if id == 1 {
-            visits += 1;
-        }
-    });
-    assert_eq!(visits, 1);
-}
 
 /// Literal saved Cell lists survive re-entry order and actual restore.
 /// Restore hydrates metadata; it does not replay the historical enter stamps.

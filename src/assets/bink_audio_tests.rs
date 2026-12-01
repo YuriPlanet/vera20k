@@ -81,6 +81,7 @@ fn retail_final_packet_plays_only_its_declared_audio() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_stereo_and_mono_headers_and_packets_match_ffmpeg() {
     let Some(archive) = retail_movie_archive() else {
         return;

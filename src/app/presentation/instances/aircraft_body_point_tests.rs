@@ -4,6 +4,7 @@ use crate::sim::command::{Command, CommandEnvelope};
 
 /// Original Fly4CF830, composed by Aircraft414613 and Foot4DAF6D.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_harrier_move_bobs_only_its_body_at_the_committed_draw_frame() {
     let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art() else {
         return;

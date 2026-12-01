@@ -13,6 +13,7 @@ use super::ruleset::RuleSet;
 use serde_json::{Value, json};
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn infantry_disguise_defaults_use_retained_native_scalar_reads_and_retail_layers() {
     let mut layers = RulesLayerStack::new(IniFile::from_str(
         "[General]\nAlliedDisguise=A\nSovietDisguise=B\nThirdDisguise=C\n",
@@ -339,6 +340,7 @@ fn mirage_list_identity_and_signed_delay_match_original_layer_controls() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn physical_retail_mgtk_disguise_rules_match_original_root_reader() {
     let Some(raw) = super::retail_ini_fixture::retail_ini_bytes("rulesmd.ini") else {
         return;
@@ -355,20 +357,4 @@ fn physical_retail_mgtk_disguise_rules_match_original_root_reader() {
         .expect("physical retail rules and fixed ART");
     let rules = RuleSet::from_processed_rules(&processed).unwrap();
     assert_reader_state(&rules, &root["after"], "physical RULESMD.INI");
-}
-
-#[test]
-#[ignore = "slow; run when changing what it covers"]
-fn physical_retail_mgtk_disguise_rules_match_original_battle_scenario() {
-    let Some(retail) = super::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP") else {
-        return;
-    };
-    let native = corpus();
-    let scenario = native["retail"]["layers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|source| source["file"] == "XMP03T4.MAP")
-        .unwrap();
-    assert_reader_state(&retail.rules, &scenario["after"], "physical Battle/Anytown");
 }

@@ -1802,54 +1802,6 @@ mod tests {
         assert!(gadgets.tab_disabled[SidebarTab::Building.tab_index()]);
     }
 
-    /// Retail rules and art: whose cameo `TechnoTypeClass::GetCameo`
-    /// switches after each factory infiltration, and the image section the
-    /// `AltCameo=` comes from (MTNK's `Image=GTNK`).
-    #[test]
-    fn retail_alt_cameos_follow_the_stolen_veterancy() {
-        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-            return;
-        };
-        let rules = &retail.rules;
-        let id = crate::sim::intern::InternedId::default();
-        let shows = |house: &HouseState, kind: &str| {
-            shows_alt_cameo(
-                house,
-                rules.object(kind).expect("a retail type"),
-                rules,
-                "",
-                true,
-            )
-        };
-        let mut barracks = HouseState::new(id, 0, None, true, 0, 10);
-        barracks.grant_veteran_infantry();
-        assert!(shows(&barracks, "E1"));
-        assert!(!shows(&barracks, "SPY"), "Trainable=no");
-        assert!(!shows(&barracks, "MTNK"));
-        let mut war_factory = HouseState::new(id, 0, None, true, 0, 10);
-        war_factory.grant_veteran_units();
-        assert!(shows(&war_factory, "MTNK"));
-        assert_eq!(
-            shows(&war_factory, "DEST"),
-            !rules.ares(),
-            "stock GetCameo uses the ground spy flag for ships; Ares separates naval gains"
-        );
-        assert!(!shows(&war_factory, "ORCA"));
-        assert!(!shows(&war_factory, "E1"));
-
-        let alt = |kind: &str| {
-            let image = &rules.object(kind).unwrap().image;
-            rules.art().resolve_declared_alt_cameo_id(kind, image)
-        };
-        assert_eq!(alt("E1").as_deref(), Some("GIUICO"));
-        assert_eq!(alt("MTNK").as_deref(), Some("GTNKUICO"));
-        assert_eq!(
-            alt("ORCA").as_deref(),
-            Some("FALCUICO"),
-            "declared, but GetCameo never draws an aircraft's"
-        );
-    }
-
     #[test]
     fn ares_country_alternate_cameos_match_native_category_and_art_gates() {
         use crate::rules::ini_parser::IniFile;

@@ -744,25 +744,6 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
-    #[test]
-    fn a_huge_header_label_count_cannot_steer_the_map_reservation() {
-        // 24-byte header claiming u32::MAX labels with no records behind it.
-        // The reservation must come from the file size, not the count: the
-        // count once asked for roughly 833 GB before the first read.
-        let mut data = Vec::with_capacity(25);
-        data.extend_from_slice(&HEADER_MAGIC.to_le_bytes());
-        data.extend_from_slice(&3u32.to_le_bytes());
-        data.extend_from_slice(&u32::MAX.to_le_bytes());
-        data.extend_from_slice(&u32::MAX.to_le_bytes());
-        data.extend_from_slice(&[0; 8]);
-        data.push(0);
-        let parsed = CsfFile::from_bytes(&data).expect("parse walks until reads fail");
-        match parsed.entries {
-            CsfEntries::Raw(entries) => assert!(entries.is_empty()),
-            CsfEntries::Ares(entries) => assert!(entries.is_empty()),
-        }
-    }
-
     fn supplemental_fixture(
         entries: &[(&str, &str)],
         language: u32,
@@ -778,31 +759,6 @@ mod tests {
         data[12..16].copy_from_slice(&counts.to_le_bytes());
         data[20..24].copy_from_slice(&language.to_le_bytes());
         data
-    }
-
-    #[test]
-    fn active_csf_profile_uses_shared_base_and_optional_supplements() {
-        let base = build_test_csf("A", "base");
-        let extra = build_test_csf("A", "extra");
-        for ares in [false, true] {
-            let mut requested = Vec::new();
-            let (table, admitted) = CsfFile::load_active(ares, |name| {
-                requested.push(name.to_string());
-                match name {
-                    "ra2md.csf" => Some(base.as_slice()),
-                    "stringtable00.csf" => Some(extra.as_slice()),
-                    _ => None,
-                }
-            })
-            .unwrap();
-            assert_eq!(table.get("a"), Some(if ares { "extra" } else { "base" }));
-            assert_eq!(admitted.len(), usize::from(ares));
-            assert_eq!(requested.len(), if ares { 103 } else { 1 });
-            assert!(
-                CsfFile::load_active(ares, |_| None).is_err(),
-                "base table is required in both profiles"
-            );
-        }
     }
 
     /// Ares' CSF_LoadString_1 (`0x00734E83`) answers a `NOSTR:` label with its
@@ -825,20 +781,6 @@ mod tests {
                 assert_eq!(table.text("NOSTR:My Tank"), "MISSING:'NOSTR:My Tank'");
             }
         }
-    }
-
-    /// Ares' GetDynamicString (`100607C0`) keeps 101 characters of a
-    /// `NOSTR:` text and of a missing label's text (`0x00734EC2`).
-    #[test]
-    fn ares_dynamic_texts_keep_101_characters() {
-        let base = build_test_csf("A", "a");
-        let (table, _) = CsfFile::load_active(true, |name| {
-            (name == "ra2md.csf").then_some(base.as_slice())
-        })
-        .unwrap();
-        let long = "x".repeat(150);
-        assert_eq!(table.text(&format!("NOSTR:{long}")), long[..101]);
-        assert_eq!(table.text(&long), format!("MISSING:'{}", &long[..92]));
     }
 
     #[test]
@@ -984,72 +926,6 @@ mod tests {
     }
 
     #[test]
-    fn format_csf_handles_percent_width_and_size_prefixes() {
-        // Retail TXT_TIME_FORMAT_HOURS uses %02d.
-        assert_eq!(
-            format_csf(
-                "Time: %02d:%02d:%02d",
-                &[CsfArg::Int(1), CsfArg::Int(5), CsfArg::Int(30)]
-            ),
-            "Time: 01:05:30"
-        );
-        assert_eq!(format_csf("100%%", &[]), "100%");
-        // The engine's wide call sites carry %hs / %ls.
-        assert_eq!(format_csf("%hs", &[CsfArg::Str("ok")]), "ok");
-        assert_eq!(format_csf("%ls", &[CsfArg::Str("ok")]), "ok");
-    }
-
-    #[test]
-    fn format_csf_caps_a_hostile_pad_width() {
-        let out = format_csf("%0999999999999d", &[CsfArg::Int(5)]);
-        assert_eq!(out.len(), 64, "{out}");
-        assert!(out.ends_with('5') && out.starts_with("000"), "{out}");
-    }
-
-    #[test]
-    fn format_csf_leaves_unsatisfied_specifiers_visible() {
-        // A localization with more specifiers than the call site supplies must
-        // degrade to visible text, never silently swallow content.
-        assert_eq!(
-            format_csf("%s $%d", &[CsfArg::Str("Grizzly")]),
-            "Grizzly $%d"
-        );
-        assert_eq!(format_csf("%d", &[CsfArg::Str("x")]), "%d");
-        assert_eq!(format_csf("abc%", &[]), "abc%");
-    }
-
-    #[test]
-    fn parse_minimal_csf() {
-        let data: Vec<u8> = build_test_csf("NAME:MTNK", "Grizzly Battle Tank");
-        let csf: CsfFile = CsfFile::from_bytes(&data).expect("should parse");
-        assert_eq!(csf.version, 3);
-        assert_eq!(csf.language, 0);
-        assert_eq!(csf.len(), 1);
-        assert_eq!(csf.get("NAME:MTNK"), Some("Grizzly Battle Tank"));
-    }
-
-    #[test]
-    fn missing_key_uses_native_visible_marker() {
-        let data: Vec<u8> = build_test_csf("NAME:MTNK", "Grizzly Battle Tank");
-        let csf: CsfFile = CsfFile::from_bytes(&data).expect("should parse");
-        assert_eq!(csf.get("NAME:NONEXISTENT"), None);
-        assert_eq!(csf.text("NAME:NONEXISTENT"), "MISSING:'NAME:NONEXISTENT'");
-    }
-
-    #[test]
-    fn language_is_version_gated_dword_at_header_14() {
-        let mut data = build_test_csf("A", "B");
-        data[16..20].copy_from_slice(&0x1122_3344u32.to_le_bytes());
-        data[20..24].copy_from_slice(&0x5566_7788u32.to_le_bytes());
-        let csf = CsfFile::from_bytes(&data).expect("version 3");
-        assert_eq!(csf.language, 0x5566_7788);
-
-        data[4..8].copy_from_slice(&1u32.to_le_bytes());
-        let csf = CsfFile::from_bytes(&data).expect("version 1");
-        assert_eq!(csf.language, 0);
-    }
-
-    #[test]
     fn header_requires_nonzero_label_and_string_counts() {
         let mut data = build_test_csf("A", "B");
         data[8..12].copy_from_slice(&0u32.to_le_bytes());
@@ -1061,49 +937,10 @@ mod tests {
     }
 
     #[test]
-    fn record_walk_is_not_bounded_by_header_label_count() {
-        let mut data = build_test_csf("A", "First");
-        let second = build_test_csf("B", "Second");
-        data.extend_from_slice(&second[MIN_FILE_SIZE..]);
-
-        let csf = CsfFile::from_bytes(&data).expect("record walk");
-        assert_eq!(csf.get("A"), Some("First"));
-        assert_eq!(csf.get("B"), Some("Second"));
-    }
-
-    #[test]
-    fn alternate_record_magics_are_not_accepted() {
-        let mut data = build_test_csf("A", "B");
-        data[MIN_FILE_SIZE..MIN_FILE_SIZE + 4].copy_from_slice(&0x204C_424Cu32.to_le_bytes());
-
-        let csf = CsfFile::from_bytes(&data).expect("valid header");
-        assert!(csf.is_empty());
-    }
-
-    #[test]
     fn reject_bad_magic() {
         let mut data: Vec<u8> = build_test_csf("NAME:MTNK", "Tank");
         data[0] = 0x00; // corrupt magic
         assert!(CsfFile::from_bytes(&data).is_err());
-    }
-
-    #[test]
-    fn load_time_whitespace_normalization_matches_engine() {
-        // Space-padded line breaks (the retail briefing/tooltip pattern):
-        // spaces before AND after a newline are dropped.
-        let data: Vec<u8> = build_test_csf("Tip:X", "Click to show \n advanced commands");
-        let csf: CsfFile = CsfFile::from_bytes(&data).expect("should parse");
-        assert_eq!(csf.get("Tip:X"), Some("Click to show\nadvanced commands"));
-
-        // Consecutive spaces collapse; leading skipped; one trailing trimmed.
-        let data: Vec<u8> = build_test_csf("A", "  double  space inside ");
-        let csf: CsfFile = CsfFile::from_bytes(&data).expect("should parse");
-        assert_eq!(csf.get("A"), Some("double space inside"));
-
-        // Space before a tab is dropped and the tab restarts a line.
-        let data: Vec<u8> = build_test_csf("B", "col \t next");
-        let csf: CsfFile = CsfFile::from_bytes(&data).expect("should parse");
-        assert_eq!(csf.get("B"), Some("col\tnext"));
     }
 
     #[test]

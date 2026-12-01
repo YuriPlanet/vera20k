@@ -22,8 +22,10 @@
 const CRC32_POLYNOMIAL: u32 = 0xEDB88320;
 
 /// Precomputed CRC-32 lookup table (256 entries).
-/// Generated at compile time from the IEEE polynomial.
-const CRC32_TABLE: [u32; 256] = {
+/// Generated at compile time from the IEEE polynomial. A `static`, not a
+/// `const`: unoptimized builds copy a `const` array for each index into it,
+/// and every INI key lookup runs this table (`rules::ini_parser`).
+static CRC32_TABLE: [u32; 256] = {
     let mut table: [u32; 256] = [0u32; 256];
     let mut i: usize = 0;
     while i < 256 {
@@ -66,16 +68,12 @@ pub fn mix_hash(name: &str) -> i32 {
 /// `CRCEngine::operator()` @ `0x004A1DE0` over raw bytes: CRC-32 of the
 /// Westwood-padded data, no case folding. INI section lookups hash names
 /// with it; MIX IDs are this over the uppercased filename.
-pub fn crc_engine(data: &[u8]) -> u32 {
-    crc32(&westwood_pad(data))
-}
-
-/// Apply Westwood's filename padding scheme before CRC-32 computation.
 ///
-/// Pads the input to a 4-byte boundary. If already aligned, no padding.
-/// Otherwise appends: [residue_byte, fill_char, fill_char, ...]
-/// where residue_byte = length % 4, and fill_char = byte at the
-/// last 4-byte-aligned position.
+/// Westwood's padding takes the input to a 4-byte boundary. If already
+/// aligned, no padding. Otherwise it appends `[residue_byte, fill_char, ...]`,
+/// where residue_byte = length % 4 and fill_char = the byte at the last
+/// 4-byte-aligned position. The padding bytes go through the CRC after the
+/// data, without a padded copy: readers hash a key per INI lookup.
 ///
 /// ## Example: "RULES.INI" (9 bytes)
 /// ```text
@@ -84,30 +82,21 @@ pub fn crc_engine(data: &[u8]) -> u32 {
 /// Fill char: byte at position 8 = 'I'
 /// Padded:    R  U  L  E  S  .  I  N  I  0x01  I  I
 /// ```
-fn westwood_pad(data: &[u8]) -> Vec<u8> {
-    let len: usize = data.len();
-    let residue: usize = len % 4;
-
-    if residue == 0 {
-        return data.to_vec();
+pub fn crc_engine(data: &[u8]) -> u32 {
+    let mut crc = crc32_update(0xFFFF_FFFF, data);
+    let residue = data.len() % 4;
+    if residue != 0 {
+        let fill_char = data[data.len() - residue];
+        // The first padding byte is the residue value (1, 2, or 3), the rest
+        // copies of the byte at the rounded position.
+        crc = crc32_update(crc, &[residue as u8]);
+        let mut padded = residue + 1;
+        while padded < 4 {
+            crc = crc32_update(crc, &[fill_char]);
+            padded += 1;
+        }
     }
-
-    let padding_count: usize = 4 - residue;
-    let rounded_pos: usize = len - residue;
-    let fill_char: u8 = data[rounded_pos];
-
-    let mut padded: Vec<u8> = Vec::with_capacity(len + padding_count);
-    padded.extend_from_slice(data);
-
-    // First padding byte is the residue value (1, 2, or 3).
-    padded.push(residue as u8);
-
-    // Remaining padding bytes are copies of char at the rounded position.
-    for _ in 1..padding_count {
-        padded.push(fill_char);
-    }
-
-    padded
+    !crc
 }
 
 /// Compute the MIX file ID using the old Westwood hash (TD/RA1 archives).
@@ -140,12 +129,20 @@ pub fn westwood_hash(name: &str) -> i32 {
 /// Standard algorithm: init with 0xFFFFFFFF, XOR each byte through
 /// the lookup table, final XOR with 0xFFFFFFFF.
 pub fn crc32(data: &[u8]) -> u32 {
-    let mut crc: u32 = 0xFFFFFFFF;
-    for &byte in data {
-        let index: usize = ((crc ^ byte as u32) & 0xFF) as usize;
+    !crc32_update(0xFFFF_FFFF, data)
+}
+
+/// The CRC-32 register after `data`, without the final XOR.
+fn crc32_update(mut crc: u32, data: &[u8]) -> u32 {
+    // An index loop: unoptimized builds call a slice iterator's `next` for
+    // each byte.
+    let mut at = 0;
+    while at < data.len() {
+        let index: usize = ((crc ^ data[at] as u32) & 0xFF) as usize;
         crc = (crc >> 8) ^ CRC32_TABLE[index];
+        at += 1;
     }
-    crc ^ 0xFFFFFFFF
+    crc
 }
 
 #[cfg(all(test, tests_assets))]
@@ -173,26 +170,14 @@ mod tests {
     }
 
     #[test]
-    fn test_padding_for_9_chars() {
-        // "RULES.INI" = 9 chars → padded to 12.
-        // Residue=1, fill='I' (char at pos 8).
-        // Padded: R U L E S . I N I 0x01 I I
-        let input: Vec<u8> = b"RULES.INI".to_vec();
-        let padded: Vec<u8> = westwood_pad(&input);
-        assert_eq!(padded.len(), 12);
-        assert_eq!(padded[9], 0x01); // residue byte
-        assert_eq!(padded[10], b'I'); // fill char
-        assert_eq!(padded[11], b'I'); // fill char
-    }
-
-    #[test]
-    fn test_padding_for_11_chars() {
-        // "CONQUER.MIX" = 11 chars → padded to 12.
-        // Residue=3, fill='M' (char at pos 8).
-        // Padded: C O N Q U E R . M I X 0x03
-        let input: Vec<u8> = b"CONQUER.MIX".to_vec();
-        let padded: Vec<u8> = westwood_pad(&input);
-        assert_eq!(padded.len(), 12);
-        assert_eq!(padded[11], 0x03); // residue byte (only 1 pad byte needed)
+    fn crc_engine_hashes_the_padding_after_the_data() {
+        // Residue 1, fill 'I' (char at pos 8): R U L E S . I N I 0x01 I I.
+        assert_eq!(crc_engine(b"RULES.INI"), crc32(b"RULES.INI\x01II"));
+        // Residue 2, fill 'A': A B 0x02 A.
+        assert_eq!(crc_engine(b"AB"), crc32(b"AB\x02A"));
+        // Residue 3: C O N Q U E R . M I X 0x03, no fill char.
+        assert_eq!(crc_engine(b"CONQUER.MIX"), crc32(b"CONQUER.MIX\x03"));
+        // Already aligned: no padding.
+        assert_eq!(crc_engine(b"SNOW.MIX"), crc32(b"SNOW.MIX"));
     }
 }

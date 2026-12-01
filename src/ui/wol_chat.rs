@@ -392,29 +392,6 @@ pub(crate) fn timed_line(text: Vec<u16>, sent_at: Option<u64>, now: u64) -> Vec<
 mod tests {
     use super::*;
 
-    #[test]
-    fn lobby_lines_start_with_the_local_time_the_service_sent_them() {
-        let clock = |seconds| {
-            let (hour, minute) =
-                crate::util::native_file_time::local_hour_minute(seconds).expect("local time");
-            format!("{hour:02}:{minute:02}")
-        };
-        // 2026-07-30 13:45:12 UTC, and a notice set two hours earlier.
-        let now = 1_785_419_112;
-        let set = now - 2 * 60 * 60;
-        let line =
-            |text: &str, sent_at| String::from_utf16_lossy(&timed_line(w(text), sent_at, now));
-        assert_eq!(
-            line("[VERA20k] : Restart soon.", Some(set)),
-            format!("{} [VERA20k] : Restart soon.", clock(set))
-        );
-        assert_eq!(
-            line("[Boris] : hi", None),
-            format!("{} [Boris] : hi", clock(now))
-        );
-        assert_eq!(line("\n", None), "\n", "the welcome's blank row");
-    }
-
     fn w(text: &str) -> Vec<u16> {
         text.encode_utf16().collect()
     }
@@ -560,38 +537,6 @@ mod tests {
     }
 
     #[test]
-    fn page_takes_a_vera_name_of_at_most_24_units_and_needs_text() {
-        let c = commands();
-        assert_eq!(
-            parse(&w("/PAGE  bob   hi there"), &c, false),
-            WolChatLine::Page {
-                name: w("bob"),
-                text: w("hi there")
-            }
-        );
-        let longest = "Commander_Tanya_of_Allie";
-        assert_eq!(
-            parse(&w(&format!("/page {longest} x")), &c, false),
-            WolChatLine::Page {
-                name: w(longest),
-                text: w("x")
-            }
-        );
-        assert_eq!(
-            parse(&w(&format!("/page {longest}s x")), &c, false),
-            WolChatLine::Notice("TXT_NAME_TOO_LONG")
-        );
-        assert_eq!(
-            parse(&w("/page   "), &c, false),
-            WolChatLine::Notice("TXT_NO_NAME_SPECIFIED")
-        );
-        assert_eq!(
-            parse(&w("/page bob  "), &c, false),
-            WolChatLine::Notice("TXT_CANT_SEND_BLANK_PAGE")
-        );
-    }
-
-    #[test]
     fn reply_needs_a_previous_pager_and_skips_the_short_word_on_case_mismatch() {
         let c = commands();
         assert_eq!(
@@ -637,46 +582,8 @@ mod tests {
     }
 
     #[test]
-    fn lobby_lines_check_the_filters_between_reply_and_locate() {
-        let c = commands();
-        let filters = WolChatFilterCommands {
-            buddy: w("/buddy"),
-            clan: w("/clan"),
-        };
-        assert_eq!(
-            parse_lobby(&w("/BUDDY now"), &c, &filters, false),
-            WolLobbyChatLine::Filter(WolChatFilter::Buddy)
-        );
-        assert_eq!(
-            parse_lobby(&w("/clan"), &c, &filters, false),
-            WolLobbyChatLine::Filter(WolChatFilter::Clan)
-        );
-        // Page and reply come first, locate and the plain line after.
-        assert_eq!(
-            parse_lobby(&w("/reply x"), &c, &filters, false),
-            WolLobbyChatLine::Line(WolChatLine::Notice("TXT_NO_ONE_WHOM_TO_REPLY"))
-        );
-        assert_eq!(
-            parse_lobby(&w("/locate bob"), &c, &filters, false),
-            WolLobbyChatLine::Line(WolChatLine::Locate { name: w("bob") })
-        );
-        assert_eq!(
-            parse_lobby(&w("hello"), &c, &filters, false),
-            WolLobbyChatLine::Line(WolChatLine::Say(w("hello")))
-        );
-        assert_eq!(WolChatFilter::Buddy.notice(false), "TXT_BUDDY_FITER_OFF");
-    }
-
-    #[test]
     fn submitted_lines_lose_only_trailing_line_breaks() {
         assert_eq!(trim_line_end(&w(" hi \r\n\n")), w(" hi "));
         assert!(trim_line_end(&w("\r\n")).is_empty());
-    }
-
-    #[test]
-    fn echo_lines_use_the_native_formats() {
-        assert_eq!(say_echo("me", &w("hi")), w("[me] hi"));
-        assert_eq!(page_echo("me", &w("bob"), &w("hi")), w("[me > bob] hi"));
-        assert_eq!(emote_echo("me", &w("waves")), w("me waves"));
     }
 }

@@ -24,7 +24,7 @@ fn frame(sim: &mut Simulation, rules: &RuleSet) {
 fn altitude(sim: &Simulation, id: u64) -> i32 {
     crate::sim::movement::air_movement::current_fly_height(
         sim.substrate.entities.get(id).expect("live stock SCHP"),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     )
 }
 
@@ -126,7 +126,7 @@ fn scene(extra_clear: bool) -> Option<(Simulation, RuleSet, u64)> {
     sim.session
         .set_current_house_for_test(sim.interner.get("Russians"));
     *sim.fog = crate::sim::vision::FogState::new(96, 96);
-    *sim.overlay_grid = Some(OverlayGrid::new(96, 96));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(96, 96));
     let clear_cells = [START, (84, 84), (86, 86), (88, 84)];
     sim.install_resolved_terrain_for_new_map(test_grid(96, 96, |x, y| {
         let is_clear = clear_cells.contains(&(x, y)) || (extra_clear && (x, y) == (49, 56));
@@ -286,10 +286,10 @@ fn deployed(extra_clear: bool) -> Option<(Simulation, RuleSet, u64, u64)> {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         sim.session.binary_frame(),
         id,
         Some(id),

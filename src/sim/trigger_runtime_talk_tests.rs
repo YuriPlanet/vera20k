@@ -35,6 +35,7 @@ fn talk_time_matches_original_unsigned_default_and_ftol_controls() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn talk_time_uses_production_rules_layers_and_retail_defaults() {
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
     let mut layers = RulesLayerStack::new(IniFile::from_str("[General]\nTalkBubbleTime=2.5\n"));
@@ -289,12 +290,12 @@ fn talk_reveal_passes_native_s28_height_gate_to_the_shared_visibility_owner() {
         assert_eq!(
             crate::sim::movement::ground_pose::object_get_coords(
                 sim.entities().get(actor).unwrap(),
-                sim.resolved_terrain.as_ref()
+                sim.map.resolved_terrain.as_ref()
             )
             .z,
             0
         );
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         let raised = terrain.native_cell_identity((17, 17));
         terrain.write_native_cell_level(raised, 4);
         // SightHeights reads the navigation owner's derived level plane.

@@ -29,8 +29,8 @@ fn piece_with_prior(runtime: &mut SimRuntime, z: i32, duration: i32) -> u64 {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &sim.resolved_terrain,
-        sim.smudge_grid.as_ref(),
+        &sim.map.resolved_terrain,
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         kind,
         rules.voxel_anim_type(kind),
@@ -63,6 +63,7 @@ fn piece_with_prior(runtime: &mut SimRuntime, z: i32, duration: i32) -> u64 {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn tire_water_expiry_requires_strictly_below_the_deck_plane() {
     let Some(loaded) = loaded() else {
         return;

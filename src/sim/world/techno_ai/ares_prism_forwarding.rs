@@ -84,6 +84,7 @@ use crate::sim::world::AlphaShapes;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::LifecycleOutput;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gap_generator::building_operational_state;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{ObjectSubstrate, Simulation};
@@ -134,12 +135,6 @@ impl AresPrismForwarding {
     #[cfg(test)]
     pub(crate) fn charge_delay(&self) -> i32 {
         self.charge_delay
-    }
-
-    /// Install a fixture's modifier reserve.
-    #[cfg(test)]
-    pub(crate) fn set_modifier_reserve_for_test(&mut self, reserve: i32) {
-        self.modifier_reserve = i64::from(reserve);
     }
 }
 
@@ -459,7 +454,28 @@ pub(crate) fn ares_prism_change_owner(
 /// no target, the countdown kept. A master is left alone. Answers whether
 /// the hook took the arm (any other building goes on to `0x44B630`).
 pub(super) fn mission_attack_prism(
-    sim: &mut Simulation,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    expiry_listeners: &mut ExpiryListeners,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
     id: u64,
     rules: &RuleSet,
     object: &ObjectType,
@@ -467,7 +483,7 @@ pub(super) fn mission_attack_prism(
     if !object.building_type_ext().prism_forwarding().can_attack() {
         return false;
     }
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = substrate.entities.get(id) else {
         return true;
     };
     let slot = if object.weapon_at(1).is_some() && entity.building.tesla_charge.is_overpowered() {
@@ -483,7 +499,7 @@ pub(super) fn mission_attack_prism(
     {
         None => {
             let delay = delayed_fire_delay(rules, object);
-            if let Some(entity) = sim.substrate.entities.get_mut(id) {
+            if let Some(entity) = substrate.entities.get_mut(id) {
                 entity
                     .building
                     .pending_building_fire
@@ -495,14 +511,14 @@ pub(super) fn mission_attack_prism(
             let mut network_size = 0;
             let mut stage = 0;
             while acquire_slaves_multi_stage(
-                &mut sim.substrate.entities,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.house_alliances,
-                &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                &sim.power_states,
-                sim.session.binary_frame(),
+                &mut substrate.entities,
+                &*interner,
+                &*terrain_objects,
+                alliances,
+                houses,
+                map.resolved_terrain.as_ref(),
+                power_states,
+                session.binary_frame(),
                 rules,
                 id,
                 id,
@@ -515,43 +531,43 @@ pub(super) fn mission_attack_prism(
                 stage += 1;
             }
             set_charge_delay(
-                sim.object_placement_scope_depth(),
-                &mut sim.substrate,
-                &mut sim.interner,
-                &sim.building_upgrade_art_names,
-                &mut sim.terrain_objects,
-                &sim.ore_growth_config,
-                &mut sim.ore_growth_state,
-                &sim.session,
-                &mut sim.scenario_rng,
-                &mut sim.native_unique_ids,
-                &mut sim.fog,
-                &mut sim.lifecycle_test_events,
-                &mut sim.sound_events,
-                &mut sim.projectiles,
-                &mut sim.waves,
-                &mut sim.expiry_listeners,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
-                &mut sim.dirty_cells,
-                &sim.power_states,
-                &mut sim.alpha_shapes,
+                object_placement_scope_depth,
+                &mut *substrate,
+                &mut *interner,
+                building_upgrade_art_names,
+                &mut *terrain_objects,
+                ore_growth_config,
+                &mut *ore_growth_state,
+                session,
+                &mut *rng,
+                &mut *native_unique_ids_slot,
+                &mut *fog,
+                &mut *lifecycle_test_events,
+                &mut *sounds,
+                &mut *projectiles,
+                &mut *waves,
+                &mut *expiry_listeners,
+                &mut map.resolved_terrain,
+                &map.shared_cell_dummy,
+                &mut map.overlay_grid,
+                &mut map.smudge_grid,
+                &mut *dirty_cells,
+                power_states,
+                &mut *alpha_shapes,
                 rules,
                 id,
                 longest_chain,
             );
         }
         Some(DelayedFire::SupportBeam { .. }) => {
-            if let Some(entity) = sim.substrate.entities.get_mut(id) {
+            if let Some(entity) = substrate.entities.get_mut(id) {
                 if let Some(pending) = entity.building.pending_building_fire.pending.as_mut() {
                     pending.fire = DelayedFire::Weapon(slot);
                 }
                 entity.seldom.ares.ares_prism.modifier_reserve = 0;
                 entity.seldom.ares.ares_prism.damage_reserve = 0;
             }
-            set_support_target(&mut sim.substrate.entities, id, None);
+            set_support_target(&mut substrate.entities, id, None);
         }
         Some(DelayedFire::Weapon(_)) => {}
     }
@@ -1243,10 +1259,10 @@ pub(super) fn update_prism(
                 &mut sim.projectiles,
                 &mut sim.waves,
                 &mut sim.expiry_listeners,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
                 &mut sim.dirty_cells,
                 &sim.power_states,
                 &mut sim.alpha_shapes,
@@ -1299,7 +1315,7 @@ pub(super) fn update_prism(
                     &mut sim.scenario_rng,
                     &mut sim.lifecycle_outputs,
                     &mut sim.sound_events,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     rules,
                     id,
                     to,
@@ -1327,8 +1343,8 @@ pub(super) fn update_prism(
                     &sim.house_alliances,
                     &sim.active_wave_links,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     &sim.power_states,
                     rules,
                     id,

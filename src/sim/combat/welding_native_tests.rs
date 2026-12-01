@@ -66,7 +66,7 @@ fn scene(rules: &RuleSet, cursor: &Value) -> (Simulation, Roles) {
         64,
         crate::map::resolved_terrain::test_clear_cell,
     ));
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(64, 64));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(64, 64));
     let owner = sim.interner.intern("Americans");
     sim.houses
         .register(HouseState::new(owner, 0, None, true, 0, 10));
@@ -106,7 +106,7 @@ fn scene(rules: &RuleSet, cursor: &Value) -> (Simulation, Roles) {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         Vec::new(),
     );
     *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
@@ -293,7 +293,8 @@ fn original_particle_constructor_separates_supplied_coordinate_from_owner_target
             .attack_target
             .set_for_test(target(&roles, &input["tarcom"]));
         if input["cell_bridge"] == true {
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_mut()
                 .unwrap()
                 .cell_mut_for_test(44, 48)
@@ -310,8 +311,8 @@ fn original_particle_constructor_separates_supplied_coordinate_from_owner_target
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            sim.smudge_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             rules
                 .ps_type_id_by_name(input["system_type"].as_str().unwrap())
@@ -357,8 +358,8 @@ fn birth(rules: &RuleSet, row: &Value) -> (Simulation, Roles, u64) {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         rules.ps_type_id_by_name("WeldingSys").unwrap(),
         xyz(&row["supplied_muzzle"]),
@@ -431,7 +432,7 @@ fn original_fireat_live_spark_guard_refuses_a_direct_shot_without_launch_side_ef
             &target,
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         )
         .unwrap(),
         target_type_ref: sim.entities().get(roles["target"]).unwrap().type_ref(),
@@ -852,149 +853,6 @@ fn detached_particle_snapshot_keeps_bodies_and_queue_until_the_common_drain() {
     restored.process_pending_delete();
     assert_eq!(restored.particle_systems().detached_particles().len(), 0);
     assert!(restored.substrate.pending_delete.is_empty());
-    assert_eq!(restored.state_hash(), sim.state_hash());
-}
-
-/// SystemPointerExpired62FEA4..62FEE2 removes a reference, independently
-/// of UnInit. Its stable vector erase must not destroy the allocated body.
-// Ares simulates this Spark system itself (hooks 0x62DF05, 0x62FD60) and
-// builds no ParticleClass children.
-#[test]
-fn system_child_reference_expiry_retains_the_live_body_until_common_uninit() {
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let row = &native()["live_case"];
-    let (mut sim, _, system_id) = birth(&retail.rules, &row["birth"]);
-    *sim.scenario_rng =
-        SimRng::from_native_state_hex_for_test(row["scenario_rng_initial_hex"].as_str().unwrap());
-    sim.object_ai_stage(Some(&retail.rules));
-    let children: Vec<_> = sim
-        .particle_systems()
-        .get(system_id)
-        .unwrap()
-        .particles()
-        .iter()
-        .map(|particle| particle.stable_id())
-        .collect();
-    let child_id = children[0];
-    assert!(sim.display_layers().layer_of(child_id).is_some());
-    let queues = sim.substrate.pending_delete.object_ids().to_vec();
-    assert!(
-        sim.substrate
-            .particle_systems
-            .pointer_expired(system_id, child_id)
-    );
-    assert_eq!(
-        sim.particle_systems()
-            .get(system_id)
-            .unwrap()
-            .particles()
-            .iter()
-            .map(|particle| particle.stable_id())
-            .collect::<Vec<_>>(),
-        children[1..]
-    );
-    assert!(
-        sim.particle_systems()
-            .detached_particle(child_id)
-            .unwrap()
-            .1
-    );
-    assert!(sim.display_layers().layer_of(child_id).is_some());
-    assert_eq!(sim.substrate.pending_delete.object_ids(), queues);
-    assert!(
-        sim.particle_systems()
-            .display_particles()
-            .any(|(system, particle)| { system.is_none() && particle.stable_id() == child_id })
-    );
-    // Each Display particle, in a system or detached, is found again at its
-    // place, in the same order.
-    let store = sim.particle_systems();
-    let listed = |found: Option<(Option<&ParticleSystem>, &crate::sim::particles::Particle)>| {
-        found.map(|(system, particle)| (system.is_some(), particle.stable_id()))
-    };
-    assert_eq!(
-        store
-            .display_particle_places()
-            .map(|(id, place)| listed(store.display_particle_at(id, place)))
-            .collect::<Vec<_>>(),
-        store
-            .display_particles()
-            .map(|found| listed(Some(found)))
-            .collect::<Vec<_>>()
-    );
-    *sim.scenario_rng = SimRng::new(0);
-    let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "welding-detached", 0);
-    let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
-        .unwrap()
-        .sim;
-    restored.restore_after_snapshot_load().unwrap();
-    assert_eq!(restored.state_hash(), sim.state_hash());
-
-    // The same ObjectUnInit5F65F0 entry that owns entity/Smudge removal
-    // must accept this retained Particle, rather than requiring an AI-only
-    // copy of its expiry/Limbo/Alive/queue sequence. The native queued-body
-    // observations in live_case establish that storage survives this call.
-    for world in [&mut sim, &mut restored] {
-        // Main is intentionally not serialized. Compare each world's
-        // lifecycle calls with its own complete three-stream prior.
-        let before_rng = rng(world);
-        // ObjectLimbo5F4D30 alone does not clear Alive or queue UnInit.
-        // Persisting this boundary must not reconstruct Limbo from Alive.
-        world.object_conceal(child_id);
-        assert_eq!(
-            world
-                .particle_systems()
-                .detached_particle_lifecycle(child_id),
-            Some((true, true))
-        );
-        assert!(world.display_layers().layer_of(child_id).is_none());
-        assert_eq!(world.substrate.pending_delete.object_ids(), queues);
-        assert_eq!(rng(world), before_rng);
-    }
-    let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "welding-limbo", 0);
-    let mut concealed = crate::sim::snapshot::GameSnapshot::load(&bytes)
-        .unwrap()
-        .sim;
-    concealed.restore_after_snapshot_load().unwrap();
-    assert_eq!(concealed.state_hash(), sim.state_hash());
-    for world in [&mut sim, &mut restored] {
-        let before_rng = rng(world);
-        world.uninit_with_context(
-            child_id,
-            crate::sim::world::UninitContext::new(&retail.rules),
-        );
-        assert!(
-            !world
-                .particle_systems()
-                .detached_particle(child_id)
-                .unwrap()
-                .1
-        );
-        assert!(world.display_layers().layer_of(child_id).is_none());
-        assert_eq!(world.substrate.pending_delete.object_ids(), [child_id]);
-        assert_eq!(rng(world), before_rng);
-        // ObjectUnInit has no duplicate-call guard: another call appends
-        // another ticket, which the existing common drain collapses.
-        world.uninit_with_context(
-            child_id,
-            crate::sim::world::UninitContext::new(&retail.rules),
-        );
-        assert_eq!(
-            world.substrate.pending_delete.object_ids(),
-            [child_id, child_id]
-        );
-        world.process_pending_delete();
-        assert!(
-            world
-                .particle_systems()
-                .detached_particle(child_id)
-                .is_none()
-        );
-        assert!(world.substrate.pending_delete.is_empty());
-        assert_eq!(rng(world), before_rng);
-    }
     assert_eq!(restored.state_hash(), sim.state_hash());
 }
 

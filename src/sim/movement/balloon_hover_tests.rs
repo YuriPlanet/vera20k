@@ -158,8 +158,8 @@ fn balloon_approach_arm_matches_the_original() {
             &sim.interner,
             &sim.terrain_objects,
             &sim.house_alliances,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             ACTOR,
             &rules,
@@ -186,8 +186,8 @@ fn balloon_approach_arm_matches_the_original() {
                 &sim.session,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 ACTOR,
                 &rules,
             );
@@ -203,6 +203,7 @@ fn balloon_approach_arm_matches_the_original() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn balloon_null_destination_arm_matches_the_original() {
     let native: Value = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/balloon_hover.json",
@@ -230,7 +231,7 @@ fn balloon_null_destination_arm_matches_the_original() {
                 &target(input),
                 &sim.substrate.entities,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref()
+                sim.map.resolved_terrain.as_ref()
             ),
             Some(row["direction"].as_u64().unwrap() as u16),
             "{input}"
@@ -239,7 +240,7 @@ fn balloon_null_destination_arm_matches_the_original() {
             &mut sim.substrate,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             ACTOR,
             &rules,
@@ -289,7 +290,7 @@ fn stop_clears_an_attacking_balloons_destination() {
             &TargetKind::Entity(TARGET),
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         )
         .unwrap();
         sim.substrate.entities.get_mut(ACTOR).unwrap().body_facing = FacingClass::new(direction, 0);

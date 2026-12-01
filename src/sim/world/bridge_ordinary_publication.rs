@@ -124,8 +124,8 @@ struct LiveOrdinary<'a, 'world> {
 impl LiveOrdinary<'_, '_> {
     fn overlay_identity(&self, cell: Cell) -> i32 {
         cell_overlay(
-            self.live.sim.resolved_terrain.as_ref(),
-            self.live.sim.overlay_grid.as_ref(),
+            self.live.sim.map.resolved_terrain.as_ref(),
+            self.live.sim.map.overlay_grid.as_ref(),
             cell,
         )
         .overlay_id
@@ -253,7 +253,7 @@ impl OrdinaryBridgeHost for LiveOrdinary<'_, '_> {
         }
         match self.live.real_coord(cell) {
             Some((x, y)) => {
-                if let Some(grid) = self.live.sim.overlay_grid.as_mut() {
+                if let Some(grid) = self.live.sim.map.overlay_grid.as_mut() {
                     grid.write_bridge_overlay_identity(x, y, overlay);
                 }
             }

@@ -480,7 +480,7 @@ impl Host<'_, '_> {
                 .and_then(|waypoint| {
                     trigger_waypoint_location(
                         &self.sim.session,
-                        self.sim.resolved_terrain.as_ref(),
+                        self.sim.map.resolved_terrain.as_ref(),
                         waypoint,
                     )
                 })

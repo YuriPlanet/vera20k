@@ -132,7 +132,7 @@ fn try_spawn_building_free_unit(
     // object is not on the map until one does.
     let (initial_rx, initial_ry) = primary.unwrap_or(search_seed);
     let initial_z =
-        terrain_cell_level(sim.resolved_terrain.as_ref(), initial_rx, initial_ry).unwrap_or(0);
+        terrain_cell_level(sim.map.resolved_terrain.as_ref(), initial_rx, initial_ry).unwrap_or(0);
     let Some(free_unit_id) = sim.construct_object_limbo_at_height(
         free_unit_type,
         owner,
@@ -189,10 +189,10 @@ fn try_spawn_building_free_unit(
             &sim.substrate.raw_cell_occupation,
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             rules,
             free_unit_type,
@@ -264,7 +264,7 @@ fn try_place_free_unit(
             rx,
             ry,
             facing,
-            terrain_cell_level(sim.resolved_terrain.as_ref(), rx, ry).unwrap_or(0),
+            terrain_cell_level(sim.map.resolved_terrain.as_ref(), rx, ry).unwrap_or(0),
             PlacementEvidence::EvaluateMark,
             rules,
             overlay_registry,
@@ -299,7 +299,7 @@ fn try_place_free_unit(
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         free_unit_id,
         MissionId::from_known(mission),

@@ -38,7 +38,7 @@ fn post_foot_dead_aircraft_skips_sink_suffix() {
     assert!(parasite_can_infect(
         &sim.substrate.entities,
         &sim.interner,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         drone,
         Some(aircraft),
         &rules

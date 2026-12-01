@@ -17,6 +17,7 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::spawn::spawn_named_anim;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::veterancy;
 use crate::sim::components::DriveCoord;
 use crate::sim::dirty_cells::DirtyCells;
@@ -24,6 +25,7 @@ use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::light_sources::LightingSources;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
@@ -41,12 +43,16 @@ use crate::sim::world::CallFollowUps;
 use crate::sim::world::DamageNote;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::LoadObjectLifecycle;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 use crate::sim::world::cell_grid;
 use crate::sim::world::display_layers::DisplayLayer;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::publish_tiberium_cells;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF64Bits, distance_3d_leptons};
 
 /// Which `Techno` double a multiplier crate raises.
@@ -414,7 +420,28 @@ pub(super) fn apply_gas_crate(
 /// `RandomRanged(0, 0x300)` leptons away — two draws per loop pass, with no
 /// validity retry, so a refused cell still spends its pair.
 pub(super) fn apply_tiberium_crate(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     registry: &crate::rules::overlay_types::OverlayTypeRegistry,
     cell: (i16, i16),
@@ -426,9 +453,9 @@ pub(super) fn apply_tiberium_crate(
     // `IncreaseTiberium(type, 1)` at `0x00481ED3..0x00481ED8`, so the arm
     // never abandons on the draw.
     let cell_grid = crate::sim::world::cell_grid(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        sim.resolved_terrain.as_ref(),
+        playfield_bounds,
+        playfield_size_height,
+        map.resolved_terrain.as_ref(),
     );
     let tiberium_count = rules.tiberium_types.len();
     if tiberium_count == 0 {
@@ -437,9 +464,7 @@ pub(super) fn apply_tiberium_crate(
         // the arm (and its RNG) alone instead.
         return Ok(());
     }
-    let drawn = sim
-        .scenario_rng
-        .next_range_i32_inclusive(0, tiberium_count as i32 - 1);
+    let drawn = rng.next_range_i32_inclusive(0, tiberium_count as i32 - 1);
     // Unpinned: past 256 ore types `u8::try_from` fails where native keeps
     // indexing the type array with the raw value; VERA drops the arm there.
     let Ok(type_index) = u8::try_from(if drawn == 1 { 0 } else { drawn }) else {
@@ -457,7 +482,28 @@ pub(super) fn apply_tiberium_crate(
     let mut placed_cells = Vec::new();
     let result = (|| {
         if let Some(placement) = crate::sim::tiberium::place_tiberium(
-            sim,
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            debug_tools,
+            rng,
+            native_unique_ids_slot,
+            load_objects,
+            lifecycle_test_events,
+            sounds,
+            lighting_sources,
+            projectiles,
+            waves,
+            houses,
+            map,
+            dirty_cells,
+            alpha_shapes,
             rules,
             registry,
             (pickup_x, pickup_y),
@@ -467,12 +513,12 @@ pub(super) fn apply_tiberium_crate(
             placed_cells.push(placement.cell());
         }
         //481EDD..481F68 keeps every distance/direction draw on refused cells.
-        let count = sim.scenario_rng.next_range_i32_inclusive(10, 20);
+        let count = rng.next_range_i32_inclusive(10, 20);
         for _ in 0..count.max(0) {
-            let distance = sim.scenario_rng.next_range_i32_inclusive(0, 0x300);
+            let distance = rng.next_range_i32_inclusive(0, 0x300);
             let (x, y) = crate::sim::combat::inviso_scatter::random_direction_coord(
                 cell_grid,
-                &mut sim.scenario_rng,
+                &mut *rng,
                 base.x,
                 base.y,
                 distance,
@@ -486,9 +532,35 @@ pub(super) fn apply_tiberium_crate(
                     .try_into()
                     .unwrap_or(u16::MAX),
             );
-            if let Some(placement) =
-                crate::sim::tiberium::place_tiberium(sim, rules, registry, target, type_id, 1)?
-            {
+            if let Some(placement) = crate::sim::tiberium::place_tiberium(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                debug_tools,
+                rng,
+                native_unique_ids_slot,
+                load_objects,
+                lifecycle_test_events,
+                sounds,
+                lighting_sources,
+                projectiles,
+                waves,
+                houses,
+                map,
+                dirty_cells,
+                alpha_shapes,
+                rules,
+                registry,
+                target,
+                type_id,
+                1,
+            )? {
                 placed_cells.push(placement.cell());
             }
         }
@@ -496,7 +568,22 @@ pub(super) fn apply_tiberium_crate(
     })();
     // Keep the existing batch publication even when malformed input stops a
     // later selection. Completed constructor writes remain authoritative.
-    sim.publish_tiberium_cells(rules, registry, &placed_cells);
+    publish_tiberium_cells(
+        playfield_bounds,
+        &substrate.entities,
+        &*interner,
+        object_placement_scope_depth,
+        &mut map.zone_grid,
+        &mut map.path_grid,
+        &mut map.structure_navigation_cells,
+        &mut map.resolved_terrain,
+        map.bridge_state.as_ref(),
+        &mut map.overlay_grid,
+        &mut *dirty_cells,
+        rules,
+        registry,
+        &placed_cells,
+    );
     result
 }
 
@@ -553,7 +640,7 @@ pub(super) fn apply_explosion_crate(
             cell_grid(
                 sim.playfield_bounds(),
                 sim.playfield_size_height(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             ),
             &mut sim.scenario_rng,
             center.x,
@@ -584,8 +671,8 @@ pub(super) fn apply_explosion_crate(
         if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
             &mut sim.interner,
             &mut sim.scenario_rng,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             &sim.lightning_storm,
             rules,
             warhead,
@@ -611,10 +698,10 @@ pub(super) fn apply_explosion_crate(
                 &mut sim.waves,
                 &mut sim.houses,
                 &sim.effect_anims,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
                 &mut sim.dirty_cells,
                 &mut sim.alpha_shapes,
                 rules,
@@ -978,10 +1065,10 @@ pub(super) fn place_unit_crate(
                 &sim.substrate.raw_cell_occupation,
                 &sim.substrate.entities,
                 &sim.terrain_objects,
-                sim.zone_grid.as_ref(),
-                sim.path_grid.as_deref(),
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 sim.session.binary_frame(),
                 (i32::from(rx), i32::from(ry)),
                 NearbyArgs::plain(

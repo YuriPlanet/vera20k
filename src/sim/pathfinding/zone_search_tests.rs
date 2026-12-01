@@ -354,7 +354,7 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
     }));
     sim.set_playfield_size_height_for_test(Some(4));
     sim.install_resolved_terrain_for_new_map(terrain);
-    *sim.zone_grid = Some(zone_grid.into());
+    *sim.map.zone_grid = Some(zone_grid.into());
     let engineer_id = sim
         .spawn_object("ENGINEER", "Americans", 1, 0, 0, &rules)
         .expect("engineer should spawn");
@@ -364,7 +364,7 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
     sim.spawn_object("BLOCK", "Russians", 0, 2, 0, &rules)
         .expect("dynamic blocker should spawn");
 
-    install_fixture_path_grid(&mut sim.path_grid, Some(&path_grid));
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&path_grid));
     assert!(sim.apply_command(
         "Americans",
         &crate::sim::command::Command::CaptureBuilding {
@@ -418,8 +418,9 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
     // Publish the same navigation used by order admission for shared world
     // receivers, which take their grid from Simulation rather than the
     // locomotor test seam's optional fallback.
-    *sim.path_grid = Some(std::sync::Arc::new(path_grid));
+    *sim.map.path_grid = Some(std::sync::Arc::new(path_grid));
     let target_cell = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -439,8 +440,8 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             engineer_id,
             target_cell,
@@ -469,8 +470,8 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
             &sim.interner,
             &sim.session,
             &sim.team_script_vm,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             engineer_id,
             destination,
             &rules
@@ -489,7 +490,7 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
         ((4, 2), (5, 2), 2),
         ((5, 1), (5, 0), 0),
     ] {
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         assert_eq!(
             foot_can_enter(
                 sim.playfield_bounds(),
@@ -505,8 +506,8 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
                 &sim.house_alliances,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 engineer_id,
                 terrain.native_cell_identity(candidate),

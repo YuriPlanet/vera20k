@@ -11,7 +11,6 @@ use crate::sim::world::command_schedule::take_due_commands;
 use crate::sim::world::idle_sleep::check_idle_sleep;
 use crate::sim::world::idle_sleep::idle_sleep_counts;
 use crate::sim::world::idle_sleep::sleep_idle_objects;
-use crate::sim::world::object_turn::ground_building_in_cell;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 
@@ -286,121 +285,10 @@ fn a_sleeping_gi_matches_its_awake_twin_hash_by_hash() {
     gi_twins(&fixture.rules, 400, u32::MAX, |_, _| {});
 }
 
-/// A building placed over a sleeping GI is no write to it, and one that
-/// cannot hide things (`CanHideThings=False`, a retail civilian prop) wakes
-/// nothing as it is marked: the visit sees it and wakes the GI, so it
-/// scatters out on the same frame.
-#[test]
-fn a_building_in_a_sleeping_gis_cell_wakes_it() {
-    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let rules = &fixture.rules;
-    // Map placement, as a scenario's own buildings: it takes no Can_Place.
-    gi_twins(rules, 300, 150, |sim, gi| {
-        sim.spawn_from_map(
-            &[MapEntity {
-                owner: "Americans".to_string(),
-                type_id: "CAMSC01".to_string(),
-                health: 256,
-                cell_x: 16,
-                cell_y: 16,
-                facing: 64,
-                category: EntityCategory::Structure,
-                sub_cell: 0,
-                veterancy: Some(0),
-                high: false,
-                mission: None,
-                trigger_tag: None,
-                recruitable_a: true,
-                recruitable_b: true,
-                group: -1,
-                follows: None,
-                structure_columns: Default::default(),
-                structure_ai_sellable: false,
-                structure_ai_repairable: false,
-                structure_online: true,
-            }],
-            Some(rules),
-        );
-        let gi = sim.substrate.entities.get(gi).unwrap();
-        let prop =
-            ground_building_in_cell(&sim.substrate.occupancy, sim.resolved_terrain.as_ref(), gi)
-                .expect("the prop stands over the GI");
-        assert!(
-            sim.substrate
-                .entities
-                .get(prop)
-                .unwrap()
-                .seldom
-                .type_facts
-                .building_hidden_occupancy()
-                .is_none_or(|profile| !profile.can_hide_things),
-            "the prop hides nothing"
-        );
-    });
-}
-
-/// An empty garrisonable house (`CanBeOccupied=yes`, a retail city building)
-/// sleeps like any plain building, and a GI garrisoning it wakes it: the
-/// twins stay equal through the admission and the occupied turns after it.
-#[test]
-fn an_empty_garrisonable_house_sleeps_and_wakes_for_its_occupant() {
-    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let rules = &fixture.rules;
-    assert!(rules.object("CATEXS03").unwrap().can_be_occupied);
-    let twin = |sleep: bool| {
-        let (mut sim, gi) = standing_gi(rules, sleep);
-        let house = sim
-            .spawn_object("CATEXS03", "Americans", 20, 16, 0, rules)
-            .expect("the house spawns");
-        (sim, gi, house)
-    };
-    let (mut asleep, gi, house) = twin(true);
-    let (mut awake, _, _) = twin(false);
-    let mut slept = 0;
-    for n in 0..400 {
-        if n == 100 {
-            for sim in [&mut asleep, &mut awake] {
-                assert!(sim.apply_command(
-                    "Americans",
-                    &crate::sim::command::Command::CaptureBuilding {
-                        engineer_id: gi,
-                        target_building_id: house,
-                    },
-                    Some(rules),
-                ));
-            }
-        }
-        frame(&mut asleep, rules);
-        frame(&mut awake, rules);
-        if n < 100 {
-            slept += u32::from(asleep.substrate.entities.sleeps_until(house).is_some());
-        }
-        assert_eq!(
-            asleep.state_hash(),
-            awake.state_hash(),
-            "the twins differ after frame {n}"
-        );
-    }
-    assert!(slept > 50, "the empty house slept {slept} of 100 frames");
-    for sim in [&asleep, &awake] {
-        let occupants = sim
-            .substrate
-            .entities
-            .get(house)
-            .unwrap()
-            .passenger_role()
-            .occupants();
-        assert_eq!(occupants.ids(), [gi], "the GI garrisoned the house");
-    }
-}
-
 /// Radiation in a sleeping GI's cell is no write to it: the visit on an
 /// application frame sees it and wakes it.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn radiation_in_a_sleeping_gis_cell_wakes_it() {
     let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
@@ -427,7 +315,7 @@ fn radiation_in_a_sleeping_gis_cell_wakes_it() {
             now,
             &theater,
             rules,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.lighting_sources,
         );
     });

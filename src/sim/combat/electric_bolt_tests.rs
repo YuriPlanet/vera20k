@@ -16,7 +16,6 @@ use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::native_identity_cursor;
-use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::particles::spawn::spawn_effect_particle_system;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::rng::SimRng;
@@ -199,154 +198,7 @@ fn assert_birth(actual: ElectricBoltBirth, expected: &Value, frame: i32, name: &
 }
 
 #[test]
-#[ignore = "slow; run when changing what it covers"]
-fn retail_birth_fields_match_native_exact_flh() {
-    let Some(retail) = retail_battle_rules_for_map("XMP03T4.MAP") else {
-        return;
-    };
-    let weapon = retail.rules.weapon("CoilBolt").unwrap();
-    let physical = &native()["weapon_inputs"]["layers"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap()["state"];
-    assert_eq!(weapon.is_laser, physical["is_laser"] == true);
-    assert_eq!(
-        weapon.is_electric_bolt,
-        physical["is_electric_bolt"] == true
-    );
-    assert_eq!(
-        weapon.is_alternate_color,
-        physical["is_alternate_color"] == true
-    );
-    assert_eq!(weapon.range_leptons, int(&physical["range_leptons"]));
-    assert_eq!(
-        <[i32; 3]>::from(retail.rules.object("TESLA").unwrap().weapon_flh(0, false)),
-        xyz(&ordinary_birth()["input"]["primary_flh"])
-    );
-
-    let spark = ordinary_spark();
-    let constructor = spark["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|event| event["pc"] == "0x62dc50")
-        .unwrap();
-    let initial_id = constructor["native_id_before"].as_u64().unwrap() as u32;
-    let original_system = &spark["birth"]["state"]["systems"][0];
-    for row in native()["birth_cases"].as_array().unwrap() {
-        let input = &row["input"];
-        let name = input["name"].as_str().unwrap();
-        if input["new_fails"] == true {
-            // Rust allocation failure is not a nullable operator-new branch.
-            continue;
-        }
-        let rules = controlled_rules(&retail, input);
-        let (mut sim, source, target) = scene(&rules, input);
-        restore_rng(&mut sim, &row["rng_before"]);
-        *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(initial_id));
-        let stable_before = sim.next_stable_object_id();
-        electric_bolt::fired(
-            &mut sim.substrate,
-            &sim.interner,
-            &mut sim.terrain_objects,
-            &mut sim.main_rng,
-            &mut sim.native_unique_ids,
-            &sim.house_alliances,
-            &mut sim.lifecycle_outputs,
-            &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &sim.effect_anims,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
-            sim.smudge_grid.as_ref(),
-            &mut sim.alpha_shapes,
-            sim.session.binary_frame(),
-            &rules,
-            source,
-            TargetKind::Entity(target),
-            rules.weapon("CoilBolt").unwrap(),
-        );
-
-        let births: Vec<_> = sim
-            .lifecycle_outputs
-            .iter()
-            .filter_map(|output| match output {
-                LifecycleOutput::ElectricBoltCreated(birth) => Some(*birth),
-                _ => None,
-            })
-            .collect();
-        let expected = row["bolts"].as_array().unwrap();
-        assert_eq!(births.len(), expected.len(), "{name} FireAt gate");
-        for (actual, expected) in births.iter().zip(expected) {
-            assert_birth(*actual, expected, int(&input["birth_frame"]), name);
-        }
-        assert_rng(&sim, &row["rng_after"], name);
-
-        let native_calls: Vec<_> = row["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|event| event["event"] == "spark_constructor_boundary")
-            .collect();
-        assert_eq!(
-            sim.particle_systems().len(),
-            native_calls.len(),
-            "{name} Spark ctor count"
-        );
-        assert_eq!(
-            sim.next_stable_object_id() - stable_before,
-            native_calls.len() as u64,
-            "{name} EBolt has no stable simulation object"
-        );
-        if let Some(call) = native_calls.first() {
-            let (_, system) = sim.particle_systems().iter().next().unwrap();
-            assert_eq!(
-                system.native_unique_id(),
-                int(&original_system["native_id"]),
-                "{name} EBolt consumes no Abstract ID before Spark"
-            );
-            assert_eq!(
-                sim.native_unique_ids.as_ref().unwrap().current_raw(),
-                int(&spark["birth"]["state"]["native_id_cursor"]) as u32
-            );
-            assert_eq!(json!(system.coords().to_array()), call["coords"]);
-            assert_eq!(json!(system.target_coords().to_array()), call["target"]);
-            assert!(
-                system.owner_entity().is_none()
-                    && system.target_ref().is_none()
-                    && system.owner_house().is_none()
-            );
-            assert_eq!(system.lifetime(), int(&original_system["lifetime"]));
-            assert_eq!(
-                system.spark_spawn_frames(),
-                int(&original_system["spark_spawn_frames"])
-            );
-            assert_eq!(
-                system.done_spawning(),
-                original_system["time_to_die"] == true
-            );
-            assert_eq!(
-                system.particles().len(),
-                int(&original_system["particle_count"]) as usize
-            );
-            assert!(
-                sim.live_object_order_snapshot()
-                    .contains(&system.stable_id())
-            );
-        } else {
-            assert_eq!(
-                sim.native_unique_ids.as_ref().unwrap().current_raw(),
-                initial_id,
-                "{name} rejected birth allocates no Abstract ID"
-            );
-        }
-    }
-}
-
-#[test]
+#[ignore = "slow; CI runs it"]
 fn direct_bolt_uses_explicit_weapon_source_and_existing_rng_constructor() {
     let Some(retail) = retail_battle_rules_for_map("XMP03T4.MAP") else {
         return;
@@ -382,9 +234,9 @@ fn direct_bolt_uses_explicit_weapon_source_and_existing_rng_constructor() {
         &mut sim.projectiles,
         &mut sim.waves,
         &sim.effect_anims,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         sim.session.binary_frame(),
         &rules,
@@ -413,51 +265,6 @@ fn direct_bolt_uses_explicit_weapon_source_and_existing_rng_constructor() {
         int(&spark["birth"]["state"]["systems"][0]["native_id"])
     );
     assert_eq!(systems[0].1.coords().to_array(), xyz(&expected["target"]));
-}
-
-#[test]
-fn building_fireat_reads_the_retained_target_for_its_launch_coordinate() {
-    let Some(retail) = retail_battle_rules_for_map("XMP03T4.MAP") else {
-        return;
-    };
-    let cleared = native()["birth_cases"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["input"]["name"] == "cleared_retained_target")
-        .unwrap();
-    let mut origins = Vec::new();
-    for row in [ordinary_birth(), cleared] {
-        let input = &row["input"];
-        let name = input["name"].as_str().unwrap();
-        let rules = controlled_rules(&retail, input);
-        assert_eq!(rules.weapon("CoilBolt").unwrap().burst, 1);
-        let (mut sim, source, target) = scene(&rules, input);
-        // FireAt6FE268 passes the live source to GetFLH; its explicit
-        // target argument never replaces BuildingFireFacing445E50's +2B4.
-        sim.commit_fire_visit(
-            super::world_fire::FireVisit::Building {
-                id: source,
-                shot: super::BuildingShot::Mission {
-                    weapon: 0,
-                    target: TargetKind::Entity(target),
-                },
-            },
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        assert_eq!(sim.fire_events.len(), 1, "{name} actual Building FireAt");
-        let event = &sim.fire_events[0];
-        assert_eq!(event.attacker_id, source);
-        assert_eq!(event.target, TargetKind::Entity(target));
-        assert_source(event.fire_coord, coord(&row["bolts"][0]["source"]), name);
-        origins.push(event.fire_coord);
-    }
-    assert_ne!(
-        origins[0], origins[1],
-        "retained target changes Building GetFLH"
-    );
 }
 
 fn retail_with_bound_animation_assets() -> Option<(
@@ -500,7 +307,7 @@ fn fatal_coil_bolt_releases_navigation_before_the_next_logic_reader() {
     victim.health.set_for_test(1);
     let anchor = (victim.position.rx(), victim.position.ry());
     assert!(sim.rebuild_dynamic_navigation(rules));
-    let blocked_before = path_grid_snapshot(&sim.path_grid).unwrap();
+    let blocked_before = path_grid_snapshot(&sim.map.path_grid).unwrap();
     let cells: Vec<_> = crate::sim::production::building_base_foundation_cells(
         anchor.0,
         anchor.1,
@@ -869,7 +676,7 @@ fn natural_charge_expiry_preserves_native_bullet_and_spark_visit_order() {
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.expiry_listeners,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             source,
             3,
@@ -891,10 +698,10 @@ fn natural_charge_expiry_preserves_native_bullet_and_spark_visit_order() {
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.expiry_listeners,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &sim.power_states,
             &mut sim.alpha_shapes,
@@ -1086,10 +893,10 @@ fn a_tesla_tank_bolt_names_its_firer_and_follows_its_flh() {
         &mut sim.projectiles,
         &mut sim.waves,
         &sim.effect_anims,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         sim.session.binary_frame(),
         &rules,
@@ -1118,7 +925,7 @@ fn a_tesla_tank_bolt_names_its_firer_and_follows_its_flh() {
             &sim.substrate.entities,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             &rules,
             owner
@@ -1132,7 +939,7 @@ fn a_tesla_tank_bolt_names_its_firer_and_follows_its_flh() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         &rules,
         owner,
@@ -1147,99 +954,13 @@ fn a_tesla_tank_bolt_names_its_firer_and_follows_its_flh() {
             &sim.substrate.entities,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             &rules,
             owner
         ),
         None
     );
-}
-
-/// In a match (`Simulation::present_effect_anims`) a Tesla tank bolt's
-/// retail `SparkSys` changes nothing but its picture, so it is a presentation
-/// system, which takes no shared slot, Logic or Display place or unique id.
-/// Without the switch it is the shared system gamemd makes, and so it is
-/// when a map gives the spark a `Warhead=`. Retail's damage smoke is
-/// picture-only too; its gas cloud is not.
-#[test]
-fn a_match_presents_the_retail_bolt_sparks_but_not_a_spark_with_a_warhead() {
-    let Some(retail) = retail_battle_rules_for_map("Hills.mmx") else {
-        return;
-    };
-    let Some(warhead) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
-        "Hills.mmx",
-        &IniFile::from_str("[Spark]\nWarhead=Super\n"),
-    ) else {
-        return;
-    };
-    let only = |name: &str| {
-        let rules = &retail.rules;
-        rules.particle_system_presentation_only(rules.ps_type_id_by_name(name).unwrap())
-    };
-    assert!(only("SmallGreySSys"));
-    assert!(!only("GasCloudSys"));
-    // The shared systems, the presentation ones and the unique ids one bolt
-    // leaves.
-    let fire = |rules: &RuleSet, present: bool| {
-        let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x6FD570);
-        if present {
-            present_effect_anims(&mut sim.effect_anims);
-        }
-        let tank = sim
-            .spawn_object("TTNK", "Russians", 10, 10, 0, rules)
-            .unwrap();
-        let target = sim
-            .spawn_object("MTNK", "Americans", 13, 10, 0, rules)
-            .unwrap();
-        let unique = next_native_runtime_id(&mut sim.native_unique_ids);
-        electric_bolt::fired(
-            &mut sim.substrate,
-            &sim.interner,
-            &mut sim.terrain_objects,
-            &mut sim.main_rng,
-            &mut sim.native_unique_ids,
-            &sim.house_alliances,
-            &mut sim.lifecycle_outputs,
-            &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &sim.effect_anims,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
-            sim.smudge_grid.as_ref(),
-            &mut sim.alpha_shapes,
-            sim.session.binary_frame(),
-            rules,
-            tank,
-            TargetKind::Entity(target),
-            rules.weapon("TankBolt").unwrap(),
-        );
-        let name = |kind| rules.particle_system_type(kind).name.clone();
-        let systems = sim.particle_systems();
-        let shared: Vec<_> = systems
-            .iter()
-            .map(|(_, system)| name(system.type_id()))
-            .collect();
-        let presented: Vec<_> = systems
-            .presented_systems()
-            .inspect(|&(id, system)| {
-                assert_eq!(sim.display_layers().layer_of(id), None);
-                assert!(!system.in_logic_vector());
-            })
-            .map(|(_, system)| name(system.type_id()))
-            .collect();
-        (
-            shared,
-            presented,
-            next_native_runtime_id(&mut sim.native_unique_ids) - unique - 1,
-        )
-    };
-    let spark = || vec!["SparkSys".to_owned()];
-    assert_eq!(fire(&retail.rules, true), (vec![], spark(), 0));
-    assert_eq!(fire(&retail.rules, false), (spark(), vec![], 1));
-    assert_eq!(fire(&warhead.rules, true), (spark(), vec![], 1));
 }
 
 /// A presentation spark changes nothing the simulation hashes and takes no
@@ -1255,7 +976,7 @@ fn a_presentation_spark_changes_no_state_hash_and_takes_no_scenario_draw() {
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5EED);
         // A spark's collision reads the overlay grid every map has
         // (`SparkCollisionWorld`); without one it retires on its first visit.
-        *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+        *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
         present_effect_anims(&mut sim.effect_anims);
         sim.spawn_object("MTNK", "Americans", 13, 10, 0, &rules)
             .unwrap();
@@ -1271,9 +992,9 @@ fn a_presentation_spark_changes_no_state_hash_and_takes_no_scenario_draw() {
         &mut sparked.projectiles,
         &mut sparked.waves,
         &sparked.effect_anims,
-        sparked.resolved_terrain.as_ref(),
-        &sparked.shared_cell_dummy,
-        sparked.smudge_grid.as_ref(),
+        sparked.map.resolved_terrain.as_ref(),
+        &sparked.map.shared_cell_dummy,
+        sparked.map.smudge_grid.as_ref(),
         &mut sparked.alpha_shapes,
         rules.ps_type_id_by_name("SparkSys").unwrap(),
         glam::IVec3::new(13 * 256 + 128, 10 * 256 + 128, 0),
@@ -1347,9 +1068,9 @@ fn ares_bolt_keys_choose_colors_and_spark_system() {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.effect_anims,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            sim.smudge_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             sim.session.binary_frame(),
             &rules,

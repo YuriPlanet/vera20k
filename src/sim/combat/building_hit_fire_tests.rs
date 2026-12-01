@@ -29,6 +29,7 @@ fn scene(sparky: bool, on_fire: &str) -> Option<(Simulation, RuleSet, u64)> {
     // This is an authored terrain change, not an expected native output.
     for (dx, dy) in rules.object("GAPOWR").unwrap().foundation.cell_offsets() {
         world
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -84,6 +85,7 @@ fn fire_ids(world: &Simulation, rules: &RuleSet) -> Vec<u64> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn sparky_hit_uses_the_foundation_floor_and_does_not_repeat_without_a_crossing() {
     let Some((mut world, rules, building)) = scene(true, "FIRE01,FIRE02,FIRE03") else {
         return;
@@ -105,7 +107,7 @@ fn sparky_hit_uses_the_foundation_floor_and_does_not_repeat_without_a_crossing()
             anim_absolute_coord(
                 &world.substrate.entities,
                 &world.substrate.anims,
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
                 *id
             )
             .unwrap()
@@ -170,13 +172,13 @@ fn sparky_attached_fire_survives_save_and_healing_then_uses_owner_expiry() {
             anim_absolute_coord(
                 &restored.substrate.entities,
                 &restored.substrate.anims,
-                restored.resolved_terrain.as_ref(),
+                restored.map.resolved_terrain.as_ref(),
                 *id
             ),
             anim_absolute_coord(
                 &world.substrate.entities,
                 &world.substrate.anims,
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
                 *id
             )
         );

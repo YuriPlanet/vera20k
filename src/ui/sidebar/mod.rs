@@ -22,8 +22,6 @@ pub use frame::{BOTTOM_STRIP_HEIGHT_PX, Edge, PanelPlaces, SidebarFrame};
 pub use layout_spec::{ArtKey, PartKind, SidebarChromeLayoutSpec, SidebarPart, SidebarTheme};
 pub use power_bar_anim::PowerBarAnimState;
 pub(crate) use sidebar_view::ArmedSidebarEntry;
-#[cfg(test)]
-pub(crate) use sidebar_view::build_sidebar_view;
 pub(crate) use sidebar_view::append_added_grids;
 #[cfg(any(
     target_os = "android",

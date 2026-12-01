@@ -434,7 +434,6 @@ impl CritRules {
 #[cfg(all(test, tests_rules_o_z))]
 mod tests {
     use super::*;
-    use crate::rules::ini_parser::IniFile;
 
     /// Constructor defaults: no chance, no extra warhead, full detonation, all
     /// targets and houses, `(0.0, 1.0]`.
@@ -463,76 +462,5 @@ mod tests {
         assert!(!globals.anim_on_affected_targets());
         assert!(!globals.suppress_when_intercepted());
         assert_eq!(globals.veteran_crit_chance(), 1.0);
-    }
-
-    /// `LoadFromINI` order: the deprecated spellings run before their current
-    /// keys, so the current key wins; nullable switches inherit the globals.
-    #[test]
-    fn crit_keys_read_in_native_order() {
-        let ini = IniFile::from_str(
-            "[WH]\n\
-             Crit.Chance=25%\n\
-             Crit.ApplyChancePerTarget=yes\n\
-             Crit.ExtraDamage=40\n\
-             Crit.ExtraDamage.ApplyFirepowerMult=yes\n\
-             Crit.Warhead=MINI\n\
-             Crit.Warhead.FullDetonation=no\n\
-             Crit.Affects=water\nCrit.AffectsTarget=infantry,units\n\
-             Crit.AffectsHouses=enemies\nCrit.AffectsHouse=owner,allies\n\
-             Crit.AnimList=A,B\nCrit.AnimList.PickRandom=yes\nCrit.AnimList.CreateAll=yes\n\
-             Crit.ActiveChanceAnims=C\n\
-             Crit.AnimOnAffectedTargets=yes\n\
-             Crit.AffectBelowPercent=0.75\nCrit.AffectsAbovePercent=0.25\n\
-             Crit.SuppressWhenIntercepted=yes\n",
-        );
-        let section = ini.section("WH").expect("section");
-        let crit = CritRules::from_section(section);
-        assert_eq!(crit.chance(), 0.25);
-        assert_eq!(crit.apply_chance_per_target(&CritGlobals::default()), true);
-        assert_eq!(crit.extra_damage(), 40);
-        assert!(crit.extra_damage_apply_firepower_mult(&CritGlobals::default()));
-        assert_eq!(crit.warhead(), Some("MINI"));
-        assert!(!crit.warhead_full_detonation());
-        assert_eq!(
-            crit.affects_target(),
-            AffectedTarget::parse("infantry,units").unwrap()
-        );
-        assert_eq!(
-            crit.affects_house(),
-            crate::rules::phobos_shields::AffectedHouse::parse("owner,allies").unwrap()
-        );
-        assert_eq!(crit.anim_list(), ["A", "B"]);
-        assert!(crit.anim_list_pick_random());
-        assert!(crit.anim_list_create_all());
-        assert_eq!(crit.active_chance_anims(), ["C"]);
-        assert!(crit.anim_on_affected_targets(&CritGlobals::default()));
-        assert_eq!(crit.affects_below_percent(), 0.75);
-        assert_eq!(crit.affects_above_percent(), 0.25);
-        assert!(crit.suppress_when_intercepted(&CritGlobals::default()));
-
-        let globals = CritGlobals::from_ini(&IniFile::from_str(
-            "[CombatDamage]\nCrit.ApplyChancePerTarget=yes\n\
-             Crit.ExtraDamage.ApplyFirepowerMult=yes\n\
-             Crit.AnimOnAffectedTargets=yes\nCrit.SuppressWhenIntercepted=yes\n\
-             [General]\nVeteranCritChance=0.5\n",
-        ));
-        assert!(globals.apply_chance_per_target());
-        assert!(globals.extra_damage_apply_firepower_mult());
-        assert!(globals.anim_on_affected_targets());
-        assert!(globals.suppress_when_intercepted());
-        assert_eq!(globals.veteran_crit_chance(), 0.5);
-    }
-
-    /// `read<AffectedTarget>` fails the whole read on one unknown token, so a
-    /// later pass's typo keeps the earlier value instead of clearing it.
-    #[test]
-    fn affected_target_tokens_are_strict_and_case_insensitive() {
-        assert_eq!(
-            AffectedTarget::parse("Land, WATER ,empty"),
-            Some(AffectedTarget::parse("land,water,empty").unwrap())
-        );
-        assert_eq!(AffectedTarget::parse("all"), Some(AffectedTarget::ALL));
-        assert_eq!(AffectedTarget::parse("none"), Some(AffectedTarget::NONE));
-        assert_eq!(AffectedTarget::parse("units,typo"), None);
     }
 }

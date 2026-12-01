@@ -186,12 +186,12 @@ fn sinking_state_is_hashed_and_survives_snapshot() {
         &mut loaded.session,
         &mut loaded.main_rng,
         &mut loaded.mapgen_rng,
-        &mut loaded.resolved_terrain,
-        &mut loaded.shared_cell_dummy,
+        &mut loaded.map.resolved_terrain,
+        &mut loaded.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
     // Map-derived floor data is supplied by the ordinary map reload.
-    *loaded.resolved_terrain = (*sim.resolved_terrain).clone();
+    *loaded.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
     loaded.restore_after_snapshot_load().unwrap();
     resolve_type_handles(&mut loaded.interner, &mut loaded.rule_handles, &rules);
     assert_eq!(loaded.state_hash(), expected_hash);
@@ -441,8 +441,8 @@ fn load_preserves_sinking_edge_and_resets_shared_foot_sound_bytes() {
             &mut loaded.session,
             &mut loaded.main_rng,
             &mut loaded.mapgen_rng,
-            &mut loaded.resolved_terrain,
-            &mut loaded.shared_cell_dummy,
+            &mut loaded.map.resolved_terrain,
+            &mut loaded.map.shared_cell_dummy,
             crate::sim::world::SnapshotProcessState::Live(&sim),
         );
         loaded.restore_after_snapshot_load().unwrap();
@@ -523,8 +523,8 @@ fn retained_health_one_ship_is_illegal_as_firer_and_target() {
             alliances: &sim.house_alliances,
             active_wave_links: &sim.active_wave_links,
             houses: &sim.houses,
-            terrain: sim.resolved_terrain.as_ref(),
-            overlays: sim.overlay_grid.as_ref(),
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
             power_states: &sim.power_states,
             rules: &rules,
             fog: None,

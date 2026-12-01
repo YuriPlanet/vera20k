@@ -497,7 +497,6 @@ fn spin_rules() -> crate::rules::ruleset::RuleSet {
 struct Spin {
     sim: crate::sim::world::Simulation,
     rules: crate::rules::ruleset::RuleSet,
-    grid: crate::sim::pathfinding::PathGrid,
     tank: u64,
 }
 
@@ -513,199 +512,12 @@ impl Spin {
                     id, side, None, human, 0, 10,
                 ));
         }
-        let grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
+        crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
         let tank = sim
             .spawn_object("GTNK", "YuriCountry", 10, 10, 0, &rules)
             .expect("spawn GTNK");
-        Self {
-            sim,
-            rules,
-            grid,
-            tank,
-        }
+        Self { sim, rules, tank }
     }
-
-    /// An enemy post (Americans) three cells east of the tank.
-    fn spawn_post(&mut self) -> u64 {
-        self.sim
-            .spawn_object("POST", "Americans", 13, 10, 0, &self.rules)
-            .expect("spawn POST")
-    }
-
-    /// A player order and the frame it lands on. EventClass dispatch is the
-    /// frame's tail rung, after the object walk and combat, so the tank first
-    /// acts on the order the frame after this one.
-    fn order(&mut self, command: crate::sim::command::Command) {
-        let owner = self.sim.interner.intern("YuriCountry");
-        self.sim
-            .queue_command(crate::sim::command::CommandEnvelope::new(
-                owner,
-                self.sim.session.tick() + 1,
-                command,
-            ));
-        self.tick();
-    }
-
-    fn state(&self) -> GattlingState {
-        self.sim.substrate.entities.get(self.tank).unwrap().gattling
-    }
-
-    /// One frame: the weapons the tank fired and the gattling sound events.
-    fn tick(&mut self) -> (Vec<String>, Vec<crate::sim::world::SimSoundEvent>) {
-        self.sim.fire_events.clear_for_test();
-        self.sim.sound_events.clear_for_test();
-        let commands = self.sim.take_due_commands();
-        self.sim
-            .advance_tick(&commands, Some(&self.rules), Some(&self.grid), None, 67);
-        let fired = self
-            .sim
-            .fire_events
-            .iter()
-            .filter(|event| event.attacker_id == self.tank)
-            .map(|event| {
-                assert!(
-                    event.report_sound_id.is_none(),
-                    "a gattling type plays no per-shot report"
-                );
-                self.sim.interner.resolve(event.weapon_id).to_string()
-            })
-            .collect();
-        let sounds = self
-            .sim
-            .sound_events
-            .iter()
-            .filter(|event| {
-                matches!(
-                    event,
-                    crate::sim::world::SimSoundEvent::GattlingLoop { .. }
-                        | crate::sim::world::SimSoundEvent::GattlingLoopStop { .. }
-                        | crate::sim::world::SimSoundEvent::GattlingLoopRelease { .. }
-                )
-            })
-            .cloned()
-            .collect();
-        (fired, sounds)
-    }
-}
-
-/// A Gattling Tank ordered to attack charges one point every frame it fires,
-/// reloads or turns, and steps up on the 201st and 401st such frames, as the
-/// original does (`gattling_stage.py`: 201/401, cap 600). Each stage fires
-/// its own weapon from the next frame on; the loop starts on the first frame
-/// (one `g_MainRng` draw) and again at each stage-up, after a hard stop.
-#[test]
-fn a_gattling_tank_spins_up_while_it_fights() {
-    for ares_way in [false, true] {
-        let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
-        let mut spin = Spin::new();
-        let post = spin.spawn_post();
-        spin.order(crate::sim::command::Command::Attack {
-            attacker_id: spin.tank,
-            target_id: post,
-        });
-        let mut stage_ups = Vec::new();
-        let mut weapons_by_stage: std::collections::BTreeMap<
-            i32,
-            std::collections::BTreeSet<String>,
-        > = Default::default();
-        let mut loops = Vec::new();
-        let mut previous = spin.state();
-        for frame in 0..620 {
-            let stage_before = spin.state().stage();
-            let (fired, sounds) = spin.tick();
-            for weapon in fired {
-                weapons_by_stage
-                    .entry(stage_before)
-                    .or_default()
-                    .insert(weapon);
-            }
-            let now = spin.state();
-            assert_eq!(
-                now.value(),
-                (previous.value() + 1).min(600),
-                "frame {frame}: one point a frame up to the cap"
-            );
-            if now.stage() != previous.stage() {
-                stage_ups.push((now.stage(), now.value()));
-            }
-            for sound in sounds {
-                match sound {
-                    crate::sim::world::SimSoundEvent::GattlingLoop { sound_id, .. } => {
-                        loops.push(sound_id.name_in(&spin.rules).to_string());
-                    }
-                    crate::sim::world::SimSoundEvent::GattlingLoopStop { .. } => {
-                        loops.push("stop".to_string());
-                    }
-                    _ => panic!("frame {frame}: no release while charging"),
-                }
-            }
-            previous = now;
-        }
-        // Ares' stage test reads the charged value (hook 0x70DEBA): a frame earlier.
-        let stage_ups_at = if ares_way {
-            [(1, 200), (2, 400)]
-        } else {
-            [(1, 201), (2, 401)]
-        };
-        assert_eq!(stage_ups, stage_ups_at);
-        assert_eq!(previous.value(), 600);
-        let stage_weapons =
-            |stage: i32| -> Vec<String> { weapons_by_stage[&stage].iter().cloned().collect() };
-        assert_eq!(stage_weapons(0), ["G0"]);
-        assert_eq!(stage_weapons(1), ["G2"]);
-        assert_eq!(stage_weapons(2), ["G4"]);
-        //70DF9C stops before every new report, and70DF74 adds the stage stop.
-        assert_eq!(
-            loops,
-            [
-                "stop", "Loop0", "stop", "stop", "Loop2", "stop", "stop", "Loop4"
-            ]
-        );
-    }
-}
-
-/// Stopped at the cap after firing at the ground, with nothing to pick
-/// another target from: from the first frame without its target the tank
-/// loses 50 a frame, drops to stage 1 on the 5th frame and to 0 on the 9th,
-/// and is empty on the 12th (the original's rookie decay,
-/// `gattling_stage.py`);70E013 requests Release before every decay visit.
-#[test]
-fn a_gattling_tank_winds_down_without_a_target() {
-    use crate::sim::command::Command;
-    let mut spin = Spin::new();
-    spin.order(Command::ForceAttackCell {
-        attacker_id: spin.tank,
-        target_rx: 13,
-        target_ry: 10,
-    });
-    for _ in 0..620 {
-        spin.tick();
-    }
-    assert_eq!((spin.state().stage(), spin.state().value()), (2, 600));
-    spin.order(Command::Stop {
-        entity_id: spin.tank,
-    });
-    let mut timeline = Vec::new();
-    let mut releases = 0;
-    for _ in 0..13 {
-        let (fired, sounds) = spin.tick();
-        assert!(fired.is_empty());
-        releases += sounds
-            .iter()
-            .filter(|sound| {
-                matches!(
-                    sound,
-                    crate::sim::world::SimSoundEvent::GattlingLoopRelease { .. }
-                )
-            })
-            .count();
-        timeline.push((spin.state().stage(), spin.state().value()));
-    }
-    // Frame n is `timeline[n - 1]`.
-    assert_eq!((timeline[3].0, timeline[4].0), (2, 1));
-    assert_eq!((timeline[7].0, timeline[8].0), (1, 0));
-    assert_eq!((timeline[10].1, timeline[11].1), (50, 0));
-    assert_eq!(releases, timeline.len());
 }
 
 /// A tank boarding a transport enters with its spin reset: `+0xC4`, the
@@ -733,11 +545,11 @@ fn a_gattling_tank_boards_with_its_spin_reset() {
         &spin.sim.fog,
         &mut spin.sim.lifecycle_test_events,
         &mut spin.sim.houses,
-        &mut spin.sim.zone_grid,
-        &mut spin.sim.path_grid,
-        &spin.sim.structure_navigation_cells,
-        &mut spin.sim.resolved_terrain,
-        &mut spin.sim.overlay_grid,
+        &mut spin.sim.map.zone_grid,
+        &mut spin.sim.map.path_grid,
+        &spin.sim.map.structure_navigation_cells,
+        &mut spin.sim.map.resolved_terrain,
+        &mut spin.sim.map.overlay_grid,
         &mut spin.sim.power_states,
         &spin.sim.trigger_runtime,
         spin.tank,

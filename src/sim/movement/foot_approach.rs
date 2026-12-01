@@ -433,8 +433,8 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             id,
             rules,
         );
@@ -454,8 +454,8 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             &self.terrain_objects,
-            self.zone_grid.as_ref(),
-            &self.resolved_terrain,
+            self.map.zone_grid.as_ref(),
+            &self.map.resolved_terrain,
             id,
             rules,
         ) {
@@ -588,8 +588,8 @@ impl Simulation {
                 &self.house_alliances,
                 &self.active_wave_links,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 &self.power_states,
                 rules,
                 id,
@@ -626,11 +626,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.trigger_runtime,
                     id,
@@ -674,11 +674,11 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &self.trigger_runtime,
             id,
@@ -790,8 +790,8 @@ impl Simulation {
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
             actor,
             object,
@@ -802,6 +802,7 @@ impl Simulation {
         };
         let weapon = selected.map(|selected| selected.weapon);
         let terrain = self
+            .map
             .resolved_terrain
             .as_ref()
             .ok_or("Approach requires map cells")?;
@@ -820,7 +821,7 @@ impl Simulation {
             range -= 128;
         }
         let los = combat::line_of_fire::LineOfFireInputs {
-            overlay_grid: self.overlay_grid.as_ref(),
+            overlay_grid: self.map.overlay_grid.as_ref(),
             overlay_registry: registry,
             alliances: Some(&self.house_alliances),
             buildings: Some(combat::line_of_fire::CellBuildings::of(
@@ -846,7 +847,7 @@ impl Simulation {
             (Some(_), None) => combat::can_fire_at_target_in_query(
                 &self.substrate.entities,
                 &self.terrain_objects,
-                self.overlay_grid.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 self.session.binary_frame(),
                 rules,
                 &self.interner,
@@ -899,11 +900,11 @@ impl Simulation {
                 &mut self.sound_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 &self.ares_tunnels,
                 &self.trigger_runtime,
@@ -950,7 +951,7 @@ impl Simulation {
                 .stop_moving();
         }
         let actor = self.substrate.entities.get(id).unwrap();
-        let terrain = self.resolved_terrain.as_ref().unwrap();
+        let terrain = self.map.resolved_terrain.as_ref().unwrap();
         let cells = NativeCellQuery::canonical(terrain);
         if actor.navigation.nav_com().is_some()
             && !super::air_movement::is_high_flying_in_query(
@@ -986,12 +987,12 @@ impl Simulation {
             TargetKind::Cell(rx, ry) if terrain.is_destroyable_cliff(rx, ry) => {
                 let own = foot_navigation_coordinate(
                     &self.substrate.entities,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     id,
                 )?;
                 Some(destroyable_cliff_nearest_cell(
                     self.playfield_bounds(),
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     (rx, ry),
                     ((own.x / 256) as i16, (own.y / 256) as i16),
                 ))
@@ -1005,14 +1006,14 @@ impl Simulation {
                     .map_err(|e| format!("Approach cliff target: {e}"))?;
                 (
                     redirected,
-                    redirected.cell_identity(self.resolved_terrain.as_ref().unwrap()),
+                    redirected.cell_identity(self.map.resolved_terrain.as_ref().unwrap()),
                     NavTargetRef::cell(x as u16, y as u16),
                 )
             }
             None => (target, identity, target_reference),
         };
         let actor = self.substrate.entities.get(id).unwrap();
-        let terrain = self.resolved_terrain.as_ref().unwrap();
+        let terrain = self.map.resolved_terrain.as_ref().unwrap();
         let cells = NativeCellQuery::canonical(terrain);
 
         let foundation = match target {
@@ -1086,11 +1087,11 @@ impl Simulation {
                 &mut self.sound_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 &self.trigger_runtime,
                 id,
@@ -1102,7 +1103,7 @@ impl Simulation {
             self.apply_call_follow_ups(rules, frame_effects);
             forced?
         };
-        let terrain = self.resolved_terrain.as_ref().unwrap();
+        let terrain = self.map.resolved_terrain.as_ref().unwrap();
         let cells = NativeCellQuery::canonical(terrain);
         //4D5F6F target+50 may resample ground and flags before any candidate.
         let _ = if let Some(identity) = identity {
@@ -1147,14 +1148,15 @@ impl Simulation {
                 let [x, y] = facing_step_world_xy([own.x, own.y], direction, radius);
                 let radial = ((x / 256) as i16, (y / 256) as i16);
                 let mut point = if spots {
-                    let cell = NativeCellQuery::canonical(self.resolved_terrain.as_ref().unwrap())
-                        .lookup_world(x, y);
+                    let cell =
+                        NativeCellQuery::canonical(self.map.resolved_terrain.as_ref().unwrap())
+                            .lookup_world(x, y);
                     // The empty coordinate is the origin.
                     Self::place_infantry_spot_in_cell(
                         &self.interner,
                         &mut self.scenario_rng,
                         &self.substrate,
-                        &self.resolved_terrain,
+                        &self.map.resolved_terrain,
                         rules,
                         cell,
                         own,
@@ -1163,7 +1165,7 @@ impl Simulation {
                 } else {
                     DriveCoord::from(cell_center(radial.into(), 0))
                 };
-                let cells = NativeCellQuery::canonical(self.resolved_terrain.as_ref().unwrap());
+                let cells = NativeCellQuery::canonical(self.map.resolved_terrain.as_ref().unwrap());
                 point.z = in_range::native_ground_target_z(point.x, point.y, &cells)
                     .ok_or("Approach candidate surface failed")? as i32;
                 if !approach_accepts(
@@ -1172,8 +1174,8 @@ impl Simulation {
                     &self.interner,
                     &self.terrain_objects,
                     &self.house_alliances,
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     id,
                     point,
                     &target,
@@ -1203,11 +1205,11 @@ impl Simulation {
                     &self.fog,
                     &mut self.lifecycle_test_events,
                     &mut self.houses,
-                    &mut self.zone_grid,
-                    &mut self.path_grid,
-                    &self.structure_navigation_cells,
-                    &mut self.resolved_terrain,
-                    &mut self.overlay_grid,
+                    &mut self.map.zone_grid,
+                    &mut self.map.path_grid,
+                    &self.map.structure_navigation_cells,
+                    &mut self.map.resolved_terrain,
+                    &mut self.map.overlay_grid,
                     &mut self.power_states,
                     &self.trigger_runtime,
                     id,
@@ -1233,8 +1235,8 @@ impl Simulation {
                             &self.interner,
                             &self.terrain_objects,
                             &self.house_alliances,
-                            self.resolved_terrain.as_ref(),
-                            self.overlay_grid.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
+                            self.map.overlay_grid.as_ref(),
                             id,
                             DriveCoord::from(cell_center(candidate.into(), 0)),
                             &target,
@@ -1251,11 +1253,11 @@ impl Simulation {
                             &self.fog,
                             &mut self.lifecycle_test_events,
                             &mut self.houses,
-                            &mut self.zone_grid,
-                            &mut self.path_grid,
-                            &self.structure_navigation_cells,
-                            &mut self.resolved_terrain,
-                            &mut self.overlay_grid,
+                            &mut self.map.zone_grid,
+                            &mut self.map.path_grid,
+                            &self.map.structure_navigation_cells,
+                            &mut self.map.resolved_terrain,
+                            &mut self.map.overlay_grid,
                             &mut self.power_states,
                             &self.trigger_runtime,
                             id,
@@ -1282,7 +1284,7 @@ impl Simulation {
                     .entities
                     .get(id)
                     .ok_or("Approach actor retired")?;
-                let cells = NativeCellQuery::canonical(self.resolved_terrain.as_ref().unwrap());
+                let cells = NativeCellQuery::canonical(self.map.resolved_terrain.as_ref().unwrap());
                 let candidate_bridge = cells.flags(cells.lookup(candidate)) & 0x100 != 0;
                 if estimate_zone_cost(
                     self.playfield_bounds(),
@@ -1290,8 +1292,8 @@ impl Simulation {
                     &self.interner,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    self.resolved_terrain.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     id,
                     candidate,
                     target_cell,
@@ -1306,7 +1308,7 @@ impl Simulation {
                 }
                 let source_nav = foot_navigation_coordinate(
                     &self.substrate.entities,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     id,
                 )?;
                 let start = coord_cell(source_nav);
@@ -1323,8 +1325,8 @@ impl Simulation {
                     &self.interner,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    self.resolved_terrain.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     id,
                     start,
                     candidate,
@@ -1352,7 +1354,8 @@ impl Simulation {
             )
             .map_err(|e| format!("Approach destination: {e}"))?;
             //4D68B8 and4D68C7 perform separate lookups for setter and return.
-            self.resolved_terrain
+            self.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .native_cell_identity(cell);
@@ -1366,7 +1369,7 @@ impl Simulation {
                 .map_err(|e| format!("Approach Target destination: {e}"))?;
             return Ok(Some(target_reference));
         }
-        let cells = NativeCellQuery::canonical(self.resolved_terrain.as_ref().unwrap());
+        let cells = NativeCellQuery::canonical(self.map.resolved_terrain.as_ref().unwrap());
         let fallback = approach_fallback(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -1375,10 +1378,10 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             &self.terrain_objects,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            self.map.path_grid.as_deref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
             id,
             retained_candidate,
@@ -1412,11 +1415,11 @@ impl Simulation {
                 &mut self.sound_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 &self.ares_tunnels,
                 &self.trigger_runtime,

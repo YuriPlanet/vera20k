@@ -14,6 +14,7 @@ use serde_json::Value;
 /// ResolveImpactCoordAndDetonate's later Cluster draws). No death-weapon factory
 /// or receiver health mutation parity is claimed by these six comparisons.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return() {
     use crate::sim::native_identity::NativeUniqueIdCursor;
     use crate::sim::projectile::{
@@ -65,6 +66,7 @@ fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return()
             .set_binary_frame_for_test(input["binary_frame"].as_u64().unwrap() as u32);
         crate::sim::arena_fixture::flat_arena(&mut world, &rules);
         for cell in world
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -325,6 +327,7 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
             ));
         crate::sim::arena_fixture::flat_arena(&mut world, &rules);
         for cell in world
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -504,6 +507,7 @@ fn area_ic_primary_cell_controls_cross_cell_health() {
         let mut world = crate::sim::arena_fixture::rival_arena(&rules, 31);
         world.session.set_binary_frame_for_test(100);
         for cell in world
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()

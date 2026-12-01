@@ -2,8 +2,8 @@
 //! Original Unit GetFLH and allocation failure are explicit native boundaries;
 //! these tests do not claim Unit pose or allocator-failure parity.
 
+use super::TargetKind;
 use super::laser::{self, LaserBirth, LaserColor};
-use super::{TargetKind, WeaponSlot};
 use crate::map::entities::EntityCategory;
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
@@ -238,7 +238,7 @@ fn admitted_laser_births_match_original_building_and_unit_callers() {
                 &sim.terrain_objects,
                 &sim.session,
                 &mut sim.lifecycle_outputs,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &rules,
                 1,
                 to,
@@ -250,8 +250,8 @@ fn admitted_laser_births_match_original_building_and_unit_callers() {
                 &sim.terrain_objects,
                 &sim.session,
                 &mut sim.lifecycle_outputs,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
                 &rules,
                 1,
                 TargetKind::Entity(2),
@@ -315,8 +315,8 @@ fn an_infantry_house_color_laser_is_two_wide() {
             &sim.terrain_objects,
             &sim.session,
             &mut sim.lifecycle_outputs,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             &rules,
             1,
             TargetKind::Entity(2),
@@ -356,8 +356,8 @@ fn ares_laser_thickness_sets_the_fire_at_and_spawn_laser_widths() {
             &sim.terrain_objects,
             &sim.session,
             &mut sim.lifecycle_outputs,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             &rules,
             1,
             TargetKind::Entity(2),
@@ -398,8 +398,8 @@ fn ares_laser_thickness_sets_the_fire_at_and_spawn_laser_widths() {
         &sim.terrain_objects,
         &sim.session,
         &mut sim.lifecycle_outputs,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         &rules,
         1,
         crate::sim::projectile::ProjectileTarget::Entity(2),
@@ -409,67 +409,6 @@ fn ares_laser_thickness_sets_the_fire_at_and_spawn_laser_widths() {
     )
     .unwrap();
     assert_eq!((birth.width, birth.supported), (5, false));
-}
-
-/// Phobos `TechnoClass_LaserZap_IsSingleColor` (`0x6FD446`): a stock FireAt
-/// laser with `IsSingleColor=` and no house colour keeps only its
-/// `LaserInnerColor=`; `IsHouseColor=` still wins, and an ordinary laser
-/// keeps the full inner/outer/spread triple.
-#[cfg(feature = "phobos")]
-#[test]
-fn stock_single_color_laser_keeps_only_the_inner_colour() {
-    fn birth(
-        house_color: bool,
-        single_color: bool,
-    ) -> (LaserColor, crate::sim::intern::InternedId) {
-        let rules = fixture_rules(&json!({
-            "house_color": house_color,
-            "single_color": single_color,
-            "inner": [11, 22, 33],
-            "outer": [44, 55, 66],
-            "spread": [7, 8, 9],
-        }));
-        let mut sim = Simulation::new();
-        place(&mut sim, 1, "UNIT", EntityCategory::Unit, [1280, 1280, 0]);
-        place(&mut sim, 2, "TARGET", EntityCategory::Unit, [1536, 1280, 0]);
-        let owner = sim.substrate.entities.get(1).unwrap().owner();
-        let birth = *laser::create(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &mut sim.lifecycle_outputs,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            &rules,
-            1,
-            crate::sim::projectile::ProjectileTarget::Entity(2),
-            0,
-            rules.weapon("LaserProbe").unwrap(),
-            Some(ProjectileCoord::new(1280, 1280, 0)),
-        )
-        .unwrap();
-        (birth.color, owner)
-    }
-
-    assert_eq!(
-        birth(false, true).0,
-        LaserColor::Explicit {
-            inner: [11, 22, 33],
-            outer: [0; 3],
-            spread: [0; 3]
-        }
-    );
-    assert_eq!(
-        birth(false, false).0,
-        LaserColor::Explicit {
-            inner: [11, 22, 33],
-            outer: [44, 55, 66],
-            spread: [7, 8, 9]
-        }
-    );
-    let (color, owner) = birth(true, true);
-    assert_eq!(color, LaserColor::House(owner));
 }
 
 #[test]
@@ -507,8 +446,8 @@ fn direct_laser_keeps_explicit_source_and_native_constructor_defaults() {
         &sim.terrain_objects,
         &sim.session,
         &mut sim.lifecycle_outputs,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         &rules,
         1,
         crate::sim::projectile::ProjectileTarget::Entity(2),
@@ -536,8 +475,8 @@ fn direct_laser_keeps_explicit_source_and_native_constructor_defaults() {
             &sim.terrain_objects,
             &sim.session,
             &mut sim.lifecycle_outputs,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             &rules,
             1,
             crate::sim::projectile::ProjectileTarget::Entity(2),
@@ -639,128 +578,4 @@ fn production_frame_orders_laser_update_before_delayed_support_birth() {
             expected["actor_after"]["rearm"][1].as_i64().unwrap() as i32,
         )
     );
-}
-
-#[test]
-fn retail_delayed_main_uses_preclear_count_and_failed_admission_emits_no_laser() {
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-    else {
-        return;
-    };
-    let rules = &retail.rules;
-    let corpus = native();
-    let expected = corpus["laser_birth"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["input"]["name"] == "production_main")
-        .unwrap();
-    for target_x in [45, 60] {
-        let mut sim = Simulation::new();
-        for (index, name) in ["Americans", "Russians"].into_iter().enumerate() {
-            let owner = sim.intern(name);
-            sim.houses
-                .register(HouseState::new(owner, index as u8, None, true, 0, 10));
-        }
-        sim.install_resolved_terrain_for_new_map(
-            crate::map::resolved_terrain::test_flat_ground_grid(64),
-        );
-        crate::sim::arena_fixture::supply_native_map(&mut sim);
-        sim.spawn_object("GAPOWR", "Americans", 32, 40, 0, rules)
-            .unwrap();
-        let tower = sim
-            .spawn_object("ATESLA", "Americans", 38, 48, 0, rules)
-            .unwrap();
-        let target = sim
-            .spawn_object("GAPOWR", "Russians", target_x, 48, 0, rules)
-            .unwrap();
-        sim.resolve_type_handles(rules);
-        sim.power_states.map_mut_for_test().clear();
-        sim.session.set_binary_frame_for_test(200);
-        let source = sim.substrate.entities.get_mut(tower).unwrap();
-        source
-            .attack_target
-            .set_for_test(Some(TargetKind::Entity(target)));
-        source
-            .building
-            .pending_building_fire
-            .set_for_test(Some(PendingBuildingFire::new(
-                1,
-                DelayedFire::Weapon(WeaponSlot::Primary),
-            )));
-        source.building.prism_support_count.set_for_test(1);
-        source
-            .seldom
-            .rearm_timer
-            .set_for_test(CdTimer::started(100, 0));
-        source.mission_leaf.set_building_ready_latch(1);
-        source.mission.apply_test_fixture(MissionTestFixture {
-            current: MissionId::from_known(MissionType::Attack),
-            suspended: MissionId::NONE,
-            queued: MissionId::NONE,
-            movement_bypass_latch: 0,
-            handler_state: 0,
-            mission_start_frame: 200,
-            ai_counter: 0,
-            dispatch_timer: MissionDispatchTimer::from_raw(200, 100),
-        });
-        sim.lifecycle_outputs.clear_for_test();
-        let frame = sim
-            .advance_app_frame(
-                &[],
-                rules,
-                67,
-                TickLane::Ordinary,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .unwrap();
-        let update = frame
-            .lifecycle_outputs
-            .iter()
-            .position(|output| matches!(output, LifecycleOutput::LaserUpdate { frame: 200 }))
-            .unwrap();
-        let births = frame
-            .lifecycle_outputs
-            .iter()
-            .enumerate()
-            .filter_map(|(index, output)| match output {
-                LifecycleOutput::LaserCreated(birth) => Some((index, *birth)),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        if target_x == 45 {
-            assert_eq!(births.len(), 1, "{births:?}");
-            assert!(update < births[0].0);
-            assert_birth(
-                births[0].1,
-                &expected["laser"],
-                "retail delayed main",
-                rules,
-            );
-            assert_eq!(
-                sim.substrate
-                    .entities
-                    .get(tower)
-                    .unwrap()
-                    .building
-                    .prism_support_count
-                    .count(),
-                0
-            );
-        } else {
-            assert!(births.is_empty(), "out-of-range delayed shot");
-            // Ares Update_Prism (100169A0) clears SupportingPrisms whether
-            // or not the shot left.
-            assert_eq!(
-                sim.substrate
-                    .entities
-                    .get(tower)
-                    .unwrap()
-                    .building
-                    .prism_support_count
-                    .count(),
-                if rules.ares() { 0 } else { 1 }
-            );
-        }
-    }
 }

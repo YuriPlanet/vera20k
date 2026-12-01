@@ -37,6 +37,7 @@ fn buildable(
 /// `InstantProduction` with the infantry bit finishes their queued GI in
 /// the Factory sweep, which the vehicle bit alone does not.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn house_controls_open_the_gates_and_finish_builds() {
     let Some((mut scene, _, _)) = gi_duel() else {
         return;
@@ -112,6 +113,7 @@ fn house_controls_open_the_gates_and_finish_builds() {
 /// A `BuildTimeMultiplier` modifier takes a house, not an object, composes
 /// into the house's factor and lifts with `unmodify`.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_house_build_time_modifier_composes_and_lifts() {
     let Some((mut scene, gi, _)) = gi_duel() else {
         return;
@@ -185,6 +187,7 @@ fn a_production_grant_opens_one_type() {
 /// In a match `rules_set` writes the allowlisted production keys and
 /// refuses the rest.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn rules_set_in_a_match_writes_the_production_keys() {
     let Some((mut scene, _, _)) = gi_duel() else {
         return;

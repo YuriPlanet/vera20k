@@ -121,6 +121,7 @@ fn rules_for_control(root: &IniFile, art: &IniFile, input: &Value) -> RuleSet {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn damage_receiver_matches_original_packet_result_and_disguise_consequence() {
     let Some(raw) = crate::rules::retail_ini_fixture::retail_ini_bytes("rulesmd.ini") else {
         return;

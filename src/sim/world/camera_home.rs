@@ -96,7 +96,7 @@ impl Simulation {
             &self.production,
             &self.session,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             rules,
             cells,
         )

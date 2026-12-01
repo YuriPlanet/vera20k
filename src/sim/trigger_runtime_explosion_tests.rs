@@ -99,7 +99,8 @@ fn authored_waypoint_explosions_detonate_the_selected_weapon_at_the_waypoint() {
         let weapon = rules.weapon_by_array_index(index).unwrap();
         let warhead = rules.warhead(weapon.warhead.as_deref().unwrap()).unwrap();
         let [x, y, z] =
-            trigger_waypoint_coord(&sim.session, sim.resolved_terrain.as_ref(), waypoint).unwrap();
+            trigger_waypoint_coord(&sim.session, sim.map.resolved_terrain.as_ref(), waypoint)
+                .unwrap();
         let coord = ProjectileCoord::new(x, y, z);
 
         // 6E2468..6E24B8: SelectAnim's type is constructed immediately with

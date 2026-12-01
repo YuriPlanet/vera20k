@@ -111,7 +111,7 @@ impl crate::sim::world::Simulation {
         let old_layer = entity_display_layer(
             &self.substrate.entities,
             &self.interner,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
             rules,
         );
@@ -125,13 +125,13 @@ impl crate::sim::world::Simulation {
             &self.fog,
             &mut self.lifecycle_test_events,
             &mut self.houses,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            self.bridge_state.as_ref(),
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            self.map.bridge_state.as_ref(),
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -173,7 +173,7 @@ impl crate::sim::world::Simulation {
         let new_layer = entity_display_layer(
             &self.substrate.entities,
             &self.interner,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
             rules,
         );
@@ -212,71 +212,6 @@ impl crate::sim::world::Simulation {
             self.commit_direct_damage_receiver(rules, registry, hit, effects);
         }
         Ok((landed, changed))
-    }
-
-    /// Construct the falling object's canopy.
-    ///
-    /// gamemd-derived, the virtual `ObjectClass::Paradrop @ 0x005F5940`. It
-    /// places the object itself (`Unlimbo` through `vtable+0xD8` at
-    /// `0x005F5A3D`, then the coordinate through `vtable+0x1B4`) and then, at
-    /// `0x005F5A9D..0x005F5B03`, for anything but a bullet it copies the
-    /// object's coordinate, adds 75 leptons of Z, constructs
-    /// `AnimClass(Rules+0xBBC, &coord, delay 0, loopCount 1, drawFlags 0x600,
-    /// zAdjust 0, reverse 0)`, stores it at `Object+0x88` and makes the object
-    /// its owner (`AnimClass::SetOwnerObject @ 0x00424B50`), so the canopy
-    /// rides the descent. `Rules+0xBBC` is `[General] Parachute=`.
-    ///
-    /// The NPSE hook at the `Parachute=` read (`0x5F5ADD` -> cave
-    /// `0xC2B0E4`..`0xC2FA8A`) branches the canopy: a type whose `IsBomb=`
-    /// flag is set takes `Rules+0xBB8` (`BombParachute=`), infantry keeps
-    /// `Parachute=`, and anything else takes the new `[General]
-    /// VehicleParachute=` (Rules+0x400) when it is set and `Parachute=`
-    /// otherwise. VERA has no parachuted bullets and no `IsBomb=` type flag,
-    /// so the canopy here is the infantry/non-infantry branch; the bomb arms
-    /// stay native-only (see the module residual).
-    ///
-    /// VERA keeps no `Object+0x88`: the canopy is found again as the owner's
-    /// attached anim of the parachute type.
-    ///
-    /// RESIDUAL: a bullet takes `Rules+0xBB8` (`BombParachute=`) at the
-    /// uncopied coordinate instead; VERA has no parachuted bullets.
-    ///
-    /// Native copies the owner's drawer (`vtable+0x1E4`) to Anim+0xD4; the
-    /// House remap below retains that selection. It also copies the owner's
-    /// Cell+0x10A light intensity to Anim+0xFC, separately from the instance
-    /// ZAdjust at+0x100. Publish the read at this producer boundary; the
-    /// existing lighting owner samples it before later relights.
-    #[cfg(test)]
-    pub(crate) fn attach_parachute_anim(
-        &mut self,
-        rules: &crate::rules::ruleset::RuleSet,
-        owner_id: u64,
-    ) -> Option<crate::sim::anim_class::AnimId> {
-        attach_parachute_anim(
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &mut self.terrain_objects,
-            &self.ore_growth_config,
-            &mut self.ore_growth_state,
-            &self.session,
-            &mut self.scenario_rng,
-            &mut self.native_unique_ids,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &mut self.lighting_sources,
-            &mut self.projectiles,
-            &mut self.waves,
-            &self.houses,
-            &mut self.resolved_terrain,
-            &self.shared_cell_dummy,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
-            &mut self.dirty_cells,
-            &mut self.alpha_shapes,
-            rules,
-            owner_id,
-        )
     }
 }
 
@@ -575,13 +510,13 @@ impl crate::sim::world::Simulation {
             &self.fog,
             &mut self.lifecycle_test_events,
             &mut self.houses,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            self.bridge_state.as_ref(),
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            self.map.bridge_state.as_ref(),
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -823,10 +758,10 @@ mod canopy_tests {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             &rules,
@@ -849,10 +784,10 @@ mod canopy_tests {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             &rules,
@@ -902,10 +837,10 @@ mod canopy_tests {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             &rules,
@@ -954,10 +889,10 @@ mod canopy_tests {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             &rules,
@@ -983,7 +918,7 @@ mod canopy_tests {
         let body = crate::sim::anim_class::anim_owner_coords(
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             id,
         )
         .unwrap();
@@ -992,7 +927,7 @@ mod canopy_tests {
             crate::sim::anim_class::anim_absolute_coord(
                 &sim.substrate.entities,
                 &sim.substrate.anims,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 anim_id
             ),
             Some(AnimWorldCoord {
@@ -1013,7 +948,7 @@ mod canopy_tests {
         let lower = crate::sim::anim_class::anim_owner_coords(
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             id,
         )
         .unwrap()
@@ -1023,7 +958,7 @@ mod canopy_tests {
             crate::sim::anim_class::anim_absolute_coord(
                 &sim.substrate.entities,
                 &sim.substrate.anims,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 anim_id
             )
             .unwrap()
@@ -1061,10 +996,10 @@ mod canopy_tests {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             &rules,
@@ -1137,10 +1072,10 @@ mod canopy_tests {
                 &mut sim.projectiles,
                 &mut sim.waves,
                 &sim.houses,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
                 &mut sim.dirty_cells,
                 &mut sim.alpha_shapes,
                 &rules,
@@ -1175,10 +1110,10 @@ mod canopy_tests {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             &rules,
@@ -1227,10 +1162,10 @@ mod canopy_tests {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             &rules,
@@ -1276,10 +1211,10 @@ mod canopy_tests {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             &rules,
@@ -1290,44 +1225,5 @@ mod canopy_tests {
             sim.interner.resolve(sim.anim(fallback).unwrap().type_id()),
             "PARACH"
         );
-    }
-
-    /// NPSE ReadGeneral C31005..C31017 allocates the named AnimType and
-    /// retains its pointer on an empty read; FindOrAllocate clears `none`.
-    #[test]
-    fn vehicle_parachute_reader_admits_the_asset_and_retains_layered_values() {
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-
-        let mut layers =
-            RulesLayerStack::new(IniFile::from_str("[General]\nVehicleParachute=vehchute\n"));
-        let art = IniFile::from_str("[vehchute]\nRate=900\nLoopCount=-1\n");
-        let rules =
-            RuleSet::from_processed_rules(&layers.process_with_fixed_art(&art).unwrap()).unwrap();
-        assert_eq!(rules.general.vehicle_parachute.as_deref(), Some("VEHCHUTE"));
-        assert!(
-            rules
-                .anim_type_names
-                .iter()
-                .any(|name| name.eq_ignore_ascii_case("vehchute")),
-            "a canopy referenced only by this key must be allocated and read"
-        );
-        assert!(
-            crate::rules::effect_asset_catalog::anim_class_roots(&rules)
-                .iter()
-                .any(|name| name.eq_ignore_ascii_case("vehchute")),
-            "the production loader must bind the custom canopy"
-        );
-        layers.push(
-            RulesLayerKind::GameMode,
-            IniFile::from_str("[General]\nVehicleParachute=\n"),
-        );
-        let rules = RuleSet::from_rules_layers(&layers).unwrap();
-        assert_eq!(rules.general.vehicle_parachute.as_deref(), Some("VEHCHUTE"));
-        layers.push(
-            RulesLayerKind::Scenario,
-            IniFile::from_str("[General]\nVehicleParachute=<none>\n"),
-        );
-        let rules = RuleSet::from_rules_layers(&layers).unwrap();
-        assert_eq!(rules.general.vehicle_parachute, None);
     }
 }

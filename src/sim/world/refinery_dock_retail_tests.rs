@@ -29,6 +29,7 @@ fn double(value: &Value) -> f64 {
 /// and carried to NAREFN's production Unload owner. The flat scene and pad/
 /// stage placement are explicit test boundaries, not a full map playthrough.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_riparius_and_vinifera_pay_on_separate_unload_gates() {
     use crate::rules::tiberium_type::TiberiumTypeId;
     use crate::sim::mission::{MissionId, MissionType};
@@ -94,15 +95,20 @@ fn retail_riparius_and_vinifera_pay_on_separate_unload_gates() {
     for overlay in sources {
         // Five ordinary whole-density harvests; keep a level on the cell so
         // this regression isolates cargo identity from ore exhaustion queues.
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_mut()
             .unwrap()
             .place_overlay(15, 15, overlay, 5);
-        sim.overlay_grid.as_mut().unwrap().recalculate_runtime_cell(
-            sim.resolved_terrain.as_mut().unwrap(),
-            &overlays,
-            (15, 15),
-        );
+        sim.map
+            .overlay_grid
+            .as_mut()
+            .unwrap()
+            .recalculate_runtime_cell(
+                sim.map.resolved_terrain.as_mut().unwrap(),
+                &overlays,
+                (15, 15),
+            );
         for _ in 0..5 {
             assert!(crate::sim::miner::miner_system::harvest_ore_tick_for_test(
                 &mut sim.substrate,
@@ -112,8 +118,8 @@ fn retail_riparius_and_vinifera_pay_on_separate_unload_gates() {
                 &mut sim.ore_growth_state,
                 &sim.session,
                 &mut sim.scenario_rng,
-                &mut sim.resolved_terrain,
-                &mut sim.overlay_grid,
+                &mut sim.map.resolved_terrain,
+                &mut sim.map.overlay_grid,
                 &mut sim.dirty_cells,
                 &rules,
                 Some(&overlays),
@@ -152,20 +158,20 @@ fn retail_riparius_and_vinifera_pay_on_separate_unload_gates() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         super::SnapshotProcessState::Live(&sim),
     );
     restored.restore_after_snapshot_load().unwrap();
     rebuild_caches_after_load(
         &mut restored.interner,
         &restored.terrain_objects,
-        &mut restored.resolved_terrain,
-        &restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &restored.map.shared_cell_dummy,
         &mut restored.bridge_explosions,
         &mut restored.metallic_debris,
         &mut restored.terrain_speed_config,
-        sim.resolved_terrain.as_ref().unwrap().clone(),
+        sim.map.resolved_terrain.as_ref().unwrap().clone(),
         crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
         &rules,
     );

@@ -35,7 +35,7 @@ struct Sample {
 fn step(s: &mut Scene) -> Vec<TransmitRecord> {
     crate::sim::radio::take_transmit_log();
     let overlay = crate::sim::tiberium::test_support::overlay_registry();
-    let grid = path_grid_snapshot(&s.sim.path_grid);
+    let grid = path_grid_snapshot(&s.sim.map.path_grid);
     s.sim
         .advance_tick(&[], Some(&s.rules), grid.as_deref(), Some(overlay), 67);
     crate::sim::radio::take_transmit_log()
@@ -276,6 +276,7 @@ fn far_chrono_miner_drives_in_then_warps_onto_the_pad() {
 /// `ChronoInSound=`/`ChronoOutSound=ChronoMinerTeleport`, `Dock=NAREFN,GAREFN`)
 /// and `[General] ChronoHarvTooFarDistance=50`.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn chrono_miner_visit_on_retail_rules() {
     let Some(rules_ini) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
         return;
@@ -396,7 +397,7 @@ fn selling_the_refinery_mid_unload_hands_the_chrono_miner_to_harvest() {
     // The order stands for this frame's event (`EventClass::Execute`); the
     // frame's own Selling mission does not visit yet.
     let overlay = crate::sim::tiberium::test_support::overlay_registry();
-    let grid = path_grid_snapshot(&s.sim.path_grid);
+    let grid = path_grid_snapshot(&s.sim.map.path_grid);
     let tick = s.sim.advance_tick(
         &[sale_order],
         Some(&s.rules),

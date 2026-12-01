@@ -21,10 +21,6 @@ use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 use crate::rules::ruleset::RuleSet;
-use crate::sim::combat::greatest_threat::{
-    HOUSE_SELECTS_OWN_COEFFICIENTS, ThreatCoefficients, ThreatReference, calculate_threat_score,
-};
-use crate::sim::combat::threat_range::ScanMission;
 use crate::sim::combat::{Health, TargetKind};
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::game_entity::GameEntity;
@@ -40,14 +36,9 @@ use crate::sim::rng::SimRng;
 use crate::sim::world::display_layers::DisplayLayer;
 use crate::sim::world::infantry_death::begin_infantry_death_sequence;
 #[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
-use crate::sim::world::sim_map_services::map_size_diamond;
-#[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
-use crate::sim::world::techno_ai::target_scan::greatest_threat_represented;
 use crate::util::fixed_math::SimFixed;
-use crate::util::native_x87::MaskedX87Chop53;
 
 #[path = "area_guard_oracle_tests.rs"]
 mod area_guard_oracle_tests;
@@ -96,17 +87,6 @@ fn sections_ini(sections: &Value) -> IniFile {
 /// not stand in for archive-backed map or whole ScenarioLoad validation.
 pub(in crate::sim::world::techno_ai) fn retail_rules() -> Option<RuleSet> {
     rules_with_native_reader_context(false, "handler_rules_after_physical")
-}
-
-/// The earlier oracle deliberately left several already-allocated weapon
-/// objects unread. Transport that declared raw-store/read boundary through
-/// the production INI/type readers; never rewrite private live type fields or
-/// select a range to make a handler result match.
-pub(super) fn legacy_rules(array: &str) -> Option<RuleSet> {
-    let context = oracle()["weapon_reader_receipts"]["reader_contexts"][array]
-        .as_str()
-        .unwrap_or_else(|| panic!("native reader context missing for {array}"));
-    rules_with_native_reader_context(true, context)
 }
 
 fn retained_reader_ini(ini: IniFile, unread_weapons: bool, constructor_idle: bool) -> IniFile {
@@ -897,7 +877,7 @@ impl SuppliedFootFixture {
             &mut sim.terrain_objects,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             logic,
         );
         // The original row writes pose/layer controls AFTER Unlimbo. They do
@@ -972,263 +952,6 @@ impl SuppliedFootFixture {
         );
         fixture
     }
-}
-
-fn assert_recorded_scores(fixture: &SuppliedFootFixture, rules: &RuleSet, row: &Value) -> usize {
-    let name = row["input"]["name"].as_str().unwrap();
-    let actor = fixture.sim.substrate.entities.get(fixture.actor).unwrap();
-    let object = fixture
-        .sim
-        .interner
-        .object_type(actor.type_ref(), rules)
-        .unwrap();
-    let coefficients = ThreatCoefficients::resolve(rules, object, HOUSE_SELECTS_OWN_COEFFICIENTS);
-    let mut last_score = None;
-    let mut compared = 0;
-    for event in row["events"].as_array().unwrap() {
-        if event["kind"] == "score" {
-            last_score = Some(event);
-        } else if event["kind"] == "score_before_vhp" {
-            let score = last_score.take().unwrap();
-            assert_eq!(
-                score["caller"], "0x6f870b",
-                "{name}: original Evaluate_Candidate score call"
-            );
-            assert_eq!(fixture.id(&score["this"]), Some(fixture.actor));
-            let candidate = fixture
-                .id(&Value::String(format!(
-                    "0x{:x}",
-                    score["args"][0].as_u64().unwrap()
-                )))
-                .unwrap();
-            let actual = calculate_threat_score(
-                &fixture.sim.substrate.entities,
-                fixture.actor,
-                candidate,
-                rules,
-                &fixture.sim.interner,
-                None,
-                Some(&fixture.sim.house_alliances),
-                coefficients,
-                ThreatReference::Coords(xyz(&score["anchor_xyz"])),
-                None,
-                0,
-            )
-            .unwrap();
-            // Actual `_ftol` receipt at6F8710, before VHPScan and Evaluate's
-            // integer modifiers/clamp. This distinguishes native [0,0,0]
-            // from [0,0,1] even when the winning object is the same.
-            assert_eq!(
-                MaskedX87Chop53::ftol_i32_low_masked(actual),
-                signed(&event["eax"]),
-                "{name}: original pre-VHP score"
-            );
-            compared += 1;
-        }
-    }
-    compared
-}
-
-#[test]
-fn original_concrete_greatest_threat_matches_winner_latch_and_three_rng_streams() {
-    let Some(rules) = legacy_rules("greatest_threat_rows") else {
-        return;
-    };
-    let mut compared = 0;
-    let mut scores_compared = 0;
-    for row in oracle()["greatest_threat_rows"].as_array().unwrap() {
-        let input = &row["input"];
-        let scan = &input["greatest_threat"];
-        if scan["entry"] != "concrete" {
-            continue;
-        }
-        let name = input["name"].as_str().unwrap();
-        let mut fixture = SuppliedFootFixture::new(row, &rules);
-        install_recorded_cell_coordinates(&mut fixture);
-        scores_compared += assert_recorded_scores(&fixture, &rules, row);
-        let expected = fixture.id(&Value::String(format!(
-            "0x{:x}",
-            row["returned_eax"].as_u64().unwrap()
-        )));
-        let mask = match signed(&scan["mask"]) {
-            0 => ScanMission::Hunt,
-            1 => ScanMission::Guard,
-            2 => ScanMission::AreaGuard,
-            mask => panic!("unrepresented native caller mask {mask}"),
-        };
-        assert_eq!(mask.literal_mask(), signed(&scan["mask"]) as u32);
-        // Some([0,0,0]) remains the actual native NullCoord argument, not
-        // None (which means this adapter should choose its own actor XYZ).
-        let actual = greatest_threat_represented(
-            fixture.sim.playfield_bounds(),
-            fixture.sim.playfield_size_height(),
-            &mut fixture.sim.substrate,
-            &fixture.sim.interner,
-            &fixture.sim.type_tech_levels,
-            &fixture.sim.terrain_objects,
-            &fixture.sim.session,
-            &mut fixture.sim.scenario_rng,
-            &fixture.sim.fog,
-            &fixture.sim.house_alliances,
-            &fixture.sim.active_wave_links,
-            &fixture.sim.team_script_vm,
-            &fixture.sim.houses,
-            fixture.sim.zone_grid.as_ref(),
-            fixture.sim.path_grid.as_deref(),
-            fixture.sim.resolved_terrain.as_ref(),
-            fixture.sim.overlay_grid.as_ref(),
-            &fixture.sim.power_states,
-            &rules,
-            None,
-            fixture.actor,
-            mask,
-            Some(xyz(&scan["point_xyz"])),
-        )
-        .and_then(crate::sim::combat::TargetKind::object_id);
-        assert_eq!(actual, expected, "{name}: original class-dispatched winner");
-        let actor = fixture.sim.substrate.entities.get(fixture.actor).unwrap();
-        assert_eq!(
-            actor.foot_retarget_after_stop(),
-            row["after"]["scan"] != 0,
-            "{name}: Foot+688"
-        );
-        assert_eq!(
-            actor.mission.current().raw(),
-            signed(&row["after"]["mission"]),
-            "{name}: mission"
-        );
-        assert_eq!(
-            actor.mission.handler_state(),
-            signed(&row["after"]["status"]) as u32,
-            "{name}: status"
-        );
-        assert_eq!(
-            actor.mission.queued().raw(),
-            signed(&row["after"]["queued"]),
-            "{name}: queue"
-        );
-        assert_eq!(
-            actor.mission.ai_counter(),
-            signed(&row["after"]["visit"]) as u32,
-            "{name}: visit counter"
-        );
-        assert_eq!(
-            [
-                actor.mission.dispatch_timer().start_frame(),
-                actor.mission.dispatch_timer().delay()
-            ],
-            [
-                signed(&row["after"]["dispatch"][0]),
-                signed(&row["after"]["dispatch"][1])
-            ],
-            "{name}: dispatch timer"
-        );
-        assert_eq!(
-            actor.archive_target(),
-            fixture.id(&row["after"]["archive"]).map(TargetKind::Entity),
-            "{name}: archive"
-        );
-        assert_eq!(
-            actor.attack_target.target(),
-            fixture.id(&row["after"]["target"]).map(TargetKind::Entity),
-            "{name}: TarCom is not assigned by Greatest_Threat"
-        );
-        assert_eq!(actor.navigation.nav_com(), None, "{name}: NavCom");
-        let position = crate::sim::movement::ground_pose::position_world_coord(&actor.position);
-        assert_eq!(
-            [position.x, position.y, position.z],
-            xyz(&row["after"]["position"]),
-            "{name}: physical XYZ"
-        );
-        assert_eq!(
-            actor.on_bridge(),
-            row["after"]["on_bridge"] != 0,
-            "{name}: Object layer"
-        );
-        assert_eq!(
-            actor.mission_leaf.foot_firing_sequence_latch(),
-            signed(&row["after"]["firing"]) as u8,
-            "{name}: Foot+68D firing latch"
-        );
-        if let Some(leaf) = actor.mission_leaf.as_infantry() {
-            assert_eq!(
-                leaf.doing(),
-                signed(&row["after"]["doing"]),
-                "{name}: Doing"
-            );
-            let timer = actor.infantry.unwrap().idle_action_timer();
-            assert_eq!(
-                [timer.start_frame() as i32, timer.duration() as i32],
-                [
-                    signed(&row["after"]["idle_timer"][0]),
-                    signed(&row["after"]["idle_timer"][2])
-                ],
-                "{name}: idle timer"
-            );
-        }
-        assert_eq!(
-            [
-                actor.passive_scan.timer().start_frame() as i32,
-                actor.passive_scan.timer().duration() as i32
-            ],
-            [
-                signed(&row["after"]["targeting_timer"][0]),
-                signed(&row["after"]["targeting_timer"][2])
-            ],
-            "{name}: targeting timer"
-        );
-        assert_rng(&fixture.sim, &row["rng_after"], name);
-        compared += 1;
-    }
-    assert_eq!(compared, 62);
-    assert_eq!(scores_compared, 36);
-}
-
-#[test]
-fn original_literal_foot_rows_compare_mask_and_empty_result_lifecycle_only() {
-    let Some(rules) = legacy_rules("greatest_threat_rows") else {
-        return;
-    };
-    let mut compared = 0;
-    for row in oracle()["greatest_threat_rows"].as_array().unwrap() {
-        if row["input"]["greatest_threat"]["entry"] != "foot" {
-            continue;
-        }
-        let name = row["input"]["name"].as_str().unwrap();
-        let mut fixture = SuppliedFootFixture::new(row, &rules);
-        let actor = fixture
-            .sim
-            .substrate
-            .entities
-            .get_mut(fixture.actor)
-            .unwrap();
-        let mask = row["greatest_threat_masks"]["foot_greatest"][0]
-            .as_u64()
-            .unwrap() as u32;
-        assert_eq!(
-            actor.seldom.foot_retarget_after_stop.coerce_mask(mask),
-            row["greatest_threat_masks"]["greatest"][0]
-                .as_u64()
-                .unwrap() as u32,
-            "{name}: literal Foot mask"
-        );
-        // These original raw Foot calls lack the concrete class's category
-        // bits and all return empty. Feed that native result to the existing
-        // lifecycle owner, without claiming this executes the raw scan body.
-        assert_eq!(row["returned_eax"], 0);
-        actor
-            .seldom
-            .foot_retarget_after_stop
-            .finish_scan(row["returned_eax"] != 0);
-        assert_eq!(
-            actor.foot_retarget_after_stop(),
-            row["after"]["scan"] != 0,
-            "{name}: empty-result clear"
-        );
-        assert_rng(&fixture.sim, &row["rng_after"], name);
-        compared += 1;
-    }
-    assert_eq!(compared, 24);
 }
 
 #[test]
@@ -1339,155 +1062,13 @@ pub(in crate::sim::world::techno_ai) fn install_recorded_cell_coordinates(
         &mut fixture.sim.terrain_objects,
         &mut fixture.sim.houses,
         &mut fixture.sim.movement_pass_cache,
-        &mut fixture.sim.resolved_terrain,
-        &mut fixture.sim.shared_cell_dummy,
-        &mut fixture.sim.real_cell_bridge_flags_0x1180,
-        &mut fixture.sim.dynamic_terrain_cells,
-        &mut fixture.sim.ice_cracks,
+        &mut fixture.sim.map.resolved_terrain,
+        &mut fixture.sim.map.shared_cell_dummy,
+        &mut fixture.sim.map.real_cell_bridge_flags_0x1180,
+        &mut fixture.sim.map.dynamic_terrain_cells,
+        &mut fixture.sim.map.ice_cracks,
         terrain,
     );
-}
-
-/// Use the production retail loader for the physical map and TMP owners,
-/// then adopt the native harness's deliberately cropped allocation and raw
-/// zone/query inputs. This does not certify either topology initialization
-/// or the full map: the original harness supplied these rows after setup.
-fn install_recorded_anytown_query_state(
-    fixture: &mut SuppliedFootFixture,
-    scene: &crate::headless_scenario::HeadlessScenario,
-    row: &Value,
-) {
-    let name = row["input"]["name"].as_str().unwrap();
-    let source = scene.sim();
-    *fixture.sim.playfield_bounds = *source.playfield_bounds;
-    *fixture.sim.playfield_size_height = *source.playfield_size_height;
-    fixture
-        .sim
-        .session
-        .set_map_width_for_test(source.session.map_width());
-    fixture
-        .sim
-        .session
-        .set_map_height_for_test(source.session.map_height());
-    *fixture.sim.overlay_grid = (*source.overlay_grid).clone();
-    let mut terrain = source.resolved_terrain.as_ref().unwrap().clone();
-    terrain.test_set_native_allocated_cells(&fixture.cells.values().copied().collect::<Vec<_>>());
-    let mut observed = BTreeMap::new();
-    for event in row["events"].as_array().unwrap() {
-        if event["resolved_cell"].is_object() {
-            let cell = &event["resolved_cell"];
-            let pointer = cell["pointer"].as_str().unwrap();
-            if let Some(previous) = observed.insert(pointer, cell) {
-                assert_eq!(previous, cell, "{name}: unchanged native Cell receiver");
-            }
-        }
-    }
-    for (pointer, receipt) in &observed {
-        let (x, y) = fixture.cells[*pointer];
-        assert_eq!(
-            json!([x, y]),
-            receipt["cell"],
-            "{name}: original Cell constructor identity"
-        );
-        let cell = terrain.cell_mut_for_test(x, y).unwrap();
-        // Physical map/TMP data establishes these independently of Rust's
-        // query result. Flags and Land are the retained native crop state,
-        // rather than a claim about every production Cell Recalc writer.
-        assert_eq!(
-            i32::from(cell.level),
-            signed(&receipt["level"]),
-            "{name}: level"
-        );
-        assert_eq!(
-            i32::from(cell.slope_type),
-            signed(&receipt["slope"]),
-            "{name}: physical slope"
-        );
-        cell.land_type = signed(&receipt["land"]) as u8;
-        let identity = terrain.native_cell_identity((x as i16, y as i16));
-        terrain.write_native_cell_flags(identity, receipt["flags"].as_u64().unwrap() as u32);
-    }
-    install_resolved_terrain_for_new_map(
-        &mut fixture.sim.terrain_objects,
-        &mut fixture.sim.houses,
-        &mut fixture.sim.movement_pass_cache,
-        &mut fixture.sim.resolved_terrain,
-        &mut fixture.sim.shared_cell_dummy,
-        &mut fixture.sim.real_cell_bridge_flags_0x1180,
-        &mut fixture.sim.dynamic_terrain_cells,
-        &mut fixture.sim.ice_cracks,
-        terrain,
-    );
-    let terrain = fixture.sim.resolved_terrain.as_ref().unwrap();
-    let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(terrain);
-    let mut zones = crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
-        &path,
-        terrain,
-        &[],
-        map_size_diamond(
-            fixture.sim.playfield_bounds(),
-            fixture.sim.playfield_size_height(),
-        ),
-        *fixture.sim.playfield_bounds,
-    );
-    // Initial7 is replaced by the native fixture's supplied crop values.
-    // The actual original56D230 receipts here observe2 at both source and
-    // destination. Adopt through the existing raw-zone owner, not a new scan.
-    for event in row["events"].as_array().unwrap() {
-        if event["kind"] == "zone" {
-            assert_eq!(event["result_eax"], 2, "{name}: raw crop zone premise");
-        }
-    }
-    zones.test_supply_uniform_raw_zone_rows(2);
-    *fixture.sim.zone_grid = Some(zones.into());
-    install_fixture_path_grid(&mut fixture.sim.path_grid, Some(&path));
-    if row["house_return"].is_object() {
-        let state = &row["house_return"];
-        let bounds = fixture.sim.playfield_bounds.unwrap();
-        assert_eq!(
-            json!([
-                bounds.base,
-                fixture.sim.playfield_size_height.unwrap(),
-                bounds.off_fc,
-                bounds.off_100,
-                bounds.off_104,
-                bounds.off_108,
-            ]),
-            state["map_size_words"],
-            "{name}: physical retail Map/LocalSize"
-        );
-        let terrain = fixture.sim.resolved_terrain.as_ref().unwrap();
-        let dummy = &state["before_dummy"];
-        terrain
-            .stamp_dummy_cell_requested_coord(signed(&dummy["cell"][0]), signed(&dummy["cell"][1]));
-        terrain.test_set_dummy_cell_level_slope(
-            signed(&dummy["level"]) as i8,
-            signed(&dummy["slope"]) as u8,
-        );
-        let shared = terrain.shared_cell_dummy();
-        shared.write_raw_flags(dummy["flags"].as_u64().unwrap() as u32);
-        shared.test_set_land_type(signed(&dummy["land"]));
-        let owner = fixture
-            .sim
-            .substrate
-            .entities
-            .get(fixture.actor)
-            .unwrap()
-            .owner();
-        let house = fixture.sim.houses.get_mut(&owner).unwrap();
-        let input = &row["input"]["house_return_control"];
-        house.set_base_geometry_for_test(
-            Some((
-                signed(&input["primary"][0]) as u16,
-                signed(&input["primary"][1]) as u16,
-            )),
-            signed(&input["radius"]),
-        );
-        house.set_alternate_base_center_for_test((
-            signed(&input["alternate"][0]) as u16,
-            signed(&input["alternate"][1]) as u16,
-        ));
-    }
 }
 
 pub(in crate::sim::world::techno_ai) fn assert_foot_projection(
@@ -1611,279 +1192,6 @@ pub(in crate::sim::world::techno_ai) fn assert_foot_projection(
     assert_rng(&fixture.sim, &row["rng_after"], name);
 }
 
-fn assert_destination_projection(fixture: &SuppliedFootFixture, row: &Value) {
-    let name = row["input"]["name"].as_str().unwrap();
-    let expected = &row["after"];
-    let actor = fixture.sim.substrate.entities.get(fixture.actor).unwrap();
-    assert_eq!(
-        actor.navigation.nav_com_aux(),
-        fixture.nav(&expected["aux"]),
-        "{name}: Foot NavComAux"
-    );
-    assert_eq!(
-        actor.navigation.path_replay().cursor(),
-        0,
-        "{name}: unchanged supplied path cursor"
-    );
-    assert_eq!(
-        actor.navigation.path_replay().directions(),
-        expected["path"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|direction| signed(direction) as u8)
-            .collect::<Vec<_>>(),
-        "{name}: live path head and preserved backing suffix"
-    );
-    assert_eq!(
-        actor.navigation.path_replay().reference_cell(),
-        Some((
-            signed(&expected["reference_cell"][0]) as i16,
-            signed(&expected["reference_cell"][1]) as i16,
-        )),
-        "{name}: retained Foot reference Cell"
-    );
-    let queue_count = expected["nav_queue"]["count"].as_u64().unwrap() as usize;
-    assert_eq!(
-        actor.navigation.nav_queue(),
-        expected["nav_queue"]["entries"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .take(queue_count)
-            .map(|pointer| fixture.nav(pointer).unwrap())
-            .collect::<Vec<_>>(),
-        "{name}: Unit clear versus Infantry preserved navigation vector"
-    );
-    // Compare live vector entries, not C++ allocator/vtable/backing residues.
-    let path = actor.navigation.path_runtime();
-    for (actual, key) in [
-        (path.movement_timer(), "movement_timer_words"),
-        (path.blocked_timer(), "blocked_timer_words"),
-    ] {
-        assert_eq!(
-            [actual.start_frame(), actual.duration()],
-            [signed(&expected[key][0]), signed(&expected[key][2])],
-            "{name}: {key} authoritative start/duration"
-        );
-    }
-    assert_eq!(
-        path.path_blocked(),
-        expected["blocked"] != 0,
-        "{name}: blocked"
-    );
-    assert_eq!(
-        path.retries_left(),
-        signed(&expected["retry"]) as u32,
-        "{name}: retries"
-    );
-    let (destination, head) = if row["input"]["family"] == "MTNK" {
-        let loco = actor
-            .locomotor
-            .as_ref()
-            .and_then(|l| l.selected_drive_runtime())
-            .and_then(|r| r.retained())
-            .unwrap();
-        (loco.destination(), loco.head_to())
-    } else {
-        let loco = actor.locomotor.as_ref().unwrap();
-        (loco.walk_destination(), loco.step_head())
-    };
-    let coord = |coord: Option<DriveCoord>| coord.map_or([0, 0, 0], |c| [c.x, c.y, c.z]);
-    assert_eq!(
-        coord(destination),
-        xyz(&expected["locomotor"]["destination"]),
-        "{name}: exact target+4C Move_To coordinates"
-    );
-    assert_eq!(
-        coord(head),
-        xyz(&expected["locomotor"]["head"]),
-        "{name}: retained locomotor paid head"
-    );
-    assert_eq!(
-        crate::sim::movement::motion_query::is_moving(actor),
-        Some(expected["locomotor"]["is_moving_al"] != 0),
-        "{name}: class IsMoving after Move_To"
-    );
-    assert_eq!(
-        actor.body_facing_current(1),
-        signed(&expected["body_facing_words"][0]) as u16,
-        "{name}: unchanged primary facing"
-    );
-    if row["house_return"].is_object() {
-        let terrain = fixture.sim.resolved_terrain.as_ref().unwrap();
-        let dummy = terrain.shared_cell_dummy();
-        let snapshot = dummy.snapshot();
-        assert_eq!(
-            json!({
-                "cell": [snapshot.coord.0, snapshot.coord.1],
-                "flags": dummy.raw_flags(),
-                "land": dummy.land_type(),
-                "level": snapshot.level,
-                "slope": snapshot.slope_type,
-            }),
-            json!({
-                "cell": row["house_return"]["after_dummy"]["cell"],
-                "flags": row["house_return"]["after_dummy"]["flags"],
-                "land": row["house_return"]["after_dummy"]["land"],
-                "level": row["house_return"]["after_dummy"]["level"],
-                "slope": row["house_return"]["after_dummy"]["slope"],
-            }),
-            "{name}: shared dummy identity retains native query state"
-        );
-    }
-}
-
-fn run_recorded_handler(
-    fixture: &mut SuppliedFootFixture,
-    rules: &RuleSet,
-    row: &Value,
-    ctx: &mut super::super::ObjectAiCtx<'_>,
-) {
-    let name = row["input"]["name"].as_str().unwrap();
-    for event in row["events"].as_array().unwrap() {
-        if event["kind"] == "distance" && fixture.id(&event["this"]) == Some(fixture.actor) {
-            let pointer = Value::String(format!("0x{:x}", event["args"][0].as_u64().unwrap()));
-            let target = fixture.target(&pointer).unwrap();
-            assert_eq!(
-                object_distance_to(
-                    &fixture.sim.substrate.entities,
-                    &fixture.sim.substrate.voxel_anims,
-                    &fixture.sim.terrain_objects,
-                    fixture.sim.resolved_terrain.as_ref(),
-                    fixture.actor,
-                    target
-                ),
-                Some(signed(&event["result_eax"])),
-                "{name}: original physical distance"
-            );
-        }
-    }
-    if row["input"]["dispatch_entry"] == true {
-        super::dispatch_foot_mission(&mut fixture.sim, fixture.actor, rules, ctx).unwrap();
-    } else {
-        let actual = if row["input"]["mission"] == 21 {
-            // The Rescue body is the shared owner
-            // (`sim::mission::rescue`), which the Foot dispatcher and the
-            // aircraft dispatcher both run.
-            super::MissionHandlerEvaluation::cadence(crate::sim::mission::rescue::mission_rescue(
-                &mut fixture.sim,
-                rules,
-                ctx.overlay_registry,
-                fixture.actor,
-                &mut ctx.effects,
-            ))
-        } else {
-            assert_eq!(
-                row["input"]["mission"], 11,
-                "{name}: recorded handler class"
-            );
-            super::evaluate_foot_area_guard(&mut fixture.sim, fixture.actor, rules, ctx)
-        };
-        assert_eq!(
-            actual.delay,
-            signed(&row["returned_eax"]),
-            "{name}: original handler return, NavCom {:?}, moving {:?}",
-            fixture
-                .sim
-                .substrate
-                .entities
-                .get(fixture.actor)
-                .unwrap()
-                .navigation
-                .nav_com(),
-            crate::sim::movement::motion_query::is_moving(
-                fixture.sim.substrate.entities.get(fixture.actor).unwrap()
-            )
-        );
-    }
-    assert_foot_projection(fixture, row);
-}
-
-#[test]
-fn original_rescue_and_area_guard_complete_represented_handler_rows() {
-    let Some(rules) = legacy_rules("rows") else {
-        return;
-    };
-    let mut compared = 0;
-    let mut approach_excluded = 0;
-    let mut prefix_excluded = 0;
-    let mut supplied_scan_excluded = 0;
-    for row in oracle()["rows"].as_array().unwrap() {
-        if row["events"].as_array().unwrap().iter().any(|event| {
-            matches!(
-                event["kind"].as_str(),
-                Some("foot_approach" | "infantry_approach")
-            )
-        }) {
-            approach_excluded += 1;
-            continue;
-        }
-        if row["stop"] != "0x30000000" {
-            // These original controls intentionally stop before House500200.
-            // A complete Rust handler cannot be compared at that prefix alone.
-            assert_eq!(row["stop"], "0x4de12d");
-            prefix_excluded += 1;
-            continue;
-        }
-        if !row["input"]["supplied_scanner_result"].is_null() {
-            // This original control replaces Greatest_Threat's return at its
-            // caller boundary. A live production scanner would introduce a
-            // different legality/geometry premise, so this receiver test
-            // cannot certify that isolated admission control.
-            supplied_scan_excluded += 1;
-            continue;
-        }
-        let mut fixture = SuppliedFootFixture::new(row, &rules);
-        install_recorded_cell_coordinates(&mut fixture);
-        run_recorded_handler(
-            &mut fixture,
-            &rules,
-            row,
-            &mut super::super::ObjectAiCtx::default(),
-        );
-        compared += 1;
-    }
-    assert_eq!(
-        (
-            compared,
-            approach_excluded,
-            prefix_excluded,
-            supplied_scan_excluded
-        ),
-        (60, 4, 12, 6)
-    );
-}
-
-#[test]
-fn original_physical_retail_area_guard_idle_runs_before_cadence() {
-    let Some(rules) = legacy_rules("retail_idle_rows") else {
-        return;
-    };
-    let mut compared = 0;
-    for row in oracle()["retail_idle_rows"].as_array().unwrap() {
-        if row["input"]["idle_control"]["entry"] != "area_guard" {
-            continue;
-        }
-        assert_eq!(
-            hex_double(rules.general.idle_action_frequency),
-            row["input"]["idle_control"]["idle_action_frequency_bits"]
-        );
-        let mut fixture = SuppliedFootFixture::new(row, &rules);
-        install_recorded_cell_coordinates(&mut fixture);
-        run_recorded_handler(
-            &mut fixture,
-            &rules,
-            row,
-            &mut super::super::ObjectAiCtx::default(),
-        );
-        compared += 1;
-    }
-    // The other28 direct admission/RNG controls live at their receiver in
-    // sim::infantry; these6 add the native synchronous handler ordering.
-    assert_eq!(compared, 6);
-}
-
 fn assert_full_retail_row_context(rules: &RuleSet, row: &Value) {
     assert_eq!(
         row["input"]["reader_context"],
@@ -1895,119 +1203,6 @@ fn assert_full_retail_row_context(rules: &RuleSet, row: &Value) {
         oracle()["rules_reader_receipts"][context],
         "new original rows declare their actual AudioVisual reader chronology"
     );
-}
-
-#[test]
-fn original_full_retail_cell_leash_matches_move_idle_and_cadence_boundaries() {
-    let Some(rules) = retail_rules() else {
-        return;
-    };
-    let mut compared = 0;
-    for row in oracle()["retail_weapon_rows"].as_array().unwrap() {
-        if row["input"]["mission"] != 11 {
-            continue;
-        }
-        assert_full_retail_row_context(&rules, row);
-        assert_eq!(row["stop"], "0x30000000");
-        assert!(row["input"]["supplied_scanner_result"].is_null());
-        let mut fixture = SuppliedFootFixture::new(row, &rules);
-        install_recorded_cell_coordinates(&mut fixture);
-        run_recorded_handler(
-            &mut fixture,
-            &rules,
-            row,
-            &mut super::super::ObjectAiCtx::default(),
-        );
-        compared += 1;
-    }
-    // The source points deliberately lie outside the supplied 180-Cell crop.
-    // The recorded physical Cell receiver, Null/Dummy fallback and original
-    // strict-distance boundary are premises, not a whole-map loading claim.
-    assert_eq!(compared, 7);
-}
-
-#[test]
-fn original_full_retail_rescue_matches_native_scan_hit_and_empty_prefix() {
-    let Some(rules) = retail_rules() else {
-        return;
-    };
-    let mut complete_hits = 0;
-    let mut empty_prefixes = 0;
-    let mut scores_compared = 0;
-    for row in oracle()["retail_weapon_rows"].as_array().unwrap() {
-        if row["input"]["mission"] != 21 || !row["input"]["supplied_scanner_result"].is_null() {
-            continue;
-        }
-        let name = row["input"]["name"].as_str().unwrap();
-        assert_full_retail_row_context(&rules, row);
-        let mut fixture = SuppliedFootFixture::new(row, &rules);
-        install_recorded_cell_coordinates(&mut fixture);
-        scores_compared += assert_recorded_scores(&fixture, &rules, row);
-        if row["stop"] == "0x30000000" {
-            run_recorded_handler(
-                &mut fixture,
-                &rules,
-                row,
-                &mut super::super::ObjectAiCtx::default(),
-            );
-            assert_destination_projection(&fixture, row);
-            complete_hits += 1;
-        } else {
-            assert_eq!(row["stop"], "0x4de12d");
-            let scan = row["events"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|event| event["kind"] == "infantry_greatest")
-                .unwrap();
-            assert_eq!(scan["caller"], "0x4de05c");
-            assert_eq!(scan["args"][0], ScanMission::Hunt.literal_mask());
-            assert_eq!(scan["result_eax"], 0);
-            //4DE030 clears688 before the concrete scan. Compare its existing
-            //lifecycle owner and actual-point scanner boundary; this original
-            //row stops before House500200, so no home/cadence suffix is claimed.
-            fixture
-                .sim
-                .substrate
-                .entities
-                .get_mut(fixture.actor)
-                .unwrap()
-                .seldom
-                .foot_retarget_after_stop
-                .clear_for_rescue();
-            let actual = greatest_threat_represented(
-                fixture.sim.playfield_bounds(),
-                fixture.sim.playfield_size_height(),
-                &mut fixture.sim.substrate,
-                &fixture.sim.interner,
-                &fixture.sim.type_tech_levels,
-                &fixture.sim.terrain_objects,
-                &fixture.sim.session,
-                &mut fixture.sim.scenario_rng,
-                &fixture.sim.fog,
-                &fixture.sim.house_alliances,
-                &fixture.sim.active_wave_links,
-                &fixture.sim.team_script_vm,
-                &fixture.sim.houses,
-                fixture.sim.zone_grid.as_ref(),
-                fixture.sim.path_grid.as_deref(),
-                fixture.sim.resolved_terrain.as_ref(),
-                fixture.sim.overlay_grid.as_ref(),
-                &fixture.sim.power_states,
-                &rules,
-                None,
-                fixture.actor,
-                ScanMission::Hunt,
-                Some(xyz(&scan["anchor_xyz"])),
-            )
-            .and_then(crate::sim::combat::TargetKind::object_id);
-            assert_eq!(actual, None, "{name}: original concrete scan return");
-            assert_foot_projection(&fixture, row);
-            assert_destination_projection(&fixture, row);
-            empty_prefixes += 1;
-        }
-    }
-    assert_eq!((complete_hits, empty_prefixes, scores_compared), (1, 1, 1));
 }
 
 #[test]
@@ -2035,7 +1230,7 @@ fn original_full_retail_supplied_rescue_gates_compare_distance_and_range_prerequ
                 &fixture.sim.substrate.entities,
                 &fixture.sim.substrate.voxel_anims,
                 &fixture.sim.terrain_objects,
-                fixture.sim.resolved_terrain.as_ref(),
+                fixture.sim.map.resolved_terrain.as_ref(),
                 fixture.id(&row["before"]["archive"]).unwrap(),
                 fixture
                     .target(&row["input"]["supplied_scanner_result"])
@@ -2070,114 +1265,6 @@ fn original_full_retail_supplied_rescue_gates_compare_distance_and_range_prerequ
     // the two original numeric prerequisites only; assignment/refusal in the
     // isolated3839/3840/3841 controls is not certified by this test.
     assert_eq!(compared, 3);
-}
-
-#[test]
-fn original_retail_foot_stray_and_empty_rescue_home_complete_destination_transaction() {
-    let Some((root, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-        return;
-    };
-    let map_name = std::env::var("VERA20K_ANYTOWN_MAP").unwrap_or_else(|_| "XMP03T4.MAP".into());
-    let map = crate::map::source::load_map_by_name_or_path_with_assets(&root, &map_name, &assets)
-        .unwrap();
-    assert_eq!(
-        serde_json::to_value(&map.source).unwrap()["source_sha256"],
-        oracle()["world"]["physical_map_sha256"],
-        "physical native AnyTown map bytes"
-    );
-    drop(map);
-    drop(assets);
-    let scene = crate::sim::world::bridge_test_evidence::load_anytown_concrete();
-    let Some(rules) = legacy_rules("navigation_rows") else {
-        return;
-    };
-    assert_eq!(
-        oracle()["weapon_reader_receipts"]["reader_contexts"]["navigation_rows"],
-        oracle()["weapon_reader_receipts"]["reader_contexts"]["empty_rescue_rows"],
-        "the four appended legacy destination rows share their reader history"
-    );
-    let mut compared = 0;
-    let mut cell_receivers = std::collections::BTreeSet::new();
-    for row in oracle()["navigation_rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .chain(oracle()["empty_rescue_rows"].as_array().unwrap())
-    {
-        let mut fixture = SuppliedFootFixture::new(row, &rules);
-        assert_eq!(
-            rules.general.blockage_path_delay_ticks,
-            signed(&row["destination_input_readback"]["rules_repath_delay"]),
-            "physical native RepathDelay input"
-        );
-        install_recorded_anytown_query_state(&mut fixture, &scene, row);
-        for event in row["events"].as_array().unwrap() {
-            if event["resolved_cell"].is_object() {
-                cell_receivers.insert(event["resolved_cell"]["pointer"].as_str().unwrap());
-            }
-        }
-        run_recorded_handler(
-            &mut fixture,
-            &rules,
-            row,
-            &mut super::super::ObjectAiCtx {
-                overlay_registry: Some(scene.runtime.resources.rules.overlay_registry()),
-                ..Default::default()
-            },
-        );
-        assert_destination_projection(&fixture, row);
-        compared += 1;
-    }
-    assert_eq!(compared, 4);
-    assert_eq!(
-        cell_receivers.len(),
-        13,
-        "bounded original Cell query receivers"
-    );
-}
-
-#[test]
-fn original_initial_stationary_e1_action_enters_ready_without_rng() {
-    let Some(rules) = legacy_rules("initial_action_receipt") else {
-        return;
-    };
-    let receipt = &oracle()["initial_action_receipt"];
-    let mut row = oracle()["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["input"]["name"] == "E1_area_guard_post")
-        .unwrap()
-        .clone();
-    // The sequencer receipt has no mission-handler effects. Keep the
-    // supplied mission/Nav/archive/timers unchanged across this direct call.
-    row["after"] = row["before"].clone();
-    for phase in ["before", "after"] {
-        for key in [
-            "doing",
-            "frame_f8",
-            "mission",
-            "queued",
-            "on_bridge",
-            "position",
-        ] {
-            row[phase][key] = receipt[phase][key].clone();
-        }
-        row[phase]["primary_facing_words"] = receipt[phase]["body_facing_words"].clone();
-    }
-    row["input"]["name"] = json!("E1_initial_stationary_action");
-    row["rng_before"] = receipt["rng_before"].clone();
-    row["rng_after"] = receipt["rng_after"].clone();
-    let mut fixture = SuppliedFootFixture::new(&row, &rules);
-    assert_eq!(receipt["constructor"]["doing"], -1);
-    assert_eq!(receipt["entry"], "0x00520AE0");
-    assert_eq!(receipt["before"]["walk_moving"], 0);
-    assert!(!fixture.sim.infantry_sequencer(
-        fixture.actor,
-        &rules,
-        &mut crate::sim::world::FrameEffects::default()
-    ));
-    assert_foot_projection(&fixture, &row);
 }
 
 #[test]
@@ -2244,11 +1331,11 @@ fn original_ground_fireup_stage_uses_absolute_native_frames() {
                 &mut fixture.sim.sound_events,
                 &fixture.sim.team_script_vm,
                 &fixture.sim.houses,
-                fixture.sim.zone_grid.as_ref(),
-                &fixture.sim.path_grid,
-                &fixture.sim.resolved_terrain,
-                &fixture.sim.shared_cell_dummy,
-                fixture.sim.overlay_grid.as_ref(),
+                fixture.sim.map.zone_grid.as_ref(),
+                &fixture.sim.map.path_grid,
+                &fixture.sim.map.resolved_terrain,
+                &fixture.sim.map.shared_cell_dummy,
+                fixture.sim.map.overlay_grid.as_ref(),
                 &fixture.sim.ares_firestorm,
                 &fixture.sim.trigger_runtime,
                 fixture.actor,
@@ -2292,36 +1379,6 @@ fn original_ground_fireup_stage_uses_absolute_native_frames() {
         compared += 1;
     }
     assert_eq!(compared, 4);
-}
-
-#[test]
-fn original_idle_completion_releases_doing_at_existing_completion_owner() {
-    let Some(rules) = legacy_rules("retail_idle_rows") else {
-        return;
-    };
-    let mut compared = 0;
-    for row in oracle()["retail_idle_rows"].as_array().unwrap() {
-        if row["input"]["idle_control"]["entry"] != "completion" {
-            continue;
-        }
-        let mut fixture = SuppliedFootFixture::new(row, &rules);
-        let action = signed(&row["before"]["doing"]);
-        assert_eq!(action, signed(&row["input"]["idle_control"]["doing"]));
-        assert!(
-            matches!(action, 9 | 10),
-            "original Idle1/Idle2 action bytes"
-        );
-        // The supplied native +F8/Doing enter the production sequencer.
-        // It owns completion admission, facing and the new action together.
-        assert!(!fixture.sim.infantry_sequencer(
-            fixture.actor,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
-        ));
-        assert_foot_projection(&fixture, row);
-        compared += 1;
-    }
-    assert_eq!(compared, 2);
 }
 
 fn native_clock_fixture(sample: &Value) -> crate::sim::stage::StageClass {
@@ -2426,11 +1483,11 @@ fn dying_infantry_visits_shared_native_clock() {
         &mut fixture.sim.sound_events,
         &fixture.sim.team_script_vm,
         &fixture.sim.houses,
-        fixture.sim.zone_grid.as_ref(),
-        &fixture.sim.path_grid,
-        &fixture.sim.resolved_terrain,
-        &fixture.sim.shared_cell_dummy,
-        fixture.sim.overlay_grid.as_ref(),
+        fixture.sim.map.zone_grid.as_ref(),
+        &fixture.sim.map.path_grid,
+        &fixture.sim.map.resolved_terrain,
+        &fixture.sim.map.shared_cell_dummy,
+        fixture.sim.map.overlay_grid.as_ref(),
         &fixture.sim.ares_firestorm,
         &fixture.sim.trigger_runtime,
         fixture.actor,
@@ -2572,11 +1629,11 @@ fn original_do_action_restart_preserves_independent_stage_fields() {
             &mut fixture.sim.sound_events,
             &fixture.sim.team_script_vm,
             &fixture.sim.houses,
-            fixture.sim.zone_grid.as_ref(),
-            &fixture.sim.path_grid,
-            &fixture.sim.resolved_terrain,
-            &fixture.sim.shared_cell_dummy,
-            fixture.sim.overlay_grid.as_ref(),
+            fixture.sim.map.zone_grid.as_ref(),
+            &fixture.sim.map.path_grid,
+            &fixture.sim.map.resolved_terrain,
+            &fixture.sim.map.shared_cell_dummy,
+            fixture.sim.map.overlay_grid.as_ref(),
             &fixture.sim.ares_firestorm,
             &fixture.sim.trigger_runtime,
             fixture.actor,

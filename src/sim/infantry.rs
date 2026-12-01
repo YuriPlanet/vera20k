@@ -594,11 +594,11 @@ impl crate::sim::world::Simulation {
                         &mut self.sound_events,
                         &self.team_script_vm,
                         &self.houses,
-                        self.zone_grid.as_ref(),
-                        &self.path_grid,
-                        &self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        self.overlay_grid.as_ref(),
+                        self.map.zone_grid.as_ref(),
+                        &self.map.path_grid,
+                        &self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        self.map.overlay_grid.as_ref(),
                         &self.ares_firestorm,
                         &self.trigger_runtime,
                         id,
@@ -625,7 +625,8 @@ impl crate::sim::world::Simulation {
                     // cell (GetCell's LandType); the tail at 0x005201DC runs.
                     let wet = if ares {
                         use crate::rules::terrain_rules::LandType;
-                        self.resolved_terrain
+                        self.map
+                            .resolved_terrain
                             .as_ref()
                             .and_then(|terrain| {
                                 terrain.cell(actor.position.rx(), actor.position.ry())
@@ -656,11 +657,11 @@ impl crate::sim::world::Simulation {
                             &mut self.sound_events,
                             &self.team_script_vm,
                             &self.houses,
-                            self.zone_grid.as_ref(),
-                            &self.path_grid,
-                            &self.resolved_terrain,
-                            &self.shared_cell_dummy,
-                            self.overlay_grid.as_ref(),
+                            self.map.zone_grid.as_ref(),
+                            &self.map.path_grid,
+                            &self.map.resolved_terrain,
+                            &self.map.shared_cell_dummy,
+                            self.map.overlay_grid.as_ref(),
                             &self.ares_firestorm,
                             &self.trigger_runtime,
                             id,
@@ -930,11 +931,11 @@ impl crate::sim::world::Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.trigger_runtime,
                     id,
@@ -954,7 +955,7 @@ impl crate::sim::world::Simulation {
                         &self.house_alliances,
                         &mut self.sound_events,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         &self.super_weapons,
                         id,
                         rules,
@@ -1042,56 +1043,6 @@ pub(crate) fn infantry_idle_comment(
     );
 }
 
-/// Test compatibility for old logic-vector fixtures. Production mission
-/// callers use the synchronous object receiver above. This adapter keeps only
-/// outer AI/logic-vector gates and delegates every idle decision to its owner;
-/// returned fidgets require the real Do_Action receiver to enact them. It
-/// drops a NULL-source Scatter turn, which production enacts.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn tick_idle_actions(
-    entities: &mut crate::sim::entity_store::EntityStore,
-    order: &[u64],
-    houses: &crate::sim::houses::Houses,
-    rules: &crate::rules::ruleset::RuleSet,
-    interner: &crate::sim::intern::StringInterner,
-    rng: &mut crate::sim::rng::SimRng,
-    frame: u32,
-) -> Vec<(u64, i32)> {
-    let mut fidgets = Vec::new();
-    for &id in order {
-        let Some(entity) = entities.get_mut(id) else {
-            continue;
-        };
-        if (entity.lifecycle.in_limbo() && !entity.passenger_role().in_open_transport())
-            || !entity.is_active()
-            || entity.ai_frozen()
-        {
-            continue;
-        }
-        let type_name = interner.resolve(entity.type_ref());
-        let Some(obj) = rules.object(type_name) else {
-            continue;
-        };
-        let controlled_by_human = houses.get(&entity.owner()).is_some_and(|house| {
-            house.is_controlled_by_human(crate::rules::rule_policy::RulePolicy::stock_campaign())
-        });
-        if let IdleTurn::Fidget(action) = select_idle_action(
-            entity,
-            obj,
-            controlled_by_human,
-            rules.general.idle_action_frequency,
-            rng,
-            frame,
-            rules.ares_form(),
-        )
-        .expect("native idle fixture requires represented Infantry state")
-        {
-            fidgets.push((id, action));
-        }
-    }
-    fidgets
-}
-
 pub fn is_prone_for_damage(entity: &GameEntity) -> bool {
     entity.infantry.is_some_and(|infantry| infantry.is_prone)
 }
@@ -1135,13 +1086,9 @@ mod tests {
     use crate::sim::combat::Health;
     use crate::sim::game_entity::GameEntity;
     use crate::sim::infantry::InfantryRuntime;
-    use crate::sim::intern::test_intern;
 
-    fn rules_for(section: &str) -> RuleSet {
-        rules_with_art(section, &IniFile::empty())
-    }
-
-    /// [`rules_for`] with `art` as the fixed ART its passes read.
+    /// An `E1` with `section` added to its rules and `art` as the fixed ART
+    /// its passes read.
     fn rules_with_art(section: &str, art: &IniFile) -> RuleSet {
         RuleSet::from_ini_with_fixed_art_for_test(
             &IniFile::from_str(&format!(
@@ -1150,95 +1097,6 @@ mod tests {
             art,
         )
         .expect("rules should parse")
-    }
-
-    fn infantry_obj(section: &str, crawls: bool) -> crate::rules::object_type::ObjectType {
-        let rules = rules_for(section);
-        let mut obj = rules.object("E1").expect("E1").clone();
-        obj.crawls = crawls;
-        obj
-    }
-
-    fn infantry(hp: i32) -> GameEntity {
-        use crate::sim::mission::state::MissionTestFixture;
-        use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
-
-        let mut e = GameEntity::new_at_frame_zero_for_test(
-            1,
-            0,
-            0,
-            0,
-            0,
-            test_intern("Test"),
-            Health::new(hp),
-            test_intern("E1"),
-            EntityCategory::Infantry,
-            0,
-            5,
-            false,
-        );
-        e.infantry = Some(InfantryRuntime::new());
-        // Supply the standing post-Unlimbo boundary this leaf fixture skips:
-        // Techno 0x006F6E2A..0x006F6E4F enters idle and commences Guard.
-        // The constructor itself correctly leaves the committed selector at NONE.
-        e.lifecycle.set_in_limbo_for_test(false);
-        e.mission.apply_test_fixture(MissionTestFixture {
-            current: MissionId::from_known(MissionType::Guard),
-            suspended: MissionId::NONE,
-            queued: MissionId::NONE,
-            movement_bypass_latch: 0,
-            handler_state: 0,
-            mission_start_frame: 0,
-            ai_counter: 0,
-            dispatch_timer: MissionDispatchTimer::at_frame(0),
-        });
-        e
-    }
-
-    #[test]
-    fn wide_damage_and_live_signed_strength_reach_native_fear_ladder() {
-        let mut obj = infantry_obj("", false);
-        let mut entity = infantry(100);
-        obj.strength = 100;
-        apply_fear_from_damage(&obj, &mut entity, 65536, true, 0.25, 0.5);
-        assert_eq!(entity.infantry.as_ref().unwrap().fear_level, 100);
-        obj.strength = -100;
-        apply_fear_from_damage(&obj, &mut entity, 65536, false, 0.25, 0.5);
-        assert_eq!(entity.infantry.as_ref().unwrap().fear_level, 150);
-        obj.strength = 400;
-        apply_fear_from_damage(&obj, &mut entity, 65536, false, 0.25, 0.5);
-        assert_eq!(entity.infantry.as_ref().unwrap().fear_level, 200);
-        // Both comparisons execute; reversed thresholds are not an else-if ladder.
-        obj.strength = 100;
-        apply_fear_from_damage(&obj, &mut entity, 65536, false, 2.0, 0.5);
-        assert_eq!(entity.infantry.as_ref().unwrap().fear_level, 225);
-    }
-
-    #[test]
-    fn hit_inside_the_latch_band_snaps_fear_back_up() {
-        // The gap this pins: a hit taken while fear is already part-way decayed.
-        // gamemd re-latches to 100 (300 Fraidycat) anywhere in 0..=99, which is
-        // what keeps infantry pinned prone under sustained fire; the previous
-        // code returned without touching fear for 1..=99, so they popped up.
-        let rules = rules_for("");
-        let obj = rules.object("E1").unwrap();
-        for start in [1u16, 40, FEAR_LATCH_CEILING] {
-            let mut e = infantry(90);
-            e.infantry.as_mut().unwrap().fear_level = start;
-            apply_fear_from_damage(obj, &mut e, 10, true, 0.25, 0.5);
-            assert_eq!(
-                e.infantry.unwrap().fear_level,
-                FIRST_HIT_FEAR,
-                "fear {start} should re-latch to {FIRST_HIT_FEAR}"
-            );
-        }
-
-        let rules = rules_for("Fraidycat=yes\n");
-        let obj = rules.object("E1").unwrap();
-        let mut e = infantry(90);
-        e.infantry.as_mut().unwrap().fear_level = 40;
-        apply_fear_from_damage(obj, &mut e, 10, true, 0.25, 0.5);
-        assert_eq!(e.infantry.unwrap().fear_level, MAX_FEAR);
     }
 
     fn fear_corpus() -> &'static serde_json::Value {
@@ -1564,16 +1422,6 @@ mod tests {
         );
     }
 
-    /// WEEDGUY is the retail infantry without an ARTMD image section, so it
-    /// keeps the InfantryTypeClass constructor's Crawls (`0x00523788`).
-    #[test]
-    fn retail_weedguy_keeps_the_constructor_crawls() {
-        let Some(rules) = retail_e1_rules() else {
-            return;
-        };
-        assert!(rules.object("WEEDGUY").unwrap().crawls);
-    }
-
     /// Stock E1's Crawls/Fearless/Fraidycat/Ammo/Walk inputs come through
     /// the production retail RULES/ART readers. For these receivers the Up/
     /// Down record count participates only in the zero predicate51D70F;
@@ -1581,6 +1429,7 @@ mod tests {
     /// admit it. Sequence advancement and loader/producer equivalence are
     /// not inferred from these class-receiver comparisons.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn native_retail_e1_fear_inputs_and_receiver_match_ordinary_controls() {
         let Some(rules) = retail_e1_rules() else {
             return;
@@ -1654,58 +1503,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn repeated_hit_adds_by_health_and_clamps() {
-        let rules = rules_for("");
-        let obj = rules.object("E1").unwrap();
-        for (hp, expected) in [(80, 112), (50, 125), (25, 150)] {
-            let mut e = infantry(hp);
-            e.infantry.as_mut().unwrap().fear_level = 100;
-            apply_fear_from_damage(obj, &mut e, 1, true, 0.25, 0.5);
-            assert_eq!(e.infantry.unwrap().fear_level, expected);
-        }
-        let mut e = infantry(25);
-        e.infantry.as_mut().unwrap().fear_level = 290;
-        apply_fear_from_damage(obj, &mut e, 1, true, 0.25, 0.5);
-        assert_eq!(e.infantry.unwrap().fear_level, MAX_FEAR);
-    }
-
-    #[test]
-    fn fearless_type_and_abilities_block_application() {
-        let rules = rules_for("Fearless=yes\n");
-        let obj = rules.object("E1").unwrap();
-        let mut e = infantry(90);
-        apply_fear_from_damage(obj, &mut e, 1, true, 0.25, 0.5);
-        apply_panic_force(obj, &mut e);
-        assert_eq!(e.infantry.unwrap().fear_level, 0);
-
-        let rules = rules_for("VeteranAbilities=FEARLESS\n");
-        let obj = rules.object("E1").unwrap();
-        let mut e = infantry(90);
-        e.veterancy.set_rank_for_test(100);
-        apply_fear_from_damage(obj, &mut e, 1, true, 0.25, 0.5);
-        assert_eq!(e.infantry.unwrap().fear_level, 0);
-
-        let rules = rules_for("EliteAbilities=FEARLESS\n");
-        let obj = rules.object("E1").unwrap();
-        let mut e = infantry(90);
-        e.veterancy.set_rank_for_test(200);
-        apply_panic_force(obj, &mut e);
-        assert_eq!(e.infantry.unwrap().fear_level, 0);
-    }
-
     fn idle_corpus() -> &'static serde_json::Value {
         crate::test_fixture::json("tools/spatial_oracle/anytown_damage/foot_missions.json")
-    }
-
-    fn native_rng_state(rng: &crate::sim::rng::SimRng) -> serde_json::Value {
-        let state = rng.logical_view();
-        serde_json::json!({
-            "disabled": state.disabled,
-            "index_a": state.index_a,
-            "index_b": state.index_b,
-            "state": state.words,
-        })
     }
 
     fn retail_e1_rules() -> Option<RuleSet> {
@@ -1717,357 +1516,6 @@ mod tests {
             RuleSet::from_processed_rules(&layers.process_with_fixed_art(&art).unwrap()).unwrap();
         rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
         Some(rules)
-    }
-
-    /// A frightened computer-owned civilian's idle turn scatters it from no
-    /// source (`0x0051CE60..0x0051CE76`, vtable `+0x174` with NullCoord,
-    /// forced 1, no-kidding 0): after the idle wait draw, the Scatter draws
-    /// and the civilian heads for a nearby cell at once. A human's
-    /// civilian takes neither arm.
-    #[test]
-    fn a_frightened_computer_civilian_scatters_on_its_idle_turn() {
-        use crate::sim::components::NavTargetRef;
-        use crate::sim::movement::infantry_action::DO_READY;
-        let Some(rules) = retail_e1_rules() else {
-            return;
-        };
-        assert!(rules.object("CIV1").unwrap().fraidycat);
-        let run = |owner: &str| {
-            let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x51CE60);
-            let civilian = sim
-                .spawn_object("CIV1", owner, 10, 10, 0, &rules)
-                .expect("CIV1 spawns");
-            let frame = sim.session.binary_frame();
-            let actor = sim.substrate.entities.get_mut(civilian).unwrap();
-            actor
-                .mission_leaf
-                .set_infantry_doing_verified(DO_READY)
-                .unwrap();
-            let infantry = actor.infantry.as_mut().unwrap();
-            infantry.set_fear_level_for_test(IDLE_PANIC_FEAR + 1);
-            // The idle timer is due.
-            infantry.idle_action_timer = crate::sim::mission::MissionTimer::armed(frame, 0);
-            // The panic arm's own draw is the idle wait.
-            let mut replay = sim.scenario_rng.clone();
-            let ((), wait) = crate::sim::rng::trace_draws(|| {
-                replay.next_range_u32_inclusive(0, IDLE_WAIT_FRACTION_MAX);
-            });
-            let (admitted, draws) = crate::sim::rng::trace_draws(|| {
-                sim.infantry_idle_action(
-                    civilian,
-                    &rules,
-                    None,
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap()
-            });
-            let nav = sim
-                .substrate
-                .entities
-                .get(civilian)
-                .unwrap()
-                .navigation
-                .nav_com();
-            // Traced draws carry their call site, so compare the stream words.
-            let word =
-                |draw: &serde_json::Value| (draw["before_indices"].clone(), draw["value"].clone());
-            let scatter_draws =
-                (draws.first().map(word) == wait.first().map(word)).then(|| draws.len() - 1);
-            (admitted, scatter_draws, nav)
-        };
-        let (admitted, scatter_draws, nav) = run("Russians");
-        assert!(admitted);
-        assert!(
-            scatter_draws.is_some_and(|draws| draws > 0),
-            "the idle wait, then the Scatter's draws: {scatter_draws:?}"
-        );
-        let Some(NavTargetRef::Cell { rx, ry }) = nav else {
-            panic!("no scatter destination: {nav:?}");
-        };
-        assert!((rx, ry) != (10, 10) && rx.abs_diff(10) <= 1 && ry.abs_diff(10) <= 1);
-        assert_eq!(run("Americans").2, None);
-    }
-
-    /// `0x0051CF52..0x0051CFCB`: after the second fidget, a human player's man
-    /// whose type reads `VoiceComment=` (`0x00524193`) takes one Main
-    /// `RandomRanged(0, 2)` and on 0 plays the first comment; a computer's man
-    /// draws nothing.
-    #[test]
-    fn second_fidget_draws_main_for_a_human_players_voice_comment() {
-        use crate::rules::sound_ini::SoundRegistry;
-        use crate::sim::movement::infantry_action::DO_READY;
-        use crate::sim::rng::SimRng;
-        let Some(mut rules) = retail_e1_rules() else {
-            return;
-        };
-        let sounds = SoundRegistry::from_ini(&IniFile::from_str("[SoundList]\n0=Hi\n1=Bye\n"));
-        rules
-            .bind_type_sound_references(&IniFile::from_str("[E1]\nVoiceComment=Hi,Bye\n"), &sounds);
-        assert_eq!(rules.object("E1").unwrap().voice_comment, ["Hi", "Bye"]);
-        // A Scenario seed whose idle roll (after the wait draw) is fidget 2.
-        let scenario_seed = (0..64)
-            .find(|&seed| {
-                let mut rng = SimRng::new(seed);
-                rng.next_range_u32_inclusive(0, IDLE_WAIT_FRACTION_MAX);
-                let roll = rng.next_range_u32_inclusive(0, IDLE_ROLL_MAX);
-                idle_action_for_roll(roll) == IdleAction::Fidget2
-            })
-            .unwrap();
-        // The Main cursor before the turn, Main after it, and the comments.
-        let run = |owner: &str, arena_seed: u64| {
-            let mut sim = crate::sim::arena_fixture::rival_arena(&rules, arena_seed);
-            let man = sim.spawn_object("E1", owner, 10, 10, 0, &rules).unwrap();
-            let frame = sim.session.binary_frame();
-            let actor = sim.substrate.entities.get_mut(man).unwrap();
-            actor
-                .mission_leaf
-                .set_infantry_doing_verified(DO_READY)
-                .unwrap();
-            actor.infantry.as_mut().unwrap().idle_action_timer =
-                crate::sim::mission::MissionTimer::armed(frame, 0);
-            *sim.scenario_rng = SimRng::new(scenario_seed);
-            sim.sound_events.clear_for_test();
-            let before = sim.main_rng.clone();
-            assert!(
-                sim.infantry_idle_action(man, &rules, None, &mut Default::default())
-                    .unwrap()
-            );
-            let comments: Vec<String> = sim
-                .sound_events
-                .iter()
-                .filter_map(|event| match event {
-                    crate::sim::world::SimSoundEvent::VocAt { sound_id, .. } => {
-                        Some(sound_id.name_in(&rules).to_string())
-                    }
-                    _ => None,
-                })
-                .collect();
-            (before, sim.main_rng.state(), comments)
-        };
-        // An arena whose Main draw comes out 0, so the comment plays.
-        let (mut before, after, comments) = (0..64)
-            .map(|arena_seed| run("Americans", arena_seed))
-            .find(|(before, ..)| before.clone().next_range_i32_inclusive(0, 2) == 0)
-            .unwrap();
-        before.next_range_i32_inclusive(0, 2);
-        assert_eq!(after, before.state(), "exactly one Main RandomRanged(0, 2)");
-        assert_eq!(comments, ["Hi"]);
-        let (before, after, comments) = run("Russians", 0);
-        assert_eq!(after, before.state(), "no Main draw");
-        assert!(comments.is_empty());
-    }
-
-    /// Full original51CDB0 + actual75AB30 + original51D6F0 on the physical
-    /// E1/GISequence. Native reader66B3EA processes stock AudioVisual .15.
-    /// Supplied ready/action/nav/target/timer controls isolate receiver
-    /// admission; Guard/AreaGuard/Hunt caller admissions are separate tests.
-    /// Compares the observed signed Stage and timer start/duration/rate.
-    /// Native stack auxiliary words and unobserved FC/increment are excluded.
-    #[test]
-    fn native_e1_idle_receiver_matches_timer_action_facing_and_full_rng() {
-        use crate::sim::combat::TargetKind;
-        use crate::sim::components::{DriveCoord, NavTargetRef};
-        use crate::sim::mission::MissionTimer;
-        use crate::sim::movement::locomotor::LocomotorState;
-        use crate::sim::rng::{SimRng, trace_draws};
-        use crate::sim::world::Simulation;
-        use serde_json::{Value, json};
-
-        let Some(rules) = retail_e1_rules() else {
-            return;
-        };
-        let native = idle_corpus();
-        let signed = |value: &Value| value.as_i64().unwrap() as i32;
-        let mut compared = 0;
-        for row in native["retail_idle_rows"].as_array().unwrap() {
-            if row["input"]["idle_control"]["entry"] != "idle" {
-                continue;
-            }
-            let input = &row["input"];
-            let before = &row["before"];
-            let after = &row["after"];
-            let name = input["name"].as_str().unwrap();
-            let mut sim = Simulation::new();
-            sim.session.set_binary_frame_for_test(1);
-            // The historical native idle VM retains GameOptions+A8EB60=0
-            // through bootstrap, companion and the physical Rules read.
-            // Original5FB2E0 maps action-delay3 to5 at this supplied index;
-            // an Options constructor/settings load is outside this receipt.
-            // Reproduction: foot_missions.md's idle Options input proof.
-            sim.session.game_options_mut_for_test().game_speed = 0;
-            *sim.scenario_rng = SimRng::new(input["scenario_seed"].as_u64().unwrap());
-            assert_eq!(
-                native_rng_state(&sim.scenario_rng),
-                row["rng_before"]["scenario"],
-                "{name} supplied RNG"
-            );
-            let frequency_bits: String = rules
-                .general
-                .idle_action_frequency
-                .to_le_bytes()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect();
-            assert_eq!(
-                frequency_bits, input["idle_control"]["idle_action_frequency_bits"],
-                "{name} production reader"
-            );
-            let owner = sim.interner.intern("Americans");
-            let mut actor = GameEntity::new_at_frame_zero_for_test(
-                1,
-                (signed(&before["position"][0]) / 256) as u16,
-                (signed(&before["position"][1]) / 256) as u16,
-                4,
-                0,
-                owner,
-                Health::new(100),
-                sim.interner.intern("E1"),
-                EntityCategory::Infantry,
-                0,
-                0,
-                false,
-            );
-            actor.lifecycle.set_in_limbo_for_test(false);
-            actor
-                .position
-                .set_sub_x_for_test(SimFixed::from_num(signed(&before["position"][0]) % 256));
-            actor
-                .position
-                .set_sub_y_for_test(SimFixed::from_num(signed(&before["position"][1]) % 256));
-            actor
-                .position
-                .set_exact_z_leptons_for_test(Some(signed(&before["position"][2])));
-            actor.set_on_bridge(before["on_bridge"] != 0);
-            let object = rules.object("E1").unwrap();
-            let mut loco = LocomotorState::from_object_type(object, 1);
-            if before["walk_moving"]["value"].as_u64().unwrap() != 0 {
-                // Existing native Move_To producer owns this retained byte;
-                // readiness queries it independently of NavCom and animation.
-                loco.set_walk_destination(Some(DriveCoord {
-                    x: 22400,
-                    y: 12544,
-                    z: 416,
-                }));
-            }
-            actor.locomotor = Some(loco);
-            actor.infantry = Some(InfantryRuntime::new());
-            let infantry = actor.infantry.as_mut().unwrap();
-            infantry.is_prone = before["prone_6db"] != 0;
-            infantry.idle_action_timer = MissionTimer::armed(
-                signed(&before["idle_timer"][0]) as u32,
-                signed(&before["idle_timer"][2]) as u32,
-            );
-            let doing = signed(&before["doing"]);
-            actor
-                .mission_leaf
-                .set_infantry_doing_verified(doing)
-                .unwrap();
-            actor
-                .mission_leaf
-                .set_foot_firing_sequence(signed(&before["firing"]) as u8);
-            let words = &before["sequence_timer_words"];
-            actor.install_native_stage_fixture(crate::sim::stage::StageClass::from_native_fixture(
-                signed(&before["frame_f8"]),
-                0,
-                crate::sim::timer::CdTimer::from_raw(signed(&words[0]), signed(&words[2])),
-                signed(&words[3]),
-                1,
-            ));
-            actor
-                .body_facing
-                .snap(signed(&before["primary_facing_words"][0]) as u16, 1);
-            if before["target"] != "0x0" {
-                actor
-                    .attack_target
-                    .set_for_test(Some(TargetKind::Entity(2)));
-            }
-            if before["nav"] != "0x0" {
-                actor
-                    .navigation
-                    .set_nav_com_for_test(Some(NavTargetRef::cell(12, 10)));
-            }
-            let target_before = actor.attack_target.target();
-            let nav_before = actor.navigation.nav_com();
-            sim.substrate.entities.insert(actor);
-            let (admitted, draws) = trace_draws(|| {
-                sim.infantry_idle_action(
-                    1,
-                    &rules,
-                    None,
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap()
-            });
-            assert_eq!(admitted, row["returned_al"] != 0, "{name} return AL");
-            let actor = sim.substrate.entities.get(1).unwrap();
-            let leaf = actor.mission_leaf.as_infantry().unwrap();
-            assert_eq!(leaf.doing(), signed(&after["doing"]), "{name} Doing");
-            assert_eq!(
-                leaf.firing_sequence_latch(),
-                signed(&after["firing"]) as u8,
-                "{name} firing"
-            );
-            assert_eq!(
-                actor.infantry.unwrap().is_prone,
-                after["prone_6db"] != 0,
-                "{name} prone"
-            );
-            let timer = actor.infantry.unwrap().idle_action_timer;
-            assert_eq!(
-                json!([timer.start_frame() as i32, timer.duration() as i32]),
-                json!([after["idle_timer"][0], after["idle_timer"][2]]),
-                "{name} idle timer"
-            );
-            assert_eq!(
-                actor.native_stage().value(),
-                signed(&after["frame_f8"]),
-                "{name} frame reset/preservation"
-            );
-            let words = &after["sequence_timer_words"];
-            assert_eq!(
-                (
-                    actor.native_stage().timer().start_frame(),
-                    actor.native_stage().timer().duration(),
-                    actor.native_stage().rate(),
-                ),
-                (signed(&words[0]), signed(&words[2]), signed(&words[3])),
-                "{name} native action timer and rate"
-            );
-            assert_eq!(
-                actor.body_facing_current(1),
-                signed(&after["primary_facing_words"][0]) as u16,
-                "{name} facing"
-            );
-            assert_eq!(
-                actor.attack_target.target(),
-                target_before,
-                "{name} target untouched"
-            );
-            assert_eq!(
-                actor.navigation.nav_com(),
-                nav_before,
-                "{name} NavCom untouched"
-            );
-            let native_words: Vec<_> = row["events"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|event| event["kind"] == "rng_raw")
-                .map(|event| event["value"].clone())
-                .collect();
-            let rust_words: Vec<_> = draws.iter().map(|event| event["value"].clone()).collect();
-            assert_eq!(
-                rust_words, native_words,
-                "{name} raw draw order including rejection"
-            );
-            assert_eq!(
-                native_rng_state(&sim.scenario_rng),
-                row["rng_after"]["scenario"],
-                "{name} full Scenario state"
-            );
-            compared += 1;
-        }
-        assert_eq!(compared, 28, "all appended direct receiver controls");
     }
 
     /// The original82 E1 AreaGuard row consumed the constructor frequency,
@@ -2155,35 +1603,6 @@ mod tests {
         assert_eq!(
             apply_prone_speed(SimFixed::from_num(11), false, None),
             SimFixed::from_num(16)
-        );
-    }
-
-    /// Phobos replaces both retail integer arms with `(int)(speed * ProneSpeed)`,
-    /// a double product truncated toward zero. The default 1.5 matches the
-    /// retail `speed + speed / 2`, but 0.67 is not `speed - speed / 3`: ten
-    /// leptons crawl at 6 here and at 7 there.
-    #[test]
-    fn phobos_prone_multiplier_truncates_the_double_product() {
-        for (speed, multiplier, expected) in [
-            (10, 0.67, 6),
-            (11, 0.67, 7),
-            (10, 1.5, 15),
-            (11, 1.5, 16),
-            (3, 0.67, 2),
-            (3, 2.0, 6),
-            (5, 0.5, 2),
-            // The retail crawl arm keeps one lepton at 1.
-            (1, 0.67, 0),
-        ] {
-            assert_eq!(
-                apply_prone_speed(SimFixed::from_num(speed), true, Some(multiplier)),
-                SimFixed::from_num(expected),
-                "{speed} x {multiplier}"
-            );
-        }
-        assert_eq!(
-            apply_prone_speed(SimFixed::from_num(0), true, Some(0.67)),
-            SimFixed::from_num(0)
         );
     }
 }

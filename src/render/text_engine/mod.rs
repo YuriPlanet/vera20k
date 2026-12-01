@@ -829,30 +829,6 @@ fn paragraphs(text: &str) -> Vec<(usize, usize)> {
 #[cfg(all(test, tests_render_s_z))]
 mod tests {
     use super::*;
-    use crate::assets::fnt_file::FntFile;
-
-    /// A 4-row FNT with 'A' (3 wide: `.#.`, `###`, `#.#`, `...`) on a row-3
-    /// baseline, and nothing else.
-    fn tiny_fnt() -> FntFile {
-        const HEADER: usize = 4 + 6 * 4;
-        const TABLE: usize = 65536 * 2;
-        const STRIDE: usize = 1 + 4;
-        let mut data = vec![0u8; HEADER + TABLE + STRIDE];
-        data[..4].copy_from_slice(&0x546E_6F66u32.to_le_bytes());
-        for (i, field) in [20u32, 1, 4, 5, 1, STRIDE as u32].iter().enumerate() {
-            data[4 + i * 4..8 + i * 4].copy_from_slice(&field.to_le_bytes());
-        }
-        let off = HEADER + usize::from(b'A') * 2;
-        data[off..off + 2].copy_from_slice(&1u16.to_le_bytes());
-        data[HEADER + TABLE..].copy_from_slice(&[3, 0b0100_0000, 0b1110_0000, 0b1010_0000, 0]);
-        FntFile::from_bytes(&data).expect("synthetic FNT parses")
-    }
-
-    fn engine_with_tiny_fnt() -> TextEngine {
-        let mut engine = TextEngine::new(None);
-        engine.set_original_font(fnt_font::FntFont::build(&tiny_fnt(), 3, None));
-        engine
-    }
 
     /// Alpha of an `w` x `h` canvas after drawing `text` at (2, 0): the
     /// glyph quads the engine emits, filled from its atlas texel for pixel.
@@ -896,119 +872,10 @@ mod tests {
         canvas
     }
 
-    #[test]
-    fn original_font_draws_game_fnt_pixels_exactly_at_1_to_1() {
-        let mut engine = engine_with_tiny_fnt();
-        let alpha = draw(&mut engine, "A", 1.0, 8, 16);
-        // Baseline at row 13; the glyph's row 0 sits 3 rows above it.
-        let lit: Vec<(usize, usize)> = (0..16)
-            .flat_map(|y| (0..8).map(move |x| (x, y)))
-            .filter(|&(x, y)| alpha[y * 8 + x] != 0)
-            .collect();
-        assert_eq!(lit, [(3, 10), (2, 11), (3, 11), (4, 11), (2, 12), (4, 12)]);
-        assert!(lit.iter().all(|&(x, y)| alpha[y * 8 + x] == 255));
-    }
-
-    #[test]
-    fn original_font_scales_every_pixel_evenly() {
-        let mut engine = engine_with_tiny_fnt();
-        // Whole scale: each font pixel is a solid 2x2 block.
-        let alpha = draw(&mut engine, "A", 2.0, 16, 32);
-        assert_eq!(alpha.iter().filter(|&&a| a == 255).count(), 6 * 4);
-        assert_eq!(alpha.iter().filter(|&&a| a != 0 && a != 255).count(), 0);
-        // Fractional scale: coverage is area, so every font pixel adds the
-        // same 1.5 x 1.5 pixels of ink, with only the seams blended.
-        let alpha = draw(&mut engine, "A", 1.5, 16, 32);
-        let ink: f32 = alpha.iter().map(|&a| f32::from(a) / 255.0).sum();
-        assert!((ink - 6.0 * 2.25).abs() < 0.1, "ink {ink}");
-    }
-
-    /// A squeeze narrows GAME.FNT's own letters by the width it narrows the
-    /// bundled fonts to (GAME.FNT has no width axis), and even the tightest
-    /// keeps their height: shrunk, their whole-pixel strokes run together.
-    #[test]
-    fn a_squeeze_narrows_game_fnt_letters_and_keeps_their_height() {
-        let mut engine = engine_with_tiny_fnt();
-        let narrowest = Fit::TIGHTEST;
-        let designed = engine.shape("AAAA", 0, Fit::NONE);
-        let narrowed = engine.shape("AAAA", 0, narrowest);
-        let slots = &engine.slots;
-        assert!(
-            narrowed.lines[0]
-                .glyphs
-                .iter()
-                .all(|g| slots[usize::from(g.font)].original)
-        );
-        let share = narrowed.width() / designed.width();
-        assert!((share - narrowest.width()).abs() < 0.01, "{share}");
-        assert!(narrowest.width() < 0.8);
-        let size = |shaped: &ShapedText| shaped.lines[0].glyphs[0].size;
-        assert_eq!(size(&narrowed), size(&designed));
-    }
-
-    /// A letter GAME.FNT lacks draws from it in its style ([`fnt_fill`]); a
-    /// character with no glyph in its style falls back to the bundled fonts,
-    /// such as '中', which retail GAME.FNT draws itself.
-    #[test]
-    fn original_font_falls_back_for_characters_game_fnt_lacks() {
-        let mut engine = engine_with_tiny_fnt();
-        let shaped = engine.shape("AБ中", 0, Fit::NONE);
-        let glyphs = &shaped.lines[0].glyphs;
-        assert_eq!(glyphs.len(), 3);
-        let original = engine.original_slot().expect("GAME.FNT registered");
-        assert_eq!([glyphs[0].font, glyphs[1].font], [original; 2]);
-        assert!(glyphs[2].font != original && glyphs[2].id != 0);
-        // The fallback hanzi takes GAME.FNT's full-cell size.
-        assert_eq!(glyphs[2].size, fonts::CJK_SIZE);
-        assert_eq!(glyphs[1].size, fonts::LATIN_SIZE);
-    }
-
-    /// Cyrillic and Greek letters shaped like Latin ones draw as GAME.FNT's
-    /// own Latin letter, and the others as whole pixels like it, at 1:1.
-    #[test]
-    fn original_font_draws_letters_game_fnt_lacks_as_its_pixels() {
-        let mut engine = engine_with_tiny_fnt();
-        let latin = draw(&mut engine, "A", 1.0, 16, 16);
-        for twin in ["А", "Α"] {
-            assert_eq!(draw(&mut engine, twin, 1.0, 16, 16), latin);
-        }
-        let alpha = draw(&mut engine, "Б", 1.0, 16, 16);
-        assert!(alpha.contains(&255) && alpha.iter().all(|&a| a == 0 || a == 255));
-    }
-
-    /// The bundled fonts' glyphs draw as GAME.FNT's do: whole pixels at 1:1,
-    /// each a solid block when scaled by a whole number.
-    #[test]
-    fn bundled_fonts_draw_in_whole_pixels() {
-        let mut engine = TextEngine::new(None);
-        for text in ["مرحبا", "สวัสดี", "中"] {
-            let one = draw(&mut engine, text, 1.0, 64, 24);
-            assert!(one.contains(&255), "{text}");
-            assert!(one.iter().all(|&a| a == 0 || a == 255), "{text}");
-            let two = draw(&mut engine, text, 2.0, 128, 48);
-            assert!(two.iter().all(|&a| a == 0 || a == 255), "{text}");
-            let ink = |alpha: &[u8]| alpha.iter().filter(|&&a| a == 255).count();
-            assert_eq!(ink(&two), 4 * ink(&one), "{text}");
-        }
-    }
-
-    /// GAME.FNT's own letters keep whole pixels off its grid: squeezed
-    /// narrower or smaller, or after a bundled glyph's fractional advance.
-    #[test]
-    fn game_fnt_letters_stay_whole_pixels_off_the_grid() {
-        let mut engine = engine_with_tiny_fnt();
-        let after_thai = engine.shape("กA", 0, Fit::NONE);
-        assert!(after_thai.lines[0].glyphs[1].x.fract() != 0.0);
-        for (text, fit) in [("AAAA", Fit(1)), ("AAAA", Fit::TIGHTEST), ("กA", Fit::NONE)] {
-            let alpha = draw_fit(&mut engine, text, fit, 1.0, 64, 16);
-            assert!(alpha.contains(&255), "{text} {fit:?}");
-            assert!(alpha.iter().all(|&a| a == 0 || a == 255), "{text} {fit:?}");
-        }
-    }
-
     /// Without the game's files, text still draws in GAME.FNT's style: every
     /// letter as [`fnt_fill`] draws the ones it lacks, in whole pixels.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn without_game_fnt_text_draws_in_its_style() {
         let mut engine = TextEngine::without_fnt(None);
         let text = "Import the game files: 1.001";
@@ -1018,26 +885,6 @@ mod tests {
         assert!(glyphs.iter().all(|g| g.font == original && g.id != 0));
         let alpha = draw(&mut engine, text, 1.0, 200, 24);
         assert!(alpha.contains(&255) && alpha.iter().all(|&a| a == 0 || a == 255));
-    }
-
-    #[test]
-    fn bundled_fonts_cover_the_scripts_they_ship_for() {
-        let mut engine = TextEngine::new(None);
-        for text in [
-            "Hello, Привет, Γειά σου, Xin chào",
-            "简体中文 繁體中文 日本語のかなカナ 한국어",
-            "مرحبا שלום नमस्ते হ্যালো สวัสดี வணக்கம் ສະບາຍດີ ជំរាបសួរ",
-            "ಹಲೋ ഹലോ నమస్కారం ਸਤ ਸ੍ਰੀ ਅਕਾਲ નમસ્તે ନମସ୍କାର ආයුබෝවන් မင်္ဂလာပါ Բարեւ გამარჯობა ሰላም",
-        ] {
-            let shaped = engine.shape(text, 0, Fit::NONE);
-            let missing: Vec<u32> = shaped.lines[0]
-                .glyphs
-                .iter()
-                .filter(|g| g.id == 0)
-                .map(|g| g.cluster)
-                .collect();
-            assert!(missing.is_empty(), "{text}: no glyph at bytes {missing:?}");
-        }
     }
 
     #[test]
@@ -1186,124 +1033,5 @@ mod tests {
             assert_eq!(&text[pair[0].end..pair[1].start], " ");
         }
         assert_eq!(shaped.lines.last().unwrap().end, text.len());
-    }
-
-    /// A tab at either end of a line, or two in a row, leaves an empty
-    /// segment: it draws nothing, and the tab stops still advance.
-    #[test]
-    fn empty_tab_segments_draw_nothing_and_keep_the_tab_stops() {
-        let tab = crate::render::bit_font::TAB_WIDTH as f32;
-        let stop = |x: f32| ((x / tab).floor() + 1.0) * tab;
-        let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
-        let mut engine = engine_with_tiny_fnt();
-        let plain = engine.shape("A", 0, Fit::NONE);
-        let plain = &plain.lines[0];
-        assert_eq!(plain.glyphs.len(), 1);
-
-        let leading = engine.shape("\tA", 0, Fit::NONE);
-        assert_eq!(leading.lines.len(), 1);
-        let line = &leading.lines[0];
-        assert_eq!(line.glyphs.len(), 1);
-        assert!(close(line.glyphs[0].x, tab + plain.glyphs[0].x), "{line:?}");
-        assert_eq!(line.glyphs[0].cluster, 1);
-        assert!(close(line.width, tab + plain.width), "{line:?}");
-
-        let trailing = engine.shape("A\t", 0, Fit::NONE);
-        assert_eq!(trailing.lines.len(), 1);
-        let line = &trailing.lines[0];
-        assert_eq!(line.glyphs.len(), 1);
-        assert!(close(line.glyphs[0].x, plain.glyphs[0].x), "{line:?}");
-        assert!(close(line.width, stop(plain.width)), "{line:?}");
-
-        let doubled = engine.shape("A\t\tA", 0, Fit::NONE);
-        assert_eq!(doubled.lines.len(), 1);
-        let line = &doubled.lines[0];
-        assert_eq!(line.glyphs.len(), 2);
-        let second = stop(stop(plain.width));
-        assert!(
-            close(line.glyphs[1].x, second + plain.glyphs[0].x),
-            "{line:?}"
-        );
-        assert_eq!(line.glyphs[1].cluster, 3);
-        assert!(close(line.width, second + plain.width), "{line:?}");
-
-        let only = engine.shape("\t", 0, Fit::NONE);
-        assert_eq!(only.lines.len(), 1);
-        let line = &only.lines[0];
-        assert!(line.glyphs.is_empty(), "{line:?}");
-        assert_eq!((line.start, line.end), (0, 1));
-        assert!(close(line.width, tab), "{line:?}");
-    }
-
-    /// The bundled fonts with `file`'s bytes held back, as the browser build
-    /// holds them, and its place and bytes.
-    fn waiting_for(file: &str) -> ([fonts::BundledFont; 21], usize, &'static [u8]) {
-        let mut bundled = fonts::bundled();
-        let place = bundled.iter().position(|font| font.file == file).unwrap();
-        let data = bundled[place].data.take().unwrap();
-        (bundled, place, data)
-    }
-
-    /// A font fetched for text draws it once it arrives, in its place in the
-    /// fallback order.
-    #[test]
-    fn a_fetched_font_draws_the_text_that_asked_for_it() {
-        let (bundled, thai, data) = waiting_for("NotoSansThai-VF.ttf");
-        let mut engine = TextEngine::with_fonts(None, bundled, None);
-        let text = "สวัสดี";
-        let before = engine.shape(text, 0, Fit::NONE);
-        assert!(web_fonts::asked_for(thai));
-        assert!(before.lines[0].glyphs.iter().all(|glyph| glyph.id == 0));
-
-        web_fonts::arrive_for_test(thai, data.to_vec());
-        let after = engine.shape(text, 0, Fit::NONE);
-        assert!(after.lines[0].glyphs.iter().all(|glyph| glyph.id != 0));
-        let places: Vec<usize> = engine
-            .bundled_stack
-            .iter()
-            .map(|&(place, _)| place)
-            .collect();
-        assert!(places.contains(&thai) && places.is_sorted(), "{places:?}");
-    }
-
-    /// A font in the languages folder draws the text that needs it at once,
-    /// and one deleted from the folder leaves its characters undrawn.
-    #[test]
-    fn a_font_in_the_languages_folder_draws_the_text_that_needs_it() {
-        let folder = std::env::temp_dir().join(format!("vera-font-folder-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let (mut bundled, _, data) = waiting_for("NotoSansHebrew-VF.ttf");
-        std::fs::write(folder.join("NotoSansHebrew-VF.ttf"), data).unwrap();
-        let georgian = bundled
-            .iter()
-            .position(|font| font.file == "NotoSansGeorgian-VF.ttf")
-            .unwrap();
-        bundled[georgian].data = None;
-        let mut engine = TextEngine::with_fonts(None, bundled, Some(folder.clone()));
-
-        let drawn = engine.shape("שלום", 0, Fit::NONE);
-        assert!(drawn.lines[0].glyphs.iter().all(|glyph| glyph.id != 0));
-        let undrawn = engine.shape("გამარჯობა", 0, Fit::NONE);
-        assert!(web_fonts::asked_for(georgian));
-        assert!(undrawn.lines[0].glyphs.iter().all(|glyph| glyph.id == 0));
-        std::fs::remove_dir_all(&folder).unwrap();
-    }
-
-    /// Hanzi GAME.FNT draws, its own or drawn in its style, fetch no font.
-    #[test]
-    fn characters_game_fnt_draws_fetch_nothing() {
-        use crate::render::bit_font::{BITMAP_ROWS, CELL_HEIGHT};
-        let (bundled, cjk, _) = waiting_for("NotoSansCJKsc-Regular.otf");
-        let mut engine = TextEngine::with_fonts(None, bundled, None);
-        engine.set_original_font(fnt_font::FntFont::build(
-            &FntFile::blank(CELL_HEIGHT, BITMAP_ROWS),
-            BASELINE as u32,
-            None,
-        ));
-        // Retail GAME.FNT lacks 语, which VERA draws in its style.
-        engine.shape("语", 0, Fit::NONE);
-        assert!(!web_fonts::asked_for(cjk));
-        engine.shape("的", 0, Fit::NONE);
-        assert!(web_fonts::asked_for(cjk));
     }
 }

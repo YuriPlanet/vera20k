@@ -17,6 +17,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::anim_class::destroy_anim;
 use crate::sim::anim_class::presentation_anim_orphaned;
 use crate::sim::ares_make_stuff_up::ares_make_stuff_up_logic;
+use crate::sim::building_power::ares_refresh_temporal_factories;
 use crate::sim::combat::CombatLightRequest;
 use crate::sim::combat::ScreenShakeUpdate;
 use crate::sim::light_sources::LightingSources;
@@ -42,6 +43,7 @@ use crate::sim::world::sim_frame_upkeep::refresh_fog;
 use crate::sim::world::sim_frame_upkeep::spawn_wakes_for_frame;
 use crate::sim::world::sim_map_services::natural_outcome_exit_ready;
 use crate::sim::world::sim_map_services::termination_frame_requested;
+use crate::sim::world::sim_map_services::tick_ore_growth_rungs;
 use crate::sim::world::sim_map_services::tick_scenario_lighting_transition;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_map_services::trace_house_ai_activation_order;
@@ -308,6 +310,13 @@ impl Simulation {
             self.substrate.call_follow_ups.is_empty(),
             "a call's follow-up was left between frames"
         );
+        // Nor a placement scope a step opened (`0xA8E7AC` is balanced
+        // around every native bracket).
+        debug_assert_eq!(
+            self.object_placement_scope.depth(),
+            0,
+            "a placement scope was left open between frames"
+        );
         // The disabled path reads no clock and does not construct a ledger.
         let mut frame_clock = self
             .frame_profiling
@@ -420,7 +429,7 @@ impl Simulation {
                         &mut self.substrate.anims,
                         &self.interner,
                         &mut self.scenario_rng,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         self.session.binary_frame(),
                         rules,
                     );
@@ -449,8 +458,8 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.houses,
                     &mut self.reveal_viewers,
-                    &self.path_grid,
-                    &self.resolved_terrain,
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
                     &mut self.dirty_cells,
                     &mut self.power_states,
                     &self.trigger_runtime,
@@ -477,9 +486,9 @@ impl Simulation {
                     &mut self.lifecycle_outputs,
                     &mut self.houses,
                     &mut self.reveal_viewers,
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &mut self.native_allocated_cell_cursor,
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &mut self.map.native_allocated_cell_cursor,
                     &mut self.dirty_cells,
                     &mut self.power_states,
                     &self.trigger_runtime,
@@ -502,18 +511,43 @@ impl Simulation {
                 &mut self.session,
                 &mut self.scenario_rng,
                 &mut self.navigation_requests,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &mut self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.dynamic_terrain_cells,
-                self.bridge_state.as_ref(),
-                &mut self.overlay_grid,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &mut self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.dynamic_terrain_cells,
+                self.map.bridge_state.as_ref(),
+                &mut self.map.overlay_grid,
                 &mut self.dirty_cells,
                 rules,
                 overlay_registry,
             ),
-            FrameStep::OreGrowth => self.tick_ore_growth_rungs(rules, overlay_registry)?,
+            FrameStep::OreGrowth => tick_ore_growth_rungs(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.load_objects,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.lighting_sources,
+                &mut self.projectiles,
+                &mut self.waves,
+                &self.houses,
+                &mut self.map,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                overlay_registry,
+            )?,
             FrameStep::IceSolidify => solidify_ice(
                 self.playfield_bounds(),
                 &self.substrate.entities,
@@ -521,14 +555,14 @@ impl Simulation {
                 &self.session,
                 &mut self.scenario_rng,
                 &mut self.navigation_requests,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &mut self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.dynamic_terrain_cells,
-                &mut self.ice_cracks,
-                self.bridge_state.as_ref(),
-                &mut self.overlay_grid,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &mut self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.dynamic_terrain_cells,
+                &mut self.map.ice_cracks,
+                self.map.bridge_state.as_ref(),
+                &mut self.map.overlay_grid,
                 &mut self.dirty_cells,
                 rules,
                 overlay_registry,
@@ -538,7 +572,7 @@ impl Simulation {
                 &self.interner,
                 &mut self.substrate,
                 &self.houses,
-                &self.resolved_terrain,
+                &self.map.resolved_terrain,
                 &mut self.bombs,
                 &mut self.sound_events,
                 rules,
@@ -568,7 +602,7 @@ impl Simulation {
                 self.radiation.tick_decay(
                     self.session.binary_frame(),
                     rules,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     &mut self.lighting_sources,
                 );
                 // `LightSourceClass::UpdateLightConverts @ 0x00554D50`
@@ -623,10 +657,10 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &self.houses,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
@@ -653,8 +687,8 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.houses,
                     &mut self.reveal_viewers,
-                    &self.path_grid,
-                    self.resolved_terrain.as_ref(),
+                    &self.map.path_grid,
+                    self.map.resolved_terrain.as_ref(),
                     &mut self.dirty_cells,
                     &mut self.power_states,
                     &self.trigger_runtime,
@@ -691,18 +725,18 @@ impl Simulation {
                     self.playfield_bounds(),
                     &self.substrate.entities,
                     &self.interner,
-                    *self.object_placement_scope_depth,
-                    &mut self.zone_grid,
-                    &mut self.path_grid,
-                    &mut self.structure_navigation_cells,
-                    self.resolved_terrain.as_ref(),
-                    self.bridge_state.as_ref(),
-                    &mut self.overlay_grid,
+                    self.object_placement_scope.depth(),
+                    &mut self.map.zone_grid,
+                    &mut self.map.path_grid,
+                    &mut self.map.structure_navigation_cells,
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.bridge_state.as_ref(),
+                    &mut self.map.overlay_grid,
                     &mut self.dirty_cells,
                     rules,
                     &[],
                 );
-                Self::flush_smudge_dirty(&mut self.smudge_grid, &mut self.dirty_cells);
+                Self::flush_smudge_dirty(&mut self.map.smudge_grid, &mut self.dirty_cells);
                 // Retaliation is not a step: every receiver issues its Mission
                 // Override inline (`TechnoClass::ReceiveDamage 0x00702A43`),
                 // and passengers board in their class PerCellProcess.
@@ -750,10 +784,10 @@ impl Simulation {
                                 &mut self.projectiles,
                                 &mut self.waves,
                                 &mut self.expiry_listeners,
-                                &mut self.resolved_terrain,
-                                &self.shared_cell_dummy,
-                                &mut self.overlay_grid,
-                                &mut self.smudge_grid,
+                                &mut self.map.resolved_terrain,
+                                &self.map.shared_cell_dummy,
+                                &mut self.map.overlay_grid,
+                                &mut self.map.smudge_grid,
                                 &mut self.dirty_cells,
                                 &self.power_states,
                                 &mut self.alpha_shapes,
@@ -800,15 +834,15 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.lighting_sources,
                     &mut self.houses,
-                    &mut self.zone_grid,
-                    &mut self.path_grid,
-                    &mut self.structure_navigation_cells,
-                    &mut self.resolved_terrain,
-                    &mut self.dynamic_terrain_cells,
-                    &mut self.terrain_dent,
-                    self.bridge_state.as_ref(),
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.zone_grid,
+                    &mut self.map.path_grid,
+                    &mut self.map.structure_navigation_cells,
+                    &mut self.map.resolved_terrain,
+                    &mut self.map.dynamic_terrain_cells,
+                    &mut self.map.terrain_dent,
+                    self.map.bridge_state.as_ref(),
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.power_states,
                     &self.trigger_runtime,
@@ -825,16 +859,40 @@ impl Simulation {
                 // registry, and `crate_regen_rung_runs_in_every_production_frame`
                 // pins that.
                 if let Some(overlay_registry) = overlay_registry {
-                    let regen =
-                        crate::sim::crates::tick_crate_regeneration(self, rules, overlay_registry)
-                            .map_err(|error| {
-                                FrameAdvanceError::new(
-                                    self.session.tick(),
-                                    self.session.binary_frame(),
-                                    0,
-                                    error.to_string(),
-                                )
-                            })?;
+                    let regen = crate::sim::crates::tick_crate_regeneration(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.object_placement_scope,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.load_objects,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.lighting_sources,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &self.houses,
+                        &mut self.map,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
+                        rules,
+                        overlay_registry,
+                    )
+                    .map_err(|error| {
+                        FrameAdvanceError::new(
+                            self.session.tick(),
+                            self.session.binary_frame(),
+                            0,
+                            error.to_string(),
+                        )
+                    })?;
                     if regen.visible != 0 {
                         // Native Mark mutates live CellClass land/zone/bridge
                         // state synchronously. Rust's BridgeRuntimeState
@@ -851,8 +909,8 @@ impl Simulation {
                         frame.bridge_state_changed |= refresh_bridge_runtime_after_crate_mark(
                             self.playfield_bounds(),
                             self.playfield_size_height(),
-                            self.resolved_terrain.as_ref(),
-                            &mut self.bridge_state,
+                            self.map.resolved_terrain.as_ref(),
+                            &mut self.map.bridge_state,
                         );
                     }
                 }
@@ -872,7 +930,10 @@ impl Simulation {
                 // object's repair. The tank-bunker install runs in the
                 // bunker's Repair mission.
                 if rules.ares() {
-                    self.ares_refresh_temporal_factories(rules, effects);
+                    ares_refresh_temporal_factories(&mut self.substrate, &self.interner, rules);
+                    // The queue refreshes it left (BuildingExt::
+                    // UpdateFactoryQueues `10013250`), before the sweep.
+                    self.apply_call_follow_ups(rules, effects);
                 }
                 production::step_factories(
                     &mut self.production,
@@ -987,7 +1048,7 @@ impl Simulation {
                     &self.projectiles,
                     &self.waves,
                     &self.houses,
-                    self.smudge_grid.as_ref(),
+                    self.map.smudge_grid.as_ref(),
                     &self.trigger_runtime,
                     &self.ext_modules,
                     self.session.binary_frame(),
@@ -1220,7 +1281,7 @@ impl Simulation {
         prune_invalid_planning_nodes(
             &self.substrate.entities,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &mut self.planning,
         );
 
@@ -1258,7 +1319,7 @@ impl Simulation {
         overlay_registry: Option<&OverlayTypeRegistry>,
         tick_ms: u32,
     ) -> TickResult {
-        install_fixture_path_grid(&mut self.path_grid, path_grid);
+        install_fixture_path_grid(&mut self.map.path_grid, path_grid);
         self.advance_master_frame(
             commands,
             rules.unwrap_or(RuleSet::empty_for_test()),
@@ -1295,19 +1356,6 @@ impl Simulation {
             lane,
             effects,
         )
-    }
-
-    /// Exercise a frame whose fixture deliberately withholds overlay types.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn advance_app_frame_without_overlay_types_for_test(
-        &mut self,
-        commands: &[CommandEnvelope],
-        rules: &RuleSet,
-        tick_ms: u32,
-        lane: TickLane,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<SimFrameOutput, FrameAdvanceError> {
-        self.advance_and_collect_frame(commands, rules, None, tick_ms, lane, effects)
     }
 
     fn advance_and_collect_frame(
@@ -1873,12 +1921,12 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             &mut self.frame_overlay_removals,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            self.bridge_state.as_ref(),
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            self.map.bridge_state.as_ref(),
+            &mut self.map.overlay_grid,
             rules,
             overlay_registry,
             bridge_state_changed || navigation.land,
@@ -1896,14 +1944,14 @@ impl Simulation {
             &self.terrain_objects,
             &self.projectiles,
             &self.waves,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
         );
         #[cfg(debug_assertions)]
         debug_assert_lifecycle_consistent(
             &self.substrate.occupancy,
             &self.substrate.entities,
             &self.substrate.pending_delete,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         #[cfg(debug_assertions)]
         debug_assert_factory_invariants(&self.production, self.session.tick());
@@ -1942,14 +1990,14 @@ impl Simulation {
             &self.terrain_objects,
             &self.projectiles,
             &self.waves,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
         );
         #[cfg(debug_assertions)]
         debug_assert_lifecycle_consistent(
             &self.substrate.occupancy,
             &self.substrate.entities,
             &self.substrate.pending_delete,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         profile_phase!(DEBUG_ASSERTS);
         // Native GameExit mode-0 victory/defeat branches skip both

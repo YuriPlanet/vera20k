@@ -14,7 +14,7 @@ use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 
-use crate::sim::snapshot::GameSnapshotHeader;
+use super::GameSnapshotHeader;
 use crate::util::save_codec;
 
 /// Placed right after the plaintext header of a compressed save. A save whose
@@ -103,7 +103,7 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
-#[cfg(all(test, tests_util))]
+#[cfg(all(test, tests_sim_p_s))]
 mod tests {
     use super::{StorageMode, decode, encode};
     use crate::sim::snapshot::GameSnapshot;

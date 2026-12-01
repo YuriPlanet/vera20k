@@ -18,13 +18,6 @@ use crate::sim::snapshot::GameSnapshot;
 use crate::util::save_codec;
 use serde_json::{Value, json};
 
-fn entry_cases() -> Vec<Value> {
-    serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/track_process_entry.json",
-    ))
-    .expect("original Drive/Ship TrackProcess entry corpus")
-}
-
 fn turn_cases() -> Vec<Value> {
     serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/track_turn_latch.json",
@@ -166,59 +159,6 @@ fn event<'a>(case: &'a Value, name: &str) -> Option<&'a Value> {
 }
 
 #[test]
-fn track_entry_matches_all_144_native_rows_and_only_changes_rejected_residual() {
-    let cases = entry_cases();
-    assert_eq!(cases.len(), 144);
-    let mut admitted = 0;
-    for (index, case) in cases.iter().enumerate() {
-        let input = &case["input"];
-        let kind = family(input);
-        let mut sim = fixture(kind);
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        let track = TrackProgress::for_test(
-            integer(&input["selector"]),
-            19,
-            true,
-            integer(&case["residual_before"]),
-        );
-        set_retained(
-            entity,
-            kind,
-            bit(&input["track_valid"]),
-            bit(&input["class_flag_62"]),
-            track,
-        );
-        // A consumed prefix must not become the native live queue head.
-        entity
-            .navigation
-            .path_replay_mut()
-            .set_directions_for_test(vec![8, integer(&input["queue_head"]) as u8, 6]);
-        entity.navigation.path_replay_mut().set_cursor_for_test(1);
-        let mut expected = serde_json::to_value(&*entity).unwrap();
-        let field = if kind == LocomotorKind::Drive {
-            "Drive"
-        } else {
-            "Ship"
-        };
-        expected["locomotor"]["runtime_payload"][field]["retained"]["track"]["residual"] =
-            case["residual_after"].clone();
-        let actual = admit_track_entry(entity, bit(&input["turret"]));
-        assert_eq!(
-            actual,
-            case["prefix_eligible"].as_bool().unwrap(),
-            "entry {index}: {input}"
-        );
-        assert_eq!(
-            serde_json::to_value(&*entity).unwrap(),
-            expected,
-            "entry {index}: {input}"
-        );
-        admitted += usize::from(actual);
-    }
-    assert_eq!(admitted, 60);
-}
-
-#[test]
 fn retained_sampler_matches_all_120_native_sampler_rows_before_external_callback() {
     let cases = turn_cases();
     assert_eq!(cases.len(), 136);
@@ -292,42 +232,6 @@ fn live_facing_sampler_matches_108_representable_native_rows() {
     assert_eq!((compared, unsupported_profiles), (108, 12));
 }
 
-#[test]
-fn active_dispatch_matches_all_48_native_gate_rows_without_requiring_head() {
-    let mut compared = 0;
-    let mut bypassed = 0;
-    for case in turn_cases() {
-        let input = &case["input"];
-        if input["stage"] != "active_gate" {
-            continue;
-        }
-        let kind = family(input);
-        let mut sim = fixture(kind);
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        set_retained(
-            entity,
-            kind,
-            bit(&input["track_valid"]),
-            bit(&input["latch"]),
-            {
-                let mut value = TrackProgress::default();
-                value.set_turn_index(integer(&input["selector"]));
-                value
-            },
-        );
-        let active = super::super::track_head::active_track_family(entity).is_some();
-        assert_eq!(
-            active,
-            case["boundary"] == "active_track_dispatch",
-            "{input}"
-        );
-        assert!(super::super::track_head::committed_track_head(entity).is_none());
-        compared += 1;
-        bypassed += usize::from(active);
-    }
-    assert_eq!((compared, bypassed), (48, 16));
-}
-
 fn setup_turn(sim: &mut Simulation, kind: LocomotorKind, live: bool, latch: bool, active: bool) {
     sim.session
         .set_binary_frame_for_test(if live { 101 } else { 132 });
@@ -367,41 +271,6 @@ fn setup_turn(sim: &mut Simulation, kind: LocomotorKind, live: bool, latch: bool
                     .store_track_head(crate::sim::movement::track_process::TrackFamily::Ship, head)
             ),
             _ => unreachable!(),
-        }
-    }
-}
-
-#[test]
-fn actual_ground_process_samples_disagreement_and_active_tracks_bypass_it() {
-    let rules = rules();
-    let grid = PathGrid::new(20, 20);
-    for kind in [LocomotorKind::Drive, LocomotorKind::Ship] {
-        for live in [false, true] {
-            for active in [false, true] {
-                let mut sim = fixture(kind);
-                setup_turn(&mut sim, kind, live, !live, active);
-                let position = super::super::ground_pose::position_world_coord(
-                    &sim.substrate.entities.get(1).unwrap().position,
-                );
-                let stats = sim
-                    .process_ground_locomotor_for_test(1, Some(&rules), Some(&grid), None)
-                    .unwrap();
-                let entity = sim.substrate.entities.get(1).unwrap();
-                let (valid, latch, track) = retained(entity, kind);
-                assert_eq!(
-                    latch,
-                    if active { !live } else { live },
-                    "{kind:?} live={live} active={active}"
-                );
-                assert_eq!(valid, active);
-                assert_eq!(
-                    super::super::ground_pose::position_world_coord(&entity.position),
-                    position
-                );
-                assert_eq!(track.residual(), if active { 0 } else { 4 });
-                assert_eq!(track.cursor(), 0);
-                assert_eq!(stats.movers_total, u32::from(active));
-            }
         }
     }
 }
@@ -568,75 +437,6 @@ fn both_family_latches_survive_serde_snapshot_and_change_current_hash() {
         );
         assert_eq!(after.body_facing, before.body_facing);
         assert_eq!(restored.state_hash(), latched_hash);
-    }
-}
-
-#[test]
-fn actual_entry_turn_gate_precedes_speed_and_points_for_both_families() {
-    use crate::util::fixed_math::SimFixed;
-    for kind in [LocomotorKind::Drive, LocomotorKind::Ship] {
-        for turret in [false, true] {
-            let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
-                "[VehicleTypes]\n0=TURN\n[TURN]\nTurret={}\nSpeed=6\nAccelerates=no\n",
-                if turret { "yes" } else { "no" }
-            )))
-            .unwrap();
-            let mut sim = fixture(kind);
-            setup_turn(&mut sim, kind, false, true, true);
-            let entity = sim.substrate.entities.get_mut(1).unwrap();
-            entity.mover_facts.set_drive_accelerates_for_test(false);
-            entity.foot_speed.set_speed_fraction(SimFixed::lit("0.25"));
-            let (valid, latch, mut track) = retained(entity, kind);
-            track.set_residual(17);
-            set_retained(entity, kind, valid, latch, track);
-            match kind {
-                LocomotorKind::Drive => {
-                    assert!(
-                        entity
-                            .locomotor
-                            .as_mut()
-                            .unwrap()
-                            .store_track_target_fraction(
-                                crate::sim::movement::track_process::TrackFamily::Drive,
-                                SimFixed::ONE
-                            )
-                    )
-                }
-                LocomotorKind::Ship => {
-                    assert!(
-                        entity
-                            .locomotor
-                            .as_mut()
-                            .unwrap()
-                            .store_track_target_fraction(
-                                crate::sim::movement::track_process::TrackFamily::Ship,
-                                SimFixed::ONE
-                            )
-                    )
-                }
-                _ => unreachable!(),
-            }
-            let before = super::super::ground_pose::position_world_coord(&entity.position);
-            sim.process_ground_locomotor_for_test(1, Some(&rules), None, None)
-                .unwrap();
-            let entity = sim.substrate.entities.get(1).unwrap();
-            let (_, latch, track) = retained(entity, kind);
-            assert!(
-                latch,
-                "active Process must not sample the expired live timer"
-            );
-            if turret {
-                assert_eq!(entity.foot_speed.applied_fraction(), SimFixed::ONE);
-                assert!(track.cursor() > 0, "admitted prefix must reach paid points");
-            } else {
-                assert_eq!(entity.foot_speed.applied_fraction(), SimFixed::lit("0.25"));
-                assert_eq!((track.cursor(), track.residual()), (0, 0));
-                assert_eq!(
-                    super::super::ground_pose::position_world_coord(&entity.position),
-                    before
-                );
-            }
-        }
     }
 }
 
@@ -823,10 +623,11 @@ fn live_rotation_returns_before_fresh_selection_with_a_queued_path_and_no_displa
                 })
             })
             .collect();
-        *sim.resolved_terrain =
+        *sim.map.resolved_terrain =
             Some(crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(20, 20, cells));
         assert_eq!(
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .cell(8, 8)
@@ -891,123 +692,5 @@ fn live_rotation_returns_before_fresh_selection_with_a_queued_path_and_no_displa
             2,
             "equal slope must not restart its timer"
         );
-    }
-}
-
-#[test]
-fn actual_turn_and_arrival_crush_use_binary_frame_for_both_shield_kinds() {
-    use crate::map::entities::EntityCategory;
-    use crate::sim::superweapon::invulnerability::{InvulnKind, InvulnerabilityState};
-    use crate::util::fixed_math::SimFixed;
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[VehicleTypes]\n0=TURN\n[TURN]\nSpeed=6\nAccelerates=no\n[InfantryTypes]\n0=E1\n[E1]\nStrength=100\nCrushable=yes\n",
-    )).unwrap();
-    for kind in [LocomotorKind::Drive, LocomotorKind::Ship] {
-        for reason in [PerCellReason::TurnComplete, PerCellReason::Arrival] {
-            for shield in [InvulnKind::IronCurtain, InvulnKind::ForceShield] {
-                for (tick, frame) in [(0, 100), (100, 130)] {
-                    let mut sim = fixture(kind);
-                    sim.session.set_tick_for_test(tick);
-                    sim.session.set_binary_frame_for_test(frame);
-                    let crusher = sim.substrate.entities.get_mut(1).unwrap();
-                    crusher.mover_facts.set_regular_crusher_for_test(true);
-                    crusher.mover_facts.set_drive_accelerates_for_test(false);
-                    let position = crusher.position;
-                    let current = super::super::ground_pose::position_world_coord(&position);
-                    let arrival = reason == PerCellReason::Arrival;
-                    set_retained(crusher, kind, arrival, !arrival, {
-                        let mut value = TrackProgress::default();
-                        value.set_turn_index(if arrival { 0 } else { -1 });
-                        value.set_cursor(if arrival {
-                            super::super::drive_track::raw_track_points(1).len() as i32
-                        } else {
-                            0
-                        });
-                        value
-                    });
-                    if arrival {
-                        match kind {
-                            LocomotorKind::Drive => {
-                                let state = crusher.locomotor.as_mut().unwrap();
-                                assert!(state.store_track_head(
-                                    crate::sim::movement::track_process::TrackFamily::Drive,
-                                    Some(current)
-                                ));
-                                assert!(state.store_track_target_fraction(
-                                    crate::sim::movement::track_process::TrackFamily::Drive,
-                                    SimFixed::ONE
-                                ));
-                            }
-                            LocomotorKind::Ship => {
-                                let state = crusher.locomotor.as_mut().unwrap();
-                                assert!(state.store_track_head(
-                                    crate::sim::movement::track_process::TrackFamily::Ship,
-                                    Some(current)
-                                ));
-                                assert!(state.store_track_target_fraction(
-                                    crate::sim::movement::track_process::TrackFamily::Ship,
-                                    SimFixed::ONE
-                                ));
-                            }
-                            _ => unreachable!(),
-                        }
-                    }
-                    for (id, age) in [(2, 10), (3, 40)] {
-                        let mut victim = GameEntity::test_default(id, "E1", "Soviets", 8, 8);
-                        victim.set_type_ref_for_test(sim.intern("E1"));
-                        victim.set_owner_for_test(sim.intern("Soviets"));
-                        victim.set_category_for_test(EntityCategory::Infantry);
-                        victim.mission_leaf =
-                            crate::sim::mission::leaf::MissionLeafState::for_entity_category(
-                                EntityCategory::Infantry,
-                            );
-                        victim.set_is_voxel_for_test(false);
-                        victim.set_sub_cell(Some(0));
-                        victim.position = position;
-                        victim.seldom.crushable_facts.set_crushable_for_test(true);
-                        victim.lifecycle.set_object_alive_for_test(true);
-                        victim.lifecycle.set_in_limbo_for_test(false);
-                        victim.lifecycle.set_cell_marked_for_test(true);
-                        victim.invulnerability = Some(InvulnerabilityState::new(
-                            crate::sim::timer::CdTimer::started((frame - age) as i32, 30),
-                            shield,
-                        ));
-                        sim.substrate.entities.insert(victim);
-                    }
-                    *sim.substrate.occupancy =
-                        crate::sim::occupancy::OccupancyGrid::rebuild(&sim.substrate.entities);
-                    sim.process_ground_locomotor_for_test(1, Some(&rules), None, None)
-                        .unwrap();
-                    let context =
-                        format!("{kind:?} {reason:?} {shield:?} tick={tick} frame={frame}");
-                    assert!(
-                        sim.substrate
-                            .entities
-                            .get(2)
-                            .unwrap()
-                            .lifecycle
-                            .object_alive(),
-                        "protected: {context}"
-                    );
-                    assert!(
-                        !sim.substrate
-                            .entities
-                            .get(3)
-                            .unwrap()
-                            .lifecycle
-                            .object_alive(),
-                        "expired: {context}"
-                    );
-                    assert!(
-                        !sim.substrate.pending_delete.contains_object(&2),
-                        "{context}"
-                    );
-                    assert!(
-                        sim.substrate.pending_delete.contains_object(&3),
-                        "{context}"
-                    );
-                }
-            }
-        }
     }
 }

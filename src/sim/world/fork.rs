@@ -4,8 +4,8 @@
 //!
 //! [`fork_helpers!`] writes a struct's helpers from the one list of its
 //! fields. Every body names each field without `..`, so a field added to
-//! `Simulation` or `ObjectSubstrate` and missing from its list does not
-//! compile.
+//! `Simulation`, `ObjectSubstrate` or `WorldMap` and missing from its list
+//! does not compile.
 
 use super::Simulation;
 
@@ -109,7 +109,7 @@ fork_helpers! {
     debug_tools,
     frame_profiling,
     frame_profile,
-    object_placement_scope_depth,
+    object_placement_scope,
     buildup_bypass,
     reflected_warhead,
     ares_made_up_rules,
@@ -161,22 +161,7 @@ fork_helpers! {
     scan_batch,
     effect_anims,
     turn_streams,
-    zone_grid,
-    path_grid,
-    structure_navigation_cells,
-    resolved_terrain,
-    shared_cell_dummy,
-    native_local_cell_cursor,
-    native_allocated_cell_cursor,
-    real_cell_bridge_flags_0x1180,
-    dynamic_terrain_cells,
-    ice_cracks,
-    terrain_dent,
-    bridge_state,
-    pending_bridge_collapses,
-    overlay_grid,
-    crate_authority,
-    smudge_grid,
+    [map],
     radiation,
     bombs,
     kamikaze,
@@ -218,7 +203,8 @@ fork_helpers! {
 
 impl Simulation {
     /// The names of the fields written since their flags were last cleared,
-    /// in declaration order; the object substrate's as `substrate.<name>`.
+    /// in declaration order; the object substrate's as `substrate.<name>`
+    /// and the map's as `map.<name>`.
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "the forked object pass is the first caller")

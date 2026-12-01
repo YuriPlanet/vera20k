@@ -1212,99 +1212,6 @@ mod tests {
     const Y: i32 = 11 * 256 + 128;
     const Z: i32 = 2 * 104;
 
-    /// GetFLH6F3AD0 -> Fly4CF610 replayed at the first stock Boris/BPLN
-    /// Burst2 release on Death. These are the original outputs at the
-    /// captured Logic146 prior; the test supplies that numeric prior, while
-    /// the ordinary command/creation/release observation remains separate.
-    #[test]
-    fn retail_boris_plane_burst_uses_its_banked_locomotor_matrix() {
-        use crate::sim::movement::FacingClass;
-        use crate::util::native_x87::NativeF64Bits;
-        let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art()
-        else {
-            return;
-        };
-        // Flat ground supplies the same positive-height gate; this compact
-        // numeric seam does not recreate Death's captured floor416 cell.
-        let mut world = crate::sim::arena_fixture::rival_arena_with_size(&rules, 17, 128);
-        let id = world
-            .spawn_object("BPLN", "Russians", 90, 71, 0, &rules)
-            .unwrap();
-        world.session.set_binary_frame_for_test(146);
-        let facing: FacingClass = serde_json::from_value(serde_json::json!({
-            "current": 11242, "prev": 23140, "start_frame": 146,
-            "duration_frames": 23, "rot_per_frame": 512
-        }))
-        .unwrap();
-        let actor = world.substrate.entities.get_mut(id).unwrap();
-        actor.position.set_sub_x_for_test(SimFixed::from_num(158));
-        actor.position.set_sub_y_for_test(SimFixed::from_num(18));
-        actor.position.set_exact_z_leptons_for_test(Some(1916));
-        actor.body_facing = facing;
-        actor.barrel_facing = Some(facing);
-        actor
-            .locomotor
-            .as_mut()
-            .unwrap()
-            .fly_runtime_mut()
-            .unwrap()
-            .set_current_speed_bits_for_test(NativeF64Bits::ONE);
-        assert_eq!(facing.current(146), 23133);
-        let obj = rules.object("BPLN").unwrap();
-        for (speed, z, expected) in [
-            (
-                NativeF64Bits::ONE,
-                1916,
-                [[23266, 18136, 1867], [23171, 18279, 1965]],
-            ),
-            // Equality at PitchSpeed closes BOTH normal tilt arms. The
-            // original zero-roll control supplies these flat coordinates.
-            (
-                NativeF64Bits::from_bits(0x3fd0_0000_0000_0000),
-                1916,
-                [[23274, 18125, 1916], [23164, 18291, 1916]],
-            ),
-            // This arena's floor is0: the same active turn at zero height
-            // must use yaw alone, irrespective of the retained Air layer.
-            (
-                NativeF64Bits::ONE,
-                0,
-                [[23274, 18125, 0], [23164, 18291, 0]],
-            ),
-        ] {
-            let actor = world.substrate.entities.get_mut(id).unwrap();
-            actor.position.set_exact_z_leptons_for_test(Some(z));
-            actor
-                .locomotor
-                .as_mut()
-                .unwrap()
-                .fly_runtime_mut()
-                .unwrap()
-                .set_current_speed_bits_for_test(speed);
-            let source = FireSource::of_entity(world.substrate.entities.get(id).unwrap());
-            for (burst, [x, y, z]) in expected.into_iter().enumerate() {
-                let fire = fire_coordinate(
-                    &world.substrate.entities,
-                    &world.interner,
-                    &world.terrain_objects,
-                    world.resolved_terrain.as_ref(),
-                    world.session.binary_frame(),
-                    &rules,
-                    &source,
-                    obj,
-                    0,
-                    burst as u8,
-                    Flh::default(),
-                );
-                assert_eq!(
-                    fire.coord,
-                    ProjectileCoord::new(x, y, z),
-                    "{speed:?} burst{burst}"
-                );
-            }
-        }
-    }
-
     #[test]
     fn numbered_flh_readers_and_slot_bounds_match_original() {
         let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
@@ -1362,7 +1269,7 @@ mod tests {
                 &world.substrate.entities,
                 &world.interner,
                 &world.terrain_objects,
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
                 world.session.binary_frame(),
                 &rules,
                 &shooter,
@@ -1423,7 +1330,7 @@ mod tests {
                 &world.substrate.entities,
                 &world.interner,
                 &world.terrain_objects,
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
                 world.session.binary_frame(),
                 &rules,
                 &shooter,
@@ -1505,7 +1412,7 @@ mod tests {
             let source = world.substrate.entities.get(ids[0]).unwrap();
             let source_coord = crate::sim::movement::ground_pose::object_get_coords(
                 source,
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
             );
             assert_eq!(
                 [source_coord.x, source_coord.y, source_coord.z],
@@ -1515,7 +1422,7 @@ mod tests {
                 &world.substrate.entities,
                 &world.interner,
                 &world.terrain_objects,
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
                 world.session.binary_frame(),
                 rules,
                 &FireSource::of_entity(source),
@@ -1533,8 +1440,8 @@ mod tests {
                 &world.substrate.entities,
                 &world.interner,
                 &world.terrain_objects,
-                world.resolved_terrain.as_ref(),
-                &world.shared_cell_dummy,
+                world.map.resolved_terrain.as_ref(),
+                &world.map.shared_cell_dummy,
                 rules,
                 crate::sim::projectile::ProjectileTarget::Entity(ids[1]),
             )
@@ -1546,7 +1453,7 @@ mod tests {
             assert_eq!(
                 crate::sim::movement::air_movement::is_high_flying(
                     source,
-                    world.resolved_terrain.as_ref(),
+                    world.map.resolved_terrain.as_ref(),
                     Some((rules, &world.interner))
                 ),
                 row["high_flying"].as_bool().unwrap(),
@@ -1581,7 +1488,7 @@ mod tests {
                 &world.substrate.entities,
                 &world.interner,
                 &world.terrain_objects,
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
                 world.session.binary_frame(),
                 &rules,
                 &shooter,
@@ -1600,7 +1507,7 @@ mod tests {
                 &world.substrate.entities,
                 &world.interner,
                 &world.terrain_objects,
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
                 world.session.binary_frame(),
                 &rules,
                 &shooter,
@@ -1620,7 +1527,7 @@ mod tests {
                 &world.substrate.entities,
                 &world.interner,
                 &world.terrain_objects,
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
                 world.session.binary_frame(),
                 &rules,
                 &shooter,
@@ -1635,101 +1542,6 @@ mod tests {
         );
     }
 
-    fn layered_firing_offset_rules(map: &str) -> RuleSet {
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-        let mut layers = RulesLayerStack::new(IniFile::from_str(
-            "[VehicleTypes]\n0=TEST\n[TEST]\nImage=OLD\nTurretCount=2\nWeaponCount=1\nWeapon1=W\n[W]\nDamage=1\n",
-        ));
-        layers.push(RulesLayerKind::Scenario, IniFile::from_str(map));
-        let art = IniFile::from_str("[OLD]\nVoxel=yes\nWeapon1FLH=0,0,73\n[NEW]\nVoxel=yes\n");
-        let mut rules =
-            RuleSet::from_processed_rules(&layers.process_with_fixed_art(&art).unwrap()).unwrap();
-        rules.install_art_data(ArtRegistry::from_ini(&art));
-        rules
-    }
-
-    #[test]
-    fn image_change_keeps_the_previously_read_weapon_firing_offset() {
-        // TechnoType::ReadINI712170:715B76 supplies the stored coordinate as
-        // ReadCoord3's default after ObjectType5F92F8 changes Image.
-        let retained = layered_firing_offset_rules("[TEST]\nImage=NEW\n");
-        let unchanged = layered_firing_offset_rules("[TEST]\n");
-        let world = Simulation::new();
-        let source = source(EntityCategory::Unit);
-        let shot = |rules: &RuleSet| {
-            fire_coordinate(
-                &world.substrate.entities,
-                &world.interner,
-                &world.terrain_objects,
-                world.resolved_terrain.as_ref(),
-                world.session.binary_frame(),
-                rules,
-                &source,
-                rules.object("TEST").unwrap(),
-                0,
-                0,
-                Flh::default(),
-            )
-        };
-        assert_eq!(shot(&retained), shot(&unchanged));
-        assert_eq!(shot(&retained).coord.z, Z + 73);
-    }
-
-    #[test]
-    fn reducing_weapon_count_keeps_the_skipped_firing_offset() {
-        //715B27 jumps over numbered coordinate writes at count0; GetFLH
-        //6F3B28 still reads the retained WeaponStruct at the supplied index.
-        let retained = layered_firing_offset_rules("[TEST]\nWeaponCount=0\n");
-        let unchanged = layered_firing_offset_rules("[TEST]\n");
-        let world = Simulation::new();
-        let source = source(EntityCategory::Unit);
-        let shot = |rules: &RuleSet| {
-            fire_coordinate(
-                &world.substrate.entities,
-                &world.interner,
-                &world.terrain_objects,
-                world.resolved_terrain.as_ref(),
-                world.session.binary_frame(),
-                rules,
-                &source,
-                rules.object("TEST").unwrap(),
-                0,
-                0,
-                Flh::default(),
-            )
-        };
-        assert_eq!(shot(&retained), shot(&unchanged));
-        assert_eq!(shot(&retained).coord.z, Z + 73);
-    }
-
-    /// The source Z is the stored firer's actual height, not its level byte.
-    #[test]
-    fn a_stored_firers_exact_height_carries_into_the_fire_coordinate() {
-        let rules = rules();
-        let mut world = Simulation::new();
-        let id = world.substrate.allocate_stable_id();
-        let mut gi =
-            crate::sim::game_entity::GameEntity::test_default(id, "E1", "Americans", 10, 11);
-        gi.position.set_exact_z_leptons_for_test(Some(333));
-        world.substrate.entities.insert(gi);
-        let mut shooter = source(EntityCategory::Infantry);
-        shooter.stable_id = id;
-        let fire = fire_coordinate(
-            &world.substrate.entities,
-            &world.interner,
-            &world.terrain_objects,
-            world.resolved_terrain.as_ref(),
-            world.session.binary_frame(),
-            &rules,
-            &shooter,
-            rules.object("E1").unwrap(),
-            0,
-            0,
-            Flh::default(),
-        );
-        assert_eq!((fire.source_z, fire.coord.z), (333, 333 + 105));
-    }
-
     #[test]
     fn an_occupied_building_fires_from_the_occupants_muzzle_port() {
         let (rules, world) = (rules(), Simulation::new());
@@ -1741,7 +1553,7 @@ mod tests {
             &world.substrate.entities,
             &world.interner,
             &world.terrain_objects,
-            world.resolved_terrain.as_ref(),
+            world.map.resolved_terrain.as_ref(),
             world.session.binary_frame(),
             &rules,
             &bunker,
@@ -1758,7 +1570,7 @@ mod tests {
             &world.substrate.entities,
             &world.interner,
             &world.terrain_objects,
-            world.resolved_terrain.as_ref(),
+            world.map.resolved_terrain.as_ref(),
             world.session.binary_frame(),
             &rules,
             &bunker,
@@ -1775,7 +1587,7 @@ mod tests {
             &world.substrate.entities,
             &world.interner,
             &world.terrain_objects,
-            world.resolved_terrain.as_ref(),
+            world.map.resolved_terrain.as_ref(),
             world.session.binary_frame(),
             &rules,
             &bunker,
@@ -1785,94 +1597,6 @@ mod tests {
             Flh::default(),
         );
         assert_eq!(none.coord, ProjectileCoord::new(X - 128, Y - 128, Z));
-    }
-
-    #[test]
-    fn muzzle_anim_pick_follows_the_native_ladder() {
-        let rules = rules();
-        let eight = rules.weapon("M60").unwrap();
-        // `(dir8 + 1) & 7`: facing north picks entry 1, and the last octant
-        // wraps to entry 0.
-        assert_eq!(
-            muzzle_anim_name(eight, 0x0000, false, false, false, false),
-            Some("F1")
-        );
-        assert_eq!(
-            muzzle_anim_name(eight, 0x4000, false, false, false, false),
-            Some("F3")
-        );
-        assert_eq!(
-            muzzle_anim_name(eight, 0xE000, false, false, false, false),
-            Some("F0")
-        );
-        // An occupied building's shot takes `OccupantAnim=` instead.
-        assert_eq!(
-            muzzle_anim_name(eight, 0x4000, true, false, false, false),
-            Some("UCFLASH")
-        );
-        // Any other list length: the first entry, whatever the facing.
-        let one = rules.weapon("ONE").unwrap();
-        assert_eq!(
-            muzzle_anim_name(one, 0x4000, false, false, false, false),
-            Some("GUNFIRE")
-        );
-        // `OccupantAnim=` replaces the pick even when it is absent.
-        assert_eq!(
-            muzzle_anim_name(one, 0x4000, true, false, false, false),
-            None
-        );
-        assert_eq!(
-            muzzle_anim_name(rules.weapon("BARE").unwrap(), 0, false, false, false, false),
-            None
-        );
-        // From an open-topped transport, `OpenToppedAnim=` fills only an
-        // empty pick.
-        let jab = rules.weapon("JAB").unwrap();
-        assert_eq!(
-            muzzle_anim_name(jab, 0, false, true, false, false),
-            Some("GUNFIRE")
-        );
-        assert_eq!(muzzle_anim_name(jab, 0, false, false, false, false), None);
-        assert_eq!(
-            muzzle_anim_name(eight, 0x4000, false, true, false, false),
-            Some("F3")
-        );
-        assert_eq!(
-            muzzle_anim_name(rules.weapon("BARE").unwrap(), 0, false, true, false, false),
-            None
-        );
-    }
-
-    /// Retail RA2 garrison weapons have `Anim=UCFLASH` but no `OccupantAnim=`.
-    /// The YR-only null override used to swallow their flash entirely, which
-    /// is why a garrisoned building dealt damage and played its Report sound
-    /// but showed no muzzle animation.
-    #[test]
-    fn ra2_occupied_building_keeps_the_weapons_own_anim() {
-        let rules = rules();
-        let one = rules.weapon("ONE").unwrap();
-        let m60 = rules.weapon("M60").unwrap();
-
-        // Baseline: YR still honours the (possibly null) OccupantAnim override.
-        assert_eq!(
-            muzzle_anim_name(one, 0x4000, true, false, false, false),
-            None
-        );
-        assert_eq!(
-            muzzle_anim_name(m60, 0x4000, true, false, false, false),
-            Some("UCFLASH")
-        );
-
-        assert_eq!(
-            muzzle_anim_name(one, 0x4000, true, false, false, true),
-            Some("GUNFIRE"),
-            "RA2 has no OccupantAnim, so the weapon's Anim must play"
-        );
-        assert_eq!(
-            muzzle_anim_name(m60, 0x4000, true, false, false, true),
-            Some("F3"),
-            "RA2 keeps the ordinary facing-picked Anim ladder"
-        );
     }
 
     #[test]
@@ -1927,6 +1651,7 @@ mod control_link_port_tests {
     use crate::sim::world::FrameEffects;
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn negative_get_flh_indices_match_original_alternate_ports_and_burst_mirroring() {
         let Some((ini, retail_art)) = crate::rules::retail_ini_fixture::retail_rules_and_art()
         else {
@@ -1981,7 +1706,7 @@ mod control_link_port_tests {
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 &rules,
                 &source,

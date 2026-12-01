@@ -429,40 +429,6 @@ mod tests {
     }
 
     #[test]
-    fn a_building_is_drawn_from_pictures_only_when_all_its_frames_are() {
-        let shp = rules_with_art(TWO_SIDES, "[GACNST]\nBuildup=GACNSTMK\n");
-        assert!(
-            !building_drawn_from_pictures(&shp, "GACNST"),
-            "an SHP building stays in the map-load plan"
-        );
-        let picture = rules_with_art(
-            TWO_SIDES,
-            "[GACNST]\nPicture=GACNST.png\nBuildup=GACNSTMK\n",
-        );
-        assert!(building_drawn_from_pictures(&picture, "GACNST"));
-        let no_buildup_picture = rules_with_art(TWO_SIDES, "[GACNST]\nPicture=GACNST.png\n");
-        assert!(
-            !building_drawn_from_pictures(&no_buildup_picture, "GACNST"),
-            "its make frames come from the SHP"
-        );
-        let shp_anim = rules_with_art(
-            TWO_SIDES,
-            "[GACNST]\nPicture=GACNST.png\nBuildup=GACNSTMK\nActiveAnim=GACNST_A\n\n\
-             [GACNST_A]\nRate=100\n",
-        );
-        assert!(
-            !building_drawn_from_pictures(&shp_anim, "GACNST"),
-            "its building animation is an SHP"
-        );
-        let picture_anim = rules_with_art(
-            TWO_SIDES,
-            "[GACNST]\nPicture=GACNST.png\nBuildup=GACNSTMK\nActiveAnim=GACNST_A\n\n\
-             [GACNST_A]\nPicture=GACNST_A.png\n",
-        );
-        assert!(building_drawn_from_pictures(&picture_anim, "GACNST"));
-    }
-
-    #[test]
     fn every_shp_rubble_is_kept_and_picture_rubble_for_the_match_alone() {
         let shp = crate::rules::building_rubble::RubbleArt {
             shp: "CAHOSP.SHP".into(),

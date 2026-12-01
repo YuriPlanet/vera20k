@@ -74,10 +74,10 @@ pub(super) fn launch(
             &sim.substrate.raw_cell_occupation,
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             ((at_x / 256) as i16 as i32, (at_y / 256) as i16 as i32),
             NearbyArgs::plain(
@@ -95,7 +95,7 @@ pub(super) fn launch(
         if (x, y) == (0, 0)
             || !super::targeting::on_map(
                 sim.playfield_bounds(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 (x, y),
             )
         {
@@ -138,8 +138,8 @@ pub(super) fn launch(
             &mut sim.scenario_rng,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             id,
             rules,
         );

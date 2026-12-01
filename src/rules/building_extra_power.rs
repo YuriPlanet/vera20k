@@ -90,6 +90,7 @@ mod tests {
     /// The same through the retail startup/mode/map owner: a map that sets
     /// the stock Gap Generator's `ExtraPower=0` leaves its 9000 drain.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_retail_map_extra_power_of_zero_keeps_the_gap_generator_drain() {
         let patch = IniFile::from_str("[GAGAP]\nExtraPower=0\n");
         let Some(retail) =

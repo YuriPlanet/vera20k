@@ -36,7 +36,7 @@ fn gsi_04_07_wall_sell_raw_lockstep_replay_converges_with_semantic_execution() {
             .set_player_control_for_test(true);
         let mut grid = crate::sim::overlay_grid::OverlayGrid::new(3, 3);
         grid.place_owned_wall(1, 1, 2, 0, wall_owner);
-        *sim.overlay_grid = Some(grid);
+        *sim.map.overlay_grid = Some(grid);
         (sim, rules, overlays, receiver)
     }
 
@@ -54,6 +54,7 @@ fn gsi_04_07_wall_sell_raw_lockstep_replay_converges_with_semantic_execution() {
     );
     assert_eq!(
         semantic
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -91,7 +92,7 @@ fn gsi_04_07_wall_sell_raw_lockstep_replay_converges_with_semantic_execution() {
         67,
     );
     assert_eq!(
-        raw.overlay_grid.as_ref().unwrap().cell(1, 1).overlay_id,
+        raw.map.overlay_grid.as_ref().unwrap().cell(1, 1).overlay_id,
         None
     );
     assert_eq!(raw.state_hash(), semantic.state_hash());
@@ -137,7 +138,7 @@ fn wall_sale_respects_the_admitted_player_control_rule_in_skirmish() {
     let (wall_owner, receiver) = gsi_04_07_wall_sell_seed_houses(&mut sim);
     let mut grid = crate::sim::overlay_grid::OverlayGrid::new(3, 3);
     grid.place_owned_wall(1, 1, 2, 0, wall_owner);
-    *sim.overlay_grid = Some(grid);
+    *sim.map.overlay_grid = Some(grid);
 
     let mode = ScenarioGameMode::Skirmish;
     let stock = mode.stock_rule_policy(None);
@@ -209,25 +210,30 @@ fn gsi_04_07_wall_sell_raw_signed_linear_coordinates_use_canonical_cell() {
     for cell in [(1, 1), (511, 0), (0, 0), (2, 1)] {
         grid.place_owned_wall(cell.0, cell.1, 2, 0, wall_owner);
     }
-    *sim.overlay_grid = Some(grid);
+    *sim.map.overlay_grid = Some(grid);
 
     assert!(apply_raw(&mut sim, &rules, &overlays, 513, 0));
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(1, 1).overlay_id,
+        sim.map.overlay_grid.as_ref().unwrap().cell(1, 1).overlay_id,
         None,
         "linear index 513 canonicalizes to cell (1,1)"
     );
 
     assert!(apply_raw(&mut sim, &rules, &overlays, -1, 1));
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(511, 0).overlay_id,
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(511, 0)
+            .overlay_id,
         None,
         "a negative component remains valid when its signed linear index is 511"
     );
 
     assert!(apply_raw(&mut sim, &rules, &overlays, 512, -1));
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(0, 0).overlay_id,
+        sim.map.overlay_grid.as_ref().unwrap().cell(0, 0).overlay_id,
         None,
         "only original packed (0,0), not an alias to it, is the null sentinel"
     );
@@ -235,7 +241,7 @@ fn gsi_04_07_wall_sell_raw_signed_linear_coordinates_use_canonical_cell() {
     assert!(!apply_raw(&mut sim, &rules, &overlays, -1, 0));
     assert!(!apply_raw(&mut sim, &rules, &overlays, 0, 512));
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(2, 1).overlay_id,
+        sim.map.overlay_grid.as_ref().unwrap().cell(2, 1).overlay_id,
         Some(2),
         "negative and above-0x3ffff linear indices leave the allocated grid untouched"
     );
@@ -294,23 +300,23 @@ fn combat_scene() -> (Simulation, RuleSet, u64, u64, u64) {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(64, 64, cells),
     );
     assert!(rebuild_dynamic_navigation(
         sim.playfield_bounds(),
         &sim.substrate.entities,
         &sim.interner,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &rules
     ));
     sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {

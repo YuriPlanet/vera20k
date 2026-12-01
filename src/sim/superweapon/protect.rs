@@ -62,7 +62,7 @@ pub(super) fn launch(
     let duration = launch
         .protect_duration()
         .unwrap_or(rules.general.iron_curtain_duration);
-    let coords @ [x, y, z] = super::deck_coords(sim.resolved_terrain.as_ref(), (rx, ry));
+    let coords @ [x, y, z] = super::deck_coords(sim.map.resolved_terrain.as_ref(), (rx, ry));
     // 1007479B: StartSound (+0xC4) through VocClass::PlayAt.
     if sw.start_sound.is_some() {
         sim.sound_events.emit(SimSoundEvent::SuperWeaponActivation {
@@ -94,7 +94,7 @@ pub(super) fn launch(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         range,
         (rx, ry),
     ) {
@@ -108,7 +108,7 @@ pub(super) fn launch(
             ares_house_relation(&sim.interner, &sim.house_alliances, owner, entity.owner());
         if !targeting.affects_house().intersects(relation)
             || !techno_affected(
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 entity,
                 targeting.affects_target(),
             )

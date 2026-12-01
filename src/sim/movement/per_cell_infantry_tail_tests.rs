@@ -258,7 +258,7 @@ fn an_idle_arrival_guards_and_a_queued_mission_commences_at_once() {
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 man,
                 &rules

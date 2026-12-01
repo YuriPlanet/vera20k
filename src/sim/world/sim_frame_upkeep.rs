@@ -645,7 +645,7 @@ impl Simulation {
     /// grid (and any republish of it) wins over the fixture's copy.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn install_fixture_path_grid(&mut self, path_grid: Option<&PathGrid>) {
-        install_fixture_path_grid(&mut self.path_grid, path_grid)
+        install_fixture_path_grid(&mut self.map.path_grid, path_grid)
     }
 }
 

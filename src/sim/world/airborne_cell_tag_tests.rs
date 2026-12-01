@@ -81,7 +81,7 @@ fn install_tag(
     install_authored_cell_trigger_tags(
         &sim.session,
         &mut sim.scenario_rng,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         &mut sim.trigger_runtime,
         &map,
     );
@@ -102,7 +102,12 @@ fn scene() -> (Simulation, RuleSet, OverlayTypeRegistry, u64) {
     let actor = sim
         .spawn_object("JUMPJET", "Americans", 15, 15, 0, &rules)
         .unwrap();
-    Simulation::set_object_height_unmarked(&mut sim.substrate, &sim.resolved_terrain, actor, 500);
+    Simulation::set_object_height_unmarked(
+        &mut sim.substrate,
+        &sim.map.resolved_terrain,
+        actor,
+        500,
+    );
     let runtime = sim
         .substrate
         .entities
@@ -125,7 +130,7 @@ fn raise(sim: &mut Simulation, rules: &RuleSet, actor: u64) {
         &sim.substrate.entities,
         &mut sim.substrate.call_follow_ups,
         &sim.interner,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.trigger_runtime,
         sim.session.binary_frame(),
         actor,
@@ -187,7 +192,7 @@ fn airborne_cell_tag_reuses_marked_and_relative_height_admission() {
         sim.session.set_binary_frame_for_test(16);
         Simulation::set_object_height_unmarked(
             &mut sim.substrate,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             actor,
             height,
         );
@@ -210,7 +215,7 @@ fn airborne_cell_tag_reuses_marked_and_relative_height_admission() {
 fn airborne_cell_tag_uses_physical_cell_and_ignores_arrival_bridge_suppression() {
     let (mut sim, rules, _, actor) = scene();
     sim.session.set_binary_frame_for_test(16);
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     let cell = terrain.native_cell_identity((15, 15));
     terrain.write_native_cell_flags(cell, 0x500);
     let entity = sim.substrate.entities.get_mut(actor).unwrap();
@@ -227,7 +232,7 @@ fn airborne_cell_tag_uses_physical_cell_and_ignores_arrival_bridge_suppression()
         crate::sim::movement::coord_cell(
             foot_navigation_coordinate(
                 &sim.substrate.entities,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 actor
             )
             .unwrap()
@@ -252,6 +257,7 @@ fn airborne_cell_tag_preserves_the_existing_country_predicate_and_one_shot_retir
             country == 0
         );
         let identity = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -335,7 +341,7 @@ fn retail_rocketeer_move_reaches_airborne_cell_tag_and_camera_effect_once() {
     let mut effects = Vec::new();
     for _ in 0..240 {
         let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
-        let grid = sim.path_grid.clone();
+        let grid = sim.map.path_grid.clone();
         sim.advance_tick(
             &commands,
             Some(&rules),
@@ -355,7 +361,7 @@ fn retail_rocketeer_move_reaches_airborne_cell_tag_and_camera_effect_once() {
     assert_eq!(sim.substrate.entities.get(actor).unwrap().position.rx(), 17);
     assert!(crate::sim::movement::air_movement::is_high_flying(
         sim.substrate.entities.get(actor).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         Some((&rules, &sim.interner))
     ));
     assert_eq!(
@@ -373,7 +379,7 @@ fn stationary_hostile_rocketeer_raises_the_airborne_cell_tag_on_frame_16() {
     sim.session.set_binary_frame_for_test(16);
     assert!(crate::sim::movement::air_movement::is_high_flying(
         sim.substrate.entities.get(actor).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         Some((&rules, &sim.interner)),
     ));
     sim.advance_live_object_turn(

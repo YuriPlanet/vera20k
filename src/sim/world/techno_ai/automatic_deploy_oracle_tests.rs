@@ -122,11 +122,11 @@ fn pending_deploy_survives_snapshot_and_paid_head_completion() {
         &mut restored.sound_events,
         &restored.team_script_vm,
         &restored.houses,
-        restored.zone_grid.as_ref(),
-        &restored.path_grid,
-        &restored.resolved_terrain,
-        &restored.shared_cell_dummy,
-        restored.overlay_grid.as_ref(),
+        restored.map.zone_grid.as_ref(),
+        &restored.map.path_grid,
+        &restored.map.resolved_terrain,
+        &restored.map.shared_cell_dummy,
+        restored.map.overlay_grid.as_ref(),
         &restored.ares_firestorm,
         &restored.ares_tunnels,
         &restored.trigger_runtime,
@@ -145,6 +145,7 @@ fn pending_deploy_survives_snapshot_and_paid_head_completion() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
     use crate::map::resolved_terrain::test_flat_ground_grid;
     use crate::rules::art_data::ArtRegistry;
@@ -260,11 +261,11 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         terrain.clone(),
     );
     *sim.playfield_bounds = Some(crate::sim::arena_fixture::OPEN_PLAYFIELD);
@@ -273,12 +274,12 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
         sim.playfield_bounds(),
         &sim.substrate.entities,
         &sim.interner,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &rules
     ));
     // Funds and a factory keep the computer's Building strategy from selling

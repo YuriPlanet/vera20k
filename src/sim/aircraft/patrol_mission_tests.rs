@@ -93,7 +93,7 @@ impl PatrolHost for Recorder<'_> {
             &self.sim.substrate.entities,
             &self.sim.substrate.voxel_anims,
             &self.sim.terrain_objects,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             Some((self.rules, &self.sim.interner)),
         )
         .unwrap();
@@ -151,7 +151,7 @@ impl PatrolHost for Recorder<'_> {
             &self.sim.substrate.voxel_anims,
             &self.sim.interner,
             &self.sim.terrain_objects,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             OWNER,
             self.rules,
         )
@@ -168,6 +168,7 @@ impl PatrolHost for Recorder<'_> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn patrol_matches_original_states_calls_and_rng() {
     let rows =
         crate::test_fixture::json("tools/spatial_oracle/aircraft_patrol.json")["mission_patrol"]
@@ -449,8 +450,8 @@ fn patrol_initialization_updates_the_team_through_its_target_owner() {
         &sim.house_alliances,
         &mut sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         team,
         Some(old),
         &rules,

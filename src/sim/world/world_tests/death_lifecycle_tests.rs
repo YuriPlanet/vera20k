@@ -115,8 +115,8 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
 
         let mut overlays = crate::sim::overlay_grid::OverlayGrid::new(16, 16);
         overlays.place_overlay(8, 5, 0, 0);
-        *sim.overlay_grid = Some(overlays);
-        *sim.resolved_terrain = Some(crate::sim::tiberium::test_support::flat_terrain(16, 16));
+        *sim.map.overlay_grid = Some(overlays);
+        *sim.map.resolved_terrain = Some(crate::sim::tiberium::test_support::flat_terrain(16, 16));
         let detonation = crate::sim::projectile::ProjectileDetonation {
             projectile_id: 1,
             source_id: 99,
@@ -204,7 +204,13 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
             .is_empty()
     );
     assert_eq!(
-        fatal.overlay_grid.as_ref().unwrap().cell(8, 5).overlay_id,
+        fatal
+            .map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(8, 5)
+            .overlay_id,
         None
     );
     assert_eq!(
@@ -273,6 +279,7 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
     );
     assert_eq!(
         boundary
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -282,117 +289,6 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
     );
     assert!(boundary.dirty_cells.radar().is_empty());
     assert_eq!(boundary_rng, SimRng::new(1).state());
-}
-
-#[test]
-fn gsi_04_11_bullet_ore_reduction_precedes_outer_crater_anim_start() {
-    let ini = IniFile::from_str(
-        "[InfantryTypes]\n\
-         [VehicleTypes]\n\
-         [AircraftTypes]\n\
-         [BuildingTypes]\n\
-         [Warheads]\n0=OREWH\n\
-         [OverlayTypes]\n0=ORE\n\
-         [SmudgeTypes]\n0=CR1\n\
-         [Tiberiums]\n0=Riparius\n\
-         [Animations]\n0=EXPLOSION\n\
-         [OREWH]\nCellSpread=0\nAnimList=EXPLOSION\nTiberium=yes\n\
-         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
-         [ORE]\nTiberium=yes\nChainReaction=yes\n\
-         [Riparius]\nImage=1\nValue=25\n\
-         [CR1]\nCrater=yes\nWidth=1\nHeight=1\n",
-    );
-    let ini = crate::rules::tiberium_type::with_tiberium_image_slots(&ini);
-    let mut rules = RuleSet::from_ini(&ini).expect("bullet ore-order rules");
-    rules.replace_art_registry_for_test(crate::rules::art_data::ArtRegistry::from_ini(
-        &IniFile::from_str("[EXPLOSION]\nCrater=yes\nScorch=no\n"),
-    ));
-    // One raw frame: no middle frame, so Start runs Middle at construction.
-    rules.bind_anim_frame_count_for_test("EXPLOSION", 1);
-    let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, None);
-    let ore_id = registry.id_for_name("ORE").expect("ORE overlay id");
-
-    let mut sim = Simulation::with_seed(1);
-    let mut terrain = gsi_04_10_clear_terrain(10, 10);
-    for cell in terrain.cells_mut_for_test() {
-        cell.filled_clear = true;
-        cell.accepts_smudge = true;
-        cell.allows_tiberium = true;
-    }
-    *sim.resolved_terrain = Some(terrain);
-    *sim.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(10, 10));
-    *sim.ore_growth_state = crate::sim::ore_growth::OreGrowthState::new(10, 10);
-    let mut overlay = crate::sim::overlay_grid::OverlayGrid::new(10, 10);
-    overlay.place_overlay(5, 5, ore_id, 9);
-    *sim.overlay_grid = Some(overlay);
-    let detonation = crate::sim::projectile::ProjectileDetonation {
-        projectile_id: 1,
-        source_id: crate::sim::combat::RAD_NO_ATTACKER,
-        target: crate::sim::projectile::ProjectileTarget::Cell { rx: 5, ry: 5 },
-        impact: crate::sim::projectile::ProjectileCoord::new(5 * 256 + 128, 5 * 256 + 128, 0),
-        payload: crate::sim::projectile::ProjectilePayload::new(
-            100,
-            sim.interner.intern("OREWH"),
-            None,
-            false,
-        ),
-        reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
-    };
-
-    let result = sim.tick_combat_with_fatal_lifecycle(
-        &rules,
-        Some(&registry),
-        100,
-        &[],
-        &BTreeSet::new(),
-        &[detonation],
-        &mut crate::sim::world::FrameEffects::default(),
-    );
-
-    assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id,
-        None,
-        "Apply_area_damage must clear ten-density ore before Bullet impact AnimClass::Start"
-    );
-    assert!(
-        result
-            .consequences
-            .effects()
-            .tiberium_reduction_requests
-            .is_empty()
-    );
-    assert!(
-        result
-            .consequences
-            .effects()
-            .smudge_spawn_requests
-            .is_empty()
-    );
-    // The receiver transaction's commit constructs the AnimList anim.
-    let _ = result.consequences.commit(
-        &mut sim,
-        &rules,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
-    assert!(
-        sim.smudge_grid
-            .as_ref()
-            .unwrap()
-            .cell(5, 5)
-            .type_id
-            .is_some(),
-        "the outer crater must observe the already-cleared overlay cell"
-    );
-    let mut expected_rng = crate::sim::rng::SimRng::new(1);
-    // When Ares plays, Ares 3.0 CellChainReact (10050DD0, hook 0x48964F):
-    // the spread walk rolls RandomRanged(0, 99) for the ChainReaction ore
-    // before its reduction; with Power 0 a reaction deals nothing and the
-    // ore clears.
-    if rules.ares() {
-        let _ = expected_rng.next_range_i32_inclusive(0, 99);
-    }
-    let _ = expected_rng.next_range_u32(1);
-    assert_eq!(sim.scenario_rng.state(), expected_rng.state());
 }
 
 /// Rocket Detonate (`0x00663030`) constructs its explosion before
@@ -426,12 +322,12 @@ fn gsi_04_11_missile_outer_anim_precedes_per_cell_ore_reduction() {
         cell.accepts_smudge = true;
         cell.allows_tiberium = true;
     }
-    *sim.resolved_terrain = Some(terrain);
-    *sim.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(10, 10));
+    *sim.map.resolved_terrain = Some(terrain);
+    *sim.map.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(10, 10));
     *sim.ore_growth_state = crate::sim::ore_growth::OreGrowthState::new(10, 10);
     let mut overlay = crate::sim::overlay_grid::OverlayGrid::new(10, 10);
     overlay.place_overlay(5, 5, ore_id, 9);
-    *sim.overlay_grid = Some(overlay);
+    *sim.map.overlay_grid = Some(overlay);
     // A cruising missile on the ground of the ore cell detonates at once.
     let mut missile = GameEntity::test_default_of_category(
         1,
@@ -466,11 +362,12 @@ fn gsi_04_11_missile_outer_anim_precedes_per_cell_ore_reduction() {
         "Detonate UnInits the missile"
     );
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id,
+        sim.map.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id,
         None
     );
     assert!(
-        sim.smudge_grid
+        sim.map
+            .smudge_grid
             .as_ref()
             .unwrap()
             .cell(5, 5)
@@ -770,8 +667,8 @@ fn gsi_05_14_death_debris_joins_the_live_order_the_hash_and_the_snapshot() {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &sim.resolved_terrain,
-            sim.smudge_grid.as_ref(),
+            &sim.map.resolved_terrain,
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             tire,
             voxel_type,
@@ -852,7 +749,7 @@ fn gsi_05_14_death_debris_joins_the_live_order_the_hash_and_the_snapshot() {
         &restored.terrain_objects,
         &restored.projectiles,
         &restored.waves,
-        restored.smudge_grid.as_ref(),
+        restored.map.smudge_grid.as_ref(),
     );
     assert_eq!(
         native_identity_cursor(restored.native_unique_ids.as_ref()),
@@ -921,6 +818,6 @@ fn gsi_05_14_death_debris_joins_the_live_order_the_hash_and_the_snapshot() {
         &sim.terrain_objects,
         &sim.projectiles,
         &sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
     );
 }

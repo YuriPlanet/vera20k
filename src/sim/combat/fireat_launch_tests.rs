@@ -37,11 +37,11 @@ fn retail_shipyard_target_offset_reaches_effect_coordinate() {
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
                 &rules,
                 super::TargetKind::Entity(id)
-                    .projectile_target(&sim.terrain_objects, sim.resolved_terrain.as_ref())
+                    .projectile_target(&sim.terrain_objects, sim.map.resolved_terrain.as_ref())
             ),
             Some(ProjectileCoord::new(
                 centre.x + offset[0],
@@ -103,7 +103,7 @@ fn attack_aim_duel(corpus: &serde_json::Value) -> Option<(Duel, u64, u64)> {
             },
         ));
     assert!(duel.sim.rebuild_dynamic_navigation(&duel.rules));
-    duel.grid = path_grid_snapshot(&duel.sim.path_grid)
+    duel.grid = path_grid_snapshot(&duel.sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .expect("native aim fixture navigation grid");
     let source_id = duel.spawn(
@@ -172,7 +172,7 @@ fn assert_read_only_native_aim(duel: &Duel, source_id: u64, row: &serde_json::Va
         &duel.sim.interner,
         &duel.sim.terrain_objects,
         &duel.sim.houses,
-        duel.sim.resolved_terrain.as_ref(),
+        duel.sim.map.resolved_terrain.as_ref(),
         duel.sim.session.binary_frame(),
         &duel.rules,
         source_id,
@@ -567,7 +567,7 @@ impl Duel {
             i32::from(entity.position.ry()) * 256 + entity.position.sub_y().to_num::<i32>(),
             crate::sim::movement::ground_pose::object_world_z_leptons(
                 entity,
-                self.sim.resolved_terrain.as_ref(),
+                self.sim.map.resolved_terrain.as_ref(),
             ),
         )
     }

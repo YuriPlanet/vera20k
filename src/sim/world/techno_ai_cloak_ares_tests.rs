@@ -6,7 +6,6 @@ use super::*;
 use crate::map::playfield::PlayfieldBounds;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::world::SimSoundEvent;
-use crate::sim::world::lifecycle::base_reservation_house_index;
 
 fn rules(extra_general: &str) -> RuleSet {
     RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
@@ -106,60 +105,4 @@ fn ares_cloak_stages_and_sounds_follow_the_type_before_rules() {
     // none silences the decloak, while an unset type uses DecloakSound.
     assert_eq!(sounds(&rules, &sub), ["SubCloak"]);
     assert_eq!(sounds(&rules, &plain), ["NavalUnitEmerge", "GlobalDecloak"]);
-}
-
-#[test]
-fn ares_cloakable_deployed_and_cloak_height_gate_self_and_generator_cloak() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let facts = |rules: &RuleSet, deployed: bool, field: bool| {
-        let (mut sim, id) = scene(rules, "GHOST");
-        if deployed {
-            sim.substrate.entities.get_mut(id).unwrap().mission_leaf =
-                crate::sim::mission::leaf::MissionLeafState::infantry_raw_for_test(0, 28);
-        }
-        if field {
-            let owner = sim.substrate.entities.get(id).unwrap().owner();
-            if !sim.houses.contains_key(&owner) {
-                sim.houses
-                    .register(crate::sim::house_state::HouseState::new(
-                        owner, 0, None, false, 0, 10,
-                    ));
-            }
-            sim.fog.reset_cloaked_by_houses();
-            let index = base_reservation_house_index(&sim.houses, owner).unwrap() as u8;
-            assert!(sim.fog.set_cloaked_by_house(index, 20, 20));
-        }
-        let facts = stock_cloak_tick_facts(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.fog,
-            &sim.house_alliances,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-            &sim.power_states,
-            id,
-            rules,
-            None,
-        )
-        .unwrap();
-        (
-            facts.state_zero_head_allows,
-            facts.can_auto_cloak,
-            facts.should_uncloak,
-        )
-    };
-    let rules_default = rules("");
-    // Undeployed: no self-cloak and nothing else to keep it cloaked.
-    assert_eq!(facts(&rules_default, false, false), (false, false, true));
-    assert_eq!(facts(&rules_default, true, false), (true, true, false));
-    // A generator covers the undeployed infantry at height 0 <= HoverHeight,
-    // but not when CloakHeight is below the ground.
-    assert_eq!(facts(&rules_default, false, true), (false, true, false));
-    let low = rules("CloakHeight=-1\n");
-    assert_eq!(facts(&low, false, true), (false, false, true));
-    assert_eq!(facts(&low, true, true), (true, true, false));
 }

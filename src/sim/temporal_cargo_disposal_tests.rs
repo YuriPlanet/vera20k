@@ -300,16 +300,16 @@ impl Scene {
             &mut loaded.session,
             &mut loaded.main_rng,
             &mut loaded.mapgen_rng,
-            &mut loaded.resolved_terrain,
-            &mut loaded.shared_cell_dummy,
+            &mut loaded.map.resolved_terrain,
+            &mut loaded.map.shared_cell_dummy,
             SnapshotProcessState::Live(live),
         );
         loaded.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
         reconstruct_cellclass_dummy_for_map_resize(
             &mut loaded.substrate.raw_cell_occupation,
             &mut loaded.substrate.base_reservations,
-            loaded.resolved_terrain.as_ref(),
-            &loaded.shared_cell_dummy,
+            loaded.map.resolved_terrain.as_ref(),
+            &loaded.map.shared_cell_dummy,
             &mut loaded.trigger_runtime,
         );
         loaded.restore_after_snapshot_load().unwrap();
@@ -394,6 +394,7 @@ fn stock_bio_reactor_temporal_erase_does_not_book_absorbed_infantry_as_a_loss() 
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn pending_reactor_warp_restores_cargo_and_scalar_disposes_without_child_kill_tags() {
     let map = MapFile::from_bytes(b"[Map]\nTheater=TEMPERATE\nSize=0,0,16,16\nLocalSize=0,0,16,16\n\
         [Basic]\nNewINIFormat=4\n\

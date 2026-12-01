@@ -432,7 +432,7 @@ pub(super) fn reengagement_fixture_with_art(input: &Value, art: &IniFile) -> (Si
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         vec![1],
     );
     (sim, rules)
@@ -476,6 +476,7 @@ pub(super) fn assert_reengagement(sim: &mut Simulation, row: &Value) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn aircraft_reengagement_matches_original_through_production_dispatch() {
     let rows: Vec<Value> = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/aircraft_reengagement.json",
@@ -523,7 +524,7 @@ fn aircraft_reengagement_reserves_in_logic_order_and_ignores_inactive_objects() 
             &mut sim.terrain_objects,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             order.clone(),
         );
         crate::sim::aircraft::tick_aircraft_missions(&mut sim, &rules);
@@ -566,6 +567,7 @@ fn selected(value: Option<NavTargetRef>) -> Value {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn fire_location_live_inputs_and_rng_match_original_search() {
     let rows: Vec<Value> = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/aircraft_fire_location.json",
@@ -601,7 +603,7 @@ fn fire_location_live_inputs_and_rng_match_original_search() {
             &sim.session,
             &mut sim.scenario_rng,
             &sim.fog,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             1,
             target,
             &rules,
@@ -623,6 +625,7 @@ fn fire_location_live_inputs_and_rng_match_original_search() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn fire_location_reads_restored_reservations_cargo_and_current_house() {
     let rows: Vec<Value> = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/aircraft_fire_location.json",
@@ -658,7 +661,7 @@ fn fire_location_reads_restored_reservations_cargo_and_current_house() {
                     &world.session,
                     &mut world.scenario_rng,
                     &world.fog,
-                    world.resolved_terrain.as_ref(),
+                    world.map.resolved_terrain.as_ref(),
                     1,
                     Some(NavTargetRef::Object { id: 2 }),
                     &rules
@@ -689,7 +692,7 @@ fn a_live_objects_cell_nav_com_holds_its_cell_against_a_landing_aircraft() {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             1,
             (59, 64),
             true,
@@ -704,7 +707,7 @@ fn a_live_objects_cell_nav_com_holds_its_cell_against_a_landing_aircraft() {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             1,
             (59, 62),
             true,
@@ -761,11 +764,11 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         terrain,
     );
     set_playfield_bounds_for_test(
@@ -777,12 +780,12 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
         sim.playfield_bounds(),
         &sim.substrate.entities,
         &sim.interner,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &rules
     ));
     for (index, name) in ["Americans", "Russians"].into_iter().enumerate() {
@@ -827,7 +830,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
     assert!(
         !crate::sim::combat::in_range::is_on_bridge_for_firing(
             sim.substrate.entities.get(carrier).unwrap(),
-            sim.resolved_terrain.as_ref().unwrap(),
+            sim.map.resolved_terrain.as_ref().unwrap(),
         ),
         "the adjacent deck must not suppress the Spawner weapon"
     );
@@ -861,7 +864,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
             &sim.substrate.entities,
             &sim.interner,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             hornet,
             &rules
@@ -890,7 +893,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
         &sim.substrate.occupancy,
         &sim.substrate.entities,
         &sim.interner,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         hornet,
         (59, 64),
         false,
@@ -923,7 +926,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
         &sim.substrate.occupancy,
         &sim.substrate.entities,
         &sim.interner,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         hornet,
         (59, 64),
         false,
@@ -939,9 +942,9 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             hornet,
             target.unwrap(),
             &rules,
@@ -960,12 +963,12 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
             &sim.interner,
             &sim.terrain_objects,
             &sim.session,
-            *sim.object_placement_scope_depth,
+            sim.object_placement_scope.depth(),
             &mut sim.scenario_rng,
             &sim.team_script_vm,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             hornet,
             target,
             &rules

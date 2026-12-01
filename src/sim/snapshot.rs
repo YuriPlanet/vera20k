@@ -23,6 +23,7 @@ pub mod saved_local_view;
 #[path = "snapshot/scenario_resources.rs"]
 pub mod scenario_resources;
 mod simulation_restore;
+pub mod storage;
 
 use saved_local_view::SavedLocalView;
 use scenario_resources::{SavedScenarioResources, SavedScenarioResourcesRef};
@@ -803,10 +804,14 @@ impl GameSnapshot {
             scenario_resources,
             continuation: retains_snapshot_continuation(&sim.session).then(|| {
                 SnapshotContinuation {
-                    zone_levels: sim.zone_grid.as_ref().map(|zones| zones.saved_hierarchy()),
+                    zone_levels: sim
+                        .map
+                        .zone_grid
+                        .as_ref()
+                        .map(|zones| zones.saved_hierarchy()),
                     fallback_cell: effective_shared_cell_dummy(
-                        sim.resolved_terrain.as_ref(),
-                        &sim.shared_cell_dummy,
+                        sim.map.resolved_terrain.as_ref(),
+                        &sim.map.shared_cell_dummy,
                     )
                     .saved_continuation(),
                     raw_occupation: sim.substrate.raw_cell_occupation.saved_fallback_cell(),
@@ -948,8 +953,8 @@ impl GameSnapshot {
             &mut simulation.session,
             &mut simulation.main_rng,
             &mut simulation.mapgen_rng,
-            &mut simulation.resolved_terrain,
-            &mut simulation.shared_cell_dummy,
+            &mut simulation.map.resolved_terrain,
+            &mut simulation.map.shared_cell_dummy,
             process,
         );
         let retain_continuation = retains_snapshot_continuation(&simulation.session);
@@ -962,16 +967,16 @@ impl GameSnapshot {
         // LoadContent67E8CD hierarchy reads. The fallible candidate must see
         // that state without touching the running match's retained identity.
         bind_shared_cell_dummy(
-            &mut simulation.resolved_terrain,
-            &mut simulation.shared_cell_dummy,
+            &mut simulation.map.resolved_terrain,
+            &mut simulation.map.shared_cell_dummy,
             crate::map::resolved_terrain::SharedCellDummy::fresh(),
         );
         if !retain_continuation {
             reconstruct_cellclass_dummy_for_map_resize(
                 &mut simulation.substrate.raw_cell_occupation,
                 &mut simulation.substrate.base_reservations,
-                simulation.resolved_terrain.as_ref(),
-                &simulation.shared_cell_dummy,
+                simulation.map.resolved_terrain.as_ref(),
+                &simulation.map.shared_cell_dummy,
                 &mut simulation.trigger_runtime,
             );
             // InfantryLoad521A0C -> TechnoNoInit6F4335 resets the transition clock.
@@ -1037,9 +1042,9 @@ impl GameSnapshot {
             refresh_animated_tiberium_after_load(
                 &mut simulation.substrate.anims,
                 &simulation.interner,
-                &simulation.resolved_terrain,
-                &simulation.shared_cell_dummy,
-                simulation.overlay_grid.as_ref(),
+                &simulation.map.resolved_terrain,
+                &simulation.map.shared_cell_dummy,
+                simulation.map.overlay_grid.as_ref(),
                 rules,
                 overlay_registry,
             )?;
@@ -1301,7 +1306,7 @@ impl SnapshotContinuation<[ZoneLevelGraph; ZONE_PRECHECK_LEVELS]> {
     fn restore(self, sim: &mut Simulation) -> Result<(), SnapshotRestoreError> {
         use SnapshotRestoreError::InvalidCustomMapContinuation;
 
-        match (sim.zone_grid.as_mut(), self.zone_levels) {
+        match (sim.map.zone_grid.as_mut(), self.zone_levels) {
             (Some(zones), Some(levels)) => zones
                 .restore_saved_hierarchy(levels)
                 .map_err(InvalidCustomMapContinuation)?,
@@ -1313,14 +1318,18 @@ impl SnapshotContinuation<[ZoneLevelGraph; ZONE_PRECHECK_LEVELS]> {
             }
         }
         let terrain = sim
+            .map
             .resolved_terrain
             .as_ref()
             .ok_or(InvalidCustomMapContinuation("bound map terrain is missing"))?;
         // Map rebinding runs native lookups. Publish the saved fallback
         // values last so a read cannot overwrite its retained coordinate.
-        effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy)
-            .restore_saved_continuation(self.fallback_cell, terrain)
-            .map_err(InvalidCustomMapContinuation)?;
+        effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        )
+        .restore_saved_continuation(self.fallback_cell, terrain)
+        .map_err(InvalidCustomMapContinuation)?;
         sim.substrate
             .raw_cell_occupation
             .restore_saved_fallback_cell(self.raw_occupation, &sim.houses)

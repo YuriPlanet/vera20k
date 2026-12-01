@@ -56,7 +56,7 @@ impl Simulation {
     /// update it, so readers never see a load-time copy.
     #[cfg(test)]
     pub(crate) fn terrain_cell_level(&self, rx: u16, ry: u16) -> Option<u8> {
-        terrain_cell_level(self.resolved_terrain.as_ref(), rx, ry)
+        terrain_cell_level(self.map.resolved_terrain.as_ref(), rx, ry)
     }
 }
 
@@ -134,9 +134,9 @@ impl Simulation {
                     &mut self.projectiles,
                     &mut self.waves,
                     &self.effect_anims,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.smudge_grid.as_ref(),
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.smudge_grid.as_ref(),
                     &mut self.alpha_shapes,
                     stable_id,
                     state,
@@ -299,7 +299,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.sound_events,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &self.super_weapons,
             &visit,
             rules,
@@ -352,7 +352,10 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> damage_consequences::DamageCommitReceipt {
         // With neither pending, the commit writes nothing.
-        if !commit_work_pending(self.overlay_grid.as_ref(), self.smudge_grid.as_ref()) {
+        if !commit_work_pending(
+            self.map.overlay_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
+        ) {
             return damage_consequences::DamageCommitReceipt::default();
         }
         damage_consequences::DamageConsequences::live_fire(
@@ -419,8 +422,8 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
-            &self.shared_cell_dummy,
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
             rules,
             event,
             wave_type,
@@ -536,21 +539,21 @@ impl Simulation {
             &self.house_alliances,
             &self.active_wave_links,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.power_states,
             &wave,
             rules,
         );
-        let terminal = wave.initialize(context, self.resolved_terrain.as_ref());
+        let terminal = wave.initialize(context, self.map.resolved_terrain.as_ref());
         admit_wave(
             &mut self.substrate,
             &mut self.terrain_objects,
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
             &mut self.waves,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
             stable_id,
             wave,
         );
@@ -654,7 +657,7 @@ impl Simulation {
 
         {
             for recorded in &request.recorded_cells {
-                let cell = recorded.current_cell(self.resolved_terrain.as_ref());
+                let cell = recorded.current_cell(self.map.resolved_terrain.as_ref());
                 // GetWeapon(0) is re-entered exactly once per cell, with the
                 // owner's current rank. A null owner aborts DamageArea before
                 // any receiver, wall, cliff, or RNG work.
@@ -813,11 +816,16 @@ impl Simulation {
                 // damage follows receivers and reloads raw AmbientDamage,
                 // ignoring the shared mutable occupant value.
                 if rules.ares()
-                    && overlay_chain_reacts(self.overlay_grid.as_ref(), (rx, ry), overlay_registry)
+                    && overlay_chain_reacts(
+                        self.map.overlay_grid.as_ref(),
+                        (rx, ry),
+                        overlay_registry,
+                    )
                 {
                     self.ares_cell_chain_react((rx, ry), rules, overlay_registry, run.effects());
                 }
-                if let (Some(grid), Some(registry)) = (self.overlay_grid.as_mut(), overlay_registry)
+                if let (Some(grid), Some(registry)) =
+                    (self.map.overlay_grid.as_mut(), overlay_registry)
                     && let Some(overlay_id) = grid.cell(rx, ry).overlay_id
                     && let Some(flags) = registry.flags(overlay_id)
                 {
@@ -834,15 +842,15 @@ impl Simulation {
                         let _wall = {
                             let mut host = SimulationWallRuntimeHost {
                                 dirty_cells: &mut self.dirty_cells,
-                                zone_grid: &mut self.zone_grid,
-                                path_grid: &mut self.path_grid,
-                                bridge_state: self.bridge_state.as_ref(),
+                                zone_grid: &mut self.map.zone_grid,
+                                path_grid: &mut self.map.path_grid,
+                                bridge_state: self.map.bridge_state.as_ref(),
                                 playfield_bounds: *self.playfield_bounds,
                             };
                             crate::sim::overlay_grid::damage_wall_overlay_with_runtime_host(
                                 grid,
                                 registry,
-                                self.resolved_terrain.as_mut(),
+                                self.map.resolved_terrain.as_mut(),
                                 crate::sim::overlay_grid::WallPointerTarget::Real(rx, ry),
                                 raw_ambient_damage,
                                 &mut self.scenario_rng,
@@ -868,8 +876,9 @@ impl Simulation {
         }
 
         let terrain_navigation_changed_cells = run.finish();
-        if let Some(terrain) = self.resolved_terrain.as_ref() {
-            *self.real_cell_bridge_flags_0x1180 = terrain.capture_real_cell_bridge_flags_0x1180();
+        if let Some(terrain) = self.map.resolved_terrain.as_ref() {
+            *self.map.real_cell_bridge_flags_0x1180 =
+                terrain.capture_real_cell_bridge_flags_0x1180();
         }
         self.absorb_noncombat_damage_effects(
             rules,
@@ -904,22 +913,23 @@ impl Simulation {
         effects: &mut crate::sim::combat::DeathEffects,
     ) {
         let destroyable_cliff = self
+            .map
             .resolved_terrain
             .as_ref()
             .is_some_and(|terrain| terrain.is_destroyable_cliff(rx, ry));
         if destroyable_cliff {
             let chance_draw = self.scenario_rng.next_range_u32_inclusive(0, 99) as i32;
             if chance_draw < rules.combat_damage.collapse_chance
-                && let Some(mutation) = self.resolved_terrain.as_mut().and_then(|terrain| {
+                && let Some(mutation) = self.map.resolved_terrain.as_mut().and_then(|terrain| {
                     terrain.collapse_destroyable_cliff_terrain(
                         rx,
                         ry,
                         overlay_registry.and_then(|registry| registry.cliff_back_rock()),
                         |cell_x, cell_y| {
-                            if let Some(grid) = self.overlay_grid.as_mut() {
+                            if let Some(grid) = self.map.overlay_grid.as_mut() {
                                 let _ = grid.clear_overlay(cell_x, cell_y);
                             }
-                            if let Some(grid) = self.smudge_grid.as_mut() {
+                            if let Some(grid) = self.map.smudge_grid.as_mut() {
                                 let _ = grid.clear_cell_slot(cell_x, cell_y);
                             }
                         },
@@ -931,7 +941,7 @@ impl Simulation {
                 // ordered source/owner callback samples these cells.
                 publish_cell_lighting_levels(
                     &mut self.lighting_sources,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     mutation
                         .original_footprint
                         .iter()
@@ -946,12 +956,12 @@ impl Simulation {
                     self.playfield_bounds(),
                     &self.substrate.entities,
                     &self.interner,
-                    &mut self.zone_grid,
-                    &mut self.path_grid,
-                    &mut self.structure_navigation_cells,
-                    self.resolved_terrain.as_ref(),
-                    self.bridge_state.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    &mut self.map.zone_grid,
+                    &mut self.map.path_grid,
+                    &mut self.map.structure_navigation_cells,
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.bridge_state.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     rules,
                 );
 
@@ -985,6 +995,7 @@ impl Simulation {
                         let jitter_x =
                             self.scenario_rng.next_range_u32_inclusive(0, 24) as i32 - 12;
                         let level = self
+                            .map
                             .resolved_terrain
                             .as_ref()
                             .expect("collapse terrain retained")
@@ -1032,10 +1043,10 @@ impl Simulation {
                             &mut self.sound_events,
                             &mut self.projectiles,
                             &mut self.waves,
-                            &mut self.resolved_terrain,
-                            &self.shared_cell_dummy,
-                            &mut self.overlay_grid,
-                            &mut self.smudge_grid,
+                            &mut self.map.resolved_terrain,
+                            &self.map.shared_cell_dummy,
+                            &mut self.map.overlay_grid,
+                            &mut self.map.smudge_grid,
                             &mut self.dirty_cells,
                             &mut self.alpha_shapes,
                             rules,
@@ -1046,12 +1057,13 @@ impl Simulation {
                 }
 
                 let terrain = self
+                    .map
                     .resolved_terrain
                     .as_ref()
                     .expect("collapse terrain retained");
                 for &(cell_x, cell_y) in &mutation.changed_cells {
                     if let Some(cell) = terrain.cell(cell_x, cell_y) {
-                        self.dynamic_terrain_cells.record(cell);
+                        self.map.dynamic_terrain_cells.record(cell);
                     }
                 }
             }
