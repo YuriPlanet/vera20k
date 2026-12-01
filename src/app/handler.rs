@@ -1449,7 +1449,19 @@ impl App {
                     &mut state.audio,
                     &state.persistence,
                 );
-                if let Some(request) = self.replay_request.take() {
+                // A hidden replay-video run begins the same loading request
+                // from its session: the visible handoff must not install a
+                // second playback cursor or a screenshot capture.
+                #[cfg(feature = "video")]
+                let video_handled = self
+                    .replay_request
+                    .as_ref()
+                    .is_some_and(|request| request.video.is_some());
+                #[cfg(not(feature = "video"))]
+                let video_handled = false;
+                if let Some(request) = self.replay_request.take()
+                    && !video_handled
+                {
                     let loading = request.replay.standalone_startup().and_then(|startup| {
                         crate::app::loading::pump::LoadingRequest::replay(
                             startup,

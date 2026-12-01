@@ -75,6 +75,18 @@ pub(crate) struct RendererState {
     /// frame eases the wheel zoom to `render::hd_switch::DEFAULT_ZOOM`. A loaded
     /// game keeps its saved zoom.
     pub(crate) hd_art_zoom_pending: bool,
+    /// Replay-video-only presentation gates. They stay false for every game
+    /// launch: a hidden video run may ask for a picture without the HUD or
+    /// the software cursor while leaving the production renderer unchanged.
+    #[cfg(feature = "video")]
+    pub(crate) video_hide_ui: bool,
+    #[cfg(feature = "video")]
+    pub(crate) video_hide_cursor: bool,
+    /// Replay video's virtual tick clock, in milliseconds. When present the
+    /// audio service uses it instead of the wall clock so sound events land
+    /// on the same timeline as the pictures being encoded.
+    #[cfg(feature = "video")]
+    pub(crate) video_audio_clock_ms: Option<u64>,
 }
 
 impl RendererState {

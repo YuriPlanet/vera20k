@@ -425,6 +425,33 @@ impl MatchDiagnosticsState {
         })
     }
 
+    /// The recorded-state check for a finished playback, used by the hidden
+    /// replay-video run. A failed or incomplete playback has no verification
+    /// to report.
+    #[cfg(feature = "video")]
+    pub(crate) fn playback_verification(
+        &self,
+        runtime: &crate::sim::runtime::SimRuntime,
+    ) -> anyhow::Result<Option<crate::sim::replay::ReplayVerification>> {
+        match &self.replay_playback {
+            Some(ReplayPlaybackState::Playing(playback))
+                if playback.failure().is_none() && playback.is_finished() =>
+            {
+                Ok(Some(playback.verification(runtime)?))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    #[cfg(feature = "video")]
+    pub(crate) fn playback_failure(&self) -> Option<&str> {
+        match &self.replay_playback {
+            Some(ReplayPlaybackState::Failed(error)) => Some(error.as_str()),
+            Some(ReplayPlaybackState::Playing(playback)) => playback.failure(),
+            _ => None,
+        }
+    }
+
     /// Disjoint borrows keep the recorder/observation owner beside playback;
     /// no caller moves the cursor out or temporarily disables the input gate.
     /// Whether a command execution log observes each applied command.

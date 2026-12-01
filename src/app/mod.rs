@@ -416,6 +416,29 @@ impl App {
         app
     }
 
+    /// A hidden replay-to-video run still needs the recorded retail folder at
+    /// startup; the hidden session owns the loading, playback and encoder.
+    #[cfg(feature = "video")]
+    pub fn new_replay_video(request: crate::app::frontend::launch::ReplayVideoRequest) -> Self {
+        use crate::app::frontend::launch::ReplayLaunchRequest;
+
+        let mut app = Self::default();
+        app.replay_request = Some(ReplayLaunchRequest {
+            replay: std::sync::Arc::clone(&request.replay),
+            retail_dir: request.retail_dir.clone(),
+            capture_output: None,
+            replay_sha256: request.replay_sha256.clone(),
+            map_beside: request.map_beside.clone(),
+            video: Some(request.clone()),
+        });
+        app.hidden_run = hidden_run::DesktopRun::new(hidden_run::HiddenRun::ReplayVideo(
+            Box::new(crate::app::diagnostics::replay_video::session::ReplayVideoSession::new(
+                request,
+            )),
+        ));
+        app
+    }
+
     pub fn finish_capture(&mut self) -> Result<()> {
         if let Some(error) = self.startup_failure.as_ref().or_else(|| {
             self.state
