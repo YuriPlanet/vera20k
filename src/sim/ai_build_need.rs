@@ -499,7 +499,9 @@ fn restart_production(
     registry: Option<&OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
-    crate::sim::production::abandon_house_factories(sim, rules, owner, effects);
+    crate::sim::production::abandon_house_factories(sim, owner);
+    // The settles and deletes it left, before the house is read.
+    sim.apply_call_follow_ups(rules, effects);
     let Some(house) = sim.houses.get_mut(&owner) else {
         return true;
     };

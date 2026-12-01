@@ -224,12 +224,12 @@ impl Simulation {
     /// refreshed one. Frequency: each such warp and release. Risk: a
     /// queue order or another refresh in between reads the old hold.
     ///
+    /// The refreshes are left for the world caller, which applies them, in
+    /// this order, when the call returns: each building's read sees only
+    /// that building, which no queue refresh changes.
+    ///
     /// [`ObjectSubstrate::set_building_online_for_temporal`]: crate::sim::world::ObjectSubstrate::set_building_online_for_temporal
-    pub(crate) fn ares_refresh_temporal_factories(
-        &mut self,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    pub(crate) fn ares_refresh_temporal_factories(&mut self, rules: &RuleSet) {
         for id in self.substrate.take_ares_temporal_factory_refresh() {
             ares_update_factory_queues(
                 &self.substrate.entities,
@@ -238,7 +238,6 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_call_follow_ups(rules, effects);
         }
     }
 }

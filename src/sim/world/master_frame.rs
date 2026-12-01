@@ -898,7 +898,10 @@ impl Simulation {
                 // object's repair. The tank-bunker install runs in the
                 // bunker's Repair mission.
                 if rules.ares() {
-                    self.ares_refresh_temporal_factories(rules, effects);
+                    self.ares_refresh_temporal_factories(rules);
+                    // The queue refreshes it left (BuildingExt::
+                    // UpdateFactoryQueues `10013250`), before the sweep.
+                    self.apply_call_follow_ups(rules, effects);
                 }
                 production::step_factories(
                     &mut self.production,

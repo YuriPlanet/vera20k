@@ -591,13 +591,11 @@ pub(crate) fn settle_abandoned(
 /// each that house `owner` owns (`+0x6C`) is held (`Suspend(1) @
 /// 0x004C9E60`, whose writes the delete drops), abandoned and deleted
 /// ([`abandon_production`]; the destructor's own AbandonProduction finds no
-/// object left).
-pub(crate) fn abandon_house_factories(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    owner: InternedId,
-    effects: &mut FrameEffects<'_>,
-) {
+/// object left). The settles and deletes are left for the world caller,
+/// which makes them, in this order, when the call returns: each factory's
+/// read sees only that factory, which no other factory's settle or delete
+/// changes.
+pub(crate) fn abandon_house_factories(sim: &mut Simulation, owner: InternedId) {
     for holder in sim.production.factories().owner_holders_last_first(owner) {
         abandon_production(
             &mut sim.substrate.call_follow_ups,
@@ -605,7 +603,6 @@ pub(crate) fn abandon_house_factories(
             holder,
             owner,
         );
-        sim.apply_call_follow_ups(rules, effects);
     }
 }
 
