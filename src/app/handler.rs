@@ -921,6 +921,26 @@ impl App {
         true
     }
 
+    /// Android: the dialog the current page has open, if any. A page whose
+    /// dialog ignored the press would otherwise run the page's Back and leave
+    /// the page with the dialog still in its state.
+    #[cfg(target_os = "android")]
+    fn android_back_cancel_dialog(state: &mut AppState) -> bool {
+        if state.frontend.keyboard_dialog.is_some() {
+            crate::app::input::keyboard::cancel(state);
+            return true;
+        }
+        if state.frontend.mods.name_dialog.is_some() {
+            Self::answer_name_dialog(state, false);
+            return true;
+        }
+        if state.frontend.skirmish_shell_state.choose_map_modal.is_some() {
+            Self::close_choose_map_modal(&mut state.frontend);
+            return true;
+        }
+        false
+    }
+
     /// Android: whether the screen takes BACK at all. A screen without a Back
     /// (Launcher Options today, the loading and score cards) leaves the press to
     /// the system, which finishes the activity as before.
@@ -967,6 +987,11 @@ impl App {
     /// press is this frame's, so it can never carry into another page.
     #[cfg(target_os = "android")]
     fn android_back(state: &mut AppState) {
+        // A dialog the page has open answers BACK as its Cancel before the
+        // page's own Back runs, or the page would leave with the dialog open.
+        if Self::android_back_cancel_dialog(state) {
+            return;
+        }
         if !Self::android_back_consumes(state) {
             return;
         }
