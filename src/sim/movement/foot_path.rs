@@ -1705,7 +1705,7 @@ impl Simulation {
     /// The redirect selection of 0x4D3A92..0x4D3E0A for an already computed
     /// raw target `Can_Enter_Cell` code: 6 and 7 have arms, every other code
     /// keeps the target. A redirect's `SetDestination(cell, 1)` runs before
-    /// the search.
+    /// the search. As the world caller, it applies what the redirect leaves.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn find_path_goal_for_answer(
         &mut self,
@@ -1714,7 +1714,7 @@ impl Simulation {
         answer: u8,
         rules: &RuleSet,
     ) -> Result<DriveCoord, String> {
-        find_path_goal_for_answer(
+        let goal = find_path_goal_for_answer(
             self.playfield_bounds(),
             self.playfield_size_height(),
             &self.substrate.occupancy,
@@ -1736,7 +1736,9 @@ impl Simulation {
             destination,
             answer,
             rules,
-        )
+        );
+        self.apply_call_follow_ups_for_test(rules);
+        goal
     }
 }
 
