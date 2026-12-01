@@ -1,0 +1,112 @@
+name: AutoPlay Release
+
+# Fork-only build for feature/autoplay-v4. Every push publishes a prerelease
+# whose assets all carry the -autoplay suffix, so it can never be confused
+# with an upstream vera20k release. release.yml is deliberately untouched:
+# that workflow needs main, signing secrets and retail-data secrets this fork
+# does not have.
+
+on:
+  push:
+    branches: [feature/autoplay-v4]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: autoplay-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: windows-x86_64
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+      VERA20K_COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build release binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --no-default-features -p vera20k \
+            --bin vera20k --bin autoplay-match
+
+      - name: Stage -autoplay assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp target/release/vera20k.exe dist/vera20k-autoplay.exe
+          cp target/release/autoplay-match.exe dist/autoplay-match-autoplay.exe
+          (cd dist && sha256sum vera20k-autoplay.exe autoplay-match-autoplay.exe > SHA256SUMS-autoplay.txt)
+          ls -lh dist
+
+      - name: Publish prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(python -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['package']['version'])")"
+          stamp="$(date -u +%Y%m%d-%H%M%S)"
+          short="${GITHUB_SHA::7}"
+          tag="v${version}-autoplay-${stamp}-${short}"
+          notes="$(printf '%s\n' \
+            "VERA20K AutoPlay prerelease from feature/autoplay-v4." \
+            "" \
+            "Commit: ${GITHUB_SHA}" \
+            "Assets: vera20k-autoplay.exe, autoplay-match-autoplay.exe, SHA256SUMS-autoplay.txt" \
+            "Build: cargo build --release --locked --no-default-features -p vera20k --bin vera20k --bin autoplay-match" \
+            "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+          )"
+          gh release create "$tag" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "VERA20K AutoPlay ${version} ${stamp} (${short})" \
+            --notes "$notes" \
+            dist/vera20k-autoplay.exe \
+            dist/autoplay-match-autoplay.exe \
+            dist/SHA256SUMS-autoplay.txt
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "Published $tag"
+
+      # Only tags this workflow created are pruned; hand-made Release tags,
+      # upstream's nightly tags and the release just published are untouched.
+      - name: Keep the newest 10 autoplay prereleases
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 100 \
+            --json tagName,isPrerelease,createdAt > releases.json
+          python - <<'PY' > old-tags.txt
+          import json
+          import re
+
+          releases = json.load(open("releases.json", encoding="utf-8"))
+          ours = [
+              r for r in releases
+              if r["isPrerelease"]
+              and re.fullmatch(r"v\d+\.\d+\.\d+-autoplay-\d{8}-\d{6}-[0-9a-f]{7}", r["tagName"])
+          ]
+          ours.sort(key=lambda r: r["createdAt"], reverse=True)
+          for release in ours[10:]:
+              print(release["tagName"])
+          PY
+          while IFS= read -r tag; do
+            [ -n "$tag" ] || continue
+            if [ "$tag" = "${TAG:-}" ]; then continue; fi
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          done < old-tags.txt
