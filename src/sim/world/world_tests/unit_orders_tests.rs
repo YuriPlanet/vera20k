@@ -9,6 +9,7 @@ use crate::sim::trigger_runtime::initialize_trigger_definitions;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::world_commands::try_select_object;
 
 /// One ordinary type plus one carrying `Selectable=no` — the flag stock puts on
 /// the scripted aircraft (`PDPLANE`, `SPYP`, `BPLN`), walls, and civilian props.
@@ -115,7 +116,19 @@ fn item83_fresh_selection_rejects_warp_out_but_keeps_preexisting_selection() {
     let wingman = sim
         .spawn_object("MTNK", "Americans", 21, 22, 0, &rules)
         .expect("spawn second MTNK");
-    assert!(sim.try_select_object(tank, UninitContext::new(&rules)));
+    assert!(try_select_object(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_outputs,
+        &sim.houses,
+        tank,
+        UninitContext::new(&rules)
+    ));
+    sim.apply_call_follow_ups_for_test(&rules);
     // BeingWarpedOut (`+0x270`): a Temporal chain's head.
     sim.substrate
         .entities
@@ -180,7 +193,19 @@ fn item83_fresh_selection_rejects_warp_out_but_keeps_preexisting_selection() {
             .is_selected(),
         "an ordinary replacement still deselects an omitted warp-out member"
     );
-    assert!(!sim.try_select_object(tank, UninitContext::new(&rules)));
+    assert!(!try_select_object(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_outputs,
+        &sim.houses,
+        tank,
+        UninitContext::new(&rules)
+    ));
+    sim.apply_call_follow_ups_for_test(&rules);
 }
 
 #[test]

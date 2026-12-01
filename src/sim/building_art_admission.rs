@@ -29,6 +29,7 @@ use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::LifecycleOutput;
 
@@ -120,36 +121,45 @@ pub(crate) fn set_building_stuff_enabled(
     }
 }
 
-impl Simulation {
-    /// Authored ReadINI44FD35 runs after successful Unlimbo and slot creation.
-    pub(crate) fn finish_authored_building_enable(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if entity.category() == crate::map::entities::EntityCategory::Structure
-            && !entity.building.building_has_engineer.is_set()
-            && self
-                .interner
-                .object_type(entity.type_ref(), rules)
-                .is_some_and(|o| o.needs_engineer)
-        {
-            set_building_stuff_enabled(
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &mut self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_outputs,
-                &mut self.lighting_sources,
-                &self.houses,
-                &self.map.resolved_terrain,
-                &self.power_states,
-                id,
-                false,
-                rules,
-            );
-            self.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
-        }
+/// Authored ReadINI44FD35 runs after successful Unlimbo and slot creation.
+pub(crate) fn finish_authored_building_enable(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
+    lighting_sources: &mut LightingSources,
+    houses: &Houses,
+    map: &WorldMap,
+    power_states: &PowerStates,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    if entity.category() == crate::map::entities::EntityCategory::Structure
+        && !entity.building.building_has_engineer.is_set()
+        && interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|o| o.needs_engineer)
+    {
+        set_building_stuff_enabled(
+            &mut *substrate,
+            interner,
+            session,
+            &mut *fog,
+            alliances,
+            &mut *lifecycle_outputs,
+            &mut *lighting_sources,
+            houses,
+            &map.resolved_terrain,
+            power_states,
+            id,
+            false,
+            rules,
+        );
     }
 }
 
