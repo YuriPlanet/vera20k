@@ -428,6 +428,7 @@ fn native_constructor_and_physical_readers_supply_water_state_and_raw_records() 
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_supplied_water_actions_retain_pre_admission_writes_and_clock() {
     for row in oracle().iter().take(295) {
         let rules = supplied_rules(&row["input"]);

@@ -477,6 +477,7 @@ fn ordinary_uninit_then_physical_destruction_detaches_without_a_foot_hard_stop()
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_idle_squid_production_frames_match_native_counter_and_sound_cadence() {
     let Some((retail_dir, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;

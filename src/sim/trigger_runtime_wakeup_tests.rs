@@ -199,6 +199,7 @@ fn wakeup_selection_and_deferred_mission_state_match_original_controls() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_all02_prisoner_damage_enable_elapsed_wakeup_survives_restore() {
     use crate::map::{entities::EntityCategory, map_file::MapFile};
     use crate::rules::{process_owner::NativeScenarioRulesPrefix, team_ai_ini::TeamAiIniRegistry};

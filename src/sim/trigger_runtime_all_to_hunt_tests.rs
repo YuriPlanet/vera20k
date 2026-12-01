@@ -227,11 +227,13 @@ fn all_to_hunt_action_matches_original_selector_mode_timer_and_ordinary_foot() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn all_to_hunt_retail_all06_elapsed_enable_chain_releases_existing_gattling_team() {
     all06_elapsed_enable_chain(true);
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn all_to_hunt_retail_all06_scan_miss_marches_toward_the_player_base() {
     all06_elapsed_enable_chain(false);
 }

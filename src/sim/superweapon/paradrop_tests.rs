@@ -758,6 +758,7 @@ fn mission_plane(sim: &mut Simulation, rules: &RuleSet, row: &Value, target: (u1
 /// stubs Drop_Payload; here the passenger's Can_Enter_Cell refuses it, so
 /// the drop leaves the plane as it was.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn paradrop_missions_match_native() {
     let oracle = oracle();
     let rows = rows(&oracle, "paradrop_missions");

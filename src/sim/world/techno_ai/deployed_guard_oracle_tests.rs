@@ -440,6 +440,7 @@ fn native_gi_reacquire_uses_deployed_weapon_range_and_clears_firing_latch() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_deployed_guard_readers_bind_physical_type_weapon_and_raw_action_gates() {
     let Some(rules_bytes) = crate::rules::retail_ini_fixture::retail_ini_bytes("rulesmd.ini")
     else {

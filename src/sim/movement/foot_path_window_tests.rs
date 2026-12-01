@@ -172,6 +172,7 @@ fn stock_long_move(rules: &RuleSet, type_id: &str, batched: bool) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_tank_and_infantry_replace_path_windows_and_reach_their_move_destination() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;

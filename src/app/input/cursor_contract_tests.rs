@@ -74,6 +74,7 @@ fn retail_berserk_infantry_ctrl_ground_shows_no_move() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_vehicle_capture_cursor_shares_manual_action_and_preserves_shift_selection() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let patch = crate::rules::ini_parser::IniFile::from_str("[E1]\nVehicleThief=yes\n");
@@ -137,11 +138,13 @@ fn ares_vehicle_capture_cursor_shares_manual_action_and_preserves_shift_selectio
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_no_manual_fire_native_modifier_cursors_use_the_shared_action() {
     no_manual_fire_modifier_cursors(false);
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_no_manual_fire_modifier_cursors_follow_the_key_in_an_ares_game() {
     no_manual_fire_modifier_cursors(true);
 }
@@ -415,6 +418,7 @@ fn retail_ctrl_alt_over_shroud_is_a_move_for_a_foot() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_modifier_controls_match_production_cursor_queries() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;

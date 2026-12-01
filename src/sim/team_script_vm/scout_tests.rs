@@ -15,6 +15,7 @@ use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::trigger_reveal_at_waypoint;
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes() {
     let Some((mut scene, team, member)) = scene("0=22,777", "E2", true, |scene| {
         let rules = &scene.runtime.resources.rules;
@@ -113,6 +114,7 @@ fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes()
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_revealed_player_map_returns_the_scout_to_its_center_without_a_search_draw() {
     let Some((mut scene, team, member)) = scene("0=22,-1", "E2", false, |_| {}) else {
         return;
@@ -159,6 +161,7 @@ fn a_revealed_player_map_returns_the_scout_to_its_center_without_a_search_draw()
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn script_22_refuses_the_other_mode_even_with_offline_topology() {
     use crate::sim::scenario_session::ScenarioGameMode;
 

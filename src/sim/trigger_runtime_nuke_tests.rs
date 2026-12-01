@@ -177,6 +177,7 @@ fn nuke_strike_dispatch_matches_original_launch_controls() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn high_explosive_revenge_authored_strikes_launch_and_reach_damage() {
     let Some((root, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;

@@ -516,6 +516,7 @@ fn compare_factory_radio_call(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_unit_unlimbo_matches_original_admission_and_caller_pose() {
     let Some((rules, registry, terrain_rules)) = retail_rules() else {
         return;
@@ -615,6 +616,7 @@ fn retail_unit_unlimbo_matches_original_admission_and_caller_pose() {
 /// The two scope0 refusals enter the shared exact-coordinate owner directly,
 /// outside authored projection's required placement bracket.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_authored_unit_high_matches_original_pose_scope_and_lists() {
     let Some((rules, registry, terrain_rules)) = retail_rules() else {
         return;
@@ -746,6 +748,7 @@ fn retail_authored_unit_high_matches_original_pose_scope_and_lists() {
 /// bypasses class admission which those vectors do not measure; no whole-Unit,
 /// arbitrary range, RNG or lifecycle equivalence is claimed by this sample.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn exact_unit_placement_input_z_matches_existing_original_ramp_controls() {
     let Some((rules, registry, terrain_rules)) = retail_rules() else {
         return;
@@ -1038,6 +1041,7 @@ fn retail_reused_unit_unlimbo_matches_original_stage_and_rng_tail() {
 /// is not legal retail naval production. Their saved native rows are retained
 /// and explicitly excluded.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_land_factory_delivery_matches_original_unit_unlimbo_suffix() {
     let Some((ini, art)) = retail_rules_and_art() else {
         return;

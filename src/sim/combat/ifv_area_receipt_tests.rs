@@ -14,6 +14,7 @@ use serde_json::Value;
 /// ResolveImpactCoordAndDetonate's later Cluster draws). No death-weapon factory
 /// or receiver health mutation parity is claimed by these six comparisons.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return() {
     use crate::sim::native_identity::NativeUniqueIdCursor;
     use crate::sim::projectile::{

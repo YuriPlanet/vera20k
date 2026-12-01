@@ -284,6 +284,7 @@ fn production_install_resolves_both_ai_team_buffers_in_fixed_and_map_passes() {
 /// FindByIDOrName6F0FC0 compares each registered TeamType's ID and then Name.
 /// An earlier Name therefore wins over a later ID in ordinary House AI teams.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn team_lookup_ordinary_ai_recruits_and_moves_first_name() {
     use crate::map::map_file::MapFile;
     use crate::rules::process_owner::NativeScenarioRulesPrefix;

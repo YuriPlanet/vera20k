@@ -1927,6 +1927,7 @@ mod control_link_port_tests {
     use crate::sim::world::FrameEffects;
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn negative_get_flh_indices_match_original_alternate_ports_and_burst_mirroring() {
         let Some((ini, retail_art)) = crate::rules::retail_ini_fixture::retail_rules_and_art()
         else {

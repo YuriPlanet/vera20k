@@ -604,6 +604,7 @@ fn ready_building(sim: &mut Simulation, rules: &RuleSet, owner: &str, type_id: &
 /// EvaluateCandidate6F7CE8 can therefore admit a just-placed Pillbox before
 /// Construction commences; Fire_At_Target5209DE rechecks after FireUp=6.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_prime_acquires_a_placed_pillbox_before_construction_commences() {
     use crate::sim::mission::MissionId;
 
@@ -1571,6 +1572,7 @@ fn ares_free_unit_comes_from_the_first_opening_only() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_4x3_refinery_free_unit_is_refused_its_footprint_and_placed_by_the_nearby_search() {
     // The primary cell is `(bx + W/2, by + H/2 + 1)`, which for a 4x3 refinery at
     // (20,20) is (22,22) — inside the building's own footprint. The fresh Unit has
@@ -4317,6 +4319,7 @@ fn stock_yuri_cloning_world_with_scenario(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_yuri_cloning_vat_duplicates_a_successfully_placed_infantry() {
     let Some((mut sim, rules, registry, owner)) = stock_yuri_cloning_world() else {
         return;
@@ -4464,6 +4467,7 @@ fn stock_yuri_cloning_vat_duplicates_a_successfully_placed_infantry() {
 // Ares KickOutClones100127C0 deletes a refused clone instead
 // (`ares_kick_out_clones_follow_cloneable_cloned_as_and_delete_refusals`).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn cloning_vat_keeps_a_refused_copy_in_limbo() {
     let scenario = IniFile::from_str("[NACLON]\nFactory=InfantryType\n");
     let Some((mut sim, rules, registry, owner)) = stock_yuri_cloning_world_with_scenario(scenario)
@@ -4567,6 +4571,7 @@ fn cloning_vat_keeps_a_refused_copy_in_limbo() {
 /// The native clone-list helper is reached from the Infantry output arm;
 /// stock `YTNK` follows the vehicle output arm and is not duplicated.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn cloning_vats_do_not_duplicate_yuri_vehicle_factory_output() {
     let Some((mut sim, rules, registry, owner)) = stock_yuri_cloning_world() else {
         return;
@@ -4645,6 +4650,7 @@ fn cloning_vats_do_not_duplicate_yuri_vehicle_factory_output() {
 /// moved outside Map::In_Bounds, no candidate Cell admits it, so no vat makes
 /// a copy.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn cloning_vat_copies_wait_for_the_source_dock_cell() {
     let Some((mut sim, rules, registry, owner)) = stock_yuri_cloning_world() else {
         return;
@@ -4877,6 +4883,7 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
 /// without `Cloneable` makes no copy, `ClonedAs` swaps the copy's type, and
 /// a copy the vat refuses (a `Factory=` vat whose radio is full) is deleted.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_kick_out_clones_follow_cloneable_cloned_as_and_delete_refusals() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     for (scenario, refuse, expected_e1, expected_init) in [

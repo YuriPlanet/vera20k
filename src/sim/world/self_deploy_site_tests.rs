@@ -96,6 +96,7 @@ fn an_mcv_offers_no_deploy_where_its_yard_cannot_stand() {
 /// is a GI refuses below1% on Beach, but admits Clear just above1% and the
 /// explicit Water exception. The old integer-percent gate admitted0.5%.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_loaded_transport_on_a_beach_offers_no_deploy() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
         "XMP03T4.MAP",

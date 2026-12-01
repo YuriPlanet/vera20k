@@ -14,6 +14,7 @@ use crate::sim::world::{FrameEffects, TickLane};
 /// Building;725C70 removes them later. Executed native controls are produced
 /// by tools/spatial_oracle/building_death_anims.py --wall-autofill.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain() {
     let Some((root, _assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
@@ -180,6 +181,7 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
     let Some((root, _assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;

@@ -3856,6 +3856,7 @@ fn a_unit_marked_at_deck_height_off_a_bridge_leaves_its_cell_passable() {
 /// 10000 C4Warhead damage and takes 20 for each. A crushable enemy is left
 /// to the crush loop, and a follower car (Unit+0x6D0) smashes nothing.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_train_smashes_what_it_cannot_crush_in_the_cell_it_enters() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
         "XMP03T4.MAP",
@@ -3952,6 +3953,7 @@ fn accelerating_drive_hands_its_applied_speed_to_linked_units() {
 /// Stop_Moving 4AFE0C..4AFE89 checks the engine's committed head before it
 /// dispatches the car's active locomotor Stop. The car keeps its own head.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn train_stop_reaches_the_linked_car_only_with_a_committed_head() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
         "XMP03T4.MAP",

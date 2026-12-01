@@ -132,6 +132,7 @@ fn authored_retail_trailer_keeps_global_cadence_and_outlives_its_aircraft() {
 /// AircraftAI414EFC skips division for null Trailer. Reached IDIV414F06
 /// rejects zero and signed overflow before Anim421EA0 spends an ID or RNG.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn trailer_invalid_divisors_stop_before_construction_and_fail_the_frame() {
     let Some((mut sim, rules, plane)) = retail_trailer_world("none", 0) else {
         return;

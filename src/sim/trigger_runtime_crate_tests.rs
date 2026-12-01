@@ -618,6 +618,7 @@ fn crate_logic_histories_reuse_native_lifecycle_driver_and_serialization() {
 /// translating AU/AV to nearby flat cells. This is production integration,
 /// not a whole-map, original-world or gameplay-animation parity claim.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_all07_elapsed_crates_and_money_survive_save_and_notify_logic() {
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
     use crate::sim::snapshot::GameSnapshot;

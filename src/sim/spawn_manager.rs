@@ -243,7 +243,7 @@ pub enum SpawnManagerMode {
 }
 
 /// Per-parent spawn pool state (native `SpawnManagerClass`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SpawnManagerState {
     /// Interned `Spawns=` child type name.
     spawn_type: InternedId,
@@ -265,6 +265,24 @@ pub struct SpawnManagerState {
     current_target: Option<TargetKind>,
     queued_target: Option<TargetKind>,
     mode: SpawnManagerMode,
+}
+
+// `clone_from` keeps the target's slot buffer: an AI pass restarts the update
+// timer, so the entity cache copy (`SpawnManagerStore::update`,
+// `ObjectSubstrate::sync_spawn_manager_cache`) runs every 10 frames per pool.
+impl Clone for SpawnManagerState {
+    fn clone(&self) -> Self {
+        Self {
+            slots: self.slots.clone(),
+            ..*self
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        let mut slots = std::mem::take(&mut self.slots);
+        slots.clone_from(&source.slots);
+        *self = Self { slots, ..*source };
+    }
 }
 
 /// World-owned parent spawn pools. The entity's manager box is a derived

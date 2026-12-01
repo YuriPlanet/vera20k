@@ -71,6 +71,7 @@ fn oracle_rules_with_sounds(root: IniFile) -> RuleSet {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn repair_click_retains_the_retail_cue_after_an_unknown_map_override() {
     // ToggleRepair446FF0 consumes Rules+70C; its reader66AD24..66AD56
     // retains the registered startup cue when this legal map read fails.
@@ -790,6 +791,7 @@ fn the_auto_repair_latch_releases_on_the_original_timer() {
 /// `RepairDelay=` and `ScoldSound=`/`GenericClick=` as the oracle's rows write
 /// them; and ReadDifficulty's default for a row without the key.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_repair_keys_read_as_the_oracle_writes_them() {
     let corpus = corpus();
     let bits = |values: [f64; 3]| values.map(f64::to_bits);

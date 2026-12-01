@@ -4366,6 +4366,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn large_skirmish_outcome_wait_keeps_defeat_notices() {
         use crate::app::input::messages::HudMessage;
         use crate::rules::ini_parser::IniFile;

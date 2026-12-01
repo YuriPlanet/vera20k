@@ -137,9 +137,7 @@ fn mod_rules_allocate_plus_registries_inherit_across_includes_and_take_later_key
     dir.write("artmd.ini", b"[MTNK]\nVoxel=yes\n");
     let assets =
         crate::assets::asset_manager::AssetManager::from_loose_root_with_ares_for_test(dir.path());
-    let (_, _, mut owner) = load_startup_rules(&assets, Default::default(), Default::default())
-        .unwrap()
-        .into_parts();
+    let mut owner = load_startup_rules(&assets, Default::default(), Default::default()).unwrap();
     let mode = select_mode_ini(&assets, None).unwrap();
     let (rules, ..) = owner
         .load_scenario(

@@ -340,12 +340,11 @@ pub(crate) fn load_rules_with_prefix_for_test(
     crate::rules::process_owner::NativeScenarioRulesReceipt,
 )> {
     let audio = crate::rules::audio_sources::AudioDefinitions::select(asset_manager);
-    let (_, _, mut native_owner) = load_startup_rules(
+    let mut native_owner = load_startup_rules(
         asset_manager,
         std::sync::Arc::clone(audio.sounds()),
         std::sync::Arc::clone(audio.eva()),
-    )?
-    .into_parts();
+    )?;
     let no_map = IniFile::from_str("");
     let (rules, processed_ini, fixed_art_ini, receipt) = native_owner
         .load_scenario(prefix, map_rules_overrides.unwrap_or(&no_map))
@@ -1213,6 +1212,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn particle_frame_reader_keeps_prior_values_when_scenario_omits_keys() {
         use crate::rules::native_processing::RulesLayerKind;
 

@@ -198,6 +198,7 @@ fn hit(scene: &mut HeadlessScenario, victim: u64, damage: i32) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_decision_halves_the_damage_a_hit_deals() {
     let Some((mut scene, victim)) = decided_scene(HALVE) else {
         return;
@@ -224,6 +225,7 @@ fn a_decision_halves_the_damage_a_hit_deals() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn decisions_have_their_own_pool_and_skip_once_it_is_used_up() {
     let Some((mut scene, victim)) = decided_scene(HALVE) else {
         return;
@@ -242,6 +244,7 @@ fn decisions_have_their_own_pool_and_skip_once_it_is_used_up() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_handler_that_leaves_handled_unset_keeps_the_native_damage() {
     let Some((mut scene, victim)) = decided_scene(IGNORE) else {
         return;
@@ -253,6 +256,7 @@ fn a_handler_that_leaves_handled_unset_keeps_the_native_damage() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_write_in_on_decide_stops_the_module_and_keeps_the_native_damage() {
     let Some((mut scene, victim)) = decided_scene(WRITE) else {
         return;
@@ -302,6 +306,7 @@ fn decision_random_leaves_the_main_stream_and_runs_hash_alike() {
 /// CanBuild refuse the type to a house that could build it, from the
 /// frame's decision step on.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_production_allowed_refusal_makes_can_build_refuse_the_type() {
     use crate::sim::production::{CanBuild, can_build};
     let Some(mut scene) = scenario() else { return };
@@ -397,6 +402,7 @@ fn a_production_allowed_refusal_makes_can_build_refuse_the_type() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_unhandled_production_decision_preserves_factory_admission() {
     use crate::sim::production::{CanBuild, can_build};
     let Some(mut scene) = scenario() else { return };
@@ -506,6 +512,7 @@ fn an_unhandled_production_decision_preserves_factory_admission() {
 /// `CommandAllowed`: the receiver refuses a Stop its bound unit's handler
 /// answers 0 for, and runs the next one the handler leaves alone.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_command_allowed_refusal_stops_the_command() {
     use crate::sim::command::Command;
     let Some(mut scene) = scenario() else { return };
@@ -547,6 +554,7 @@ fn a_command_allowed_refusal_stops_the_command() {
 /// RFC section 5, "No reentry": the mod module's own `Damage` action
 /// reaches the map module's `TakeDamage` decider, which halves the hit.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_decision_inside_the_other_modules_call_asks_its_link() {
     let Some(mut scene) = scenario() else { return };
     let victim = sturdy_object(&scene);

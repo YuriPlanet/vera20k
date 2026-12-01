@@ -11,6 +11,7 @@ use crate::util::fixed_math::SimFixed;
 /// The numeric results and repair projection, the playfield boundary
 /// permissions and the actual blocker movement state.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn unit_entry_matches_original_results_boundaries_and_blocker_motion() {
     for (path, count) in [
         ("tools/spatial_oracle/unit_entry.json", 150),

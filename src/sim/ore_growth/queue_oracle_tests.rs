@@ -839,6 +839,7 @@ pub(crate) fn corpus() -> &'static Value {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn enqueue_rebuilds_and_callers_match_native_queue_arrays_heaps_bitmaps_timers_and_rng() {
     let corpus = corpus();
     let rows: Vec<_> = corpus["cases"]
@@ -859,6 +860,7 @@ fn enqueue_rebuilds_and_callers_match_native_queue_arrays_heaps_bitmaps_timers_a
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn natural_spread_processors_and_drivers_match_native_cells_queues_timers_and_rng() {
     let corpus = corpus();
     let rows: Vec<_> = corpus["cases"]
@@ -1170,6 +1172,7 @@ fn compare_authored_natural_phases(
 /// 487190 and Mark5FC570. Numeric reload controls remain ore_queue.json's original
 /// execution. This does not claim native whole-map startup/RNG equivalence.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_authored_first_ore_frame_publishes_cells_and_retires_transient_overlays() {
     use crate::sim::world::{DeferredDeleteTicket, FrameEffects, LifecycleTestEvent, TickLane};
 

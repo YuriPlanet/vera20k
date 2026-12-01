@@ -2105,6 +2105,7 @@ mod tests {
     /// service holds still recovers a lost event history afterwards, and a
     /// held bearer's logout still finishes it first.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_quick_match_leave_keeps_the_match_to_resume_and_to_finish() {
         const MATCH: &str = "11111111-1111-1111-1111-111111111111";
         let (mut left, mut reads_after_leave) = (false, 0);

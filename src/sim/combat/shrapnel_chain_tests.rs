@@ -854,6 +854,7 @@ fn native_coord(value: &serde_json::Value) -> crate::sim::projectile::Projectile
 /// Construct/Fire and laser calls. Its Unit/Terrain vtables, lists and coordinates
 /// are supplied boundaries; it does not run a whole native skirmish.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn shrapnel_children_and_lasers_match_original_spawn_shrapnel() {
     spawn_shrapnel_matches_the_original(false);
 }
@@ -861,6 +862,7 @@ fn shrapnel_children_and_lasers_match_original_spawn_shrapnel() {
 /// [`shrapnel_children_and_lasers_match_original_spawn_shrapnel`] in a game
 /// read the Ares way.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_shrapnel_children_and_lasers_match_original_spawn_shrapnel() {
     spawn_shrapnel_matches_the_original(true);
 }

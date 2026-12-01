@@ -213,6 +213,7 @@ fn ares_pack_up_starts_at_the_bound_sale_rate() {
 /// Building451690's turret arm terminates the counted stack. Use two actual
 /// ReadScenarioBuildings -> Unlimbo installations, rather than seeding slots.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn selling_installed_turret_upgrade_drops_the_counted_stack_after_one_refund() {
     let map = IniFile::from_str(
         "[GAPILL]\nPowersUpBuilding=GAPOWR\nTurret=yes\n[Structures]\n\

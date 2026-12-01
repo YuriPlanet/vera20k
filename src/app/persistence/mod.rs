@@ -34,7 +34,7 @@ use crate::sim::snapshot::{
     GameSnapshot, GameSnapshotHeader, SnapshotError, SnapshotMapRestoreOutput, SnapshotRestoreError,
 };
 use crate::sim::world::Simulation;
-use crate::util::save_storage;
+use crate::sim::snapshot::storage as save_storage;
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 const DEFAULT_SAVES_DIRECTORY: &str = "saves";

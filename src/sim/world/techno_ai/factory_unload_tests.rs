@@ -214,6 +214,7 @@ fn original_foundation_startup_rows_feed_the_factory_track_head() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_door_controls_match_shared_timer_and_production_deploy_time() {
     let Some((ini, art)) = retail_rules_and_art() else {
         return;
@@ -1149,6 +1150,7 @@ fn stock_naval_unload_leaves_match_original_mission_door_slots_and_rng() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_harvester_and_weeder_primary_controls_use_shared_mission_authority() {
     let Some((ini, art)) = retail_rules_and_art() else {
         return;
@@ -1245,6 +1247,7 @@ fn original_harvester_and_weeder_primary_controls_use_shared_mission_authority()
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_unit_move_deployment_guards_match_mission_dispatch() {
     let data = corpus();
     let rows = data["unit_move_guard_rows"].as_array().unwrap();
@@ -1437,6 +1440,7 @@ fn a_busy_factory_exit_pushes_its_neighbours_away_from_the_head() {
 /// The retail factory keeps StupidGuard; a legal map override admits the
 /// status-0 idle entry, then clears the occupied head on its next visit.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_factory_guard_clears_its_exit_after_idle_entry() {
     use crate::sim::mission::MissionType;
     for authored in [false, true] {
@@ -1729,6 +1733,7 @@ fn a_chrono_miner_leaves_the_war_factory_on_the_bay_track() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_factory_product_reconnects_to_its_ordered_transport_after_clearance() {
     use crate::sim::combat::TargetKind;
     use crate::sim::command::{Command, CommandEnvelope};

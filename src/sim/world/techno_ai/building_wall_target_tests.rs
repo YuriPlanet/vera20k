@@ -128,6 +128,7 @@ impl WallScene {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_pillbox_target_assignment_observes_wall_geometry() {
     for (wall_owner, endpoint) in [
         (None, false),
@@ -263,6 +264,7 @@ fn a_player_attack_order_cannot_keep_a_pillbox_target_behind_a_wall() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn generic_retaliation_archives_and_overrides_before_wall_target_admission() {
     for blocked in [false, true] {
         let Some(mut scene) = WallScene::new(false) else {

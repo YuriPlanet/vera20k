@@ -317,6 +317,7 @@ fn doing(sim: &Simulation, id: u64) -> i32 {
 /// (`world::jumpjet_infantry_tests` compares it through the crash); and the
 /// firing arm's walker FireUp path, covered by the ground firing corpus.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn jumpjet_infantry_actions_match_the_native_bodies() {
     let corpus: Value = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/jumpjet_infantry_actions.json",
@@ -576,6 +577,7 @@ fn walk_locomotion_actions_match_original_consumer_rows() {
 /// in teleport_cell_destination_tests. This corpus bounds the subsequent
 /// sequencer, rather than full Teleport lifetime or Chronosphere behaviour.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_teleport_default_action_matches_the_native_sequencer() {
     let Some((retail_rules, retail_art)) = crate::rules::retail_ini_fixture::retail_rules_and_art()
     else {
@@ -721,6 +723,7 @@ fn retail_teleport_default_action_matches_the_native_sequencer() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_full_slaves_remap_walk_before_fear_and_keep_the_action_clock_on_refusal() {
     use crate::sim::miner::{CargoBale, ResourceType};
     use crate::sim::slave_manager::SlaveLink;
@@ -835,6 +838,7 @@ fn retail_full_slaves_remap_walk_before_fear_and_keep_the_action_clock_on_refusa
 /// already playing before its force test (`0x0051D90B`), so Doing and the
 /// stage stay put and the draw wraps.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_slave_shovel_completion_follows_the_effective_mission() {
     use crate::sim::mission::state::MissionTestFixture;
     use crate::sim::mission::{MissionDispatchTimer, MissionId};

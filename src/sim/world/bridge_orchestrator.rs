@@ -1928,6 +1928,7 @@ mod tests {
     /// hut (Carville): the anchor the walk starts from loses its structural
     /// 0x100 flag and turns 0x400.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_stock_bridgehead_hut_drops_its_bridge() {
         let Some((root, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;

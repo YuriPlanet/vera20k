@@ -958,6 +958,7 @@ fn stock_shad_state1_scatter_publishes_before_following_translate() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_shad_arrival_free_slot_and_stop_match_complete_native_histories() {
     let Some(retail) = retail_battle_rules_for_map("XMP03T4.MAP") else {
         return;
@@ -982,6 +983,7 @@ fn stock_shad_arrival_free_slot_and_stop_match_complete_native_histories() {
 /// handler before two complete Process calls. They do not demonstrate that a
 /// full scenario/object turn produces each retained prestate.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retained_shad_state1_state3_and_water_landing_match_native_callbacks() {
     let Some(retail) = retail_battle_rules_for_map("XMP03T4.MAP") else {
         return;
@@ -1007,6 +1009,7 @@ fn retained_shad_state1_state3_and_water_landing_match_native_callbacks() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_scatter_result_survives_snapshot_and_continues_through_touchdown() {
     let Some(retail) = retail_battle_rules_for_map("XMP03T4.MAP") else {
         return;

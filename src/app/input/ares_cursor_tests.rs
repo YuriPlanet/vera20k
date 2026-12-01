@@ -91,6 +91,7 @@ fn the_override_table_follows_the_shroud_switch() {
 /// its weapon's `Cursor.AttackOutOfRange` (10057F10's range test) for a forced
 /// shot it cannot reach; choosing them leaves the simulation alone.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn cursor_keys_name_the_tactical_cursors() {
     let Some((mut sim, rules)) = scene(PATCH) else {
         return;
@@ -126,6 +127,7 @@ fn cursor_keys_name_the_tactical_cursors() {
 /// What_Action whose entry hooks write the table (`0x7000CD`), so an EMP'd
 /// GI over himself shows the stock NoDeploy, not his `Cursor.NoDeploy`.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_emped_deployer_shows_the_stock_no_deploy() {
     let patch = "[MouseCursors]\nStill=110,1,0,63,1\n[E1]\nCursor.NoDeploy=Still\n";
     let Some((mut sim, rules)) = scene(patch) else {
@@ -152,6 +154,7 @@ fn an_emped_deployer_shows_the_stock_no_deploy() {
 /// radar frames, so the tank's Move without them leaves no radar action,
 /// while its out-of-range cursor with them draws its radar set.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn the_radar_keeps_an_override_only_with_radar_frames() {
     let Some((mut sim, rules)) = scene(PATCH) else {
         return;
@@ -187,6 +190,7 @@ fn the_radar_keeps_an_override_only_with_radar_frames() {
 /// fire at and Disallowed elsewhere; a stock type without a ported handler
 /// keeps the stock path.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_handled_super_weapon_shows_its_cursor_or_no_cursor() {
     let Some((_, rules)) = scene("") else {
         return;

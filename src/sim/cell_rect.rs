@@ -1657,6 +1657,7 @@ mod tests {
     /// Destroyer, InfantryDestroyer (`0x004835A2..0x004835AC`) and CrusherAll
     /// (`0x004835C5`). The non-crushable `[GAWALL]` refuses a Crusher.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn crushable_wall_admits_only_crushers_and_destroyers() {
         use IsClearToMoveResult::{Clear, WallBlocked};
         use MovementZone::*;

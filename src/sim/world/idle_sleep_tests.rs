@@ -291,6 +291,7 @@ fn a_sleeping_gi_matches_its_awake_twin_hash_by_hash() {
 /// nothing as it is marked: the visit sees it and wakes the GI, so it
 /// scatters out on the same frame.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_building_in_a_sleeping_gis_cell_wakes_it() {
     let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
@@ -348,6 +349,7 @@ fn a_building_in_a_sleeping_gis_cell_wakes_it() {
 /// sleeps like any plain building, and a GI garrisoning it wakes it: the
 /// twins stay equal through the admission and the occupied turns after it.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_empty_garrisonable_house_sleeps_and_wakes_for_its_occupant() {
     let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
@@ -404,6 +406,7 @@ fn an_empty_garrisonable_house_sleeps_and_wakes_for_its_occupant() {
 /// Radiation in a sleeping GI's cell is no write to it: the visit on an
 /// application frame sees it and wakes it.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn radiation_in_a_sleeping_gis_cell_wakes_it() {
     let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;

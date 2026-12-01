@@ -4070,6 +4070,7 @@ mod native_slot_tests {
     use super::*;
     use crate::rules::{art_data::ArtRegistry, ini_parser::IniFile};
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn original_420_scalar_replacements_copy_frame_without_copying_constructor_state() {
         let rows: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/spatial_oracle/building_slot_replacement.json",

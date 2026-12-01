@@ -62,6 +62,7 @@ fn rock(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16)) -> u8 {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn queued_retail_mtnk_ground_attack_reaches_exploding_rock() {
     use crate::sim::command::{Command, CommandEnvelope};
     use crate::sim::projectile::ProjectileTarget;
@@ -171,6 +172,7 @@ fn queued_retail_mtnk_ground_attack_reaches_exploding_rock() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_exploding_overlay_clears_only_identity_and_recurses_with_the_original_house() {
     let Some((mut sim, rules)) = scene() else {
         return;
@@ -269,6 +271,7 @@ fn retail_exploding_overlay_clears_only_identity_and_recurses_with_the_original_
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_barrel_death_checks_cardinal_overlay_before_arming_its_death_fuse() {
     let Some((mut sim, rules)) = scene() else {
         return;
@@ -433,6 +436,7 @@ fn a_tire_bouncing_onto_an_ammo_crate_hits_without_a_warhead() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_voxel_contact_cap_survives_snapshot_and_piece_retirement() {
     use crate::sim::snapshot::GameSnapshot;
     let Some((mut sim, rules)) = scene() else {
@@ -572,6 +576,7 @@ fn retail_voxel_contact_cap_survives_snapshot_and_piece_retirement() {
 /// Ares 3.0 1002C8E0 (hook 0x48A2D9): an Explodes overlay blows up only from
 /// `damage >= [General] OverlayExplodeThreshold`.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_overlay_explode_threshold_gates_the_explodes_tail() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let Some((mut sim, rules)) = scene_with("[General]\nOverlayExplodeThreshold=50\n") else {

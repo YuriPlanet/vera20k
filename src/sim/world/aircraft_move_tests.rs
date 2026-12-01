@@ -556,6 +556,7 @@ impl move_mission::MoveHost for RowHost<'_> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn mission_move_matches_original_states() {
     let vectors = vectors();
     let rows = vectors["mission_move"].as_array().unwrap();

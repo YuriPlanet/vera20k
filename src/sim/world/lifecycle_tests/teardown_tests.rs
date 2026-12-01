@@ -547,6 +547,7 @@ fn gsi_04_11_structure_mark_clears_full_smudge_footprints_and_refinery_hole() {
 /// SmudgePlace6B6080 truncates data to a byte; BuildingMark43F81B decodes
 /// that saved byte with current Width, even when it names a later origin.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn wrapped_smudge_data_survives_load_and_controls_building_clear() {
     use crate::map::map_file::MapSmudgeEntry;
     use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerKind, RulesLayerStack};

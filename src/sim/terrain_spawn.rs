@@ -1126,6 +1126,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn overlapping_retail_drills_keep_independent_ai_and_snapshot_continuations() {
         use crate::sim::snapshot::GameSnapshot;
         use crate::sim::world::Simulation;
@@ -1193,6 +1194,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn overlapping_terrain_uninit_preserves_successors_and_native_cell_projections() {
         use crate::sim::occupancy::CellObjectMember::Terrain;
         use crate::sim::snapshot::GameSnapshot;
@@ -1326,6 +1328,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn destructible_retail_drill_constructs_its_c4_anim_and_restores_until_cleanup() {
         use crate::map::overlay::TerrainObject;
         use crate::sim::snapshot::GameSnapshot;
@@ -1453,6 +1456,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn wood_splash_reaches_both_overlapping_retail_trees_before_lethal_cleanup() {
         let Some((mut sim, rules, registry, _)) = retail_terrain_scene(&["TREE01", "TREE01"])
         else {
@@ -1555,6 +1559,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn terrain_foundation_cells_receive_nonanchor_damage_and_leave_through_common_cleanup() {
         use crate::map::overlay::{OverlayEntry, TerrainObject};
         use crate::sim::combat::combat_aoe::AreaDamageReceiver;
@@ -1718,6 +1723,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn terrain_foundation_cells_restore_shared_live_heads_and_pick_up_in_native_order() {
         use crate::map::overlay::TerrainObject;
         use crate::sim::snapshot::GameSnapshot;
@@ -1815,6 +1821,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn terrain_foundation_cells_mark_dummy_source_for_allocated_secondary_recipients() {
         use crate::map::overlay::TerrainObject;
         use crate::sim::movement::locomotor::MovementLayer;
@@ -2143,6 +2150,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_tree_signed_masks_survive_authored_mark_restore_and_limbo() {
         use crate::sim::world::Simulation;
         let assert_movement_zone = |sim: &Simulation| {
@@ -2462,6 +2470,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn unknown_terrain_restores_type_binding_without_rebuilding_cell_membership_before_pickup() {
         use crate::rules::native_processing::ProcessedRulesLayers;
         use crate::rules::process_owner::NativeScenarioRulesPrefix;

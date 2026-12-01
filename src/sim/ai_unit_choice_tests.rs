@@ -23,6 +23,7 @@ use serde_json::Value;
 /// until DoType_Sequencer520CAD UnInits it. The lethal receiver is invoked
 /// explicitly; the sequence then completes through ordinary simulation ticks.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_infantry_choice_waits_for_the_retained_corpse_to_finish() {
     use crate::sim::world::FrameEffects;
 

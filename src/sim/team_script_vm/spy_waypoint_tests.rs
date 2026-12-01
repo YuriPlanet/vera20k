@@ -86,6 +86,7 @@ fn enter_power_plant(runtime: &mut SimRuntime, team: u64, spy: u64, cell: (u16, 
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn recruited_spy_waits_at_empty_waypoint_across_reload_then_infiltrates() {
     let Some((mut scene, team, spy)) = scene("0=15,698", "SPY", false, |_| {}) else {
         return;
@@ -145,6 +146,7 @@ fn campaign_trigger_recruits_spy_and_its_waypoint_order_reaches_building_entry()
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn expired_spy_target_advances_without_discovering_its_replacement() {
     let Some((mut scene, team, spy)) = scene("0=15,698", "SPY", false, |_| {}) else {
         return;

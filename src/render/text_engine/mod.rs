@@ -897,6 +897,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn original_font_draws_game_fnt_pixels_exactly_at_1_to_1() {
         let mut engine = engine_with_tiny_fnt();
         let alpha = draw(&mut engine, "A", 1.0, 8, 16);
@@ -910,6 +911,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn original_font_scales_every_pixel_evenly() {
         let mut engine = engine_with_tiny_fnt();
         // Whole scale: each font pixel is a solid 2x2 block.
@@ -927,6 +929,7 @@ mod tests {
     /// bundled fonts to (GAME.FNT has no width axis), and even the tightest
     /// keeps their height: shrunk, their whole-pixel strokes run together.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_squeeze_narrows_game_fnt_letters_and_keeps_their_height() {
         let mut engine = engine_with_tiny_fnt();
         let narrowest = Fit::TIGHTEST;
@@ -950,6 +953,7 @@ mod tests {
     /// character with no glyph in its style falls back to the bundled fonts,
     /// such as '中', which retail GAME.FNT draws itself.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn original_font_falls_back_for_characters_game_fnt_lacks() {
         let mut engine = engine_with_tiny_fnt();
         let shaped = engine.shape("AБ中", 0, Fit::NONE);
@@ -966,6 +970,7 @@ mod tests {
     /// Cyrillic and Greek letters shaped like Latin ones draw as GAME.FNT's
     /// own Latin letter, and the others as whole pixels like it, at 1:1.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn original_font_draws_letters_game_fnt_lacks_as_its_pixels() {
         let mut engine = engine_with_tiny_fnt();
         let latin = draw(&mut engine, "A", 1.0, 16, 16);
@@ -995,6 +1000,7 @@ mod tests {
     /// GAME.FNT's own letters keep whole pixels off its grid: squeezed
     /// narrower or smaller, or after a bundled glyph's fractional advance.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn game_fnt_letters_stay_whole_pixels_off_the_grid() {
         let mut engine = engine_with_tiny_fnt();
         let after_thai = engine.shape("กA", 0, Fit::NONE);
@@ -1009,6 +1015,7 @@ mod tests {
     /// Without the game's files, text still draws in GAME.FNT's style: every
     /// letter as [`fnt_fill`] draws the ones it lacks, in whole pixels.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn without_game_fnt_text_draws_in_its_style() {
         let mut engine = TextEngine::without_fnt(None);
         let text = "Import the game files: 1.001";
@@ -1191,6 +1198,7 @@ mod tests {
     /// A tab at either end of a line, or two in a row, leaves an empty
     /// segment: it draws nothing, and the tab stops still advance.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn empty_tab_segments_draw_nothing_and_keep_the_tab_stops() {
         let tab = crate::render::bit_font::TAB_WIDTH as f32;
         let stop = |x: f32| ((x / tab).floor() + 1.0) * tab;
@@ -1291,6 +1299,7 @@ mod tests {
 
     /// Hanzi GAME.FNT draws, its own or drawn in its style, fetch no font.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn characters_game_fnt_draws_fetch_nothing() {
         use crate::render::bit_font::{BITMAP_ROWS, CELL_HEIGHT};
         let (bundled, cjk, _) = waiting_for("NotoSansCJKsc-Regular.otf");

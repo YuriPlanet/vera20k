@@ -299,6 +299,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn spawn_keeps_the_vehicle_when_other_classes_share_its_rules_id() {
         let Some((retail, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
@@ -326,6 +327,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_retail_skirmish_spawns_kirovs_aircraft_ships_and_infantry() {
         use crate::map::entities::EntityCategory;
         use crate::rules::terrain_rules::LandType;
@@ -397,6 +399,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_retail_skirmish_grants_credits_reveals_the_map_and_places_200_rhinos() {
         let Some((retail, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;

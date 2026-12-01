@@ -591,6 +591,7 @@ fn compare(row: &Value) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn passenger_escape_matches_the_original_rows() {
     let corpus = corpus();
     let rows = corpus["rows"].as_array().unwrap();

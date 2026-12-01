@@ -63,6 +63,7 @@ fn piece_with_prior(runtime: &mut SimRuntime, z: i32, duration: i32) -> u64 {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn tire_water_expiry_requires_strictly_below_the_deck_plane() {
     let Some(loaded) = loaded() else {
         return;

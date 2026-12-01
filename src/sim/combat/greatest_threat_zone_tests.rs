@@ -71,6 +71,7 @@ fn hunt_takes_ship(rules: &RuleSet, hunter: &str, ship_x: u16) -> bool {
 /// The original refuses a ship in another zone; a map's `any` keeps it, and a
 /// value Phobos does not know keeps the default `same`.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn phobos_any_hunts_a_ship_in_another_zone() {
     let Some(stock) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;

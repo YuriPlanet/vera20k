@@ -692,6 +692,7 @@ mod tests {
     /// runs in the same call, so its Find_Path failure stops the tank and the
     /// walls rise (#2448).
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_tank_bunker_entry_completes_through_full_world_frames() {
         let Some(rules) = retail_bunker_rules() else {
             return;

@@ -358,6 +358,7 @@ fn forced_no_kidding_gates_match_native_walk_and_jumpjet_rows() {
 /// dropping `forced`, mission, Doing table, Fraidycat and the owner/Team gate,
 /// through the production fact reads.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn damage_gates_match_original_execution() {
     use crate::sim::animation::{Animation, SequenceKind};
     let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(

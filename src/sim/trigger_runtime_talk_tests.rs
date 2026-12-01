@@ -35,6 +35,7 @@ fn talk_time_matches_original_unsigned_default_and_ftol_controls() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn talk_time_uses_production_rules_layers_and_retail_defaults() {
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
     let mut layers = RulesLayerStack::new(IniFile::from_str("[General]\nTalkBubbleTime=2.5\n"));

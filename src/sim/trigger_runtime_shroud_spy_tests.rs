@@ -311,6 +311,7 @@ fn agent_arrival_keeps_the_cached_tag_for_linked_house_then_type_events() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_spy_house_entry_survives_restore_and_reaches_the_message_consumer() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;

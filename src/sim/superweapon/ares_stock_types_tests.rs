@@ -115,6 +115,7 @@ fn ares_chronosphere_reads_its_handler_keys_over_layers() {
 /// ChronoSphere's Flags (1006EE70) leave its EVA, message and cleanup out;
 /// the warp's come from the source's type.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_chrono_warp_uses_the_last_super_and_its_keys() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let Some(rules) = retail_ares_rules(
@@ -448,6 +449,7 @@ fn ares_dominator_and_mutator_read_their_handler_keys() {
 /// control, an ImmuneToPsionics one stays, and a second launch while active
 /// is refused by AbortFire (10070780). `Light.*` tints the scenario.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_dominator_captures_through_its_state_machine() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let Some(rules) = retail_ares_rules(
@@ -533,6 +535,7 @@ fn ares_dominator_captures_through_its_state_machine() {
 /// mode (`Mutate.Explosion=no` over retail's `MutateExplosion=yes`): a `Natural=` infantryman dies to `C4Warhead=` under
 /// `Mutate.KillNatural`, a `Cyborg=` one is spared by `Mutate.IgnoreCyborg`.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_mutator_spares_cyborgs_and_kills_natural_infantry() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let Some(rules) = retail_ares_rules(
@@ -601,6 +604,7 @@ fn chronoshift(
 /// arriving on a `Chronoshift.Crushable=no` tank dies instead of it, and
 /// with `ChronoInfantryCrush=no` arriving infantry dies on a tank.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_make_room_spares_uncrushable_units_and_kills_crush_shy_infantry() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let Some(rules) = retail_ares_rules(
@@ -641,6 +645,7 @@ fn ares_make_room_spares_uncrushable_units_and_kills_crush_shy_infantry() {
 /// 10070230): a building in `SW.AffectsTarget` is warped out at once and
 /// moves by the target's offset `ChronoDelay` frames after the launch.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_chrono_warp_moves_a_building_after_chrono_delay() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let Some(rules) = retail_ares_rules("[ChronoSphereSpecial]\nSW.AffectsTarget=all\n") else {
@@ -675,6 +680,7 @@ fn ares_chrono_warp_moves_a_building_after_chrono_delay() {
 /// An unplaceable building goes back to its origin and, under the
 /// `Chronosphere.BlowUnplaceable` default, takes its Strength as C4 damage.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_chrono_warp_blows_up_an_unplaceable_building() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let Some(rules) = retail_ares_rules("[ChronoSphereSpecial]\nSW.AffectsTarget=all\n") else {
@@ -707,6 +713,7 @@ fn ares_chrono_warp_blows_up_an_unplaceable_building() {
 /// Find_Path (0x4D4044) calls Stop_Driver (0x4D55C0 -> Stop_Moving
 /// 0x4AFE00), clearing Destination and leaving the tank at its landing.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_warped_tank_stays_at_its_landing() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     use crate::rules::locomotor_type::LocomotorKind;
@@ -752,6 +759,7 @@ fn ares_warped_tank_stays_at_its_landing() {
 /// 10075780): `SpyPlane.Count` planes of the found `SpyPlane.Type` take off
 /// (in `SpyPlane.Mission`); Initialize clears `SW.CreateRadarEvent`.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_spy_plane_sends_its_count_of_its_type() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let Some(rules) = retail_ares_rules(
@@ -787,6 +795,7 @@ fn ares_spy_plane_sends_its_count_of_its_type() {
 /// AmerParaDropInf plane, so one PDPLANE carries three Prism Tanks.
 /// Initialize clears `SW.CreateRadarEvent`.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_american_paradrop_sends_its_vehicles_in_one_plane() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     const SUPER: &str = "AmericanParaDropSpecial";

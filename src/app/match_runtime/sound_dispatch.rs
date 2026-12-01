@@ -2135,6 +2135,7 @@ mod tests {
     /// `0x004FB2CC..0x004FB314`: BuildingSlam is the player's own cue, read
     /// from retail `[AudioVisual]`.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn building_slam_plays_only_for_the_local_owner() {
         let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
             "Hills.mmx",
@@ -2797,6 +2798,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn nuclear_silo_and_one_time_orders_announce_in_native_order() {
         check_nuclear_order(
             NuclearOrder::Silo,
@@ -2813,6 +2815,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn nuclear_order_without_a_silo_only_runs_the_local_cleanup() {
         for ares_fallback in [false, true] {
             check_nuclear_order(NuclearOrder::MissingSilo, ares_fallback, &[]);
@@ -3841,6 +3844,7 @@ mod tests {
     /// Admission, power invalidation, guard rearm and Selling all run through
     /// their live owners; no test writes warning guards or retained power.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn house_low_power_warning_rearms_after_power_restoration_and_sale() {
         use crate::sim::command::{Command, CommandEnvelope};
         use crate::sim::house_state::HouseState;

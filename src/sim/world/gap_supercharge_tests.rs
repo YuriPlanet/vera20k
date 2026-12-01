@@ -284,6 +284,7 @@ fn powering_off_keeps_the_supercharge_without_its_drain() {
 /// `SuperGapRadiusInCells=15`; with no reactor its House is in low power.
 /// Once powered, the same arm caches 15 and charges.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_unpowered_gap_generator_unload_keeps_the_normal_radius_and_no_charge() {
     let patch = crate::rules::ini_parser::IniFile::from_str("[GAGAP]\nSuperGapRadiusInCells=15\n");
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(&patch)

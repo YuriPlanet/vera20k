@@ -1336,6 +1336,7 @@ fn scenario_draws(before: i32, after: i32) -> i32 {
 /// carry the faller's Guard mission, which native runs too (InfantryClass::AI
 /// calls FootClass::AI at any Health, `0x0051BC9D`) but the oracle does not.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_shot_down_rocketeer_falls_like_the_native_crash() {
     let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/jumpjet_infantry_crash.json",

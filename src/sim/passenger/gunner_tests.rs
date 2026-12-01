@@ -32,6 +32,7 @@ const OWNER: &str = "Americans";
 /// Foot AddPassenger4DE630 selects the incoming gunner only when the
 /// committed cargo count is exactly one (4DE652), not on every boarding.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn multiple_passenger_gunner_keeps_the_first_boarded_weapon() {
     use crate::sim::world::FrameEffects;
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {

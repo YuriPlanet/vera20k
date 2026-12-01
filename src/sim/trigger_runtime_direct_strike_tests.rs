@@ -188,6 +188,7 @@ fn chemical_strike_uses_existing_fire_impact_and_retirement() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_chemical_weapon_requires_real_allocation_before_find() {
     let Some(stock) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;

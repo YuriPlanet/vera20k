@@ -2304,6 +2304,7 @@ mod tests {
     /// archive. The retail install is the original game.
     #[cfg(unix)]
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_missing_patch_or_an_edited_original_archive_ends_quick_match() {
         use crate::app::process_assets::ProcessAssets;
         use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};

@@ -367,6 +367,7 @@ fn original_pickup_rows_match_through_the_dispatcher() {
 /// PickupCrate4824A7..4824D4 selects the campaign's saved PlayerPtr, while
 /// 4824D9 keeps sound admission attached to the collecting House.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn solo_money_pays_saved_current_house_for_foreign_controlled_collector() {
     let Some(retail) =
         crate::rules::retail_ini_fixture::retail_battle_rules_for_map("sov02smd.map")
@@ -1699,6 +1700,7 @@ fn retained_powerup_ordinal_keeps_a_late_duplicate_anim_constructor() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_cash_pickup_does_not_rebind_a_failed_animation_until_reread() {
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 

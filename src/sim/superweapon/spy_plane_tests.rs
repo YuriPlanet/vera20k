@@ -830,6 +830,7 @@ fn retail_spy_plane_photographs_the_target_and_leaves() {
 /// The stock launch and live object turn run normally; only the retained
 /// pointer at this boundary is supplied, rather than a whole native flight.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_spy_plane_drops_dummy_cells_and_picks_another_exit() {
     for (bad_nav, bad_target) in [(true, false), (false, true), (true, true)] {
         let Some(rules) = retail_rules() else {
@@ -951,6 +952,7 @@ fn retail_spy_plane_drops_dummy_cells_and_picks_another_exit() {
 /// MakeEnemy4F9F90 even without an ally edge. Its4ADEE0/4ADCD0 bracket
 /// replaces the human SPYP's camera radius with its ordinary Sight=0.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_computer_mcv_deploy_replaces_the_human_spy_photo_with_normal_sight() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;

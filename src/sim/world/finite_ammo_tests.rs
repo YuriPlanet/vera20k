@@ -227,6 +227,7 @@ fn fired(output: &SimFrameOutput, source: u64) -> bool {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn finite_infantry_reloads_and_resumes_fire_only_with_ares() {
     let Some(mut scene) =
         Scene::new("[E1]\nAmmo=1\nInitialAmmo=1\nReload=8\nEmptyReload=12\nCanPassiveAquire=no\n")
@@ -271,6 +272,7 @@ fn finite_infantry_reloads_and_resumes_fire_only_with_ares() {
 /// zero. Stock E1's unlimited count bypasses it; the native Scenario reader
 /// admits this finite-magazine map override without an extension.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn finite_infantry_refills_after_damage_fear_expires_and_can_fire_again() {
     use crate::sim::combat::{EntityDamageEvent, ReceiverCallFlags};
 
@@ -345,6 +347,7 @@ fn finite_infantry_refills_after_damage_fear_expires_and_can_fire_again() {
 /// starts panic and queues Guard. The physical E1 weapons/art stay unchanged;
 /// these registered Scenario overrides activate the stock finite-ammo branch.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn fraidycat_last_round_queues_guard_panics_then_refills() {
     let Some(mut scene) =
         Scene::new("[E1]\nAmmo=2\nInitialAmmo=2\nFraidycat=yes\nCanPassiveAquire=no\n")
@@ -421,6 +424,7 @@ fn fraidycat_last_round_does_not_use_fearless_gate() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_weapon_ammo_cost_controls_admission_debit_and_reload() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let weapon =
@@ -476,6 +480,7 @@ fn ares_weapon_ammo_cost_controls_admission_debit_and_reload() {
 // This is the stock GetROF6FCFA9 magazine shortcut. Installed Ares hook
 // 10047A60 skips it (continues at6FCFC1), independently of this ammo port.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn finite_building_fires_a_rapid_pair_refills_zero_and_keeps_last_round_rearm() {
     let Some(mut scene) = Scene::new("[GAPILL]\nAmmo=2\nInitialAmmo=2\nCanPassiveAquire=no\n")
     else {
@@ -526,6 +531,7 @@ fn finite_building_fires_a_rapid_pair_refills_zero_and_keeps_last_round_rearm() 
 /// TechnoClass::Reload, by `ReloadAmount` on its reload clock, where the
 /// stock visit refills an empty magazine at once.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_building_reloads_by_reload_amount_on_its_clock() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let Some(mut scene) = Scene::new(
@@ -553,6 +559,7 @@ fn ares_building_reloads_by_reload_amount_on_its_clock() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn finite_unit_empty_reload_expires_after_fire_and_survives_actual_snapshot_restore() {
     let Some(mut scene) = Scene::new(
         "[LTNK]\nAmmo=1\nInitialAmmo=1\nReload=18\nEmptyReload=36\nCanPassiveAquire=no\n",
@@ -631,6 +638,7 @@ fn finite_unit_empty_reload_expires_after_fire_and_survives_actual_snapshot_rest
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn damage_reduces_readiness_before_object_immunity_and_restarts_reload() {
     use crate::sim::combat::{EntityDamageEvent, ReceiverCallFlags};
 
@@ -687,6 +695,7 @@ fn damage_reduces_readiness_before_object_immunity_and_restarts_reload() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn moving_finite_unit_extends_its_quotient_reload_then_adds_only_one_round_at_a_time() {
     let Some(mut scene) = Scene::new(
         "[LTNK]\nAmmo=6\nInitialAmmo=6\nReload=60\nReloadIncrement=3\nPipWrap=2\n\

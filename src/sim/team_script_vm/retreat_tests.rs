@@ -20,6 +20,7 @@ fn retail_base_guard_survivors_retreat_toward_a_friendly_building() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_base_guard_keeps_centre_when_native_entry_refuses_flat_ground() {
     retail_guard_retreat(false);
 }

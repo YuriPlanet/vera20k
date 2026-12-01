@@ -1960,6 +1960,7 @@ mod tests {
     /// the later Image=TIB01 ART omits DamageLevels. Wall draw47F99C passes
     /// raw16; GetFrameBounds69E7E9 reads that empty frame, never frame0.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_snow_wall_redirect_draws_no_body_for_empty_damage_frame() {
         let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
@@ -2052,6 +2053,7 @@ mod tests {
     /// type ID, while TerrainTypeClass::ReadINI (0x71DEA0) keeps Image for
     /// its separate ART/read-time uses. Atlas pixels follow the resident SHP.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_theater_spawner_atlas_ignores_rules_image_redirect() {
         use super::*;
         let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {

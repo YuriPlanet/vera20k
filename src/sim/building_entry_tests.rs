@@ -3009,6 +3009,7 @@ fn guard_and_area_guard_retry_script64_without_a_scenario_draw() {
 /// RULESMD/LANGRULE, optional ALL01UMD.INI, then the map through the existing
 /// production reader, and fixed ART for the actual infantry admission.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_all01_script64_conscript_admits_a_map_civilian_garrison() {
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
     let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {

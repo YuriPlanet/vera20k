@@ -457,6 +457,7 @@ fn an_area_guard_without_a_post_skips_the_idle_action() {
 /// arm (`0x004D5716..0x004D57E4`), which clears the Target and the
 /// destination: the rifleman stands ready to idle, and does not.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_area_guard_that_approached_its_target_skips_the_idle_action() {
     let Some(patched) = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(
         &IniFile::from_str("[E1]\nCanApproachTarget=no\n"),

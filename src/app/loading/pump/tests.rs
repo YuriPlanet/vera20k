@@ -301,13 +301,12 @@ fn cold_and_warm_rules_share_world_and_agreement_identity(
     )
     .unwrap();
     let audio = crate::rules::audio_sources::AudioDefinitions::select(&assets);
-    let (_, _, mut process_rules) = crate::rules::retail_sources::load_startup_rules(
+    let mut process_rules = crate::rules::retail_sources::load_startup_rules(
         &assets,
         std::sync::Arc::clone(audio.sounds()),
         std::sync::Arc::clone(audio.eva()),
     )
-    .unwrap()
-    .into_parts();
+    .unwrap();
     let load = |rules: Option<&mut crate::rules::process_owner::NativeRulesProcessOwner>,
                 prefix| {
         crate::headless_scenario::load_with_launch_and_ini(

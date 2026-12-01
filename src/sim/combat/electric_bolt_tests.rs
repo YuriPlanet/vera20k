@@ -347,6 +347,7 @@ fn retail_birth_fields_match_native_exact_flh() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn direct_bolt_uses_explicit_weapon_source_and_existing_rng_constructor() {
     let Some(retail) = retail_battle_rules_for_map("XMP03T4.MAP") else {
         return;
@@ -416,6 +417,7 @@ fn direct_bolt_uses_explicit_weapon_source_and_existing_rng_constructor() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn building_fireat_reads_the_retained_target_for_its_launch_coordinate() {
     let Some(retail) = retail_battle_rules_for_map("XMP03T4.MAP") else {
         return;
@@ -1163,6 +1165,7 @@ fn a_tesla_tank_bolt_names_its_firer_and_follows_its_flh() {
 /// when a map gives the spark a `Warhead=`. Retail's damage smoke is
 /// picture-only too; its gas cloud is not.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_match_presents_the_retail_bolt_sparks_but_not_a_spark_with_a_warhead() {
     let Some(retail) = retail_battle_rules_for_map("Hills.mmx") else {
         return;

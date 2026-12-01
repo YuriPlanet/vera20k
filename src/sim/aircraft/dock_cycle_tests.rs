@@ -227,6 +227,7 @@ fn a_guarding_aircraft_with_a_target_leaves_its_pad_to_attack() {
 /// airfield never releases it and it sleeps on its pad, still holding the
 /// Target. Native behavior established by instruction reading of each step.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_airfield_guard_first_puts_a_guarding_aircraft_with_a_target_to_sleep() {
     let rules = RuleSet::from_ini(&IniFile::from_str(RULES)).expect("rules");
     let (mut sim, orca, airfield) = spent_orca(&rules, true);

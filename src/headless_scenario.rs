@@ -600,13 +600,12 @@ fn load_with_inputs(
     let native_rules_owner = if let Some(owner) = process_rules {
         owner
     } else {
-        let (_, _, owner) = crate::rules::retail_sources::load_startup_rules(
+        let owner = crate::rules::retail_sources::load_startup_rules(
             &assets,
             std::sync::Arc::clone(audio_definitions.sounds()),
             std::sync::Arc::clone(audio_definitions.eva()),
         )
-        .ok_or_else(|| "load native startup rules".to_string())?
-        .into_parts();
+        .ok_or_else(|| "load native startup rules".to_string())?;
         cold_rules_owner = owner;
         &mut cold_rules_owner
     };
@@ -1247,6 +1246,7 @@ mod retail_construction_tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_signed_terrain_key_constructs_a_live_display_nonmember() {
         use crate::map::source::test_support::TestDirectory;
         use crate::util::ini_writer::{replace_ini_section, set_ini_values};
@@ -1347,6 +1347,7 @@ mod retail_construction_tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_signed_terrain_alias_uses_the_real_cell_chain_through_restore_and_pickup() {
         use crate::map::source::test_support::TestDirectory;
         use crate::sim::snapshot::GameSnapshot;
@@ -4110,6 +4111,7 @@ mod launch_special_flags_tests {
     use super::*;
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn fresh_offline_battle_uses_the_unaccelerated_retail_ore_timers() {
         let Some((retail, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
@@ -4136,6 +4138,7 @@ mod launch_special_flags_tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn replay_restores_the_ore_cadence_of_an_accelerated_solo_start() {
         use crate::sim::replay::{ReplayLaunchInput, ReplayLog, ReplayRunner};
 

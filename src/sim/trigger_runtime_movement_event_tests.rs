@@ -1333,6 +1333,7 @@ fn garrison_arrival_raises_entered_by_only_for_an_admitted_infantryman() {
 /// selected original trigger chain on flat ground through Capture, Walk and
 /// PerCell; this is not a replay of the whole campaign or its authored terrain.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn all03_needle_garrison_runs_the_authored_difficulty_specific_reveal() {
     use crate::map::map_file::MapFile;
     use crate::rules::process_owner::NativeScenarioRulesPrefix;

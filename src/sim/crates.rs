@@ -1400,6 +1400,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn gsi_01_04_crate_one_thousand_failures_spend_exactly_two_thousand_draws() {
         let rules = crate_ruleset("CrateMinimum=1\nCrateMaximum=1\n");
         let registry = rules.overlay_registry();

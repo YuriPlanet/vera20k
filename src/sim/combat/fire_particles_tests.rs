@@ -67,6 +67,7 @@ fn fire_link(sim: &Simulation, id: u64) -> Option<u64> {
 /// not the 0-damage bullet, hurt the target before the system expires and
 /// clears the link.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_flame_shot_holds_its_fire_system_whose_particles_burn_the_target() {
     let Some(patched) = flame_rules() else {
         return;
@@ -132,6 +133,7 @@ fn a_flame_shot_holds_its_fire_system_whose_particles_burn_the_target() {
 /// `+0x304` (`0x006FCF61`): the system stops spawning at its next AI but
 /// keeps its particles until they expire.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_move_order_releases_the_fire_system_link() {
     let Some(patched) = flame_rules() else {
         return;

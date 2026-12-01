@@ -594,6 +594,7 @@ impl Spin {
 /// its own weapon from the next frame on; the loop starts on the first frame
 /// (one `g_MainRng` draw) and again at each stage-up, after a hard stop.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_gattling_tank_spins_up_while_it_fights() {
     for ares_way in [false, true] {
         let _ares = crate::rules::ares_switch::read_ares_way(ares_way);

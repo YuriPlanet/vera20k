@@ -190,6 +190,7 @@ fn an_idle_factory_refuses_a_type_its_house_is_at_the_limit_for() {
 /// Original House4FB563 -> Building443C60/444187 and Unload44D880 ->
 /// Production8 expiry44E8F0 establish this lifecycle (gamemd).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn paid_destroyer_runs_shipyard_production_animation_through_idle_recovery() {
     use crate::sim::command::{Command, CommandEnvelope};
     use crate::sim::house_state::HouseState;
@@ -467,6 +468,7 @@ fn world_with(rules: RuleSet, seed: u64) -> (Simulation, RuleSet, InternedId) {
 /// Place_Production, CreateSound, House+246/timer and a full production world
 /// are outside this comparison.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn record_last_built_matches_native_class_slots_score_gate_and_rng() {
     use crate::rules::object_type::ObjectCategory;
     use crate::sim::house_state::HouseState;
@@ -611,6 +613,7 @@ fn record_last_built_matches_native_class_slots_score_gate_and_rng() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn record_last_built_enforces_map_authored_negative_limit() {
     use crate::sim::house_state::HouseState;
 
@@ -1057,6 +1060,7 @@ fn offline_backup_preserves_paid_infantry_with_system_hold() {
 /// callback. Capture449284 supplies later automatic recovery. Save/load must
 /// retain +71 so the otherwise identical user hold refuses that recovery.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn offline_backup_recovery_distinguishes_saved_system_and_user_holds() {
     use crate::sim::house_state::HouseState;
     use crate::sim::snapshot::GameSnapshot;
@@ -1211,6 +1215,7 @@ fn offline_backup_recovery_distinguishes_saved_system_and_user_holds() {
 /// stage-1 crew, and that recheck's strip pass abandons the head because
 /// Find_Factory skips a selling factory (`0x5F797A`/`0x5F7983`).
 #[test]
+#[ignore = "slow; CI runs it"]
 #[cfg(not(feature = "phobos"))]
 fn selling_last_retail_barracks_keeps_paid_head_before_map_exit() {
     use crate::sim::command::{Command, CommandEnvelope};
@@ -1711,6 +1716,7 @@ fn retail_barracks_sale_callbacks_reject_successor_or_keep_surviving_producer() 
 /// notification gate. Reader/resource evidence: House creation-cue audit,
 /// original gamemd.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn paid_boris_delivery_requests_its_creation_cue_once_at_the_delivered_location() {
     use crate::rules::object_type::ObjectCategory;
     use crate::sim::command::{Command, CommandEnvelope};

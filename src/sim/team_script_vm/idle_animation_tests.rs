@@ -17,6 +17,7 @@ fn doing(sim: &Simulation, member: u64) -> i32 {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn recruited_infantry_plays_idle_two_across_reload_then_finishes_its_script() {
     let Some((mut scene, team, member)) = scene("0=5,20\n1=13,1\n2=5,20", "E2", false, |_| {})
     else {
@@ -70,6 +71,7 @@ fn recruited_infantry_plays_idle_two_across_reload_then_finishes_its_script() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn idle_request_respects_action_refusal_and_other_foot_classes_are_empty_receivers() {
     use crate::sim::movement::infantry_action::DO_DOWN;
 

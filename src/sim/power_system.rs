@@ -1474,6 +1474,7 @@ BuildSpeed=0.02
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn original_signed_health_power_corpus_through_owner_recalculation() {
         let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/spatial_oracle/power_health.json",

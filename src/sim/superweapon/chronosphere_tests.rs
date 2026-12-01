@@ -1483,6 +1483,7 @@ fn retail_chrono_update_position_matches_native_rows() {
 // track to its own coordinates and moves those by the cell offset. Ares
 // coverage: `ares_stock_types_tests`.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_chrono_warp_destinations_match_native_rows() {
     if retail_rules().is_none() {
         return;

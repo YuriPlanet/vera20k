@@ -188,6 +188,7 @@ fn loss_threshold_events_match_original_incoming_house_and_signed_counters() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn loss_threshold_events_bind_retail_all04_reinforcement_operands() {
     use crate::rules::{process_owner::NativeScenarioRulesPrefix, team_ai_ini::TeamAiIniRegistry};
     use crate::sim::house_state::MatchStatistics;
@@ -468,6 +469,7 @@ fn naval_land_events_match_original_signed_tracking_and_country_selection() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn naval_event_retail_all05_removal_enables_black_eagle_support_once() {
     use crate::rules::{ini_parser::IniFile, process_owner::NativeScenarioRulesPrefix};
     let corpus: Value = serde_json::from_str(crate::test_fixture::text(
@@ -924,6 +926,7 @@ fn funds_events_match_original_house_logic_and_cleanup_histories() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn funds_event_sov06_retail_cash_taunt_reaches_named_eva_once() {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
@@ -1134,6 +1137,7 @@ fn building_loss_event_matches_original_tracked_count_and_country_order() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn building_loss_event_retail_all04_sets_the_rescue_route_local() {
     use crate::rules::{process_owner::NativeScenarioRulesPrefix, ruleset::CountryIdx};
     let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
@@ -1809,6 +1813,7 @@ struct All01ChargeInputs {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn all01_due_charge_and_damage_share_the_production_house_power_phase() {
     use crate::map::{entities::EntityCategory, resolved_terrain, waypoints::Waypoint};
     use crate::rules::{ini_parser::IniFile, team_ai_ini::TeamAiIniRegistry};
@@ -2145,6 +2150,7 @@ fn all01_charge_inputs(corpus: &Value) -> Option<All01ChargeInputs> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_all01_super_charge_dispatch_uses_retail_type_and_retained_operands() {
     use crate::sim::{house_state::HouseState, superweapon::SuperWeaponInstance};
     let corpus: Value = serde_json::from_str(crate::test_fixture::text(
@@ -2411,6 +2417,7 @@ fn native_damage_at_waypoint_dispatch_matches_original_controls() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_all01_reactor_damage_uses_retail_rules_and_shared_power_owner() {
     use crate::map::entities::EntityCategory;
     use crate::map::waypoints::Waypoint;
@@ -2718,6 +2725,7 @@ fn native_all01_reactor_damage_uses_retail_rules_and_shared_power_owner() {
 /// compared with original executable observations. Resident discovery and
 /// GPU output are separately integrated/validated, not certified by this row.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_trigger_reveal_action_matches_original_controls() {
     use crate::map::cell_index::NativeCellIdentity;
     use crate::map::resolved_terrain::{NativeCellQuery, test_clear_cell, test_grid};
@@ -3072,6 +3080,7 @@ fn rows() -> Vec<Value> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_trigger_reveal_retail_definitions_use_retained_radius_and_literal_waypoints() {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
@@ -3550,6 +3559,7 @@ fn physical_team_tag_references_match_original_retention_and_long_id_controls() 
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn team_member_tag_admission_and_removal_match_original_controls() {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
@@ -3906,6 +3916,7 @@ fn compare_stock_state(sim: &Simulation, draws: usize, expected: &Value) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn physical_retail_sov01_registration_and_enable_timers_match_original_at_all_difficulties() {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};

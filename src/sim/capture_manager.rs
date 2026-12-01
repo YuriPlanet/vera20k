@@ -147,7 +147,7 @@ pub struct ControlNode {
 
 /// Retained `CaptureManagerClass` fields; the owner (`+0x48`) is the entity
 /// storing this value.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CaptureManagerState {
     /// `+0x3C` weapon 0's signed `Damage=`: the link limit.
     max_control: i32,
@@ -164,6 +164,24 @@ pub struct CaptureManagerState {
     /// Constructors `0x00471832` / `0x004718EA` initialize it to zero.
     /// This is distinct from TechnoClass's hull-flash countdown.
     overload_pip_countdown: i32,
+}
+
+// `clone_from` keeps the target's node buffer: an infinite manager counts its
+// overload check down every frame, and the entity cache copy
+// (`CaptureManagerStore::update`) follows each count.
+impl Clone for CaptureManagerState {
+    fn clone(&self) -> Self {
+        Self {
+            nodes: self.nodes.clone(),
+            ..*self
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        let mut nodes = std::mem::take(&mut self.nodes);
+        nodes.clone_from(&source.nodes);
+        *self = Self { nodes, ..*source };
+    }
 }
 
 /// World-owned controller managers. The entity's manager box is a derived

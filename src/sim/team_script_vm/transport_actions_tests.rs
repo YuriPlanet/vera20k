@@ -21,6 +21,7 @@ use crate::sim::world::intern_rule_type_ids;
 /// Script34 must finish before Load14 can board their infantry. The arena
 /// keeps the authored rules, roster, Tags and scripts; it is not a mission run.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn sov02_discovered_battle_fortresses_focus_then_load_after_reload() {
     use crate::map::map_file::MapFile;
     use crate::rules::process_owner::NativeScenarioRulesPrefix;

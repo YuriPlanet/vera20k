@@ -203,6 +203,7 @@ fn balloon_approach_arm_matches_the_original() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn balloon_null_destination_arm_matches_the_original() {
     let native: Value = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/balloon_hover.json",

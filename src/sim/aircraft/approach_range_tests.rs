@@ -148,6 +148,7 @@ fn assert_native_in_range_result(sim: &Simulation, row: &Value) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn selected_strafe_range_branch_matches_native_and_dispatches_when_in_range() {
     let rows = native_rows();
     assert_eq!(rows.len(), 235);

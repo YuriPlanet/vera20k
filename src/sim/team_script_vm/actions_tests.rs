@@ -139,6 +139,7 @@ fn terrain_attack_scene() -> Option<(SimRuntime, u64, u64, u64)> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn script1_tree_identity_survives_reload_then_expiry_advances_the_script() {
     use crate::sim::snapshot::GameSnapshot;
     let Some((mut runtime, team, member, tree)) = terrain_attack_scene() else {
@@ -209,6 +210,7 @@ fn script1_tree_identity_survives_reload_then_expiry_advances_the_script() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn coordinate_attack_resolves_a_cell_focus_to_its_terrain_object() {
     let Some((mut runtime, team, member, tree)) = terrain_attack_scene() else {
         return;
@@ -1048,6 +1050,7 @@ fn patrol_reuses_the_native_leadership_rating_member_selection() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_all01_patrol_scripts_and_rules_use_the_production_readers() {
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
     let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
@@ -1240,6 +1243,7 @@ fn script17_replacement_and_next_visit_match_original_controls() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_sov01_script17_uses_the_production_script_registry() {
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
     let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
@@ -1724,6 +1728,7 @@ fn script59_building_gate_and_retained_ammo_route_match_original_controls() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_all01_script59_inputs_fit_the_existing_ammunition_owner() {
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
     let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
@@ -2485,6 +2490,7 @@ fn deploy_refused_for_a_computer_owner_clears_the_site() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn script_action_51_plays_an_animation_and_finishes_the_step() {
     // TeamClass action 51 (`0x006EF610`): a team that reaches it must not be
     // refused; without the port the whole script froze on an unported action.
@@ -2530,6 +2536,7 @@ fn script_action_51_plays_an_animation_and_finishes_the_step() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn script_action_52_shows_a_talk_bubble_over_the_first_member_and_finishes_the_step() {
     // TeamClass action 52 (`0x006E9D42..0x006E9D5B`): TalkBubble
     // SetObjectAndFrame (`0x0070F120`) over the first member, then the step
@@ -2570,6 +2577,7 @@ fn script_action_52_shows_a_talk_bubble_over_the_first_member_and_finishes_the_s
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn script_action_51_binds_the_art_of_an_anim_only_a_script_names() {
     // Loading roots the AnimType action 51 (`0x006EF610`) indexes with its
     // argument's low 16 bits. No other root reaches PARABOMB: unbound, it
@@ -2598,6 +2606,7 @@ fn script_action_51_binds_the_art_of_an_anim_only_a_script_names() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn script_action_51_plays_art_whose_loop_passes_its_frames() {
     // Retail GAWEAP_3's LoopEnd=9 passes its 4 frames. Native stores it as
     // written (`0x0042801C`) and action 51 (`0x006EF610`) builds the Anim on

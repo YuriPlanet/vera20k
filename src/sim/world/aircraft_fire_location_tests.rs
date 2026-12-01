@@ -476,6 +476,7 @@ pub(super) fn assert_reengagement(sim: &mut Simulation, row: &Value) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn aircraft_reengagement_matches_original_through_production_dispatch() {
     let rows: Vec<Value> = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/aircraft_reengagement.json",
@@ -566,6 +567,7 @@ fn selected(value: Option<NavTargetRef>) -> Value {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn fire_location_live_inputs_and_rng_match_original_search() {
     let rows: Vec<Value> = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/aircraft_fire_location.json",
@@ -623,6 +625,7 @@ fn fire_location_live_inputs_and_rng_match_original_search() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn fire_location_reads_restored_reservations_cargo_and_current_house() {
     let rows: Vec<Value> = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/aircraft_fire_location.json",

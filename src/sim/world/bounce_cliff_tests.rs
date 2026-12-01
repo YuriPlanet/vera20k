@@ -134,6 +134,7 @@ fn native_cliff_directions_keep_corner_and_shared_dummy_semantics() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_physical_hills_tyre_constructor_flight_and_host_retirement() {
     use crate::sim::world::Simulation;
     let Some((root, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
@@ -324,6 +325,7 @@ fn native_physical_hills_tyre_constructor_flight_and_host_retirement() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_hills_harv_death_admits_a_cliff_tyre_and_retires_its_display() {
     use crate::sim::world::Simulation;
     let Some((root, _)) = crate::rules::retail_ini_fixture::retail_assets() else {

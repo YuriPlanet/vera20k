@@ -267,6 +267,7 @@ fn shared_fireat_refuses_positive_health_limbo_objects_before_emission() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn aircraft_release_control_matches_316_original_mission_suffixes() {
     // Native witness replaces FireAt with a NULL-return callback. Here actual
     // shared emission runs; only loop count, pending ammo and suffix are parity

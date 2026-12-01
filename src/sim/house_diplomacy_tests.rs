@@ -246,6 +246,7 @@ fn cooperative_computers_turn_paranoid_without_allies_allowed() {
 /// `Make_Ally` checks `[AI] Paranoid` at 0x004F9C5F. Trigger 30's
 /// BuildConst path calls at 0x0050C2F0 with only the AI and mode gates.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn disabling_paranoid_suppresses_human_ally_but_not_skirmish_base_activation() {
     use crate::rules::rule_policy::ComputerParanoidPolicy;
     use crate::sim::scenario_session::ScenarioGameMode;
@@ -579,6 +580,7 @@ fn a_detached_copy_keeps_the_built_matrix() {
 /// a launch's houses do, instead of every question about it going to the
 /// graph by name: the load has already built the matrix.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_house_added_after_the_load_gets_a_matrix_row() {
     let Some((retail, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;

@@ -894,6 +894,7 @@ fn retail_damage_scene(route: &Value) -> Option<RetailDamageScene> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_all05_first_damage_creates_defense_team_from_existing_units() {
     use super::tests::event_ingress_damage;
 
@@ -1063,6 +1064,7 @@ fn retail_all05_first_damage_creates_defense_team_from_existing_units() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_all06_red_damage_runs_parliament_destroy_attached_synchronously() {
     use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
     use crate::sim::world::LifecycleTestEvent;

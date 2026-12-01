@@ -549,6 +549,7 @@ fn busy_factory_exit_without_an_alternate_refunds_player_product_and_promotes_qu
 /// Stock gamemd rows; Ares 100415E0 (hook 0x4444E2) admits other factory
 /// types they hold as refused candidates.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn busy_factory_exit_original_rows_compare_receiver_archive_restoration_and_rng() {
     use crate::map::resolved_terrain::ResolvedTerrainGrid;
     use crate::sim::combat::TargetKind;
@@ -2786,6 +2787,7 @@ fn a_produce_past_the_queue_cap_is_refused_with_a_scold() {
 /// makes no radio contact. A computer owner also queues Area_Guard, and its
 /// House500200 post draws Scenario RNG and becomes the archive.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_producer_without_weapons_factory_takes_the_generic_exit_arm() {
     use super::production_spawn::{ExitArm, exit_arm};
     use crate::sim::combat::TargetKind;

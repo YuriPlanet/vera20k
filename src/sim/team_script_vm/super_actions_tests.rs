@@ -303,6 +303,7 @@ fn replayable(row: &Value) -> bool {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn the_superweapon_script_actions_match_native() {
     let rows = rows();
     assert_eq!(rows.len(), 195);

@@ -374,6 +374,7 @@ fn carries_crate_uses_unit_defaults_layers_and_retained_process_state() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_truck_b_retains_cargo_and_map_override_reaches_the_same_reader() {
     use crate::rules::retail_ini_fixture;
     let assert_retail = |rules: &RuleSet| {

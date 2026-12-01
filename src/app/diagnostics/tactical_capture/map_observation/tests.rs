@@ -466,6 +466,7 @@ fn radiation_observer_preserves_composite_progress_geometry_hash_and_rng() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn cloak_runtime_snapshot_reads_timers_and_membership_without_advancing_state() {
     use crate::rules::retail_ini_fixture::retail_battle_rules;
     use crate::sim::cloak_disguise::CloakTickFacts;
@@ -508,6 +509,7 @@ fn cloak_runtime_snapshot_reads_timers_and_membership_without_advancing_state() 
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn temporal_snapshots_read_public_owners_without_advancing_state() {
     use crate::rules::retail_ini_fixture::retail_battle_rules;
     use crate::sim::{temporal::TemporalState, world::Simulation};

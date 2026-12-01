@@ -438,6 +438,7 @@ fn retail_fractional_and_synthetic_loop_controls_reach_the_production_builder() 
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn large_concentric_outer_ring_keeps_a_bounded_expanding_ring() {
     let patch =
         crate::rules::ini_parser::IniFile::from_str("[NAPSIS]\nPsychicDetectionRadius=100\n");
@@ -1002,6 +1003,7 @@ fn placement_enhancer_rings_need_membership_range_and_the_current_player() {
 /// 0x0041BE80): the weapon's range in whole cells, or RadialIndicatorRadius.
 /// Without Ares, and for another player's unit, there is none.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_rings_a_selected_unit_with_a_radial_indicator() {
     let patch = crate::rules::ini_parser::IniFile::from_str(
         "[HTNK]\nHasRadialIndicator=yes\n[MTNK]\nHasRadialIndicator=yes\nRadialIndicatorRadius=9\n",

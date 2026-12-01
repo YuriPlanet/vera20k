@@ -1729,6 +1729,7 @@ fn kill_retail(sim: &mut Simulation, rules: &RuleSet, id: u64, ignore_defenses: 
 /// Techno7021FB submits nested victims' cues before Building441779 submits
 /// its copied-coordinate request, which also precedes the centre smudge.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_oil_derrick_submits_nested_death_sound_before_building_crumble() {
     use crate::sim::world::{ClientWorld, FrameEffects, SimSoundEvent, SoundBoundary};
     use std::cell::{Cell, RefCell};
@@ -1869,6 +1870,7 @@ fn tick(sim: &mut Simulation, rules: &RuleSet, grid: &crate::sim::pathfinding::P
 /// limbos it and runs SpawnSurvivors a second time before its UnInit
 /// (`0x004400C5..0x004400E5`): more crew leave a frame after the blast.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_nuclear_reactor_outlives_its_killing_blow_and_sends_a_second_crew_round() {
     let mut second_round = 0;
     for seed in 1..=4 {
@@ -1910,6 +1912,7 @@ fn a_nuclear_reactor_outlives_its_killing_blow_and_sends_a_second_crew_round() {
 /// The killing call's IgnoreDefenses becomes NoSurvivor (`0x00441F0B`) and
 /// holds for the second round as well (How_Many_Survivors `0x00451334`).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_ignore_defenses_kill_leaves_a_reactor_no_survivor_in_either_round() {
     for seed in 1..=4 {
         let Some((mut sim, rules, grid, reactor)) = retail_building("NANRCT", seed) else {

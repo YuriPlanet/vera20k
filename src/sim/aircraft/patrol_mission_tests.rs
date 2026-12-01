@@ -168,6 +168,7 @@ impl PatrolHost for Recorder<'_> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn patrol_matches_original_states_calls_and_rng() {
     let rows =
         crate::test_fixture::json("tools/spatial_oracle/aircraft_patrol.json")["mission_patrol"]

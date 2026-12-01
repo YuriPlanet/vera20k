@@ -267,6 +267,7 @@ impl Scene {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn captured_stock_bio_reactor_retains_absorber_cargo_without_publishing_occupant_threat() {
     let Some(mut scene) = Scene::new("") else {
         return;

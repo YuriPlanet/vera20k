@@ -665,6 +665,7 @@ fn frame_mismatch(
 /// moving byte, phase flags, cruise mode, mission, lock, playfield latch and
 /// Begin_Landing's refusal, and the Scenario RNG after the last frame.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn fly_process_matches_native_frames() {
     let oracle: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/fly_process.json",
@@ -857,6 +858,7 @@ fn fly_map_edge_gate_matches_native_rows() {
 /// it. The airfield search's zone calls all ask MovementZone Normal without
 /// bridge resolution, as VERA's does.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn fly_stop_matches_native_rows() {
     use crate::sim::world::fly_orders::FlyStopOrder;
     let oracle: serde_json::Value = serde_json::from_str(crate::test_fixture::text(

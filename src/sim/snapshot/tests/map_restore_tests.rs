@@ -14,6 +14,7 @@ use crate::sim::world::set_next_stable_object_id_for_test;
 use crate::sim::world::unregister_non_entity_object;
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_static_tree_display_survives_load_without_logic_membership() {
     use crate::sim::world::display_layers::DisplayLayer;
 

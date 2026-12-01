@@ -171,6 +171,7 @@ fn strike_rows(payload: &Value) -> impl Iterator<Item = &Value> {
 /// the latch and pending bytes, Ammo, the ordered effects (queries, facings,
 /// shots, Scatters, destinations, Uncloak, draws) and the next Scenario draw.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_attack_state_rows() {
     let payload = oracle();
     let defaults = &payload["defaults"];

@@ -25,6 +25,7 @@ fn expand(root: &str, files: &[(&str, &str)]) -> ExpandedIni {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ini_directives_total_reference_budget_rejects_before_loading_an_oversized_list() {
     // Distinct files: a repeated name is read once per root load.
     let mut root = String::from("[#include]\n");
@@ -57,6 +58,7 @@ fn ini_directives_total_reference_budget_rejects_before_loading_an_oversized_lis
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ini_directives_physical_byte_budget_counts_every_included_file() {
     use crate::map::source::test_support::TestDirectory;
     use crate::rules::retail_sources::select_ini_with_options;
@@ -992,9 +994,8 @@ fn ini_directives_reach_the_existing_ordered_type_processor_and_fixed_art() {
         } else {
             crate::assets::asset_manager::AssetManager::from_loose_root_for_test(dir.path())
         };
-        let (_, _, mut owner) = load_startup_rules(&assets, Default::default(), Default::default())
-            .unwrap()
-            .into_parts();
+        let mut owner =
+            load_startup_rules(&assets, Default::default(), Default::default()).unwrap();
         let mode = select_mode_ini(&assets, Some("mode.ini")).unwrap();
         let loaded = owner
             .load_scenario(

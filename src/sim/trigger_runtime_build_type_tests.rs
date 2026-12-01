@@ -347,6 +347,7 @@ fn building_discovery_updates_last_type_only_after_admission_outside_init() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn build_type_retail_all07_placement_reaches_house_poll_and_eva_once() {
     use crate::map::map_file::MapFile;
     use crate::rules::{

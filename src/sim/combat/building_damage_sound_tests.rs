@@ -469,6 +469,7 @@ fn replay_building_history(corpus: &Value, rules: &RuleSet, history: &Value, typ
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn damage_sound_serial_building_receivers_match_native_health_packets_and_requests() {
     let corpus = corpus();
     let Some(rules) = production_rules(&corpus, None) else {
@@ -484,6 +485,7 @@ fn damage_sound_serial_building_receivers_match_native_health_packets_and_reques
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn damage_sound_registered_reference_controls_match_native_threshold_requests() {
     let corpus = corpus();
     let histories = corpus["threshold_controls"]["histories"]

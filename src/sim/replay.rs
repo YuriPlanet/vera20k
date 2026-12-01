@@ -1969,13 +1969,12 @@ mod tests {
         )
         .unwrap();
         let audio = crate::rules::audio_sources::AudioDefinitions::select(&assets);
-        let (_, _, mut process_rules) = crate::rules::retail_sources::load_startup_rules(
+        let mut process_rules = crate::rules::retail_sources::load_startup_rules(
             &assets,
             std::sync::Arc::clone(audio.sounds()),
             std::sync::Arc::clone(audio.eva()),
         )
-        .unwrap()
-        .into_parts();
+        .unwrap();
         let cold = crate::headless_scenario::load_with_launch_and_ini(
             &root,
             "XMP03T4.MAP",

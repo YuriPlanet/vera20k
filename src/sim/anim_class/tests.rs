@@ -445,6 +445,7 @@ fn next_takes_the_new_start_as_its_value_and_keeps_the_step() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn animation_display_owner_histories_match_native_and_survive_save() {
     use crate::sim::snapshot::GameSnapshot;
     use crate::sim::world::display_layers::DisplayLayer;
@@ -829,6 +830,7 @@ fn damage_fire_fixture_with_offsets(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_health_ratio_corpus_drives_damage_fire_update() {
     for row in crate::sim::health_ratio_fixture::rows() {
         for occupied in [false, true] {
