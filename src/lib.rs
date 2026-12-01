@@ -63,6 +63,11 @@ pub mod audio;
 // The app orchestrator. Public for testing but not intended for direct use.
 pub mod app;
 
+/// Offline PNG contact sheets of movie subtitles, for reviewing issue 5381.
+/// Enabled on native builds that have the GPU renderer; not part of the game.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub mod subtitle_preview;
+
 // Process start-up shared by the desktop binary and the Android cdylib, which
 // has no `main` of its own. The browser starts in `web` instead, and its build
 // has neither the system dialogs nor the spawn-launch result this module uses.

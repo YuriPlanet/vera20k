@@ -288,6 +288,11 @@ pub(crate) struct RetailOptionsProfile {
     /// enabled AI on the local player's own explicit team. Off by default, so
     /// retail's "at least two players" and "more than one team" gates stay.
     pub(crate) solo_skirmish: bool,
+    /// `[VERA] MovieSubtitleOutline=`: draw a one-movie-pixel dark stroke under
+    /// movie subtitles, so dark cue colours and pale text over bright frames
+    /// stay legible. Off by default: retail draws subtitles in one flat colour
+    /// and this option changes that look (`docs/movie-subtitles.md`).
+    pub(crate) movie_subtitle_outline: bool,
     /// `[VERA] CommanderFeedback=`: draw the computer opponents' skirmish
     /// talking-head clips and their subtitles. On by default so a stock
     /// profile shows them; it is a presentation switch only — the house keeps
@@ -510,6 +515,7 @@ impl Default for RetailOptionsProfile {
             autosave_minutes: 0,
             save_compression: false,
             solo_skirmish: false,
+            movie_subtitle_outline: false,
             commander_feedback: true,
             custom_end_game_banner: false,
             custom_end_game_score: false,
@@ -549,7 +555,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 56],
+    pub(crate) vera: [(&'static str, String); 57],
 }
 
 impl RetailOptionsLoad {
@@ -794,8 +800,7 @@ impl RetailOptionsProfile {
             self.smooth_online_menus =
                 vera.read_bool("SmoothOnlineMenus", self.smooth_online_menus);
             self.wide_main_menu = vera.read_bool("WideMainMenu", self.wide_main_menu);
-            self.skirmish_panel_map =
-                vera.read_bool("SkirmishPanelMap", self.skirmish_panel_map);
+            self.skirmish_panel_map = vera.read_bool("SkirmishPanelMap", self.skirmish_panel_map);
             self.vsync = vera.read_bool("VSync", self.vsync);
             self.render_interpolation =
                 vera.read_bool("RenderInterpolation", self.render_interpolation);
@@ -829,6 +834,8 @@ impl RetailOptionsProfile {
                 .clamp(0, 60) as u8;
             self.save_compression = vera.read_bool("SaveCompression", self.save_compression);
             self.solo_skirmish = vera.read_bool("SoloSkirmish", self.solo_skirmish);
+            self.movie_subtitle_outline =
+                vera.read_bool("MovieSubtitleOutline", self.movie_subtitle_outline);
             self.commander_feedback = vera.read_bool("CommanderFeedback", self.commander_feedback);
             self.custom_end_game_banner =
                 vera.read_bool("CustomEndGameBanner", self.custom_end_game_banner);
@@ -1002,6 +1009,10 @@ impl RetailOptionsProfile {
                 ("ShiftQueue", format_bool(self.shift_queue).to_string()),
                 ("ShiftQueueCount", self.shift_queue_count.to_string()),
                 ("SoloSkirmish", format_bool(self.solo_skirmish).to_string()),
+                (
+                    "MovieSubtitleOutline",
+                    format_bool(self.movie_subtitle_outline).to_string(),
+                ),
                 ("AutosaveMinutes", self.autosave_minutes.to_string()),
                 (
                     "SaveCompression",
@@ -2620,6 +2631,30 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let output = String::from_utf8(on.transform_settings(b"[VERA]\n")).unwrap();
         assert!(output.contains("RA2Mode=yes"), "{output}");
         assert!(output.contains("YROriginalStyle=yes"), "{output}");
+    }
+
+    /// The dark subtitle stroke is opt-in: a stock profile leaves retail's
+    /// flat-colour subtitles alone, and a player's choice survives a save.
+    #[test]
+    fn movie_subtitle_outline_defaults_off_and_round_trips() {
+        let default = load_snapshot(
+            &RetailStartupOptions::default(),
+            b"[VERA]\nFullScreen=yes\n",
+        )
+        .retained_profile;
+        assert!(!default.movie_subtitle_outline);
+
+        let on = load_snapshot(
+            &RetailStartupOptions::default(),
+            b"[VERA]\nMovieSubtitleOutline=yes\n",
+        )
+        .retained_profile;
+        assert!(on.movie_subtitle_outline);
+        let output = String::from_utf8(on.transform_settings(b"[VERA]\n")).unwrap();
+        assert!(
+            output.contains("MovieSubtitleOutline=yes"),
+            "the option must be saved under its own key: {output}"
+        );
     }
 
     #[test]
