@@ -432,19 +432,27 @@ touchpad translation.
 
 ## Back key
 
-In a match, BACK is the Escape key: it opens the pause menu, closes a menu that
-is already open, and is the credits roll's Escape where that screen is up. It
-never carries a request into the next match. Outside a match BACK keeps the
-system meaning (leave the page, then the task), so the activity finishes exactly
-as it did before.
+BACK always goes to the game; the activity never finishes the task on it. A
+match takes it as the Escape key: it opens the pause menu and is the credits
+roll's Escape where that screen is up. A shell page takes it as the page's own
+Back — the sidebar's last row — the main menu opens Exit's confirmation, a
+message box answers it as Cancel, a score page leaves as its Continue button
+does, and a movie or the credits roll take their Escape. A page with no Back
+(Launcher Options today) drops it. A press is the frame's own, so nothing
+carries into another page.
 
-`VeraActivity` asks `nativeBackPressed()` from an `OnBackPressedCallback` before
-it finishes: `app::input::android_back` answers true only while a match is up,
-the frame pump turns that press into the Escape edge (`App::android_back_in_game`
-in `src/app/handler.rs`), and the callback falls through to the system when the
-answer is false. The manifest sets `enableOnBackInvokedCallback` so the same
-callback serves the predictive-back gesture on Android 13+; the pump drops a
-press whose match has ended in the meantime.
+`VeraActivity` asks `nativeBackPressed()` from an `OnBackPressedCallback`:
+`app::input::android_back` queues one press for the next frame, and the frame
+pump routes it (`App::android_back` in `src/app/handler.rs`): the Escape edge in
+a match (`App::android_back_in_game`), the page's Back in the shell. The
+manifest sets `enableOnBackInvokedCallback` so the same callback serves the
+predictive-back gesture on Android 13+. In a match the activity keeps the
+system's edge gestures off the game surface (`nativeInMatch`), so a palm or a
+pen stroke along an edge cannot leave the match; menus keep the gesture.
+
+BACK a mouse, pen or touchpad produces is that device's own button, not
+navigation, and Android also raises one for a mouse's right click: the activity
+consumes such a key before the dispatcher sees it.
 
 ## Touch chat
 

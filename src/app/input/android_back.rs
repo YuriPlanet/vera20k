@@ -1,11 +1,12 @@
 //! The Android activity's BACK key.
 //!
-//! The activity asks [`press`] before it finishes the task. A screen that takes
-//! BACK answers true and one request waits for the next event-loop turn, which
-//! routes it (`App::android_back`): the Escape key in a match, the page's own
-//! Back elsewhere. A screen with no Back leaves the press to the system, and a
-//! request that is still waiting when the screen changes is dropped, never
-//! carried into another page.
+//! The activity hands every BACK press here and never finishes the task on one:
+//! [`press`] always takes it and one request waits for the next event-loop turn,
+//! which routes it (`App::android_back`): the Escape key in a match, the page's
+//! own Back elsewhere, and nothing on a screen with no Back (the press is
+//! dropped, not carried anywhere). Only the game's own Exit flow leaves the
+//! task. [`in_match`] tells the activity when the system's edge gestures must
+//! stay off the game surface.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -13,35 +14,31 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// process-wide one.
 #[derive(Default)]
 struct Requests {
-    /// Whether the screen the last pump saw takes BACK at all.
-    consumed: AtomicBool,
+    /// Whether a match is up: the activity keeps the edge gestures off then.
+    in_match: AtomicBool,
     requested: AtomicBool,
 }
 
 impl Requests {
     const fn new() -> Self {
         Self {
-            consumed: AtomicBool::new(false),
+            in_match: AtomicBool::new(false),
             requested: AtomicBool::new(false),
         }
     }
 
-    /// The activity's back press: true when the screen takes it (one press is
-    /// queued for the next event-loop turn), false when the system keeps it and
-    /// the activity finishes.
+    /// The activity's back press: one press is queued for the next event-loop
+    /// turn. Always true — the game answers BACK everywhere, so the activity
+    /// never finishes on its own.
     fn press(&self) -> bool {
-        if !self.consumed.load(Ordering::Acquire) {
-            return false;
-        }
         self.requested.store(true, Ordering::Release);
         true
     }
 
-    /// Record whether the current screen takes BACK; leaving such a screen
-    /// drops a press it never took.
-    fn set_consumed(&self, consumed: bool) {
-        self.consumed.store(consumed, Ordering::Release);
-        if !consumed {
+    /// Record whether a match is up; leaving one drops a press it never took.
+    fn set_in_match(&self, in_match: bool) {
+        self.in_match.store(in_match, Ordering::Release);
+        if !in_match {
             self.requested.store(false, Ordering::Release);
         }
     }
@@ -51,31 +48,22 @@ impl Requests {
         self.requested.swap(false, Ordering::AcqRel)
     }
 
-    /// Whether the screen takes BACK, as of the last pump.
-    fn consumed(&self) -> bool {
-        self.consumed.load(Ordering::Acquire)
+    /// Whether a match is up, as of the last pump.
+    fn in_match(&self) -> bool {
+        self.in_match.load(Ordering::Acquire)
     }
 }
 
 static BACK: Requests = Requests::new();
 
-/// The activity's BACK press: true when the current screen takes it, false when
-/// the system keeps it and the activity finishes.
+/// The activity's BACK press: one press is queued, always taken.
 pub fn press() -> bool {
     BACK.press()
 }
 
-/// Record whether the current screen takes BACK; the next press is taken only
-/// while one does.
-pub fn set_consumed(consumed: bool) {
-    BACK.set_consumed(consumed);
-}
-
-/// Whether a queued press waits, without clearing it: the activity reads this
-/// to keep the system's edge gestures off the game surface only while the
-/// current screen takes BACK.
-pub fn consumed() -> bool {
-    BACK.consumed()
+/// Record whether a match is up; its End drops a press never taken.
+pub fn set_in_match(in_match: bool) {
+    BACK.set_in_match(in_match);
 }
 
 /// One queued press, clearing it.
@@ -83,32 +71,38 @@ pub fn take() -> bool {
     BACK.take()
 }
 
+/// Whether a match is up: the activity keeps the system's edge gestures off the
+/// game surface only then.
+pub fn in_match() -> bool {
+    BACK.in_match()
+}
+
 #[cfg(all(test, tests_app_input_a_c))]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_press_on_a_screen_with_no_back_stays_with_the_system() {
+    fn every_press_is_taken_once() {
         let back = Requests::default();
-        assert!(!back.press(), "the activity finishes as it always did");
-        assert!(!back.take());
-    }
-
-    #[test]
-    fn a_press_on_a_screen_with_back_is_one_move() {
-        let back = Requests::default();
-        back.set_consumed(true);
-        assert!(back.press());
+        assert!(back.press(), "the game answers BACK everywhere");
         assert!(back.take());
         assert!(!back.take(), "one press is one move");
     }
 
     #[test]
-    fn a_press_left_over_when_the_screen_changes_is_dropped() {
+    fn a_press_left_over_when_the_match_ends_is_dropped() {
         let back = Requests::default();
-        back.set_consumed(true);
+        back.set_in_match(true);
         assert!(back.press());
-        back.set_consumed(false);
-        assert!(!back.take(), "never carried into another screen");
+        back.set_in_match(false);
+        assert!(!back.take(), "never carried into the shell");
+    }
+
+    #[test]
+    fn in_match_follows_the_pump() {
+        let back = Requests::default();
+        assert!(!back.in_match());
+        back.set_in_match(true);
+        assert!(back.in_match());
     }
 }

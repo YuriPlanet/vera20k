@@ -956,6 +956,8 @@ impl App {
                 | ScreenPage::Wol
                 | ScreenPage::FullscreenMovie
                 | ScreenPage::CreditsRoll
+                | ScreenPage::Score
+                | ScreenPage::CampaignScore
         )
     }
 
@@ -1105,6 +1107,13 @@ impl App {
             ScreenPage::CreditsRoll => Self::credits_roll_input(
                 &mut state.frontend.credits_roll,
                 crate::app::frontend::credits_roll::CreditsInput::Escape,
+            ),
+            // The score pages leave on their Continue button, which is what
+            // BACK means there too.
+            ScreenPage::Score | ScreenPage::CampaignScore => Self::leave_shell_dialog(
+                state,
+                ShellSlideKind::Score,
+                Self::leave_mission_result_screen,
             ),
             // Launcher Options keeps only its own Back control for now.
             _ => {}
@@ -1843,10 +1852,10 @@ fn pump_android_pointer(app: &mut App, event_loop: &ActiveEventLoop) {
     // side before it finishes the task (`VeraActivity.nativeBackPressed`), and
     // the answer is what this pump last saw. A press the match does not take is
     // dropped rather than carried into the next one.
-    crate::app::input::android_back::set_consumed(
+    crate::app::input::android_back::set_in_match(
         app.state
             .as_ref()
-            .is_some_and(App::android_back_consumes),
+            .is_some_and(|state| state.frontend.screen == GameScreen::InGame),
     );
     if crate::app::input::android_back::take()
         && let Some(state) = app.state.as_mut()

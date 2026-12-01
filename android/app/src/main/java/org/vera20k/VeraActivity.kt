@@ -118,15 +118,17 @@ class VeraActivity : GameActivity() {
             EditorInfo.IME_FLAG_NO_FULLSCREEN,
         )
         super.onCreate(savedInstanceState)
-        // BACK in a match is the Escape key (the pause menu's key). Everywhere
-        // else the activity keeps the system's back and finishes as it always
-        // did, which is why the native answer decides whether to consume it.
-        // The dispatcher covers the key on API 26-32 and the predictive-back
-        // gesture on API 33+ (`enableOnBackInvokedCallback` in the manifest).
+        // BACK always goes to the game: a match takes it as the Escape key (the
+        // pause menu's key), a shell page as its own Back, and a score page as
+        // its Continue. The activity never finishes the task on BACK; the
+        // game's own Exit confirmation does. The dispatcher covers the key on
+        // API 26-32 and the predictive-back gesture on API 33+
+        // (`enableOnBackInvokedCallback` in the manifest).
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
+                    android.util.Log.i("VERA20K", "back: inMatch=${nativeInMatch()}")
                     if (nativeBackPressed()) return
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
@@ -517,6 +519,9 @@ class VeraActivity : GameActivity() {
         val width = view.width
         val height = view.height
         if (width <= 0 || height <= 0) return
+        if (gestureExcluded != excluded) {
+            android.util.Log.i("VERA20K", "gesture exclusion -> $excluded")
+        }
         gestureExcluded = excluded
         view.systemGestureExclusionRects =
             if (excluded) listOf(Rect(0, 0, width, height)) else emptyList()
@@ -525,10 +530,10 @@ class VeraActivity : GameActivity() {
     private val gestureHandler = Handler(Looper.getMainLooper())
     private var gestureExcluded = false
 
-    /** Follows the match state; a screen without BACK keeps the system gesture. */
+    /** Follows the match: only a match keeps the edges excluded. */
     private val gesturePoll = object : Runnable {
         override fun run() {
-            setBackGestureExcluded(nativeBackConsumed())
+            setBackGestureExcluded(nativeInMatch())
             gestureHandler.postDelayed(this, 500)
         }
     }
@@ -607,13 +612,13 @@ class VeraActivity : GameActivity() {
     private external fun nativePencilHold(x: Float, y: Float, eventTime: Long)
 
     /**
-     * BACK, asked before the activity finishes: true when a match takes the
-     * press as its Escape key, false when the system keeps it.
+     * BACK: the game always takes it, so the press is queued for the next frame
+     * and the activity never finishes the task on its own.
      */
     private external fun nativeBackPressed(): Boolean
 
-    /** Whether the current screen takes BACK, for the edge-gesture exclusion. */
-    private external fun nativeBackConsumed(): Boolean
+    /** Whether a match is up, for the edge-gesture exclusion. */
+    private external fun nativeInMatch(): Boolean
 
     private external fun nativeMouseEvent(
         deviceId: Int,

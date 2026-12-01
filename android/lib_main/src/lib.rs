@@ -443,14 +443,14 @@ pub extern "system" fn Java_org_vera20k_VeraActivity_nativeBackPressed(
     jni::sys::jboolean::from(taken)
 }
 
-/// Whether the current screen takes BACK: the activity keeps the system's edge
-/// gestures off the game surface only while it does.
+/// Whether a match is up: the activity keeps the system's edge gestures off the
+/// game surface only then.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_vera20k_VeraActivity_nativeBackConsumed(
+pub extern "system" fn Java_org_vera20k_VeraActivity_nativeInMatch(
     _env: jni::JNIEnv,
     _activity: JObject,
 ) -> jni::sys::jboolean {
-    jni::sys::jboolean::from(vera20k::app::android_back::consumed())
+    jni::sys::jboolean::from(vera20k::app::android_back::in_match())
 }
 
 /// The activity's folder-picker answer: the chosen tree as a `content://` URI,
