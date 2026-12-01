@@ -320,7 +320,9 @@ pub(super) fn ares_settle_starting_construction_yards(
             sim.session.binary_frame(),
             &crate::sim::mission::authority::LiveReadyInputProvider { rules },
         );
-        sim.with_object_placement_scope(|sim| sim.building_enter_idle_mode(id, false, rules));
+        let bracket = sim.object_placement_scope.open();
+        sim.building_enter_idle_mode(id, false, rules);
+        sim.object_placement_scope.close(bracket);
         // The WithConst yard is unlimboed through the starting-object route
         // (`unlimbo_starting_object_near_base`), which — unlike the MCV
         // deploy's `unlimbo_constructed_parent` — leaves the body in

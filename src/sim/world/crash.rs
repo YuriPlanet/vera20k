@@ -265,7 +265,7 @@ impl Simulation {
             .get(id)
             .is_some_and(|entity| entity.category() != EntityCategory::Infantry)
             && crash_spin
-            && !object_placement_scope_active(*self.object_placement_scope_depth)
+            && !object_placement_scope_active(self.object_placement_scope.depth())
         {
             let sideways = self.scenario_rng.next_range_i32_inclusive(0, 0x7FFF_FFFE);
             let sign = self.scenario_rng.next_range_i32_inclusive(0, 1);

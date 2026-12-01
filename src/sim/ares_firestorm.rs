@@ -1378,21 +1378,21 @@ impl Simulation {
                 ) else {
                     continue;
                 };
-                let _ = self.with_object_placement_scope(|sim| {
-                    sim.reveal_constructed_object_at_coord_with_overlay_context(
-                        section,
-                        crate::sim::components::DriveCoord {
-                            x: i32::from(rx).wrapping_mul(256).wrapping_add(128),
-                            y: i32::from(ry).wrapping_mul(256).wrapping_add(128),
-                            z: 0,
-                        },
-                        0,
-                        crate::sim::world::PlacementEvidence::EvaluateMark,
-                        rules,
-                        registry,
-                        effects,
-                    )
-                });
+                let bracket = self.object_placement_scope.open();
+                let _ = self.reveal_constructed_object_at_coord_with_overlay_context(
+                    section,
+                    crate::sim::components::DriveCoord {
+                        x: i32::from(rx).wrapping_mul(256).wrapping_add(128),
+                        y: i32::from(ry).wrapping_mul(256).wrapping_add(128),
+                        z: 0,
+                    },
+                    0,
+                    crate::sim::world::PlacementEvidence::EvaluateMark,
+                    rules,
+                    registry,
+                    effects,
+                );
+                self.object_placement_scope.close(bracket);
                 if let Some(entity) = self.substrate.entities.get_mut(section) {
                     crate::sim::mission::authority::queue_entity_mission_deferred(
                         entity,

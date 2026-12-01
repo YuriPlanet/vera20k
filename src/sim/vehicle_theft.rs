@@ -417,9 +417,11 @@ impl Simulation {
             .get(actor_id)
             .and_then(|actor| actor.seldom.mind_control.controller());
         if let Some(controller) = controller {
-            self.with_object_placement_scope(|sim| {
-                sim.free_unit(controller, actor_id, rules, registry, context.effects());
-            });
+            let placement_bracket = self.object_placement_scope.open();
+            {
+                self.free_unit(controller, actor_id, rules, registry, context.effects());
+            }
+            self.object_placement_scope.close(placement_bracket);
         }
         let owner = self
             .substrate
@@ -475,9 +477,11 @@ impl Simulation {
             }
         }
         if let Some(controller) = controller {
-            self.with_object_placement_scope(|sim| {
-                sim.capture_unit(controller, target_id, rules, registry, context.effects());
-            });
+            let bracket = self.object_placement_scope.open();
+            {
+                self.capture_unit(controller, target_id, rules, registry, context.effects());
+            }
+            self.object_placement_scope.close(bracket);
         }
         let frame = self.session.binary_frame();
         self.substrate.update_spawn_manager(target_id, |manager| {

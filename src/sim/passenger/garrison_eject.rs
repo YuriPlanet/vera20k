@@ -438,7 +438,8 @@ fn eject_garrison_passengers_at_edges(
     };
     // 458092..4581B2 brackets the entire LIFO loop, including Scatter and
     // its live cell callbacks; no-exit removal above does not enter it.
-    sim.with_object_placement_scope(|sim| {
+    let bracket = sim.object_placement_scope.open();
+    {
         for index in (0..initial_count).rev() {
             let Some(pax_id) = live_occupant_at(&sim.substrate.entities, building_id, index) else {
                 continue;
@@ -471,7 +472,8 @@ fn eject_garrison_passengers_at_edges(
                 sim.apply_call_follow_ups(rules, uninit_context.effects());
             }
         }
-    });
+    }
+    sim.object_placement_scope.close(bracket);
     // Wasm module `TransportExited` and `PassengerRemoved` (garrison form)
     // for each placed occupant, outside the placement bracket.
     for (pax_id, inside) in left {

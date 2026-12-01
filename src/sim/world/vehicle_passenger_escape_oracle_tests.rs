@@ -304,7 +304,7 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
             "{name}: Scenario RNG"
         );
         assert!(
-            !object_placement_scope_active(*sim.object_placement_scope_depth),
+            !object_placement_scope_active(sim.object_placement_scope.depth()),
             "{name}: the completed Rust caller balances its placement scope"
         );
         assert_eq!(

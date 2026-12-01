@@ -1121,15 +1121,16 @@ impl Simulation {
         };
         // 0x0062A2F8..0x0062A379: the 0xA8E7AC bracket around Unlimbo.
         let placed = coords.is_some_and(|coords| {
-            self.with_object_placement_scope(|sim| {
-                sim.parasite_unlimbo_owner(
-                    owner,
-                    coords,
-                    round_facing16_to_8(victim_raw),
-                    rules,
-                    effects,
-                )
-            })
+            let bracket = self.object_placement_scope.open();
+            let result = self.parasite_unlimbo_owner(
+                owner,
+                coords,
+                round_facing16_to_8(victim_raw),
+                rules,
+                effects,
+            );
+            self.object_placement_scope.close(bracket);
+            result
         });
         if placed {
             parasite_reselect(

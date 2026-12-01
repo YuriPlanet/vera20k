@@ -113,7 +113,7 @@ impl Simulation {
             &self.interner,
             &self.terrain_objects,
             &self.session,
-            *self.object_placement_scope_depth,
+            self.object_placement_scope.depth(),
             &mut self.scenario_rng,
             &self.team_script_vm,
             self.map.zone_grid.as_ref(),

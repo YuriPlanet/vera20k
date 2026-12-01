@@ -896,7 +896,7 @@ fn mission_factory_unload(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
                 &sim.interner,
-                *sim.object_placement_scope_depth,
+                sim.object_placement_scope.depth(),
                 *sim.buildup_bypass,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),

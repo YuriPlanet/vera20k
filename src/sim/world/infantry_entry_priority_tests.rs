@@ -216,7 +216,7 @@ fn escape_counter_matches_native_cell_list_and_raw_owner_gates() {
             "{input}"
         );
         assert!(
-            !object_placement_scope_active(*sim.object_placement_scope_depth),
+            !object_placement_scope_active(sim.object_placement_scope.depth()),
             "{input}: bracket cleanup"
         );
         for (name, rng) in [

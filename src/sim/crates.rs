@@ -519,17 +519,18 @@ fn validate_and_stamp_candidate_inner(
 ) -> Result<AcceptedCellResult, RuntimeOverlayError> {
     // CrateValidate4A18F0 clears A8E7AC at4A190B, then restores it on
     // both returns. The constructor/Mark below also serves non-crate callers.
-    sim.without_object_placement_scope(|sim| {
+    let suspended = sim.object_placement_scope.suspend();
+    let result = 'placement: {
         let selected = match crate_surface_at(sim.map.resolved_terrain.as_ref(), cell) {
             CrateSurface::Water => rules.water_crate_img.as_deref(),
             CrateSurface::Land => rules.wood_crate_img.as_deref(),
         }
         .and_then(|name| overlay_registry.id_for_name(name));
         let Some(selected_id) = selected else {
-            return Ok(AcceptedCellResult::Ghost);
+            break 'placement Ok(AcceptedCellResult::Ghost);
         };
         if forced_failure != ForcedPostPrecheckFailure::None {
-            return Ok(AcceptedCellResult::Ghost);
+            break 'placement Ok(AcceptedCellResult::Ghost);
         }
         construct_runtime_overlay(
             sim.playfield_bounds(),
@@ -561,7 +562,9 @@ fn validate_and_stamp_candidate_inner(
             selected_id,
             OverlayRecalc::Immediate,
         )
-    })
+    };
+    sim.object_placement_scope.resume(suspended);
+    result
 }
 
 /// Runtime `OverlayClass::OverlayClass @ 0x005FC380` with constructor

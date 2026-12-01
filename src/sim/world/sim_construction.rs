@@ -267,7 +267,7 @@ impl Simulation {
             debug_tools: Default::default(),
             frame_profiling: Forked::new(false),
             frame_profile: Default::default(),
-            object_placement_scope_depth: Forked::new(0),
+            object_placement_scope: Forked::new(Default::default()),
             buildup_bypass: Forked::new(false),
             reflected_warhead: Default::default(),
             ares_made_up_rules: Forked::new(None),

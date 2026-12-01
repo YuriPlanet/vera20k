@@ -224,7 +224,7 @@ impl OverlayMarkHost for BridgeMarkHost<'_, '_> {
     }
 
     fn scenario_init(&self) -> bool {
-        object_placement_scope_active(*self.publication.sim.object_placement_scope_depth)
+        object_placement_scope_active(self.publication.sim.object_placement_scope.depth())
     }
 
     fn next_scenario_raw(&mut self) -> u32 {
