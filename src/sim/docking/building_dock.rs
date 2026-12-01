@@ -1454,6 +1454,7 @@ pub(crate) fn park_pending_entry(
         id,
         Some(cell),
         rules,
+        false,
     );
     call_follow_ups.push(crate::sim::world::CallFollowUp::QueueMission {
         id,

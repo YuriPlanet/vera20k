@@ -785,11 +785,13 @@ pub(crate) fn leave_target_represented(
     Ok(())
 }
 
-/// [`Simulation::assign_destination_represented`] as its caller's last act: the
-/// setter's read-only preflight answers now, and the setter itself is
-/// left for the world caller
-/// ([`crate::sim::world::CallFollowUp::Destination`]), which makes it
-/// right after the call returns.
+/// [`Simulation::assign_destination_represented`], or with `keep_queue`
+/// [`Simulation::assign_destination_keeping_queue`] (vt+0x480 with mode 0,
+/// which keeps NavQueue), as its caller's last act or before the notes it
+/// then leaves: the setter's read-only preflight, which reads no queue mode,
+/// answers now, and the setter itself is left for the world caller
+/// ([`crate::sim::world::CallFollowUp::Destination`]), which makes it right
+/// after the call returns.
 pub(crate) fn leave_destination_represented(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,
@@ -804,6 +806,7 @@ pub(crate) fn leave_destination_represented(
     receiver: u64,
     requested: Option<NavTargetRef>,
     rules: &RuleSet,
+    keep_queue: bool,
 ) -> Result<(), MissionAuthorityError> {
     preflight_represented(
         entities,
@@ -819,7 +822,7 @@ pub(crate) fn leave_destination_represented(
         ConcreteSetterRequest::Destination { requested },
         rules,
     )?;
-    call_follow_ups.destination(receiver, requested);
+    call_follow_ups.destination(receiver, requested, keep_queue);
     Ok(())
 }
 

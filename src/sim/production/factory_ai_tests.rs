@@ -331,6 +331,18 @@ fn ai_limit_holds(f: &Fixture, building: u64) -> bool {
         .is_some()
 }
 
+/// [`abandon_production`] of `building`'s factory with what it leaves
+/// applied, as its world callers do.
+fn abandon(f: &mut Fixture, building: u64) {
+    abandon_production(
+        &mut f.sim.substrate.call_follow_ups,
+        &f.sim.production,
+        FactoryHolder::Building(building),
+        f.owner,
+    );
+    f.sim.apply_call_follow_ups_for_test(&f.rules);
+}
+
 fn ai_limit_visit(f: &mut Fixture, building: u64) {
     factory_ai(
         &mut f.sim,
@@ -581,13 +593,7 @@ fn disable_parallel_ai_queues_serializes_war_factory_production() {
     );
     ai_limit_visit(&mut f, weap_2);
     assert!(!ai_limit_holds(&f, weap_2), "the second factory waits");
-    abandon_production(
-        &mut f.sim,
-        &f.rules,
-        FactoryHolder::Building(weap_1),
-        f.owner,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    abandon(&mut f, weap_1);
     assert!(!ai_limit_holds(&f, weap_1), "the production ended");
     // The abandon clears the standing choice; the house's chooser refills it
     // every 8th frame. The chooser itself is outside this test.
@@ -638,13 +644,7 @@ fn parallel_ai_queues_gate_and_category_forbid_control_a_second_factory() {
     assert!(ai_limit_holds(&f, weap_1));
     assert!(!ai_limit_holds(&f, weap_2), "the category forbids cloning");
 
-    abandon_production(
-        &mut f.sim,
-        &f.rules,
-        FactoryHolder::Building(weap_1),
-        f.owner,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    abandon(&mut f, weap_1);
     f.sim
         .houses
         .get_mut(&f.owner)
@@ -738,13 +738,7 @@ fn ares_serial_ai_queues_free_the_slot_on_removal_and_abandon() {
     ai_limit_visit(&mut f, weap_2);
     assert!(ai_limit_holds(&f, weap_2), "the removal freed the slot");
     assert_eq!(slot(&f), Some(weap_2));
-    abandon_production(
-        &mut f.sim,
-        &f.rules,
-        FactoryHolder::Building(weap_2),
-        f.owner,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    abandon(&mut f, weap_2);
     assert_eq!(slot(&f), None, "the abandon freed the slot");
 }
 
@@ -939,13 +933,7 @@ fn a_shipyard_takes_the_naval_choice_while_the_war_factory_keeps_its_own() {
         Some("SHIP"),
         "the shipyard builds the naval channel"
     );
-    abandon_production(
-        &mut f.sim,
-        &f.rules,
-        FactoryHolder::Building(syrd),
-        f.owner,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    abandon(&mut f, syrd);
     let choices = f.sim.houses[&f.owner].ai_unit_choices();
     assert_eq!(
         choices.get(UnitChoiceKind::NavalUnit),

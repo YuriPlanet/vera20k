@@ -265,6 +265,7 @@ pub(crate) fn foot_enter_grinder(
         id,
         Some(NavTargetRef::object(best)),
         rules,
+        false,
     );
     call_follow_ups.push(crate::sim::world::CallFollowUp::QueueMission {
         id,
@@ -674,6 +675,7 @@ pub(crate) fn foot_enter_bio_reactor(
         id,
         Some(NavTargetRef::object(best)),
         rules,
+        false,
     );
     true
 }
@@ -752,6 +754,7 @@ pub(crate) fn foot_enter_battle_bunker(
         id,
         Some(NavTargetRef::object(best)),
         rules,
+        false,
     );
     call_follow_ups.push(crate::sim::world::CallFollowUp::QueueMission {
         id,

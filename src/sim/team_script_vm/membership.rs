@@ -47,11 +47,15 @@ use super::{
     script_action_at,
 };
 use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::orders::team_member_clear_target;
 use crate::sim::team_script_vm::team_ai::team_calc_center;
 use crate::sim::team_script_vm::team_ai::team_target_xy;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 
 /// `Recruit`'s penalty on a candidate outside the team's group, added to
@@ -365,7 +369,19 @@ impl Simulation {
             return false;
         };
         if let Some(old_team) = self.team_script_vm.member_team.get(&entity_id).copied() {
-            self.team_remove_member(old_team, entity_id, false, rules, frame_effects);
+            team_remove_member(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                old_team,
+                entity_id,
+                false,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         let vm = &mut self.team_script_vm;
         let (recruitable, on_trans_only) = vm
@@ -456,91 +472,105 @@ impl Simulation {
         }
         true
     }
+}
 
-    /// `TeamClass::Remove_Member @ 0x006EA870` of `entity_id` from team
-    /// `team_id` (a no-op for an object not in it): it stops counting
-    /// against the first entry of its type, leaves the list, drops its
-    /// suspended mission, destination and target (`+0xB0`, `+0x5A8`,
-    /// `+0x2B8`) and, active, not falling (`+0x425`), out of limbo and
-    /// unless `no_idle`, enters its idle mode (`vt+0x484(0, 1)`), which an
-    /// object-placement scope skips: `0x006EAA1E` tests `[0x00A8E7AC]` first.
-    /// If no member left is initiated, the head is, and the team loses its
-    /// centre. The team is marked altered.
-    pub(crate) fn team_remove_member(
+/// `TeamClass::Remove_Member @ 0x006EA870` of `entity_id` from team
+/// `team_id` (a no-op for an object not in it): it stops counting
+/// against the first entry of its type, leaves the list, drops its
+/// suspended mission, destination and target (`+0xB0`, `+0x5A8`,
+/// `+0x2B8`) and, active, not falling (`+0x425`), out of limbo and
+/// unless `no_idle`, enters its idle mode (`vt+0x484(0, 1)`), which an
+/// object-placement scope skips: `0x006EAA1E` tests `[0x00A8E7AC]` first.
+/// If no member left is initiated, the head is, and the team loses its
+/// centre. The team is marked altered. The idle entry and the rest after
+/// it are the removal's last acts: left for the caller
+/// ([`crate::sim::world::CallFollowUp::Idle`],
+/// [`crate::sim::world::CallFollowUp::TeamRemoveTail`]), which makes them
+/// right after this returns.
+pub(crate) fn team_remove_member(
+    object_placement_scope_depth: u32,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    session: &ScenarioSession,
+    teams: &mut TeamScriptVm,
+    houses: &Houses,
+    triggers: &mut TriggerRuntime,
+    team_id: u64,
+    entity_id: u64,
+    no_idle: bool,
+) {
+    if teams.member_team.get(&entity_id) != Some(&team_id) {
+        return;
+    }
+    //6EA892..6EA8B5 clears only this Team's Tag and only when the
+    //member has a House that IsControlledByHuman50B730 refuses.
+    if entities
+        .get(entity_id)
+        .and_then(|entity| houses.get(&entity.owner()))
+        .is_some_and(|house| !house.is_controlled_by_human(session.rule_policy()))
+    {
+        triggers.clear_team_member_trigger_tag(team_id, entity_id);
+    }
+    let member_type = entities.get(entity_id).map(member_type_identity);
+    let Some(team) = teams.teams.get(&team_id) else {
+        return;
+    };
+    let slot = teams
+        .task_force_entries(team)
+        .iter()
+        .position(|entry| Some(entry.member_type) == member_type);
+    let other_initiated = team
+        .members
+        .iter()
+        .any(|member| member.id != entity_id && member.initiated);
+    if let Some(team) = teams.teams.get_mut(&team_id)
+        && let Some(slot) = slot
+    {
+        team.slot_counts[slot] = team.slot_counts[slot].wrapping_sub(1);
+    }
+    teams.unlink_member(team_id, entity_id);
+    let idles = entities.get_mut(entity_id).is_some_and(|entity| {
+        entity.mission.clear_suspended();
+        entity.navigation.clear_suspended_nav_com();
+        entity.seldom.suspended_attack_target.clear();
+        entity.lifecycle.object_alive()
+            && !entity.crash.is_crashing()
+            && !entity.lifecycle.in_limbo()
+    });
+    let scoped = object_placement_scope_active(object_placement_scope_depth);
+    if idles && !no_idle && !scoped {
+        call_follow_ups.idle(entity_id);
+    }
+    call_follow_ups.push(crate::sim::world::CallFollowUp::TeamRemoveTail {
+        team: team_id,
+        other_initiated,
+    });
+}
+
+impl Simulation {
+    /// [`team_remove_member`] with what it leaves applied, as its world
+    /// callers do.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn team_remove_member_for_test(
         &mut self,
         team_id: u64,
         entity_id: u64,
         no_idle: bool,
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) {
-        if self.team_script_vm.member_team.get(&entity_id) != Some(&team_id) {
-            return;
-        }
-        //6EA892..6EA8B5 clears only this Team's Tag and only when the
-        //member has a House that IsControlledByHuman50B730 refuses.
-        if self
-            .substrate
-            .entities
-            .get(entity_id)
-            .and_then(|entity| self.houses.get(&entity.owner()))
-            .is_some_and(|house| !house.is_controlled_by_human(self.session.rule_policy()))
-        {
-            self.trigger_runtime
-                .clear_team_member_trigger_tag(team_id, entity_id);
-        }
-        let member_type = self
-            .substrate
-            .entities
-            .get(entity_id)
-            .map(member_type_identity);
-        let vm = &mut self.team_script_vm;
-        let Some(team) = vm.teams.get(&team_id) else {
-            return;
-        };
-        let slot = vm
-            .task_force_entries(team)
-            .iter()
-            .position(|entry| Some(entry.member_type) == member_type);
-        let other_initiated = team
-            .members
-            .iter()
-            .any(|member| member.id != entity_id && member.initiated);
-        if let Some(team) = vm.teams.get_mut(&team_id)
-            && let Some(slot) = slot
-        {
-            team.slot_counts[slot] = team.slot_counts[slot].wrapping_sub(1);
-        }
-        vm.unlink_member(team_id, entity_id);
-        let idles = self
-            .substrate
-            .entities
-            .get_mut(entity_id)
-            .is_some_and(|entity| {
-                entity.mission.clear_suspended();
-                entity.navigation.clear_suspended_nav_com();
-                entity.seldom.suspended_attack_target.clear();
-                entity.lifecycle.object_alive()
-                    && !entity.crash.is_crashing()
-                    && !entity.lifecycle.in_limbo()
-            });
-        if idles && !no_idle && !self.object_placement_scope_active() {
-            crate::sim::world::enter_idle_mode(
-                self,
-                entity_id,
-                rules,
-                Some(rules.overlay_registry()),
-                frame_effects,
-            );
-        }
-        if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
-            if !other_initiated && let Some(head) = team.members.first_mut() {
-                head.initiated = true;
-                team.zone = None;
-            }
-            team.just_altered = true;
-            team.altered = true;
-        }
+        team_remove_member(
+            self.object_placement_scope_depth(),
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.session,
+            &mut self.team_script_vm,
+            &self.houses,
+            &mut self.trigger_runtime,
+            team_id,
+            entity_id,
+            no_idle,
+        );
+        self.apply_call_follow_ups_for_test(rules);
     }
 }
 
@@ -571,7 +601,19 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) {
         if let Some(team_id) = self.team_script_vm.member_team.get(&entity_id).copied() {
-            self.team_remove_member(team_id, entity_id, no_idle, rules, frame_effects);
+            team_remove_member(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                team_id,
+                entity_id,
+                no_idle,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
         }
     }
 
@@ -591,7 +633,19 @@ impl Simulation {
             .and_then(|team| team.members.first())
             .map(|member| member.id)
         {
-            self.team_remove_member(team_id, head, false, rules, frame_effects);
+            team_remove_member(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                team_id,
+                head,
+                false,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
             // The member index and the lists change together, so the head
             // left; a stale head would otherwise stop this loop.
             let vm = &mut self.team_script_vm;

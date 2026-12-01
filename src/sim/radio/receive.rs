@@ -2692,6 +2692,7 @@ fn foot_move_here(
         foot,
         payload.target,
         rules,
+        false,
     );
     // 0x004D91F1..0x004D920D: UpdateTimer (+0xC8) = {Frame, -, 0}. Inside a
     // mission dispatch (Mission_Enter's DOCKING) the MissionClass::AI

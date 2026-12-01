@@ -2207,6 +2207,7 @@ fn infantry_attack_c4(
             id,
             Some(crate::sim::components::NavTargetRef::object(building)),
             rules,
+            false,
         );
     }
     MissionHandlerEvaluation::queue(1, MissionType::Sabotage)
@@ -2297,6 +2298,7 @@ fn infantry_computer_capture(
             id,
             Some(crate::sim::components::NavTargetRef::object(building)),
             rules,
+            false,
         );
         call_follow_ups.push(crate::sim::world::CallFollowUp::AssignMission {
             id,

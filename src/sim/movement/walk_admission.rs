@@ -53,6 +53,8 @@ use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
@@ -587,7 +589,20 @@ impl Simulation {
                 destination,
                 rules,
             )? {
-                self.walk_failed_path_receiver(id, rules, frame_effects)?;
+                walk_failed_path_receiver(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    id,
+                    rules,
+                )?;
                 self.apply_call_follow_ups(rules, frame_effects);
             } else {
                 assign_null_destination(
@@ -854,32 +869,54 @@ impl Simulation {
         }
         Ok(())
     }
+}
 
-    /// Foot4DC030 (Infantry521DD0 prefix, Unit+4F4): Hunt alone clears
-    /// TarCom then calls the class NULL destination setter. Original gamemd.exe
-    /// InfantryClass +4F4 @00521DD0 only queries and discards the locomotor's
-    /// GetClassID afterward; it adds no conversion, RNG or timer writes. The
-    /// setter is the receiver's last act: left for the caller
-    /// ([`crate::sim::world::CallFollowUp::NullDestination`]), which makes it
-    /// right after this returns.
-    pub(super) fn walk_failed_path_receiver(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("retired Walk failed-path receiver")?;
-        if actor.mission.effective().raw() == 15 {
-            self.assign_target_represented(id, None, rules, frame_effects)
-                .map_err(|error| format!("{error:?}"))?;
-            self.substrate.call_follow_ups.null_destination(id);
-        }
-        Ok(())
+/// Foot4DC030 (Infantry521DD0 prefix, Unit+4F4): Hunt alone clears
+/// TarCom then calls the class NULL destination setter. Original gamemd.exe
+/// InfantryClass +4F4 @00521DD0 only queries and discards the locomotor's
+/// GetClassID afterward; it adds no conversion, RNG or timer writes.
+/// Both setters are the receiver's last acts: left for the caller
+/// ([`crate::sim::world::CallFollowUp::Target`], whose preflight answers
+/// here, then [`crate::sim::world::CallFollowUp::NullDestination`]),
+/// which makes them right after this returns.
+pub(super) fn walk_failed_path_receiver(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> Result<(), String> {
+    let actor = entities
+        .get(id)
+        .ok_or("retired Walk failed-path receiver")?;
+    if actor.mission.effective().raw() == 15 {
+        crate::sim::mission::authority::leave_target_represented(
+            entities,
+            &mut *call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            terrain,
+            overlays,
+            id,
+            None,
+            rules,
+            false,
+        )
+        .map_err(|error| format!("{error:?}"))?;
+        call_follow_ups.null_destination(id);
     }
+    Ok(())
 }
 
 /// Original gamemd.exe InfantryClass +4F8 @00521EB0 / Unit41C080.
