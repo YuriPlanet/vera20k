@@ -607,7 +607,7 @@ pub(crate) fn can_load(
     // sender's Size= within SizeLimit= it answers ROGER; otherwise the later
     // arms decide (`0x0043C4F8`). `tunnel` is `None` without Ares.
     if let Some(tunnel) = tunnel {
-        if let Some(manager) = unit.capture_manager.as_ref()
+        if let Some(manager) = unit.capture_manager()
             && (manager.has_any() || unit.seldom.mind_control.is_mind_controlled())
         {
             return CanLoad::Answer(RadioResponse::Negatory);
@@ -629,8 +629,7 @@ pub(crate) fn can_load(
         };
         if class_refused
             || unit
-                .capture_manager
-                .as_ref()
+                .capture_manager()
                 .is_some_and(|manager| manager.has_any())
         {
             return CanLoad::Answer(RadioResponse::Negatory);
@@ -687,8 +686,7 @@ pub(crate) fn can_load(
         // only captives/mind-controlled are refused. On the RA2 profile drop
         // the Ammo==0 refusal. YR keeps the finite-count contract unchanged.
         let refused = unit
-            .capture_manager
-            .as_ref()
+            .capture_manager()
             .is_some_and(|manager| manager.has_any())
             || unit.seldom.mind_control.is_mind_controlled()
             || (!rules.ra2() && building.ammo().map_or(0, |ammo| ammo.current()) == 0);
@@ -704,8 +702,7 @@ pub(crate) fn can_load(
     // refused just as they are at the Hospital.
     if building_type.armory() && unit.category() == EntityCategory::Infantry {
         let refused = unit
-            .capture_manager
-            .as_ref()
+            .capture_manager()
             .is_some_and(|manager| manager.has_any())
             || unit.seldom.mind_control.is_mind_controlled()
             || crate::sim::docking::armory::promotions_remaining(building) <= 0;
@@ -1777,8 +1774,7 @@ pub(crate) fn unit_can_enter_radio(
         || passenger.seldom.mind_control.is_mind_controlled()
         || passenger.parasite.eater().is_some()
         || passenger
-            .capture_manager
-            .as_ref()
+            .capture_manager()
             .is_some_and(|manager| manager.has_any())
     {
         return RadioResponse::None;
@@ -1931,10 +1927,7 @@ fn unit_prepare_to_dock(
 /// current), queues Harvest and commences it when ready.
 fn unit_run_away(sim: &mut Simulation, unit: u64, rules: &RuleSet, effects: &mut FrameEffects<'_>) {
     let latched_harvester = sim.substrate.entities.get(unit).is_some_and(|entity| {
-        entity
-            .miner
-            .as_ref()
-            .is_some_and(|miner| miner.unload_active())
+        entity.miner().is_some_and(|miner| miner.unload_active())
             && sim
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.harvester || object.weeder)

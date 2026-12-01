@@ -155,8 +155,7 @@ fn scene(recruitable: bool, tagged: bool) -> Option<Scene> {
         .entities()
         .get(master)
         .unwrap()
-        .slave_manager
-        .as_ref()
+        .slave_manager()
         .unwrap()
         .nodes()
         .iter()
@@ -327,7 +326,7 @@ impl Scene {
             self.sim
                 .entities()
                 .get(self.master)
-                .is_none_or(|master| master.slave_manager.is_none())
+                .is_none_or(|master| master.slave_manager().is_none())
         );
         for id in self.slaves {
             assert_eq!(

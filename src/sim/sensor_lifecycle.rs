@@ -1218,15 +1218,8 @@ mod tests {
         // observable from the resident callbacks alone.
         sim.fog.mark_visible_for_owner(soviet, 40, 30);
         for id in [older, newer] {
-            let cloak = sim
-                .substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .cloak
-                .as_mut()
-                .unwrap();
-            cloak.set_state_for_test(0);
+            sim.substrate
+                .update_cloak(id, |cloak| cloak.set_state_for_test(0));
         }
 
         let added =
@@ -1241,8 +1234,7 @@ mod tests {
                 .entities
                 .get(newer)
                 .unwrap()
-                .cloak
-                .as_ref()
+                .cloak()
                 .unwrap()
                 .state(),
             0,
@@ -1254,15 +1246,8 @@ mod tests {
         );
 
         for id in [older, newer] {
-            let cloak = sim
-                .substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .cloak
-                .as_mut()
-                .unwrap();
-            cloak.set_state_for_test(0);
+            sim.substrate
+                .update_cloak(id, |cloak| cloak.set_state_for_test(0));
         }
         let removed = resident_callbacks(|| {
             sim.apply_unit_sensor_remove(detector, (40, 30), 1, &rules, None)
@@ -1357,8 +1342,7 @@ mod tests {
                 .entities
                 .get(1)
                 .unwrap()
-                .cloak
-                .as_ref()
+                .cloak()
                 .unwrap()
                 .state(),
             0
@@ -1381,8 +1365,7 @@ mod tests {
                 .entities
                 .get(inside)
                 .unwrap()
-                .cloak
-                .as_ref()
+                .cloak()
                 .unwrap()
                 .state(),
             0

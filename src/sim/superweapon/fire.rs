@@ -1355,8 +1355,7 @@ fn launch(
         }
         SuperWeaponKind::SonarPulse => {
             super::sonar_pulse::launch(
-                &sim.substrate.occupancy,
-                &mut sim.substrate.entities,
+                &mut sim.substrate,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.house_alliances,

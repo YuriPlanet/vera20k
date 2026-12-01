@@ -2328,6 +2328,11 @@ impl Simulation {
         ge.seldom.kill_record.reset_constructed();
 
         substrate.entities.insert(ge);
+        substrate.import_capture_manager_cache(stable_id);
+        substrate.import_spawn_manager_cache(stable_id);
+        substrate.import_slave_manager_cache(stable_id);
+        substrate.import_cloak_cache(stable_id);
+        substrate.import_miner_cache(stable_id);
         // Phobos TechnoExt::InitializeState, hook 0x006F42F7: every Foot
         // requests the owner's existing tech-tree tail for Aux/NegTechnos.
         #[cfg(feature = "phobos")]
@@ -2359,7 +2364,7 @@ impl Simulation {
             .substrate
             .entities
             .get(stable_id)
-            .and_then(|entity| entity.spawn_manager.as_ref())
+            .and_then(|entity| entity.spawn_manager())
             .map(|manager| {
                 manager
                     .slots()
@@ -2370,9 +2375,7 @@ impl Simulation {
             .unwrap_or_default();
         let slave_children = self
             .substrate
-            .entities
-            .get(stable_id)
-            .and_then(|entity| entity.slave_manager.as_ref())
+            .slave_manager(stable_id)
             .map(|manager| manager.slaves().collect::<Vec<_>>())
             .unwrap_or_default();
         // Factory cancel and rejected constructors invoke the same scalar
@@ -2895,13 +2898,7 @@ impl Simulation {
         // Only UnitClass owns the direct Unlimbo state write, and it tests the
         // copied runtime Cloakable byte rather than rank-granted CLOAK.
         let fully_cloaked = category == EntityCategory::Unit && intrinsic_cloak && !in_playfield;
-        if let Some(entity) = substrate.entities.get_mut(stable_id) {
-            crate::sim::cloak_disguise::CloakRuntime::install(
-                &mut entity.cloak,
-                frame,
-                fully_cloaked,
-            );
-        }
+        substrate.install_cloak_state(stable_id, frame, fully_cloaked);
     }
 }
 

@@ -6,6 +6,28 @@ use crate::sim::projectile::{
 };
 use crate::sim::world::rng_state;
 
+#[test]
+fn sparse_airstrike_state_avoids_default_storage_and_roundtrips() {
+    let mut state = crate::util::sparse::Sparse::<AirstrikeState>::default();
+    assert!(!state.is_stored());
+    assert_eq!(
+        crate::util::save_codec::serialize(&state).unwrap(),
+        crate::util::save_codec::serialize(&AirstrikeState::default()).unwrap()
+    );
+    state.set_test_link(Some(7));
+    assert!(state.is_stored());
+    let bytes = crate::util::save_codec::serialize(&state).unwrap();
+    let loaded: crate::util::sparse::Sparse<AirstrikeState> =
+        crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(*loaded, *state);
+    assert!(loaded.links_to(7));
+    assert_eq!(
+        crate::util::save_codec::layout::describe::<crate::util::sparse::Sparse<AirstrikeState>>()
+            .unwrap(),
+        crate::util::save_codec::layout::describe::<AirstrikeState>().unwrap()
+    );
+}
+
 struct Fixture {
     sim: Simulation,
     rules: RuleSet,
@@ -125,20 +147,17 @@ fn retail_boris_building_attack_enters_designation_pose_and_starts_sortie() {
         .unwrap()
         .health
         .current();
-    assert!(
-        (f.sim.apply_command_with_overlays(
-            crate::sim::command::CommandSender::Player(None),
-            "Americans",
-            &crate::sim::command::Command::Attack {
-                attacker_id: f.boris,
-                target_id: f.target,
-            },
-            &f.rules,
-            None,
-            &mut FrameEffects::default(),
-        ))
-        .is_ok()
-    );
+    assert!((f.sim.apply_command_with_overlays(
+        crate::sim::command::CommandSender::Player(None),
+        "Americans",
+        &crate::sim::command::Command::Attack {
+            attacker_id: f.boris,
+            target_id: f.target,
+        },
+        &f.rules,
+        None,
+        &mut FrameEffects::default(),
+    )).is_ok());
     f.sim.advance_tick(&[], Some(&f.rules), None, None, 67);
     let boris = f.sim.substrate.entities.get(f.boris).unwrap();
     // Original Infantry52083E..5208FE requests SecondaryFire on the first
@@ -539,14 +558,14 @@ fn snapshot_preserves_cancelled_sortie_and_rejects_unresolved_manager_references
     let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
     loaded.restore_after_snapshot_load().unwrap();
     assert_eq!(
-        loaded
+        *loaded
             .substrate
             .entities
             .get(f.boris)
             .unwrap()
             .seldom
             .airstrike,
-        before
+        *before
     );
     let m = loaded.substrate.airstrike_manager(f.boris).unwrap();
     assert!(m.busy);

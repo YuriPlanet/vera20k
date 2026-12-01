@@ -3460,7 +3460,7 @@ fn represented_infantry_controllability_gates_match_native_hut_clicks() {
                 ));
         }
         if gates["slave_owner"] == true {
-            sim.entity_mut_for_test(engineer).unwrap().seldom.slave =
+            *sim.entity_mut_for_test(engineer).unwrap().seldom.slave =
                 crate::sim::slave_manager::SlaveLink::for_test(Some(hover.stable_id), vec![]);
         }
         if let Some(native_slots) = gates["spawn_slots"].as_array() {
@@ -3491,8 +3491,11 @@ fn represented_infantry_controllability_gates_match_native_hut_clicks() {
                 ));
             }
             let spawn_type = sim.intern("ENGINEER");
-            sim.entity_mut_for_test(engineer).unwrap().spawn_manager =
-                Some(Box::new(SpawnManagerState::for_test(spawn_type, slots)));
+            sim.entity_mut_for_test(engineer)
+                .unwrap()
+                .set_spawn_manager_for_test(Box::new(SpawnManagerState::for_test(
+                    spawn_type, slots,
+                )));
         }
         let before = sim.state_hash();
         let actor = serde_json::to_value(sim.entities().get(engineer).unwrap()).unwrap();

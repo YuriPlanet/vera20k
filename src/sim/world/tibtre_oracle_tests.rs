@@ -555,8 +555,7 @@ fn tibtre_spawned_ore_grows_is_harvested_and_reaches_refinery_credits() {
             .entities
             .get(s.miner)
             .unwrap()
-            .miner
-            .as_ref()
+            .miner()
             .unwrap()
             .cargo()
             .is_empty()
@@ -570,8 +569,7 @@ fn tibtre_spawned_ore_grows_is_harvested_and_reaches_refinery_credits() {
             .entities
             .get(s.miner)
             .unwrap()
-            .miner
-            .as_ref()
+            .miner()
             .unwrap()
             .cargo()
             .is_empty(),

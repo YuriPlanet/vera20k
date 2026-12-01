@@ -186,14 +186,10 @@ fn ares_powered_by_power_loss_updates_team_selection_and_slaves() {
         },
         Some(&rules),
     ));
-    let entity = sim.substrate.entities.get_mut(drone).unwrap();
-    entity.slave_manager = Some(Box::new(crate::sim::slave_manager::SlaveManager::new(
-        slave_type,
-        std::iter::empty(),
-        10,
-        10,
-        30,
-    )));
+    sim.substrate.install_slave_manager_record(
+        drone,
+        crate::sim::slave_manager::SlaveManager::new(slave_type, std::iter::empty(), 10, 10, 30),
+    );
     sim.substrate
         .entities
         .get_mut(pwr)
@@ -207,7 +203,7 @@ fn ares_powered_by_power_loss_updates_team_selection_and_slaves() {
         "reselected after Deactivate"
     );
     assert!(sim.team_script_vm.team_for_member(drone).is_none());
-    let timer = entity.slave_manager.as_ref().unwrap().ai_timer();
+    let timer = entity.slave_manager().unwrap().ai_timer();
     assert_eq!((timer.start_frame(), timer.duration()), (-1, 10));
     use crate::sim::world::LifecycleOutput::{FollowReleased, ObjectSelected};
     assert_eq!(
@@ -246,6 +242,6 @@ fn ares_powered_by_power_loss_updates_team_selection_and_slaves() {
     visit(&mut sim, &rules, drone, 45);
     let entity = sim.substrate.entities.get(drone).unwrap();
     assert!(!entity.deactivated.is_offline());
-    let timer = entity.slave_manager.as_ref().unwrap().ai_timer();
+    let timer = entity.slave_manager().unwrap().ai_timer();
     assert_eq!((timer.start_frame(), timer.duration()), (45, 10));
 }

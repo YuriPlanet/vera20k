@@ -3893,7 +3893,7 @@ mod tests {
             entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Jumpjet));
             let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
             cloak.set_state_for_test(row["input"]["cloak"].as_i64().unwrap_or(0) as i32);
-            entity.cloak = Some(Box::new(cloak));
+            entity.set_cloak_for_test(Some(Box::new(cloak)));
             if row["input"]["sinking"].as_bool().unwrap_or(false) {
                 continue;
             }
@@ -3965,7 +3965,7 @@ mod tests {
         entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
         let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
         cloak.set_state_for_test(1);
-        entity.cloak = Some(Box::new(cloak));
+        entity.set_cloak_for_test(Some(Box::new(cloak)));
         assert!(!native_shadow_caller_eligible(
             &ObjectRecord::of_test(&entity),
             false,

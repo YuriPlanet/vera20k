@@ -571,7 +571,7 @@ fn gsi_17_03_reference_fixture() -> (Simulation, Gsi1703Ids) {
     manager.set_current_target_for_test(Some(TargetKind::Entity(target)));
     manager.set_queued_target_for_test(Some(TargetKind::Entity(target)));
     manager.set_mode_for_test(SpawnManagerMode::Launching);
-    parent_entity.spawn_manager = Some(Box::new(manager));
+    parent_entity.install_spawn_manager(Box::new(manager));
     sim.substrate.entities.insert(parent_entity);
 
     let mut child_entity = GameEntity::test_default(child, "HORNET", "AMERICANS", 2, 1);
@@ -632,8 +632,7 @@ fn gsi_17_03_each_spawn_and_projectile_pointer_role_must_resolve_atomically() {
                     .entities
                     .get_mut(ids.parent)
                     .unwrap()
-                    .spawn_manager
-                    .as_mut()
+                    .spawn_manager_mut_for_test()
                     .unwrap()
                     .slots_mut_for_test()[0]
                     .set_spawn_for_test(Some(9_999));
@@ -644,8 +643,7 @@ fn gsi_17_03_each_spawn_and_projectile_pointer_role_must_resolve_atomically() {
                     .entities
                     .get_mut(ids.parent)
                     .unwrap()
-                    .spawn_manager
-                    .as_mut()
+                    .spawn_manager_mut_for_test()
                     .unwrap()
                     .set_current_target_for_test(Some(crate::sim::combat::TargetKind::Entity(
                         9_999,
@@ -657,8 +655,7 @@ fn gsi_17_03_each_spawn_and_projectile_pointer_role_must_resolve_atomically() {
                     .entities
                     .get_mut(ids.parent)
                     .unwrap()
-                    .spawn_manager
-                    .as_mut()
+                    .spawn_manager_mut_for_test()
                     .unwrap()
                     .set_queued_target_for_test(Some(crate::sim::combat::TargetKind::Entity(
                         9_999,
@@ -735,8 +732,7 @@ fn gsi_17_03_null_and_cell_reference_forms_need_no_object_identity() {
         .entities
         .get_mut(ids.parent)
         .unwrap()
-        .spawn_manager
-        .as_mut()
+        .spawn_manager_mut_for_test()
         .unwrap();
     for slot in manager.slots_mut_for_test() {
         slot.set_spawn_for_test(None);
@@ -1187,8 +1183,7 @@ fn gsi_17_03_repeated_aliases_do_not_imply_reciprocal_spawn_ownership() {
             .entities
             .get(ids.parent)
             .unwrap()
-            .spawn_manager
-            .as_ref()
+            .spawn_manager()
             .unwrap()
             .slots()
             .iter()

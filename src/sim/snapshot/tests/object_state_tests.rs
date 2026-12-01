@@ -509,11 +509,11 @@ fn native_tiberium_cargo_identity_roundtrips_and_changes_miner_and_slave_hashes(
             value: 25,
         }];
         if slave {
-            entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
+            *entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
         } else {
             let mut miner = Miner::new(MinerKind::War, &MinerConfig::default(), 40);
             miner.set_cargo_for_test(cargo);
-            entity.miner = Some(Box::new(miner));
+            entity.install_miner(Box::new(miner));
         }
         sim.substrate.entities.insert(entity);
         // Native loading resets Scenario RNG to Seed(0). Keep that
@@ -527,15 +527,17 @@ fn native_tiberium_cargo_identity_roundtrips_and_changes_miner_and_slave_hashes(
         let mut cargo = if slave {
             entity.seldom.slave.cargo().to_vec()
         } else {
-            entity.miner.as_ref().unwrap().cargo().to_vec()
+            entity.miner().unwrap().cargo().to_vec()
         };
         assert_eq!(cargo[0].tiberium_type, TiberiumTypeId(2));
         // Same presentation/value/amount; only the native slot differs.
         cargo[0].tiberium_type = TiberiumTypeId(0);
         if slave {
-            entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
+            *entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
         } else {
-            entity.miner.as_mut().unwrap().set_cargo_for_test(cargo);
+            restored
+                .substrate
+                .update_miner(1, |record| record.set_cargo_for_test(cargo));
         }
         assert_ne!(restored.state_hash(), hash, "slave={slave}");
     }
@@ -549,7 +551,7 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
         crate::sim::game_entity::GameEntity::test_default(1, "SMIN", "Americans", 4, 5);
     parent.set_techno_ctor_random_word_for_test(0x1111);
     let slav = sim.intern("SLAV");
-    parent.slave_manager = Some(Box::new(SlaveManager::new(
+    parent.install_slave_manager(Box::new(SlaveManager::new(
         slav,
         [Some(2), Some(3)],
         500,
@@ -570,7 +572,7 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
             })
             .into_iter()
             .collect();
-        slave.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(Some(1), cargo);
+        *slave.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(Some(1), cargo);
         sim.substrate.entities.insert(slave);
     }
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
@@ -581,8 +583,8 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
     let restored = GameSnapshot::load(&bytes).unwrap().sim;
     assert_eq!(restored.scenario_rng.logical_state(), source_rng);
     assert_eq!(
-        restored.substrate.entities.get(1).unwrap().slave_manager,
-        sim.substrate.entities.get(1).unwrap().slave_manager
+        restored.substrate.entities.get(1).unwrap().slave_manager(),
+        sim.substrate.entities.get(1).unwrap().slave_manager()
     );
     for (stable_id, word) in [(2, 0x2222), (3, 0x3333)] {
         let slave = restored.substrate.entities.get(stable_id).unwrap();
@@ -604,37 +606,25 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
     assert_eq!(restored.state_hash(), source_hash);
 
     let mut changed_node = GameSnapshot::load(&bytes).unwrap().sim;
-    let manager = changed_node
-        .substrate
-        .entities
-        .get_mut(1)
-        .unwrap()
-        .slave_manager
-        .as_mut()
-        .unwrap();
-    let mut nodes = manager.nodes().to_vec();
-    nodes[0].set_state_for_test(SlaveState::Scanning);
-    let timer = manager.ai_timer();
-    manager.set_for_test(ManagerState::Ready, 0, nodes, timer);
+    changed_node.substrate.update_slave_manager(1, |manager| {
+        let mut nodes = manager.nodes().to_vec();
+        nodes[0].set_state_for_test(SlaveState::Scanning);
+        let timer = manager.ai_timer();
+        manager.set_for_test(ManagerState::Ready, 0, nodes, timer);
+    });
     assert_ne!(changed_node.state_hash(), source_hash);
 
     let mut changed_order = GameSnapshot::load(&bytes).unwrap().sim;
-    let manager = changed_order
-        .substrate
-        .entities
-        .get_mut(1)
-        .unwrap()
-        .slave_manager
-        .as_mut()
-        .unwrap();
-    let mut nodes: Vec<SlaveNode> = manager.nodes().to_vec();
-    nodes.reverse();
-    let timer = manager.ai_timer();
-    manager.set_for_test(ManagerState::Ready, 0, nodes, timer);
+    changed_order.substrate.update_slave_manager(1, |manager| {
+        let mut nodes: Vec<SlaveNode> = manager.nodes().to_vec();
+        nodes.reverse();
+        let timer = manager.ai_timer();
+        manager.set_for_test(ManagerState::Ready, 0, nodes, timer);
+    });
     assert_ne!(changed_order.state_hash(), source_hash);
 
     let mut changed_owner = restored;
-    changed_owner
+    *changed_owner
         .substrate
         .entities
         .get_mut(2)
@@ -1393,7 +1383,7 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         .ai_sell_repair
         .set_was_attacked_by_enemy_for_test(true);
     aircraft.seldom.damage_smoke_system_id.set_for_test(Some(2));
-    aircraft.capture_manager = Some(Box::new(
+    aircraft.install_capture_manager(Box::new(
         crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(3, false, &[3, 4]),
     ));
     aircraft.building.pending_c4_detonation.set_for_test(Some(
@@ -1587,8 +1577,7 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         .entities
         .get_mut(entity_id)
         .unwrap()
-        .capture_manager
-        .as_mut()
+        .capture_manager_mut()
         .unwrap()
         .reverse_nodes_for_test();
     assert_ne!(sim.state_hash(), expected_hash, "MCNode order is hashed");
@@ -1596,8 +1585,7 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         .entities
         .get_mut(entity_id)
         .unwrap()
-        .capture_manager
-        .as_mut()
+        .capture_manager_mut()
         .unwrap()
         .reverse_nodes_for_test();
 
@@ -1627,8 +1615,7 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
     );
     assert_eq!(
         entity
-            .capture_manager
-            .as_ref()
+            .capture_manager()
             .map(|manager| manager.victims().collect::<Vec<_>>()),
         Some(vec![3, 4])
     );

@@ -161,8 +161,7 @@ fn retail_crush_releases_captives_before_destroyed_tag_changes_house() {
         .entities
         .get(controller)
         .unwrap()
-        .capture_manager
-        .as_ref()
+        .capture_manager()
         .unwrap();
     assert_eq!(manager.victims().collect::<Vec<_>>(), [captive]);
     assert_eq!(manager.original_owner(captive), Some(original_owner));
@@ -281,7 +280,7 @@ fn retail_crush_releases_captives_before_destroyed_tag_changes_house() {
                     controller.health.current() > 0,
                     "crushing retires without a fatal HP store"
                 );
-                assert_eq!(controller.capture_manager.as_ref().unwrap().count(), 0);
+                assert_eq!(controller.capture_manager().unwrap().count(), 0);
             }
             assert!(
                 sim.anim(ring).is_none(),

@@ -193,14 +193,14 @@ impl HudFacts {
                         .map(|weapon| weapon.range_leptons),
                     )
                 }),
-            capture_links: if entity.capture_manager.is_some() {
+            capture_links: if entity.capture_manager().is_some() {
                 sim.capture_link_coordinates(id, rules)
             } else if rules.npatch_fixes() && entity.passenger_role().cargo().is_some() {
                 sim.selected_capture_link_coordinates(id, rules)
             } else {
                 Vec::new()
             },
-            bomb: entity.bomb.is_some().then(|| HudBomb {
+            bomb: entity.bomb().is_some().then(|| HudBomb {
                 seen_by_observer: at
                     .observer_id
                     .is_some_and(|viewer| sim.bomb_seen_by(id, viewer)),
@@ -684,8 +684,13 @@ pub(crate) fn module_status_anchor(
     player: Option<crate::sim::intern::InternedId>,
     ignore_visibility: bool,
 ) -> Option<(f32, f32)> {
-    if entity.sinking.is_active() || entity.passenger_role.is_inside_transport() || entity.in_tube
-        || entity.place.structure.is_some_and(|art| art.invisible_in_game)
+    if entity.sinking.is_active()
+        || entity.passenger_role.is_inside_transport()
+        || entity.in_tube
+        || entity
+            .place
+            .structure
+            .is_some_and(|art| art.invisible_in_game)
     {
         return None;
     }
@@ -714,7 +719,9 @@ pub(crate) fn module_status_anchor(
     if entity.seen.disguised_to_observer && object.is_none() {
         return None;
     }
-    if object.is_some_and(|object| EntityCategory::from(object.category) == EntityCategory::Structure) {
+    if object
+        .is_some_and(|object| EntityCategory::from(object.category) == EntityCategory::Structure)
+    {
         return Some(BuildingBarGeometry::new(rules?, object?).first_pip(sx, sy));
     }
     let delta = object.map_or(0.0, |object| object.pixel_selection_bracket_delta as f32);
@@ -2947,7 +2954,7 @@ fn scale_pip_rows(
     //Valid InitManagers creates the owner. An absent/broken manager is not
     //inferred to be an empty pool; suppress that invalid-state row safely.
     if object.spawns_number > 0
-        && let Some(manager) = entity.spawn_manager.as_ref()
+        && let Some(manager) = entity.spawn_manager()
     {
         let docked = manager.count_docked_spawns();
         pips.extend(
@@ -3109,7 +3116,7 @@ fn scale_pip_rows(
         //the manager's retained admission capacity.
         let maximum = object.pip_max(rules);
         let slots = usize::try_from(maximum).unwrap_or(0).min(PIP_ROW_LIMIT);
-        let manager = entity.capture_manager.as_ref();
+        let manager = entity.capture_manager();
         // Phobos `GetControlledCount` may sum `MindControlSize=` instead of
         // the node count; the fill and overload read that effective count.
         let effective = sim.capture_effective_count(entity.stable_id(), rules);

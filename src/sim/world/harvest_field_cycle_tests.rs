@@ -30,7 +30,7 @@ fn frame(s: &mut Scene) -> Sample {
     s.sim
         .advance_tick(&[], Some(&s.rules), grid.as_deref(), Some(registry()), 67);
     let miner = s.sim.substrate.entities.get(s.miner).unwrap();
-    let state = miner.miner.as_ref().unwrap();
+    let state = miner.miner().unwrap();
     Sample {
         cell: (miner.position.rx(), miner.position.ry()),
         state: miner.miner_state(),
@@ -264,7 +264,7 @@ fn retail_war_miner_area_guard_returns_to_harvesting() {
             s.sim
                 .advance_tick(&[], Some(&s.rules), grid.as_deref(), Some(&registry), 67);
             let miner = s.sim.entities().get(s.miner).unwrap();
-            if !miner.miner.as_ref().unwrap().cargo().is_empty() {
+            if !miner.miner().unwrap().cargo().is_empty() {
                 assert_eq!(miner.mission.current().known(), Some(MissionType::Harvest));
                 assert_eq!((miner.position.rx(), miner.position.ry()), ore_cell);
                 harvested = true;
@@ -353,8 +353,7 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
                     .entities
                     .get(s.miner)
                     .unwrap()
-                    .miner
-                    .as_ref()
+                    .miner()
                     .unwrap()
                     .cargo()
                     .is_empty()
@@ -368,8 +367,7 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
             .entities
             .get(s.miner)
             .unwrap()
-            .miner
-            .as_ref()
+            .miner()
             .unwrap()
             .cargo()
             .len();
@@ -418,7 +416,7 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
             let miner = s.sim.substrate.entities.get(s.miner).unwrap();
             if miner.mission.current().known() == Some(MissionType::Attack) {
                 assert_eq!(
-                    miner.miner.as_ref().unwrap().cargo().len(),
+                    miner.miner().unwrap().cargo().len(),
                     bales,
                     "Attack does not harvest"
                 );
@@ -428,7 +426,7 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
                     "Attack leaves the field alone"
                 );
                 assert!(
-                    !miner.miner.as_ref().unwrap().harvesting(),
+                    !miner.miner().unwrap().harvesting(),
                     "Unit AI clears OREGATH before fire"
                 );
             } else if !s.sim.substrate.entities.contains(victim) {
@@ -466,8 +464,7 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
                     .entities
                     .get(s.miner)
                     .unwrap()
-                    .miner
-                    .as_ref()
+                    .miner()
                     .unwrap()
                     .cargo()
                     .len()

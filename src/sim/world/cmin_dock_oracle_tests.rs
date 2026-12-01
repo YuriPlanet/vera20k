@@ -937,18 +937,25 @@ fn teleport_warp_matches_the_original_process() {
 
 /// Full cargo for the return states; state 0 starts empty, as the fixture.
 fn fill(s: &mut Scene, status: u64) {
-    let entity = s.sim.substrate.entities.get_mut(s.miner).unwrap();
-    let miner = entity.miner.as_mut().unwrap();
     if status != 0 {
-        miner.set_cargo_for_test(vec![
-            CargoBale {
-                tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
-                resource_type: ResourceType::Ore,
-                value: 25,
-            };
-            usize::from(miner.capacity_bales())
-        ]);
+        let capacity = s
+            .sim
+            .substrate
+            .miner(s.miner)
+            .expect("miner component")
+            .capacity_bales();
+        s.sim.substrate.update_miner(s.miner, |record| {
+            record.set_cargo_for_test(vec![
+                CargoBale {
+                    tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
+                    resource_type: ResourceType::Ore,
+                    value: 25,
+                };
+                usize::from(capacity)
+            ]);
+        });
     }
+    let entity = s.sim.substrate.entities.get_mut(s.miner).unwrap();
     entity.mission.set_handler_state(match status {
         0 => MinerState::SearchOre.cursor(),
         3 => MinerState::Dock.cursor(),

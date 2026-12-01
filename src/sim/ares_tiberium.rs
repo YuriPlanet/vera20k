@@ -58,8 +58,7 @@ use crate::util::native_x87::MaskedX87Chop53 as X87;
 /// hold or a slave's load.
 fn stored_bales(entity: &GameEntity) -> impl Iterator<Item = &CargoBale> {
     entity
-        .miner
-        .as_ref()
+        .miner()
         .map_or(&[][..], |miner| miner.cargo())
         .iter()
         .chain(entity.seldom.slave.cargo())

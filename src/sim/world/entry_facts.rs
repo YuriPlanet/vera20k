@@ -533,7 +533,7 @@ blocker_facts! { |b, frame|
     nav_com: bool = b.navigation.nav_com().is_some(),
     rotating: bool = b.body_facing.is_rotating(frame),
     warped_out: bool = b.is_warped_out(),
-    fully_cloaked: bool = b.cloak.as_ref().is_some_and(|s| s.is_fully_cloaked()),
+    fully_cloaked: bool = b.cloak().is_some_and(|s| s.is_fully_cloaked()),
     disguised: bool = b.seldom.disguise.as_ref().is_some_and(|s| s.is_disguised()),
     open_gate: bool = b.is_open_gate(),
     bunker_occupied: bool = b.bunker.occupant().is_some(),

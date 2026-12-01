@@ -248,7 +248,7 @@ impl Reader<'_> {
                 let raw = f32::from_bits(entity.veterancy.raw().bits());
                 (f64::from(raw) * 100.0) as i64
             }
-            "Storage" => match entity.miner.as_ref() {
+            "Storage" => match entity.miner() {
                 Some(miner) => miner.cargo().len() as i64,
                 None => entity.seldom.slave.cargo().len() as i64,
             },
@@ -335,12 +335,7 @@ impl Reader<'_> {
                 entity.category() == EntityCategory::Structure && entity.in_construction_bstate(),
             ),
             "Parasite" => entity.parasite.eater().map_or(0, |eater| eater as i64),
-            "Cloaked" => i64::from(
-                entity
-                    .cloak
-                    .as_ref()
-                    .is_some_and(|cloak| cloak.is_fully_cloaked()),
-            ),
+            "Cloaked" => i64::from(entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())),
             "NearbyEnemyCount" => self.nearby_enemy_count(entity, |other| Some(other.owner())),
             "TargetInRange" | "CanFireAtTarget" => match entity.attack_target.target() {
                 None => 0,

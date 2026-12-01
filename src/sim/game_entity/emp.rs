@@ -24,6 +24,7 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::slave_manager::SlaveManager;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -844,19 +845,13 @@ mod receiver {
                 .substrate
                 .entities
                 .get(target)
-                .is_some_and(|entity| entity.capture_manager.is_some())
+                .is_some_and(|entity| entity.capture_manager().is_some())
             {
                 self.free_all_captures(target, rules, Some(rules.overlay_registry()), effects);
             }
             self.ares_update_spawn_manager(target, source, rules, effects);
-            if let Some(manager) = self
-                .substrate
-                .entities
-                .get_mut(target)
-                .and_then(|entity| entity.slave_manager.as_mut())
-            {
-                manager.suspend_work();
-            }
+            self.substrate
+                .update_slave_manager(target, SlaveManager::suspend_work);
             announce_ares_emp_attack(
                 &self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
@@ -1067,14 +1062,8 @@ mod receiver {
             // resumes the spawn timers, then the inlined ResumeWork.
             self.ares_update_spawn_manager(target, None, rules, effects);
             let frame = self.session.binary_frame() as i32;
-            if let Some(manager) = self
-                .substrate
-                .entities
-                .get_mut(target)
-                .and_then(|entity| entity.slave_manager.as_mut())
-            {
-                manager.resume_work(frame);
-            }
+            self.substrate
+                .update_slave_manager(target, |manager| manager.resume_work(frame));
             retire_ares_emp_sparkle(
                 &mut self.substrate.entities,
                 &mut self.substrate.anims,
@@ -3964,7 +3953,7 @@ mod receiver {
                 .entities
                 .get_mut(spawner)
                 .unwrap()
-                .spawn_manager = Some(Box::new(manager));
+                .install_spawn_manager(Box::new(manager));
             let wh = rules.warhead("EMPWH").unwrap();
             assert_eq!(
                 sim.deliver_ares_emp(
@@ -3984,8 +3973,7 @@ mod receiver {
                     .entities
                     .get(spawner)
                     .unwrap()
-                    .spawn_manager
-                    .as_ref()
+                    .spawn_manager()
                     .unwrap();
                 let update = manager.update_timer();
                 (update.start_frame(), update.duration())

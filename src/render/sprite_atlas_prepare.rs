@@ -1237,7 +1237,7 @@ pub(crate) fn prepare_sprite_atlas(
     // Step 2b: Render the harvest overlay frames once harvesters exist. Uses
     // anim.pal (effect palette) — no house color remap.
     let load_harvest_overlay = !previous_atlas.is_some_and(|atlas| atlas.harvest_overlay_loaded)
-        && entities.values().any(|e| e.miner.is_some());
+        && entities.values().any(|e| e.miner().is_some());
     if load_harvest_overlay {
         raster.harvest_overlay = harvest_overlay_source(asset_manager);
     }

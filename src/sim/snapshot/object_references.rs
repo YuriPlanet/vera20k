@@ -435,7 +435,7 @@ pub(super) fn restore_object_references(
                 referenced_id,
             )?;
         }
-        if let Some(manager) = entity.spawn_manager.as_ref() {
+        if let Some(manager) = entity.spawn_manager() {
             for slot in manager.slots() {
                 if let Some(spawn_id) = slot.spawn() {
                     require_resolved_reference(
@@ -486,7 +486,7 @@ pub(super) fn restore_object_references(
 
         // A bomb's planter (`BombClass+0x24`) is a pointer its expiry nulls
         // (`BombListClass::PointerGotInvalid @ 0x00439150`).
-        if let Some(planter) = entity.bomb.as_ref().and_then(|bomb| bomb.planter()) {
+        if let Some(planter) = entity.bomb().and_then(|bomb| bomb.planter()) {
             require_resolved_reference(
                 entity_ids.contains(&planter),
                 "EntityStore",
@@ -553,7 +553,7 @@ pub(super) fn restore_object_references(
             )?;
         }
 
-        if let Some(manager) = entity.capture_manager.as_ref() {
+        if let Some(manager) = entity.capture_manager() {
             for target_id in manager.victims() {
                 require_resolved_reference(
                     entity_ids.contains(&target_id),
@@ -617,7 +617,7 @@ pub(super) fn restore_object_references(
                 master_id,
             )?;
         }
-        if let Some(manager) = entity.slave_manager.as_ref() {
+        if let Some(manager) = entity.slave_manager() {
             for slave_id in manager.slaves() {
                 require_resolved_reference(
                     entity_ids.contains(&slave_id),

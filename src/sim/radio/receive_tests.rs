@@ -1364,15 +1364,17 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
         if input["controlling"].as_bool().unwrap_or(false)
             || input["empty_controller"].as_bool().unwrap_or(false)
         {
-            passenger.capture_manager = Some(Box::new(CaptureManagerState::with_victims_for_test(
-                1,
-                false,
-                if input["controlling"].as_bool().unwrap_or(false) {
-                    &[99]
-                } else {
-                    &[]
-                },
-            )));
+            passenger.set_capture_manager_for_test(Box::new(
+                CaptureManagerState::with_victims_for_test(
+                    1,
+                    false,
+                    if input["controlling"].as_bool().unwrap_or(false) {
+                        &[99]
+                    } else {
+                        &[]
+                    },
+                ),
+            ));
         }
         sim.substrate.entities.insert(passenger);
         if input["building"].as_bool().unwrap_or(false) {

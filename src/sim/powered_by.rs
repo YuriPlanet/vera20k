@@ -33,6 +33,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::power_system::PowerStates;
+use crate::sim::slave_manager::SlaveManager;
 use crate::sim::vehicle_theft::ares_is_operated;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::DamageNote;
@@ -159,7 +160,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
-        let Some(manager) = entity.spawn_manager.as_ref() else {
+        let Some(manager) = entity.spawn_manager() else {
             return;
         };
         let under_emp = entity.emp_remaining() > 0;
@@ -194,14 +195,8 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
         }
         let frame = self.session.binary_frame() as i32;
-        if let Some(manager) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.spawn_manager.as_mut())
-        {
-            manager.ares_hold_timers(under_emp, frame);
-        }
+        self.substrate
+            .update_spawn_manager(id, |manager| manager.ares_hold_timers(under_emp, frame));
     }
 
     /// PoweredUnitClass::Update1006A6F0. True keeps the object alive.
@@ -488,19 +483,13 @@ impl Simulation {
             .substrate
             .entities
             .get(id)
-            .is_some_and(|entity| entity.capture_manager.is_some())
+            .is_some_and(|entity| entity.capture_manager().is_some())
         {
             self.free_all_captures(id, rules, Some(rules.overlay_registry()), effects);
         }
         self.ares_update_spawn_manager(id, None, rules, effects);
-        if let Some(manager) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.slave_manager.as_mut())
-        {
-            manager.suspend_work();
-        }
+        self.substrate
+            .update_slave_manager(id, SlaveManager::suspend_work);
         false
     }
 
@@ -573,14 +562,8 @@ impl Simulation {
         }
         self.ares_update_spawn_manager(id, None, rules, effects);
         let frame = self.session.binary_frame() as i32;
-        if let Some(manager) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.slave_manager.as_mut())
-        {
-            manager.resume_work(frame);
-        }
+        self.substrate
+            .update_slave_manager(id, |manager| manager.resume_work(frame));
         // Driverless units go Harmless; harvesters resume their saved
         // mission (Enter for Guard); AI units Hunt.
         recover_ares_emp_foot_mission(

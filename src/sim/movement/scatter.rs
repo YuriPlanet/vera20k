@@ -587,10 +587,7 @@ pub(super) fn unit_scatter_from(
     if !unit_scatter_admitted(interner, unit, flags, rules, session.binary_frame())
         || crate::sim::mission::control::current_control(rules, &unit.mission)
             .is_some_and(|entry| entry.paralyzed)
-        || unit
-            .miner
-            .as_ref()
-            .is_some_and(|miner| miner.unload_active())
+        || unit.miner().is_some_and(|miner| miner.unload_active())
         || (unit.navigation.nav_com().is_some() && unit.turret_rotation_latch.is_set())
     {
         return Ok(());

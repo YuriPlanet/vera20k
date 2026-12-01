@@ -732,7 +732,7 @@ impl Simulation {
                 (
                     entity.owner(),
                     entity.category(),
-                    entity.spawn_manager.is_some(),
+                    entity.spawn_manager().is_some(),
                     entity.seldom.type_facts.build_const_eligible(),
                 )
             })

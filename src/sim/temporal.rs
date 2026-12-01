@@ -445,7 +445,7 @@ impl Simulation {
             .substrate
             .entities
             .get(target)
-            .is_some_and(|entity| entity.spawn_manager.is_some())
+            .is_some_and(|entity| entity.spawn_manager().is_some())
         {
             crate::sim::spawn_manager::kill_all_spawns_with_context(
                 self,
@@ -457,7 +457,7 @@ impl Simulation {
             .substrate
             .entities
             .get(target)
-            .is_some_and(|entity| entity.capture_manager.is_some())
+            .is_some_and(|entity| entity.capture_manager().is_some())
         {
             self.free_all_captures(target, rules, registry, effects);
         }

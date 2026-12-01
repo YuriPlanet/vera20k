@@ -173,7 +173,12 @@ impl Simulation {
         // differ in them (retail sets none); the surface keys fire on each
         // shoreline crossing. Effect: the object keeps the old type's values;
         // converting a transport is the visible case, keeping its old capacity.
-        crate::sim::miner::Miner::change_type_binding(&mut actor.miner, destination);
+        self.substrate.change_miner_type(id, destination);
+        let actor = self
+            .substrate
+            .entities
+            .get_mut(id)
+            .expect("retained conversion actor");
         health.apply(actor);
         HouseTracking::register_object(&mut self.substrate, &mut self.houses, id);
         if self

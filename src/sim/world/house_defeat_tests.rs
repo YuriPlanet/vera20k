@@ -1274,8 +1274,9 @@ fn native_blowup_subsets_corpus() {
                     .entities
                     .get_mut(controller)
                     .unwrap()
-                    .capture_manager =
-                    Some(Box::new(CaptureManagerState::with_nodes_for_test(&nodes)));
+                    .install_capture_manager(Box::new(CaptureManagerState::with_nodes_for_test(
+                        &nodes,
+                    )));
             }
         }
         let subset = match input["subset"].as_str().unwrap() {
@@ -1401,8 +1402,9 @@ fn native_blowup_all_corpus() {
                     .entities
                     .get_mut(controller)
                     .unwrap()
-                    .capture_manager =
-                    Some(Box::new(CaptureManagerState::with_nodes_for_test(&nodes)));
+                    .install_capture_manager(Box::new(CaptureManagerState::with_nodes_for_test(
+                        &nodes,
+                    )));
             }
         }
         let mut warpers = Vec::new();
@@ -1512,7 +1514,7 @@ fn native_blowup_all_corpus() {
                 .substrate
                 .entities
                 .get(ids[n])
-                .and_then(|entity| entity.capture_manager.as_ref())
+                .and_then(|entity| entity.capture_manager())
                 .expect("a living controller keeps its manager");
             for (node, native_owner) in nodes.iter().zip(native_owners) {
                 let victim = node[0].as_u64().unwrap() as usize;

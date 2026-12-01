@@ -107,7 +107,9 @@ fn scene() -> Scene {
         .acquire(0, Some(gi), Some(player));
     let mut cloak = CloakRuntime::new(0);
     cloak.set_state_for_test(2);
-    sim.entity_mut_for_test(cloaked_tank).expect("tank").cloak = Some(Box::new(cloak));
+    sim.entity_mut_for_test(cloaked_tank)
+        .expect("tank")
+        .install_cloak(Some(Box::new(cloak)));
     Scene {
         runtime: SimRuntime {
             simulation: sim,

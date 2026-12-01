@@ -899,8 +899,7 @@ fn deployed_model_overrides_disguise_no_spawn_alt_and_miner_display_hints() {
     {
         let entity = sim.entity_mut_for_test(id).unwrap();
         entity
-            .spawn_manager
-            .as_mut()
+            .spawn_manager_mut_for_test()
             .unwrap()
             .slots_mut_for_test()
             .clear();
@@ -1395,10 +1394,8 @@ fn only_ares_hides_the_gather_overlay_under_emp() {
         let id = sim
             .spawn_object("HARV", "Americans", 10, 20, 0, &rules)
             .unwrap();
-        sim.entity_mut_for_test(id)
-            .and_then(|harvester| harvester.miner.as_mut())
-            .expect("a Harvester= unit has a miner")
-            .set_harvesting_for_test(true);
+        sim.update_miner_for_test(id, |miner| miner.set_harvesting_for_test(true))
+            .expect("a Harvester= unit has a miner");
         let mut runtime = SimRuntime {
             simulation: sim,
             resources: SimResources::new(rules).into(),

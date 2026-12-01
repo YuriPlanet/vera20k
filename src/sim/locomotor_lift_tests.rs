@@ -983,7 +983,7 @@ fn retail_magnetron_lifts_a_docked_aircraft_through_its_attack_order() {
                 plane.lift,
                 plane.seldom.drop_credit,
                 plane.navigation.nav_com(),
-                plane.seldom.radio_contacts.clone(),
+                (*plane.seldom.radio_contacts).clone(),
                 crate::sim::movement::ground_pose::position_world_coord(&plane.position),
             )
         };
@@ -1071,8 +1071,8 @@ fn retail_magnetron_lifts_a_docked_aircraft_through_its_attack_order() {
             saved_holder_lift
         );
         assert_eq!(
-            entity(&runtime.simulation, airfield).seldom.radio_contacts,
-            saved_pad_contacts
+            *entity(&runtime.simulation, airfield).seldom.radio_contacts,
+            *saved_pad_contacts
         );
         eprintln!(
             "{aircraft_type}: resumed held aircraft at frame {}, position {:?}",

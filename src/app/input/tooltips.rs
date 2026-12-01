@@ -559,8 +559,12 @@ fn tactical_tip_at_cursor(
         input.cursor_x,
         input.cursor_y,
     );
-    let source =
-        crate::app::input::entity_pick::presented(platform, frontend, match_state, view.simulation());
+    let source = crate::app::input::entity_pick::presented(
+        platform,
+        frontend,
+        match_state,
+        view.simulation(),
+    );
     tactical_world_tip_text_for_viewer(
         view,
         source,
@@ -728,8 +732,12 @@ fn with_item_tooltip(
         .super_weapon_section
         .as_deref()
         .unwrap_or(&item.type_id);
-    let extra = crate::app::input::chrome_input::cameo_grid_node(&match_state.match_presentation, view, slot)
-        .and_then(|grid| ui.item_tooltip(grid, type_name));
+    let extra = crate::app::input::chrome_input::cameo_grid_node(
+        &match_state.match_presentation,
+        view,
+        slot,
+    )
+    .and_then(|grid| ui.item_tooltip(grid, type_name));
     match extra {
         Some(extra) if tip.is_empty() => extra,
         Some(extra) => format!("{tip}\n{extra}"),
@@ -1817,12 +1825,7 @@ mod tests {
             entity.seldom.discovery.owned_by_current_house(),
             owner == viewer
         );
-        assert!(
-            !entity
-                .cloak
-                .as_ref()
-                .is_some_and(|cloak| cloak.is_fully_cloaked())
-        );
+        assert!(!entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked()));
         let world = crate::render::locomotor_visual::screen_position(
             sim.entities().get(entity_id).unwrap(),
         );

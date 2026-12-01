@@ -1160,13 +1160,10 @@ mod receiver {
                         kind.cloaking_stages(rules.general.cloaking_stages),
                     )
                 });
-            if let Some((speed, stages)) = speed
-                && let Some(cloak) = substrate
-                    .entities
-                    .get_mut(target)
-                    .and_then(|victim| victim.cloak.as_mut())
-            {
-                cloak.start_uncloaking(session.binary_frame() as i32, speed, stages, true);
+            if let Some((speed, stages)) = speed {
+                substrate.update_cloak(target, |cloak| {
+                    cloak.start_uncloaking(session.binary_frame() as i32, speed, stages, true);
+                });
             }
         }
 
@@ -1204,10 +1201,7 @@ mod receiver {
         let Some(victim) = substrate.entities.get(target) else {
             return;
         };
-        if matches!(
-            victim.cloak.as_ref().map(|cloak| cloak.state()),
-            Some(1 | 2)
-        ) {
+        if matches!(victim.cloak().map(|cloak| cloak.state()), Some(1 | 2)) {
             return;
         }
         let Some(entry) = victim.seldom.ares.attach_effects.entries.get(index) else {
@@ -1422,10 +1416,7 @@ mod receiver {
         let own_origin = EffectOrigin::for_type(victim);
         let own_settings = own_origin.settings(rules, &*interner);
         let deactivated = victim.deactivated.is_offline();
-        let hidden = matches!(
-            victim.cloak.as_ref().map(|cloak| cloak.state()),
-            Some(1 | 2)
-        );
+        let hidden = matches!(victim.cloak().map(|cloak| cloak.state()), Some(1 | 2));
         if !victim.seldom.ares.attach_effects.entries.is_empty()
             && hidden != victim.seldom.ares.attach_effects.animations_hidden
         {

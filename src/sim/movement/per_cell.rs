@@ -604,13 +604,11 @@ impl Simulation {
         // This promotes only: it does not dispatch a mission handler or
         // repeat the object AI prefix. mission_host_promote retains its
         // documented unavailable locomotor/height fallback for other inputs.
-        let promote = reason == PerCellReason::Arrival
-            && self.substrate.entities.get(id).is_some_and(|entity| {
-                !entity
-                    .miner
-                    .as_ref()
-                    .is_some_and(|miner| miner.unload_active())
-            });
+        let promote =
+            reason == PerCellReason::Arrival
+                && self.substrate.entities.get(id).is_some_and(|entity| {
+                    !entity.miner().is_some_and(|miner| miner.unload_active())
+                });
         if promote {
             self.mission_host_promote(id, self.session.binary_frame(), rules);
         }
@@ -1137,7 +1135,7 @@ impl Simulation {
                 self.session.binary_frame(),
                 &LiveReadyInputProvider { rules },
             );
-        } else if unit.slave_manager.is_some() {
+        } else if unit.slave_manager().is_some() {
             //73A9CA..73A9D9: a Slave Miner's manager (+2D8) starts its hunt
             // (6B0CC0) in place of the rally or post.
             begin_slave_hunt(&mut self.substrate, id);

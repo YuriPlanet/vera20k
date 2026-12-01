@@ -35,8 +35,7 @@ use crate::sim::world::SimSoundEvent;
 
 /// SW_SonarPulse::Activate `0x100753A0` for `owner`'s Super at `cell`.
 pub(super) fn launch(
-    occupancy: &OccupancyGrid,
-    entity_store: &mut EntityStore,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
@@ -55,14 +54,14 @@ pub(super) fn launch(
     let targeting = metadata.targeting();
     let range = launch.range_or_radius(10);
     let technos: Vec<u64> = if range.0 < 0.0 {
-        let entities = &*entity_store;
+        let entities = &substrate.entities;
         (0..entities.techno_registry_len())
             .filter_map(|index| entities.techno_registry_at(index))
             .collect()
     } else {
         super::protect::area_technos(
-            occupancy,
-            &*entity_store,
+            &substrate.occupancy,
+            &substrate.entities,
             terrain_objects,
             terrain,
             range,
@@ -71,7 +70,7 @@ pub(super) fn launch(
     };
     let frame = binary_frame as i32;
     for id in technos {
-        let Some(entity) = entity_store.get(id) else {
+        let Some(entity) = substrate.entities.get(id) else {
             continue;
         };
         let relation = ares_house_relation(interner, alliances, owner, entity.owner());
@@ -85,18 +84,19 @@ pub(super) fn launch(
         let stages = object.map_or(rules.general.cloaking_stages, |object| {
             object.cloaking_stages(rules.general.cloaking_stages)
         });
-        let entity = entity_store.get_mut(id).unwrap();
-        let left = entity.seldom.ares.sonar_timer.remaining(frame);
-        entity
-            .seldom
-            .ares
-            .sonar_timer
-            .start(frame, left.max(launch.sonar_delay()));
-        if let Some(cloak) = entity.cloak.as_mut()
-            && cloak.state() != 0
-        {
-            cloak.start_uncloaking(frame, speed, stages, true);
+        if let Some(entity) = substrate.entities.get_mut(id) {
+            let left = entity.seldom.ares.sonar_timer.remaining(frame);
+            entity
+                .seldom
+                .ares
+                .sonar_timer
+                .start(frame, left.max(launch.sonar_delay()));
         }
+        substrate.update_cloak(id, |cloak| {
+            if cloak.state() != 0 {
+                cloak.start_uncloaking(frame, speed, stages, true);
+            }
+        });
     }
     if range.0 >= 0.0 && launch.radar_event() {
         sounds.emit(SimSoundEvent::RadarEvent {

@@ -802,7 +802,7 @@ fn group_move_spreads_only_units_that_can_receive_the_order() {
             );
         }
         if enslave_second {
-            sim.entity_mut_for_test(units[1]).unwrap().seldom.slave =
+            *sim.entity_mut_for_test(units[1]).unwrap().seldom.slave =
                 crate::sim::slave_manager::SlaveLink::for_test(Some(units[0]), Vec::new());
         }
         let observed = RefCell::new(Vec::new());
@@ -2084,7 +2084,7 @@ fn an_enslaved_unit_refuses_its_own_orders_and_bunker_ejection() {
     let enslaved = sim
         .spawn_object("ENGINEER", "Americans", 10, 8, 0, &rules)
         .unwrap();
-    sim.entity_mut_for_test(enslaved).unwrap().seldom.slave =
+    *sim.entity_mut_for_test(enslaved).unwrap().seldom.slave =
         crate::sim::slave_manager::SlaveLink::for_test(Some(free), Vec::new());
     // EjectBunker names the bunker but issues the order to its occupant.
     let bunker_type = sim.interner.intern("GAPOWR");

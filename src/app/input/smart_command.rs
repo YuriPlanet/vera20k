@@ -503,7 +503,7 @@ fn plan_mode(sim: &Simulation, rules: &RuleSet, actors: &[Actor], mode: SmartMod
                 }
                 // Match the native `IvanBomb` cursor: a target already carrying
                 // a bomb, or one that is not `Bombable=`, is refused outright.
-                if entity.bomb.is_some() {
+                if entity.bomb().is_some() {
                     continue;
                 }
                 let Some(object) = object_of(sim, entity, rules) else {

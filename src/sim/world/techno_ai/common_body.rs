@@ -463,11 +463,7 @@ pub(super) fn drop_unsensed_cloaked_target_step(
     let Some(target) = sim.substrate.entities.get(target_id) else {
         return;
     };
-    if !target
-        .cloak
-        .as_ref()
-        .is_some_and(|cloak| cloak.is_fully_cloaked())
-    {
+    if !target.cloak().is_some_and(|cloak| cloak.is_fully_cloaked()) {
         return;
     }
     let target_cell = (target.position.rx(), target.position.ry());
@@ -1411,9 +1407,9 @@ pub(super) fn techno_after_acquisition(
         return false;
     };
     if !quiet {
-        if entity.bomb.is_some()
-            || entity.slave_manager.is_some()
-            || entity.capture_manager.is_some()
+        if entity.bomb().is_some()
+            || entity.slave_manager().is_some()
+            || entity.capture_manager().is_some()
         {
             let Some(updated) = update_attached_managers(sim, id, rules, ctx, outcome) else {
                 return false;

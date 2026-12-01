@@ -141,7 +141,7 @@ fn fixture(row: &Value, corpus: &Value) -> (Simulation, RuleSet) {
             vec![],
             CdTimer::from_raw(-1, 0),
         );
-        actor.slave_manager = Some(Box::new(manager));
+        actor.install_slave_manager(Box::new(manager));
     }
     sim.substrate.entities.insert(actor);
     *sim.scenario_rng = SimRng::from_native_state_hex_for_test(row["rng_before"].as_str().unwrap());
@@ -171,7 +171,7 @@ fn state(sim: &Simulation) -> Value {
         "nav": nav,
         "destination": xyz(drive.destination()),
         "head": xyz(drive.head_to()),
-        "manager": actor.slave_manager.as_ref().map(|manager| json!({
+        "manager": actor.slave_manager().map(|manager| json!({
             "state": manager.state() as i32,
             "frame": manager.frame(),
         })),

@@ -783,7 +783,7 @@ fn run_native_bridge_response_seams(victim_is_slave: bool) {
             .entities
             .insert(native::candidate(&row["victim"], 1, "VICTIM"));
         if victim_is_slave {
-            sim.substrate.entities.get_mut(1).unwrap().seldom.slave =
+            *sim.substrate.entities.get_mut(1).unwrap().seldom.slave =
                 crate::sim::slave_manager::SlaveLink::for_test(Some(99), Vec::new());
         }
         sim.substrate

@@ -326,7 +326,7 @@ impl Simulation {
             // NumberOfDocks floored at one. Both authored and runtime objects
             // own their actual slots before any scan or HELLO. Original
             // constructor controls: tools/spatial_oracle/refinery_dock.json.
-            ge.seldom.radio_contacts =
+            *ge.seldom.radio_contacts =
                 crate::sim::radio::Contacts::with_capacity(obj.dock_contact_capacity() as usize);
         }
         // Unit constructor735678 and InitFromType74689B initialize the empty
@@ -409,7 +409,7 @@ impl Simulation {
         if let Some(kind) = miner_kind_for_object(obj) {
             let mcfg = MinerConfig::default();
             let storage = obj.storage.max(0) as u16;
-            ge.miner = Some(Box::new(Miner::new(kind, &mcfg, storage)));
+            ge.install_miner(Box::new(Miner::new(kind, &mcfg, storage)));
         }
         // Cargo+114 is independent of Building occupants+684 (Ctor43B8DC).
         if obj.passengers > 0 {
@@ -419,15 +419,18 @@ impl Simulation {
 
         // TechnoClass::Init_Managers — manager-owned children are committed
         // after this parent enters the limbo store and before its Unlimbo.
-        ge.capture_manager =
-            crate::sim::capture_manager::init_capture_manager(obj, rules).map(Box::new);
+        if let Some(manager) = crate::sim::capture_manager::init_capture_manager(obj, rules) {
+            ge.install_capture_manager(Box::new(manager));
+        }
         ge.temporal = crate::sim::temporal::init_temporal(obj, rules);
-        ge.spawn_manager = crate::sim::spawn_manager::init_spawn_manager(
+        if let Some(manager) = crate::sim::spawn_manager::init_spawn_manager(
             obj,
             rules,
             interner,
             session.binary_frame(),
-        );
+        ) {
+            ge.install_spawn_manager(manager);
+        }
         // 0x006F41FE..0x006F4271: a CanDisguise=/PermaDisguise= type (stock
         // SPY) starts disguised as its owner, wearing the Rules disguise
         // of the owner's side (House+0x1E8: 0, 1, else Third). Native has
@@ -725,6 +728,53 @@ fn default_true() -> bool {
     true
 }
 
+/// Building-only type facts, nested at the old TypeFacts wire position so
+/// existing saves keep the same field order and bytes.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct BuildingTypeFacts {
+    /// A building's hidden-object counter inputs.
+    #[serde(default)]
+    building_hidden_occupancy:
+        Option<Box<crate::rules::object_type::BuildingHiddenOccupancyProfile>>,
+    /// `[AI] AIBaseSpacing=` for a building that runs the House base
+    /// reservation writer; `None` is the native BuildingType gate.
+    #[serde(default)]
+    base_reservation_spacing: Option<i32>,
+    /// Membership in the resolved `[AI] BuildConst=` vector.
+    #[serde(default)]
+    build_const_eligible: bool,
+    /// The BuildingType registry index ordered House BasePlan nodes use.
+    #[serde(default = "default_base_plan_type_index")]
+    base_plan_type_index: i32,
+    /// `IsBaseDefense=`.
+    #[serde(default)]
+    base_plan_is_defense: bool,
+    /// `UndeploysInto=` resolved to a type.
+    #[serde(default)]
+    base_plan_has_undeploy_target: bool,
+}
+
+impl Default for BuildingTypeFacts {
+    fn default() -> Self {
+        Self {
+            building_hidden_occupancy: None,
+            base_reservation_spacing: None,
+            build_const_eligible: false,
+            base_plan_type_index: default_base_plan_type_index(),
+            base_plan_is_defense: false,
+            base_plan_has_undeploy_target: false,
+        }
+    }
+}
+
+impl crate::util::sparse::SparseDefault for BuildingTypeFacts {
+    fn sparse_default() -> &'static Self {
+        static DEFAULT: std::sync::LazyLock<BuildingTypeFacts> =
+            std::sync::LazyLock::new(BuildingTypeFacts::default);
+        &DEFAULT
+    }
+}
+
 /// Facts the object's type fixes, copied when the object is built. The
 /// cell-list exits of UnInit and Limbo, the House base lists, BasePlan and
 /// owner transfer read the copies. Natively a building
@@ -741,32 +791,9 @@ pub struct TypeFacts {
     /// lists cover; `1x1` for a type without one.
     #[serde(default = "default_foundation")]
     foundation: crate::rules::foundation::Foundation,
-    /// A building's hidden-object counter inputs
-    /// (`ObjectType::hidden_occupancy`), so cell-list exit can reverse its
-    /// contribution. Boxed: every object carries these facts, and only a
-    /// building has a profile.
+    /// The six fields only a Building stamps, absent from nonstructure storage.
     #[serde(default)]
-    building_hidden_occupancy:
-        Option<Box<crate::rules::object_type::BuildingHiddenOccupancyProfile>>,
-    /// `[AI] AIBaseSpacing=` for a building that runs the House base
-    /// reservation writer; `None` is the native BuildingType gate.
-    #[serde(default)]
-    base_reservation_spacing: Option<i32>,
-    /// Membership in the resolved `[AI] BuildConst=` vector
-    /// (`RulesClass__ReadAI @ 0x00672AE0`, `0x00672B14..0x00672C01`).
-    #[serde(default)]
-    build_const_eligible: bool,
-    /// The BuildingType registry index ordered House BasePlan nodes use;
-    /// `-1` for any other type.
-    #[serde(default = "default_base_plan_type_index")]
-    base_plan_type_index: i32,
-    /// `IsBaseDefense=` (`BuildingType+0x1706`).
-    #[serde(default)]
-    base_plan_is_defense: bool,
-    /// `UndeploysInto=` resolved to a type (`BuildingType+0x408`, null for
-    /// `none`/`<none>` after `UnitTypeClass__FindOrAllocate @ 0x007480D0`).
-    #[serde(default)]
-    base_plan_has_undeploy_target: bool,
+    building: crate::util::sparse::Sparse<BuildingTypeFacts>,
 }
 
 fn default_foundation() -> crate::rules::foundation::Foundation {
@@ -781,15 +808,17 @@ impl TypeFacts {
     /// A new object's facts before the construction stamp: a building's
     /// empty hidden-occupancy profile, no other type's.
     pub(crate) fn new(category: EntityCategory) -> Self {
+        let mut building = crate::util::sparse::Sparse::default();
+        if category == EntityCategory::Structure {
+            *building = BuildingTypeFacts {
+                building_hidden_occupancy: Some(Box::default()),
+                ..BuildingTypeFacts::default()
+            };
+        }
         Self {
             spawned_non_missile_aircraft: false,
             foundation: default_foundation(),
-            building_hidden_occupancy: (category == EntityCategory::Structure).then(Box::default),
-            base_reservation_spacing: None,
-            build_const_eligible: false,
-            base_plan_type_index: default_base_plan_type_index(),
-            base_plan_is_defense: false,
-            base_plan_has_undeploy_target: false,
+            building,
         }
     }
 
@@ -800,12 +829,13 @@ impl TypeFacts {
             category == EntityCategory::Aircraft && obj.spawned && !obj.missile_spawn;
         self.foundation = obj.foundation.clone();
         if category == EntityCategory::Structure {
-            self.building_hidden_occupancy = Some(Box::new(obj.hidden_occupancy));
-            self.base_reservation_spacing = obj.base_reservation_spacing;
-            self.build_const_eligible = obj.build_const_eligible();
-            self.base_plan_type_index = obj.base_plan_type_index;
-            self.base_plan_is_defense = obj.is_base_defense;
-            self.base_plan_has_undeploy_target = obj.undeploys_into.is_some();
+            let building = &mut *self.building;
+            building.building_hidden_occupancy = Some(Box::new(obj.hidden_occupancy));
+            building.base_reservation_spacing = obj.base_reservation_spacing;
+            building.build_const_eligible = obj.build_const_eligible();
+            building.base_plan_type_index = obj.base_plan_type_index;
+            building.base_plan_is_defense = obj.is_base_defense;
+            building.base_plan_has_undeploy_target = obj.undeploys_into.is_some();
         }
     }
 
@@ -822,32 +852,32 @@ impl TypeFacts {
     pub(crate) fn building_hidden_occupancy(
         &self,
     ) -> Option<crate::rules::object_type::BuildingHiddenOccupancyProfile> {
-        self.building_hidden_occupancy.as_deref().copied()
+        self.building.building_hidden_occupancy.as_deref().copied()
     }
 
     /// `[AI] AIBaseSpacing=` for a base-reserving building.
     pub(crate) fn base_reservation_spacing(&self) -> Option<i32> {
-        self.base_reservation_spacing
+        self.building.base_reservation_spacing
     }
 
     /// In `[AI] BuildConst=`.
     pub(crate) fn build_const_eligible(&self) -> bool {
-        self.build_const_eligible
+        self.building.build_const_eligible
     }
 
     /// The BuildingType registry index, `-1` for any other type.
     pub(crate) fn base_plan_type_index(&self) -> i32 {
-        self.base_plan_type_index
+        self.building.base_plan_type_index
     }
 
     /// `IsBaseDefense=`.
     pub(crate) fn base_plan_is_defense(&self) -> bool {
-        self.base_plan_is_defense
+        self.building.base_plan_is_defense
     }
 
     /// `UndeploysInto=` names a type.
     pub(crate) fn base_plan_has_undeploy_target(&self) -> bool {
-        self.base_plan_has_undeploy_target
+        self.building.base_plan_has_undeploy_target
     }
 
     /// Install a fixture's `foundation`.
@@ -862,43 +892,102 @@ impl TypeFacts {
         &mut self,
         value: Option<crate::rules::object_type::BuildingHiddenOccupancyProfile>,
     ) {
-        self.building_hidden_occupancy = value.map(Box::new);
+        self.building.building_hidden_occupancy = value.map(Box::new);
     }
 
     /// Install a fixture's `base_reservation_spacing`.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_base_reservation_spacing_for_test(&mut self, value: Option<i32>) {
-        self.base_reservation_spacing = value;
+        self.building.base_reservation_spacing = value;
     }
 
     /// Install a fixture's `build_const_eligible`.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_build_const_eligible_for_test(&mut self, value: bool) {
-        self.build_const_eligible = value;
+        self.building.build_const_eligible = value;
     }
 
     /// Install a fixture's `base_plan_type_index`.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_base_plan_type_index_for_test(&mut self, value: i32) {
-        self.base_plan_type_index = value;
+        self.building.base_plan_type_index = value;
     }
 
     /// Install a fixture's `base_plan_is_defense`.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_base_plan_is_defense_for_test(&mut self, value: bool) {
-        self.base_plan_is_defense = value;
+        self.building.base_plan_is_defense = value;
     }
 
     /// Install a fixture's `base_plan_has_undeploy_target`.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_base_plan_has_undeploy_target_for_test(&mut self, value: bool) {
-        self.base_plan_has_undeploy_target = value;
+        self.building.base_plan_has_undeploy_target = value;
     }
 }
 
 #[cfg(all(test, tests_sim_world_t_z))]
 #[path = "perma_disguise_tests.rs"]
 mod perma_disguise_tests;
+
+#[test]
+fn sparse_building_facts_keep_the_original_type_facts_wire_layout() {
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct LegacyTypeFacts {
+        spawned_non_missile_aircraft: bool,
+        foundation: crate::rules::foundation::Foundation,
+        building_hidden_occupancy:
+            Option<Box<crate::rules::object_type::BuildingHiddenOccupancyProfile>>,
+        base_reservation_spacing: Option<i32>,
+        build_const_eligible: bool,
+        base_plan_type_index: i32,
+        base_plan_is_defense: bool,
+        base_plan_has_undeploy_target: bool,
+    }
+
+    let facts = TypeFacts::new(EntityCategory::Unit);
+    assert!(!facts.building.is_stored());
+    let structure = TypeFacts::new(EntityCategory::Structure);
+    assert!(structure.building.is_stored());
+    assert!(structure.building_hidden_occupancy().is_some());
+    let legacy = LegacyTypeFacts {
+        spawned_non_missile_aircraft: false,
+        foundation: default_foundation(),
+        building_hidden_occupancy: None,
+        base_reservation_spacing: None,
+        build_const_eligible: false,
+        base_plan_type_index: -1,
+        base_plan_is_defense: false,
+        base_plan_has_undeploy_target: false,
+    };
+    assert_eq!(
+        crate::util::save_codec::serialize(&facts).unwrap(),
+        crate::util::save_codec::serialize(&legacy).unwrap()
+    );
+
+    let mut facts = facts;
+    facts.set_building_hidden_occupancy_for_test(Some(Default::default()));
+    facts.set_base_reservation_spacing_for_test(Some(7));
+    facts.set_build_const_eligible_for_test(true);
+    facts.set_base_plan_type_index_for_test(3);
+    facts.set_base_plan_is_defense_for_test(true);
+    facts.set_base_plan_has_undeploy_target_for_test(true);
+    assert!(facts.building.is_stored());
+    let legacy = LegacyTypeFacts {
+        building_hidden_occupancy: Some(Box::default()),
+        base_reservation_spacing: Some(7),
+        build_const_eligible: true,
+        base_plan_type_index: 3,
+        base_plan_is_defense: true,
+        base_plan_has_undeploy_target: true,
+        ..legacy
+    };
+    assert_eq!(
+        crate::util::save_codec::serialize(&facts).unwrap(),
+        crate::util::save_codec::serialize(&legacy).unwrap()
+    );
+    assert_eq!(std::mem::size_of::<TypeFacts>(), 32);
+}
 
 #[cfg(test)]
 #[test]

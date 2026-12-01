@@ -1380,6 +1380,7 @@ impl Simulation {
             let id = self.substrate.entities.techno_registry_at(ordinal).unwrap();
             if !blown_up_with(
                 &mut self.substrate.entities,
+                &mut self.substrate.capture_managers,
                 &self.interner,
                 &self.houses,
                 id,
@@ -1520,6 +1521,7 @@ impl Simulation {
 /// a Civilian-side original owner and escape this sweep.
 fn blown_up_with(
     entities: &mut EntityStore,
+    capture_managers: &mut crate::sim::capture_manager::CaptureManagerStore,
     interner: &StringInterner,
     houses: &Houses,
     id: u64,
@@ -1563,7 +1565,15 @@ fn blown_up_with(
     if owner == house {
         return true;
     }
-    !set_original_owner_to_civilian(entities, interner, houses, controller, id, rules)
+    !set_original_owner_to_civilian(
+        entities,
+        capture_managers,
+        interner,
+        houses,
+        controller,
+        id,
+        rules,
+    )
 }
 
 /// TechnoGetOriginalOwner70F820: MindControlledBy's CaptureManager is
@@ -1575,8 +1585,7 @@ pub(crate) fn techno_original_owner(entities: &EntityStore, id: u64) -> Option<I
     if let Some(controller) = entity.seldom.mind_control.controller() {
         entities
             .get(controller)?
-            .capture_manager
-            .as_ref()?
+            .capture_manager()?
             .original_owner(id)
     } else if entity.seldom.mind_control.house_controller().is_some() {
         entity.seldom.mind_control.house_original_owner()
@@ -1711,6 +1720,7 @@ pub(crate) fn house_kind(
 /// the controller's manager. False when no such house exists.
 fn set_original_owner_to_civilian(
     entities: &mut EntityStore,
+    capture_managers: &mut crate::sim::capture_manager::CaptureManagerStore,
     interner: &StringInterner,
     houses: &Houses,
     controller: u64,
@@ -1720,12 +1730,14 @@ fn set_original_owner_to_civilian(
     let Some(civilian) = civilian_side_house(interner, houses, rules) else {
         return false;
     };
-    if let Some(manager) = entities
-        .get_mut(controller)
-        .and_then(|controller| controller.capture_manager.as_mut())
+    if capture_managers.get(controller).is_none()
+        && let Some(entity) = entities.get(controller)
     {
-        manager.set_original_owner(victim, civilian);
+        capture_managers.import_cache(entity, controller);
     }
+    capture_managers.update(entities, controller, |manager| {
+        manager.set_original_owner(victim, civilian);
+    });
     true
 }
 

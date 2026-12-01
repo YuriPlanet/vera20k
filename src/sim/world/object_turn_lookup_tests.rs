@@ -141,7 +141,7 @@ fn the_object_record_stays_under_its_ceiling() {
         std::mem::size_of::<Seldom>(),
     );
     assert!(
-        main <= 1208 && seldom <= 840,
+        main <= 1176 && seldom <= 680,
         "GameEntity is {main} bytes and Seldom {seldom}"
     );
 }

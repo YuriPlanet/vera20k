@@ -164,11 +164,11 @@ pub(crate) fn rests(
         // The locomotor's owed destination setter and the NavCom stop.
         && !entity.navigation.destination_setter_owed()
         // The bomb, the managers and the cloak steps.
-        && entity.bomb.is_none()
-        && entity.slave_manager.is_none()
-        && entity.capture_manager.is_none()
-        && entity.spawn_manager.is_none()
-        && entity.cloak.is_none()
+        && entity.bomb().is_none()
+        && entity.slave_manager().is_none()
+        && entity.capture_manager().is_none()
+        && entity.spawn_manager().is_none()
+        && entity.cloak().is_none()
         && !super::techno_ai_cloak::cloak_producer_ticks(entity, object, ares)
         // The common stage clock.
         && entity.native_stage().rests()
@@ -178,7 +178,7 @@ pub(crate) fn rests(
         && entity.pending_entry().is_none()
         && entity.parasite.eater().is_none()
         // UnitClass::AI's harvesting clear.
-        && entity.miner.as_ref().is_none_or(|miner| !miner.harvesting())
+        && entity.miner().is_none_or(|miner| !miner.harvesting())
         // The fire visit's Facing slot has nothing to do.
         && super::unit_post::facing_rests(entity, object.turret_rot, frame)
 }

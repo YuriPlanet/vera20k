@@ -27,7 +27,7 @@ struct Sample {
 
 fn sample(s: &Scene, id: u64) -> Sample {
     let miner = s.sim.substrate.entities.get(id).unwrap();
-    let state = miner.miner.as_ref().unwrap();
+    let state = miner.miner().unwrap();
     Sample {
         cell: (miner.position.rx(), miner.position.ry()),
         mission: miner.mission.current(),
@@ -115,14 +115,16 @@ fn spawn_returning_miner(s: &mut Scene, cell: (u16, u16)) -> u64 {
     entity
         .mission
         .set_handler_state(MinerState::ReturnToRefinery.cursor());
-    entity.miner.as_mut().unwrap().set_cargo_for_test(vec![
-        CargoBale {
-            tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
-            resource_type: ResourceType::Ore,
-            value: 25,
-        };
-        40
-    ]);
+    s.sim.substrate.update_miner(id, |record| {
+        record.set_cargo_for_test(vec![
+            CargoBale {
+                tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
+                resource_type: ResourceType::Ore,
+                value: 25,
+            };
+            40
+        ]);
+    });
     id
 }
 
@@ -149,7 +151,7 @@ fn returning_scene() -> Scene {
 fn admission_owner_uses_actual_sparse_contact_slots() {
     let mut s = returning_scene();
     let refinery = s.sim.substrate.entities.get_mut(s.refinery).unwrap();
-    refinery.seldom.radio_contacts = crate::sim::radio::Contacts::with_capacity(2);
+    *refinery.seldom.radio_contacts = crate::sim::radio::Contacts::with_capacity(2);
     refinery.seldom.radio_contacts.insert(99).unwrap();
     let before_rng = s.sim.scenario_rng.logical_state();
     assert_eq!(

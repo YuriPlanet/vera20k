@@ -44,13 +44,13 @@ pub(super) fn restore_object_timers_after_player_load(
         entity
             .mission_leaf
             .reconstruct_building_repair_progress_after_player_load(frame);
-        if let Some(manager) = entity.capture_manager.as_mut() {
+        if let Some(manager) = entity.capture_manager_mut() {
             manager.restart_timers_after_load(frame);
         }
-        if let Some(manager) = entity.spawn_manager.as_mut() {
+        if let Some(manager) = entity.spawn_manager_mut() {
             manager.restart_timers_after_load(frame);
         }
-        if let Some(manager) = entity.slave_manager.as_mut() {
+        if let Some(manager) = entity.slave_manager_mut() {
             manager.restart_timer_after_load(frame);
         }
     }
@@ -458,6 +458,11 @@ impl Simulation {
         );
         self.substrate.rebuild_building_anim_slot_indices();
         Self::rebuild_bomb_carriers(&self.substrate, &mut self.bombs);
+        self.substrate.rebuild_capture_managers();
+        self.substrate.rebuild_spawn_managers();
+        self.substrate.rebuild_slave_managers();
+        self.substrate.rebuild_cloaks();
+        self.substrate.rebuild_miners();
         if !retain_continuation {
             // The kamikaze tracker's Load (`0x0054E7B0`) follows its Clear.
             self.kamikaze.restart_after_load(frame);

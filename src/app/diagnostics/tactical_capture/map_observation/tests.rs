@@ -483,8 +483,7 @@ fn cloak_runtime_snapshot_reads_timers_and_membership_without_advancing_state() 
     let cloak = sim
         .entity_mut_for_test(sub)
         .unwrap()
-        .cloak
-        .as_mut()
+        .cloak_mut_for_test()
         .unwrap();
     cloak.tick(
         CloakTickFacts::new(17, true, true, false, true, 5, 18, 9, false, true, false),
@@ -494,7 +493,7 @@ fn cloak_runtime_snapshot_reads_timers_and_membership_without_advancing_state() 
     let hash = sim.state_hash();
     let rng = sim.rng_state();
     let actor = sim.entities().get(sub).unwrap();
-    let cloak = actor.cloak.as_deref().unwrap();
+    let cloak = actor.cloak().unwrap();
     let retained = *cloak;
     assert!(actor.in_playfield());
     assert_eq!(
@@ -630,7 +629,7 @@ fn spawn_snapshots_preserve_current_type_and_ordered_pool_without_advancing_stat
     manager.set_rates_for_test(600, 150);
     manager.set_update_timer_for_test(CdTimer::from_raw(i32::MIN, 10));
     manager.set_target(Some(TargetKind::Entity(42)));
-    entity.spawn_manager = Some(Box::new(manager.clone()));
+    entity.set_spawn_manager_for_test(Box::new(manager.clone()));
     let hash = sim.state_hash();
     let rng = sim.rng_state();
     let snapshot = spawn_observation(&sim, &entity, &rules).unwrap();
@@ -663,7 +662,7 @@ fn spawn_snapshots_preserve_current_type_and_ordered_pool_without_advancing_stat
         assert_eq!(snapshot["slots"][index]["is_missile"], index == 3);
     }
     assert_eq!(spawn_sample_count(&snapshot), 8);
-    assert_eq!(entity.spawn_manager.as_deref(), Some(&manager));
+    assert_eq!(entity.spawn_manager(), Some(&manager));
     assert_eq!(sim.state_hash(), hash);
     assert_eq!(sim.rng_state(), rng);
 }
@@ -852,9 +851,7 @@ fn building_placement_projection_reads_actual_issuer_and_independent_saved_targe
     assert_eq!(serde_json::to_value(observed).unwrap(), empty);
 
     assert!(input.begin_building_placement("GAPOWR", 20, issuer));
-    input.submit_building_placement(
-        &mut crate::app::sidebar_projection::SidebarModel::default(),
-    );
+    input.submit_building_placement(&mut crate::app::sidebar_projection::SidebarModel::default());
     assert!(input.begin_building_placement("GAPILL", 40, issuer));
     let observed = MapBuildingPlacementObservation::capture(&input, &interner);
     assert_eq!(observed.sample_count(), 3);
@@ -1277,7 +1274,8 @@ fn command_bar_fixture() -> (
             let rect = Rect::new(rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
             gui.set(*node, Prop::HitRect, Value::Rect(rect)).unwrap();
         }
-        gui.set(*node, Prop::Enabled, Value::Bool(placed.is_some())).unwrap();
+        gui.set(*node, Prop::Enabled, Value::Bool(placed.is_some()))
+            .unwrap();
     }
     (layout, slots, gui, bar)
 }
@@ -1332,7 +1330,8 @@ fn command_bar_thumb_uses_current_cap_without_inventing_a_button_list_slot() {
         let rect = layout.left_cap;
         let rect = Rect::new(rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
         gui.set(handle, Prop::HitRect, Value::Rect(rect)).unwrap();
-        gui.set(handle, Prop::Id, Value::Int(if open { 0xF0 } else { 0xF1 })).unwrap();
+        gui.set(handle, Prop::Id, Value::Int(if open { 0xF0 } else { 0xF1 }))
+            .unwrap();
         let (receipt, observed_handle) =
             MapCommandBarGestureReceipt::resolve("Thumb", layout, &slots, (&gui, bar), [800, 600])
                 .unwrap();

@@ -96,14 +96,9 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         )
         .unwrap(),
     ];
-    sim.substrate
-        .entities
-        .get_mut(members[0])
-        .unwrap()
-        .miner
-        .as_mut()
-        .unwrap()
-        .set_cargo_for_test(cargo.clone());
+    sim.substrate.update_miner(members[0], |record| {
+        record.set_cargo_for_test(cargo.clone())
+    });
     update_ares_attach_effects(
         sim.object_placement_scope_depth(),
         &mut sim.substrate,
@@ -172,7 +167,7 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
     );
     assert_eq!(actor.body_facing.rot_per_frame(), 8 << 8);
     assert!(!actor.is_harvester());
-    let storage = actor.miner.as_ref().unwrap();
+    let storage = actor.miner().unwrap();
     assert_eq!(storage.capacity_bales(), 2);
     assert_eq!(
         storage.cargo(),
@@ -351,11 +346,14 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         .entities
         .get_mut(foot_id)
         .unwrap()
-        .cloak
-        .take();
+        .take_cloak();
     let mut cloaked = crate::sim::cloak_disguise::CloakRuntime::new(frame as i32);
     cloaked.establish_unlimbo_fully_cloaked();
-    sim.substrate.entities.get_mut(foot_id).unwrap().cloak = Some(Box::new(cloaked));
+    sim.substrate
+        .entities
+        .get_mut(foot_id)
+        .unwrap()
+        .install_cloak(Some(Box::new(cloaked)));
     assert!(
         building_spotlight(
             &sim.substrate.entities,
@@ -372,7 +370,11 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         .is_none(),
         "cloaked parent suppresses drawing without deleting its light"
     );
-    sim.substrate.entities.get_mut(foot_id).unwrap().cloak = old_cloak;
+    sim.substrate
+        .entities
+        .get_mut(foot_id)
+        .unwrap()
+        .install_cloak(old_cloak);
     assert!(
         building_spotlight(
             &sim.substrate.entities,
@@ -440,8 +442,7 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
             .entities()
             .get(members[0])
             .unwrap()
-            .miner
-            .as_ref()
+            .miner()
             .unwrap()
             .cargo(),
         cargo.as_slice()

@@ -331,10 +331,7 @@ pub fn building_spotlight(
         return None;
     }
     if rules.ares()
-        && (parent
-            .cloak
-            .as_ref()
-            .is_some_and(|cloak| cloak.state() >= 2)
+        && (parent.cloak().is_some_and(|cloak| cloak.state() >= 2)
             || parent.deactivated.is_offline()
             || parent.is_warped_out()
             || crate::sim::movement::air_movement::current_fly_height(parent, terrain) < -10)

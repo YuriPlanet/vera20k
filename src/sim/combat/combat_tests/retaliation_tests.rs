@@ -553,7 +553,7 @@ fn gsi_04_07_should_retaliate_world_refusals() {
     // `0x007087EB`: a slave (SlaveOwner `+0x2DC`). GetFireError's T2
     // refuses a slave as well, so this outcome does not isolate the gate.
     let (mut sim, rules) = tank(false);
-    sim.substrate
+    *sim.substrate
         .entities
         .get_mut(GATE_VICTIM)
         .unwrap()
@@ -1803,19 +1803,24 @@ fn gsi_04_07_damage_spawn_and_slave_managers_block_retaliation() {
         let mut victim = marked_entity(2, victim_type_name, 8, 5, 100, victim_owner, victim_type);
         set_mission(&mut victim, MissionType::Guard, MissionId::NONE);
         if !slave_manager_shaped {
-            victim.spawn_manager = crate::sim::spawn_manager::init_spawn_manager(
+            if let Some(manager) = crate::sim::spawn_manager::init_spawn_manager(
                 rules.object("CARRIER").expect("carrier type"),
                 &rules,
                 &mut interner,
                 0,
+            ) {
+                victim.install_spawn_manager(manager);
+            }
+            assert!(
+                victim.spawn_manager().is_some(),
+                "live SpawnManager fixture"
             );
-            assert!(victim.spawn_manager.is_some(), "live SpawnManager fixture");
         } else {
             let slave_type = rules
                 .object("SLAVEMASTER")
                 .and_then(|object| object.enslaves.as_deref())
                 .expect("resolved Enslaves profile creates native SlaveManager");
-            victim.slave_manager = Some(Box::new(crate::sim::slave_manager::SlaveManager::new(
+            victim.install_slave_manager(Box::new(crate::sim::slave_manager::SlaveManager::new(
                 interner.intern(slave_type),
                 [None; 0],
                 0,
@@ -1841,7 +1846,7 @@ fn gsi_04_07_damage_spawn_and_slave_managers_block_retaliation() {
             victim.mission.current(),
             victim.mission.suspended(),
             victim.attack_target.target(),
-            victim.spawn_manager.is_some(),
+            victim.spawn_manager().is_some(),
         )
     }
 
@@ -1917,7 +1922,7 @@ fn gsi_04_07_damage_full_capture_manager_blocks_retaliation() {
             entities.insert(controlled);
         }
         // The stock tower's link limit (`[MultipleMindControlTower] Damage=3`).
-        victim.capture_manager = Some(Box::new(
+        victim.install_capture_manager(Box::new(
             crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(
                 3, false, &links,
             ),
@@ -1942,8 +1947,7 @@ fn gsi_04_07_damage_full_capture_manager_blocks_retaliation() {
             suspended: victim.mission.suspended(),
             target: victim.attack_target.target(),
             links: victim
-                .capture_manager
-                .as_ref()
+                .capture_manager()
                 .expect("manager retained")
                 .victims()
                 .collect(),

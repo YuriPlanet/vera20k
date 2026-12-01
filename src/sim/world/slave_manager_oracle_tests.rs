@@ -143,7 +143,7 @@ impl SlaveScene {
             .substrate
             .entities
             .get(self.master)
-            .is_some_and(|entity| entity.slave_manager.is_some())
+            .is_some_and(|entity| entity.slave_manager().is_some())
         {
             return self.master;
         }
@@ -151,7 +151,7 @@ impl SlaveScene {
             .entities
             .values()
             .find(|entity| {
-                entity.slave_manager.is_some()
+                entity.slave_manager().is_some()
                     && entity.stable_id() != self.refinery
                     && entity.stable_id() != self.master
             })
@@ -229,11 +229,7 @@ pub(super) fn row_scene_edited(
     let master = if unit_owner {
         // The oracle's Slave Miner holds the manager; its fixture refinery
         // holds none (`+0x2D8` = 0), so it takes no manager turns.
-        sim.substrate
-            .entities
-            .get_mut(refinery)
-            .unwrap()
-            .slave_manager = None;
+        sim.substrate.remove_slave_manager(refinery);
         // Facing north, YAREFN's DeployFacing, so UnitClass::Deploy converts.
         let smin = sim
             .spawn_object_with_overlay_registry("SMIN", "Americans", 15, 15, 0, rules, registry())
@@ -302,18 +298,15 @@ pub(super) fn row_scene_edited(
         None => input["manager_frame"].as_i64().unwrap_or(0) as i32,
     };
     sim.substrate
-        .entities
-        .get_mut(master)
-        .unwrap()
-        .slave_manager
-        .as_mut()
-        .expect("Enslaves= builds the manager")
-        .set_for_test(
-            manager_state,
-            manager_frame,
-            nodes,
-            CdTimer::started(frame as i32, 10),
-        );
+        .update_slave_manager(master, |manager| {
+            manager.set_for_test(
+                manager_state,
+                manager_frame,
+                nodes,
+                CdTimer::started(frame as i32, 10),
+            );
+        })
+        .expect("Enslaves= builds the manager");
     *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
     SlaveScene {
         scene,
@@ -426,7 +419,7 @@ fn place_slave(
             });
         }
     }
-    entity.seldom.slave = SlaveLink::for_test(Some(master), cargo);
+    *entity.seldom.slave = SlaveLink::for_test(Some(master), cargo);
     id
 }
 
@@ -480,8 +473,7 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
         .entities
         .get(holder)
         .unwrap()
-        .slave_manager
-        .as_ref()
+        .slave_manager()
         .unwrap();
     let frame = sim.session.binary_frame() as i64;
     let nodes: Vec<Value> = manager

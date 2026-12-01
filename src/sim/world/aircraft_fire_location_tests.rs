@@ -237,7 +237,11 @@ fn fixture_with_art(input: &Value, art: &IniFile) -> (Simulation, RuleSet) {
                 100,
             );
             assert!(manager.is_some());
-            sim.substrate.entities.get_mut(4).unwrap().spawn_manager = manager;
+            sim.substrate
+                .entities
+                .get_mut(4)
+                .unwrap()
+                .install_spawn_manager(manager.unwrap());
         }
         if input.get("blocker_cells").is_some() {
             // Let Mark(DOWN) publish the native packet's explicit ground-list
@@ -796,7 +800,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
         .entities
         .get(carrier)
         .unwrap()
-        .spawn_manager
+        .spawn_manager()
         .as_ref()
         .unwrap()
         .slots()[0]
@@ -807,7 +811,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
             .entities
             .get(carrier)
             .unwrap()
-            .spawn_manager
+            .spawn_manager()
             .as_ref()
             .unwrap()
             .slots()
@@ -831,14 +835,9 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
     // constructor timer, launch and queued Move. Spawned craft cannot take
     // ordinary player Move orders (Techno700C40). Three slots keep the first
     // Hornet on Move; a one-slot DEST switches it to Attack in this same visit.
-    sim.substrate
-        .entities
-        .get_mut(carrier)
-        .unwrap()
-        .spawn_manager
-        .as_mut()
-        .unwrap()
-        .set_target(Some(TargetKind::Entity(enemy)));
+    sim.substrate.update_spawn_manager(carrier, |manager| {
+        manager.set_target(Some(TargetKind::Entity(enemy)));
+    });
     for frame in [20, 30] {
         sim.session.set_binary_frame_for_test(frame);
         crate::sim::spawn_manager::spawn_manager_ai(
@@ -885,7 +884,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
     let ship_entity = sim.substrate.entities.get(ship).unwrap();
     assert!(ship_entity.lifecycle.cell_marked());
     assert!(!ship_entity.on_bridge.get());
-    assert!(ship_entity.spawn_manager.is_none());
+    assert!(ship_entity.spawn_manager().is_none());
     assert!(!aircraft_cell_free_for_landing(
         sim.playfield_bounds(),
         &sim.substrate.occupancy,

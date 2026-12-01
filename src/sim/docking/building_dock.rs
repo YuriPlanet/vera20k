@@ -4077,7 +4077,7 @@ mod tests {
             100,
         );
         let e = entities.get_mut(sid).unwrap();
-        e.miner = Some(Box::new(crate::sim::miner::Miner::new(
+        e.install_miner(Box::new(crate::sim::miner::Miner::new(
             crate::sim::miner::MinerKind::War,
             &miner_cfg(),
             0,
@@ -4246,7 +4246,7 @@ mod tests {
         assert!(writes >= 1, "at least the first HELLO dispatch");
         let e = sim.substrate.entities.get(MINER).unwrap();
         assert_eq!(e.health.current(), 600);
-        assert!(e.miner.is_some(), "miner component survives the depot stay");
+        assert!(e.miner().is_some(), "miner component survives the depot stay");
         assert!(!linked(&sim.substrate.entities, MINER));
         assert_eq!(e.mission.queued().known(), Some(MissionType::Move));
         assert_eq!(
@@ -4724,7 +4724,7 @@ mod tests {
             );
             {
                 let unit = sim.substrate.entities.get_mut(1).unwrap();
-                unit.miner = Some(Box::new(Miner::new(
+                unit.install_miner(Box::new(Miner::new(
                     MinerKind::War,
                     &MinerConfig::default(),
                     0,

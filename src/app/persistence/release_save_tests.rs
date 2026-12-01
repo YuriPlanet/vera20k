@@ -50,6 +50,7 @@ released_saves! {
     v0_4_3: "v0.4.3", 0xC347_5E7D, Skirmish;
     main_91a672bbb: "main-91a672bbb", 0x990D_EC1E, Skirmish;
     main_3d1927ff9: "main-3d1927ff9", 0xD9EF_86C1, Skirmish;
+    sparse_349f00aba: "sparse-349f00aba", 0xE033_4F41, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

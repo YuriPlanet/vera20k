@@ -344,7 +344,7 @@ pub struct GameEntity {
     #[serde(default)]
     pub gattling: crate::sim::combat::gattling::GattlingState,
     /// Optional presentation-only native recoil, owned by voxel_recoil.
-    voxel_recoil: Option<Box<voxel_recoil::VoxelRecoil>>,
+    voxel_recoil: Option<voxel_recoil::VoxelRecoil>,
     /// The state only a Building has, a [`BuildingPart`] kept out of line
     /// and only once written: by a Building, or by an Ares spotlight carrier.
     #[serde(default)]
@@ -385,17 +385,18 @@ pub struct GameEntity {
     pub(crate) on_bridge: crate::sim::movement::movement_bridge::OnBridge,
     /// Infantry sprite animation state (sequence + frame + timing).
     pub animation: Option<Animation>,
-    /// The harvester's hold, unload and harvest latches, a [`Miner`] that
-    /// `sim::miner` owns; construction installs it for a harvester type.
-    pub miner: Option<Box<Miner>>,
+    /// The harvester's hold, unload and harvest latches: the derived
+    /// read/save cache of the record `sim::miner::MinerStore` owns.
+    /// Construction seeds it for a harvester type; the owner keeps it in step.
+    miner: Option<Box<Miner>>,
     /// `SlaveManagerClass` of an `Enslaves=` master (`TechnoClass+0x2D8`).
     #[serde(default)]
-    pub slave_manager: Option<Box<crate::sim::slave_manager::SlaveManager>>,
+    slave_manager: Option<Box<crate::sim::slave_manager::SlaveManager>>,
     /// The cloak state, progress and timers, a [`CloakRuntime`] that
     /// `sim::cloak_disguise` owns; the cloak AI installs it for a cloakable
     /// object.
     #[serde(default)]
-    pub cloak: Option<Box<CloakRuntime>>,
+    cloak: Option<Box<CloakRuntime>>,
     /// Instance stealth grant; sim::cloak_disguise owns its mutations.
     #[serde(default)]
     pub(crate) stealth_ability: StealthAbility,
@@ -404,17 +405,16 @@ pub struct GameEntity {
     /// `movement::tube_movement` owns the payload.
     #[serde(default)]
     pub low_bridge_tube_state: Option<LowBridgeTubeMovementState>,
-    /// Controller-owned reversible mind-control manager (`TechnoClass+0x2BC`),
-    /// owned by `capture_manager`. Capacity and ordered victim links are
-    /// authoritative runtime state; they cannot be reconstructed from the
-    /// victims' back-links.
+    /// Derived read/save cache for the reversible mind-control manager.
+    /// `ObjectSubstrate::capture_managers` owns the authoritative record; this
+    /// cache preserves the existing save wire layout and is rebuilt on load.
     #[serde(default)]
-    pub capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
+    capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
     /// Spawn-manager pool carried by a `Spawns=` parent (V3 Launcher,
     /// Dreadnought, Boomer, Aircraft Carrier, Destroyer). Mirrors the native
     /// `TechnoClass+0x2D0` manager pointer: present iff `Spawns=` resolved.
     #[serde(default)]
-    pub spawn_manager: Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
+    spawn_manager: Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
     /// Object-level fall state, shared by Paradrop and DropAsBomb.
     #[serde(default)]
     fall: ObjectFallState,
@@ -439,10 +439,11 @@ pub struct GameEntity {
     /// before publishing an object; all live objects hold Some(false/true).
     #[serde(default)]
     being_warped_out: Option<bool>,
-    /// The Crazy Ivan bomb it carries (`ObjectClass+0x38` and its
-    /// `BombClass`), written only by `bomb`.
+    /// Derived read/save cache for the Crazy Ivan bomb. `sim::bomb::BombList`
+    /// owns the authoritative record; this cache preserves the existing save
+    /// wire layout and is rebuilt into the list on load.
     #[serde(default)]
-    pub bomb: Option<Box<crate::sim::bomb::Bomb>>,
+    bomb: Option<Box<crate::sim::bomb::Bomb>>,
     /// Psychedelic/chaos runtime, separate from reversible mind control: a
     /// [`BerserkState`] that `combat::receiver_health` owns.
     ///
@@ -483,7 +484,7 @@ pub struct GameEntity {
     /// The passenger relation and cargo hold (`TechnoClass+0x114` CargoClass,
     /// `+0x11C` Transporter, `+0x82` InOpenToppedTransport), a
     /// [`PassengerRole`] that `sim::passenger` owns.
-    passenger_role: PassengerRole,
+    passenger_role: Sparse<PassengerRole>,
     /// Both ends of the tank-bunker reciprocal link, a [`BunkerLinks`] that
     /// `docking::bunker_link` owns.
     ///
@@ -523,7 +524,7 @@ pub struct GameEntity {
     pub(crate) produce_cash: crate::sim::credit_income::ProduceCash,
     /// The Floating Disc drain link pair ([`credit_income`](crate::sim::credit_income)).
     #[serde(default)]
-    pub drain: crate::sim::credit_income::Drain,
+    pub drain: Sparse<crate::sim::credit_income::Drain>,
     /// The parasite fields: the ParasiteClass a dog or drone owns, the eater
     /// attached to a victim, paralysis ([`parasite`](crate::sim::combat::parasite)).
     #[serde(default)]
@@ -868,7 +869,7 @@ pub struct Seldom {
     /// Techno's runtime accepted candidate/score pairs and fired history.
     /// The private owner writes them; normal native-like Load clears them.
     #[serde(default)]
-    distributed_fire: distributed_fire::DistributedFireState,
+    distributed_fire: Sparse<distributed_fire::DistributedFireState>,
 
     /// Foot+5DC, retained across mission changes and swizzled by native Load.
     #[serde(default)]
@@ -903,7 +904,7 @@ pub struct Seldom {
     /// being contacted does not globally relax passability for unrelated units.
     /// `sim::radio` owns the slots (`RadioClass+0xE4`/`+0xE8`).
     #[serde(default)]
-    pub radio_contacts: Contacts,
+    pub radio_contacts: Sparse<Contacts>,
     /// The tether latch (`TechnoClass+0x418`), a [`Tether`] that `sim::radio`
     /// owns.
     ///
@@ -951,7 +952,7 @@ pub struct Seldom {
     /// this slave (`TechnoClass+0x2DC`), and the Storage (`+0x33C`) of any
     /// object without a `miner`, written only by `sim::slave_manager`.
     #[serde(default)]
-    pub slave: crate::sim::slave_manager::SlaveLink,
+    pub slave: Sparse<crate::sim::slave_manager::SlaveLink>,
     /// The Foot's MegaMission order, the attack-move (`FootClass +0x5C4..+0x5D1`),
     /// owned by `sim::mission::mega_mission`.
     #[serde(default)]
@@ -969,7 +970,7 @@ pub struct Seldom {
     /// Techno+294 owned manager or borrowed plane/building link; Airstrike
     /// owns both the relationship and its cancellation/removal lifecycle.
     #[serde(default)]
-    pub airstrike: crate::sim::airstrike::AirstrikeState,
+    pub airstrike: Sparse<crate::sim::airstrike::AirstrikeState>,
     /// The victim side of mind control (`TechnoClass+0x2C0` MindControlledBy,
     /// `+0x2C8` the ring anim), written only by `capture_manager`.
     #[serde(default)]
@@ -1050,22 +1051,23 @@ pub struct Seldom {
     /// The actual Spark system link (`TechnoClass+0x308`), shared by
     /// FireAt and Cyborg AI; particles::spawn owns its mutations.
     #[serde(default)]
-    pub(crate) spark_particle_system: crate::sim::particles::spawn::AttachedParticleSystem,
+    pub(crate) spark_particle_system: Sparse<crate::sim::particles::spawn::AttachedParticleSystem>,
     /// The Fire system link (`TechnoClass+0x304`) FireAt's
     /// `UseFireParticles` arm creates (`0x006FF1A7`). It is released by
     /// [`Self::release_fire_particle_system`].
     #[serde(default)]
-    pub(crate) fire_particle_system: crate::sim::particles::spawn::AttachedParticleSystem,
+    pub(crate) fire_particle_system: Sparse<crate::sim::particles::spawn::AttachedParticleSystem>,
     /// The Railgun system link (`TechnoClass+0x314`) FireAt's `IsRailgun`
     /// arm creates; it gates the next railgun shot until the system expires.
     #[serde(default)]
-    pub(crate) railgun_particle_system: crate::sim::particles::spawn::AttachedParticleSystem,
+    pub(crate) railgun_particle_system:
+        Sparse<crate::sim::particles::spawn::AttachedParticleSystem>,
     /// The damage-Smoke system handle (`TechnoClass+0x310`), a
     /// [`DamageSmoke`] that `particles::spawn` owns.
     ///
     /// [`DamageSmoke`]: crate::sim::particles::spawn::DamageSmoke
     #[serde(default)]
-    pub damage_smoke_system_id: crate::sim::particles::spawn::DamageSmoke,
+    pub damage_smoke_system_id: Sparse<crate::sim::particles::spawn::DamageSmoke>,
     /// The passengers a transport's Unload keeps aboard (`UnitClass+0x6E4`),
     /// an [`UnloadKeep`] that `transport_unload` owns.
     ///
@@ -2132,7 +2134,7 @@ impl GameEntity {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_passenger_role_for_test(&mut self, role: PassengerRole) {
         let _ = self.note_names();
-        self.passenger_role = role;
+        *self.passenger_role = role;
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -2148,6 +2150,198 @@ impl GameEntity {
     pub(crate) fn passenger_role_mut(&mut self) -> &mut PassengerRole {
         let _ = self.note_names();
         &mut self.passenger_role
+    }
+
+    /// The armed bomb carried by this object, if any.
+    pub fn bomb(&self) -> Option<&crate::sim::bomb::Bomb> {
+        self.bomb.as_deref()
+    }
+
+    pub(crate) fn bomb_mut(&mut self) -> Option<&mut crate::sim::bomb::Bomb> {
+        let _ = self.note_names();
+        self.bomb.as_deref_mut()
+    }
+
+    pub(crate) fn attach_bomb(&mut self, bomb: crate::sim::bomb::Bomb) {
+        let _ = self.note_names();
+        self.bomb = Some(Box::new(bomb));
+    }
+
+    pub(crate) fn clear_bomb(&mut self) {
+        let _ = self.note_names();
+        self.bomb = None;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_bomb_for_test(&mut self, bomb: crate::sim::bomb::Bomb) {
+        self.attach_bomb(bomb);
+    }
+
+    /// The slave manager owned by this master, if any.
+    pub fn slave_manager(&self) -> Option<&crate::sim::slave_manager::SlaveManager> {
+        self.slave_manager.as_deref()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn slave_manager_mut_for_test(
+        &mut self,
+    ) -> Option<&mut crate::sim::slave_manager::SlaveManager> {
+        let _ = self.note_names();
+        self.slave_manager.as_deref_mut()
+    }
+
+    /// The save/read cache a player load re-anchors before the world table
+    /// rebuilds from it.
+    pub(crate) fn slave_manager_mut(
+        &mut self,
+    ) -> Option<&mut crate::sim::slave_manager::SlaveManager> {
+        let _ = self.note_names();
+        self.slave_manager.as_deref_mut()
+    }
+
+    pub(crate) fn install_slave_manager(
+        &mut self,
+        manager: Box<crate::sim::slave_manager::SlaveManager>,
+    ) {
+        let _ = self.note_names();
+        self.slave_manager = Some(manager);
+    }
+
+    pub(crate) fn clear_slave_manager(&mut self) {
+        let _ = self.note_names();
+        self.slave_manager = None;
+    }
+
+    /// The reversible mind-control manager owned by this controller, if any.
+    pub fn capture_manager(&self) -> Option<&crate::sim::capture_manager::CaptureManagerState> {
+        self.capture_manager.as_deref()
+    }
+
+    pub(crate) fn capture_manager_mut(
+        &mut self,
+    ) -> Option<&mut crate::sim::capture_manager::CaptureManagerState> {
+        let _ = self.note_names();
+        self.capture_manager.as_deref_mut()
+    }
+
+    pub(crate) fn install_capture_manager(
+        &mut self,
+        manager: Box<crate::sim::capture_manager::CaptureManagerState>,
+    ) {
+        let _ = self.note_names();
+        self.capture_manager = Some(manager);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_capture_manager_for_test(
+        &mut self,
+        manager: Box<crate::sim::capture_manager::CaptureManagerState>,
+    ) {
+        self.install_capture_manager(manager);
+    }
+
+    pub(crate) fn clear_capture_manager(&mut self) {
+        let _ = self.note_names();
+        self.capture_manager = None;
+    }
+
+    /// The spawn manager owned by this parent, if any.
+    pub fn spawn_manager(&self) -> Option<&crate::sim::spawn_manager::SpawnManagerState> {
+        self.spawn_manager.as_deref()
+    }
+
+    pub(crate) fn spawn_manager_mut(
+        &mut self,
+    ) -> Option<&mut crate::sim::spawn_manager::SpawnManagerState> {
+        let _ = self.note_names();
+        self.spawn_manager.as_deref_mut()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn spawn_manager_mut_for_test(
+        &mut self,
+    ) -> Option<&mut crate::sim::spawn_manager::SpawnManagerState> {
+        self.spawn_manager_mut()
+    }
+
+    pub(crate) fn install_spawn_manager(
+        &mut self,
+        manager: Box<crate::sim::spawn_manager::SpawnManagerState>,
+    ) {
+        let _ = self.note_names();
+        self.spawn_manager = Some(manager);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_spawn_manager_for_test(
+        &mut self,
+        manager: Box<crate::sim::spawn_manager::SpawnManagerState>,
+    ) {
+        self.install_spawn_manager(manager);
+    }
+
+    pub(crate) fn clear_spawn_manager(&mut self) {
+        let _ = self.note_names();
+        self.spawn_manager = None;
+    }
+
+    /// The cloak runtime owned by this entity, if any.
+    pub fn cloak(&self) -> Option<&CloakRuntime> {
+        self.cloak.as_deref()
+    }
+
+    pub(crate) fn install_cloak(&mut self, cloak: Option<Box<CloakRuntime>>) {
+        let _ = self.note_names();
+        self.cloak = cloak;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn take_cloak(&mut self) -> Option<Box<CloakRuntime>> {
+        let _ = self.note_names();
+        self.cloak.take()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_cloak_for_test(&mut self, cloak: Option<Box<CloakRuntime>>) {
+        let _ = self.note_names();
+        self.cloak = cloak;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn cloak_mut_for_test(&mut self) -> Option<&mut CloakRuntime> {
+        let _ = self.note_names();
+        self.cloak.as_deref_mut()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn cloak_or_insert_for_test(&mut self, current_frame: i32) -> &mut CloakRuntime {
+        let _ = self.note_names();
+        self.cloak
+            .get_or_insert_with(|| Box::new(CloakRuntime::new(current_frame)))
+    }
+
+    /// The entity's derived copy of its harvester record. `sim::miner::store`
+    /// owns the authoritative `MinerStore`; this box is its read/save cache and
+    /// is only written by that owner (or seeded before storage by construction).
+    pub fn miner(&self) -> Option<&Miner> {
+        self.miner.as_deref()
+    }
+
+    /// Seed the cache for an object that is not stored yet. The owner adopts it
+    /// through `ObjectSubstrate::import_miner_cache` once it is.
+    pub(crate) fn install_miner(&mut self, miner: Box<Miner>) {
+        let _ = self.note_names();
+        self.miner = Some(miner);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_miner_for_test(&mut self, miner: Box<Miner>) {
+        self.install_miner(miner);
+    }
+
+    pub(crate) fn clear_miner(&mut self) {
+        let _ = self.note_names();
+        self.miner = None;
     }
 
     /// A VXL/HVA model (true) or an SHP sprite.
@@ -2581,7 +2775,7 @@ impl GameEntity {
             move_sound: crate::sim::world::MoveSoundState::default(),
             crash: crate::sim::world::CrashLatch::default(),
             sinking: crate::sim::world::SinkingState::default(),
-            passenger_role: PassengerRole::default(),
+            passenger_role: Sparse::default(),
             bunker: Default::default(),
             door: crate::sim::door::DoorClass::at_frame(construction_frame),
             behind_anim: None,
@@ -2595,7 +2789,7 @@ impl GameEntity {
             passive_scan: crate::sim::world::PassiveScan::new(construction_frame),
             mission_leaf: MissionLeafState::constructed(category, construction_frame as i32),
             produce_cash: crate::sim::credit_income::ProduceCash::new(construction_frame),
-            drain: Default::default(),
+            drain: Sparse::default(),
             parasite: crate::sim::combat::parasite::FootParasite::new(construction_frame),
             cached_spatial_threat: Default::default(),
             turret_anim_frame: Default::default(),
@@ -2639,13 +2833,13 @@ impl GameEntity {
                 on_carryall: Default::default(),
                 removal_facts: Default::default(),
                 kill_record: Default::default(),
-                distributed_fire: Default::default(),
+                distributed_fire: Sparse::default(),
                 patrol_post: Default::default(),
                 drop_credit: Default::default(),
                 setter_force_reassign: Default::default(),
                 chrono_warp_delay: Default::default(),
                 turret_selection: gunner::TurretSelection::constructed(),
-                radio_contacts: Contacts::default(),
+                radio_contacts: Sparse::default(),
                 tether: crate::sim::radio::Tether::default(),
                 ai_sell_repair: Default::default(),
                 // `TechnoClass` constructor `0x006F2E81..0x006F2E8C`: started
@@ -2658,11 +2852,11 @@ impl GameEntity {
                 weapon_burst: Default::default(),
                 tesla_charger: Default::default(),
                 runtime_bridge_transition: Default::default(),
-                slave: Default::default(),
+                slave: Sparse::default(),
                 mega_mission: Default::default(),
                 disguise: Some(DisguiseRuntime::new(construction_frame)),
                 spawn_owner_id: Default::default(),
-                airstrike: Default::default(),
+                airstrike: Sparse::default(),
                 mind_control: Default::default(),
                 building_entry: Default::default(),
                 ammo: None,
@@ -2690,10 +2884,10 @@ impl GameEntity {
                 foot_retarget_after_stop: Default::default(),
                 suspended_attack_target: Default::default(),
                 base_defense_response: BaseDefenseResponseState::default(),
-                spark_particle_system: Default::default(),
-                fire_particle_system: Default::default(),
-                railgun_particle_system: Default::default(),
-                damage_smoke_system_id: Default::default(),
+                spark_particle_system: Sparse::default(),
+                fire_particle_system: Sparse::default(),
+                railgun_particle_system: Sparse::default(),
+                damage_smoke_system_id: Sparse::default(),
                 transport_unload_keep_count: Default::default(),
                 limpets: Default::default(),
                 web: Default::default(),
@@ -3311,7 +3505,7 @@ mod tests {
             let mut cloak = CloakRuntime::new(0);
             cloak.set_state_for_test(row["state"].as_i64().unwrap() as i32);
             cloak.set_depth_for_test(row["depth"].as_i64().unwrap() as u32);
-            entity.cloak = Some(Box::new(cloak));
+            entity.install_cloak(Some(Box::new(cloak)));
             let owned = row["owned"].as_bool().unwrap();
             let query = if row["force"].as_bool().unwrap() {
                 crate::sim::cloak_disguise::VisualCharacterQuery::sensor(false, false, false)

@@ -1032,8 +1032,7 @@ fn retail_ore_harvest_publication_matches_original_cell_raster() {
             .entities()
             .get(miner)
             .unwrap_or_else(|| panic!("miner missing at tick {tick}, ore {key}"))
-            .miner
-            .as_ref()
+            .miner()
             .unwrap();
         if key == "density_0" {
             zero_cargo = Some(miner_state.cargo().len());
@@ -1104,7 +1103,7 @@ fn retail_ore_harvest_publication_matches_original_cell_raster() {
         last.position.ry(),
         last.navigation.nav_com(),
         last.miner_state(),
-        last.miner.as_ref().unwrap().cargo().len()
+        last.miner().unwrap().cargo().len()
     );
 }
 

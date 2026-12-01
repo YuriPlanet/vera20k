@@ -2752,8 +2752,7 @@ fn evaluate_candidate(
     // or the two share an owner. Alliance does not exempt.
     if crate::sim::cloak_disguise::cloak_rejects_candidate(
         candidate
-            .cloak
-            .as_ref()
+            .cloak()
             .is_some_and(|cloak| cloak.is_fully_cloaked()),
         ctx.fog.is_some_and(|fog_state| {
             // The cell `MapClass[] @ 0x00565730` finds at the candidate's

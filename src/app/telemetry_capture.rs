@@ -677,7 +677,7 @@ fn capture_selected(
         (0, false, None, Vec::new())
     };
 
-    let miner = entity.miner.as_ref().map(|miner| MinerDebug {
+    let miner = entity.miner().map(|miner| MinerDebug {
         kind: format!("{:?}", miner.kind()),
         state: format!(
             "{:?}",

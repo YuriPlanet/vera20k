@@ -1125,18 +1125,14 @@ fn uncloak_to_fire(
     let binary_frame = session.binary_frame();
     // `UnitClass::Fire_At_Target @ 0x00736DF0` case 9 invokes virtual
     // `StartUncloaking +0x45C @ 0x007036C0` after rechecking CanFireAt.
-    let start = substrate
-        .entities
-        .get_mut(id)
-        .and_then(|entity| entity.cloak.as_mut())
-        .map(|cloak| {
-            cloak.start_uncloaking(
-                binary_frame as i32,
-                obj.cloaking_speed,
-                obj.cloaking_stages(rules.general.cloaking_stages),
-                false,
-            )
-        });
+    let start = substrate.update_cloak(id, |cloak| {
+        cloak.start_uncloaking(
+            binary_frame as i32,
+            obj.cloaking_speed,
+            obj.cloaking_stages(rules.general.cloaking_stages),
+            false,
+        )
+    });
     if start.is_some_and(|result| result.play_sound) && sound_enabled {
         emit_configured_cloak_sound(substrate, sound_events, id, rules, Some(obj), true);
     }
@@ -2010,7 +2006,7 @@ pub(super) fn emit_admitted_fire(
             .substrate
             .entities
             .get(snap.stable_id)
-            .and_then(|e| e.spawn_manager.as_ref())
+            .and_then(|e| e.spawn_manager())
             .map(|m| m.count_alive_spawns())
             .unwrap_or(0);
         if alive > 0 {
@@ -3395,11 +3391,15 @@ fn commit_fire_bookkeeping(
     // `SpawnManagerClass::SetTarget` only queues a target that differs from the
     // live one; the manager's own AI pass promotes it.
     for &(parent_id, target) in &spawn_target_updates {
-        if let Some(parent) = world.substrate.entities.get_mut(parent_id) {
-            let note = parent.note_names();
-            if let Some(manager) = parent.spawn_manager.as_mut() {
+        let note = world
+            .substrate
+            .entities
+            .get_mut(parent_id)
+            .map(|parent| parent.note_names());
+        if let Some(note) = note {
+            world.substrate.update_spawn_manager(parent_id, |manager| {
                 manager.queue_target(Some(target), note);
-            }
+            });
         }
     }
     // Drain weapons: `0x0070FD70` installs the reciprocal
@@ -3455,8 +3455,16 @@ fn commit_fire_bookkeeping(
             &world.trigger_runtime,
             drainer_id,
         );
+        let target_changed = world
+            .substrate
+            .entities
+            .get(drainer_id)
+            .is_some_and(|drainer| drainer.attack_target.target() != None);
         if let Some(drainer) = world.substrate.entities.get_mut(drainer_id) {
             represented_assign_target(drainer, None, rules.ares_form(), rules.npatch_fixes());
+        }
+        if target_changed {
+            world.substrate.clear_spawn_manager_target(drainer_id);
         }
         // Wasm module `TargetChanged` (`ext_modules::control`).
         world.raise_module_target_changed(rules, effects, drainer_id, before);

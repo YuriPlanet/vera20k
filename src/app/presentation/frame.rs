@@ -776,7 +776,7 @@ impl ObjectRecord {
             // the frame reaches the screen. Only a Structure holds art.
             building_art: entity.building_art.clone(),
             animation: entity.animation,
-            miner: entity.miner.as_deref().map(|miner| Miner {
+            miner: entity.miner().map(|miner| Miner {
                 harvesting_at_rest: miner.harvesting()
                     && !crate::sim::movement::motion_query::is_moving_now(
                         entity,
@@ -788,12 +788,12 @@ impl ObjectRecord {
                         at.binary_frame.wrapping_sub(1),
                     ),
             }),
-            cloak: entity.cloak.as_deref().map(|cloak| Cloak {
+            cloak: entity.cloak().map(|cloak| Cloak {
                 state: cloak.state(),
                 depth: cloak.depth(),
             }),
-            capture_manager: entity.capture_manager.as_ref().map(|_| ()),
-            spawn_manager: entity.spawn_manager.as_deref().map(|manager| SpawnManager {
+            capture_manager: entity.capture_manager().map(|_| ()),
+            spawn_manager: entity.spawn_manager().map(|manager| SpawnManager {
                 docked: manager.count_docked_spawns(),
             }),
             invulnerability: entity.invulnerability,

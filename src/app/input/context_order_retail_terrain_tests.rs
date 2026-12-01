@@ -369,7 +369,11 @@ fn a_crazy_ivan_under_ctrl_bombs_a_tree_without_planting_a_bomb() {
     assert!(ivan.last_fire_frame.frame() >= 0, "the Ivan fired");
     assert_eq!(ivan.attack_target.target(), None);
     assert_eq!(sim.terrain_objects().get(tree).cloned(), before);
-    assert!(sim.entities().values().all(|entity| entity.bomb.is_none()));
+    assert!(
+        sim.entities()
+            .values()
+            .all(|entity| entity.bomb().is_none())
+    );
 }
 
 /// Ctrl+Shift over a tree: no key rung answers (Shift's needs no Ctrl,

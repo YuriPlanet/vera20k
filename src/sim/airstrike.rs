@@ -41,6 +41,14 @@ pub struct AirstrikeState {
     manager: Option<Box<AirstrikeManager>>,
 }
 
+impl crate::util::sparse::SparseDefault for AirstrikeState {
+    fn sparse_default() -> &'static Self {
+        static DEFAULT: std::sync::LazyLock<AirstrikeState> =
+            std::sync::LazyLock::new(AirstrikeState::default);
+        &DEFAULT
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct AirstrikeManager {
     settings: AirstrikeSettings,

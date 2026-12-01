@@ -57,6 +57,14 @@ pub(crate) struct AttachedParticleSystem {
     system: Option<u64>,
 }
 
+impl crate::util::sparse::SparseDefault for AttachedParticleSystem {
+    fn sparse_default() -> &'static Self {
+        static DEFAULT: std::sync::LazyLock<AttachedParticleSystem> =
+            std::sync::LazyLock::new(AttachedParticleSystem::default);
+        &DEFAULT
+    }
+}
+
 impl AttachedParticleSystem {
     pub(crate) const fn system(self) -> Option<u64> {
         self.system
@@ -88,6 +96,14 @@ impl AttachedParticleSystem {
 #[serde(transparent)]
 pub struct DamageSmoke {
     system: Option<u64>,
+}
+
+impl crate::util::sparse::SparseDefault for DamageSmoke {
+    fn sparse_default() -> &'static Self {
+        static DEFAULT: std::sync::LazyLock<DamageSmoke> =
+            std::sync::LazyLock::new(DamageSmoke::default);
+        &DEFAULT
+    }
 }
 
 impl DamageSmoke {
@@ -1493,7 +1509,46 @@ pub(super) fn spawn_state_ai_advance(
 
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {
+    use super::{AttachedParticleSystem, DamageSmoke};
     use crate::sim::rng::SimRng;
+    use crate::util::sparse::Sparse;
+
+    #[test]
+    fn sparse_particle_links_avoid_default_storage_and_roundtrip() {
+        let mut spark = Sparse::<AttachedParticleSystem>::default();
+        assert!(!spark.is_stored());
+        assert_eq!(
+            crate::util::save_codec::serialize(&spark).unwrap(),
+            crate::util::save_codec::serialize(&AttachedParticleSystem::default()).unwrap()
+        );
+        spark.bind(Some(7), crate::sim::game_entity::NameNote::fixture());
+        assert!(spark.is_stored());
+        let bytes = crate::util::save_codec::serialize(&spark).unwrap();
+        let loaded: Sparse<AttachedParticleSystem> =
+            crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert_eq!(*loaded, *spark);
+        assert_eq!(loaded.system(), Some(7));
+        assert_eq!(
+            crate::util::save_codec::layout::describe::<Sparse<AttachedParticleSystem>>().unwrap(),
+            crate::util::save_codec::layout::describe::<AttachedParticleSystem>().unwrap()
+        );
+
+        let mut smoke = Sparse::<DamageSmoke>::default();
+        assert!(!smoke.is_stored());
+        assert_eq!(
+            crate::util::save_codec::serialize(&smoke).unwrap(),
+            crate::util::save_codec::serialize(&DamageSmoke::default()).unwrap()
+        );
+        smoke.set_for_test(Some(9));
+        let bytes = crate::util::save_codec::serialize(&smoke).unwrap();
+        let loaded: Sparse<DamageSmoke> = crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert_eq!(*loaded, *smoke);
+        assert_eq!(loaded.system(), Some(9));
+        assert_eq!(
+            crate::util::save_codec::layout::describe::<Sparse<DamageSmoke>>().unwrap(),
+            crate::util::save_codec::layout::describe::<DamageSmoke>().unwrap()
+        );
+    }
 
     /// Ares TechnoClass_Update_DamageSparks (Ares.dll 1004B760, hook
     /// 0x6FACD9): `DamageSparks=yes` admits a damaged vehicle to the Spark

@@ -259,10 +259,10 @@ pub(super) fn row_scene_with(input: &Value, edit: impl FnOnce(&mut String, &mut 
             let (x, y) = cell(archive);
             entity.set_archive_target(Some(TargetKind::Cell(x, y)));
         }
-        if let Some(miner) = entity.miner.as_mut() {
-            miner.set_harvesting_for_test(input["harvesting"] == true);
-        }
     }
+    s.sim.substrate.update_miner(s.miner, |record| {
+        record.set_harvesting_for_test(input["harvesting"] == true);
+    });
     *s.sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
     if let Some(owned) = input["owned_by_current_house"].as_bool() {
         s.sim.session.set_game_mode(
@@ -387,19 +387,13 @@ pub(super) fn compare_state(s: &Scene, row: &Value, context: &str) {
         "{context}: StageClass"
     );
     assert_eq!(
-        u64::from(
-            entity
-                .miner
-                .as_ref()
-                .is_some_and(|miner| miner.harvesting())
-        ),
+        u64::from(entity.miner().is_some_and(|miner| miner.harvesting())),
         native["harvesting"].as_u64().unwrap(),
         "{context}: Unit+0x6D2"
     );
     let count = |slot| {
         entity
-            .miner
-            .as_ref()
+            .miner()
             .into_iter()
             .flat_map(|miner| miner.cargo())
             .filter(|bale| usize::from(bale.tiberium_type.0) == slot)

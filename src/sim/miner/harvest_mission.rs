@@ -38,7 +38,7 @@ pub(crate) fn mission_harvest(
     }
     // The slave-master arm precedes the real-harvester gate in original
     //73E5E9..73E62F. A Slave Miner component is only an order marker.
-    let slave_master = entity.slave_manager.is_some()
+    let slave_master = entity.slave_manager().is_some()
         && sim
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| object.resource_destination && object.resource_gatherer);

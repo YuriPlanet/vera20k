@@ -148,10 +148,10 @@ impl Simulation {
             .try_for_each(&mut name)?;
         // The SpawnManager, CaptureManager and TemporalClass forwards act on
         // the listener's own expiry and on the ids they hold.
-        if let Some(manager) = &listener.spawn_manager {
+        if let Some(manager) = listener.spawn_manager() {
             manager.expiry_names().try_for_each(&mut name)?;
         }
-        if let Some(manager) = &listener.capture_manager {
+        if let Some(manager) = listener.capture_manager() {
             manager.victims().try_for_each(&mut name)?;
         }
         listener
@@ -1295,7 +1295,7 @@ impl Simulation {
         // unless the object is removed: a cloaking planter keeps its credit.
         let announce_to_bombs = !context.rules.ares() || control == PointerExpiryControl::Uninit;
         if announce_to_bombs {
-            Self::bomb_planter_expired(&mut self.substrate, &self.bombs, expired_id);
+            Self::bomb_planter_expired(&mut self.substrate, &mut self.bombs, expired_id);
         }
         // The three listener families below compare the expired object with
         // what they hold and write only on a match. A team holds Technos and
@@ -1735,17 +1735,13 @@ impl Simulation {
                 if control == PointerExpiryControl::Uninit
                     && self
                         .substrate
-                        .entities
-                        .get(listener_id)
-                        .and_then(|entity| entity.capture_manager.as_ref())
+                        .capture_manager(listener_id)
                         .is_some_and(|manager| manager.victims().any(|victim| victim == expired_id))
-                    && let Some(manager) = self
-                        .substrate
-                        .entities
-                        .get_mut(listener_id)
-                        .and_then(|entity| entity.capture_manager.as_mut())
                 {
-                    manager.pointer_expired(expired_id);
+                    self.substrate
+                        .update_capture_manager(listener_id, |manager| {
+                            manager.pointer_expired(expired_id);
+                        });
                 }
                 // The TemporalClass forward (`0x00707B34` -> `0x0071AB60`)
                 // follows, outside the control test like the SpawnManager's.

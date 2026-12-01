@@ -844,7 +844,7 @@ fn a_plain_active_unit_skips_absent_common_managers() {
 fn a_slave_manager_stays_untouched_until_its_update_is_due() {
     let mut sim = Simulation::new();
     let mut entity = GameEntity::test_default(1, "TEST", "Americans", 5, 5);
-    entity.slave_manager = Some(Box::new(crate::sim::slave_manager::SlaveManager::new(
+    entity.install_slave_manager(Box::new(crate::sim::slave_manager::SlaveManager::new(
         sim.interner.intern("SLAVE"),
         [],
         0,
@@ -878,8 +878,7 @@ fn a_slave_manager_stays_untouched_until_its_update_is_due() {
             .entities
             .get(1)
             .unwrap()
-            .slave_manager
-            .as_ref()
+            .slave_manager()
             .unwrap()
             .ai_timer()
             .start_frame(),
@@ -2819,7 +2818,11 @@ fn an_aircraft_asks_its_own_house_before_dropping_a_cloaked_target() {
         }
         let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
         cloak.set_state_for_test(2);
-        sim.substrate.entities.get_mut(2).unwrap().cloak = Some(Box::new(cloak));
+        sim.substrate
+            .entities
+            .get_mut(2)
+            .unwrap()
+            .install_cloak(Some(Box::new(cloak)));
         sim.substrate
             .entities
             .get_mut(1)
@@ -2876,7 +2879,11 @@ fn a_natural_attacker_lets_go_of_an_unnatural_target_on_the_sixteenth_frame() {
         if cloaked {
             let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
             cloak.set_state_for_test(2);
-            sim.substrate.entities.get_mut(2).unwrap().cloak = Some(Box::new(cloak));
+            sim.substrate
+                .entities
+                .get_mut(2)
+                .unwrap()
+                .install_cloak(Some(Box::new(cloak)));
         }
         let dog = sim.substrate.entities.get_mut(1).unwrap();
         dog.attack_target.set_for_test(Some(TargetKind::Entity(2)));

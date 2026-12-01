@@ -40,6 +40,7 @@ and executes the saved command before it accepts the fixture.
 | `v0.4.3.sav` | `f0e5a0ebb` | `skirmish` |
 | `main-91a672bbb.sav` | `91a672bbb` (Wasm module house production, PR #5410; unit sensor cells, PR #4890) | `skirmish` |
 | `main-3d1927ff9.sav` | `3d1927ff9` (No Harvester Auto-Attack) | `skirmish` |
+| `sparse-349f00aba.sav` | `349f00aba` (sparse building facts) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -77,7 +78,8 @@ flag existed. Its test checks both registries after conversion.
 
 The `1ec2905bba` writer is in PR #5250: fetch `pull/5250/head` before checking
 out the revision. Its `0xC3475E7D` layout is the first with the NPatch launch
-setting and NPExt fields.
+setting and NPExt fields; the current sparse-state writer reads it at the
+same positional bytes under layout `0xE0334F41`.
 
 `v0.4.3.sav` comes from the v0.4.3 release commit and shares that layout. The
 `91a672bbb` writer on main adds the Wasm modules' house production state

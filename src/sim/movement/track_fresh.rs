@@ -239,7 +239,7 @@ impl Simulation {
             return Ok(false);
         }
         //4B271F..4B273E: launched missiles out (+2D0, 0x6B7D80).
-        if actor.spawn_manager.as_ref().is_some_and(|manager| {
+        if actor.spawn_manager().is_some_and(|manager| {
             manager.count_launched_missiles(&self.substrate.entities, call.rules, &self.interner)
                 > 0
         }) {

@@ -2077,8 +2077,7 @@ fn techno_constructor_wall_rejection_precedes_mutation_and_keeps_graph_draws_spe
         .entities
         .get(parent_id)
         .unwrap()
-        .spawn_manager
-        .as_ref()
+        .spawn_manager()
         .unwrap()
         .slots()
         .iter()
@@ -2304,8 +2303,7 @@ fn techno_constructor_manager_pools_draw_parent_then_children_and_cancel_as_one_
             .expect("carrier parent");
         assert_eq!(parent.techno_ctor_random_word(), words[0]);
         let child_ids = parent
-            .spawn_manager
-            .as_ref()
+            .spawn_manager()
             .expect("constructor spawn manager")
             .slots()
             .iter()
@@ -2355,7 +2353,7 @@ fn techno_constructor_manager_pools_draw_parent_then_children_and_cancel_as_one_
             .substrate
             .entities
             .get(parent_id)
-            .and_then(|parent| parent.slave_manager.as_ref())
+            .and_then(|parent| parent.slave_manager())
             .expect("constructor slave manager")
             .slaves()
             .collect::<Vec<_>>();
@@ -2413,8 +2411,7 @@ fn techno_constructor_manager_pools_survive_delivery_without_reconstruction() {
                 .entities
                 .get(parent_id)
                 .unwrap()
-                .spawn_manager
-                .as_ref()
+                .spawn_manager()
                 .unwrap()
                 .slots()
                 .iter()
@@ -2425,8 +2422,7 @@ fn techno_constructor_manager_pools_survive_delivery_without_reconstruction() {
                 .entities
                 .get(parent_id)
                 .unwrap()
-                .slave_manager
-                .as_ref()
+                .slave_manager()
                 .unwrap()
                 .slaves()
                 .collect::<Vec<_>>()
@@ -2453,8 +2449,7 @@ fn techno_constructor_manager_pools_survive_delivery_without_reconstruction() {
                 .entities
                 .get(parent_id)
                 .unwrap()
-                .spawn_manager
-                .as_ref()
+                .spawn_manager()
                 .unwrap()
                 .slots()
                 .iter()
@@ -2465,8 +2460,7 @@ fn techno_constructor_manager_pools_survive_delivery_without_reconstruction() {
                 .entities
                 .get(parent_id)
                 .unwrap()
-                .slave_manager
-                .as_ref()
+                .slave_manager()
                 .unwrap()
                 .slaves()
                 .collect::<Vec<_>>()

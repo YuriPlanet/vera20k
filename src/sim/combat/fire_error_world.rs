@@ -348,10 +348,7 @@ impl<'a> FireSubject<'a> {
                 }),
             transporter_cloaked: self.rules.ares()
                 && transport.is_some_and(|transport| {
-                    transport
-                        .cloak
-                        .as_ref()
-                        .is_some_and(|cloak| cloak.state() != 0)
+                    transport.cloak().is_some_and(|cloak| cloak.state() != 0)
                 }),
             wave_live: self.active_wave_links.wave_of(firer.stable_id()).is_some(),
             // FireError reads the actual Techno+304 Fire pointer.
@@ -368,7 +365,7 @@ impl<'a> FireSubject<'a> {
                 != 0,
             ammo: firer.ammo().map_or(-1, |ammo| ammo.current()),
             firing_frame: firer.unit_firing_counter.get(),
-            cloak_state: firer.cloak.as_ref().map_or(0, |cloak| cloak.state()),
+            cloak_state: firer.cloak().map_or(0, |cloak| cloak.state()),
             current_weapon: combat_weapon::attacker_facts(firer, obj).current_weapon_number,
             draining_me: firer.drain.draining_me().is_some(),
             // [`FirerPart::facts`] links these to the target.
@@ -402,7 +399,7 @@ impl<'a> FireSubject<'a> {
             )
             .is_some_and(|house| house.is_human()),
             paralyzed: firer.parasite.is_paralyzed(frame),
-            spawns: firer.spawn_manager.as_ref().map(|manager| SpawnCounts {
+            spawns: firer.spawn_manager().map(|manager| SpawnCounts {
                 not_regenerating: manager.count_alive_spawns() as i32,
                 launched_missiles: manager.count_launched_missiles(
                     self.entities,
@@ -526,9 +523,9 @@ impl<'a> FireSubject<'a> {
                             EntityCategory::Aircraft => FireTargetKind::Aircraft,
                             EntityCategory::Structure => FireTargetKind::Building,
                         },
-                        bomb: entity.bomb.is_some(),
+                        bomb: entity.bomb().is_some(),
                         bomb_fixed: self.rules.ares()
-                            && entity.bomb.is_some()
+                            && entity.bomb().is_some()
                             && !bomb_detachable(
                                 self.entities,
                                 self.interner,

@@ -377,8 +377,7 @@ fn phobos_discard_facts(
     let mission = entity.mission.current().known();
     let harvesting = is_foot
         && (entity
-            .miner
-            .as_ref()
+            .miner()
             .is_some_and(|miner| miner.is_harvesting())
             || entity.animation.as_ref().is_some_and(|animation| {
                 animation.sequence() == crate::rules::animation_sequence::SequenceKind::Shovel

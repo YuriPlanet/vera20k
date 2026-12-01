@@ -481,6 +481,26 @@ pub struct ObjectSubstrate {
     /// Plain-struct entity storage (dense, in stable_id order, + infantry registry).
     /// The authoritative object store — serialized verbatim (NOT skipped).
     pub(in crate::sim) entities: Forked<EntityStore>,
+    /// Authoritative controller→CaptureManagerClass records. Entity manager
+    /// boxes are derived read/save caches; a load rebuilds this table.
+    #[serde(skip)]
+    pub(crate) capture_managers: Forked<crate::sim::capture_manager::CaptureManagerStore>,
+    /// Authoritative parent→SpawnManagerClass records. Entity manager boxes
+    /// are derived read/save caches; a load rebuilds this table.
+    #[serde(skip)]
+    pub(crate) spawn_managers: Forked<crate::sim::spawn_manager::SpawnManagerStore>,
+    /// Authoritative master→SlaveManagerClass records. Entity manager boxes
+    /// are derived read/save caches; a load rebuilds this table.
+    #[serde(skip)]
+    pub(crate) slave_managers: Forked<crate::sim::slave_manager::SlaveManagerStore>,
+    /// Authoritative entity→CloakRuntime records. Entity cloak boxes are
+    /// derived read/save caches; a load rebuilds this table.
+    #[serde(skip)]
+    pub(crate) cloaks: Forked<crate::sim::cloak_disguise::CloakStore>,
+    /// Authoritative entity→Miner records (harvester hold and latches). Entity
+    /// miner boxes are derived read/save caches; a load rebuilds this table.
+    #[serde(skip)]
+    pub(crate) miners: Forked<crate::sim::miner::MinerStore>,
     /// Synchronous Phobos limbo hook controls; stable saves restore enabled/idle.
     #[serde(skip)]
     pub(crate) phobos_limbo_control: Forked<crate::sim::world::gated::PhobosLimboControl>,
@@ -558,6 +578,11 @@ impl ObjectSubstrate {
             air_slots: Forked::new(AirSlotGrid::default()),
             base_reservations: Forked::new(CellReservationGrid::new()),
             entities: Forked::new(EntityStore::new()),
+            capture_managers: Default::default(),
+            spawn_managers: Default::default(),
+            slave_managers: Default::default(),
+            cloaks: Default::default(),
+            miners: Default::default(),
             phobos_limbo_control: Default::default(),
             anims: Forked::new(AnimStore::default()),
             discovery_follow_ups: Default::default(),
@@ -741,6 +766,11 @@ super::fork::fork_helpers! {
     air_slots,
     base_reservations,
     entities,
+    capture_managers,
+    miners,
+    spawn_managers,
+    slave_managers,
+    cloaks,
     phobos_limbo_control,
     anims,
     discovery_follow_ups,
