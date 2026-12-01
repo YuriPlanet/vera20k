@@ -226,7 +226,7 @@ fn full_campaign_queue_rejects_a_batch_without_accepting_a_prefix() {
         &sim.dispatch_reserved_slots,
         &mut sim.frame_command_admissions,
         *sim.replaying_recorded_commands,
-        event
+        event.clone()
     ));
     transfer_local_commands(
         &sim.session,
@@ -237,6 +237,9 @@ fn full_campaign_queue_rejects_a_batch_without_accepting_a_prefix() {
         *sim.replaying_recorded_commands,
     );
     assert_eq!(sim.pending_commands.native_len(), capacity);
+    assert_eq!(sim.issue_local_command_receipt(event),LocalCommandAdmission::Capacity);
+    assert_eq!(sim.pending_commands.native_len(),capacity);
+    assert_eq!(sim.pending_local_command_count(),0);
 }
 
 #[test]

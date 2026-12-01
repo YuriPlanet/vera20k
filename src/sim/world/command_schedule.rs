@@ -136,7 +136,31 @@ pub fn queue_options_request(
     )
 }
 
+/// Queue admission only: neither an accepted input nor a capacity wait
+/// proves any gameplay effect. Keep the public bool APIs for other callers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LocalCommandAdmission {
+    Accepted,
+    Capacity,
+    Rejected,
+}
+
 impl Simulation {
+    pub(crate) fn issue_local_command_receipt(&mut self, command: CommandEnvelope)
+        -> LocalCommandAdmission {
+        issue_local_commands_receipt(
+            &self.substrate.entities,
+            &self.session,
+            &self.houses,
+            &mut self.pending_commands,
+            &mut self.local_commands,
+            &self.dispatch_reserved_slots,
+            &mut self.frame_command_admissions,
+            *self.replaying_recorded_commands,
+            [command],
+        )
+    }
+
     /// Submit a freshly produced local command. Native events share the local
     /// command bound; local selection/Options use their ingress.
     /// The result describes queue admission, not whether input was handled.
@@ -230,8 +254,32 @@ pub fn issue_local_commands(
     replaying_recorded_commands: bool,
     commands: impl IntoIterator<Item = CommandEnvelope>,
 ) -> bool {
+    issue_local_commands_receipt(
+        entities, session, houses, pending_commands, local_commands,
+        dispatch_reserved_slots, frame_command_admissions,
+        replaying_recorded_commands, commands,
+    ) == LocalCommandAdmission::Accepted
+}
+
+fn issue_local_commands_receipt(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    pending_commands: &mut DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &mut LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    dispatch_reserved_slots: &NativeCommandOccupancy,
+    frame_command_admissions: &mut Vec<CommandEnvelope>,
+    replaying_recorded_commands: bool,
+    commands: impl IntoIterator<Item = CommandEnvelope>,
+) -> LocalCommandAdmission {
     if replaying_recorded_commands {
-        return false;
+        return LocalCommandAdmission::Rejected;
     }
     let network = session.execution_topology().is_lockstep();
     let mut prepared = Vec::new();
@@ -282,8 +330,11 @@ pub fn issue_local_commands(
             dispatch_reserved_slots,
         )
     };
-    if !valid || native > limit {
-        return false;
+    if !valid {
+        return LocalCommandAdmission::Rejected;
+    }
+    if native > limit {
+        return LocalCommandAdmission::Capacity;
     }
     for (entry, ingress) in prepared {
         valid &= if ingress {
@@ -308,7 +359,8 @@ pub fn issue_local_commands(
             )
         };
     }
-    valid
+    if valid { LocalCommandAdmission::Accepted }
+    else { LocalCommandAdmission::Rejected }
 }
 
 fn prepare_local_command(

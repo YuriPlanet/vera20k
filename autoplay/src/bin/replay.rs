@@ -167,7 +167,7 @@ fn run() -> Result<(), String> {
 
     // The startup owns the launch, the seed and the map identity. Copy what
     // the loader needs out of it before the replay moves into the playback.
-    let (map_sha256, seed, game_mode, native_id_prefix, mut session) = {
+    let (map_sha256, seed, game_mode, native_id_prefix) = {
         let startup = replay.standalone_startup().map_err(|error| {
             format!(
                 "{} has no replayable startup: {error:#}. A legacy diagnostic \
@@ -181,21 +181,25 @@ fn run() -> Result<(), String> {
             startup.seed(),
             startup.game_mode(),
             startup.native_id_prefix().map_err(|error| format!("{error:#}"))?,
-            startup.launch_session().clone(),
         )
     };
 
     let map_file = resolve_map(&args, &replay.header.map_name, &map_sha256)?;
-    session.selected_map_file = Some(map_file.clone());
 
     // The rules the game actually played: retail sources plus the two Options
     // switches that reach the rules. Without them the rules hash differs from
     // the replay's, and no analysis of that replay would be honest.
     let mut rules_owner = load_rules_owner(&args.ra2_dir)?;
-    let launch = vera20k_core::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(
-        session.clone(),
-    )
-    .map_err(|error| format!("resolve the recorded launch: {error}"))?;
+    // The startup now owns a versioned blueprint rather than a raw slot
+    // session; resolve it against the map we just located.
+    let launch = replay
+        .standalone_startup()
+        .map_err(|error| format!("resolve the recorded launch: {error:#}"))?
+        .launch_descriptor(&map_file)
+        .map_err(|error| format!("resolve the recorded launch: {error:#}"))?;
+    // The report describes the resolved slots; keep a copy before the launch
+    // descriptor moves into scenario loading.
+    let session = launch.session().clone();
 
     let mut loaded: HeadlessScenario = headless_scenario::load_with_launch_and_ini(
         &args.ra2_dir,
@@ -211,8 +215,13 @@ fn run() -> Result<(), String> {
 
     // The ordinary client enables these before recording frame zero; playback
     // refuses a world built any other way.
+    // The same four frame-zero supplies the recorder captures, in the same
+    // order as app::loading::transitions. A missing one changes the initial
+    // state hash and the startup will refuse to bind.
     loaded.runtime.simulation.batch_path_searches();
     loaded.runtime.simulation.batch_target_scans();
+    loaded.runtime.simulation.present_effect_anims();
+    loaded.runtime.simulation.separate_turn_streams(true);
     loaded.runtime.simulation.sleep_idle_objects_in_match();
 
     let map_hash = loaded.map.ini.content_hash();
@@ -277,7 +286,7 @@ fn run() -> Result<(), String> {
     while walked < limit {
         let entry = &replay.ticks[walked];
         walk.record_commands(&loaded.runtime.simulation, entry);
-        match playback.advance(&mut loaded.runtime, FrameEffects::empty()) {
+        match playback.advance(&mut loaded.runtime, &mut FrameEffects::empty()) {
             Ok(Some(output)) => {
                 walk.after_frame(
                     &loaded.runtime.simulation,
@@ -338,7 +347,7 @@ fn run() -> Result<(), String> {
         &file_sha256,
         file_bytes.len(),
         &map_file,
-        map_sha256,
+        map_sha256.to_string(),
         map_hash,
         seed,
         tick_hz,

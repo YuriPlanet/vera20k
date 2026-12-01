@@ -140,8 +140,11 @@ pub(super) const PUSH_MEET_CELLS: i32 = 18;
 /// Same strength floor as outguns(), calculated once per front plan.
 pub(super) fn required_front_points(census:&Census,rules:&RuleSet,obs:&Observation<'_>,
     cell:(u16,u16))->i32 {
-    let theirs=census.enemy_points(rules,obs,cell,PUSH_MEET_CELLS).max(0);
-    ((i64::from(theirs)*i64::from(PUSH_SUPERIORITY_PERMILLE)+999)/1000)
+    required_points(census.enemy_points(rules,obs,cell,PUSH_MEET_CELLS))
+}
+
+pub(super) fn required_points(theirs:i32)->i32{
+    ((i64::from(theirs.max(0))*i64::from(PUSH_SUPERIORITY_PERMILLE)+999)/1000)
         .min(i64::from(i32::MAX)) as i32
 }
 

@@ -232,6 +232,25 @@ pub(super) fn fixed_capture_blockers(rules:&RuleSet,obs:&Observation<'_>,target:
         .collect()
 }
 
+/// Mobile guns whose *current observed* weapon reach covers the future
+/// captured building. The footprint margin is deliberately the same one
+/// used by `threats` and `capture_site_safe`: a tank outside an arbitrary
+/// 16-cell circle can still prevent the engineer's final click.
+///
+/// This exposes only confirmed line-of-fire blockers; nearby unarmed enemy
+/// engineers and softer pressure remain graded by `capture_site_safe`.
+pub(super) fn mobile_capture_fire_blockers(rules:&RuleSet,obs:&Observation<'_>,
+    target:u64,cell:Cell,visible:&[EnemyEntity])->Vec<EnemyEntity> {
+    let Some(victim)=prize_type(rules,obs,target) else{return Vec::new();};
+    let (w,h)=victim.foundation.dimensions();
+    let margin=i32::from(w.max(h)).clamp(1,8);
+    visible.iter().copied().filter(|e|e.entity_id!=target
+        &&obs.object_type(rules,e.type_id).is_some_and(|ty|ty.category!=ObjectCategory::Building)
+        &&{let reach=reach_against(rules,obs,e,victim);
+            reach>0 && cell_distance(e.cell,cell)<=reach.saturating_add(margin)})
+        .collect()
+}
+
 pub(super) fn capture_direct_safe(rules:&RuleSet,obs:&Observation<'_>,target:u64,cell:Cell,visible:&[EnemyEntity])->bool {
     let Some(ty)=prize_type(rules,obs,target) else {return true;};
     fixed_capture_blockers(rules,obs,target,cell,visible).is_empty()

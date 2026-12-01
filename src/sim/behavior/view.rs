@@ -45,6 +45,9 @@ pub struct ObjectView {
     pub is_aircraft: bool,
     pub is_structure: bool,
     pub is_engineer: bool,
+    /// The loaded [General] CloseEnough= in leptons. Native blocked walks
+    /// may stop short of their nominal cell, and modded Rules can override it.
+    pub close_enough_leptons: i32,
 }
 
 impl ObjectView {
@@ -74,6 +77,7 @@ impl ObjectView {
             is_aircraft: ty.category == ObjectCategory::Aircraft,
             is_structure: ty.category == ObjectCategory::Building,
             is_engineer: ty.engineer,
+            close_enough_leptons: rules.general.close_enough,
         })
     }
 
@@ -109,6 +113,26 @@ fn gun_range(rules: &RuleSet, ty: &crate::rules::object_type::ObjectType) -> (i3
 fn cells_of_leptons(leptons: i32) -> i32 {
     let per_cell = crate::util::lepton::LEPTONS_PER_CELL_I32;
     leptons.div_euclid(per_cell) + i32::from(leptons.rem_euclid(per_cell) != 0)
+}
+
+/// Conservative cell-centre check against native Rules CloseEnough in
+/// *leptons*, using squared distance (not Chebyshev). A diagonal two-by-two
+/// offset is not within 2.25 cells, but a two-by-one offset is. Actual
+/// sub-cell positions still belong to the native engine.
+pub fn within_native_close_enough(from:(u16,u16), to:(u16,u16), range:i32) -> bool {
+    let scale=i64::from(crate::util::lepton::LEPTONS_PER_CELL_I32);
+    let dx=i64::from(from.0.abs_diff(to.0))*scale;
+    let dy=i64::from(from.1.abs_diff(to.1))*scale;
+    let reach=i64::from(range.max(0));
+    dx*dx+dy*dy<=reach*reach
+}
+
+#[cfg(all(test, tests_sim_c_g))]
+#[test]
+fn native_close_enough_does_not_include_diagonal_outliers() {
+    assert!(within_native_close_enough((10,10),(12,11),576));
+    assert!(!within_native_close_enough((10,10),(12,12),576));
+    assert!(within_native_close_enough((10,10),(10,10),0));
 }
 
 /// Chebyshev distance in cells: the metric the game's own adjacency uses.

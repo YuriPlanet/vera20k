@@ -18,7 +18,13 @@
 use std::collections::BTreeMap;
 
 use crate::rules::ruleset::RuleSet;
+use crate::sim::behavior::goal::Goal;
 use crate::sim::behavior::managed::{FallbackReason, MicroKind, MicroParams, MicroStep, Phase};
+
+/// L2 receipt for a managed step. In particular, Standing and Deferred are
+/// *not* proof that a new command entered the native queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManagedReceipt { Queued, Standing, Deferred, NotReady, Refused }
 use crate::sim::behavior::order::ApplyOutcome;
 use crate::sim::behavior::view::{ObjectView, ThreatView};
 use crate::sim::intern::InternedId;
@@ -46,6 +52,9 @@ pub struct Managed {
     /// the match (26 809 log lines in one 36 000-tick run). So it has its own
     /// bound, long enough to outlast any order the routine itself issued.
     pub waiting: u32,
+    /// (retreat destination, last observed cell, tick of last observed movement).
+    /// This is deliberately independent of admission acknowledgements.
+    pub retreat_progress: Option<((u16, u16), (u16, u16), u64)>,
 }
 
 impl Managed {
@@ -60,6 +69,9 @@ impl Managed {
     /// and short enough that an object stuck in a mission the routine cannot
     /// interrupt surfaces instead of being held silently.
     pub const MAX_WAITING: u32 = 900;
+    /// A full 40 seconds at 15 simulation frames/second with no *cell change*
+    /// is evidence of a blocked retreat; long valid journeys are not limited.
+    pub const MAX_NO_PROGRESS: u64 = 600;
 }
 
 /// Every managed object of one house.
@@ -104,6 +116,7 @@ impl MicroTable {
                 },
                 refusals: 0,
                 waiting: 0,
+                retreat_progress: None,
             },
         );
         true
@@ -214,6 +227,59 @@ impl MicroTable {
         Some(step)
     }
 
+    /// Observe the cell independently of native queue receipts. A freshly
+    /// queued Move can still be blocked, and a Standing Move may be travelling
+    /// normally for many minutes. Only absence of actual cell progress during
+    /// a retreat is a failure here; tactical attack/spy routines are unchanged.
+    pub fn observe_move(&mut self, actor: u64, goal: Goal,
+        cell: (u16, u16), tick: u64) -> Option<FallbackReason> {
+        let managed = self.entries.get_mut(&actor)?;
+        if managed.kind != MicroKind::Retreat { return None; }
+        let Goal::Move { cell: destination } = goal else {
+            managed.retreat_progress = None;
+            return None;
+        };
+        match managed.retreat_progress {
+            Some((old_destination, old_cell, since)) if old_destination == destination => {
+                if old_cell != cell {
+                    managed.retreat_progress = Some((destination, cell, tick));
+                } else if tick.saturating_sub(since) >= Managed::MAX_NO_PROGRESS {
+                    return Some(FallbackReason::NoProgress);
+                }
+            }
+            _ => managed.retreat_progress = Some((destination, cell, tick)),
+        }
+        None
+    }
+
+    /// L2 owns the distinction between a native queue receipt, an unchanged
+    /// standing task, an intentionally deferred request, and a rejection.
+    /// None of these are evidence of physical progress (observe_move owns it).
+    pub fn record_receipt(&mut self, actor: u64,
+        receipt: ManagedReceipt) -> Option<FallbackReason> {
+        let managed = self.entries.get_mut(&actor)?;
+        match receipt {
+            ManagedReceipt::Queued | ManagedReceipt::Standing => {
+                managed.refusals = 0;
+                managed.waiting = 0;
+                None
+            }
+            ManagedReceipt::Deferred => None,
+            ManagedReceipt::NotReady => {
+                managed.refusals = 0;
+                managed.waiting = managed.waiting.saturating_add(1);
+                if managed.waiting < Managed::MAX_WAITING { return None; }
+                Some(FallbackReason::RepeatedNotReady)
+            }
+            ManagedReceipt::Refused => {
+                managed.waiting = 0;
+                managed.refusals = managed.refusals.saturating_add(1);
+                if managed.refusals < Managed::MAX_REFUSALS { return None; }
+                Some(FallbackReason::Refused)
+            }
+        }
+    }
+
     /// Record the outcome of issuing a routine's goal.
     ///
     /// The three answers mean three different things and are counted
@@ -231,32 +297,14 @@ impl MicroTable {
     ///
     /// Either drop is reported so the caller can log it.
     pub fn record_outcome(&mut self, entity: u64, outcome: ApplyOutcome) -> Option<FallbackReason> {
-        let entry = self.entries.get_mut(&entity)?;
-        match outcome {
-            ApplyOutcome::Queued => {
-                entry.refusals = 0;
-                entry.waiting = 0;
-                None
-            }
-            ApplyOutcome::NotReady => {
-                entry.refusals = 0;
-                entry.waiting += 1;
-                if entry.waiting < Managed::MAX_WAITING {
-                    return None;
-                }
-                self.entries.remove(&entity);
-                Some(FallbackReason::RepeatedNotReady)
-            }
-            ApplyOutcome::Rejected => {
-                entry.waiting = 0;
-                entry.refusals += 1;
-                if entry.refusals < Managed::MAX_REFUSALS {
-                    return None;
-                }
-                self.entries.remove(&entity);
-                Some(FallbackReason::Refused)
-            }
-        }
+        let receipt = match outcome {
+            ApplyOutcome::Queued => ManagedReceipt::Queued,
+            ApplyOutcome::NotReady => ManagedReceipt::NotReady,
+            ApplyOutcome::Rejected => ManagedReceipt::Refused,
+        };
+        let reason = self.record_receipt(entity, receipt);
+        if reason.is_some() { self.entries.remove(&entity); }
+        reason
     }
 }
 
@@ -271,6 +319,42 @@ mod tests {
             "the object starts unattached"
         );
         table
+    }
+
+    #[test]
+    fn queue_receipt_never_erases_a_stationary_retreat() {
+        let mut table = attached(7);
+        let goal = Goal::Move { cell: (40, 40) };
+        assert_eq!(table.observe_move(7, goal, (3, 3), 100), None);
+        for tick in 101..700 {
+            assert_eq!(table.record_receipt(7, ManagedReceipt::Queued), None);
+            assert_eq!(table.observe_move(7, goal, (3, 3), tick), None);
+        }
+        assert_eq!(table.observe_move(7, goal, (3, 3), 700),
+            Some(FallbackReason::NoProgress));
+    }
+
+    #[test]
+    fn actual_cell_progress_extends_a_long_reachable_retreat() {
+        let mut table = attached(7);
+        let goal = Goal::Move { cell: (100, 100) };
+        assert_eq!(table.observe_move(7, goal, (2, 3), 0), None);
+        assert_eq!(table.observe_move(7, goal, (2, 4), 599), None);
+        assert_eq!(table.observe_move(7, goal, (2, 4), 1100), None);
+        assert_eq!(table.observe_move(7, goal, (2, 4), 1199),
+            Some(FallbackReason::NoProgress));
+    }
+
+    #[test]
+    fn defer_is_not_queued_and_capacity_wait_is_not_a_refusal() {
+        let mut table = attached(7);
+        for _ in 0..1000 {
+            assert_eq!(table.record_receipt(7, ManagedReceipt::Deferred), None);
+        }
+        assert_eq!(table.get(7).unwrap().waiting, 0);
+        assert_eq!(table.get(7).unwrap().refusals, 0);
+        assert_eq!(table.record_receipt(7, ManagedReceipt::NotReady), None);
+        assert_eq!(table.get(7).unwrap().waiting, 1);
     }
 
     /// A unit walking home answers `NotReady` for the whole walk — that is what

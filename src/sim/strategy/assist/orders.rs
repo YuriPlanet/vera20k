@@ -2264,7 +2264,6 @@ pub(super) fn garrison(
             || pending_actors.contains(&unit.entity_id)
             || brain.joint_ops.reserves(unit.entity_id)
             || brain.asset_guards.contains_key(&unit.entity_id)
-            || brain.outpost_guards.contains_key(&unit.entity_id)
             || (holds_or_fights(unit.mission)
                 && !may_garrison_from_mission(
                     unit.mission, near_front || cover_nearby,
@@ -3812,7 +3811,6 @@ pub(super) fn crates(
                 && !brain.tracked.held(tick,unit.entity_id)
                 && brain.tracked.tasks.get(unit.entity_id).is_none()
                 && !brain.asset_guards.contains_key(&unit.entity_id)
-                && !brain.outpost_guards.contains_key(&unit.entity_id)
                 && !brain.specialist_shuttles.contains_key(&unit.entity_id)
                 && !brain.specialist_shuttles.values().any(|trip|trip.has_passenger(unit.entity_id))
                 && !super::advanced::repair_ifv_loaded(rules,obs,&brain.census,unit.entity_id)
@@ -4318,6 +4316,84 @@ const HERO_RETREAT_PERMILLE: u16 = 750;
 /// push may wait for a better moment and this unit cannot.
 const RETREAT_SUPERIORITY_PERMILLE: i32 = 1_500;
 
+/// A safe managed retreat is never a blind Move to a ground base cell.
+/// Move's destination belongs to the unit's locomotor. A ship needs revealed
+/// connected water; an airport-bound aircraft keeps its native flight/return
+/// handling rather than being dragged to a ground rally. This is a deliberately
+/// small search, not another pathfinder or a new global military owner.
+fn managed_retreat_post(rules:&RuleSet, obs:&Observation<'_>,
+    type_id:crate::sim::intern::InternedId, slot:super::census::Slot,
+    from:(u16,u16), rally:Option<(u16,u16)>, base:Option<(u16,u16)>,
+) -> Option<(u16,u16)> {
+    use crate::rules::locomotor_type::MovementZone;
+    let ty = obs.object_type(rules,type_id)?;
+    let zone = ty.movement_zone;
+    // A fixed-wing/airport-bound aircraft already has native landing and
+    // rearming orders. Never replace them with a ground-base Move. Mobile
+    // jumpjets may still retreat to a valid staging cell.
+    if ty.airport_bound || (slot==super::census::Slot::Aircraft
+        && !ty.jumpjet && !ty.balloon_hover) { return None; }
+    let flying = zone==MovementZone::Fly || ty.jumpjet || ty.balloon_hover;
+    let water = slot==super::census::Slot::Ship || ty.naval
+        || matches!(zone,MovementZone::Water|MovementZone::WaterBeach);
+    let passable = |at:(u16,u16)| {
+        obs.is_cell_in_playfield(at.0,at.1)
+            && (if water { obs.known_water_cell(at.0,at.1) }
+                else { !obs.has_ground_grid() || obs.is_ground_walkable(at.0,at.1) })
+            && (flying || !obs.has_zone_grid() || obs.can_reach(zone,from,at))
+    };
+    // An exact base footprint is not walkable. Inspect a handful of nearby
+    // cells of the same accessible movement zone, not the building's cell.
+    let directions:[(i32,i32);8]=[
+        (1,0),(-1,0),(0,1),(0,-1),
+        (1,1),(-1,-1),(1,-1),(-1,1),
+    ];
+    for anchor in [rally,base].into_iter().flatten() {
+        if passable(anchor) { return Some(anchor); }
+        let mut best = None;
+        for radius in [2i32,4,7,11] {
+            for (dx,dy) in directions {
+                let (Ok(x),Ok(y))=(
+                    u16::try_from(i32::from(anchor.0)+radius*dx),
+                    u16::try_from(i32::from(anchor.1)+radius*dy)) else { continue; };
+                let post=(x,y);
+                if !passable(post) { continue; }
+                let key=(super::advance::cell_distance(anchor,post),
+                    super::advance::cell_distance(from,post),post);
+                if best.is_none_or(|(old,_)|key<old){best=Some((key,post));}
+            }
+            if let Some((_,post))=best { return Some(post); }
+        }
+    }
+    if !water { return None; }
+    // A water unit with a landlocked base has no valid home post. When an
+    // actually visible hostile is near, choose reachable local water that
+    // increases separation. Without such evidence there is no reason to
+    // invent a direction and turn a fighter into a wandering ship.
+    let hostile:Vec<_> = obs.visible_enemy_entities()
+        .filter(|enemy|super::advance::cell_distance(from,enemy.cell)<=20)
+        .take(24).map(|enemy|enemy.cell).collect();
+    let current_danger = hostile.iter()
+        .map(|p|super::advance::cell_distance(from,*p)).min()?;
+    let mut best = None;
+    for radius in [4i32,8,12] {
+        for (dx,dy) in directions {
+            let (Ok(x),Ok(y))=(
+                u16::try_from(i32::from(from.0)+radius*dx),
+                u16::try_from(i32::from(from.1)+radius*dy)) else { continue; };
+            let post=(x,y);
+            if !passable(post) { continue; }
+            let danger=hostile.iter().map(|p|super::advance::cell_distance(post,*p))
+                .min().unwrap_or(0);
+            if danger<=current_danger { continue; }
+            let key=(std::cmp::Reverse(danger),
+                super::advance::cell_distance(from,post),post);
+            if best.is_none_or(|(old,_)|key<old){best=Some((key,post));}
+        }
+    }
+    best.map(|(_,post)|post)
+}
+
 /// Hand the house's hurt fighters back to a depot, or home when it has none.
 ///
 /// With a `UnitRepair=` building standing, the retreat is the click a player
@@ -4353,7 +4429,8 @@ pub(super) fn managed(
     super::safety::recover(brain, rules, obs, tick, out);
     // Collected before anything is written: the routine takes the unit, and
     // the ledger is borrowed while it is read.
-    let retreating: Vec<(u64, (u16, u16), MissionId, super::census::Slot)> = brain
+    let retreating: Vec<(u64, (u16, u16), MissionId, super::census::Slot,
+        crate::sim::intern::InternedId, u16)> = brain
         .census
         .units
         .iter()
@@ -4381,9 +4458,12 @@ pub(super) fn managed(
                     RETREAT_SUPERIORITY_PERMILLE,
                 )
         })
-        .map(|unit| (unit.entity_id, unit.cell, unit.mission, unit.slot))
+        .map(|unit| (unit.entity_id, unit.cell, unit.mission, unit.slot,
+            unit.type_id, retreat_line(&unit.traits)))
         .collect();
-    for (entity_id, cell, mission, slot) in retreating {
+    for (entity_id, cell, mission, slot, type_id, health_floor) in retreating {
+        if brain.managed_retreat_retry_after.get(&entity_id)
+            .is_some_and(|until|tick<*until) { continue; }
         // The bay this unit walks to: the nearest one the house owns, so two
         // service depots share the work instead of every hurt unit crossing the
         // base to the first. With no bay the walk ends beside the base — the
@@ -4395,10 +4475,12 @@ pub(super) fn managed(
         let site = (slot == super::census::Slot::Vehicle)
             .then(|| brain.census.nearest_repair_site(cell)).flatten();
         let depot = site.map(|(_, entity)| entity);
-        let post = site
-            .map(|(cell, _)| cell)
-            .or(brain.census.rally)
-            .or(brain.census.base_cell);
+        let post = site.map(|(cell, _)| cell).or_else(||
+            managed_retreat_post(rules,obs,type_id,slot,cell,
+                brain.census.rally,brain.census.base_cell));
+        // No reachable and legal post means no managed owner. Retaining the
+        // fighter's normal orders is preferable to a per-frame impossible Move.
+        if depot.is_none() && post.is_none() { continue; }
         // Standing on the post is the end of the walk. The army does not get the
         // unit back yet — it is still under the line the retreat was called at —
         // but it does not need a routine either: attaching one only to have it
@@ -4406,7 +4488,9 @@ pub(super) fn managed(
         // how a hurt unit parked on the depot became the log's own subject. The
         // hold is what keeps the push from spending it again. On a depot the
         // same cell is the pad the bay is already servicing.
-        if Some(cell) == post {
+        if depot.is_none() && post.is_some_and(|at|
+            crate::sim::behavior::view::within_native_close_enough(
+                cell,at,rules.general.close_enough)) {
             brain
                 .tracked
                 .hold(entity_id, tick.saturating_add(HOLD_FRAMES));
@@ -4455,7 +4539,7 @@ pub(super) fn managed(
             entity_id,
             MicroKind::Retreat,
             MicroParams {
-                health_floor: RETREAT_HEALTH_PERMILLE,
+                health_floor,
                 standoff_cells: 4,
                 radius_cells: 10,
                 hold_frames: HOLD_FRAMES as u32,

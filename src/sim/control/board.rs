@@ -32,11 +32,11 @@ use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::control::brain::{Brain, Outbox};
 use crate::sim::control::budget::Budget;
 use crate::sim::control::intent::Intent;
-use crate::sim::control::micro::MicroTable;
+use crate::sim::control::micro::{ManagedReceipt, MicroTable};
 use crate::sim::control::observation::Observation;
 use crate::sim::intern::InternedId;
 use crate::sim::production::ProductionCategory;
-use crate::sim::world::Simulation;
+use crate::sim::world::{LocalCommandAdmission, Simulation};
 
 /// The categories whose product leaves a factory as a unit, and which
 /// `Place_Production` therefore takes without a cell: everything a factory
@@ -213,9 +213,18 @@ pub struct ControlBoard {
     /// Diagnostics: the queue is the authority, not these counts.
     rejected: usize,
     not_ready: usize,
+    native_capacity_waits: usize,
+    budget_waits: usize,
     /// Object orders the brain asked for recently, and the tick each was
     /// asked on. See [`ORDER_ISSUE_COOLDOWN`].
     recent_orders: Vec<(u64, Goal, u64)>,
+    /// Managed native receipt totals since the last 600-tick diagnostic.
+    /// [queued, standing, deferred, not-ready, refused, no-progress]
+    managed_window: [u64; 6],
+    managed_tick: u64,
+    /// Accepted Move commands by actor/destination/source in a bounded window.
+    /// Only recurring hotspots reach the ordinary INFO log.
+    move_window: BTreeMap<(u64,u16,u16,u8),u32>,
     /// House requests the brain asked for recently, and the tick each was
     /// asked on. See [`INTENT_ISSUE_COOLDOWN`].
     recent_intents: Vec<(Intent, u64)>,
@@ -275,11 +284,20 @@ enum OrderAdmission {
     Refused(ApplyOutcome),
 }
 impl OrderAdmission {
-    // Preserve the established L1 managed-routine outcome vocabulary.
-    fn managed_outcome(self)->ApplyOutcome{
+    fn remembers_attempt(self)->bool{
+        matches!(self,Self::Queued|Self::Standing|Self::Refused(_))
+    }
+
+    /// A deferred duplicate is neither a new native request nor progress.
+    /// In particular a capacity/budget wait cannot consume refusal retries.
+    fn managed_receipt(self)->ManagedReceipt{
         match self{
-            Self::Queued|Self::Standing|Self::Deferred=>ApplyOutcome::Queued,
-            Self::Waiting(outcome)|Self::Refused(outcome)=>outcome,
+            Self::Queued => ManagedReceipt::Queued,
+            Self::Standing => ManagedReceipt::Standing,
+            Self::Deferred | Self::Waiting(ApplyOutcome::Rejected) => ManagedReceipt::Deferred,
+            Self::Waiting(ApplyOutcome::NotReady) => ManagedReceipt::NotReady,
+            Self::Waiting(ApplyOutcome::Queued) => ManagedReceipt::Deferred,
+            Self::Refused(_) => ManagedReceipt::Refused,
         }
     }
 }
@@ -300,8 +318,13 @@ impl ControlBoard {
             micro: MicroTable::default(),
             rejected: 0,
             not_ready: 0,
+            native_capacity_waits: 0,
+            budget_waits: 0,
             recent_intents: Vec::new(),
             recent_orders: Vec::new(),
+            managed_window: [0; 6],
+            managed_tick: 0,
+            move_window: BTreeMap::new(),
         }
     }
 
@@ -413,6 +436,7 @@ impl ControlBoard {
             self.brain.orders_suppressed(&suppressed);
         }
         let tick = sim.session().tick();
+        self.managed_tick = tick;
         let mut asked: Vec<Intent> = Vec::new();
         let mut refused_intents: Vec<Intent> = Vec::new();
         for intent in out.intents {
@@ -467,6 +491,11 @@ impl ControlBoard {
             }
         }
         for command in out.commands{
+            let move_key = match &command {
+                Command::Move { entity_id, target_rx, target_ry } =>
+                    Some((*entity_id, (*target_rx, *target_ry))),
+                _ => None,
+            };
             if let Command::TogglePrimaryFactory{entity_id}=command
                 &&let Some(type_id)=out.primary_for_queue.get(&entity_id){
                 let accepted=issued.iter().any(|c|matches!(c,Command::QueueProduction{type_id:id}
@@ -476,7 +505,9 @@ impl ControlBoard {
                     continue;
                 }
             }
-            self.admit(sim,rules,&owner_name,command,&mut issued);
+            if self.admit(sim,rules,&owner_name,command,&mut issued) {
+                if let Some((actor,cell))=move_key { self.note_move(2,actor,cell); }
+            }
         }
         // The orders that never left. A brain keeps its own record of what it
         // has told each object, and an order dropped here — by the per-frame
@@ -525,7 +556,12 @@ impl ControlBoard {
                 sim,rules,&owner_name,order.actor,order.goal,
                 out.disengagements.get(&order.actor)==Some(&order.goal),&mut issued,
             );
-            asked_orders.push((order.actor,order.goal,tick));
+            if outcome.remembers_attempt(){
+                asked_orders.push((order.actor,order.goal,tick));
+            }
+            if outcome==OrderAdmission::Queued {
+                if let Goal::Move { cell }=order.goal { self.note_move(0,order.actor,cell); }
+            }
             match outcome{
                 OrderAdmission::Queued=>queued.push((order.actor,order.goal)),
                 OrderAdmission::Standing=>standing.push((order.actor,order.goal)),
@@ -579,8 +615,28 @@ impl ControlBoard {
         // "the brain does nothing" and "the brain is refused" look the same
         // from the screen, and only these four counts tell them apart.
         if execute_tick % 600 == 0 {
+            // A replay has commands but not the module that originated them.
+            // This aggregates only *accepted* moves and names their source;
+            // no per-frame spam is emitted for ordinary long navigation.
+            let hotspots = std::mem::take(&mut self.move_window);
+            for ((actor,x,y,source),count) in hotspots {
+                if count < 20 { continue; }
+                let native_destination = Observation::new(sim,self.owner).destination(actor);
+                let native_mission = sim.entities().get(actor)
+                    .map(|unit|unit.mission.effective().known());
+                let label = match source {0=>"brain",1=>"managed",_=>"direct"};
+                log::info!("auto play: u28_move_hotspot tick={execute_tick} owner={owner_name} actor={actor} target=({x},{y}) source={label} queued={count} native_destination={native_destination:?} native_mission={native_mission:?}");
+            }
+            if self.managed_window.iter().any(|count| *count > 0) {
+                log::info!(
+                    "auto play: u28_managed tick={execute_tick} owner={owner_name} queued={} standing={} deferred={} not_ready={} refused={} no_progress={}",
+                    self.managed_window[0], self.managed_window[1], self.managed_window[2],
+                    self.managed_window[3], self.managed_window[4], self.managed_window[5],
+                );
+                self.managed_window = [0; 6];
+            }
             log::info!(
-                "auto play: tick={execute_tick} owner={owner_name} production={} forces={} abilities={} grouped_only={} queued={} rejected={} not_ready={} player_group_members={}",
+                "auto play: tick={execute_tick} owner={owner_name} production={} forces={} abilities={} grouped_only={} queued={} rejected={} not_ready={} player_group_members={} native_capacity_waits={} budget_waits={}",
                 self.domains.production,
                 self.domains.forces,
                 self.domains.abilities,
@@ -588,7 +644,9 @@ impl ControlBoard {
                 issued.len(),
                 self.rejected,
                 self.not_ready,
-                self.player_groups.len()
+                self.player_groups.len(),
+                self.native_capacity_waits,
+                self.budget_waits
             );
         }
         issued
@@ -646,8 +704,55 @@ impl ControlBoard {
                     self.fall_back(entity, reason);
                 }
                 MicroStep::Goal(goal) => {
-                    let outcome = self.issue(sim,rules,owner_name,entity,goal,false,issued);
-                    if let Some(reason) = self.micro.record_outcome(entity, outcome.managed_outcome()) {
+                    let tick = sim.session().tick();
+                    let Some(current_cell) = sim.entities().get(entity)
+                        .map(|unit| (unit.position.rx(), unit.position.ry())) else {
+                        self.fall_back(entity, FallbackReason::Gone);
+                        continue;
+                    };
+                    // Independent of whether a command is queued, standing or
+                    // deferred: only a physical cell change counts as travel.
+                    if let Some(reason) = self.micro.observe_move(entity,goal,current_cell,tick) {
+                        self.managed_window[5] = self.managed_window[5].saturating_add(1);
+                        log::info!("auto play: u28_managed_stall tick={tick} actor={entity} goal={goal:?} cell={current_cell:?} reason={}",reason.describe());
+                        self.fall_back(entity, reason);
+                        continue;
+                    }
+                    let disengage = self.micro.get(entity)
+                        .is_some_and(|m| m.kind == MicroKind::Retreat)
+                        && matches!(goal, Goal::Move { .. });
+                    let outcome = match order_stands(sim,rules,self.owner,entity,&goal) {
+                        // Native fire is protected against arbitrary marches.
+                        // A vetted casualty retreat is an explicit exception.
+                        Some("firing on a target") if disengage => {
+                            if order_history_contains(&self.recent_orders,tick,entity,&goal) {
+                                OrderAdmission::Deferred
+                            } else {
+                                self.issue(sim,rules,owner_name,entity,goal,true,issued)
+                            }
+                        }
+                        Some(reason) => standing_admission(reason),
+                        None if order_history_contains(&self.recent_orders,tick,entity,&goal) =>
+                            OrderAdmission::Deferred,
+                        None => self.issue(sim,rules,owner_name,entity,goal,disengage,issued),
+                    };
+                    if outcome.remembers_attempt() {
+                        self.recent_orders.push((entity,goal,tick));
+                    }
+                    if outcome==OrderAdmission::Queued {
+                        if let Goal::Move { cell }=goal { self.note_move(1,entity,cell); }
+                    }
+                    let receipt = outcome.managed_receipt();
+                    let slot = match receipt {
+                        ManagedReceipt::Queued => 0,
+                        ManagedReceipt::Standing => 1,
+                        ManagedReceipt::Deferred => 2,
+                        ManagedReceipt::NotReady => 3,
+                        ManagedReceipt::Refused => 4,
+                    };
+                    self.managed_window[slot] = self.managed_window[slot].saturating_add(1);
+                    log::trace!("auto play: u28_managed_step tick={tick} actor={entity} goal={goal:?} cell={current_cell:?} receipt={receipt:?}");
+                    if let Some(reason) = self.micro.record_receipt(entity, receipt) {
                         self.fall_back(entity, reason);
                     }
                 }
@@ -655,8 +760,21 @@ impl ControlBoard {
         }
     }
 
+    /// One bounded counter per accepted Move key; the window is cleared every
+    /// 600 ticks. It cannot retain an unbounded list of unique destinations.
+    fn note_move(&mut self, source:u8, actor:u64, cell:(u16,u16)) {
+        let key=(actor,cell.0,cell.1,source);
+        if let Some(count)=self.move_window.get_mut(&key) {
+            *count=count.saturating_add(1);
+        } else if self.move_window.len()<4096 {
+            self.move_window.insert(key,1);
+        }
+    }
+
     fn fall_back(&mut self, entity: u64, reason: FallbackReason) {
-        self.micro.detach(entity);
+        if let Some(entry) = self.micro.detach(entity) {
+            self.brain.managed_fallback(entity, entry.kind, reason, self.managed_tick);
+        }
         log::info!(
             "retail-ai: micro routine on {} handed back to the brain ({})",
             entity,
@@ -702,14 +820,10 @@ impl ControlBoard {
                 // No native command was tested or submitted when the
                 // frame is out of slots. Report a wait, not a failed route.
                 if !self.budget.has_command_slot(){
-                    self.rejected+=1;
+                    self.budget_waits=self.budget_waits.saturating_add(1);
                     return OrderAdmission::Waiting(ApplyOutcome::Rejected);
                 }
-                if self.admit(sim, rules, owner_name, command, issued) {
-                    OrderAdmission::Queued
-                } else {
-                    OrderAdmission::Refused(ApplyOutcome::Rejected)
-                }
+                self.admit_receipt(sim,rules,owner_name,command,issued)
             }
             Err(refusal) => {
                 let outcome = refusal.outcome();
@@ -733,10 +847,21 @@ impl ControlBoard {
         command: Command,
         issued: &mut Vec<Command>,
     ) -> bool {
+        self.admit_receipt(sim,rules,owner_name,command,issued)==OrderAdmission::Queued
+    }
+
+    fn admit_receipt(
+        &mut self,
+        sim: &mut Simulation,
+        rules: &RuleSet,
+        owner_name: &str,
+        command: Command,
+        issued: &mut Vec<Command>,
+    ) -> OrderAdmission {
         if !self.domains.admits(&command) || !admits(sim, owner_name, &command) {
             log::debug!("auto play: refused by the gate {command:?}");
             self.rejected += 1;
-            return false;
+            return OrderAdmission::Refused(ApplyOutcome::Rejected);
         }
         // A build the house has no factory for is refused here rather than by
         // the simulation.
@@ -753,7 +878,7 @@ impl ControlBoard {
         {
             log::debug!("auto play: refused, no factory builds {type_id:?}");
             self.rejected += 1;
-            return false;
+            return OrderAdmission::Refused(ApplyOutcome::Rejected);
         }
         // The fifth switch is a pure scope filter. It applies to an actor
         // regardless of whether the requested work belongs to Forces or
@@ -773,7 +898,7 @@ impl ControlBoard {
         if !scoped {
             log::debug!("auto play: refused by the player group scope {command:?}");
             self.rejected += 1;
-            return false;
+            return OrderAdmission::Refused(ApplyOutcome::Rejected);
         }
         // Objects the player never had: `Spawned=yes` units ("created by
         // another object and therefore not player controllable",
@@ -783,21 +908,28 @@ impl ControlBoard {
         if actor_of(&command).is_some_and(|actor| !player_controllable(sim, rules, actor)) {
             log::debug!("auto play: refused, not the player's to command {command:?}");
             self.rejected += 1;
-            return false;
+            return OrderAdmission::Refused(ApplyOutcome::Rejected);
         }
         if !self.budget.try_command() {
-            log::debug!("auto play: refused, the frame budget is spent {command:?}");
-            self.rejected += 1;
-            return false;
+            self.budget_waits=self.budget_waits.saturating_add(1);
+            return OrderAdmission::Waiting(ApplyOutcome::Rejected);
         }
         let envelope = CommandEnvelope::new(self.owner, sim.session().tick(), command.clone());
-        if !sim.issue_local_command(envelope) {
-            log::debug!("auto play: refused by the command queue {command:?}");
-            self.rejected += 1;
-            return false;
+        match sim.issue_local_command_receipt(envelope) {
+            LocalCommandAdmission::Accepted=>{
+                issued.push(command);
+                OrderAdmission::Queued
+            }
+            LocalCommandAdmission::Capacity=>{
+                self.native_capacity_waits=self.native_capacity_waits.saturating_add(1);
+                OrderAdmission::Waiting(ApplyOutcome::Rejected)
+            }
+            LocalCommandAdmission::Rejected=>{
+                log::debug!("auto play: refused by the command queue {command:?}");
+                self.rejected+=1;
+                OrderAdmission::Refused(ApplyOutcome::Rejected)
+            }
         }
-        issued.push(command);
-        true
     }
 }
 
@@ -1365,4 +1497,15 @@ fn u25_wait_receipts_preserve_managed_outcomes(){
     assert!(!b.has_command_slot());
     b.begin_frame();
     assert!(b.has_command_slot());
+}
+
+#[cfg(all(test,tests_sim_c_g))]
+#[test]
+fn u27_waits_do_not_manufacture_a_duplicate_attempt(){
+    assert!(!OrderAdmission::Waiting(ApplyOutcome::Rejected).remembers_attempt());
+    assert!(!OrderAdmission::Waiting(ApplyOutcome::NotReady).remembers_attempt());
+    assert!(!OrderAdmission::Deferred.remembers_attempt());
+    assert!(OrderAdmission::Queued.remembers_attempt());
+    assert!(OrderAdmission::Standing.remembers_attempt());
+    assert!(OrderAdmission::Refused(ApplyOutcome::Rejected).remembers_attempt());
 }

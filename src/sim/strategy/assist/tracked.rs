@@ -687,7 +687,45 @@ impl Tracker {
         self.superseded_orders.clear();
     }
 
-    /// Release all standing strategic state when the actor leaves automation.
+    /// Handoff of one *specific* old strategic goal. Another owner may have
+    /// already submitted a higher-priority proposal this tick; its rollback
+    /// snapshot must not resurrect our old goal if L2 later refuses it.
+    /// A proposal for the same exact goal is presumed to be the newer owner
+    /// and is never removed here. Only Attack/Move are retired by ordinary.
+    pub(super) fn retire_primary(&mut self, unit: u64, expected: Goal) -> bool {
+        if self.primary.get(&unit).copied()!=Some(expected) {return false;}
+        if self.pending_orders.get(&unit).is_some_and(|p|p.goal==expected) {
+            return false;
+        }
+        fn matching(runtime:UnitRuntime,goal:Goal)->bool {
+            match goal {
+                Goal::Attack{target}=>runtime.kind==TrackedKind::Attack
+                    && runtime.target==Some(target),
+                Goal::Move{cell}=>runtime.kind==TrackedKind::Move
+                    && runtime.cell==Some(cell),
+                _=>false,
+            }
+        }
+        if let Some(proposal)=self.pending_orders.get_mut(&unit) {
+            if proposal.before.primary==Some(expected) {
+                proposal.before.primary=None;
+                proposal.before.paused=None;
+                proposal.before.restoring=None;
+                if proposal.before.runtime.is_some_and(|r|matching(r,expected)) {
+                    proposal.before.runtime=None;
+                }
+            }
+        }
+        let old_runtime=self.pending_orders.get(&unit).is_none()
+            && self.intents.get(&unit).is_some_and(|r|matching(*r,expected));
+        self.primary.remove(&unit);
+        self.paused.remove(&unit);
+        self.restoring.remove(&unit);
+        if old_runtime {self.intents.remove(&unit);}
+        true
+    }
+
+    /// Discard all standing primary and pending-proposal state for the actor.
     pub(super) fn forget_primary(&mut self, unit: u64) {
         self.pending_orders.remove(&unit);
         self.primary.remove(&unit);
@@ -1388,6 +1426,44 @@ mod u24_receipt_regression {
         assert_eq!(tracker.primary_goal(7),Some(old));
         assert!(tracker.stands(2,7,&[TrackedKind::Attack]));
         assert!(!tracker.refused.contains_key(&(7,TrackedKind::Move)));
+    }
+
+    #[test]
+    fn ordinary_rally_handoff_retires_exact_primary_without_touching_other_goals(){
+        let mut t=Tracker::new();
+        let old=Goal::Move{cell:(20,20)};
+        t.record_goal(10,7,TrackedKind::Move,None,Some((20,20)),old);
+        assert!(!t.retire_primary(7,Goal::Move{cell:(30,30)}));
+        assert_eq!(t.primary_goal(7),Some(old));
+        assert!(t.retire_primary(7,old));
+        assert_eq!(t.primary_goal(7),None);
+        assert_eq!(t.live_kind(11,7),None);
+    }
+
+    #[test]
+    fn temporary_rejection_cannot_resurrect_abandoned_rally(){
+        let mut t=Tracker::new();
+        let old=Goal::Move{cell:(20,20)};
+        let dodge=Goal::Move{cell:(12,12)};
+        t.record_goal(10,7,TrackedKind::Move,None,Some((20,20)),old);
+        t.propose_goal(11,7,TrackedKind::Dodge,None,Some((12,12)),dodge);
+        assert!(t.retire_primary(7,old));
+        assert!(t.proposal_matches(11,7,dodge));
+        assert!(t.reject_proposal(11,7,dodge,true));
+        assert_eq!(t.primary_goal(7),None);
+        assert_eq!(t.live_kind(12,7),None);
+    }
+
+    #[test]
+    fn newer_primary_same_actor_is_not_cancelled_by_old_handoff(){
+        let mut t=Tracker::new();
+        let old=Goal::Move{cell:(20,20)};
+        let new=Goal::Move{cell:(40,40)};
+        t.record_goal(10,7,TrackedKind::Move,None,Some((20,20)),old);
+        t.propose_goal(11,7,TrackedKind::Move,None,Some((40,40)),new);
+        assert!(!t.retire_primary(7,old));
+        assert_eq!(t.primary_goal(7),Some(new));
+        assert!(t.proposal_matches(11,7,new));
     }
 
     #[test]

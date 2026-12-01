@@ -281,7 +281,6 @@ pub struct AssistBrain {
     pub(super) site_jobs: BTreeMap<InternedId, build::SiteJob>,
     /// A completed building must still be placed beside the outpost that requested it.
     pub(super) outpost_builds: BTreeMap<InternedId, (u16, u16)>,
-    pub(super) outpost_guards: BTreeMap<u64, (u16, u16)>,
     /// An MCV that cannot deploy in its current cell probes alternative yard
     /// positions. Unlike a completed structure, this is a moving actor and
     /// does not share the ready-production site's lifecycle.
@@ -427,7 +426,7 @@ pub struct AssistBrain {
     pub(super) captured_assets: BTreeMap<u64, u64>,
     /// Defender actor -> captured asset being protected.
     pub(super) asset_guards: BTreeMap<u64, u64>,
-    pub(super) asset_guard_posts: BTreeMap<u64,((u16,u16),(u16,u16),u64)>,
+    pub(super) asset_guard_posts: BTreeMap<u64,advanced::GuardPost>,
     pub(super) asset_guard_alerts: BTreeMap<u64,(i32,i32,u64,(u16,u16))>,
     /// Why the push did not leave this frame, as the gate that refused it:
     /// `push` when it did. Read by the forty-second census line — the question
@@ -555,6 +554,9 @@ pub struct AssistBrain {
     /// alone for its own cool-off instead of the layer re-asking it every
     /// frame.
     last_tick: u64,
+    /// A failed managed retreat temporarily releases the actor for alternate
+    /// tactical orders instead of instantly re-attaching the same bad route.
+    pub(super) managed_retreat_retry_after: BTreeMap<u64, u64>,
     /// Detect blocked nav and reversible two-cell loops; intervene sparingly.
     pub(super) unstuck: unstuck::Recovery,
     /// Short-lived evasions for economically valuable harvesters.
@@ -563,8 +565,10 @@ pub struct AssistBrain {
     pub(super) mining: orders::MiningDirector,
     /// Observed attacker -> (last mining incident cell, expiry).
     pub(super) mine_incidents: BTreeMap<u64,((u16,u16),u64)>,
-    /// Short local clearance assignment, not a permanent second army.
-    pub(super) mine_clearance: BTreeMap<u64,(u64,u64)>,
+    /// A bounded local mine defender lease with observed native progress.
+    /// It is not an independent command issuer and must expire without proof
+    /// that the actor moved or worked its own weapon.
+    pub(super) mine_clearance: BTreeMap<u64, advanced::MineClearanceLease>,
     pub(super) mine_clearance_retry: BTreeMap<u64,u64>,
     /// Previously owned victim -> (visible controller, rescue deadline).
     pub(super) liberation_window: BTreeMap<u64,(u64,u64)>,
@@ -675,7 +679,6 @@ impl AssistBrain {
             escorts: BTreeMap::new(),
             site_jobs: BTreeMap::new(),
             outpost_builds: BTreeMap::new(),
-            outpost_guards: BTreeMap::new(),
             maker_site_attempts:BTreeMap::new(),
             maker_probe_after:BTreeMap::new(),
             site_preflight_after: BTreeMap::new(),
@@ -768,6 +771,7 @@ impl AssistBrain {
             ordinary: advance::ordinary::Director::default(),
             issued: [0; 5],
             last_tick: 0,
+            managed_retreat_retry_after: BTreeMap::new(),
             unstuck: unstuck::Recovery::default(),
             miner_avoid_until: BTreeMap::new(),
             mining_hostile_sites: BTreeMap::new(),
@@ -932,6 +936,7 @@ impl AssistBrain {
     /// 300-frame term is the throttle, and `orders_refused` already drops the
     /// ones the click refuses.
     fn unsubmitted_job_effects(&mut self,actor:u64,goal:Goal){
+        advanced::settle_guard_proposal(self,actor,goal,false);
         let now=self.last_tick;
         match goal{
             Goal::Deploy=>{
@@ -1003,6 +1008,9 @@ impl Brain for AssistBrain {
     fn think(&mut self, rules: &RuleSet, obs: &Observation<'_>, out: &mut Outbox) {
         let mut performance=perf::Clock::start(obs.decision_profile_enabled());
         self.last_tick = obs.tick();
+        if obs.tick() % 150 == 0 {
+            self.managed_retreat_retry_after.retain(|_, until| obs.tick() < *until);
+        }
         self.tracked.expire_restore_feedback(obs.tick());
         // One pass over the house's objects and factories, before any decision
         // asks a question about them. Every step below reads this ledger rather
@@ -1077,6 +1085,7 @@ impl Brain for AssistBrain {
         }
         orders::observe_campaign_repairs(self,rules,obs);
         recon::Director::observe(self,rules,obs,&sightings);
+        let asset_review=advanced::observe_asset_defence(self,rules,obs,&sightings);
         readiness::refresh(self,rules,obs);
         super_ops::prepare_muster(self,rules,obs);
         regional_production::observe_deliveries(self,rules,obs);
@@ -1094,7 +1103,7 @@ impl Brain for AssistBrain {
         }
         self.mobilization.observe(rules, obs, &self.census);
         let attack_members = readiness::attack_members(self);
-        readiness::report(self, obs.tick());
+        readiness::report(self,rules,obs);
         let signals = strategy::Signals::read(
             rules, obs, &self.census, attack_members,
             &self.expansion_ore, self.income.per_minute(),
@@ -1465,8 +1474,7 @@ impl Brain for AssistBrain {
         if obs.forces_enabled() {
             advanced::protect_base(self, rules, obs, out);
             advanced::station_home_reserve(self, rules, obs, out);
-            advanced::secure_outpost(self, rules, obs, out);
-            advanced::secure_captured_assets(self, rules, obs, out);
+            advanced::secure_captured_assets(self,rules,obs,out,asset_review);
             advanced::repair_ifvs(self, rules, obs, out);
             dodge::run(self, rules, obs, out);
             kite::run(self, rules, obs, out);
@@ -1607,6 +1615,7 @@ impl Brain for AssistBrain {
             self.unsubmitted_job_effects(actor,goal);
         }
         self.asset_ops.reconcile_proposals(obs.tick(),&out.orders);
+        advanced::reconcile_guard_proposals(self,out);
         let repair_lost:Vec<_>=self.campaign_repairs.iter().filter_map(|(&site,&(actor,_,until))|
             (until==obs.tick().saturating_add(1800)
                 &&!out.orders.iter().any(|o|o.actor==actor&&o.goal==(Goal::Capture{target:site})))
@@ -1631,6 +1640,11 @@ impl Brain for AssistBrain {
                         obs.cost_of(rules,ty),obs.credits(),obs.spent_credits());
                 }
             }
+        }
+        // Identify the post-playtest recovery candidate in every log.
+        // A baseline RC10 log must not be confused with the RC11 result.
+        if obs.tick()%600==0 {
+            log::info!("auto play: u28_rc11_test tick={} revision=RC11 parent=RC10 baseline=U27",obs.tick());
         }
         // L2 receipt accounting happens in orders_admitted, below.
         if let Some(nanos)=performance.finish(){
@@ -1691,6 +1705,20 @@ impl Brain for AssistBrain {
         }
     }
 
+    fn managed_fallback(&mut self, actor: u64,
+        kind: crate::sim::behavior::managed::MicroKind,
+        reason: crate::sim::behavior::managed::FallbackReason, tick: u64) {
+        use crate::sim::behavior::managed::{FallbackReason, MicroKind};
+        if kind != MicroKind::Retreat || !matches!(reason,
+            FallbackReason::NoProgress | FallbackReason::RepeatedNotReady | FallbackReason::Refused)
+        { return; }
+        // This is not an exclusion from combat. Only the failing retreat gets
+        // a retry delay; regular native attacks and other tasks remain legal.
+        let until = tick.saturating_add(900);
+        self.managed_retreat_retry_after.insert(actor, until);
+        log::info!("auto play: u28_retreat_release tick={tick} actor={actor} reason={} retry_at={until}", reason.describe());
+    }
+
     fn orders_suppressed(&mut self, suppressed: &[(u64, Goal)]) {
         for (actor, goal) in suppressed {
             if let Goal::Capture{target}=*goal{
@@ -1701,6 +1729,7 @@ impl Brain for AssistBrain {
             self.specialist_shuttles.retain(|carrier,task|
                 *carrier!=*actor && !task.has_passenger(*actor));
             self.maritime.tasks.remove(actor);
+            advanced::release_asset_guard(self,*actor);
             super_ops::forget_actor(self,*actor);
             if self.chrono_trip.as_ref().is_some_and(|trip|trip.waiting_actor(*actor)) {
                 self.chrono_trip=None;
@@ -1723,6 +1752,7 @@ impl Brain for AssistBrain {
     fn orders_admitted(&mut self,queued:&[(u64,Goal)],standing:&[(u64,Goal)]){
         for &(actor,goal) in queued.iter().chain(standing.iter()){
             self.tracked.admit_proposal(self.last_tick,actor,goal);
+            advanced::settle_guard_proposal(self,actor,goal,true);
             if let Goal::Capture{target}=goal{
                 self.asset_ops.settle_proposal(self.last_tick,actor,target,true);
                 if self.capturable_last.contains_key(&target)

@@ -24,8 +24,12 @@ use vera20k_core::sim::control::brain::{Brain, Outbox};
 use vera20k_core::sim::control::observation::Observation;
 use vera20k_core::sim::intern::InternedId;
 use vera20k_core::sim::production::ProductionCategory;
+use vera20k_core::sim::replay::{
+    PLAY_HASH_INTERVAL, REPLAY_VERSION, ReplayHeader, ReplayLaunchInput, ReplayLog,
+    ReplayStartOptions, ReplayStartup,
+};
 use vera20k_core::sim::strategy::assist::AssistBrain;
-use vera20k_core::sim::world::Simulation;
+use vera20k_core::sim::world::{FrameEffects, Simulation, TickLane};
 use vera20k_core::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchTeam, SkirmishLaunchOptions};
 
 /// The map main's own match bench loads by default, so it is known to have the
@@ -75,6 +79,9 @@ struct Args {
     /// live team's type, script, cursor and members, plus a census every
     /// `TEAM_PROGRESS` frames and at the end. Read-only.
     dump_teams: u64,
+    /// Write a JSON replay of this match, readable by autoplay-replay and by
+    /// the replay-to-video tool. `None` keeps the old text-only run.
+    replay_out: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -95,6 +102,7 @@ fn parse_args() -> Result<Args, String> {
     let mut units = None;
     let mut dump = 0_u64;
     let mut dump_teams = 0_u64;
+    let mut replay_out = None;
 
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
@@ -147,6 +155,7 @@ fn parse_args() -> Result<Args, String> {
                     .parse()
                     .map_err(|_| "dump-teams is a u64".to_string())?
             }
+            "--replay-out" => replay_out = Some(PathBuf::from(value()?)),
             "--help" | "-h" => return Err(String::new()),
             other => return Err(format!("unknown flag {other}")),
         }
@@ -167,6 +176,7 @@ fn parse_args() -> Result<Args, String> {
         units,
         dump,
         dump_teams,
+        replay_out,
     })
 }
 
@@ -213,6 +223,8 @@ autoplay-match: a headless skirmish with auto play on the local house
   --dump <n>         print the brain's orders for the first n frames
   --dump-teams <n>   print the native team pipeline (teams, scripts, cursors,
                      members) for the first n frames, a census every 600
+  --replay-out <file>  write a JSON replay of the match, for autoplay-replay
+                       or a replay-to-video tool; the seed decides it
 ";
 
 /// One line of telemetry, so a run can be read without a debugger.
@@ -574,8 +586,53 @@ fn main() -> Result<(), String> {
         options,
         LaunchTeam::None,
     );
-    let mut scenario =
-        headless_scenario::load_session(&args.ra2_dir, &args.map, args.seed, session)?;
+    let mut scenario = headless_scenario::load_session(
+        &args.ra2_dir,
+        &args.map,
+        args.seed,
+        session.clone(),
+    )?;
+    // Build the replay before borrowing the sim: startup captures the frame
+    // zero state the standalone player reconstructs. Matches the setup in
+    // autoplay/src/bin/match.rs, so both binaries write the same replay format.
+    let mut replay = if args.replay_out.is_some() {
+        let sim = &mut scenario.runtime.simulation;
+        sim.batch_path_searches();
+        sim.batch_target_scans();
+        sim.present_effect_anims();
+        // The four frame-zero supplies ReplayStartup checks, in the same
+        // order as app::loading::transitions. Without separate turn streams
+        // the startup cannot be replayed by a standalone player.
+        sim.separate_turn_streams(true);
+        sim.sleep_idle_objects_in_match();
+        sim.hash_state_every(PLAY_HASH_INTERVAL);
+        let mut log = ReplayLog::new(ReplayHeader {
+            pixel_conversion_bounds: sim.session().pixel_conversion_bounds(),
+            version: REPLAY_VERSION,
+            tick_hz: vera20k_core::util::fixed_math::RA2_LOGIC_FRAMES_PER_SECOND,
+            seed: sim.session().seed(),
+            map_name: sim.session().map_name().to_owned(),
+            rules_hash: scenario.runtime.resources.rules.simulation_config_hash(),
+        });
+        let startup = ReplayStartup::capture(
+            &scenario.runtime,
+            ReplayLaunchInput::Slots(&session),
+            &scenario.source,
+            scenario.map.ini.content_hash(),
+            SIM_TICK_MS,
+            ReplayStartOptions {
+                every_frame_network: false,
+                quick_coop_starts: false,
+                personal_rules: Default::default(),
+                campaign_carry_over: None,
+            },
+        )
+        .map_err(|error| format!("capture replay startup: {error:#}"))?;
+        log.startup = Some(Box::new(startup));
+        Some(log)
+    } else {
+        None
+    };
     let sim = &scenario.runtime.simulation;
 
     let local = sim
@@ -698,9 +755,14 @@ fn main() -> Result<(), String> {
             let runtime = &mut scenario.runtime;
             host.step(&mut runtime.simulation, &runtime.resources.rules);
         }
-        scenario
+        let mut frame = scenario
             .runtime
-            .advance_frame_for_tooling(&[], SIM_TICK_MS)
+            .advance_frame(
+                &[],
+                SIM_TICK_MS,
+                TickLane::Ordinary,
+                &mut FrameEffects::default(),
+            )
             .map_err(|error| format!("tick {tick}: {error}"))?;
 
         let sim = &scenario.runtime.simulation;
@@ -710,6 +772,13 @@ fn main() -> Result<(), String> {
             outcome = "lost";
         } else if won {
             outcome = "won";
+        }
+        if let Some(log) = &mut replay {
+            let mut hash = frame.tick.state_hash;
+            if hash.is_none() && (tick == args.ticks || outcome != "timeout") {
+                hash = Some(sim.state_hash());
+            }
+            log.record_tick(frame.tick.tick, frame.take_admitted_commands(), hash);
         }
         if args.dump_teams > 0 && tick % TEAM_PROGRESS == 0 {
             let rules = &scenario.runtime.resources.rules;
@@ -829,6 +898,18 @@ fn main() -> Result<(), String> {
         }
     }
 
+    if let (Some(path), Some(mut log)) = (&args.replay_out, replay) {
+        // Record the replay's endpoint before validating it: standalone
+        // startup refuses a log whose last tick has no final state hash.
+        log.finish(&scenario.runtime.simulation);
+        log.standalone_startup()
+            .map_err(|error| format!("validate replay: {error:#}"))?;
+        let mut file = std::fs::File::create(path)
+            .map_err(|error| format!("create replay {}: {error}", path.display()))?;
+        log.write_json(&mut file)
+            .map_err(|error| format!("write replay {}: {error:#}", path.display()))?;
+        println!("autoplay-match: replay written to {}", path.display());
+    }
     println!("autoplay-match: {outcome} at tick {reached}");
     // A run that ended on a census frame has already printed this one.
     if args.dump_teams > 0 && reached % TEAM_PROGRESS != 0 {

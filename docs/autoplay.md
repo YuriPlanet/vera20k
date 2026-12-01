@@ -599,6 +599,28 @@ fails is the base surviving long enough to feed one. Narrowing
 `base_under_threat` to a house with nothing standing does not move it, because
 on this map the house still has buildings standing when it matters.
 
+## Saving a replay
+
+The shipped `autoplay-match` can write the match it just played as a JSON
+replay, in the format `autoplay-replay` and the replay-to-video tool read:
+
+```bash
+python -m tools.cargo_run -- run --profile fast -p vera20k-core --bin autoplay-match -- \
+  --ra2-dir "I:\SteamLibrary\steamapps\common\Command & Conquer Red Alert II" \
+  --map Death.mmx --seed 24301 --ticks 36000 \
+  --replay-out target/autoplay-results/seed24301.json
+```
+
+Recording adds the frame-zero supplies a standalone player needs — batched
+paths and target scans, presentation effect anims, separate turn streams — and
+records a final state hash when the run ends. A run without `--replay-out`
+keeps its old text-only behaviour. Seed, map and flags determine the replay
+completely, as they do the text output.
+
+Check a written replay with `autoplay-replay --ra2-dir <retail> --replay
+<file.json> --out <dir>`; its report's `playback.ok` and the matching final
+state hash prove the file can be rebuilt from the recorded startup.
+
 ## Open questions
 
 - Does the host belong in the app frame loop only, or also inside the headless runner as

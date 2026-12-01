@@ -205,7 +205,7 @@ pub(super) fn resume(
             ||brain.safety.specialist_returning(actor)
             ||brain.specialist_waypoints.contains_key(&actor)
             ||brain.recon.sweeping(actor)||brain.maritime.tasks.contains_key(&actor)
-            ||brain.asset_guards.contains_key(&actor)||brain.outpost_guards.contains_key(&actor)
+            ||brain.asset_guards.contains_key(&actor)
             ||brain.specialist_shuttles.contains_key(&actor)
             ||brain.specialist_shuttles.values().any(|t|t.has_passenger(actor))
             ||super::advance::ordinary::member(brain,actor)

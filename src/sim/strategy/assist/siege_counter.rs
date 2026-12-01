@@ -601,7 +601,8 @@ pub(super) fn standoff_strike(brain: &mut AssistBrain, rules: &RuleSet,
         let authored=obs.observed_weapon_ranges(rules,id).0;
         let battery=guns.iter().filter(|battery|
             authored>battery.reach+1
-            &&!super::advance::ordinary::committed_elsewhere(brain,id,battery.cell)
+            &&(!super::advance::ordinary::committed_elsewhere(brain,id,battery.cell)
+                ||obs.engage(rules,id,battery.id)==crate::sim::control::observation::Engage::Ready)
             &&(cell_distance(unit.cell,battery.cell)<=battery.reach.saturating_add(24)
                 ||super::advance::ordinary::assigned_target(brain,id)==Some(battery.id))
             &&(search_due||obs.engage(rules,id,battery.id)==crate::sim::control::observation::Engage::Ready))
@@ -624,7 +625,8 @@ pub(super) fn standoff_strike(brain: &mut AssistBrain, rules: &RuleSet,
             cell_distance(p.front,battery.cell)<=16);
         if preparing && !super::safety::firing_here(rules,obs,unit,battery.id) {continue;}
         let search = !brain.director.recovering_under_fire() && !brain.mobilization.active()
-            && !preparing && obs.tick()%15 == unit.entity_id%15;
+            && !preparing && !super::advance::ordinary::committed_elsewhere(brain,id,battery.cell)
+            && obs.tick()%15 == unit.entity_id%15;
         // During recovery preserve safe fire, but do not advance the gun.
         if (brain.director.recovering_under_fire() || brain.mobilization.active())
             && !super::safety::firing_here(rules,obs,unit,battery.id) { continue; }

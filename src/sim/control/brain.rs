@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use crate::rules::ruleset::RuleSet;
 use crate::sim::behavior::goal::Goal;
-use crate::sim::behavior::managed::{MicroKind, MicroParams};
+use crate::sim::behavior::managed::{FallbackReason, MicroKind, MicroParams};
 use crate::sim::command::Command;
 use crate::sim::control::intent::{Intent, Order};
 use crate::sim::control::observation::Observation;
@@ -288,6 +288,12 @@ pub trait Brain {
     /// already satisfied. These are admission receipts, never proof of
     /// damage, arrival, occupancy, deployment or task completion.
     fn orders_admitted(&mut self, _queued: &[(u64, Goal)], _standing: &[(u64, Goal)]) {}
+
+    /// A managed routine handed control back because its native work stalled
+    /// or was refused. Advisory only: the decision layer remains free to
+    /// choose another lawful task instead of immediately replaying this one.
+    fn managed_fallback(&mut self, _actor: u64, _kind: MicroKind,
+        _reason: FallbackReason, _tick: u64) {}
 
     /// House-level intents rejected by L2 *before* joining the native command
     /// queue. A waiting building may keep its candidate instead of skipping

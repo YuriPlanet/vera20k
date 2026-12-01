@@ -53,6 +53,9 @@ struct Operation {
     best_distance:BTreeMap<u64,i32>,
     threat_hp:BTreeMap<u64,i32>,
     stage: Stage,
+    /// Bounded evidence of why this operation released the fighting force;
+    /// a failed Capture is not proof that the attacking units did nothing.
+    exit_reason: &'static str,
     front: BTreeSet<u64>,
     rear: BTreeSet<u64>,
     /// Only orders issued *by this director*. On release we must not erase
@@ -63,6 +66,24 @@ struct Operation {
 impl Operation {
     fn contains(&self, actor: u64) -> bool {
         self.front.contains(&actor) || self.rear.contains(&actor)
+    }
+
+    fn withdraw(&mut self, reason:&'static str, now:u64) {
+        self.exit_reason=reason;
+        self.move_to(Stage::Withdraw,now);
+    }
+
+    /// A claimed engineer only extends the screen deadline when its owner
+    /// actually records new progress. Re-reading an unchanged live job must
+    /// not grant another whole Screen interval every 15 ticks.
+    fn observe_screen_progress(&mut self, jobs:&super::tasks::TaskLedger) {
+        if self.stage!=Stage::Screen {return;}
+        for (_,job) in jobs.entries() {
+            if job.kind==super::tasks::JobKind::Engineer
+                &&job.target==Some(self.prize) {
+                self.progress=self.progress.max(job.last_progress);
+            }
+        }
     }
 
     fn move_to(&mut self, stage: Stage, now: u64) {
@@ -83,6 +104,9 @@ impl Operation {
 pub(super) struct Director {
     active: Option<Operation>,
     retry_after: BTreeMap<u64,u64>,
+    /// Repeating the same no-progress excursion is not a new opportunity.
+    /// Cooling just this prize does not block ordinary attacks on its guards.
+    stagnant_attempts:BTreeMap<u64,u8>,
     next_plan: u64,
     completed: u32,
     withdrawn: u32,
@@ -101,9 +125,24 @@ impl Director {
     fn finish(&mut self, brain: &mut AssistBrain, op: Operation,
         rules:&RuleSet,obs:&Observation<'_>,out:&mut Outbox,success:bool,now:u64,
     ){
-        // A cap on repeated costly expeditions, but never a permanent
-        // blacklist. Success may still be followed by a new strategy target.
-        self.retry_after.insert(op.prize, now.saturating_add(RETRY_DELAY));
+        // A repeatedly unproductive clearing expedition must not monopolize
+        // four or five tanks every ~1,350 frames. The cooldown belongs to
+        // this *prize's joint escort*, never to the visible defenders or
+        // ordinary siege. A new ordinary shot can still destroy blockers.
+        let stale=!success && matches!(op.exit_reason,
+            "clear-no-position-or-damage-progress"|
+            "clear-insufficient-live-firepower"|
+            "assemble-no-position-progress");
+        let attempts=if stale {
+            let count=self.stagnant_attempts.entry(op.prize).or_insert(0);
+            *count=count.saturating_add(1).min(3);
+            *count
+        }else{
+            self.stagnant_attempts.remove(&op.prize);
+            0
+        };
+        let retry=RETRY_DELAY.saturating_add(u64::from(attempts).saturating_mul(900));
+        self.retry_after.insert(op.prize,now.saturating_add(retry));
         if success { self.completed = self.completed.saturating_add(1); }
         else { self.withdrawn = self.withdrawn.saturating_add(1); }
         for id in op.front.union(&op.rear){brain.census.detached.remove(id);}
@@ -135,8 +174,9 @@ impl Director {
                 let _=out.want(actor,0,Goal::Stop);
             }
         }
-        log::info!("auto play: joint operation {} ends success={} completed={} withdrawn={}",
-            op.prize, success, self.completed, self.withdrawn);
+        log::info!("auto play: joint operation {} ends success={} reason={} completed={} withdrawn={} retry_frames={} consecutive_stalls={}",
+            op.prize, success, if success{"owned"}else{op.exit_reason},
+            self.completed, self.withdrawn, retry, attempts);
     }
 
     /// Only currently visible fighters can be assigned. No captured MCV,
@@ -296,7 +336,8 @@ impl Director {
         Some(Operation {
             prize,cell,rally:post,changed:obs.tick(),progress:obs.tick(),
             best_distance:BTreeMap::new(),threat_hp:BTreeMap::new(),
-            stage:Stage::Assemble,front:assigned_front,rear:assigned_rear,
+            stage:Stage::Assemble,exit_reason:"not-yet-failed",
+            front:assigned_front,rear:assigned_rear,
             own_orders: BTreeMap::new(),
         })
     }
@@ -364,7 +405,14 @@ impl Director {
             brain.joint_ops = director;
             return;
         }
-        if revoked||status==CoalitionStatus::Unseen {op.move_to(Stage::Withdraw,now);}
+        if revoked||status==CoalitionStatus::Unseen {
+            let reason=if home_emergency{"base-defense-preempted"}
+                else if !obs.forces_enabled(){"forces-domain-disabled"}
+                else if op.front.is_empty(){"front-cohort-lost"}
+                else if status==CoalitionStatus::Unavailable{"prize-unavailable"}
+                else{"prize-out-of-sight"};
+            op.withdraw(reason,now);
+        }
         if op.stage == Stage::Assemble {
             for u in &roster {
                 let distance=advance::cell_distance(u.cell,op.rally);
@@ -384,7 +432,7 @@ impl Director {
                 &&super::squads::outguns(&brain.census,rules,obs,op.cell,here) {
                 op.move_to(Stage::Clear, now);
             } else if elapsed >= ASSEMBLE_LIMIT {
-                op.move_to(Stage::Withdraw, now);
+                op.withdraw("assemble-no-position-progress",now);
             }
         }
         // Only currently *visible* and operational defences count. Unarmed
@@ -410,24 +458,21 @@ impl Director {
                 CoalitionStatus::Open | CoalitionStatus::Capturing)
             { op.move_to(Stage::Screen, now); }
             else if elapsed >= CLEAR_LIMIT {
-                op.move_to(Stage::Withdraw, now);
+                op.withdraw("clear-no-position-or-damage-progress",now);
             } else {
                 let ours=roster.iter().map(|u|u.points).fold(0i32,i32::saturating_add);
                 // Pause a weak/incomplete force; no whole-column recall
                 // just because one member temporarily left readiness.
                 if !super::squads::outguns(&brain.census,rules,obs,op.cell,ours)
                     &&now.saturating_sub(op.progress)>=CLEAR_LIMIT/2 {
-                    op.move_to(Stage::Withdraw,now);
+                    op.withdraw("clear-insufficient-live-firepower",now);
                 }
             }
         }
         if op.stage==Stage::Screen {
-            // A genuinely traveling engineer is not a failed capture
-            // because the old fixed screen timer happened to elapse.
-            let advancing=brain.tracked.tasks.entries().any(|(_,j)|
-                j.kind==super::tasks::JobKind::Engineer&&j.target==Some(op.prize)
-                    &&now.saturating_sub(j.last_progress)<450);
-            if advancing{op.progress=now;}
+            // Extend the window only on an engineer's last *observed*
+            // progress, not on every frame while its job happens to exist.
+            op.observe_screen_progress(&brain.tracked.tasks);
             let elapsed=now.saturating_sub(op.progress);
             if status == CoalitionStatus::Threatened && !threats.is_empty() {
                 op.move_to(Stage::Clear, now);
@@ -435,7 +480,7 @@ impl Director {
                 // This window gives production and the existing Capture
                 // pipeline time to send an engineer; it cannot hold the fist
                 // hostage forever if L2 repeatedly refuses the capture.
-                op.move_to(Stage::Withdraw, now);
+                op.withdraw("capture-no-confirmed-ownership",now);
             }
         }
         if op.stage==Stage::Withdraw{
@@ -544,8 +589,11 @@ impl Director {
                     }
                 }
                 Stage::Screen => {
+                    // If no nearer safe perimeter post exists, hold this
+                    // already advanced screen in place instead of dragging
+                    // it all the way back to its former assembly rally.
                     let post = safe_approach(rules, obs, unit, op.rally, op.cell)
-                        .unwrap_or(op.rally);
+                        .unwrap_or(unit.cell);
                     if advance::cell_distance(unit.cell,post) <= 3 {
                         Some((TrackedKind::Guard, None, None, Goal::Guard))
                     } else {
@@ -593,8 +641,13 @@ impl Director {
 fn operation_threats(rules:&RuleSet,obs:&Observation<'_>,prize:u64,cell:(u16,u16))->Vec<EnemyEntity> {
     let visible:Vec<_>=obs.visible_enemy_entities().collect();
     let mut threats=super::site_risk::fixed_capture_blockers(rules,obs,prize,cell,&visible);
-    let fixed:BTreeSet<_>=threats.iter().map(|e|e.entity_id).collect();
-    threats.extend(visible.into_iter().filter(|enemy|!fixed.contains(&enemy.entity_id)
+    // Share the capture owner's actual fire-coverage geometry. The old
+    // <=16-cell window missed distant mobile artillery that could still
+    // keep Phase::Secure and block every engineer indefinitely.
+    threats.extend(super::site_risk::mobile_capture_fire_blockers(
+        rules,obs,prize,cell,&visible));
+    let included:BTreeSet<_>=threats.iter().map(|e|e.entity_id).collect();
+    threats.extend(visible.into_iter().filter(|enemy|!included.contains(&enemy.entity_id)
         && advance::cell_distance(enemy.cell,cell)<=16
         && obs.object_type(rules,enemy.type_id).is_some_and(|ty|
             super::convergence::mobile_threat(rules,obs,enemy)
@@ -604,26 +657,31 @@ fn operation_threats(rules:&RuleSet,obs:&Observation<'_>,prize:u64,cell:(u16,u16
     threats
 }
 
+/// Pick a rally along the *actual* vector toward home. An oblique base
+/// relation must not be treated like a 45-degree diagonal: that could place
+/// every rally candidate off the map while a connected approach existed.
+fn rally_candidate(home:(u16,u16),target:(u16,u16),radius:i64,offset:i64)
+    ->Option<(u16,u16)> {
+    let mut dx=i64::from(home.0)-i64::from(target.0);
+    let dy=i64::from(home.1)-i64::from(target.1);
+    if dx==0 && dy==0 {dx=1;}
+    let span=dx.abs().max(dy.abs());
+    let x=i64::from(target.0)+dx*radius/span-dy.signum()*offset;
+    let y=i64::from(target.1)+dy*radius/span+dx.signum()*offset;
+    Some((u16::try_from(x).ok()?,u16::try_from(y).ok()?))
+}
+
 /// Choose an exterior post on the home-facing side of the target. A post
 /// across the cliff may look geometric but is invalid unless the ground
 /// zone and visible weapon safety of an actual frontline unit permit it.
 fn choose_rally(rules: &RuleSet, obs: &Observation<'_>,
     home: (u16,u16), target: (u16,u16), front: &[Unit],
 ) -> Option<(u16,u16)> {
-    let mut dx = (i32::from(home.0) - i32::from(target.0)).signum();
-    let dy = (i32::from(home.1) - i32::from(target.1)).signum();
-    if dx == 0 && dy == 0 { dx = 1; }
-    let side = (-dy, dx);
-    for r in [18,22,26,14] {
+    for radius in [18,22,26,14] {
         for offset in [0,4,-4,8,-8] {
-            let (Ok(x), Ok(y)) = (
-                u16::try_from(i32::from(target.0) + dx*r + side.0*offset),
-                u16::try_from(i32::from(target.1) + dy*r + side.1*offset),
-            ) else { continue; };
-            let cell = (x,y);
-            if !obs.is_cell_in_playfield(x,y) || !obs.is_ground_walkable(x,y) {
-                continue;
-            }
+            let Some(cell)=rally_candidate(home,target,radius,offset) else {continue;};
+            if !obs.is_cell_in_playfield(cell.0,cell.1)
+                || !obs.is_ground_walkable(cell.0,cell.1) {continue;}
             // MIN_FRONT is one. Short circuit on an actual legal member,
             // rather than counting an arbitrary prefix of 32 units.
             if front.iter().any(|unit|orders::reachable(rules,obs,unit.entity_id,cell)
@@ -636,22 +694,32 @@ fn choose_rally(rules: &RuleSet, obs: &Observation<'_>,
     None
 }
 
-/// A conservative intermediate front post. Not inside the occupied building,
-/// not inside a *currently visible* gun's danger zone, and still reachable.
+/// Interpolate along the actual rally-to-prize vector, not a diagonal
+/// `signum` walk. Keep a perimeter offset; never pick the building's anchor.
+/// A long rally leg must still reach a close *safe* exterior post.
+fn approach_candidate(rally:(u16,u16),prize:(u16,u16),remaining:i64,offset:i64)
+    ->Option<(u16,u16)> {
+    let dx=i64::from(prize.0)-i64::from(rally.0);
+    let dy=i64::from(prize.1)-i64::from(rally.1);
+    let distance=dx.abs().max(dy.abs());
+    if distance<=remaining {return None;}
+    let steps=distance-remaining;
+    let x=i64::from(rally.0)+dx*steps/distance-dy.signum()*offset;
+    let y=i64::from(rally.1)+dy*steps/distance+dx.signum()*offset;
+    Some((u16::try_from(x).ok()?,u16::try_from(y).ok()?))
+}
+
+/// A conservative exterior approach: connected terrain and actual known
+/// exposure govern the choice. The first legal post is closest to the prize,
+/// so a front cannot be stranded at a far-away 12-cell offset from its rally.
 fn safe_approach(rules: &RuleSet, obs: &Observation<'_>, unit: &Unit,
     rally: (u16,u16), prize: (u16,u16),
 ) -> Option<(u16,u16)> {
-    let dx = (i32::from(prize.0) - i32::from(rally.0)).signum();
-    let dy = (i32::from(prize.1) - i32::from(rally.1)).signum();
-    let side = (-dy, dx);
-    for advance in [12,10,8,6,4,2] {
+    for remaining in [3,5,7,10,14,18,22] {
         for offset in [0,-2,2,-4,4] {
-            let (Ok(x),Ok(y)) = (
-                u16::try_from(i32::from(rally.0) + dx*advance + side.0*offset),
-                u16::try_from(i32::from(rally.1) + dy*advance + side.1*offset),
-            ) else { continue };
-            let post=(x,y);
-            if obs.is_cell_in_playfield(x,y) && obs.is_ground_walkable(x,y)
+            let Some(post)=approach_candidate(rally,prize,remaining,offset) else {continue;};
+            if obs.is_cell_in_playfield(post.0,post.1)
+                && obs.is_ground_walkable(post.0,post.1)
                 && orders::reachable(rules,obs,unit.entity_id,post)
                 && !tactics::unsafe_post(rules,obs,unit.entity_id,post)
                 && tactics::lethal_approach(rules,obs,unit.entity_id,
@@ -661,17 +729,65 @@ fn safe_approach(rules: &RuleSet, obs: &Observation<'_>, unit: &Unit,
     }
     None
 }
-
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oblique_approach_follows_the_real_vector_even_for_distant_rallies() {
+        assert_eq!(rally_candidate((10,10),(30,13),18,0),Some((12,11)));
+        assert_eq!(rally_candidate((20,20),(20,20),18,0),Some((38,20)));
+        assert_eq!(approach_candidate((10,10),(30,13),5,0),Some((25,12)));
+        assert_eq!(approach_candidate((10,10),(30,13),3,0),Some((27,12)));
+        assert_eq!(approach_candidate((10,10),(30,13),21,0),None);
+        assert_eq!(approach_candidate((0,0),(30,0),3,-4),None);
+    }
+
+    #[test]
+    fn screen_deadline_is_refreshed_only_by_recorded_engineer_progress() {
+        let mut op=Operation{prize:21,cell:(40,40),rally:(20,20),changed:100,
+            progress:100,best_distance:BTreeMap::new(),threat_hp:BTreeMap::new(),
+            stage:Stage::Screen,exit_reason:"not-yet-failed",front:BTreeSet::new(),
+            rear:BTreeSet::new(),own_orders:BTreeMap::new()};
+        let mut jobs=super::super::tasks::TaskLedger::new();
+        jobs.claim(120,4,super::super::tasks::JobKind::Engineer,Some(21),
+            Some((40,40)),(12,12));
+        op.observe_screen_progress(&jobs);
+        assert_eq!(op.progress,120);
+        // Merely observing the same job much later cannot extend the lease.
+        op.observe_screen_progress(&jobs);
+        assert_eq!(op.progress,120);
+    }
+
+    #[test]
+    fn long_range_mobile_fire_is_included_in_capture_clearance() {
+        let rules=RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[VehicleTypes]\n0=ART\n[BuildingTypes]\n0=PRIZE\n\
+             [ART]\nStrength=600\nSpeed=4\nArmor=heavy\nPrimary=Shell\n\
+             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+             [PRIZE]\nStrength=800\nFoundation=1x1\nCapturable=yes\nArmor=concrete\n\
+             [Shell]\nDamage=120\nROF=30\nRange=25\nWarhead=GeneralWH\nProjectile=Bullet\n\
+             [Bullet]\nAG=yes\nAA=no\nInviso=yes\n\
+             [GeneralWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+        )).expect("clearance fixture rules");
+        let mut sim=crate::sim::arena_fixture::rival_arena_known(&rules,0x282);
+        sim.intern_rule_type_ids(&rules);sim.resolve_type_handles(&rules);
+        let owner=sim.interner.intern("Americans");
+        let prize=sim.spawn_object("PRIZE","Russians",20,20,255,&rules).unwrap();
+        let artillery=sim.spawn_object("ART","Russians",43,20,255,&rules).unwrap();
+        let obs=Observation::new(&sim,owner);
+        // 23 cells away: outside the former 16-cell commander radius,
+        // inside an actual 25-cell weapon envelope for the captured asset.
+        assert!(operation_threats(&rules,&obs,prize,(20,20)).iter()
+            .any(|e|e.entity_id==artillery));
+    }
 
     #[test]
     fn a_goal_is_locked_to_one_prize_until_release() {
         let mut op = Operation {
             prize:21,cell:(40,40),rally:(22,40),changed:10,progress:10,
             best_distance:BTreeMap::new(),threat_hp:BTreeMap::new(),stage:Stage::Assemble,
-            front: [1,2,3].into_iter().collect(),
+            exit_reason:"not-yet-failed",front: [1,2,3].into_iter().collect(),
             rear: [4].into_iter().collect(), own_orders: BTreeMap::new(),
         };
         assert!(op.contains(1) && op.contains(4));

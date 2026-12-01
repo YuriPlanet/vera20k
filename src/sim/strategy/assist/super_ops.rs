@@ -553,6 +553,22 @@ pub(super) fn prepare_muster(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observat
             if sw.kind==SuperWeaponKind::IronCurtain
                 &&curtain_objective(brain,rules,obs,&slots,&visible,
                     rules.general.iron_curtain_duration.max(0) as u64).is_none(){continue;}
+            // A legal source formation is not a useful Chronosphere mission.
+            // Check the same *actual destination evaluation* used at launch
+            // before claiming this army. At charge ETA > 0, the native source
+            // click is not ready yet; its legality is checked at launch.
+            // If the observed enemy/landing situation changes, the next plan
+            // review may legitimately select a different objective.
+            if sw.kind==SuperWeaponKind::ChronoSphere {
+                let known:Vec<_>=visible.iter().copied().filter(|enemy|
+                    obs.naval_contact_visible(enemy.entity_id)).collect();
+                let members:Vec<_>=slots.iter().map(|(&id,&post)|(id,post)).collect();
+                if select_chrono_landing(brain,rules,obs,sw,&rows,&known,center,
+                    &members,remaining==0,true).is_none(){
+                    log::debug!("auto play: u28_chrono_muster_deferred tick={now} source={center:?} reason=no-legal-useful-landing");
+                    continue;
+                }
+            }
             // Reserve only near the charge's actual countdown, taking the
             // slowest member's travel estimate into account.
             let assemble=slots.iter().map(|(&id,&post)|{
@@ -785,28 +801,17 @@ fn landing_score(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     (saved>=plan.members.len() as i64*12).then_some(points.saturating_mul(saved))
 }
 
-/// All possible centers of the known footprint, then choose destination
-/// for the actual cohort, not the biggest source followed by first target.
-pub(super) fn chrono_plan(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
-    sw:&SuperWeaponType,out:&Outbox)->Option<ChronoPlan>
-{
-    if !obs.forces_enabled(){return None;}
-    // Only ground mechanical cargo-free cohorts are eligible. Custom
-    // building/cargo/organic effects never become positive warp value.
-    let m=brain.super_ops.muster.as_ref().filter(|m|obs.type_id(&sw.id)==Some(m.source_type))?;
-    if !m.slots.iter().all(|(&id,&post)|brain.census.unit(id).is_some_and(|u|u.cell==post)
-        &&obs.destination(id).is_none()&&obs.attack_target(id).is_none()){
-        return None;
-    }
-    let offsets=footprint(rules,sw)?;
-    let rows=obs.super_area_actors(rules);
-    let visible:Vec<_>=obs.visible_enemy_entities().filter(|e|
-        obs.naval_contact_visible(e.entity_id)).collect();
-    let members=source_members(brain,rules,obs,sw,&rows,m.center,&offsets,out)?;
-    if members.len()!=m.slots.len()||members.iter().any(|(id,p)|m.slots.get(id)!=Some(p)){
-        return None;
-    }
-    let sources=[m.center];
+/// Shared landing evaluator for both early assembly and actual launch.
+/// The first-feasible mode avoids scoring the full target grid for each of
+/// several candidate source formations; launch still ranks all valid plans.
+/// `source_ready` is false only while charging: the native source click is
+/// not yet allowed, so it is checked again once the charge is ready.
+fn select_chrono_landing(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    sw:&SuperWeaponType,rows:&[SuperAreaActor],visible:&[EnemyEntity],
+    source:Cell,members:&[(u64,Cell)],source_ready:bool,first_feasible:bool,
+)->Option<ChronoPlan>{
+    if members.len()<2{return None;}
+    if source_ready && !obs.super_target_admits(rules,obs.type_id(&sw.id)?,source){return None;}
     let mut targets:Vec<_>=visible.iter().filter(|e|obs.object_type(rules,e.type_id)
         .is_some_and(|ty|ty.category==ObjectCategory::Building
             && (ty.build_const_eligible()||ty.resource_destination||ty.is_base_defense
@@ -820,27 +825,67 @@ pub(super) fn chrono_plan(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>
         .flat_map(|r|affected_foundation(rules,obs,r)).collect();
     let mut envelopes=BTreeMap::new();
     let mut best:Option<(i64,ChronoPlan)>=None;
-    for source in sources{
-        let members=members.clone();
-        let source_id=obs.type_id(&sw.id)?;
-        if !obs.super_target_admits(rules,source_id,source){continue;}
-        for target in targets.iter().take(12) {
-            for r in [8,12,16] {
-                for (dx,dy) in [(r,0),(-r,0),(0,r),(0,-r),(r,r),(r,-r),(-r,r),(-r,-r)] {
-                    let Some(destination)=translated(target.cell,dx,dy) else{continue;};
-                    let plan=ChronoPlan{source,destination,target:target.entity_id,members:members.clone()};
-                    if let Some(score)=landing_score(brain,rules,obs,&occupied_cells,&visible,&plan,&mut envelopes) {
-                        let rank=(score,plan.members.len(),std::cmp::Reverse(source),std::cmp::Reverse(destination));
-                        if best.as_ref().is_none_or(|(old,p)|rank>(*old,p.members.len(),
-                            std::cmp::Reverse(p.source),std::cmp::Reverse(p.destination))) {
-                            best=Some((score,plan));
-                        }
+    for target in targets.iter().take(12) {
+        for r in [8,12,16] {
+            for (dx,dy) in [(r,0),(-r,0),(0,r),(0,-r),(r,r),(r,-r),(-r,r),(-r,-r)] {
+                let Some(destination)=translated(target.cell,dx,dy) else{continue;};
+                let plan=ChronoPlan{source,destination,target:target.entity_id,members:members.to_vec()};
+                if let Some(score)=landing_score(brain,rules,obs,&occupied_cells,visible,&plan,&mut envelopes) {
+                    if first_feasible{return Some(plan);}
+                    let rank=(score,plan.members.len(),std::cmp::Reverse(source),std::cmp::Reverse(destination));
+                    if best.as_ref().is_none_or(|(old,p)|rank>(*old,p.members.len(),
+                        std::cmp::Reverse(p.source),std::cmp::Reverse(p.destination))) {
+                        best=Some((score,plan));
                     }
                 }
             }
         }
     }
     best.map(|(_,plan)|plan)
+}
+
+/// Inspect the same geometry twice: a provisional useful landing before
+/// reserving the source cohort, then native source occupancy/admission at
+/// actual launch. Never turn "muster complete" into a launch guarantee.
+pub(super) fn chrono_plan(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    sw:&SuperWeaponType,out:&Outbox)->Option<ChronoPlan>
+{
+    if !obs.forces_enabled(){return None;}
+    // Only ground mechanical cargo-free cohorts are eligible. Custom
+    // building/cargo/organic effects never become positive warp value.
+    let m=brain.super_ops.muster.as_ref().filter(|m|obs.type_id(&sw.id)==Some(m.source_type))?;
+    if !m.slots.iter().all(|(&id,&post)|brain.census.unit(id).is_some_and(|u|u.cell==post)
+        &&obs.destination(id).is_none()&&obs.attack_target(id).is_none()){
+        if obs.tick()%450==0 {
+            log::info!("auto play: u28_chrono_wait tick={} reason=source-still-moving members={}",
+                obs.tick(),m.slots.len());
+        }
+        return None;
+    }
+    let offsets=footprint(rules,sw)?;
+    let rows=obs.super_area_actors(rules);
+    let visible:Vec<_>=obs.visible_enemy_entities().filter(|e|
+        obs.naval_contact_visible(e.entity_id)).collect();
+    let Some(members)=source_members(brain,rules,obs,sw,&rows,m.center,&offsets,out)else{
+        if obs.tick()%450==0 {
+            log::info!("auto play: u28_chrono_wait tick={} reason=source-cohort-not-native-ready",
+                obs.tick());
+        }
+        return None;
+    };
+    if members.len()!=m.slots.len()||members.iter().any(|(id,p)|m.slots.get(id)!=Some(p)){
+        if obs.tick()%450==0 {
+            log::info!("auto play: u28_chrono_wait tick={} reason=source-cohort-drift",
+                obs.tick());
+        }
+        return None;
+    }
+    let plan=select_chrono_landing(brain,rules,obs,sw,&rows,&visible,m.center,&members,true,false);
+    if plan.is_none()&&obs.tick()%450==0 {
+        log::info!("auto play: u28_chrono_wait tick={} reason=no-legal-landing-at-launch",
+            obs.tick());
+    }
+    plan
 }
 
 pub(super) fn recheck_chrono(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,

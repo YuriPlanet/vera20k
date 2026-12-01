@@ -1863,7 +1863,6 @@ pub(super) fn campaign_cleanup(brain:&mut AssistBrain,rules:&RuleSet,
         && !ordinary::member(brain,u.entity_id)
         && !brain.joint_ops.reserves(u.entity_id)
         && !brain.asset_guards.contains_key(&u.entity_id)
-        && !brain.outpost_guards.contains_key(&u.entity_id)
         && !brain.crate_claims.contains_key(&u.entity_id)
         && !brain.crate_returns.contains_key(&u.entity_id)
         && !brain.specialist_shuttles.contains_key(&u.entity_id)
@@ -1878,9 +1877,15 @@ pub(super) fn campaign_cleanup(brain:&mut AssistBrain,rules:&RuleSet,
     for u in units.iter().cycle().skip((tick/15) as usize%units.len().max(1)).take(units.len().min(96)) {
         if issued>=4 {break;}
         let id=u.entity_id;
-        if out.ordered_this_frame(id) || obs.attack_target(id).is_some()
-            || obs.destination(id).is_some() || brain.avoid_retreat_until.get(&id).is_some_and(|end|tick<*end)
-        {continue;}
+        let active_native=obs.attack_target(id).is_some_and(|target|
+            obs.visible_enemy_contains(target) && obs.can_hurt(rules,id,target)
+            &&(obs.engage(rules,id,target)==crate::sim::control::observation::Engage::Ready
+                || obs.destination(id).is_some_and(|dest|cell_distance(dest,u.cell)>2)));
+        let walking=obs.destination(id).is_some_and(|dest|cell_distance(dest,u.cell)>2);
+        if out.ordered_this_frame(id) || active_native || walking
+            ||brain.avoid_retreat_until.get(&id).is_some_and(|end|tick<*end) {continue;}
+        // Do not grant ownership to a mission pointer that cannot act.
+        // Any replacement still requires native weapon/route/safety admission.
         // Do not borrow an actual home defender to chase a remote building.
         let defender=brain.squads.squad(super::squads::Role::Defend)
             .is_some_and(|s|s.members.contains(&id)) && !brain.director.field_operation();

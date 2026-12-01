@@ -144,6 +144,9 @@ pub enum FallbackReason {
     /// The object stayed mid-mission for the whole give-up window, so no order
     /// of the routine's ever took (`Ready_To_Commence` answered false).
     RepeatedNotReady,
+    /// The same retreat destination showed no observed cell movement for
+    /// the bounded progress window. Queue admission was not task completion.
+    NoProgress,
     /// The gate kept dropping the routine's orders.
     Refused,
     /// The object no longer exists.
@@ -157,6 +160,7 @@ impl FallbackReason {
             Self::NoTarget => "no target or post",
             Self::NothingToDo => "nothing to do",
             Self::RepeatedNotReady => "mid-mission for the whole give-up window",
+            Self::NoProgress => "retreat destination made no observed progress",
             Self::Refused => "orders kept being refused",
             Self::Gone => "object gone",
         }

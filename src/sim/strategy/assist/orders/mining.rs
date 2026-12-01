@@ -451,12 +451,17 @@ pub(in crate::sim::strategy::assist) fn harvesters(brain:&mut AssistBrain,rules:
                 *entry=approach_progress(now,from,entry.0,post,entry.1);
                 if now.saturating_sub(entry.1)<600 {continue;}
             }
-            brain.mining.standby.remove(&id);
-            brain.mining.idle_since.remove(&id);
-            if brain.tracked.primary_goal(id)==Some(Goal::Move{cell:post}) {
-                brain.tracked.forget_primary(id);
+            // The safe standby post is a *lease*, not an expendable task.
+            // Deleting it before the ore search made every unsuccessful
+            // survey create a new Stop/Move and a fresh 180-frame lockout.
+            // Keep the lease until an actual new Harvest/Move is accepted.
+            if cell_distance(from,post)<=2 || dest!=Some(post) {
+                if brain.tracked.primary_goal(id)==Some(Goal::Move{cell:post}) {
+                    brain.tracked.forget_primary(id);
+                    brain.tracked.void(id,TrackedKind::Move);
+                }
+                brain.mining.idle_since.remove(&id);
             }
-            brain.tracked.void(id,TrackedKind::Move);
         }
         // Prefer local ore; distribute only new/idle workers, never
         // forcibly move a productive native miner to an uncovered district.
@@ -474,8 +479,24 @@ pub(in crate::sim::strategy::assist) fn harvesters(brain:&mut AssistBrain,rules:
         candidates.sort_by_key(|(rank,_)|*rank);
         // Risk/connectivity is checked lazily in the ranked list, not for
         // every remote cell on every productive miner's frame.
-        let candidate=candidates.into_iter().find(|(_,at)|safe(brain,*at))
+        let mut candidate=candidates.into_iter().find(|(_,at)|safe(brain,*at))
             .map(|(_,at)|at);
+        // A snapshot's list may omit a currently workable ore tile even
+        // while our legally observed memory still contains it. Sample that
+        // memory only after the shortlist fails, and only every 180 ticks
+        // per actor (never omniscient overlays or a repeated full-map scan).
+        if candidate.is_none() && (now / 15) % 12 == id % 12 {
+            candidate=brain.ore_known.keys().copied().filter(|at|
+                haul(*at)<=64
+                    && cell_distance(from,*at)<=super::super::ore::REMOTE_WORK_CELLS
+                    && !brain.mining.rejected.get(&id).is_some_and(|(bad,end)|
+                        now<*end && cell_distance(*bad,*at)<=8)
+                    && safe(brain,*at))
+                .min_by_key(|at|(ore_rank(from,*at,haul(*at),0),*at));
+            if let Some(field)=candidate {
+                log::info!("auto play: u28_miner_ore_memory_recovery tick={now} actor={id} field={field:?}");
+            }
+        }
         if let Some(field)=candidate {
             // Loaded miners resume native Harvest (including its full-load
             // return test); never give them a new long-haul Move.
@@ -485,14 +506,25 @@ pub(in crate::sim::strategy::assist) fn harvesters(brain:&mut AssistBrain,rules:
                 (TrackedKind::Harvest,None,Goal::Harvest{cell:field})
             } else {(TrackedKind::Move,Some(field),Goal::Move{cell:field})};
             if issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,id,kind,None,cell,goal) {
+                let was_standby=brain.mining.standby.remove(&id).is_some();
+                if was_standby {
+                    log::info!("auto play: u28_miner_standby_resume tick={now} actor={id} field={field:?}");
+                }
                 brain.mining.idle_since.remove(&id);
                 brain.mining.fields.insert(id,field);
                 if !near {brain.mining.journeys.insert(id,(field,from,now));}
                 log::info!("auto play: stable_u1_miner_dispatch tick={now} actor={id} field={field:?} haul={} cargo={cargo}",haul(field));
             }
         } else if !current_safe || !harvesting && dest.is_none() {
-            stand_miner_down(brain,rules,obs,out,id,from,zone,&guns);
-            brain.miner_avoid_until.insert(id,now.saturating_add(180));
+            // If already parked in a safe lease, do not re-issue Stop or
+            // renew the avoidance cooldown on every empty ore scan. A new
+            // ore observation can still resume this miner on the next pass.
+            let parked=brain.mining.standby.get(&id).is_some_and(|post|
+                cell_distance(from,*post)<=2 && current_safe);
+            if !parked {
+                stand_miner_down(brain,rules,obs,out,id,from,zone,&guns);
+                brain.miner_avoid_until.insert(id,now.saturating_add(180));
+            }
         }
     }
 }

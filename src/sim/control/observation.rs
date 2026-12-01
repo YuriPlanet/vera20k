@@ -2089,6 +2089,16 @@ impl<'a> Observation<'a> {
     /// The answer a caller needs is not "cannot shoot right now": it is that
     /// the object has its own way home to reload, and an `Attack` issued over
     /// that is the take-off, turnaround, take-off loop a play test reports.
+    /// A new rearm-timer start on our own actor is evidence of a weapon
+    /// cycle, unlike damage to a shared target, which may come from allies.
+    /// This is only a *candidate* fire receipt: callers also require the
+    /// same observed native attack target. Returning the start frame avoids
+    /// re-crediting an unchanged countdown on every AI review.
+    pub(crate) fn own_rearm_start(&self,entity_id:u64)->Option<i32>{
+        self.sim.entities().get(entity_id).filter(|e|e.owner()==self.house)
+            .map(|e|e.seldom.rearm_timer.start_frame())
+    }
+
     /// Native ammunition of an actually owned actor. A decrement is a
     /// payload-use receipt, not proof of a hit or kill.
     pub(crate) fn own_ammo(&self,entity_id:u64)->Option<i32>{

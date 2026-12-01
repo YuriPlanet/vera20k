@@ -25,20 +25,101 @@ const HOME_CONTACT: i32 = 24;
 #[derive(Clone, Copy, Debug)]
 struct Job {
     target: u64,
+    // Target HP is diagnostic only. Other friendly weapons can lower it;
+    // that does not prove this actor travelled or fired.
     best_hp: i32,
     best_distance: i32,
     progress: u64,
+    last_cell: (u16,u16),
+    progress_cell: (u16,u16),
+    last_rearm_start: Option<i32>,
+    last_ammo: Option<i32>,
+}
+
+/// An assigned front with no admitted Attack has no Job yet. Observe
+/// actual closing distance before treating it as a productive reservation.
+/// The clock belongs to the actor, not the chosen target: replanning alone
+/// cannot clear 900 frames of zero work. This is never a command owner.
+#[derive(Clone,Copy,Debug)]
+struct Unstarted {
+    target:u64,
+    best_distance:i32,
+    last_cell:(u16,u16),
+    progress_cell:(u16,u16),
+    progress:u64,
+    retargets:u16,
+}
+impl Unstarted {
+    fn new(target:u64,cell:(u16,u16),distance:i32,now:u64)->Self {
+        Self {target,best_distance:distance,last_cell:cell,progress_cell:cell,
+            progress:now,retargets:0}
+    }
+    fn stalled(&mut self,target:u64,cell:(u16,u16),target_cell:(u16,u16),now:u64)->bool {
+        let distance=cell_distance(cell,target_cell);
+        if self.target!=target {
+            // A new strategic selection has not made the unit move or fire.
+            // When the unit *did* move toward the new objective since the
+            // last sample, credit that real step; target churn itself is not
+            // progress. Compare both cells to the SAME current target cell.
+            if cell!=self.last_cell
+                && distance<cell_distance(self.last_cell,target_cell)
+                // Repeated one-cell pivots between opposite objectives
+                // must not keep an actor on a forever-renewed assignment.
+                && cell_distance(cell,self.progress_cell)>=3 {
+                self.progress=now;
+                self.progress_cell=cell;
+            }
+            self.target=target;
+            self.best_distance=distance;
+            self.last_cell=cell;
+            self.retargets=self.retargets.saturating_add(1);
+        } else {
+            // Enemy motion or a changed estimated distance without friendly
+            // movement cannot extend the watchdog. No resets for oscillation.
+            if cell!=self.last_cell && distance<self.best_distance {
+                self.best_distance=distance;
+                self.progress=now;
+                self.progress_cell=cell;
+            }
+            self.last_cell=cell;
+        }
+        now.saturating_sub(self.progress)>=STALL
+    }
 }
 
 impl Job {
-    fn new(now:u64,target:u64,hp:i32,distance:i32)->Self {
-        Self {target,best_hp:hp,best_distance:distance,progress:now}
+    fn new(now:u64,target:u64,hp:i32,cell:(u16,u16),target_cell:(u16,u16),
+        rearm:Option<i32>,ammo:Option<i32>)->Self {
+        Self {target,best_hp:hp,best_distance:cell_distance(cell,target_cell),
+            progress:now,last_cell:cell,progress_cell:cell,
+            last_rearm_start:rearm,last_ammo:ammo}
     }
 
-    fn sample(&mut self,now:u64,hp:i32,distance:i32) {
-        if hp<self.best_hp || distance<self.best_distance {self.progress=now;}
+    /// Only this actor's forward travel or observable weapon activity can
+    /// renew its Job. Declining enemy HP is shared combat outcome, not an
+    /// individual completion receipt. Compare both actor positions with the
+    /// SAME currently observed target cell, so enemy movement is not progress.
+    fn sample(&mut self,now:u64,hp:i32,cell:(u16,u16),target_cell:(u16,u16),
+        rearm:Option<i32>,ammo:Option<i32>,native_target_matches:bool) {
+        let distance=cell_distance(cell,target_cell);
+        let own_travel=cell!=self.last_cell
+            && distance<cell_distance(self.last_cell,target_cell)
+            // Enemy movement may alter the best distance. Require either
+            // a new best or a meaningful net displacement from the last
+            // credited position; neither is satisfied by a 1-cell wobble.
+            && (distance<self.best_distance
+                || cell_distance(cell,self.progress_cell)>=3);
+        let own_rearm=native_target_matches && rearm.is_some_and(|start|
+            self.last_rearm_start.is_some_and(|previous|start>previous));
+        let own_ammo=native_target_matches && matches!((self.last_ammo,ammo),
+            (Some(before),Some(after)) if after<before);
+        if own_travel||own_rearm||own_ammo {self.progress=now;}
+        if own_travel {self.progress_cell=cell;}
         self.best_hp=self.best_hp.min(hp);
         self.best_distance=self.best_distance.min(distance);
+        self.last_cell=cell;
+        self.last_rearm_start=rearm;
+        self.last_ammo=ammo;
     }
 
     fn stalled(self,now:u64)->bool {now.saturating_sub(self.progress)>=STALL}
@@ -72,6 +153,8 @@ pub(in crate::sim::strategy::assist) struct Director {
     fronts:BTreeMap<u64,u64>,
     // actor -> (target, actual post, best distance, last progress)
     gathering:BTreeMap<u64,(u64,(u16,u16),i32,u64)>,
+    // Assigned front but no accepted Attack yet: actor -> observation clock.
+    unstarted:BTreeMap<u64,Unstarted>,
     last_plan:Option<u64>,
     deliveries:BTreeMap<u64,(u64,u64)>,
 }
@@ -100,11 +183,35 @@ pub(in crate::sim::strategy::assist) fn assigned_target(brain:&AssistBrain,actor
     brain.ordinary.fronts.get(&actor).copied()
 }
 
+/// A handoff must not restore the old rally after a newer tactical owner
+/// finishes. Only retire the exact Attack/Move primary this director issued;
+/// another owner's primary, even on the same actor, is left untouched.
+fn release_ordinary_lease(brain:&mut AssistBrain,actor:u64) {
+    if let Some(target)=brain.ordinary.jobs.get(&actor).map(|j|j.target) {
+        release_primary(brain,actor,target);
+    }
+    let gather=brain.ordinary.gathering.get(&actor).map(|(_,post,_,_)|*post);
+    let returning=brain.ordinary.returning.get(&actor).map(|(post,_)|*post);
+    for post in [gather,returning].into_iter().flatten() {
+        brain.tracked.retire_primary(actor,Goal::Move{cell:post});
+    }
+}
+
+/// Withdraw a rally Move together with its assembly record; otherwise the
+/// generic mission-resume pass may return this soldier to an abandoned post.
+fn clear_gathering(brain:&mut AssistBrain,actor:u64)->bool {
+    let Some((_,post,_,_))=brain.ordinary.gathering.remove(&actor) else{return false;};
+    brain.tracked.retire_primary(actor,Goal::Move{cell:post});
+    true
+}
+
 pub(in crate::sim::strategy::assist) fn forget_actor(brain:&mut AssistBrain,actor:u64) {
+    release_ordinary_lease(brain,actor);
     let had=brain.ordinary.roster.remove(&actor)
         | brain.ordinary.jobs.remove(&actor).is_some()
         | brain.ordinary.fronts.remove(&actor).is_some()
         | brain.ordinary.gathering.remove(&actor).is_some()
+        | brain.ordinary.unstarted.remove(&actor).is_some()
         | brain.ordinary.returning.remove(&actor).is_some()
         | brain.ordinary.deliveries.remove(&actor).is_some();
     brain.ordinary.retry.retain(|(id,_),_|*id!=actor);
@@ -205,12 +312,76 @@ fn eligible(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,u:&Unit)->boo
 }
 
 fn release_primary(brain:&mut AssistBrain,actor:u64,target:u64) {
-    if brain.tracked.primary_goal(actor)==Some(Goal::Attack{target}) {
-        brain.tracked.forget_primary(actor);
-        if brain.tracked.live_intent(brain.last_tick,actor)
-            .is_some_and(|(kind,id)|kind==TrackedKind::Attack && id==Some(target))
-        {brain.tracked.void(actor,TrackedKind::Attack);}
+    brain.tracked.retire_primary(actor,Goal::Attack{target});
+}
+
+/// Preserve a real local engagement when a strategic front has changed, but
+/// never retain an attack Job for a vanished or superseded target that neither
+/// the current native mission nor our front still owns.
+fn orphaned_job(job_target:u64,front:Option<u64>,native:Option<u64>,visible:bool)->bool {
+    !visible || (front!=Some(job_target) && native!=Some(job_target))
+}
+
+fn retire_stalled_job(brain:&mut AssistBrain,now:u64,id:u64,job:Job) {
+    brain.ordinary.retry.insert((id,job.target),now.saturating_add(RETRY));
+    leave_job(brain,id);
+    if brain.ordinary.fronts.get(&id)==Some(&job.target) {
+        brain.ordinary.fronts.remove(&id);
+        if brain.ordinary.gathering.get(&id).is_some_and(|g|g.0==job.target) {
+            clear_gathering(brain,id);
+        }
+        brain.ordinary.unstarted.remove(&id);
+        brain.ordinary.last_plan=None;
     }
+    log::info!("auto play: u28_actor_job_stall tick={now} actor={id} target={} distance={} last_progress={}",
+        job.target,job.best_distance,job.progress);
+}
+
+/// An Outbox proposal is not proof that L2 admitted an Attack, let alone
+/// that the unit started it. Only an observed native target starts a Job.
+fn native_attack_observed(native:Option<u64>,candidate:u64)->bool {
+    native==Some(candidate)
+}
+
+/// Work against a separate local threat is useful, but it does not mean
+/// the strategic front assigned to this actor has started.
+fn native_started_assigned_front(front:Option<u64>,native:Option<u64>)->bool {
+    front.is_some() && front==native
+}
+
+fn retain_assigned_unstarted(watches:&mut BTreeMap<u64,Unstarted>,
+    fronts:&BTreeMap<u64,u64>) {
+    watches.retain(|id,_|fronts.contains_key(id));
+}
+
+/// When a front failed to issue a real native attack, retire only its
+/// exact Attack primary as well as its rally Move. Otherwise the mission
+/// resume pass may revive the proposal after the actor has been reassigned.
+fn retire_unstarted_front(brain:&mut AssistBrain,now:u64,id:u64,target:u64,distance:i32) {
+    brain.ordinary.retry.insert((id,target),now.saturating_add(RETRY));
+    brain.ordinary.fronts.remove(&id);
+    clear_gathering(brain,id);
+    release_primary(brain,id,target);
+    let retargets=brain.ordinary.unstarted.remove(&id).map_or(0,|watch|watch.retargets);
+    brain.ordinary.last_plan=None;
+    log::info!("auto play: u28_unstarted_front_stall tick={now} actor={id} target={target} distance={distance} retargets={retargets}");
+}
+
+/// A selected but rejected/deferred Attack must not bypass the same finite
+/// watchdog used when target selection yields no legal candidate. This runs
+/// before proposing another order; a stale L3 proposal is not a success.
+fn watch_unstarted(brain:&mut AssistBrain,now:u64,id:u64,cell:(u16,u16),e:EnemyEntity)->bool {
+    if brain.ordinary.jobs.get(&id).is_some_and(|job|job.target==e.entity_id) {
+        brain.ordinary.unstarted.remove(&id);
+        return false;
+    }
+    let distance=cell_distance(cell,e.cell);
+    let stalled=brain.ordinary.unstarted.entry(id)
+        .or_insert_with(||Unstarted::new(e.entity_id,cell,distance,now))
+        .stalled(e.entity_id,cell,e.cell,now);
+    if !stalled {return false;}
+    retire_unstarted_front(brain,now,id,e.entity_id,distance);
+    true
 }
 
 /// The roster is a partition, not a second strength ledger. Run before the
@@ -222,12 +393,17 @@ pub(in crate::sim::strategy::assist) fn observe(
         .filter(|u|eligible(brain,rules,obs,u)
             || brain.ordinary.roster.contains(&u.entity_id) && owner_eligible(brain,rules,obs,u))
         .map(|u|u.entity_id).collect();
-    let departed:Vec<_>=brain.ordinary.jobs.keys().filter(|id|!roster.contains(id))
-        .copied().collect();
+    // A front member may be recalled while still travelling toward rally,
+    // before it ever had an Attack Job. Its Move primary needs handoff too.
+    let departed:BTreeSet<_>=brain.ordinary.roster.difference(&roster).copied()
+        .chain(brain.ordinary.jobs.keys().filter(|id|!roster.contains(id)).copied())
+        .chain(brain.ordinary.gathering.keys().filter(|id|!roster.contains(id)).copied())
+        .chain(brain.ordinary.returning.keys().filter(|id|!roster.contains(id)).copied())
+        .collect();
     for id in departed {
-        if let Some(job)=brain.ordinary.jobs.remove(&id) {
-            release_primary(brain,id,job.target);
-        }
+        release_ordinary_lease(brain,id);
+        brain.ordinary.jobs.remove(&id);
+        brain.ordinary.unstarted.remove(&id);
     }
     // Old ordinary intentions do not inherit ownership at the partition
     // boundary. Keep genuine temporary or specialist work intact.
@@ -246,6 +422,7 @@ pub(in crate::sim::strategy::assist) fn observe(
     brain.ordinary.returning.retain(|id,_|roster.contains(id));
     brain.ordinary.fronts.retain(|id,_|roster.contains(id));
     brain.ordinary.gathering.retain(|id,_|roster.contains(id));
+    brain.ordinary.unstarted.retain(|id,_|roster.contains(id));
     brain.ordinary.roster=roster;
     brain.ordinary.deliveries.retain(|id,(target,until)|obs.tick()<*until
         && obs.owns_object(*id) && !obs.owned_by_hand(*id) && !obs.owns_object(*target));
@@ -259,6 +436,7 @@ pub(in crate::sim::strategy::assist) fn observe(
         brain.ordinary.groups.clear();
         brain.ordinary.fronts.clear();
         brain.ordinary.gathering.clear();
+        brain.ordinary.unstarted.clear();
         brain.ordinary.last_plan=None;
     }
 }
@@ -413,6 +591,23 @@ fn assembled(members:&[&Unit],rally:(u16,u16))->(i32,usize) {
         .fold((0i32,0usize),|(p,n),u|(p.saturating_add(u.points.max(0)),n+1))
 }
 
+/// Carry the assembly clock across rally revisions. Only more *present*
+/// fighting strength or recorded closer movement by a current member can
+/// extend its deadline; a planning decision on its own is not progress.
+fn assembly_progress(old:Option<Front>,local:i32,now:u64,travel_progress:Option<u64>,
+    rally:(u16,u16))->(i32,u64)
+{
+    let Some(previous)=old.filter(|front|!front.advancing) else{return (local,now);};
+    // A newly selected rally may instantly count additional stationary units.
+    // Replanning changes where we count, not what the army accomplished.
+    let genuine_assembly_gain=previous.rally==rally && local>previous.best_assembled;
+    let progress=if genuine_assembly_gain {now} else {
+        previous.progress.max(travel_progress.filter(|at|*at<=now)
+            .unwrap_or(previous.progress))
+    };
+    (previous.best_assembled.max(local),progress)
+}
+
 fn make_front(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     visible:&[EnemyEntity],e:EnemyEntity,members:&[&Unit],required:i32,minimum:usize,
 )->Option<Front> {
@@ -448,9 +643,16 @@ fn make_front(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
             &&ready(rules,obs,u,e)&&route_ok(brain,rules,obs,u,e));
     let advancing=still_fighting||enough&&(old.is_some_and(|f|f.advancing)
         ||sufficient(local,count,required,minimum));
-    let (best_assembled,progress)=old.filter(|f|f.rally==rally && !f.advancing)
-        .map_or((local,now),|f|(f.best_assembled.max(local),
-            if local>f.best_assembled {now}else{f.progress}));
+    // The native route and actual member movement—not a newly picked
+    // rally coordinate—are evidence that assembly is improving. Otherwise
+    // an unreachable/unstable rally can restart STALL on every PLAN tick.
+    // Individual gathering entries update their timestamp only when the
+    // unit really closes distance to its recorded destination.
+    let travel_progress=members.iter().filter_map(|u|
+        brain.ordinary.gathering.get(&u.entity_id).and_then(|&(target,post,_,at)|
+            (target==e.entity_id && at<=now && cell_distance(post,rally)<=6)
+                .then_some(at))).max();
+    let (best_assembled,progress)=assembly_progress(old,local,now,travel_progress,rally);
     Some(Front{cell:e.cell,rally,required,minimum,advancing,best_assembled,progress})
 }
 
@@ -643,8 +845,13 @@ fn assign(brain:&mut AssistBrain,obs:&Observation<'_>,u:&Unit,e:EnemyEntity) {
     let id=u.entity_id;
     let Some(hp)=obs.health(e.entity_id) else{return;};
     if brain.ordinary.jobs.get(&id).is_none_or(|job|job.target!=e.entity_id) {
+        // A real native target supersedes an old strategic job; only
+        // retire the old primary if it is still that exact Attack.
+        if let Some(old)=brain.ordinary.jobs.get(&id).map(|j|j.target) {
+            release_primary(brain,id,old);
+        }
         brain.ordinary.jobs.insert(id,Job::new(obs.tick(),e.entity_id,hp,
-            cell_distance(u.cell,e.cell)));
+            u.cell,e.cell,obs.own_rearm_start(id),obs.own_ammo(id)));
         log::debug!("auto play: stable_m1_assign tick={} actor={id} target={}",obs.tick(),e.entity_id);
     }
 }
@@ -722,6 +929,17 @@ pub(in crate::sim::strategy::assist) fn run(
                 .map(|(&id,_)|id).collect();
             for id in members {
                 brain.ordinary.retry.insert((id,target),now.saturating_add(RETRY));
+                clear_gathering(brain,id);
+                brain.ordinary.unstarted.remove(&id);
+                // A failed gathering reservation must not leave a phantom
+                // Attack primary. Preserve a shooter already firing legally.
+                let still_shooting=units.iter().any(|u|u.entity_id==id
+                    // Being capable of shooting is not the same as actually
+                    // executing this front's native Attack mission.
+                    && obs.attack_target(id)==Some(target)
+                    && by_id.get(&target).is_some_and(|e|ready(rules,obs,u,*e)));
+                if !still_shooting && brain.ordinary.jobs.get(&id)
+                    .is_some_and(|job|job.target==target) {leave_job(brain,id);}
             }
             brain.ordinary.groups.remove(&target);
             brain.ordinary.fronts.retain(|_,t|*t!=target);
@@ -753,6 +971,24 @@ pub(in crate::sim::strategy::assist) fn run(
         brain.ordinary.deliveries.retain(|id,(target,_)|fronts.get(id).copied()!=Some(*target));
         brain.ordinary.fronts=fronts;
         brain.ordinary.groups=groups;
+        // Retargeted fronts must not keep phantom jobs from a previous
+        // objective. A currently observed native local fight is kept until
+        // it ends, even when the strategic front has since changed.
+        let detached:Vec<_>=brain.ordinary.jobs.iter().filter_map(|(&actor,job)|{
+            let live=by_id.get(&job.target).is_some_and(|e|allowed(brain,rules,obs,*e));
+            orphaned_job(job.target,brain.ordinary.fronts.get(&actor).copied(),
+                obs.attack_target(actor),live).then_some(actor)
+        }).collect();
+        for actor in detached {leave_job(brain,actor);}
+        // Watch *actors*, not target IDs. A front change without actual
+        // movement/attack cannot restart the no-start clock. A true departure
+        // from ordinary duty is still retired by observe()/forget_actor().
+        retain_assigned_unstarted(&mut brain.ordinary.unstarted,&brain.ordinary.fronts);
+        let abandoned_gathers:Vec<u64>=brain.ordinary.gathering.iter()
+            .filter_map(|(&id,&(target,_,_,_))|
+                (brain.ordinary.fronts.get(&id)!=Some(&target)).then_some(id))
+            .collect();
+        for id in abandoned_gathers {clear_gathering(brain,id);}
         brain.ordinary.last_plan=Some(now);
         if changed || now%600==0 {
             let summary:Vec<_>=brain.ordinary.groups.iter().map(|(id,f)|{
@@ -797,9 +1033,41 @@ pub(in crate::sim::strategy::assist) fn run(
     let mut issued=0usize;
     let mut admission:BTreeMap<u64,bool>=BTreeMap::new();
     for u in units.iter().filter(|u|now%REVIEW==u.entity_id%REVIEW) {
-        if issued>=super::ADVANCE_ORDERS_PER_FRAME {break;}
+        // The issuing budget limits commands, not observation: otherwise
+        // every actor after a full budget can evade all progress clocks.
+        let capacity_full=issued>=super::ADVANCE_ORDERS_PER_FRAME;
         let id=u.entity_id;
-        if out.ordered_this_frame(id) || !super::super::mission::owner_ready(brain,obs,id,u.cell) {continue;}
+        // Observe our own progress even when a higher-priority tactical
+        // proposal temporarily owns this frame. Skipping the whole actor
+        // previously froze both Job and no-start clocks indefinitely.
+        if let Some(mut job)=brain.ordinary.jobs.get(&id).copied()
+            && let Some(e)=by_id.get(&job.target).copied()
+            && let Some(hp)=obs.health(job.target) {
+            job.sample(now,hp,u.cell,e.cell,obs.own_rearm_start(id),obs.own_ammo(id),
+                native_attack_observed(obs.attack_target(id),job.target));
+            brain.ordinary.jobs.insert(id,job);
+        }
+        let already_ordered=capacity_full || out.ordered_this_frame(id);
+        let owner_ready=!already_ordered
+            && super::super::mission::owner_ready(brain,obs,id,u.cell);
+        if !owner_ready {
+            if let Some(job)=brain.ordinary.jobs.get(&id).copied()
+                && job.stalled(now) {
+                // Retire the old lease without overwriting the tactical
+                // command already chosen for this actor this frame.
+                retire_stalled_job(brain,now,id,job);
+            }
+            if let Some(e)=brain.ordinary.fronts.get(&id)
+                .and_then(|target|by_id.get(target).copied())
+                && brain.ordinary.groups.get(&e.entity_id)
+                    .is_some_and(|f|f.advancing
+                        && !needs_assembly(*f,u.cell,e.cell,
+                            obs.attack_target(id)==Some(e.entity_id)))
+                && obs.attack_target(id)!=Some(e.entity_id) {
+                watch_unstarted(brain,now,id,u.cell,e);
+            }
+            continue;
+        }
         let native=obs.attack_target(id).and_then(|t|by_id.get(&t).copied())
             .filter(|e|*admission.entry(e.entity_id).or_insert_with(||allowed(brain,rules,obs,*e)));
         let native_ready=native.is_some_and(|e|ready(rules,obs,u,e)
@@ -857,6 +1125,7 @@ pub(in crate::sim::strategy::assist) fn run(
         // is not arrival; preserve this phase until observed arrival or
         // a finite deadline, while allowing genuine immediate defence.
         if let Some((post,until))=brain.ordinary.returning.get(&id).copied() {
+            brain.ordinary.unstarted.remove(&id);
             let arrived=cell_distance(u.cell,post)<=1;
             let emergency=native_ready && native.is_some_and(|e|
                 home_threat(brain,rules,obs,e) || obs.attack_target(e.entity_id)==Some(id));
@@ -887,6 +1156,7 @@ pub(in crate::sim::strategy::assist) fn run(
             let assembling=needs_assembly(f,u.cell,e.cell,
                 obs.attack_target(id)==Some(e.entity_id));
             if assembling && !native_ready {
+                brain.ordinary.unstarted.remove(&id);
                 if cell_distance(u.cell,f.rally)>6 && !obs.is_deployed(id) {
                     let old=brain.ordinary.gathering.get(&id).copied()
                         .filter(|(target,_,_,_)|*target==e.entity_id);
@@ -895,7 +1165,7 @@ pub(in crate::sim::strategy::assist) fn run(
                         if d<best {
                             brain.ordinary.gathering.insert(id,(e.entity_id,post,d,now));
                         } else if now.saturating_sub(at)>=STALL {
-                            brain.ordinary.gathering.remove(&id);
+                            clear_gathering(brain,id);
                             brain.ordinary.retry.insert((id,e.entity_id),now.saturating_add(RETRY));
                             brain.ordinary.fronts.remove(&id);
                             leave_job(brain,id);
@@ -921,25 +1191,20 @@ pub(in crate::sim::strategy::assist) fn run(
                             cell_distance(u.cell,f.rally),now));
                     }
                 } else if !f.advancing && obs.attack_target(id).is_some() {
-                    brain.ordinary.gathering.remove(&id);
+                    clear_gathering(brain,id);
                     if return_or_hold(brain,rules,obs,out,u,&visible,false){issued+=1;}
-                } else {brain.ordinary.gathering.remove(&id);}
+                } else {clear_gathering(brain,id);}
                 continue;
             }
         }
-        brain.ordinary.gathering.remove(&id);
-        let job=brain.ordinary.jobs.get(&id).copied();
-        if let Some(mut job)=job {
-            if let Some(e)=by_id.get(&job.target).copied()
-                .filter(|e|allowed(brain,rules,obs,*e)) {
-                if let Some(hp)=obs.health(e.entity_id) {
-                    job.sample(now,hp,cell_distance(u.cell,e.cell));
-                    brain.ordinary.jobs.insert(id,job);
-                }
-                if job.stalled(now) && !native_ready {
-                    brain.ordinary.retry.insert((id,job.target),now.saturating_add(RETRY));
-                    leave_job(brain,id);
-                    log::info!("auto play: stable_m1_stall tick={now} actor={id} target={} distance={}",job.target,job.best_distance);
+        clear_gathering(brain,id);
+        if let Some(job)=brain.ordinary.jobs.get(&id).copied() {
+            if by_id.get(&job.target).is_some_and(|e|allowed(brain,rules,obs,*e)) {
+                if job.stalled(now) {
+                    retire_stalled_job(brain,now,id,job);
+                    // An active native shot cycle belongs to the engine.
+                    // Releasing a stale *strategic* lease must not cancel it.
+                    if native_ready {continue;}
                     let rear=safety::local_reset_post(rules,obs,u,&visible,
                         brain.census.rally.or(brain.census.base_cell).unwrap_or(u.cell));
                     if let Some(post)=rear {
@@ -948,7 +1213,7 @@ pub(in crate::sim::strategy::assist) fn run(
                             && orders::issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
                                 id,TrackedKind::Move,None,Some(post),Goal::Move{cell:post})
                         {issued+=1;}
-                    } else if !native_ready && return_or_hold(brain,rules,obs,out,u,&visible,false) {
+                    } else if return_or_hold(brain,rules,obs,out,u,&visible,false) {
                         issued+=1;
                     }
                     continue;
@@ -956,6 +1221,13 @@ pub(in crate::sim::strategy::assist) fn run(
             } else {leave_job(brain,id);}
         }
         if native_ready {
+            // An unrelated local native fight is real useful work, but it
+            // does not prove that this actor started its *assigned front*.
+            // Keep that front's watchdog rather than laundering it here.
+            if native_started_assigned_front(brain.ordinary.fronts.get(&id).copied(),
+                native.map(|e|e.entity_id)) {
+                brain.ordinary.unstarted.remove(&id);
+            }
             // An actual local shot owns its weapon cycle, even if the
             // strategic target changed. Safety still sees the native goal.
             if let Some(e)=native.filter(|v|!blocked(brain,now,id,v.entity_id)
@@ -1011,22 +1283,51 @@ pub(in crate::sim::strategy::assist) fn run(
                 && !super::super::advanced::protect_controlled_friend(brain,rules,obs,id,e.entity_id)
             {selected=Some(e);break;}
         }
+        // Observe the assigned front regardless of whether a fresh Attack
+        // candidate was selected. Otherwise a perpetually deferred proposal
+        // (or a repeatedly failed Outbox admission) never ages out of RC5's
+        // unstarted reservation. A native target is actual start evidence.
+        if let Some(e)=brain.ordinary.fronts.get(&id).copied()
+            .filter(|target|!blocked(brain,now,id,*target))
+            .and_then(|target|by_id.get(&target).copied())
+        {
+            if assigned.is_some_and(|front|front.entity_id==e.entity_id)
+                && native_attack_observed(obs.attack_target(id),e.entity_id) {
+                // An observed and still-admissible chase is an actual start,
+                // even if its weapon cannot fire until the approach ends.
+                // The existing Job will then watch distance/health progress.
+                assign(brain,obs,u,e);
+            }
+            if watch_unstarted(brain,now,id,u.cell,e) {continue;}
+        }
         if let Some(e)=selected {
-            if obs.attack_target(id)==Some(e.entity_id) {
+            if native_attack_observed(obs.attack_target(id),e.entity_id) {
+                if native_started_assigned_front(brain.ordinary.fronts.get(&id).copied(),
+                    Some(e.entity_id)) {
+                    brain.ordinary.unstarted.remove(&id);
+                }
                 assign(brain,obs,u,e);
                 continue;
             }
             if orders::issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,id,
                 TrackedKind::Attack,Some(e.entity_id),Some(e.cell),Goal::Attack{target:e.entity_id})
             {
-                assign(brain,obs,u,e);
+                // This is only an L3 proposal. The board can defer it for
+                // command capacity, a duplicate window or native admission.
+                // Do not create a Job or reset the no-start clock here.
                 issued+=1;
             }
         } else {
             // A temporary route refusal or brief house-wide recovery
             // must not turn every active front into an all-map recall.
-            if brain.ordinary.fronts.get(&id).is_some_and(|target|
-                by_id.contains_key(target) && !blocked(brain,now,id,*target)) {continue;}
+            if brain.ordinary.fronts.get(&id).copied().is_some_and(|target|
+                by_id.contains_key(&target) && !blocked(brain,now,id,target)) {
+                // Already sampled above, even if target selection produced
+                // no order. Keep the assigned front only while that lease is
+                // still active and within its real-progress deadline.
+                continue;
+            }
+            brain.ordinary.unstarted.remove(&id);
             if reobserve_target(brain,obs,id).is_some() {
                 // This regional objective is awaiting sight, not an empty
                 // front. Recon may borrow an observer from the cohort.
@@ -1053,6 +1354,34 @@ pub(in crate::sim::strategy::assist) fn run(
         log::info!("auto play: stable_m1_command tick={now} roster={} jobs={} focus={:?} retry={} returning={}",
             brain.ordinary.roster.len(),brain.ordinary.jobs.len(),brain.ordinary.focus,
             brain.ordinary.retry.len(),brain.ordinary.returning.len());
+        log::info!("auto play: u28_front_unstarted tick={now} actors={}",
+            brain.ordinary.unstarted.len());
+        // A front reservation is not actual combat. Sample native attack
+        // readiness and real destinations, without changing any order.
+        let mut with_front=0usize;
+        let mut ready_shot=0usize;
+        let mut native_move=0usize;
+        let mut no_native_work=0usize;
+        for unit in &units {
+            if !brain.ordinary.fronts.contains_key(&unit.entity_id){continue;}
+            with_front+=1;
+            if obs.attack_target(unit.entity_id)
+                .and_then(|target|by_id.get(&target)).is_some_and(|enemy|
+                    ready(rules,obs,unit,*enemy)) {
+                ready_shot+=1;
+            } else if obs.destination(unit.entity_id)
+                .is_some_and(|dest|dest!=unit.cell) {
+                native_move+=1;
+            } else {
+                no_native_work+=1;
+            }
+        }
+        let stale_job_candidates=brain.ordinary.jobs.values()
+            .filter(|job|now.saturating_sub(job.progress)>=STALL/2).count();
+        let stale_unstarted_candidates=brain.ordinary.unstarted.values()
+            .filter(|watch|now.saturating_sub(watch.progress)>=STALL/2).count();
+        log::info!("auto play: u28_front_execution tick={now} assigned_available={with_front} native_shot_ready={ready_shot} native_moving={native_move} no_attack_or_move={no_native_work} collecting={} active_fronts={} job_half_stalled={stale_job_candidates} unstarted_half_stalled={stale_unstarted_candidates}",
+            brain.ordinary.gathering.len(),brain.ordinary.groups.len());
     }
     focus.is_some() || issued>0
 }
@@ -1060,6 +1389,139 @@ pub(in crate::sim::strategy::assist) fn run(
 #[cfg(all(test,tests_sim_p_s))]
 mod tests {
     use super::*;
+    #[test]
+    fn selecting_or_queueing_attack_is_not_a_native_start_receipt() {
+        // A winner in Outbox can be deferred later by the control board.
+        // Until the native object actually names the target, there is no Job.
+        assert!(!native_attack_observed(None,42));
+        assert!(!native_attack_observed(Some(41),42));
+        let mut clock=Unstarted::new(42,(10,10),30,0);
+        for tick in (15..900).step_by(REVIEW as usize) {
+            assert!(!clock.stalled(42,(10,10),(40,10),tick));
+        }
+        assert!(clock.stalled(42,(10,10),(40,10),900));
+    }
+
+    #[test]
+    fn actual_native_attack_target_starts_job_even_before_shot() {
+        assert!(native_attack_observed(Some(42),42));
+        let mut clock=Unstarted::new(42,(10,10),30,0);
+        // Distinct real movement toward the target is observable progress.
+        assert!(!clock.stalled(42,(11,10),(40,10),810));
+        assert!(!clock.stalled(42,(11,10),(40,10),1000));
+    }
+
+    #[test]
+    fn rally_changes_alone_cannot_hide_an_assembly_timeout() {
+        let previous=Front{cell:(70,70),rally:(20,20),required:2000,
+            minimum:3,advancing:false,best_assembled:1200,progress:100};
+        // The replacement rally can be nearer to some static soldiers,
+        // but without more assembled strength it is not new movement.
+        let (strength,at)=assembly_progress(Some(previous),700,1000,None,(20,20));
+        assert_eq!((strength,at),(1200,100));
+        assert!(1000u64.saturating_sub(at)>=STALL);
+        // A different rally can count more soldiers who never moved.
+        // That is a planning artifact, not new assembly progress.
+        let (strength,at)=assembly_progress(Some(previous),1600,1000,None,(22,22));
+        assert_eq!((strength,at),(1600,100));
+        // An invalid future observation must never extend the deadline.
+        let (_,at)=assembly_progress(Some(previous),700,1000,Some(1001),(20,20));
+        assert_eq!(at,100);
+    }
+
+    #[test]
+    fn genuine_unit_travel_or_assembly_keeps_a_front_alive() {
+        let previous=Front{cell:(70,70),rally:(20,20),required:2000,
+            minimum:3,advancing:false,best_assembled:1200,progress:100};
+        // This timestamp is written by the owner's distance-decrease
+        // check, not by calling the planner again.
+        let (_,at)=assembly_progress(Some(previous),700,1000,Some(850),(20,20));
+        assert_eq!(at,850);
+        assert!(1000u64.saturating_sub(at)<STALL);
+        let (strength,at)=assembly_progress(Some(previous),1500,1000,None,(20,20));
+        assert_eq!((strength,at),(1500,1000));
+    }
+
+    #[test]
+    fn assigned_but_never_started_releases_only_after_real_no_progress() {
+        let mut watch=Unstarted::new(8,(10,10),30,100);
+        assert!(!watch.stalled(8,(10,10),(40,10),999));
+        assert!(watch.stalled(8,(10,10),(40,10),1000));
+        // A closer observation caused only by enemy movement is not progress.
+        assert!(watch.stalled(8,(10,10),(39,10),1001));
+        assert!(!watch.stalled(8,(11,10),(40,10),1100));
+        assert!(!watch.stalled(8,(10,10),(40,10),1900));
+        assert!(watch.stalled(8,(11,10),(40,10),2000));
+    }
+
+    #[test]
+    fn changing_targets_every_plan_does_not_restart_an_idle_actors_clock() {
+        let mut watch=Unstarted::new(8,(10,10),30,100);
+        // Every 60 ticks a different visible target wins the planner, but
+        // the actor has not moved or acquired a native attack target.
+        for tick in (160..=1060).step_by(60) {
+            let target=if tick%120==40 {9}else{8};
+            assert_eq!(watch.stalled(target,(10,10),(40,10),tick),
+                tick.saturating_sub(100)>=STALL);
+        }
+        assert_eq!(watch.progress,100);
+        assert!(watch.retargets>0);
+    }
+
+    #[test]
+    fn real_approach_to_a_new_target_is_progress_and_replan_keeps_watch() {
+        let mut watches=BTreeMap::new();
+        watches.insert(7,Unstarted::new(8,(10,10),30,100));
+        watches.insert(11,Unstarted::new(8,(10,10),30,100));
+        let fronts=BTreeMap::from([(7,9)]);
+        retain_assigned_unstarted(&mut watches,&fronts);
+        assert_eq!(watches.len(),1);
+        let watch=watches.get_mut(&7).unwrap();
+        // New front (9), with three cells of real net travel toward it.
+        assert!(!watch.stalled(9,(13,10),(40,10),990));
+        assert_eq!(watch.progress,990);
+        assert!(!watch.stalled(9,(13,10),(40,10),1800));
+    }
+
+    #[test]
+    fn one_cell_pivots_across_retargets_are_not_permanent_progress() {
+        let mut watch=Unstarted::new(8,(10,10),30,100);
+        for (tick,target,cell,target_cell) in [
+            (200,9,(11,10),(40,10)),
+            (300,8,(10,10),(0,10)),
+            (400,9,(11,10),(40,10)),
+            (500,8,(10,10),(0,10)),
+            (600,9,(11,10),(40,10)),
+            (700,8,(10,10),(0,10)),
+            (800,9,(11,10),(40,10)),
+            (900,8,(10,10),(0,10)),
+            (1000,9,(11,10),(40,10)),
+        ] {
+            let expired=watch.stalled(target,cell,target_cell,tick);
+            assert_eq!(expired,tick>=1000);
+        }
+        assert_eq!(watch.progress,100);
+    }
+
+    #[test]
+    fn release_of_never_started_attack_retires_only_that_primary() {
+        let mut brain=AssistBrain::new(1);
+        brain.ordinary.fronts.insert(7,8);
+        brain.ordinary.unstarted.insert(7,Unstarted::new(8,(10,10),30,0));
+        brain.tracked.record_goal(10,7,TrackedKind::Attack,Some(8),Some((40,10)),
+            Goal::Attack{target:8});
+        retire_unstarted_front(&mut brain,900,7,8,30);
+        assert_eq!(brain.tracked.primary_goal(7),None);
+        assert!(!brain.ordinary.fronts.contains_key(&7));
+        assert_eq!(brain.ordinary.retry.get(&(7,8)),Some(&1800));
+
+        brain.ordinary.fronts.insert(7,8);
+        brain.tracked.record_goal(901,7,TrackedKind::Attack,Some(9),Some((42,10)),
+            Goal::Attack{target:9});
+        retire_unstarted_front(&mut brain,950,7,8,30);
+        assert_eq!(brain.tracked.primary_goal(7),Some(Goal::Attack{target:9}));
+    }
+
     #[test]
     fn a_cohort_needs_both_strength_and_actual_members() {
         assert!(!sufficient(800,4,1200,3));
@@ -1070,21 +1532,78 @@ mod tests {
     }
 
     #[test]
-    fn command_churn_and_oscillation_are_not_progress() {
-        let mut job=Job::new(100,7,500,20);
-        job.sample(200,500,21);
-        job.sample(300,500,20);
-        job.sample(400,600,20);
+    fn allied_damage_and_enemy_motion_are_not_this_actors_progress() {
+        let mut job=Job::new(100,7,500,(10,10),(30,10),Some(15),None);
+        job.sample(800,490,(10,10),(29,10),Some(15),None,true);
+        job.sample(999,450,(10,10),(28,10),Some(15),None,true);
+        assert_eq!(job.best_hp,450); // diagnostic only
         assert_eq!(job.progress,100);
         assert!(job.stalled(1000));
     }
+
     #[test]
-    fn actual_approach_or_damage_extends_job() {
-        let mut job=Job::new(100,7,500,20);
-        job.sample(800,500,19);
+    fn own_fire_cycle_or_ammo_consumption_extends_job_without_enemy_hp() {
+        let mut job=Job::new(100,7,500,(10,10),(30,10),Some(15),Some(5));
+        job.sample(800,500,(10,10),(30,10),Some(700),Some(5),false);
+        assert_eq!(job.progress,100); // fired elsewhere: not this target
+        job.sample(820,500,(10,10),(30,10),Some(810),Some(4),true);
+        assert_eq!(job.progress,820);
+        job.sample(900,500,(10,10),(30,10),Some(810),Some(4),true);
+        assert_eq!(job.progress,820); // same countdown never re-credits
         assert!(!job.stalled(1000));
-        job.sample(1500,490,19);
-        assert!(job.stalled(2400));
+    }
+
+    #[test]
+    fn own_approach_counts_but_oscillation_never_resets_deadline() {
+        let mut job=Job::new(100,7,500,(10,10),(30,10),None,None);
+        job.sample(700,500,(11,10),(30,10),None,None,false);
+        assert_eq!(job.progress,700);
+        job.sample(800,490,(10,10),(30,10),None,None,false);
+        job.sample(900,480,(11,10),(30,10),None,None,false);
+        assert_eq!(job.progress,700); // repeated 10<>11 oscillation is not a new best
+        job.sample(1000,470,(11,10),(29,10),None,None,false);
+        assert_eq!(job.progress,700); // enemy movement alone cannot credit
+        assert!(job.stalled(1600));
+    }
+
+    #[test]
+    fn stale_job_releases_front_and_exact_attack_intent_without_stopping_another() {
+        let mut brain=AssistBrain::new(1);
+        let actor=7;
+        brain.ordinary.fronts.insert(actor,8);
+        brain.ordinary.unstarted.insert(actor,Unstarted::new(8,(10,10),20,0));
+        brain.tracked.record_goal(0,actor,TrackedKind::Attack,Some(8),Some((30,10)),
+            Goal::Attack{target:8});
+        let old=Job::new(0,8,500,(10,10),(30,10),None,None);
+        brain.ordinary.jobs.insert(actor,old);
+        retire_stalled_job(&mut brain,900,actor,old);
+        assert!(!brain.ordinary.fronts.contains_key(&actor));
+        assert!(!brain.ordinary.jobs.contains_key(&actor));
+        assert!(!brain.ordinary.unstarted.contains_key(&actor));
+        assert_eq!(brain.ordinary.retry.get(&(actor,8)),Some(&1800));
+        assert_eq!(brain.tracked.primary_goal(actor),None);
+        // A different owner's newer primary is never removed by retirement.
+        brain.ordinary.jobs.insert(actor,old);
+        brain.tracked.record_goal(901,actor,TrackedKind::Attack,Some(9),Some((40,10)),
+            Goal::Attack{target:9});
+        retire_stalled_job(&mut brain,950,actor,old);
+        assert_eq!(brain.tracked.primary_goal(actor),Some(Goal::Attack{target:9}));
+    }
+
+    #[test]
+    fn local_native_fire_does_not_complete_a_different_front() {
+        assert!(native_started_assigned_front(Some(9),Some(9)));
+        assert!(!native_started_assigned_front(Some(9),Some(8)));
+        assert!(!native_started_assigned_front(Some(9),None));
+        assert!(!native_started_assigned_front(None,Some(8)));
+    }
+
+    #[test]
+    fn old_job_is_retired_only_if_neither_front_nor_native_owns_it() {
+        assert!(orphaned_job(8,Some(9),None,true));
+        assert!(!orphaned_job(8,Some(9),Some(8),true));
+        assert!(!orphaned_job(8,Some(8),None,true));
+        assert!(orphaned_job(8,Some(8),Some(8),false));
     }
 }
 

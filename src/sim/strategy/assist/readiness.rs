@@ -23,7 +23,6 @@ pub(super) fn refresh(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observatio
         .filter_map(|(_,trip)|trip.capture_prize(obs)).collect();
     let mut borrowed: BTreeSet<_> = brain.escorts.values().map(|escort| escort.guard).collect();
     borrowed.extend(brain.asset_guards.keys().copied());
-    borrowed.extend(brain.outpost_guards.keys().copied());
     unavailable.extend(brain.tracked.tasks.entries().map(|(actor, _)| actor));
     unavailable.extend(super::super_ops::reserved_actors(brain));
     unavailable.extend(brain.specialist_waypoints.keys().copied());
@@ -31,7 +30,7 @@ pub(super) fn refresh(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observatio
         (u.traits.engineer||u.traits.spy)&&brain.safety.specialist_returning(u.entity_id))
         .map(|u|u.entity_id));
     unavailable.extend(brain.cover_detail.values().map(|(actor,_,_)|*actor));
-    borrowed.extend(brain.mine_clearance.iter().filter(|(_,(_,end))|now<*end)
+    borrowed.extend(brain.mine_clearance.iter().filter(|(_,lease)|now<lease.until)
         .map(|(actor,_)|*actor));
     unavailable.extend(brain.repair_ifv_pending.iter().filter(|(_, until)| now < **until)
         .map(|(id, _)| *id));
@@ -91,9 +90,59 @@ pub(super) fn attack_members(brain: &AssistBrain) -> usize {
 
 /// The same log cadence as the historical census. A missing field in an
 /// older run is not evidence of a zero strength deficit.
-pub(super) fn report(brain: &AssistBrain, tick: u64) {
-    if tick % 600 != 0 { return; }
+pub(super) fn report(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>){
+    let tick=obs.tick();
+    if tick%600!=0{return;}
     log::info!("auto play: readiness tick={} roster={} available={} raw_hp={} available_hp={} attack={}",
         tick, brain.census.fighters, brain.census.available_fighters(),
         brain.census.army_points(), brain.census.available_points(), attack_members(brain));
+    let mut owners=std::collections::BTreeMap::<&'static str,(usize,i64)>::new();
+    let strike:BTreeSet<_>=super::super_ops::reserved_actors(brain).into_iter().collect();
+    let transport:BTreeSet<_>=brain.specialist_shuttles.keys().copied()
+        .chain(brain.specialist_shuttles.values().flat_map(|t|t.passenger_ids())).collect();
+    let mut ready_fire_hp=0i64;
+    let mut guard_fire_hp=0i64;
+    let mut idle_available_hp=0i64;
+    for u in brain.census.units.iter().filter(|u|
+        u.orderable||brain.census.factory_handoffs.contains_key(&u.entity_id)){
+        let id=u.entity_id;
+        let hp=i64::from(u.points);
+        let available=brain.census.available(u);
+        // Precedence makes the buckets a partition. They explain the
+        // projection, not exclusive causal attribution of a defeat.
+        let reason=if available{"available"}
+            else if !u.controllable(){"scope"}
+            else if !u.traits.combat||u.points<=0||u.traits.yard_maker||u.traits.harvester{"noncombat"}
+            else if brain.census.factory_handoffs.contains_key(&id){"handoff"}
+            else if u.in_service()||obs.own_warp_in_progress(id){"native_service"}
+            else if brain.safety.reserved(rules,obs,u)
+                ||(u.slot==Slot::Aircraft&&obs.out_of_ammo(id))
+                ||(u.slot==Slot::Vehicle&&obs.own_repair_service(rules,id)){"recovery"}
+            else if transport.contains(&id){"transport"}
+            else if strike.contains(&id){"superweapon"}
+            else if brain.asset_guards.contains_key(&id){"asset_guard"}
+            else if brain.tracked.tasks.get(id).is_some(){"specialist"}
+            else if brain.recon.sweeping(id)||brain.recon.destination(id).is_some(){"recon"}
+            else if brain.census.borrowed_defenders.contains(&id){"other_loan"}
+            else if brain.census.exclusive.contains(&id){"other_exclusive"}
+            else {"temporary"};
+        let entry=owners.entry(reason).or_default();
+        entry.0+=1;entry.1=entry.1.saturating_add(hp);
+        if u.controllable()&&u.traits.combat&&u.points>0&&!u.in_service(){
+            let ready=obs.attack_target(id).is_some_and(|target|
+                obs.visible_enemy_contains(target)&&obs.can_hurt(rules,id,target)
+                &&!obs.out_of_ammo(id)
+                &&obs.engage(rules,id,target)==crate::sim::control::observation::Engage::Ready);
+            if ready{
+                ready_fire_hp=ready_fire_hp.saturating_add(hp);
+                if brain.asset_guards.contains_key(&id){guard_fire_hp=guard_fire_hp.saturating_add(hp);}
+            }
+            if available&&obs.attack_target(id).is_none()&&obs.destination(id).is_none(){
+                idle_available_hp=idle_available_hp.saturating_add(hp);
+            }
+        }
+    }
+    let summary=owners.iter().map(|(name,(n,hp))|format!("{name}:{n}/{hp}"))
+        .collect::<Vec<_>>().join(",");
+    log::info!("auto play: stable_u26_ownership tick={tick} buckets={summary} in_range_hp={ready_fire_hp} guard_in_range_hp={guard_fire_hp} available_without_target_or_dest_hp={idle_available_hp}");
 }

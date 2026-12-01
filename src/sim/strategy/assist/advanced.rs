@@ -31,6 +31,52 @@ const CARRIER_RETRY: u64 = 90;
 const SIEGE_DEPLOY_RANGE: i32 = 12;
 const SIEGE_DANGER_RANGE: i32 = 4;
 const SIEGE_LOCK_FRAMES: u64 = 300;
+const MINE_CLEAR_STALL: u64 = 600;
+
+/// One temporary mining-district defence loan. Enemy HP is not an actor's
+/// receipt: another tank may have caused it. Observe this soldier's approach
+/// or its own weapon cycle. A lease expires even if the danger remains.
+#[derive(Debug,Clone,Copy)]
+pub(super) struct MineClearanceLease {
+    pub(super) target:u64,
+    pub(super) until:u64,
+    /// False when we merely observed an existing native shot from another
+    /// owner. Never retire somebody else's Attack when the loan expires.
+    owned_primary:bool,
+    progress:u64,
+    last_cell:(u16,u16),
+    progress_cell:(u16,u16),
+    best_distance:i32,
+    rearm:Option<i32>,
+    ammo:Option<i32>,
+}
+impl MineClearanceLease {
+    fn new(now:u64,target:u64,cell:(u16,u16),enemy:(u16,u16),
+        rearm:Option<i32>,ammo:Option<i32>,owned_primary:bool)->Self {
+        Self{target,until:now.saturating_add(MINE_CLEAR_STALL),owned_primary,progress:now,
+            last_cell:cell,progress_cell:cell,
+            best_distance:super::advance::cell_distance(cell,enemy),rearm,ammo}
+    }
+    fn sample(&mut self,now:u64,cell:(u16,u16),enemy:(u16,u16),
+        native_target:Option<u64>,rearm:Option<i32>,ammo:Option<i32>) {
+        let distance=super::advance::cell_distance(cell,enemy);
+        // Target movement and one-cell back-and-forth are not progress.
+        let travelled=cell!=self.last_cell && distance<self.best_distance
+            &&super::advance::cell_distance(cell,self.progress_cell)>=2;
+        let fired=native_target==Some(self.target)
+            &&(self.rearm.zip(rearm).is_some_and(|(old,new)|new>old)
+                ||self.ammo.zip(ammo).is_some_and(|(old,new)|new<old));
+        if travelled || fired {
+            self.progress=now;
+            self.until=now.saturating_add(MINE_CLEAR_STALL);
+            self.progress_cell=cell;
+        }
+        self.best_distance=self.best_distance.min(distance);
+        self.last_cell=cell;
+        self.rearm=rearm;
+        self.ammo=ammo;
+    }
+}
 
 /// Whether the unit is a live airborne threat, regardless of whether a
 /// mod listed it in VehicleTypes or AircraftTypes. A deployed helicopter is
@@ -156,6 +202,18 @@ pub(super) fn protect_base(brain: &mut AssistBrain, rules: &RuleSet,
         let local = sites.iter().any(|site|
             squared_distance(*site, defender.cell) <= 17 * 17)
             || miners.iter().any(|site| squared_distance(*site,defender.cell) <= 12*12);
+        let guard_site=brain.asset_guards.get(&defender.entity_id).copied();
+        let guard_cell=guard_site.and_then(|id|brain.asset_guard_alerts.get(&id))
+            .map(|(_,_,_,cell)|*cell);
+        let in_guard_district=|enemy:&crate::sim::control::observation::EnemyEntity|{
+            guard_site.is_none_or(|asset|obs.attack_target(enemy.entity_id)==Some(asset)
+                ||guard_cell.is_some_and(|at|squared_distance(at,enemy.cell)<=18*18))
+        };
+        let shared_local=guard_site.is_some()&&local
+            &&threats.iter().any(|enemy|in_guard_district(enemy)
+                &&obs.can_hurt(rules,defender.entity_id,enemy.entity_id)
+                &&obs.engage(rules,defender.entity_id,enemy.entity_id)
+                    ==crate::sim::control::observation::Engage::Ready);
         let local_reserve = !attackers.contains(&defender.entity_id)
             && local && obs.attack_target(defender.entity_id).is_none();
         // A soldier assigned to Attack but still standing *inside* the base
@@ -191,12 +249,14 @@ pub(super) fn protect_base(brain: &mut AssistBrain, rules: &RuleSet,
                 && obs.engage(rules,defender.entity_id,e.entity_id) == crate::sim::control::observation::Engage::Ready
                 && obs.can_hurt(rules,defender.entity_id,e.entity_id));
         if !(defenders.contains(&defender.entity_id) || local_reserve
-            || emergency_loan || air_emergency || critical_emergency || local_contact)
+            || emergency_loan || air_emergency || critical_emergency || local_contact
+            || shared_local)
             || !defender.controllable()
             ||super::super_ops::owns_strike_actor(brain,defender.entity_id)
-            ||brain.asset_guards.contains_key(&defender.entity_id)
+            ||guard_site.is_some()&&!local
+            ||brain.census.exclusive.contains(&defender.entity_id)&&guard_site.is_none()
             || brain.cover_detail.values().any(|(id,_,_)|*id==defender.entity_id)
-            || brain.mine_clearance.get(&defender.entity_id).is_some_and(|(_,end)|obs.tick()<*end)
+            || brain.mine_clearance.get(&defender.entity_id).is_some_and(|lease|obs.tick()<lease.until)
             || defender.in_service() || !defender.traits.combat
             || brain.safety.reserved(rules,obs,defender)
             || ordered_this_frame(out, defender.entity_id)
@@ -205,6 +265,7 @@ pub(super) fn protect_base(brain: &mut AssistBrain, rules: &RuleSet,
                 && !(local && obs.attack_target(defender.entity_id).is_none()))
         { continue; }
         let target = threats.iter()
+            .filter(|enemy|in_guard_district(enemy))
             .filter(|enemy| squared_distance(defender.cell, enemy.cell)
                 <= DEFENDER_REACH * DEFENDER_REACH)
             .filter(|enemy| !local_contact || (super::convergence::mobile_threat(rules,obs,enemy)
@@ -668,25 +729,47 @@ pub(super) fn clear_mine_raids(brain:&mut AssistBrain,rules:&RuleSet,
     }
     let live=&brain.census.units;
     brain.mine_clearance_retry.retain(|_,end|now<*end);
-    let expired:Vec<_>=brain.mine_clearance.iter().filter(|(_, (target,end))|
-        now>=*end || !contacts.contains_key(target))
-        .map(|(actor,(target,_))|(*actor,*target)).collect();
-    for (actor,target) in expired {
-        brain.mine_clearance.remove(&actor);
-        brain.mine_clearance_retry.insert(actor,now.saturating_add(240));
-        if live.iter().any(|u|u.entity_id==actor && u.controllable() && !u.in_service())
-            && obs.attack_target(actor)==Some(target)
-            && obs.engage(rules,actor,target)!=Engage::Ready {
-            brain.tracked.cancel_for_safety(actor);
-            brain.safety.abandon(actor);
-            if !out.ordered_this_frame(actor){let _=out.want(actor,0,Goal::Stop);}
+    let mut releases=Vec::new();
+    for (&actor,lease) in brain.mine_clearance.iter_mut() {
+        let able=live.iter().find(|u|u.entity_id==actor && u.controllable()
+            && !u.in_service() && u.health_permille>=650
+            && !brain.safety.reserved(rules,obs,u));
+        let contact=contacts.get(&lease.target).and_then(|_|visible.iter()
+            .find(|enemy|enemy.entity_id==lease.target));
+        if let (Some(u),Some(e))=(able,contact) {
+            lease.sample(now,u.cell,e.cell,obs.attack_target(actor),
+                obs.own_rearm_start(actor),obs.own_ammo(actor));
+        }
+        let reason=if able.is_none(){Some("actor-unavailable")}
+            else if contact.is_none(){Some("threat-gone")}
+            else if now>=lease.until {Some("no-own-movement-or-fire")}
+            else {None};
+        if let Some(reason)=reason {
+            releases.push((actor,lease.target,reason,
+                now.saturating_sub(lease.progress),lease.owned_primary));
         }
     }
-    brain.mine_clearance.retain(|actor,(target,end)|now<*end
-        && contacts.contains_key(target)
-        && live.iter().any(|u|u.entity_id==*actor && u.controllable()
-            && !u.in_service() && u.health_permille>=650
-            && !brain.safety.reserved(rules,obs,u)));
+    for (actor,target,reason,idle,owned_primary) in releases {
+        brain.mine_clearance.remove(&actor);
+        // Failed/no-progress loans cool for longer, but the home-defence
+        // and main-attack owners are immediately free to retask this actor.
+        let delay=if reason=="no-own-movement-or-fire" {900}else{240};
+        brain.mine_clearance_retry.insert(actor,now.saturating_add(delay));
+        let primary=Goal::Attack{target};
+        // The loan cannot leave behind a resumable attack on its old raid.
+        // Never delete another director's more recent different objective.
+        let retired=owned_primary && brain.tracked.retire_primary(actor,primary);
+        if retired {brain.tracked.void(actor,TrackedKind::Engage);}
+        if reason=="no-own-movement-or-fire"
+            && live.iter().any(|u|u.entity_id==actor && u.controllable() && !u.in_service())
+            && obs.attack_target(actor)==Some(target)
+            && obs.engage(rules,actor,target)!=Engage::Ready
+            && !out.ordered_this_frame(actor) {
+            // One final native cancellation, not a recurring 15-frame Stop.
+            let _=out.want(actor,0,Goal::Stop);
+        }
+        log::info!("auto play: u28_mine_clearance_release tick={now} actor={actor} target={target} reason={reason} no_progress={idle} retired={retired}");
+    }
     if contacts.is_empty(){return;}
     let defenders=brain.squads.squad(Role::Defend)
         .map(|s|s.members.clone()).unwrap_or_default();
@@ -711,7 +794,7 @@ pub(super) fn clear_mine_raids(brain:&mut AssistBrain,rules:&RuleSet,
         let other_threats:Vec<_>=visible.iter().copied().filter(|e|e.entity_id!=target).collect();
         let mut candidates:Vec<_>=live.iter().copied().filter(|u|{
             let id=u.entity_id;
-            let old=brain.mine_clearance.get(&id).is_some_and(|(t,end)|*t==target && now<*end);
+            let old=brain.mine_clearance.get(&id).is_some_and(|lease|lease.target==target && now<lease.until);
             let at_home=home.is_some_and(|h|cell_distance(h,u.cell)<=18);
             let near=cell_distance(u.cell,enemy.cell)<=if regional {20}else{48};
             (old || brain.census.available(u)) && u.controllable() && !u.in_service()
@@ -732,7 +815,6 @@ pub(super) fn clear_mine_raids(brain:&mut AssistBrain,rules:&RuleSet,
                 && !brain.joint_ops.reserves(id)
                 && !super::advance::siege_member(brain,now,id)
                 && !brain.asset_guards.contains_key(&id)
-                && !brain.outpost_guards.contains_key(&id)
                 && !brain.census.factory_handoffs.contains_key(&id)
                 && !obs.is_deployed(id)
                 && !obs.owned_by_hand(id)
@@ -750,7 +832,7 @@ pub(super) fn clear_mine_raids(brain:&mut AssistBrain,rules:&RuleSet,
                     || super::orders::reachable(rules,obs,id,enemy.cell))
         }).collect();
         candidates.sort_by_key(|u|(
-            !brain.mine_clearance.get(&u.entity_id).is_some_and(|(t,_)|*t==target),
+            !brain.mine_clearance.get(&u.entity_id).is_some_and(|lease|lease.target==target),
             obs.engage(rules,u.entity_id,target)!=Engage::Ready,
             cell_distance(u.cell,enemy.cell),std::cmp::Reverse(u.health_permille),u.entity_id));
         // Cohort local to the nearest responder; do not count a tank across
@@ -788,7 +870,9 @@ pub(super) fn clear_mine_raids(brain:&mut AssistBrain,rules:&RuleSet,
                 && !brain.mine_clearance.contains_key(&id);
             if home_loan && home_guard_count.saturating_sub(spent_home)<=2 {continue;}
             if obs.attack_target(id)==Some(target) && (ready || supported) {
-                brain.mine_clearance.entry(id).or_insert((target,now.saturating_add(600)));
+                brain.mine_clearance.entry(id).or_insert_with(||
+                    MineClearanceLease::new(now,target,u.cell,enemy.cell,
+                        obs.own_rearm_start(id),obs.own_ammo(id),false));
                 brain.census.unavailable.insert(id);
                 if home_loan {spent_home+=1;}
                 continue;
@@ -796,7 +880,9 @@ pub(super) fn clear_mine_raids(brain:&mut AssistBrain,rules:&RuleSet,
             if ordered_this_frame(out,id) {continue;}
             if issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
                 id,TrackedKind::Engage,Some(target),Some(enemy.cell),Goal::Attack{target}) {
-                brain.mine_clearance.entry(id).or_insert((target,now.saturating_add(600)));
+                brain.mine_clearance.entry(id).or_insert_with(||
+                    MineClearanceLease::new(now,target,u.cell,enemy.cell,
+                        obs.own_rearm_start(id),obs.own_ammo(id),true));
                 brain.census.unavailable.insert(id);
                 if home_loan {spent_home+=1;}
                 issued+=1;
@@ -825,7 +911,6 @@ pub(super) fn station_home_reserve(
         if issued >= 4 { break; }
         if !defenders.contains(&unit.entity_id) || !brain.census.available(unit)
             || super::advance::ordinary::member(brain,unit.entity_id)
-            || brain.outpost_guards.contains_key(&unit.entity_id)
             || brain.asset_guards.contains_key(&unit.entity_id)
             || squared_distance(home, unit.cell) <= 12 * 12
             || ordered_this_frame(out, unit.entity_id)
@@ -855,88 +940,38 @@ pub(super) fn station_home_reserve(
     }
 }
 
-/// A mining outpost is a military position, not just a newly unfolded
-/// construction yard. Keep two local defenders without weakening the primary
-/// base by borrowing more than the existing Defend reserve can spare.
-/// GuardAt is a native move-and-defend order. It never takes Attack members,
-/// and dangerous front-line micro may still pre-empt its low Guard priority.
-pub(super) fn secure_outpost(
-    brain: &mut AssistBrain, rules: &RuleSet,
-    obs: &Observation<'_>, out: &mut Outbox,
-) {
-    if brain.director.under_attack_now() || brain.director.recovering_income() { return; }
-    let Some(yard) = super::frontier::remote_yard(&brain.census, &brain.ore_known)
-    else { brain.outpost_guards.clear(); return; };
-    let reserves = brain.squads.squad(Role::Defend)
-        .map(|s| s.members.clone()).unwrap_or_default();
-    if reserves.len() < 4 { return; }
-    let units = &brain.census.units;
-    let eligible = |id: u64| reserves.contains(&id)
-        && units.iter().any(|u| u.entity_id == id
-            && u.controllable() && u.traits.combat && !u.in_service());
-    brain.outpost_guards.retain(|id, post| {
-        *post == yard && eligible(*id)
-    });
-    let local: usize = units.iter().filter(|unit| unit.controllable()
-        && unit.traits.combat && reserves.contains(&unit.entity_id)
-        && squared_distance(unit.cell, yard) <= 9*9).count();
-    let travelling = brain.outpost_guards.keys().filter(|id| {
-        units.iter().any(|unit| unit.entity_id == **id
-            && squared_distance(unit.cell, yard) > 9*9)
-    }).count();
-    if local + travelling >= 2 { return; }
-    // Reserve at least three other defenders at the original base. Count a
-    // travelling guard as assigned, not as an already-arrived local defender.
-    if reserves.len().saturating_sub(brain.outpost_guards.len()
-        + brain.asset_guards.len()) <= 4 { return; }
-    let candidate = units.iter()
-        .filter(|unit| eligible(unit.entity_id)
-            && !brain.outpost_guards.contains_key(&unit.entity_id)
-            && obs.attack_target(unit.entity_id).is_none()
-            && squared_distance(unit.cell, yard) > 10*10
-            && !ordered_this_frame(out, unit.entity_id)
-            && !brain.tracked.held(obs.tick(), unit.entity_id))
-        .min_by_key(|unit| (squared_distance(unit.cell, yard), unit.entity_id));
-    let Some(unit) = candidate else { return; };
-    let Some(ty) = obs.entity_type(rules, unit.entity_id) else { return; };
-    let offsets = [(5,0),(-5,0),(0,5),(0,-5),(4,4),(4,-4),(-4,4),(-4,-4)];
-    let post = offsets.into_iter().filter_map(|(dx,dy)| {
-        let (Ok(x), Ok(y)) = (u16::try_from(i32::from(yard.0)+dx),
-            u16::try_from(i32::from(yard.1)+dy)) else { return None; };
-        let cell = (x,y);
-        (obs.is_cell_in_playfield(x,y) && obs.is_ground_walkable(x,y)
-            && (!obs.has_zone_grid() || obs.can_reach(ty.movement_zone, unit.cell, cell))
-            && obs.nearest_visible_enemy_sq(cell,10).is_none()).then_some(cell)
-    }).next();
-    let Some(post) = post else { return; };
-    if issue_tracked(&mut brain.tracked, brain.trace, out, rules, obs,
-        unit.entity_id, TrackedKind::Guard, None, Some(post),
-        Goal::GuardAt { cell: post }) {
-        brain.outpost_guards.insert(unit.entity_id, yard);
-    }
+/// Estimate current local defense demand from observed combat strength.
+/// Quiet districts do not acquire a permanent per-building garrison.
+fn defence_contacts(rules:&RuleSet,obs:&Observation<'_>,cell:(u16,u16),
+    direct:impl Iterator<Item=GuardContact>)->Vec<GuardContact>{
+    let mut contacts=obs.visible_enemies_in_box(cell,super::squads::PUSH_MEET_CELLS as u16);
+    contacts.retain(|e|squared_distance(e.cell,cell)<=super::squads::PUSH_MEET_CELLS.pow(2)
+        &&super::convergence::mobile_threat(rules,obs,e));
+    contacts.extend(direct);
+    contacts.retain(|e|obs.object_type(rules,e.type_id).is_some_and(|ty|
+        !ty.is_base_defense||obs.visible_enemy_building_operational(rules,e.entity_id)));
+    contacts.sort_unstable_by_key(|e|e.entity_id);
+    contacts.dedup_by_key(|e|e.entity_id);
+    contacts
 }
 
-/// A captured lab or public asset changes the front line. Its engineer is
-/// consumed on arrival, so a new owner cannot wait for an engineer to defend
-/// it. Assign a *bounded*, persistent escort out of the reserve instead of
-/// repeatedly raiding the enemy base for a prize we cannot hold.
-/// GuardAt is an ordinary player order; the native world owns combat.
-/// Guard demand is shared by the joint clearance handoff and the ordinary
-/// captured-asset owner. One quiet screen is enough; actual local pressure
-/// requests additional useful strength. This is an allocation estimate.
-fn guard_demand(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,cell:(u16,u16))->i32 {
-    super::squads::required_front_points(&brain.census,rules,obs,cell)
+fn contact_demand(rules:&RuleSet,obs:&Observation<'_>,contacts:&[GuardContact])->i32{
+    let points=contacts.iter().filter_map(|e|{
+        let ty=obs.object_type(rules,e.type_id)?;
+        Some(super::census::fight_points(ty,1000).max(1))
+    }).fold(0i32,i32::saturating_add);
+    super::squads::required_points(points)
 }
 
 pub(super) fn adopt_capture_screen(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     asset:u64,cell:(u16,u16),actors:impl Iterator<Item=u64>) {
     if !obs.owns_object(asset){return;}
     let now=obs.tick();
-    let required=guard_demand(brain,rules,obs,cell);
-    if required<=0&&!obs.entity_type(rules,asset).is_some_and(|ty|
-        ty.construction_yard||ty.factory_type().is_some()||super::orders::strategic_public_asset(ty)){
-        return;
-    }
+    let visible:Vec<_>=obs.visible_enemy_entities().collect();
+    let contacts=defence_contacts(rules,obs,cell,visible.iter().copied()
+        .filter(|e|obs.attack_target(e.entity_id)==Some(asset)));
+    let required=contact_demand(rules,obs,&contacts);
+    if required<=0{return;}
     let mut points=brain.asset_guards.iter().filter(|(_,id)|**id==asset)
         .filter_map(|(actor,_)|brain.census.unit(*actor))
         .map(|u|u.points).fold(0i32,i32::saturating_add);
@@ -945,18 +980,18 @@ pub(super) fn adopt_capture_screen(brain:&mut AssistBrain,rules:&RuleSet,obs:&Ob
             &&!u.traits.aircraft&&u.points>0
             &&super::advance::cell_distance(u.cell,cell)<=10
             &&brain.tracked.tasks.get(u.entity_id).is_none()
-            &&!brain.asset_guards.contains_key(&u.entity_id)
-            &&!brain.outpost_guards.contains_key(&u.entity_id))
+            &&!brain.asset_guards.contains_key(&u.entity_id))
         .collect();
     candidates.sort_by_key(|u|(super::advance::cell_distance(u.cell,cell),
         std::cmp::Reverse(u.points),u.entity_id));
-    let visible:Vec<_>=obs.visible_enemy_entities().collect();
     for u in candidates {
-        if points>0&&points>=required{break;}
+        if points>=required{break;}
+        if !contacts.iter().any(|e|!obs.visible_enemy_invulnerable(e.entity_id)
+            &&obs.can_hurt(rules,u.entity_id,e.entity_id)){continue;}
         if !super::safety::safe_leg(&super::safety::envelopes(rules,obs,u.entity_id,&visible,true),
             u.cell,u.cell,false){continue;}
         brain.asset_guards.insert(u.entity_id,asset);
-        brain.asset_guard_posts.insert(u.entity_id,(u.cell,u.cell,now));
+        brain.asset_guard_posts.insert(u.entity_id,GuardPost::new(u.cell,u.cell,now,None));
         // joint_ops runs after the last readiness refresh. Publish the
         // real handoff now, before ordinary::observe runs in this frame.
         brain.census.exclusive.insert(u.entity_id);
@@ -966,17 +1001,171 @@ pub(super) fn adopt_capture_screen(brain:&mut AssistBrain,rules:&RuleSet,obs:&Ob
     }
 }
 
-pub(super) fn secure_captured_assets(
-    brain: &mut AssistBrain, rules: &RuleSet,
-    obs: &Observation<'_>, out: &mut Outbox,
-) {
+fn observed_guard_demand(now:u64,current:Option<i32>,previous:Option<(i32,u64)>)->(i32,u64){
+    if let Some(points)=current{return (points.max(1),now);}
+    previous.filter(|(points,at)|*points>0&&now.saturating_sub(*at)<450)
+        .unwrap_or((0,now))
+}
+
+#[derive(Clone,Copy,Debug)]
+pub(super) struct GuardPost{
+    post:(u16,u16),
+    last:(u16,u16),
+    progress:u64,
+    pending:Option<u64>,
+    pursuit:Option<u64>,
+}
+impl GuardPost{
+    fn new(post:(u16,u16),last:(u16,u16),now:u64,pending:Option<u64>)->Self{
+        Self{post,last,progress:now,pending,pursuit:None}
+    }
+}
+
+type GuardContact=crate::sim::control::observation::EnemyEntity;
+type GuardSite=(u64,(u16,u16),bool,i32);
+
+fn guard_district_aliases(assets:&[GuardSite],signatures:&BTreeMap<u64,Vec<u64>>)
+    ->BTreeMap<u64,u64>{
+    let mut representatives:BTreeMap<&[u64],Vec<(u64,(u16,u16))>>=BTreeMap::new();
+    let mut aliases=BTreeMap::new();
+    // Priority is already sorted. Compare with the representative rather
+    // than a chain of neighbours, so an extended base cannot merge remote
+    // districts transitively.
+    for &(id,cell,_,_) in assets{
+        let Some(signature)=signatures.get(&id).filter(|s|!s.is_empty())else{continue;};
+        let group=representatives.entry(signature.as_slice()).or_default();
+        if let Some(&(other,_))=group.iter().find(|(_,at)|
+            super::advance::cell_distance(*at,cell)<=super::squads::PUSH_MEET_CELLS){
+            aliases.insert(id,other);
+        }else{group.push((id,cell));}
+    }
+    aliases
+}
+
+fn guard_credit(
+    brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,actor:u64,contacts:&[GuardContact],
+)->(i32,i32,bool){
+    use crate::sim::control::observation::Engage;
+    let Some(u)=brain.census.unit(actor)else{return (0,0,false);};
+    let Some(GuardPost{post,progress,pending,..})=brain.asset_guard_posts.get(&actor).copied()
+        else{return (0,0,false);};
+    if pending.is_some()||!u.controllable()||u.in_service()||u.points<=0
+        ||brain.safety.reserved(rules,obs,u)||brain.tracked.tasks.get(actor).is_some()
+        ||super::super_ops::owns_strike_actor(brain,actor)||brain.joint_ops.reserves(actor)
+        ||obs.own_warp_in_progress(actor)||obs.out_of_ammo(actor){return (0,0,false);}
+    let answers=|e:&GuardContact|!obs.visible_enemy_invulnerable(e.entity_id)
+        &&obs.can_hurt(rules,actor,e.entity_id);
+    let target=obs.attack_target(actor);
+    let active=contacts.iter().any(|e|target==Some(e.entity_id)
+        &&answers(e)&&obs.engage(rules,actor,e.entity_id)==Engage::Ready);
+    let stationed=target.is_none()&&squared_distance(u.cell,post)<=4*4
+        &&contacts.iter().any(|e|answers(e)&&obs.engage(rules,actor,e.entity_id)==Engage::Ready);
+    if active||stationed{return (u.points.max(0),0,active);}
+    if obs.tick().saturating_sub(progress)>=450{return (0,0,false);}
+    let approach=contacts.iter().find(|e|target==Some(e.entity_id)&&answers(e)
+        &&u.mission.known()==Some(crate::sim::mission::MissionType::Attack))
+        .map(|e|super::safety::approach_post(u.cell,e.cell,
+            super::tactics::effective_reach_against(rules,obs,actor,e.entity_id)))
+        .or_else(||(obs.destination(actor)==Some(post)
+            &&contacts.iter().any(answers)).then_some(post));
+    let incoming=approach.map_or(0,|at|{
+        let d=super::advance::cell_distance(u.cell,at).max(1);
+        u.points.max(0).saturating_mul(6)/(d+6)
+    });
+    (0,incoming,false)
+}
+
+type GuardFireIndex=BTreeMap<u64,Vec<(u64,i32)>>;
+
+fn guard_fire_index(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    threats:&BTreeMap<u64,Vec<GuardContact>>)->GuardFireIndex{
+    let targets:BTreeSet<_>=threats.values().flatten().map(|e|e.entity_id).collect();
+    let mut fire=GuardFireIndex::new();
+    if targets.is_empty(){return fire;}
+    for u in brain.census.combat_units().filter(|u|u.controllable()&&!u.in_service()
+        &&u.points>0&&!u.traits.harvester&&!u.traits.yard_maker){
+        let id=u.entity_id;
+        let Some(target)=obs.attack_target(id).filter(|t|targets.contains(t))else{continue;};
+        if obs.visible_enemy_invulnerable(target)||obs.out_of_ammo(id)
+            ||!obs.can_hurt(rules,id,target)
+            ||obs.engage(rules,id,target)!=crate::sim::control::observation::Engage::Ready{
+            continue;
+        }
+        fire.entry(target).or_default().push((id,u.points.max(0)));
+    }
+    fire
+}
+
+fn shared_guard_credit(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    site:u64,contacts:&[GuardContact],fire:&GuardFireIndex)->i32{
+    // Observation does not change inside think. Recheck current strategy
+    // ownership/recovery because these may change between the two passes.
+    contacts.iter().flat_map(|e|fire.get(&e.entity_id).into_iter().flatten())
+        .filter(|(actor,_)|brain.asset_guards.get(actor)!=Some(&site)
+            &&brain.census.unit(*actor).is_some_and(|u|!brain.safety.reserved(rules,obs,u)))
+        .map(|(_,points)|*points).fold(0i32,i32::saturating_add)
+}
+
+/// Only release non-firing surplus whose removal leaves enough estimated
+/// coverage. Sort weak/noncontributing loans first; never count a removed
+/// loan as shared fire in this same selection.
+fn surplus_guard_releases(required:i32,shared:i32,mut credits:Vec<(u64,i32,bool)>)->Vec<u64>{
+    let mut total=i64::from(shared.max(0))+credits.iter().map(|(_,hp,_)|i64::from((*hp).max(0))).sum::<i64>();
+    credits.sort_unstable_by_key(|(id,hp,active)|(*active,*hp,*id));
+    let mut released=Vec::new();
+    for (actor,hp,active) in credits{
+        if !active&&total-i64::from(hp.max(0))>=i64::from(required.max(0)){
+            total-=i64::from(hp.max(0));
+            released.push(actor);
+        }
+    }
+    released
+}
+
+/// Frame-local survey, not another owner or persistent strategy table.
+pub(super) struct AssetDefenceReview {
+    visible:Vec<GuardContact>,
+    assets:Vec<GuardSite>,
+    threats:BTreeMap<u64,Vec<GuardContact>>,
+    fire:GuardFireIndex,
+}
+
+pub(super) fn release_asset_guard(brain:&mut AssistBrain,actor:u64){
+    if brain.asset_guards.remove(&actor).is_none(){return;}
+    if let Some(GuardPost{post,pending,..})=brain.asset_guard_posts.remove(&actor){
+        if pending.is_none()&&brain.tracked.primary_goal(actor)==Some(Goal::GuardAt{cell:post}){
+            brain.tracked.forget_primary(actor);
+            brain.tracked.void(actor,TrackedKind::Guard);
+        }
+    }
+}
+
+/// Settle only the new guard assignment whose exact order reached L2.
+pub(super) fn settle_guard_proposal(brain:&mut AssistBrain,actor:u64,goal:Goal,accepted:bool){
+    let Some(&GuardPost{post,pending:Some(at),..})=brain.asset_guard_posts.get(&actor)else{return;};
+    if at!=brain.last_tick||goal!=(Goal::GuardAt{cell:post}){return;}
+    if accepted{
+        if let Some(record)=brain.asset_guard_posts.get_mut(&actor){record.pending=None;}
+    }else{release_asset_guard(brain,actor);}
+}
+
+pub(super) fn reconcile_guard_proposals(brain:&mut AssistBrain,out:&Outbox){
+    let lost:Vec<_>=brain.asset_guard_posts.iter().filter_map(|(&actor,&GuardPost{post,pending,..})|
+        (pending==Some(brain.last_tick)
+            &&!out.orders.iter().any(|o|o.actor==actor&&o.goal==(Goal::GuardAt{cell:post})))
+        .then_some(actor)).collect();
+    for actor in lost{release_asset_guard(brain,actor);}
+}
+
+/// Observe once before the first readiness sample so expired loans do
+/// not subtract strength during production, regrouping or base response.
+pub(super) fn observe_asset_defence(
+    brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    sightings:&[GuardContact],
+)->Option<AssetDefenceReview>{
     let now=obs.tick();
-    if now%15!=0 {return;}
-    let reserves=brain.squads.squad(Role::Defend)
-        .map(|s|s.members.clone()).unwrap_or_default();
-    // Every actually held public asset is worth considering, including a
-    // recaptured oil rig after a save/load. Do not depend on a receipt list.
-    let visible:Vec<_>=obs.visible_enemy_entities().collect();
+    if !obs.forces_enabled()||now%15!=0{return None;}
+    let visible=sightings.to_vec();
     let mut attackers=BTreeMap::<u64,Vec<crate::sim::control::observation::EnemyEntity>>::new();
     for e in &visible{
         if let Some(id)=obs.attack_target(e.entity_id){attackers.entry(id).or_default().push(*e);}
@@ -986,7 +1175,9 @@ pub(super) fn secure_captured_assets(
         .filter_map(|e|{
             let ty=obs.object_type(rules,e.type_id)?;
             (ty.category==ObjectCategory::Building
-                &&(super::orders::strategic_public_asset(ty)
+                &&(ty.construction_yard||ty.factory_type().is_some()
+                    ||brain.census.refinery_cells.contains(&e.cell)
+                    ||super::orders::strategic_public_asset(ty)
                     ||(brain.captured_assets.contains_key(&e.entity_id)&&guarded_prize(rules,ty))
                     ||((attacked.contains(&e.entity_id)||brain.asset_guard_alerts.contains_key(&e.entity_id))
                         &&ty.tech_level<0&&ty.unsellable
@@ -1005,78 +1196,120 @@ pub(super) fn secure_captured_assets(
     }
     let mut assets=Vec::new();
     let mut alerts=BTreeMap::new();
+    let mut threats=BTreeMap::new();
     for (id,(type_id,cell)) in buildings{
         let Some(ty)=obs.object_type(rules,type_id)else{continue;};
         let hp=obs.health(id).unwrap_or(0); // own or presently observed above
         if hp<=0{continue;}
         let directly_attacked=attacked.contains(&id);
-        let threatened=directly_attacked||obs.visible_enemies_in_box(cell,18).iter().any(|e|
-            obs.object_type(rules,e.type_id).is_some_and(|t|
-                    t.engineer||(t.category!=ObjectCategory::Building
-                        &&super::orders::is_combat_unit(rules,t))));
+        let contacts=defence_contacts(rules,obs,cell,attackers.get(&id)
+            .into_iter().flatten().copied());
+        let threatened=!contacts.is_empty();
         let old=brain.asset_guard_alerts.get(&id).copied();
         let hit=old.is_some_and(|(old_hp,_,_,_)|hp<old_hp);
-        let recent=old.is_some_and(|(_,need,at,_)|need>0&&now.saturating_sub(at)<450);
-        let alarm=threatened||hit||recent;
-        let distant=attackers.get(&id).into_iter().flatten().filter(|e|
-            super::advance::cell_distance(cell,e.cell)>super::squads::PUSH_MEET_CELLS)
-            .filter_map(|e|obs.object_type(rules,e.type_id))
-            .map(|ty|super::census::fight_points(ty,1000)).fold(0i32,i32::saturating_add);
-        let demand=if threatened||hit{
-            guard_demand(brain,rules,obs,cell).saturating_add(distant).max(1)
-                .max(if recent{old.map_or(0,|(_,n,_,_)|n)}else{0})
-        }else if recent{old.map_or(0,|(_,n,_,_)|n)}else{0};
-        let at=if threatened||hit{now}else{old.map_or(now,|(_,_,t,_)|t)};
+        let current=(threatened||hit).then(||contact_demand(rules,obs,&contacts));
+        let (demand,at)=observed_guard_demand(now,current,old.map(|(_,n,t,_)|(n,t)));
         alerts.insert(id,(hp,demand,at,cell));
-        let remote=brain.census.base_cell.is_none_or(|home|super::advance::cell_distance(home,cell)>12);
-        let priority=if directly_attacked||hit{8}
+        let critical=ty.construction_yard||ty.factory_type().is_some()
+            ||brain.census.refinery_cells.contains(&cell);
+        let priority=if critical&&(directly_attacked||hit){12}
+            else if directly_attacked||hit{8}
+            else if critical{7}
             else if ty.produce_cash_amount>0{
                 4+(i64::from(ty.produce_cash_amount)*900/i64::from(ty.produce_cash_delay.max(1)))
                     .clamp(0,4000) as i32/1000
             }else if ty.hospital||ty.unit_repair{3}
             else if high_value_prize(rules,ty){4}else{2};
-        if remote||alarm{assets.push((id,cell,alarm,priority));}
+        if demand>0{
+            threats.insert(id,contacts);
+            assets.push((id,cell,true,priority));
+        }
     }
     // A non-own site in fog is a remembered location only. Keep a
     // live guard's job while re-observing it; never query hidden HP/owner.
-    let guarded:BTreeSet<_>=brain.asset_guards.values().copied().collect();
     for (&id,&record) in &brain.asset_guard_alerts{
         let (_,need,at,cell)=record;
         if !alerts.contains_key(&id)&&!obs.is_cell_visible(cell.0,cell.1)
-            &&(guarded.contains(&id)||need>0&&now.saturating_sub(at)<450){
+            &&need>0&&now.saturating_sub(at)<450{
             alerts.insert(id,record);
-            assets.push((id,cell,need>0&&now.saturating_sub(at)<450,2));
+            threats.insert(id,defence_contacts(rules,obs,cell,std::iter::empty()));
+            assets.push((id,cell,true,2));
         }
     }
     brain.asset_guard_alerts=alerts;
-    // Index each asset's relevant contacts once. Direct attackers may be
-    // farther away than the local guard ring (e.g. artillery).
-    let threats:BTreeMap<_,Vec<_>>=assets.iter().map(|(id,cell,_,_)|{
-        let mut contacts=obs.visible_enemies_in_box(*cell,18);
-        contacts.retain(|e|obs.object_type(rules,e.type_id).is_some_and(|ty|
-            ty.engineer||super::orders::is_combat_unit(rules,ty)));
-        contacts.extend(attackers.get(id).into_iter().flatten().copied());
-        contacts.sort_unstable_by_key(|e|e.entity_id);
-        contacts.dedup_by_key(|e|e.entity_id);
-        (*id,contacts)
-    }).collect();
     assets.sort_by_key(|(id,_,threatened,value)|(!*threatened,std::cmp::Reverse(*value),*id));
-    let live=&brain.census.units;
-    let emergency=brain.director.under_attack_now() || brain.director.recovering_income()
-        || brain.director.recovering_under_fire();
-    brain.asset_guards.retain(|guard,asset|assets.iter().any(|(id,_,_,_)|id==asset)
-        &&brain.census.unit(*guard).is_some_and(|u|u.controllable()&&!u.in_service()
-            &&u.health_permille>=450&&!brain.safety.reserved(rules,obs,u)
-            &&brain.tracked.tasks.get(*guard).is_none()));
-    // A home alarm elsewhere does not invalidate the already-held local
-    // guard owner. Native service / player control still release it.
+    // Only coalesce nearby sites with the same nonempty observed contacts.
+    // Different raiders, unknown threats and remote islands stay separate.
+    // Preserve individual HP/alert history; alias only this review's loans.
+    let signatures:BTreeMap<_,_>=threats.iter().map(|(&id,contacts)|
+        (id,contacts.iter().map(|e|e.entity_id).collect::<Vec<_>>())).collect();
+    let observed_sites:Vec<_>=assets.iter().copied()
+        .filter(|(id,_,_,_)|brain.asset_guard_alerts.get(id).is_some_and(|(_,_,at,_)|*at==now))
+        .collect();
+    let aliases=guard_district_aliases(&observed_sites,&signatures);
+    for asset in brain.asset_guards.values_mut(){
+        if let Some(&representative)=aliases.get(asset){*asset=representative;}
+    }
+    assets.retain(|(id,_,_,_)|!aliases.contains_key(id));
+    threats.retain(|id,_|!aliases.contains_key(id));
+    let active:BTreeSet<_>=assets.iter().map(|(id,_,_,_)|*id).collect();
+    let expired:Vec<_>=brain.asset_guards.iter().filter_map(|(&actor,&asset)|{
+        let valid=active.contains(&asset)&&brain.asset_guard_posts.get(&actor)
+            .is_some_and(|record|record.pending.is_none())
+            &&brain.census.unit(actor).is_some_and(|u|u.controllable()&&!u.in_service()
+                &&u.health_permille>=450&&!brain.safety.reserved(rules,obs,u)
+                &&brain.tracked.tasks.get(actor).is_none()
+                &&!super::super_ops::owns_strike_actor(brain,actor)
+                &&!brain.joint_ops.reserves(actor)&&!obs.own_warp_in_progress(actor));
+        (!valid).then_some(actor)
+    }).collect();
+    for actor in expired{
+        let asset=brain.asset_guards[&actor];
+        release_asset_guard(brain,actor);
+        log::debug!("auto play: stable_u26_guard_release tick={now} actor={actor} asset={asset}");
+    }
     brain.asset_guard_posts.retain(|id,_|brain.asset_guards.contains_key(id));
+    let fire=guard_fire_index(brain,rules,obs,&threats);
+    for &(site,_,_,_) in &assets{
+        let contacts=threats.get(&site).map(Vec::as_slice).unwrap_or(&[]);
+        if contacts.is_empty(){continue;}
+        let mut credits=Vec::new();
+        for (&actor,_) in brain.asset_guards.iter().filter(|(_,id)|**id==site){
+            let (ready,incoming,active)=guard_credit(brain,rules,obs,actor,contacts);
+            credits.push((actor,ready.saturating_add(incoming),active));
+        }
+        if credits.is_empty(){continue;}
+        let required=brain.asset_guard_alerts.get(&site).map_or(0,|(_,need,_,_)|*need);
+        let shared=shared_guard_credit(brain,rules,obs,site,contacts,&fire);
+        for actor in surplus_guard_releases(required,shared,credits){
+            release_asset_guard(brain,actor);
+            log::debug!("auto play: stable_u27_guard_surplus tick={now} actor={actor} asset={site}");
+        }
+    }
+    Some(AssetDefenceReview{visible,assets,threats,fire})
+}
 
+pub(super) fn secure_captured_assets(
+    brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,out:&mut Outbox,
+    review:Option<AssetDefenceReview>,
+){
+    let Some(AssetDefenceReview{visible,assets,threats,fire})=review else{return;};
+    let now=obs.tick();
+    let reserves=brain.squads.squad(Role::Defend)
+        .map(|s|s.members.clone()).unwrap_or_default();
+    let emergency=brain.director.under_attack_now()||brain.director.recovering_income()
+        ||brain.director.recovering_under_fire();
+    let live=&brain.census.units;
     let assigned:Vec<_>=brain.asset_guards.iter().map(|(actor,asset)|(*actor,*asset)).collect();
     for (actor,asset) in assigned {
-        let Some(u)=live.iter().find(|u|u.entity_id==actor) else {continue;};
-        let Some((post,last,progress))=brain.asset_guard_posts.get(&actor).copied()
+        let Some(u)=brain.census.unit(actor)else{continue;};
+        if !u.controllable()||u.in_service()||brain.safety.reserved(rules,obs,u)
+            ||brain.tracked.tasks.get(actor).is_some()
+            ||super::super_ops::owns_strike_actor(brain,actor)
+            ||brain.joint_ops.reserves(actor){continue;}
+        let Some(mut record)=brain.asset_guard_posts.get(&actor).copied()
             else {brain.asset_guards.remove(&actor);continue;};
+        let post=record.post;
         let guns=super::safety::envelopes(rules,obs,actor,&visible,true);
         let near=squared_distance(post,u.cell)<=4*4;
         let contacts=threats.get(&asset).map(Vec::as_slice).unwrap_or(&[]);
@@ -1097,6 +1330,15 @@ pub(super) fn secure_captured_assets(
         };
         let current=obs.attack_target(actor).and_then(|id|
             contacts.iter().find(|e|e.entity_id==id)).filter(|e|attack_safe(e));
+        let observed_target=current.map(|e|e.entity_id);
+        if observed_target!=record.pursuit{
+            record.pursuit=observed_target;
+            record.last=u.cell;
+            record.progress=now;
+            brain.asset_guard_posts.insert(actor,record);
+        }
+        let last=record.last;
+        let progress=record.progress;
         let fighting=current.is_some_and(|e|
             obs.engage(rules,actor,e.entity_id)==crate::sim::control::observation::Engage::Ready);
         // An accepted local pursuit is working before it can fire. Keep it
@@ -1119,7 +1361,8 @@ pub(super) fn secure_captured_assets(
                         &&current.is_none_or(|old|obs.attack_target(old.entity_id)!=Some(asset))){
                     if issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
                         actor,TrackedKind::Attack,Some(e.entity_id),Some(e.cell),Goal::Attack{target:e.entity_id}){
-                        brain.asset_guard_posts.insert(actor,(post,u.cell,now));
+                        // Do not renew a pursuit merely because it won
+                        // the frame's proposal rank.
                         continue;
                     }
                 }
@@ -1128,7 +1371,8 @@ pub(super) fn secure_captured_assets(
         if pursuit{
             if current.is_some_and(|e|fighting
                 ||super::advance::cell_distance(u.cell,e.cell)<super::advance::cell_distance(last,e.cell)){
-                brain.asset_guard_posts.insert(actor,(post,u.cell,now));
+                record.last=u.cell;record.progress=now;
+                brain.asset_guard_posts.insert(actor,record);
             }
             continue;
         }
@@ -1143,8 +1387,10 @@ pub(super) fn secure_captured_assets(
             brain.safety.abandon(actor);
             continue;
         }
-        if squared_distance(post,u.cell)<squared_distance(post,last)||near||fighting{
-            brain.asset_guard_posts.insert(actor,(post,u.cell,now));
+        if squared_distance(post,u.cell)<squared_distance(post,last)||fighting
+            ||(near&&current.is_none()){
+            record.last=u.cell;record.progress=now;
+            brain.asset_guard_posts.insert(actor,record);
         }
         if !fighting&&(!near||obs.attack_target(actor).is_some()
             ||obs.destination(actor).is_some_and(|at|
@@ -1154,59 +1400,28 @@ pub(super) fn secure_captured_assets(
                 actor,TrackedKind::Guard,None,Some(post),Goal::GuardAt{cell:post});
         }
     }
-    let home_need=brain.census.base_cell.map_or(0,|home|guard_demand(brain,rules,obs,home));
+    let home_need=brain.census.base_cell.map_or(0,|home|{
+        let contacts=defence_contacts(rules,obs,home,std::iter::empty());
+        contact_demand(rules,obs,&contacts)
+    });
     let home_available=live.iter().filter(|u|brain.census.available(u)
         &&!brain.asset_guards.contains_key(&u.entity_id)
-        &&!brain.outpost_guards.contains_key(&u.entity_id)
         &&brain.census.base_cell.is_some_and(|home|
             super::advance::cell_distance(home,u.cell)<=20))
         .map(|u|u.points.max(0)).fold(0i32,i32::saturating_add);
     for (id,cell,threatened,_priority) in assets {
         let required=if threatened{brain.asset_guard_alerts.get(&id).map_or(0,|(_,need,_,_)|*need)}else{0};
-        if !threatened {
-            let mut quiet:Vec<_>=brain.asset_guards.iter().filter(|(_,asset)|**asset==id)
-                .filter_map(|(actor,_)|brain.census.unit(*actor))
-                .filter(|u|obs.attack_target(u.entity_id).is_none())
-                .map(|u|(super::advance::cell_distance(u.cell,cell),u.entity_id)).collect();
-            quiet.sort_unstable();
-            for (_,actor) in quiet.into_iter().skip(1) {
-                brain.asset_guards.remove(&actor);
-                brain.asset_guard_posts.remove(&actor);
-            }
-        }
-        let assigned=brain.asset_guards.values().filter(|asset|**asset==id).count();
+        if required<=0{continue;}
         let contacts=threats.get(&id).map(Vec::as_slice).unwrap_or(&[]);
         let mut ready_points=0i32;
         let mut incoming=0i32;
         for (&actor,_) in brain.asset_guards.iter().filter(|(_,asset)|**asset==id){
-            let Some(u)=brain.census.unit(actor)else{continue;};
-            let Some((post,_,progress))=brain.asset_guard_posts.get(&actor).copied()
-                else{continue;};
-            if !contacts.is_empty()&&!contacts.iter().any(|e|
-                obs.can_hurt(rules,actor,e.entity_id)){continue;}
-            let ready=contacts.iter().any(|e|obs.engage(rules,actor,e.entity_id)
-                ==crate::sim::control::observation::Engage::Ready&&obs.can_hurt(rules,actor,e.entity_id));
-            let local_post=squared_distance(u.cell,post)<=4*4
-                &&(contacts.is_empty()||contacts.iter().any(|e|
-                    super::advance::cell_distance(post,e.cell)<=
-                        super::tactics::effective_reach_against(rules,obs,actor,e.entity_id).max(0)
-                    &&obs.can_hurt(rules,actor,e.entity_id)));
-            if ready||local_post{
-                ready_points=ready_points.saturating_add(u.points.max(0));
-            }else if now.saturating_sub(progress)<450{
-                let approach=obs.attack_target(actor).and_then(|target|
-                    contacts.iter().find(|e|e.entity_id==target&&obs.can_hurt(rules,actor,target)
-                        &&!obs.out_of_ammo(actor)))
-                    .map(|e|super::safety::approach_post(u.cell,e.cell,
-                        super::tactics::effective_reach_against(rules,obs,actor,e.entity_id)))
-                    .or_else(||(obs.destination(actor)==Some(post)).then_some(post));
-                if let Some(at)=approach{
-                    let d=super::advance::cell_distance(u.cell,at).max(1);
-                    incoming=incoming.saturating_add(u.points.max(0).saturating_mul(6)/(d+6));
-                }
-            }
+            let (ready,on_way,_)=guard_credit(brain,rules,obs,actor,contacts);
+            ready_points=ready_points.saturating_add(ready);
+            incoming=incoming.saturating_add(on_way);
         }
-        let assigned_points=ready_points.saturating_add(incoming);
+        let shared=shared_guard_credit(brain,rules,obs,id,contacts,&fire);
+        let assigned_points=ready_points.saturating_add(incoming).saturating_add(shared);
         let local=live.iter().filter(|u|u.traits.combat && u.controllable()
             && !u.in_service() && u.health_permille>=600
             && matches!(u.slot,super::census::Slot::Infantry|super::census::Slot::Vehicle)
@@ -1217,9 +1432,9 @@ pub(super) fn secure_captured_assets(
             && obs.attack_target(u.entity_id).is_none()
             && obs.destination(u.entity_id).is_none()).count();
         if threatened&&now%150==0{
-            log::debug!("auto play: stable_u22_asset_defence tick={now} asset={id} ready={ready_points} incoming={incoming} need={required}");
+            log::debug!("auto play: stable_u22_asset_defence tick={now} asset={id} ready={ready_points} incoming={incoming} shared={shared} need={required}");
         }
-        if assigned>0&&assigned_points>=required{continue;}
+        if assigned_points>=required||contacts.is_empty(){continue;}
         let mut best=None;
         for unit in live.iter().filter(|u|
             (reserves.contains(&u.entity_id)
@@ -1229,15 +1444,14 @@ pub(super) fn secure_captured_assets(
             &&brain.tracked.tasks.get(u.entity_id).is_none()
             &&!super::advance::ordinary::committed_elsewhere(brain,u.entity_id,cell)
             &&brain.specialist_risk_after.get(&(u.entity_id,id)).is_none_or(|end|now>=*end)
-            && !brain.outpost_guards.contains_key(&u.entity_id)
             && !brain.asset_guards.contains_key(&u.entity_id)
             && !brain.census.mobile_aa.contains(&u.entity_id)
             && !out.ordered_this_frame(u.entity_id) && !brain.tracked.held(now,u.entity_id)
             && obs.attack_target(u.entity_id).is_none()
             && matches!(u.slot,super::census::Slot::Infantry|super::census::Slot::Vehicle)
             && !u.traits.aircraft) {
-            if !contacts.is_empty()&&!contacts.iter().any(|e|
-                obs.can_hurt(rules,unit.entity_id,e.entity_id)){continue;}
+            if !contacts.iter().any(|e|!obs.visible_enemy_invulnerable(e.entity_id)
+                &&obs.can_hurt(rules,unit.entity_id,e.entity_id)){continue;}
             let at_home=brain.census.base_cell.is_some_and(|home|
                 super::advance::cell_distance(home,unit.cell)<=20);
             if at_home&&super::advance::cell_distance(unit.cell,cell)>10
@@ -1252,8 +1466,8 @@ pub(super) fn secure_captured_assets(
                     || !super::orders::reachable(rules,obs,unit.entity_id,post)
                     || !super::safety::safe_leg(&guns,unit.cell,post,false)
                 {continue;}
-                let crowd=brain.asset_guard_posts.values().filter(|(at,_,_)|
-                    squared_distance(*at,post)<=3*3).count() as i32;
+                let crowd=brain.asset_guard_posts.values().filter(|record|
+                    squared_distance(record.post,post)<=3*3).count() as i32;
                 let near_asset=squared_distance(unit.cell,cell)<=6*6;
                 let score=(squared_distance(unit.cell,post).saturating_add(crowd*100)
                     .saturating_add(if local>0 && !near_asset {1000}else{0}),
@@ -1268,7 +1482,7 @@ pub(super) fn secure_captured_assets(
             brain.census.unavailable.insert(actor);
             brain.census.exclusive.insert(actor);
             if let Some(unit)=live.iter().find(|u|u.entity_id==actor) {
-                brain.asset_guard_posts.insert(actor,(post,unit.cell,now));
+                brain.asset_guard_posts.insert(actor,GuardPost::new(post,unit.cell,now,Some(now)));
             }
             log::info!("auto play: v61_asset_guard tick={now} actor={actor} target={id} post={post:?}");
             break;
@@ -1833,5 +2047,38 @@ mod u8_controller_tests {
         assert_eq!(response_credit(fire,45,true),90_000);
         assert_eq!(response_credit(fire,45,false),0);
         assert_eq!(response_credit(FireEstimate{uncertain:true,..fire},45,true),0);
+    }
+}
+
+#[cfg(all(test, tests_sim_p_s))]
+#[test]
+fn u26_guard_pressure_is_not_a_permanent_peak_or_a_quiet_quota(){
+    assert_eq!(observed_guard_demand(10,None,None),(0,10));
+    assert_eq!(observed_guard_demand(20,Some(400),Some((900,10))),(400,20));
+    assert_eq!(observed_guard_demand(469,None,Some((400,20))),(400,20));
+    assert_eq!(observed_guard_demand(470,None,Some((400,20))),(0,470));
+    assert_eq!(observed_guard_demand(500,Some(0),None),(1,500));
+}
+
+#[cfg(all(test, tests_sim_p_s))]
+mod u27_defence_regressions{
+    use super::*;
+    #[test]
+    fn identical_local_contacts_share_a_single_demand_but_other_threats_do_not(){
+        let sites=[(10,(10,10),true,12),(11,(15,10),true,7),
+            (12,(10,14),true,7),(13,(100,100),true,7),
+            (14,(11,11),true,7),(15,(12,12),true,7)];
+        let signatures=BTreeMap::from([(10,vec![81,82]),(11,vec![81,82]),
+            (12,vec![81,83]),(13,vec![81,82]),(14,vec![]),(15,vec![])]);
+        assert_eq!(guard_district_aliases(&sites,&signatures),BTreeMap::from([(11,10)]));
+    }
+
+    #[test]
+    fn shrinking_threat_releases_only_surplus_without_revoking_live_fire(){
+        let credits=vec![(1,600,true),(2,200,false),(3,150,false),(4,0,false)];
+        assert_eq!(surplus_guard_releases(700,0,credits.clone()),vec![4,3]);
+        assert_eq!(surplus_guard_releases(950,0,credits.clone()),vec![4]);
+        assert_eq!(surplus_guard_releases(400,500,credits),vec![4,3,2]);
+        assert!(surplus_guard_releases(1000,0,vec![(1,400,false)]).is_empty());
     }
 }

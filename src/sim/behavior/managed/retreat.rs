@@ -16,7 +16,10 @@ use crate::sim::behavior::goal::Goal;
 use crate::sim::behavior::managed::{
     FallbackReason, MicroKind, MicroParams, MicroRoutine, MicroStep, Phase, Stage, step_away,
 };
-use crate::sim::behavior::view::{ObjectView, ThreatView};
+use crate::sim::behavior::view::{ObjectView, ThreatView, within_native_close_enough};
+
+// A Move can finish inside the *loaded* Rules CloseEnough radius; the
+// ObjectView projects that value rather than assuming the vanilla 2.25 cells.
 
 /// The routine itself: no fields, no memory.
 pub struct Retreat;
@@ -38,7 +41,7 @@ impl MicroRoutine for Retreat {
             return MicroStep::Done;
         }
         if let Some(post) = phase.post {
-            if me.cell == post {
+            if within_native_close_enough(me.cell, post, me.close_enough_leptons) {
                 phase.stage = Stage::Regroup;
                 return MicroStep::Done;
             }

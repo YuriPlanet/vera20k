@@ -1093,7 +1093,7 @@ fn clear_mcv_foundation(
         if !u.controllable() || u.in_service() || u.traits.yard_maker || u.traits.harvester
             || u.traits.engineer || u.traits.spy || out.ordered_this_frame(id)
             || brain.tracked.held(obs.tick(),id) || brain.tracked.tasks.get(id).is_some()
-            || brain.asset_guards.contains_key(&id) || brain.outpost_guards.contains_key(&id)
+            || brain.asset_guards.contains_key(&id)
             || brain.joint_ops.reserves(id) || obs.own_factory_handoff(rules,id).is_some()
             || obs.attack_target(id).is_some() {continue;}
         if obs.destination(id).is_some_and(|at|cell_distance(at,site)>=5){continue;}
