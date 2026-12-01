@@ -1522,6 +1522,28 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     outgoing.sprite_atlas = None;
     outgoing.zshape_skips.get_mut().forget_frames();
     outgoing.unit_atlas = None;
+    // Everything else the previous match's presentation owns is rebuilt with
+    // the incoming world as well, and on a restart it is the difference
+    // between the load fitting and `Not enough space (os error 12)`: the tile
+    // atlas with its depth page, the overlay and bridge pages, the sidebar's
+    // cameo and chrome atlases, the building z-shape and the voxel palette
+    // textures. Nothing draws them once loading owns the screen.
+    outgoing.tile_atlas = None;
+    outgoing.overlay_atlas = None;
+    outgoing.bridge_atlas = None;
+    outgoing.sidebar_cameo_atlas = None;
+    outgoing.sidebar_chrome = None;
+    outgoing.building_zshape = None;
+    outgoing.palette_set = None;
+    outgoing.atlas_refresh_owed = false;
+    log::info!(
+        "Released the previous match's atlases before loading: sprite={} tile={} unit={} cameo={} chrome={}",
+        outgoing.sprite_atlas.is_none(),
+        outgoing.tile_atlas.is_none(),
+        outgoing.unit_atlas.is_none(),
+        outgoing.sidebar_cameo_atlas.is_none(),
+        outgoing.sidebar_chrome.is_none()
+    );
     replace_loading_attempt(
         &mut state.frontend.loading_session,
         &mut state.match_state.startup,
