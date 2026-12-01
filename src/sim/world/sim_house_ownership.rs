@@ -23,6 +23,7 @@ use super::enter_idle_mode;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::ares_tiberium_storage::ares_storage_added_to_game;
 use crate::sim::ares_tiberium_storage::ares_storage_removed_from_game;
+use crate::sim::ares_transports::ares_kick_out_hospital_armory;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_veterancy::update_ares_academy_membership;
 #[cfg(feature = "phobos")]
@@ -766,7 +767,14 @@ impl Simulation {
         // Armory's first passenger (BuildingExt::KickOutHospitalArmory
         // 10012920), with the old owner still in place.
         if rules.ares() && category == EntityCategory::Structure {
-            self.ares_kick_out_hospital_armory(stable_id, rules, registry, effects);
+            ares_kick_out_hospital_armory(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                stable_id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
         // It then takes the building out of its Prism network unless it is
         // a `ToAllies` supporter whose network stays allied, and then

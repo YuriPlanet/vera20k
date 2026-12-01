@@ -224,7 +224,11 @@ impl GuardHost for WorldGuard<'_> {
     }
 
     fn queue(&mut self, mission: MissionType) {
-        crate::sim::aircraft::queue_mission(&mut self.sim.substrate, self.id, mission);
+        crate::sim::mission::authority::queue_mission(
+            &mut self.sim.substrate.entities,
+            self.id,
+            mission,
+        );
     }
 
     fn rate(&mut self) -> i32 {

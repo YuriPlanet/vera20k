@@ -163,7 +163,6 @@ impl Simulation {
                     passenger::garrison_eject::sell_building_occupants(
                         self,
                         rules,
-                        uninit_context.registry(),
                         stable_id,
                         passenger::garrison_eject::GarrisonEjectMode::Release,
                         uninit_context.effects(),

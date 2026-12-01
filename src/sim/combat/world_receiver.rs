@@ -33,6 +33,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::EffectAnims;
 use crate::sim::ares_firestorm::ares_firestorm_absorbs_damage;
+use crate::sim::ares_garrison::ares_eval_raid_status;
 #[cfg(feature = "phobos")]
 use crate::sim::attach_effect::apply_unkillable_clamp;
 #[cfg(feature = "phobos")]
@@ -2410,12 +2411,27 @@ fn commit_entity(
                     | damage::DamageState::Red
             )
         {
-            world.unit_damage_response(
+            crate::sim::combat::unit_damage_response::unit_damage_response(
+                world.playfield_bounds(),
+                world.playfield_size_height(),
+                &mut world.substrate,
+                &world.interner,
+                &world.production,
+                &world.terrain_objects,
+                &world.session,
+                &world.fog,
+                &world.house_alliances,
+                &mut world.lifecycle_test_events,
+                &world.team_script_vm,
+                &world.houses,
+                world.zone_grid.as_ref(),
+                world.resolved_terrain.as_ref(),
+                &world.ares_tunnels,
                 target_id,
                 (attacker_id != RAD_NO_ATTACKER).then_some(attacker_id),
                 rules,
-                run.effects(),
             );
+            world.apply_call_follow_ups(rules, run.effects());
         }
         if receive_state != damage::DamageState::AlreadyDead
             && world
@@ -3417,7 +3433,13 @@ fn ares_damage_occupants(
             .occupants_mut()
             .repair_fire_index();
     }
-    world.ares_eval_raid_status(building_id, rules, overlay_registry, run.effects());
+    ares_eval_raid_status(
+        &world.substrate.entities,
+        &mut world.substrate.call_follow_ups,
+        &world.houses,
+        building_id,
+    );
+    world.apply_call_follow_ups(rules, run.effects());
     true
 }
 

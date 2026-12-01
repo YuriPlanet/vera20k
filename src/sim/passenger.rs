@@ -87,6 +87,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_garrison::ares_occupier_entered;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_art::refresh_garrison_anims;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -1709,7 +1710,19 @@ pub fn add_garrison_occupant(
     // Ares 3.0 10017240 (hook 0x52297F): an occupier of another house
     // raids the building (sim::ares_garrison).
     if rules.ares_form() {
-        sim.ares_occupier_entered(building_id, owner, rules, registry, effects);
+        ares_occupier_entered(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &mut sim.interner,
+            &sim.type_tech_levels,
+            &sim.session,
+            &mut sim.sound_events,
+            &sim.houses,
+            building_id,
+            owner,
+            rules,
+        );
+        sim.apply_call_follow_ups(rules, effects);
     }
     refresh_spatial_threat(
         &mut sim.substrate,
@@ -2130,7 +2143,6 @@ pub(crate) fn reconcile_civilian_garrison_owner_for_building(
         garrison_eject::sell_building_occupants(
             sim,
             rules,
-            registry,
             building_id,
             garrison_eject::GarrisonEjectMode::Release,
             effects,

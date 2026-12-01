@@ -53,7 +53,7 @@ const OVERFLY_FRAMES: i32 = 5;
 ///   0x00415950`).
 ///
 /// The destination, and the Retreat after it, are left for the world caller
-/// ([`CallFollowUp::AircraftDestination`], [`CallFollowUp::AircraftMission`]).
+/// ([`CallFollowUp::AircraftDestination`], [`CallFollowUp::QueueMission`]).
 pub(super) fn approach(
     substrate: &mut ObjectSubstrate,
     terrain_objects: &TerrainObjectStore,
@@ -69,7 +69,7 @@ pub(super) fn approach(
         None => {
             let notes = &mut substrate.call_follow_ups;
             notes.push(CallFollowUp::AircraftDestination { id, target: None });
-            notes.push(CallFollowUp::AircraftMission {
+            notes.push(CallFollowUp::QueueMission {
                 id,
                 mission: MissionType::Retreat,
             });
@@ -92,7 +92,11 @@ pub(super) fn approach(
                 Some(target),
             ) <= rules.general.paradrop_radius
             {
-                super::queue_mission(&mut *substrate, id, MissionType::ParadropOverfly);
+                crate::sim::mission::authority::queue_mission(
+                    &mut substrate.entities,
+                    id,
+                    MissionType::ParadropOverfly,
+                );
                 if let Some(entity) = substrate.entities.get_mut(id) {
                     entity.mission_leaf.take_paradrop_pass();
                 }
@@ -148,7 +152,11 @@ pub(super) fn overfly(
             .as_aircraft()
             .is_some_and(|leaf| leaf.paradrop_passes() > 0);
         if passes_left {
-            super::queue_mission(&mut sim.substrate, id, MissionType::ParadropApproach);
+            crate::sim::mission::authority::queue_mission(
+                &mut sim.substrate.entities,
+                id,
+                MissionType::ParadropApproach,
+            );
         } else {
             give_up(sim, id, rules, frame_effects);
         }
@@ -188,5 +196,9 @@ fn give_up(sim: &mut Simulation, id: u64, rules: &RuleSet, frame_effects: &mut F
     // Wasm module `TargetChanged` (`ext_modules::control`).
     sim.raise_module_target_changed(rules, frame_effects, id, before);
     sim.assign_aircraft_destination(id, None, rules, frame_effects);
-    super::queue_mission(&mut sim.substrate, id, MissionType::Retreat);
+    crate::sim::mission::authority::queue_mission(
+        &mut sim.substrate.entities,
+        id,
+        MissionType::Retreat,
+    );
 }

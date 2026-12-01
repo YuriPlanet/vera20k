@@ -571,7 +571,11 @@ mod sim_navigation_rebuild;
 mod sim_object_admission;
 mod sim_state_access;
 
+pub(crate) use aircraft_attack::aircraft_approach;
+pub(crate) use aircraft_attack::aircraft_approach_face;
 pub(crate) use aircraft_attack::aircraft_begin_attack;
+pub(crate) use aircraft_attack::aircraft_reengage;
+pub(crate) use aircraft_attack::aircraft_reengage_state;
 pub(crate) use aircraft_move::aircraft_nav_cell_free;
 pub(crate) use alpha_shape::AlphaShapes;
 pub(crate) use alpha_shape::delete_anim_alpha_shape;

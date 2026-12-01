@@ -352,7 +352,6 @@ fn real_garrison_append_and_complete_ejection_refresh_the_existing_building_cach
     crate::sim::passenger::garrison_eject::sell_building_occupants(
         &mut sim,
         &rules,
-        Some(&registry),
         building,
         crate::sim::passenger::garrison_eject::GarrisonEjectMode::Release,
         &mut crate::sim::world::FrameEffects::default(),

@@ -1764,7 +1764,6 @@ fn action128_skips_only_passengers_with_a_transporter() {
         crate::sim::passenger::garrison_eject::sell_building_occupants(
             &mut sim,
             &rules,
-            None,
             bunker,
             crate::sim::passenger::garrison_eject::GarrisonEjectMode::Release,
             &mut FrameEffects::default(),

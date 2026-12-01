@@ -39,10 +39,13 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::announce_building_capture;
 use crate::sim::world::control_scope_for_source;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::world::{CallFollowUp, FrameEffects, Simulation};
 
 /// A building's `OwnerBeforeRaid` (BuildingExt `+0x8`): the house it
 /// belonged to before an occupier of another house raided it. Only this
@@ -69,87 +72,100 @@ impl RaidState {
     }
 }
 
-impl Simulation {
-    /// `InfantryClass_GarrisonBuilding_OccupierEntered @ 10017240` (hook
-    /// `0x0052297F`, after the occupier joins the list, before the threat
-    /// refresh): an occupier of `occupier_owner` entering a building of
-    /// another house that is not already raided raids it, unless it is a
-    /// civilian building (TechLevel -1) of a `MultiplayPassive=` house, which
-    /// the original garrison reconciliation takes over. The building then
-    /// changes to the occupier's house with the capture announcement
-    /// (`SetOwningHouse(owner, true)`).
-    pub(crate) fn ares_occupier_entered(
-        &mut self,
-        building_id: u64,
-        occupier_owner: InternedId,
-        rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(building) = self.substrate.entities.get(building_id) else {
-            return;
-        };
-        let owner = building.owner();
-        if owner == occupier_owner || building.seldom.ares.ares_raid.raided() {
-            return;
-        }
-        let Some(object) = self.object_type(building.type_ref(), rules) else {
-            return;
-        };
-        let civilian = self.object_tech_level(object) == -1
-            && self
-                .houses
-                .get(&owner)
-                .is_some_and(|house| house.multiplay_passive());
-        if civilian {
-            return;
-        }
-        if let Some(building) = self.substrate.entities.get_mut(building_id) {
-            building.seldom.ares.ares_raid.owner_before_raid = Some(owner);
-        }
-        announce_building_capture(
-            &self.substrate.entities,
-            &mut self.interner,
-            &self.session,
-            &mut self.sound_events,
-            &self.houses,
-            building_id,
-            occupier_owner,
-            rules,
-        );
-        self.change_owner_with_rules(building_id, occupier_owner, rules, registry, effects);
+/// `InfantryClass_GarrisonBuilding_OccupierEntered @ 10017240` (hook
+/// `0x0052297F`, after the occupier joins the list, before the threat
+/// refresh): an occupier of `occupier_owner` entering a building of
+/// another house that is not already raided raids it, unless it is a
+/// civilian building (TechLevel -1) of a `MultiplayPassive=` house, which
+/// the original garrison reconciliation takes over. The building then
+/// changes to the occupier's house with the capture announcement
+/// (`SetOwningHouse(owner, true)`): the announcement here, the change
+/// left for the world caller ([`CallFollowUp::ChangeOwner`]).
+pub(crate) fn ares_occupier_entered(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    session: &ScenarioSession,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    building_id: u64,
+    occupier_owner: InternedId,
+    rules: &RuleSet,
+) {
+    let Some(building) = entities.get(building_id) else {
+        return;
+    };
+    let owner = building.owner();
+    if owner == occupier_owner || building.seldom.ares.ares_raid.raided() {
+        return;
     }
-
-    /// `BuildingExt::ExtData::evalRaidStatus @ 100136C0`: an empty raided
-    /// building goes back to its house without an announcement
-    /// (`SetOwningHouse(owner, false)`), unless that house is defeated; it
-    /// is no longer raided either way.
-    pub(crate) fn ares_eval_raid_status(
-        &mut self,
-        building_id: u64,
-        rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(building) = self.substrate.entities.get(building_id) else {
-            return;
-        };
-        let Some(owner) = building.seldom.ares.ares_raid.owner_before_raid else {
-            return;
-        };
-        if !building.passenger_role().occupants().is_empty() {
-            return;
-        }
-        if self
-            .houses
+    let Some(object) = interner.object_type(building.type_ref(), rules) else {
+        return;
+    };
+    let civilian = type_tech_levels.get(object) == -1
+        && houses
             .get(&owner)
-            .is_some_and(|house| !house.is_defeated())
-        {
-            self.change_owner_with_rules(building_id, owner, rules, registry, effects);
-        }
-        if let Some(building) = self.substrate.entities.get_mut(building_id) {
-            building.seldom.ares.ares_raid.owner_before_raid = None;
-        }
+            .is_some_and(|house| house.multiplay_passive());
+    if civilian {
+        return;
+    }
+    if let Some(building) = entities.get_mut(building_id) {
+        building.seldom.ares.ares_raid.owner_before_raid = Some(owner);
+    }
+    announce_building_capture(
+        &*entities,
+        &mut *interner,
+        session,
+        &mut *sounds,
+        houses,
+        building_id,
+        occupier_owner,
+        rules,
+    );
+    call_follow_ups.push(CallFollowUp::ChangeOwner {
+        id: building_id,
+        owner: occupier_owner,
+    });
+}
+
+/// `BuildingExt::ExtData::evalRaidStatus @ 100136C0`: an empty raided
+/// building goes back to its house without an announcement
+/// (`SetOwningHouse(owner, false)`), unless that house is defeated; it
+/// is no longer raided either way. The owner change and the raid's end are
+/// left for the world caller, in that order ([`CallFollowUp::ChangeOwner`],
+/// [`CallFollowUp::RaidOver`]).
+pub(crate) fn ares_eval_raid_status(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    houses: &Houses,
+    building_id: u64,
+) {
+    let Some(building) = entities.get(building_id) else {
+        return;
+    };
+    let Some(owner) = building.seldom.ares.ares_raid.owner_before_raid else {
+        return;
+    };
+    if !building.passenger_role().occupants().is_empty() {
+        return;
+    }
+    if houses.get(&owner).is_some_and(|house| !house.is_defeated()) {
+        call_follow_ups.push(CallFollowUp::ChangeOwner {
+            id: building_id,
+            owner,
+        });
+    }
+    call_follow_ups.push(CallFollowUp::RaidOver {
+        building: building_id,
+    });
+}
+
+/// evalRaidStatus's last write (`100136C0`): `building` is no longer raided
+/// (OwnerBeforeRaid cleared).
+pub(crate) fn end_raid(entities: &mut EntityStore, building: u64) {
+    if let Some(building) = entities.get_mut(building) {
+        building.seldom.ares.ares_raid.owner_before_raid = None;
     }
 }
 
@@ -258,7 +274,6 @@ impl Simulation {
         target_id: u64,
         moved: usize,
         rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         for _ in 0..moved {
@@ -272,7 +287,13 @@ impl Simulation {
                 .occupants_mut()
                 .repair_fire_index();
         }
-        self.ares_eval_raid_status(source_id, rules, registry, effects);
+        ares_eval_raid_status(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.houses,
+            source_id,
+        );
+        self.apply_call_follow_ups(rules, effects);
         true
     }
 }
@@ -346,7 +367,6 @@ impl Simulation {
         sender: Option<i8>,
         event: &AresTrenchRedirectRecord,
         rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some((source, target, moved)) = ares_trench_redirect_transfer(
@@ -362,7 +382,7 @@ impl Simulation {
         ) else {
             return false;
         };
-        self.ares_do_traverse_to(source, target, moved, rules, registry, effects)
+        self.ares_do_traverse_to(source, target, moved, rules, effects)
     }
 }
 
