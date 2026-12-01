@@ -35,8 +35,37 @@ use rodio::source::EmptyCallback;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 use rodio::{DeviceSinkBuilder, MixerDeviceSink};
 
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(not(any(
+    feature = "video",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+)))]
 type SfxOutput = MixerDeviceSink;
+
+/// A replay video (`--features video`) swaps the physical device for an
+/// offline mixer, so the sounds the match plays can be pulled as PCM instead
+/// of being sent to speakers.
+#[cfg(all(
+    feature = "video",
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+))]
+enum SfxOutput {
+    Device(MixerDeviceSink),
+    Offline(rodio::mixer::Mixer),
+}
+
+#[cfg(all(
+    feature = "video",
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+))]
+impl SfxOutput {
+    fn mixer(&self) -> &rodio::mixer::Mixer {
+        match self {
+            Self::Device(device) => device.mixer(),
+            Self::Offline(mixer) => mixer,
+        }
+    }
+}
+
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 type SfxOutput = crate::audio::web_output::WebAudioSink;
 
@@ -1293,7 +1322,7 @@ fn sfx_buffer_frames(sample_rate: u32, supported: &rodio::cpal::SupportedBufferS
 fn open_sfx_sink(
     health: &crate::audio::output_health::OutputHealth,
     device: Option<rodio::cpal::Device>,
-) -> Result<SfxOutput, rodio::DeviceSinkError> {
+) -> Result<MixerDeviceSink, rodio::DeviceSinkError> {
     use rodio::cpal::traits::DeviceTrait;
 
     let low_latency = device.clone().and_then(|device| {
@@ -1361,6 +1390,11 @@ impl SfxPlayer {
         let device = opened
             .map_err(|e| log::error!("Failed to initialize SFX audio: {}", e))
             .ok()?;
+        #[cfg(all(
+            feature = "video",
+            not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+        ))]
+        let device = SfxOutput::Device(device);
 
         Some(Self {
             _device: device,
@@ -2179,6 +2213,26 @@ impl SfxPlayer {
         self._device.mixer()
     }
 
+    /// Move this player's output to an offline mixer and hand back the pull
+    /// side. Replay video uses it to capture the exact sounds the match
+    /// plays; the old device's queue goes with the old sink.
+    #[cfg(all(
+        feature = "video",
+        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    pub(crate) fn switch_to_offline(
+        &mut self,
+        channels: std::num::NonZero<u16>,
+        rate: std::num::NonZero<u32>,
+    ) -> rodio::mixer::MixerSource {
+        let (mixer, source) = rodio::mixer::mixer(channels, rate);
+        // rodio treats a mixer with no pending source as finished; a silent
+        // infinite input keeps the pull side alive between sound events.
+        mixer.add(rodio::source::Zero::new(channels, rate));
+        self._device = SfxOutput::Offline(mixer);
+        source
+    }
+
     /// Whether the announcement stream has audio left to play
     /// (`StreamPlayer::IsPlaying @ 0x00408070` stand-in). Unit lines play
     /// elsewhere and do not count.
@@ -2367,6 +2421,12 @@ impl SfxPlayer {
     /// on are heard.
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     fn reopen_lost_output(&mut self, now_ms: u64) {
+        // An offline mixer has no device to lose; a video capture must stay
+        // on the same mixer so its PCM keeps a single timeline.
+        #[cfg(feature = "video")]
+        if matches!(self._device, SfxOutput::Offline(_)) {
+            return;
+        }
         if !self.health.reopen_due(now_ms) {
             return;
         }
@@ -2382,6 +2442,8 @@ impl SfxPlayer {
         if let Some(output) = self.taunt_player.take() {
             output.player.stop();
         }
+        #[cfg(feature = "video")]
+        let device = SfxOutput::Device(device);
         self._device = device;
         self.health = health;
     }

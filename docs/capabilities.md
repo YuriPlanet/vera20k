@@ -1,8 +1,9 @@
 # Optional capabilities
 
 The engine ships optional feature flags that no default or release build
-compiles: `phobos` and the diagnostic builds
-(`debug-tools`, `telemetry-dashboard`, `perf`). They are orthogonal and mixable
+compiles: `phobos`, the diagnostic builds
+(`debug-tools`, `telemetry-dashboard`, `perf`) and the replay-to-video tool
+(`video`, [replay-video.md](replay-video.md)). They are orthogonal and mixable
 (`--features phobos,debug-tools`); an implemented capability must keep working
 with the others present without assuming they are absent. Ares and NPatch are not among them:
 every build holds both, and a game's data switches each on ([Ares](ares.md),

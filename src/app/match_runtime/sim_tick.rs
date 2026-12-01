@@ -2047,6 +2047,11 @@ fn after_simulation_pass(
     // only `Main_Tick @ 0x0055D360`'s scenario-running head rule (retained ==
     // -1 -> `Queue_Song(-2)`; `InGameMusic == 0` -> `Stop(1)` + `Queue(-3)`)
     // belongs to the in-game frame.
+    #[cfg(feature = "video")]
+    let music_now_ms = renderer
+        .video_audio_clock_ms
+        .unwrap_or_else(crate::app::match_runtime::frame_pacer::wall_clock_ms);
+    #[cfg(not(feature = "video"))]
     let music_now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     crate::app::presentation::building_anim::drain_sound_events(
         platform,
