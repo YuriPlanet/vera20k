@@ -925,7 +925,13 @@ impl App {
     /// dialog ignored the press would otherwise run the page's Back and leave
     /// the page with the dialog still in its state.
     #[cfg(target_os = "android")]
-    fn android_back_cancel_dialog(state: &mut AppState) -> bool {
+    fn android_back_cancel_dialog(state: &mut AppState, event_loop: &ActiveEventLoop) -> bool {
+        // The startup-failure card has no close: its only action besides the
+        // import is Quit, which is what BACK does there.
+        if state.frontend.main_menu_shell_error.is_some() {
+            event_loop.exit();
+            return true;
+        }
         // The network cards: the failure box has one button, which finishes it,
         // and the connection wait's only lower button is Quit.
         if state.match_state.network_failure.is_some() {
@@ -998,10 +1004,10 @@ impl App {
     /// Exit's confirmation; a movie or the credits roll take their Escape. The
     /// press is this frame's, so it can never carry into another page.
     #[cfg(target_os = "android")]
-    fn android_back(state: &mut AppState) {
+    fn android_back(state: &mut AppState, event_loop: &ActiveEventLoop) {
         // A dialog the page has open answers BACK as its Cancel before the
         // page's own Back runs, or the page would leave with the dialog open.
-        if Self::android_back_cancel_dialog(state) {
+        if Self::android_back_cancel_dialog(state, event_loop) {
             return;
         }
         if !Self::android_back_consumes(state) {
@@ -1897,7 +1903,7 @@ fn pump_android_pointer(app: &mut App, event_loop: &ActiveEventLoop) {
     if crate::app::input::android_back::take()
         && let Some(state) = app.state.as_mut()
     {
-        App::android_back(state);
+        App::android_back(state, event_loop);
         state.platform.window.request_redraw();
     }
     let mut translated = Vec::new();
