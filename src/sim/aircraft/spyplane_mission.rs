@@ -40,6 +40,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::vision::RevealViewers;
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::DiscoveryFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
@@ -133,7 +134,8 @@ pub(super) fn approach(
         if let Some(entity) = sim.substrate.entities.get_mut(id) {
             entity.mission_leaf.set_aircraft_action_latch(true);
         }
-        head_for_opposite_edge(sim, id, rules, frame_effects);
+        head_for_opposite_edge(sim, id);
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     frames
 }
@@ -189,7 +191,8 @@ pub(super) fn overfly(
         );
     }
     if super::nav_com_absent(&sim.substrate.entities, id) {
-        head_for_opposite_edge(sim, id, rules, frame_effects);
+        head_for_opposite_edge(sim, id);
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     OVERFLY_FRAMES
 }
@@ -215,12 +218,7 @@ fn weapon(
 /// (`PickCellOnEdge @ 0x004AA440`, criterion 4) and, unless that is the
 /// empty cell (`0x00889E68`, both words zero), the destination
 /// (`MapClass::operator[] @ 0x005657A0`, vt+0x480(cell, 1)).
-fn head_for_opposite_edge(
-    sim: &mut Simulation,
-    id: u64,
-    rules: &RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
-) {
+fn head_for_opposite_edge(sim: &mut Simulation, id: u64) {
     let edge = Edge::opposite_edge(aircraft_house_waypoint_edge(
         &sim.substrate.entities,
         &sim.houses,
@@ -234,7 +232,15 @@ fn head_for_opposite_edge(
     )
     .filter(|&cell| cell != (0, 0))
     {
-        sim.assign_aircraft_destination(id, Some(NavTargetRef::cell(rx, ry)), rules, frame_effects);
+        // The setter is this turn's last act: left for the world caller
+        // ([`CallFollowUp::AircraftDestination`]), which makes it right after
+        // this returns.
+        sim.substrate
+            .call_follow_ups
+            .push(CallFollowUp::AircraftDestination {
+                id,
+                target: Some(NavTargetRef::cell(rx, ry)),
+            });
     }
 }
 

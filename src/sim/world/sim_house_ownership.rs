@@ -876,6 +876,7 @@ impl Simulation {
         }
         // Building4484AF precedes the delegated Techno owner transfer.
         self.enable_building_after_owner_change(stable_id, rules);
+        self.apply_call_follow_ups(rules, effects);
         // `0x00448559..0x004486C8`: the objects docked at a building go along
         // with it or are sent off.
         let taken_along = if category == EntityCategory::Structure {

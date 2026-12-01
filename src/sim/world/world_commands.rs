@@ -993,7 +993,8 @@ impl Simulation {
                         *entity_id,
                         rules,
                     );
-                    self.reset_slave_manager(*entity_id, rules, frame_effects);
+                    self.reset_slave_manager(*entity_id);
+                    self.apply_call_follow_ups(rules, frame_effects);
                 }
                 Ok(())
             }

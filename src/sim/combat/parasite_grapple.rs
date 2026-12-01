@@ -946,8 +946,8 @@ impl Simulation {
             victim,
             crate::sim::world::LivingSinkTrigger::ParasiteCull,
             rules,
-            effects,
         );
+        self.apply_call_follow_ups(rules, effects);
         reset_parasite_grapple(
             self.object_placement_scope_depth(),
             &mut self.substrate,

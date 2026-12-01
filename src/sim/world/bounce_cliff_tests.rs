@@ -371,12 +371,8 @@ fn retail_hills_harv_death_admits_a_cliff_tyre_and_retires_its_display() {
         &sim.entities().get(miner).unwrap().position,
     );
     assert_eq!((source.x, source.y, source.z), (26240, 16256, 208));
-    sim.receive_own_health_c4(
-        miner,
-        rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    sim.receive_own_health_c4(miner, rules);
+    sim.apply_call_follow_ups_for_test(rules);
     let ids = sim.voxel_anims().ids();
     assert!(!ids.is_empty(), "stock HARV death must admit its TIREs");
     let air = crate::sim::world::display_layers::DisplayLayer::AIR;

@@ -208,7 +208,9 @@ impl Simulation {
             self.apply_call_follow_ups(rules, frame_effects);
             return;
         };
-        if !self.begin_foot_destination(id, true, rules, frame_effects) {
+        let admitted = self.begin_foot_destination(id, true);
+        self.apply_call_follow_ups(rules, frame_effects);
+        if !admitted {
             return;
         }
         let entity = self.substrate.entities.get_mut(id).unwrap();

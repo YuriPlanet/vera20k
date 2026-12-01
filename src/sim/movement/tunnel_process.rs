@@ -1100,7 +1100,8 @@ impl Simulation {
                 )
             });
             let Some((x, y)) = found else {
-                self.receive_own_health_c4(id, rules, registry, effects);
+                self.receive_own_health_c4(id, rules);
+                self.apply_call_follow_ups(rules, effects);
                 return;
             };
             tunnel_move_to(

@@ -85,6 +85,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vehicle_theft::ares_is_operated;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::entity_object_type;
@@ -469,12 +470,7 @@ impl Simulation {
     /// Ares TechnoUpdate1004B439..1004B526, ordinary Foot branch. Operator
     /// membership is derived by its existing owner; transitions use the same
     /// Deactivate/Reactivate owners as power and EMP recovery.
-    pub(crate) fn update_ares_operator_operability(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    pub(crate) fn update_ares_operator_operability(&mut self, id: u64, rules: &RuleSet) {
         let (offline, powered, operated) = {
             let Some(actor) = self.substrate.entities.get(id) else {
                 return;
@@ -521,14 +517,22 @@ impl Simulation {
                 ares_is_operated(&self.substrate.entities, &self.interner, id, rules),
             )
         };
+        // Deactivate and Reactivate are this update's last acts: left for
+        // the world caller ([`CallFollowUp::Deactivate`],
+        // [`CallFollowUp::Reactivate`]), which makes them right after this
+        // returns.
         if !operated {
             if !offline {
-                self.techno_deactivate(id, rules, effects);
+                self.substrate
+                    .call_follow_ups
+                    .push(CallFollowUp::Deactivate { id });
             }
         } else if powered == offline || offline {
             //1004B4ED..1004B526 also repairs a mismatched locomotor power bit.
             // Reactivate itself owns the EMP, power-source and Operator vetoes.
-            self.techno_reactivate(id, rules, effects);
+            self.substrate
+                .call_follow_ups
+                .push(CallFollowUp::Reactivate { id });
         }
     }
 
@@ -715,12 +719,7 @@ impl Simulation {
     /// (`0x00739F21..0x00739F59`): a `PoweredUnit=` type whose house has no
     /// powered center Deactivates when no building stands in its cell
     /// (`Look_up_building_in_cell @ 0x0047C520` on its cell's ground list).
-    pub(crate) fn powered_unit_arrival(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    pub(crate) fn powered_unit_arrival(&mut self, id: u64, rules: &RuleSet) {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
@@ -740,7 +739,11 @@ impl Simulation {
         {
             return;
         }
-        self.techno_deactivate(id, rules, effects);
+        // Left for the world caller ([`CallFollowUp::Deactivate`]), which
+        // makes it right after this returns.
+        self.substrate
+            .call_follow_ups
+            .push(CallFollowUp::Deactivate { id });
     }
 }
 

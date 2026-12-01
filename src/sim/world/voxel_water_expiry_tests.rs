@@ -178,12 +178,8 @@ fn retail_tsunami_harv_tire_water_expiry_constructs_wake_then_first_splash() {
     // The real receiver and constructors consume every subsequent draw; no
     // duration, velocity, location or bounce outcome is overwritten.
     *sim.scenario_rng = SimRng::new(2);
-    sim.receive_own_health_c4(
-        miner,
-        rules,
-        Some(resources.rules.overlay_registry()),
-        &mut FrameEffects::default(),
-    );
+    sim.receive_own_health_c4(miner, rules);
+    sim.apply_call_follow_ups_for_test(rules);
     let pieces = sim.voxel_anims().ids();
     assert_eq!(
         pieces.len(),

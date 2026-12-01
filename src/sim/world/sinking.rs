@@ -18,6 +18,7 @@ use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::ground_pose::{ground_surface_z_at, position_world_coord};
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
@@ -76,19 +77,18 @@ impl Simulation {
     /// Stun. Keep cell marking and passenger/crew work at the receiver's
     /// existing postlude, after this call. Object's exact-zero callback has
     /// already consumed the kill before Destroy and Techno death effects.
-    pub fn begin_ship_sinking(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    pub fn begin_ship_sinking(&mut self, id: u64) {
         let Some(entity) = self.substrate.entities.get_mut(id) else {
             return;
         };
         entity.health.set(1);
         entity.lifecycle.restore_alive();
         entity.sinking.active = true;
-        self.stun(id, UninitContext::new(rules).with_effects(frame_effects));
+        // The Stun is this start's last act: left for the world caller
+        // ([`CallFollowUp::Stun`]), which makes it right after this returns.
+        self.substrate
+            .call_follow_ups
+            .push(CallFollowUp::Stun { id });
     }
 
     /// PostWarpValidation (`0x00718968..0x00718977`, `0x00718ABF..0x00718ACE`)
@@ -100,7 +100,6 @@ impl Simulation {
         id: u64,
         trigger: LivingSinkTrigger,
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) {
         let Some(entity) = self.substrate.entities.get_mut(id) else {
             return;
@@ -131,19 +130,23 @@ impl Simulation {
                 );
             }
         }
-        self.stun(id, UninitContext::new(rules).with_effects(frame_effects));
+        self.substrate
+            .call_follow_ups
+            .push(CallFollowUp::Stun { id });
     }
 
     /// A unit sinking through broken ice (docs/ts-ice.md): Firestorm 2.0
     /// sets Unit+0x1F4 and calls Stun (vt+0x2E4) from Break_Ice
     /// (0x520c06..0x520c0c) and from Per_Cell_Process (0x651963..0x65196a).
-    pub(crate) fn begin_ice_sinking(&mut self, id: u64, context: UninitContext<'_>) {
+    pub(crate) fn begin_ice_sinking(&mut self, id: u64) {
         let Some(entity) = self.substrate.entities.get_mut(id) else {
             return;
         };
         entity.sinking.active = true;
         entity.sinking.ice = true;
-        self.stun(id, context);
+        self.substrate
+            .call_follow_ups
+            .push(CallFollowUp::Stun { id });
     }
 
     /// Foot4DABC7..4DACD7: voice first (no local-player gate), then the type

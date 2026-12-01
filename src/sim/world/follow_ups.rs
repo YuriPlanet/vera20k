@@ -300,6 +300,55 @@ pub(crate) enum CallFollowUp {
     /// [`Simulation::assign_null_destination`]) its callee made on `id` as
     /// its last act.
     NullDestination { id: u64 },
+    /// `Stun` (Foot `0x004D5660`, Techno vt+0x3A0, [`Simulation::stun`]) a
+    /// sinking start made on `id` as its last act.
+    Stun { id: u64 },
+    /// `SlaveManagerClass`'s reset of every live slave to Guard
+    /// (`Simulation::reset_live_slaves`), which a manager state change
+    /// (`0x006B0C80`, `0x006B0CC0`, `0x006B0D10`) made on `master`'s manager
+    /// as its last act.
+    ResetSlaves { master: u64 },
+    /// A slave's `Limbo` (`InfantryClass::Limbo @ 0x0051DF10`,
+    /// [`Simulation::techno_limbo_with_context`]) whose answer its caller
+    /// does not read.
+    Limbo { id: u64 },
+    /// `TechnoClass::Deactivate` ([`Simulation::techno_deactivate`]) its
+    /// callee made on `id` as its last act.
+    Deactivate { id: u64 },
+    /// `TechnoClass::Reactivate` ([`Simulation::techno_reactivate`]) its
+    /// callee made on `id` as its last act.
+    Reactivate { id: u64 },
+    /// Unit's destination setter (vt+0x480, `0x00741970`,
+    /// [`Simulation::set_unit_destination`]) a Unit scatter made on `id` as
+    /// its last act, whose answer it did not read.
+    UnitDestination {
+        id: u64,
+        target: NavTargetRef,
+        clear_queue: bool,
+    },
+    /// `BulletClass::Fire` of a bullet its callee built as its last act
+    /// ([`crate::sim::combat::admit_fired_bullet`]), fired with the weapon
+    /// `weapon` names. The callee allocated `bullet_id` and drew what the
+    /// construction draws; admission's own draws follow them.
+    AdmitBullet {
+        weapon: InternedId,
+        bullet_id: u64,
+        bullet: crate::sim::combat::FiredBullet,
+    },
+    /// `ParasiteClass::ExitUnit` ([`Simulation::parasite_exit_unit`]) a
+    /// forced release made on `owner`'s parasite as its last act.
+    ParasiteExit { owner: u64 },
+    /// The captive's orders reset to Guard (vt+0x3D0,
+    /// [`Simulation::reset_orders_to_guard`]) a capture made as its last act.
+    GuardOrders { id: u64 },
+    /// `BuildingClass::EnableStuff` / `DisableStuff` (`0x00452480`,
+    /// [`Simulation::set_building_stuff_enabled`]) an owner change made on
+    /// building `id` as its last act.
+    BuildingStuff { id: u64, enabled: bool },
+    /// The lifted object's release (`0x004D9509`,
+    /// [`Simulation::release_locomotor`]) Foot's destination admission made
+    /// on `id`, which still holds its target, as its last act.
+    ReleaseLift { id: u64 },
 }
 
 /// One damage call a callee leaves for its world caller
@@ -449,6 +498,14 @@ impl Simulation {
         }
     }
 
+    /// [`Self::apply_call_follow_ups`] without the frame's effects, for a
+    /// test that calls a function which leaves notes, as its world caller
+    /// would right after the call.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn apply_call_follow_ups_for_test(&mut self, rules: &RuleSet) {
+        self.apply_call_follow_ups(rules, &mut FrameEffects::default());
+    }
+
     #[cold]
     fn apply_left_call_follow_ups(
         &mut self,
@@ -459,12 +516,8 @@ impl Simulation {
         while let Some(follow_up) = pending.pop_front() {
             match follow_up {
                 CallFollowUp::SelfDestruct { id, then } => {
-                    self.receive_own_health_c4(
-                        id,
-                        rules,
-                        Some(rules.overlay_registry()),
-                        frame_effects,
-                    );
+                    self.receive_own_health_c4(id, rules);
+                    self.apply_call_follow_ups(rules, frame_effects);
                     // The owner as the damage left it.
                     if let Some(locomotor) = self
                         .substrate
@@ -602,6 +655,61 @@ impl Simulation {
                         &self.trigger_runtime,
                         id,
                         rules,
+                    );
+                }
+                CallFollowUp::Stun { id } => {
+                    self.stun(
+                        id,
+                        super::UninitContext::new(rules).with_effects(frame_effects),
+                    );
+                }
+                CallFollowUp::ResetSlaves { master } => {
+                    self.reset_live_slaves(master, rules, frame_effects);
+                }
+                CallFollowUp::Limbo { id } => {
+                    let _ = self.techno_limbo_with_context(
+                        id,
+                        super::UninitContext::new(rules).with_effects(frame_effects),
+                    );
+                }
+                CallFollowUp::Deactivate { id } => self.techno_deactivate(id, rules, frame_effects),
+                CallFollowUp::Reactivate { id } => self.techno_reactivate(id, rules, frame_effects),
+                CallFollowUp::UnitDestination {
+                    id,
+                    target,
+                    clear_queue,
+                } => {
+                    let _ =
+                        self.set_unit_destination(id, target, rules, clear_queue, frame_effects);
+                }
+                CallFollowUp::AdmitBullet {
+                    weapon,
+                    bullet_id,
+                    bullet,
+                } => {
+                    // The callee named a weapon the rules hold.
+                    if let Some(weapon) = self.interner.weapon_type(weapon, rules) {
+                        crate::sim::combat::admit_fired_bullet(
+                            self, rules, weapon, bullet_id, bullet,
+                        );
+                    }
+                }
+                CallFollowUp::ParasiteExit { owner } => {
+                    self.parasite_exit_unit(owner, rules, frame_effects);
+                }
+                CallFollowUp::GuardOrders { id } => {
+                    self.reset_orders_to_guard(id, rules, frame_effects);
+                }
+                CallFollowUp::BuildingStuff { id, enabled } => {
+                    self.set_building_stuff_enabled(id, enabled, rules);
+                }
+                CallFollowUp::ReleaseLift { id } => {
+                    self.release_locomotor(
+                        id,
+                        true,
+                        rules,
+                        Some(rules.overlay_registry()),
+                        frame_effects,
                     );
                 }
             }

@@ -1626,7 +1626,8 @@ fn place_building(
             .release_parallel(ObjectCategory::Building, false);
     }
     sim.note_mission_spawned_entities();
-    sim.slave_manager_hand_off(product, rules, effects);
+    sim.slave_manager_hand_off(product);
+    sim.apply_call_follow_ups(rules, effects);
     // The choice clear at `0x0044531F` compares the product with the choice
     // the exit cleared at its start; nothing in between sets it.
     let now = sim.session.binary_frame();

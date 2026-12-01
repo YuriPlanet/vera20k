@@ -519,7 +519,8 @@ fn finish_concrete_death(
                 rules,
                 dead_id,
             ) {
-                world.begin_ship_sinking(dead_id, rules, frame_effects);
+                world.begin_ship_sinking(dead_id);
+                world.apply_call_follow_ups(rules, frame_effects);
             } else if !unit_dropped_bomb_water_splash(
                 world.object_placement_scope_depth(),
                 &mut world.substrate,

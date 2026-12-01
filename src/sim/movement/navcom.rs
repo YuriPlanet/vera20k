@@ -27,6 +27,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
@@ -1081,13 +1082,7 @@ impl crate::sim::world::Simulation {
     /// preprocessing precedes this call; publication, locomotor dispatch and
     /// accepted timers follow it. Retained-particle cleanup still requires
     /// its missing native owner and is not implied here.
-    pub(crate) fn begin_foot_destination(
-        &mut self,
-        id: u64,
-        nonnull: bool,
-        rules: &crate::rules::ruleset::RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    pub(crate) fn begin_foot_destination(&mut self, id: u64, nonnull: bool) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
@@ -1105,14 +1100,13 @@ impl crate::sim::world::Simulation {
         if refused {
             return false;
         }
+        // The release is the admission's last act: left for the world caller
+        // ([`CallFollowUp::ReleaseLift`]), which makes it right after this
+        // returns, before it writes NavCom.
         if nonnull && holds {
-            self.release_locomotor(
-                id,
-                true,
-                rules,
-                Some(rules.overlay_registry()),
-                frame_effects,
-            );
+            self.substrate
+                .call_follow_ups
+                .push(CallFollowUp::ReleaseLift { id });
         }
         true
     }

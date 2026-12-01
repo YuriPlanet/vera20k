@@ -1921,7 +1921,8 @@ fn hunt_march_on_player(
     }) {
         return;
     }
-    sim.reset_slave_manager(id, rules, &mut ctx.effects);
+    sim.reset_slave_manager(id);
+    sim.apply_call_follow_ups(rules, &mut ctx.effects);
     let (rx, ry) = sim.resolved_terrain.as_ref().map_or(cell, |terrain| {
         let identity = terrain.native_cell_identity((cell.0 as i16, cell.1 as i16));
         let (x, y) = terrain.native_cell_coord(identity);
@@ -2553,7 +2554,8 @@ pub(super) fn evaluate_foot_area_guard(
     }
     // `0x004D6D69..0x004D6D73`: a SlaveManager (`+0x2D8`) starts its hunt
     // (StartHunt `0x006B0CC0`, which acts only on an idle manager).
-    sim.begin_slave_hunt(id, rules, &mut ctx.effects);
+    sim.begin_slave_hunt(id);
+    sim.apply_call_follow_ups(rules, &mut ctx.effects);
     let needs_post = sim.substrate.entities.get(id).is_some_and(|entity| {
         entity.archive_target().is_none() && entity.mission.queued() == MissionId::NONE
     });

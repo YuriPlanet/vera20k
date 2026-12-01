@@ -776,11 +776,8 @@ fn placed_hand_off_matches_the_original() {
     for (row, name) in rows(&corpus, "building_helper") {
         let mut s = row_scene(&row["input"]);
         assert_eq!(row["input"]["helper"], "placed_hand_off", "{name}");
-        s.scene.sim.slave_manager_hand_off(
-            s.master,
-            &s.scene.rules,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        s.scene.sim.slave_manager_hand_off(s.master);
+        s.scene.sim.apply_call_follow_ups_for_test(&s.scene.rules);
         compare_state(&s, row, &name);
     }
 }
@@ -889,16 +886,14 @@ fn slave_miner_helpers_match_the_original() {
                     "{name}: ShouldRecallSlaves"
                 );
             }
-            "begin_hunt" => sim.begin_slave_hunt(
-                master,
-                rules,
-                &mut crate::sim::world::FrameEffects::default(),
-            ),
-            "reset" => sim.reset_slave_manager(
-                master,
-                rules,
-                &mut crate::sim::world::FrameEffects::default(),
-            ),
+            "begin_hunt" => {
+                sim.begin_slave_hunt(master);
+                sim.apply_call_follow_ups_for_test(rules);
+            }
+            "reset" => {
+                sim.reset_slave_manager(master);
+                sim.apply_call_follow_ups_for_test(rules);
+            }
             "handle_returned" => sim.handle_returned_slaves(
                 master,
                 rules,

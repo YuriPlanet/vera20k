@@ -470,9 +470,8 @@ fn warp_object(
         sim.parasite_force_release(
             eater,
             crate::sim::combat::parasite::CHRONO_WARP_SUPPRESSION_FRAMES,
-            rules,
-            frame_effects,
         );
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     let on_factory = category == EntityCategory::Unit
         && unit_in_contact_war_factory(
@@ -1115,9 +1114,8 @@ fn ares_chronoport(
         sim.parasite_force_release(
             eater,
             crate::sim::combat::parasite::CHRONO_WARP_SUPPRESSION_FRAMES,
-            rules,
-            frame_effects,
         );
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     if let Some(bunker) = sim
         .substrate

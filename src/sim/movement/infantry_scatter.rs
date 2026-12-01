@@ -1092,7 +1092,9 @@ impl Simulation {
         } else {
             requested
         };
-        if !self.begin_foot_destination(id, true, rules, frame_effects) {
+        let admitted = self.begin_foot_destination(id, true);
+        self.apply_call_follow_ups(rules, frame_effects);
+        if !admitted {
             return Ok(true);
         }
         let Some(kind) = self

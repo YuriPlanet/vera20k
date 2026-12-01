@@ -1100,34 +1100,30 @@ impl Simulation {
     /// passes the Health field itself; this uses the shared bridge_ground stock
     /// C4Warhead=Super fatal-path quotient, not general aliased packet
     /// support: override-only early damage-pointer writes remain outside it.
-    pub fn receive_own_health_c4(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    pub fn receive_own_health_c4(&mut self, id: u64, rules: &RuleSet) {
         let Some(health) = self.substrate.entities.get(id).map(|e| e.health.current()) else {
             return;
         };
         let warhead = self.interner.intern(&rules.bridge_warheads.c4_name);
-        self.commit_direct_damage_receiver(
-            rules,
-            overlay_registry,
-            crate::sim::combat::EntityDamageEvent::direct_receiver(
-                id,
-                health,
-                0,
-                crate::sim::combat::RAD_NO_ATTACKER,
-                None,
-                warhead,
-                crate::sim::combat::ReceiverCallFlags {
-                    ignore_defenses: true,
-                    arg6: true,
-                },
-            ),
-            frame_effects,
-        );
+        // The damage is this call's only act: left for the world caller
+        // ([`super::CallFollowUp::Damage`]), which commits it right after
+        // this returns.
+        self.substrate
+            .call_follow_ups
+            .damage(super::DamageNote::Object(
+                crate::sim::combat::EntityDamageEvent::direct_receiver(
+                    id,
+                    health,
+                    0,
+                    crate::sim::combat::RAD_NO_ATTACKER,
+                    None,
+                    warhead,
+                    crate::sim::combat::ReceiverCallFlags {
+                        ignore_defenses: true,
+                        arg6: true,
+                    },
+                ),
+            ));
     }
 
     /// Terrain counterpart of a direct object receiver. Native bridge fallout

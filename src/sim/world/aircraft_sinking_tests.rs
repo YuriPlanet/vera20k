@@ -18,12 +18,8 @@ fn post_foot_dead_aircraft_skips_sink_suffix() {
     let aircraft = sim
         .spawn_object_at_height("ORCA", "Americans", 21, 21, 0, 0, &rules)
         .expect("landed stock Harrier");
-    sim.begin_living_ship_sinking(
-        aircraft,
-        LivingSinkTrigger::PostWarpValidation,
-        &rules,
-        &mut FrameEffects::default(),
-    );
+    sim.begin_living_ship_sinking(aircraft, LivingSinkTrigger::PostWarpValidation, &rules);
+    sim.apply_call_follow_ups_for_test(&rules);
     let drone = sim
         .spawn_object_at_height("DRON", "Russians", 22, 21, 0, 0, &rules)
         .expect("stock Terror Drone");

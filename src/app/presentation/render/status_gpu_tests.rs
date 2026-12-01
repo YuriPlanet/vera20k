@@ -1845,11 +1845,8 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     );
                 }
                 if actor["sinking"].as_bool().unwrap_or(false) {
-                    sim.begin_ship_sinking(
-                        id,
-                        rules,
-                        &mut crate::sim::world::FrameEffects::default(),
-                    );
+                    sim.begin_ship_sinking(id);
+                    sim.apply_call_follow_ups_for_test(rules);
                 }
                 let mut strip = techno_extras_for_parent(
                     &sim,

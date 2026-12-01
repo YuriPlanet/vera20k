@@ -1457,8 +1457,8 @@ impl Simulation {
             id,
             crate::sim::world::LivingSinkTrigger::PostWarpValidation,
             rules,
-            effects,
         );
+        self.apply_call_follow_ups(rules, effects);
         let Some((killer, house)) = self.substrate.entities.get(id).map(|entity| {
             (
                 entity.seldom.drop_credit.manipulated_by(),

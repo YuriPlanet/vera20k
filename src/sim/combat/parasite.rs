@@ -92,6 +92,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
 use crate::sim::vision::FogState;
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::house_is_human_player;
@@ -1697,19 +1698,14 @@ impl Simulation {
             state.suppress(frame, raw_damage.wrapping_mul(2).wrapping_sub(threshold));
         }
         if raw_damage < 0 {
-            self.parasite_force_release(eater, FORCED_RELEASE_SUPPRESSION_FRAMES, rules, effects);
+            self.parasite_force_release(eater, FORCED_RELEASE_SUPPRESSION_FRAMES);
+            self.apply_call_follow_ups(rules, effects);
         }
     }
 
     /// The forced-release idiom of the repair, heal, Iron Curtain and grinder
     /// sites: arm the suppression timer, then ExitUnit.
-    pub(crate) fn parasite_force_release(
-        &mut self,
-        eater: u64,
-        suppression: i32,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    pub(crate) fn parasite_force_release(&mut self, eater: u64, suppression: i32) {
         let frame = self.session.binary_frame();
         if let Some(state) = self
             .substrate
@@ -1719,7 +1715,12 @@ impl Simulation {
         {
             state.suppress(frame, suppression);
         }
-        self.parasite_exit_unit(eater, rules, effects);
+        // ExitUnit is this release's last act: left for the world caller
+        // ([`CallFollowUp::ParasiteExit`]), which makes it right after this
+        // returns.
+        self.substrate
+            .call_follow_ups
+            .push(CallFollowUp::ParasiteExit { owner: eater });
     }
 }
 

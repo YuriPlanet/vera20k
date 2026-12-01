@@ -1200,8 +1200,8 @@ impl Simulation {
             id,
             crate::sim::world::LivingSinkTrigger::PostWarpValidation,
             rules,
-            effects,
         );
+        self.apply_call_follow_ups(rules, effects);
         let killer = self
             .substrate
             .entities

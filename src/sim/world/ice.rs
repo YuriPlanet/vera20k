@@ -573,7 +573,10 @@ impl Simulation {
                 {
                     continue;
                 }
-                _ => self.begin_ice_sinking(id, context),
+                _ => {
+                    self.begin_ice_sinking(id);
+                    self.apply_call_follow_ups(rules, context.effects());
+                }
             }
             let wake = AnimWorldCoord {
                 x: centre.x,
@@ -854,7 +857,8 @@ impl Simulation {
             return;
         };
         if broke {
-            self.begin_ice_sinking(id, UninitContext::new(rules).with_effects(effects));
+            self.begin_ice_sinking(id);
+            self.apply_call_follow_ups(rules, effects);
             recalc_ice(&mut self.resolved_terrain, &mut run);
         }
         publish_ice_run(

@@ -1895,7 +1895,9 @@ impl Simulation {
                 let Some(waypoint) = action.waypoint_index else {
                     return false;
                 };
-                return self.trigger_chemical_strike(rules, waypoint as i32);
+                let fired = self.trigger_chemical_strike(rules, waypoint as i32);
+                self.apply_call_follow_ups(rules, frame_effects);
+                return fired;
             }
             109 => {
                 let Some(waypoint) = action.waypoint_index else {

@@ -520,7 +520,8 @@ impl Simulation {
             }
             // 0x00739F21..0x00739F59 come first: a `PoweredUnit=` type whose
             // house has no powered center goes offline off a building.
-            self.powered_unit_arrival(id, rules, effects);
+            self.powered_unit_arrival(id, rules);
+            self.apply_call_follow_ups(rules, effects);
             //739F7D..73A234: Eaten consumes the unit before docking, boarding
             //and the Foot sight/mission tail.
             if self.foot_per_cell_eaten(id, rules, registry, effects) {
@@ -1129,7 +1130,8 @@ impl Simulation {
         } else if unit.slave_manager.is_some() {
             //73A9CA..73A9D9: a Slave Miner's manager (+2D8) starts its hunt
             // (6B0CC0) in place of the rally or post.
-            self.begin_slave_hunt(id, rules, effects);
+            self.begin_slave_hunt(id);
+            self.apply_call_follow_ups(rules, effects);
         } else {
             // A missing House cannot stand in for Human50B730.
             let Some(human) = self

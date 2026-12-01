@@ -753,7 +753,8 @@ mod tests {
             host,
             &rules
         ));
-        sim.update_ares_operator_operability(host, &rules, &mut Default::default());
+        sim.update_ares_operator_operability(host, &rules);
+        sim.apply_call_follow_ups(&rules, &mut Default::default());
         assert!(sim.entities().get(host).unwrap().deactivated.is_offline());
         // A subsequent order cannot reactivate a driverless hull.
         let frame = sim.session.binary_frame();
@@ -839,7 +840,8 @@ mod tests {
                 &mut Default::default(),
             ));
         }
-        sim.update_ares_operator_operability(host, &rules, &mut Default::default());
+        sim.update_ares_operator_operability(host, &rules);
+        sim.apply_call_follow_ups(&rules, &mut Default::default());
         assert!(!sim.entities().get(host).unwrap().deactivated.is_offline());
 
         // Chance zero still spends the native single draw after all gates.

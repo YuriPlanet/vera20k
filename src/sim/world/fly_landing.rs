@@ -300,12 +300,8 @@ impl Simulation {
                     // No cell near: `ReceiveDamage` of its own Health with
                     // `C4Warhead=` (`0x004CEBC7`), then the Fly loses its
                     // destination.
-                    self.receive_own_health_c4(
-                        id,
-                        rules,
-                        Some(rules.overlay_registry()),
-                        frame_effects,
-                    );
+                    self.receive_own_health_c4(id, rules);
+                    self.apply_call_follow_ups(rules, frame_effects);
                     if let Some(state) = self
                         .substrate
                         .entities

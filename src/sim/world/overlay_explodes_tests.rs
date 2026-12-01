@@ -297,12 +297,8 @@ fn retail_barrel_death_checks_cardinal_overlay_before_arming_its_death_fuse() {
             .iter()
             .any(|(name, _)| name.eq_ignore_ascii_case("FIRE3"))
     );
-    sim.receive_own_health_c4(
-        barrel,
-        &rules,
-        Some(rules.overlay_registry()),
-        &mut FrameEffects::default(),
-    );
+    sim.receive_own_health_c4(barrel, &rules);
+    sim.apply_call_follow_ups_for_test(&rules);
     assert_eq!(
         sim.overlay_grid()
             .unwrap()

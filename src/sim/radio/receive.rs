@@ -3128,9 +3128,8 @@ fn techno_repair_tick(
         sim.parasite_force_release(
             eater,
             crate::sim::combat::parasite::FORCED_RELEASE_SUPPRESSION_FRAMES,
-            rules,
-            effects,
         );
+        sim.apply_call_follow_ups(rules, effects);
     }
     // Radio6F4DAB..6F4DE5 uses the same two-clause health/height gate as
     // SelfHeal6FA75A. Its existing owner retires the retained smoke system.

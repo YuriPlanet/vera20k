@@ -70,6 +70,7 @@
 //!   0x00670509`); VERA parses to the nearest `f32`. Equal for stock `.25`;
 //!   an authored mark can differ by one ulp.
 
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameEffects;
 use serde::{Deserialize, Serialize};
 
@@ -1294,7 +1295,8 @@ impl Simulation {
         if let Some(target) = self.substrate.entities.get_mut(target_id) {
             target.seldom.mind_control.controller = Some(controller_id);
         }
-        self.reset_captured_orders(target_id, rules, frame_effects);
+        self.reset_captured_orders(target_id, rules);
+        self.apply_call_follow_ups(rules, frame_effects);
         self.decide_unit_fate(controller_id, target_id, rules, frame_effects);
         let ring = ring_anim
             .filter(|name| {
@@ -1836,12 +1838,7 @@ impl Simulation {
     /// Gate `0x00471E55..0x00471E9F`, then `vt+0x3D0` at471EA5: unless a Simple Deployer
     /// is deploying (Unload) or the object is Selling or under Construction,
     /// the captive's orders reset to Guard ([`Simulation::reset_orders_to_guard`]).
-    fn reset_captured_orders(
-        &mut self,
-        target_id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    fn reset_captured_orders(&mut self, target_id: u64, rules: &RuleSet) {
         let Some(target) = self.substrate.entities.get(target_id) else {
             return;
         };
@@ -1853,7 +1850,11 @@ impl Simulation {
         if simple_deployer_unloading || target.constructing_or_selling() {
             return;
         }
-        self.reset_orders_to_guard(target_id, rules, frame_effects);
+        // Left for the world caller ([`CallFollowUp::GuardOrders`]), which
+        // makes it right after this returns.
+        self.substrate
+            .call_follow_ups
+            .push(CallFollowUp::GuardOrders { id: target_id });
     }
 }
 

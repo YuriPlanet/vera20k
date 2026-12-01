@@ -1927,7 +1927,9 @@ impl Simulation {
                 rules,
             );
         }
-        if !self.begin_foot_destination(id, true, rules, frame_effects) {
+        let admitted = self.begin_foot_destination(id, true);
+        self.apply_call_follow_ups(rules, frame_effects);
+        if !admitted {
             if dock_fast_return && let Some(actor) = self.substrate.entities.get_mut(id) {
                 actor.navigation.path_replay_mut().clear_live_head();
             }

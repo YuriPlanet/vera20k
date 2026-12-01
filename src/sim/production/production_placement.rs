@@ -821,7 +821,8 @@ pub(crate) fn place_production_with_overlays<'k>(
     };
     // House4FB240..4FB252 tests RTTI, not the alive byte: the common
     // successful tail includes a temporary consumed by an upgrade or wall.
-    sim.slave_manager_hand_off(new_sid, rules, effects);
+    sim.slave_manager_hand_off(new_sid);
+    sim.apply_call_follow_ups(rules, effects);
     // Ares HouseClass_UnitFromFactory_Firewall (10014D50, hook 0x4FB257):
     // a firestorm wall section fills the gaps to the sections it links to.
     if rules.ares_form() {

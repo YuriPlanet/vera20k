@@ -1502,7 +1502,8 @@ impl Simulation {
         }
         self.reset_orders_to_guard(id, rules, frame_effects);
         if needs_engineer {
-            self.disable_returned_tech_building(id, rules);
+            self.disable_returned_tech_building(id);
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         true
     }

@@ -351,9 +351,8 @@ impl Simulation {
                 self.parasite_force_release(
                     eater,
                     crate::sim::combat::parasite::FORCED_RELEASE_SUPPRESSION_FRAMES,
-                    rules,
-                    context.effects(),
                 );
+                self.apply_call_follow_ups(rules, context.effects());
             }
         }
         self.dispatch_object_tag_event(id, 48, Some(id), None, context.reborrow());

@@ -14,6 +14,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::movement::ground_pose::{deck_surface_z, query_ground_height};
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::projectile::{ProjectileCoord, ProjectilePayload, ProjectileTarget};
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
 use crate::util::native_x87::NativeF64Bits;
 
@@ -89,7 +90,17 @@ impl Simulation {
             origin,
             velocity,
         ) {
-            admit_fired_bullet(self, rules, weapon, stable_id, bullet);
+            // Fire is this strike's last act: left for the world caller
+            // ([`CallFollowUp::AdmitBullet`]), which makes it right after this
+            // returns.
+            let weapon = self.interner.intern(&weapon.id);
+            self.substrate
+                .call_follow_ups
+                .push(CallFollowUp::AdmitBullet {
+                    weapon,
+                    bullet_id: stable_id,
+                    bullet,
+                });
         }
         true
     }

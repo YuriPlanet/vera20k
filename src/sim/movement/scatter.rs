@@ -30,6 +30,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
@@ -399,11 +400,14 @@ impl Simulation {
         let source = source.filter(|coord| *coord != super::foot_coordinate::NULL_COORD);
         match (entity.category(), source) {
             (EntityCategory::Unit, None) => {
-                self.unit_scatter_null(id, flags, rules, frame_effects);
+                self.unit_scatter_null(id, flags, rules);
+                self.apply_call_follow_ups(rules, frame_effects);
                 Ok(false)
             }
             (EntityCategory::Unit, Some(source)) => {
-                self.unit_scatter_from(id, source, flags, rules, frame_effects)?;
+                let scattered = self.unit_scatter_from(id, source, flags, rules);
+                self.apply_call_follow_ups(rules, frame_effects);
+                scattered?;
                 Ok(false)
             }
             (EntityCategory::Infantry, None) => {
@@ -437,13 +441,7 @@ impl Simulation {
     /// RNG, queues no mission and runs no Process. The setter
     /// ([`Simulation::set_unit_destination`]) reaches the Move_To of
     /// every retail Unit locomotor.
-    fn unit_scatter_null(
-        &mut self,
-        id: u64,
-        flags: ScatterFlags,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    fn unit_scatter_null(&mut self, id: u64, flags: ScatterFlags, rules: &RuleSet) {
         let Some(unit) = self.substrate.entities.get(id) else {
             return;
         };
@@ -472,13 +470,16 @@ impl Simulation {
             id,
             rules,
         ) {
-            self.set_unit_destination(
-                id,
-                NavTargetRef::cell(cell.0, cell.1),
-                rules,
-                true,
-                frame_effects,
-            );
+            // The setter is this scatter's last act: left for the world
+            // caller ([`CallFollowUp::UnitDestination`]), which makes it right
+            // after this returns.
+            self.substrate
+                .call_follow_ups
+                .push(CallFollowUp::UnitDestination {
+                    id,
+                    target: NavTargetRef::cell(cell.0, cell.1),
+                    clear_queue: true,
+                });
         }
     }
 
@@ -507,7 +508,6 @@ impl Simulation {
         source: DriveCoord,
         flags: ScatterFlags,
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
         let Some(unit) = self.substrate.entities.get(id) else {
             return Ok(());
@@ -574,13 +574,13 @@ impl Simulation {
                 crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Move),
             );
         }
-        self.set_unit_destination(
-            id,
-            NavTargetRef::cell(cell.0, cell.1),
-            rules,
-            true,
-            frame_effects,
-        );
+        self.substrate
+            .call_follow_ups
+            .push(CallFollowUp::UnitDestination {
+                id,
+                target: NavTargetRef::cell(cell.0, cell.1),
+                clear_queue: true,
+            });
         Ok(())
     }
 }
