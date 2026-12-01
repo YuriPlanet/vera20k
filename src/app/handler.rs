@@ -952,6 +952,17 @@ impl App {
         // The skirmish page's own box and pages answer BACK before the page's
         // Back, each as its own button does.
         if state.frontend.skirmish_shell_state.setups_browser.is_some() {
+            // A prompt takes BACK first: it is dismissed and the page stays.
+            let prompt_open = state
+                .frontend
+                .skirmish_shell_state
+                .setups_browser
+                .as_ref()
+                .is_some_and(|browser| browser.prompt.is_some());
+            if prompt_open {
+                Self::dismiss_skirmish_setups_prompt(state);
+                return true;
+            }
             // The saved setups page leaves on Escape (its Back).
             Self::handle_skirmish_setups_key(
                 &state.platform.window,
