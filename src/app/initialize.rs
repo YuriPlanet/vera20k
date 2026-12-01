@@ -8,7 +8,7 @@ use crate::app::frontend::startup_options::{RetailStartupOptions, ScreenSize};
 use crate::app::persistence::options_profile::{RetailOptionsLoad, RetailOptionsProfile};
 
 use super::{
-    ActiveEventLoop, App, AppState, Arc, AssetManager, BTreeMap, BasicSection, BatchRenderer,
+    ActiveEventLoop, App, AppState, Arc, AssetManager, BTreeMap, BasicSection,
     BitFont, GameConfig, GameScreen, GpuContext, HashMap, HouseRoster, Instant, PhysicalSize,
     PlatformState, RandomMapGenerationRetention, Result, SidebarChromeLayoutSpec, SidebarTab,
     StartupAudioDisposition, Window, WindowAttributes, frontend::startup_splash,
@@ -806,34 +806,17 @@ impl App {
         kratos_setting: crate::util::kratos_launch::KratosSetting,
         npatch_setting: crate::util::npatch_launch::NpatchSetting,
     ) -> Result<InitializationStep> {
-        let batch_renderer: BatchRenderer = BatchRenderer::new(&gpu);
-        let status_screen_fill = batch_renderer.create_texture(&gpu, &[255; 4], 1, 1);
-        let status_card_glow =
-            crate::app::frontend::status_screen::build_button_glow(&gpu, &batch_renderer);
-        let mut terrain_draw_renderer = crate::render::terrain_draw::TerrainDrawRenderer::new(
-            &gpu.device,
-            &gpu.queue,
-            gpu.surface_format,
-            &batch_renderer,
-        );
-        terrain_draw_renderer.generate_ion_blast_frames(&gpu.device, &gpu.queue);
-        terrain_draw_renderer.set_gpu_timer(gpu.timer.clone());
-        if gpu.shared_memory_graphics() {
-            terrain_draw_renderer.set_passes_per_submission(
-                crate::render::terrain_draw::SHARED_MEMORY_PASSES_PER_SUBMISSION,
-            );
-        }
-        let combat_light_renderer = crate::render::combat_light::CombatLightRenderer::new(&gpu);
-        let performance_overlay =
-            crate::app::diagnostics::performance_overlay::PerformanceOverlay::new(
-                &gpu,
-                &batch_renderer,
-            );
-        let window_ui =
-            crate::app::presentation::window_ui::WindowUi::new(&gpu.device, &batch_renderer);
-        let depth_view: wgpu::TextureView = gpu.create_depth_texture();
-        let shell_surface_presenter =
-            crate::render::shell_surface_present::ShellSurfacePresenter::new(&gpu)?;
+        let crate::app::renderer_state::RendererParts {
+            batch_renderer,
+            status_screen_fill,
+            status_card_glow,
+            terrain_draw_renderer,
+            combat_light_renderer,
+            performance_overlay,
+            window_ui,
+            depth_view,
+            shell_surface_presenter,
+        } = crate::app::renderer_state::RendererParts::new(&gpu)?;
         let input_delay_ticks: u64 = game_config
             .as_ref()
             .map(|cfg| u64::from(cfg.gameplay.input_delay_ticks))
@@ -1552,40 +1535,22 @@ impl App {
                 finished_game_count: 0,
                 shell_route: Default::default(),
             },
-            renderer: crate::app::renderer_state::RendererState {
+            renderer: crate::app::renderer_state::RendererState::assemble(
                 gpu,
-                batch_renderer,
-                performance_overlay,
-                combat_light_renderer,
-                screen_presentation:
-                    crate::render::screen_presentation::ScreenPresentationPass::new(),
-                terrain_draw_renderer,
-                pass_log: Default::default(),
-                instance_pool: crate::render::batch::InstanceBufferPool::new(),
-                depth_view,
-                shell_surface_presenter,
-                upscale_pass: None,
-                sidebar_surface: None,
-                in_game_shell_surface: None,
-                status_screen_fill,
-                status_card_glow,
+                crate::app::renderer_state::RendererParts {
+                    batch_renderer,
+                    status_screen_fill,
+                    status_card_glow,
+                    terrain_draw_renderer,
+                    combat_light_renderer,
+                    performance_overlay,
+                    window_ui,
+                    depth_view,
+                    shell_surface_presenter,
+                },
                 bit_font,
-                window_ui,
                 outcome_banner_art,
-                vxl_pose_frame_cache: std::cell::RefCell::new(Default::default()),
-                model_frame: Default::default(),
-                retail_screenshot_frame_cache: Default::default(),
-                terrain_picture: Default::default(),
-                native_z_seed: Default::default(),
-                hd_voxels_seen: false,
-                hd_art_zoom_pending: true,
-                #[cfg(feature = "video")]
-                video_hide_ui: false,
-                #[cfg(feature = "video")]
-                video_hide_cursor: false,
-                #[cfg(feature = "video")]
-                video_audio_clock_ms: None,
-            },
+            ),
             process_assets,
             audio: startup_audio_runtime,
             persistence: crate::app::persistence::PersistenceState::new(options_profile),

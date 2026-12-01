@@ -799,6 +799,15 @@ impl GpuContext {
         lost_device()
     }
 
+    /// The window the canvas belongs to, for the device that replaces a
+    /// lost WebGL context (`App::recover_graphics`).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn window(&self) -> Arc<Window> {
+        self.window
+            .clone()
+            .expect("a browser context draws on its canvas's window")
+    }
+
     /// What happened once the browser has lost the canvas's WebGL context
     /// (`web::graphics_loss`); `None` while it works.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]

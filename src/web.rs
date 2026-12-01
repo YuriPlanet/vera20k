@@ -91,6 +91,13 @@ fn emit_lifecycle(event: Option<serde_json::Value>) {
     }
 }
 
+/// The graphics could not be built again after the browser lost the WebGL
+/// context (`App::recover_graphics`): the host reloads the page and returns
+/// to the match. The engine keeps its match, undrawn, until then.
+pub(crate) fn graphics_lost(reason: &str) {
+    emit_lifecycle(Some(serde_json::json!({ "type": "graphics-lost", "error": reason })));
+}
+
 pub(crate) fn match_started() {
     LIFECYCLE.with(|slot| slot.borrow_mut().match_started());
 }
