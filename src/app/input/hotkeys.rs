@@ -51,10 +51,11 @@ const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 16] = [
 ];
 
 /// The keys the console pad sends for its chords. Retail binds none of F13–F24,
-/// so each of these means exactly one command whether or not the player has
-/// assigned that command a key of his own — which is what a fixed controller
-/// layout needs, and why they stay out of the keyboard file and out of Options.
-const PAD_CHORD_KEYS: [(u16, HotkeyCommand); 12] = [
+/// Insert, Pause, Scroll Lock or Num Lock, so each of these means exactly one
+/// command whether or not the player has assigned that command a key of his own
+/// — which is what a fixed controller layout needs, and why they stay out of
+/// the keyboard file and out of Options.
+const PAD_CHORD_KEYS: [(u16, HotkeyCommand); 16] = [
     (0x7c, HotkeyCommand::ToggleSell),
     (0x7d, HotkeyCommand::ToggleRepair),
     (0x7e, HotkeyCommand::ScatterObject),
@@ -67,6 +68,11 @@ const PAD_CHORD_KEYS: [(u16, HotkeyCommand); 12] = [
     (0x85, HotkeyCommand::TeamSelect(2)),
     (0x86, HotkeyCommand::TeamSelect(3)),
     (0x87, HotkeyCommand::TeamSelect(4)),
+    // The D-pad: the command bar's buttons 3 to 6, in its own order.
+    (0x2d, HotkeyCommand::TypeSelect),     // Insert holds Type Select.
+    (0x13, HotkeyCommand::DeployObject),   // Pause holds Deploy.
+    (0x91, HotkeyCommand::GuardObject),    // Scroll Lock holds Guard.
+    (0x90, HotkeyCommand::PlanningMode),   // Num Lock holds Planning Mode.
 ];
 
 fn pad_chord_command(virtual_key: u16) -> Option<HotkeyCommand> {
@@ -908,6 +914,9 @@ fn named_virtual_key(key: NamedKey) -> Option<u16> {
         NamedKey::F23 => 0x86,
         NamedKey::F24 => 0x87,
         NamedKey::NumLock => 0x90,
+        // The D-pad's Guard: retail binds Scroll Lock to nothing, and no
+        // other key here can carry it.
+        NamedKey::ScrollLock => 0x91,
         _ => return None,
     })
 }

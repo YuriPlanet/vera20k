@@ -496,10 +496,10 @@ impl Input {
             merge(7, 224); // R: Ctrl, for the click's force fire and force move.
             merge(10, 41); // Plus: Escape.
             merge(11, 67); // Minus: F10.
-            merge(12, 10); // D-pad Left: Guard (G).
-            merge(13, 30); // D-pad Up: Team 1.
-            merge(14, 29); // D-pad Right: Planning Mode (Z), held until release.
-            merge(15, 31); // D-pad Down: Team 2.
+            merge(12, 73); // D-pad Left: Type Select (Insert's own identity).
+            merge(13, 72); // D-pad Up: Deploy.
+            merge(14, 71); // D-pad Right: Guard.
+            merge(15, 83); // D-pad Down: Planning Mode, held until release.
             if pad_zl {
                 // A, B, X, Y create teams 1-4 (F17-F20).
                 merge(0, 108);
@@ -1337,16 +1337,16 @@ mod tests {
     }
 
     #[test]
-    fn dpad_sends_team_guard_and_planning_keys_with_matching_releases() {
+    fn dpad_sends_type_select_deploy_guard_and_planning_keys() {
         DEVICES.with(|d| *d.borrow_mut() = Devices::default());
         let event_loop = EventLoop::<()>::new(&mut PlatformSpecificEventLoopAttributes).unwrap();
         let shared = &event_loop.active.p.shared;
         let mut input = Input::new();
         for (mask, key) in [
-            (1 << 13, KeyCode::Digit1),
-            (1 << 15, KeyCode::Digit2),
-            (1 << 12, KeyCode::KeyG),
-            (1 << 14, KeyCode::KeyZ),
+            (1 << 12, KeyCode::Insert),
+            (1 << 13, KeyCode::Pause),
+            (1 << 14, KeyCode::ScrollLock),
+            (1 << 15, KeyCode::NumLock),
         ] {
             for (held, expected) in [
                 (mask, Some(ElementState::Pressed)),
@@ -1373,12 +1373,12 @@ mod tests {
     }
 
     #[test]
-    fn r_and_dpad_deliver_ctrl_before_the_team_number() {
+    fn r_and_dpad_deliver_ctrl_before_the_command_key() {
         DEVICES.with(|d| *d.borrow_mut() = Devices::default());
         let event_loop = EventLoop::<()>::new(&mut PlatformSpecificEventLoopAttributes).unwrap();
         let shared = &event_loop.active.p.shared;
         let mut input = Input::new();
-        for (mask, key) in [(1 << 13, KeyCode::Digit1), (1 << 15, KeyCode::Digit2)] {
+        for (mask, key) in [(1 << 13, KeyCode::Pause), (1 << 15, KeyCode::NumLock)] {
             DEVICES.with(|d| d.borrow_mut().held = (1 << 7) | mask);
             let events = input.poll(shared);
             assert!(
