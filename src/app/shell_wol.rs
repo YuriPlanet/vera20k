@@ -50,6 +50,8 @@ pub(crate) use live_service::{
     local_choices_agreed, online_cleanup_pending, online_match_id, relay_pass_lapsed,
 };
 pub(crate) use login::{account_form_layout, login_layout, status_key as login_status_key};
+/// Android: BACK on the lobby's Create Game or password box.
+pub(crate) use lobby::cancel_popup;
 pub(crate) use service::{
     NET_STATUS_LOST, SERVER_STATUS_READY, WolApiStatus, WolHighScoreRecord, WolLadderRecord,
     WolLoginAccepted, WolMatch, WolProvider, WolServer, WolServerList, WolServiceEvent,

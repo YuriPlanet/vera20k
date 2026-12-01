@@ -1220,6 +1220,11 @@ impl App {
                 }
             }
             ScreenPage::Wol => {
+                // The lobby's Create Game and password boxes take BACK as their
+                // Cancel; the lobby page itself uses its Escape.
+                if crate::app::shell_wol::cancel_popup(state) {
+                    return;
+                }
                 Self::handle_wol_key(state, Some(KeyCode::Escape), true, None)
             }
             // The two screens whose Back is their Escape: a movie skips and the

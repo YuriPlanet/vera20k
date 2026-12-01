@@ -2850,6 +2850,37 @@ fn answer_resolution(
     }
 }
 
+/// Android: BACK on a lobby popup, which is its Cancel: the Create Game box
+/// returns to the lobby and a password prompt abandons the join.
+pub(crate) fn cancel_popup(state: &mut AppState) -> bool {
+    let Some((covered, joining)) = lobby(state.frontend.wol.as_ref())
+        .map(|lobby| (lobby.covered, lobby.joining.is_some()))
+    else {
+        return false;
+    };
+    if !covered {
+        return false;
+    }
+    let action = if joining {
+        WolPopupAction::PasswordCancelled
+    } else {
+        WolPopupAction::CreateCancelled
+    };
+    let step = popup_action(
+        &mut state.frontend,
+        &state.platform,
+        &mut state.match_state,
+        &state.process_assets,
+        &state.renderer,
+        &state.persistence.options_profile,
+        action,
+    );
+    if let Some(step) = step {
+        App::apply_step(state, step);
+    }
+    true
+}
+
 /// A popup's result; a password join's slide is the returned step.
 #[must_use]
 fn popup_action(
