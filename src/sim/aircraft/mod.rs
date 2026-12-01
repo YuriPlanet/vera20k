@@ -288,7 +288,16 @@ pub(crate) fn dispatch_mission(
             crate::sim::transport_unload::mission_unload(sim, id, rules, registry, &mut ctx.effects)
         }
         Some(MissionType::ParadropApproach) => {
-            paradrop_mission::approach(sim, id, rules, &mut ctx.effects)
+            let delay = paradrop_mission::approach(
+                &mut sim.substrate,
+                &sim.terrain_objects,
+                &sim.projectiles,
+                sim.resolved_terrain.as_ref(),
+                id,
+                rules,
+            );
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
+            delay
         }
         Some(MissionType::ParadropOverfly) => {
             paradrop_mission::overfly(sim, id, rules, &mut ctx.effects)

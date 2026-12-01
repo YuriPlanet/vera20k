@@ -21,6 +21,8 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::movement::DestinationTiming;
 use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::slave_manager::reset_live_slaves;
+use crate::sim::world::lifecycle::logic_objects::register_open_topped_passenger;
 use crate::sim::world::sim_combat_commit::receive_own_health_c4;
 use crate::sim::world::techno_ai::building_hit_retaliation;
 use crate::sim::world::world_commands::techno_select_voice;
@@ -183,9 +185,11 @@ impl Simulation {
 /// read-only preflight answers at the call ([`CallFollowUp::Target`],
 /// [`CallFollowUp::Destination`]); and the other class calls a callee
 /// makes as its last act without reading their answer: a scatter, an idle
-/// entry, a destination, a Stun, a Limbo, a slave reset, a (de)activation,
-/// a bullet's Fire, a parasite's exit, a captive's Guard, a building's
-/// stuff and a lifted object's release. Every function holding the world applies them
+/// entry, a destination, an aircraft's queued mission, a mission state, a
+/// Stun, a Limbo, a slave reset, a (de)activation, a house's tech recheck,
+/// a bullet's Fire, a parasite's exit, a Guard reset, an open-topped
+/// rider's logic entry, a building's stuff and a lifted object's release.
+/// A callee that leaves two keeps their native order. Every function holding the world applies them
 /// right after its call into such a chain returns
 /// ([`Simulation::apply_call_follow_ups`]), before it reads the owner
 /// again: a unit its stop destroys is dead when the caller looks.
@@ -225,12 +229,22 @@ pub(crate) enum CallFollowUp {
     /// defenses ([`Simulation::receive_own_health_c4`]), then the stop's
     /// write on the owner's locomotor, if it still has one.
     SelfDestruct { id: u64, then: SelfDestructTail },
-    /// Fly's re-target (`0x004CD0F7`, `0x004CD124`) through the aircraft's
-    /// class setter (vt+0x480, [`Simulation::assign_aircraft_destination`]),
-    /// for an owner still stored.
+    /// The aircraft's class setter (vt+0x480,
+    /// [`Simulation::assign_aircraft_destination`]) its callee made on `id`
+    /// as its last act, for an owner still stored: Fly's re-target
+    /// (`0x004CD0F7`, `0x004CD124`), Paradrop's Approach.
     AircraftDestination {
         id: u64,
         target: Option<NavTargetRef>,
+    },
+    /// `Queue_Mission(mission, 0)` (vt+0x1E8,
+    /// [`crate::sim::aircraft::queue_mission`]) of the aircraft `id`, which
+    /// its callee made after the destination its note before this one sets,
+    /// as its last act: Paradrop's Approach queues Retreat after
+    /// `Assign_Destination(NULL)` (`0x004158ED..0x00415901`).
+    AircraftMission {
+        id: u64,
+        mission: crate::sim::mission::MissionType,
     },
     /// The rest of Foot's null destination after its stop
     /// ([`crate::sim::movement::navcom::foot_null_destination`]): NavCom cleared again
@@ -306,6 +320,10 @@ pub(crate) enum CallFollowUp {
     /// [`crate::sim::world::enter_idle_mode`]) its callee made on `id` as its
     /// last act, whose answer it did not read.
     Idle { id: u64 },
+    /// The mission handler's state (`Mission+0xBC`) its callee set on `id`
+    /// after the note before this one, as its last act: Patrol's idle exit
+    /// sets 3 after Enter_Idle_Mode, which can Commence a new mission.
+    MissionState { id: u64, state: u32 },
     /// `Assign_Destination(NULL)` (vtable `+0x480`,
     /// [`assign_null_destination`]) its callee made on `id` as its last act.
     NullDestination { id: u64 },
@@ -313,7 +331,7 @@ pub(crate) enum CallFollowUp {
     /// sinking start made on `id` as its last act.
     Stun { id: u64 },
     /// `SlaveManagerClass`'s reset of every live slave to Guard
-    /// (`Simulation::reset_live_slaves`), which a manager state change
+    /// ([`reset_live_slaves`]), which a manager state change
     /// (`0x006B0C80`, `0x006B0CC0`, `0x006B0D10`) made on `master`'s manager
     /// as its last act.
     ResetSlaves { master: u64 },
@@ -325,8 +343,14 @@ pub(crate) enum CallFollowUp {
     /// callee made on `id` as its last act.
     Deactivate { id: u64 },
     /// `TechnoClass::Reactivate` ([`Simulation::techno_reactivate`]) its
-    /// callee made on `id` as its last act.
+    /// callee made on `id` as its last act, or before the tech recheck it
+    /// then requests ([`CallFollowUp::TechRecheck`]).
     Reactivate { id: u64 },
+    /// The tech-tree recheck (House `+0x1FC`,
+    /// [`HouseState::request_tech_recheck`](crate::sim::house_state::HouseState::request_tech_recheck))
+    /// Ares's EMP recovery (`1004B528..575`) requests from `house` after
+    /// its Reactivate, as its last act.
+    TechRecheck { house: InternedId },
     /// Unit's destination setter (vt+0x480, `0x00741970`,
     /// [`Simulation::set_unit_destination`]) a Unit scatter made on `id` as
     /// its last act, whose answer it did not read.
@@ -347,9 +371,17 @@ pub(crate) enum CallFollowUp {
     /// `ParasiteClass::ExitUnit` ([`Simulation::parasite_exit_unit`]) a
     /// forced release made on `owner`'s parasite as its last act.
     ParasiteExit { owner: u64 },
-    /// The captive's orders reset to Guard (vt+0x3D0,
-    /// [`Simulation::reset_orders_to_guard`]) a capture made as its last act.
+    /// Orders reset to Guard (vt+0x3D0, [`Simulation::reset_orders_to_guard`])
+    /// its callee made on `id` as its last act: a capture's captive, a slave
+    /// manager's slaves ([`reset_live_slaves`]), an open-topped rider before
+    /// it joins the logic order ([`CallFollowUp::OpenToppedLogic`]).
     GuardOrders { id: u64 },
+    /// `LogicClass::AddObject(rider, false)` (`0x0055BAA0`,
+    /// [`register_open_topped_passenger`]) that SetInOpenTransport
+    /// (`0x00710470`) makes at `0x00710492` on the open-topped rider `id`
+    /// after its Guard reset, as its last act: the rider's AI stays in the
+    /// logic order.
+    OpenToppedLogic { id: u64 },
     /// A building's stuff switched on or off
     /// ([`Simulation::set_building_stuff_enabled`]) as its callee's last act:
     /// off for a returned tech building (`DisableStuff @ 0x00452480`, Ares
@@ -617,6 +649,9 @@ impl Simulation {
                         self.assign_aircraft_destination(id, target, rules, frame_effects);
                     }
                 }
+                CallFollowUp::AircraftMission { id, mission } => {
+                    crate::sim::aircraft::queue_mission(&mut self.substrate, id, mission);
+                }
                 CallFollowUp::FootNullTail { id } => {
                     let timing = DestinationTiming::from_rules(self.session.binary_frame(), rules);
                     if let Some(entity) = self.substrate.entities.get_mut(id) {
@@ -731,6 +766,11 @@ impl Simulation {
                         frame_effects,
                     );
                 }
+                CallFollowUp::MissionState { id, state } => {
+                    if let Some(entity) = self.substrate.entities.get_mut(id) {
+                        entity.mission.set_handler_state(state);
+                    }
+                }
                 CallFollowUp::NullDestination { id } => {
                     assign_null_destination(
                         self.playfield_bounds(),
@@ -767,7 +807,7 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::ResetSlaves { master } => {
-                    self.reset_live_slaves(master, rules, frame_effects);
+                    reset_live_slaves(&mut self.substrate, master);
                 }
                 CallFollowUp::Limbo { id } => {
                     let _ = self.techno_limbo_with_context(
@@ -777,6 +817,11 @@ impl Simulation {
                 }
                 CallFollowUp::Deactivate { id } => self.techno_deactivate(id, rules, frame_effects),
                 CallFollowUp::Reactivate { id } => self.techno_reactivate(id, rules, frame_effects),
+                CallFollowUp::TechRecheck { house } => {
+                    if let Some(house) = self.houses.get_mut(&house) {
+                        house.request_tech_recheck();
+                    }
+                }
                 CallFollowUp::UnitDestination {
                     id,
                     target,
@@ -802,6 +847,17 @@ impl Simulation {
                 }
                 CallFollowUp::GuardOrders { id } => {
                     self.reset_orders_to_guard(id, rules, frame_effects);
+                }
+                CallFollowUp::OpenToppedLogic { id } => {
+                    register_open_topped_passenger(
+                        &mut self.substrate,
+                        &mut self.terrain_objects,
+                        &mut self.lifecycle_test_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        self.smudge_grid.as_ref(),
+                        id,
+                    );
                 }
                 CallFollowUp::BuildingStuff { id, enabled } => {
                     self.set_building_stuff_enabled(id, enabled, rules);

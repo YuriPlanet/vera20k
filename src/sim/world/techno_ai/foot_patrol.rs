@@ -37,6 +37,8 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
+use crate::sim::world::CallFollowUp;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::techno_ai::target_scan::greatest_threat_represented;
@@ -245,7 +247,9 @@ pub(super) fn mission_patrol(
                 if actor.navigation.nav_com().is_none()
                     || crate::sim::movement::motion_query::is_moving(actor) != Some(true)
                 {
-                    return idle(sim, id, rules, ctx);
+                    let delay = idle(&mut sim.substrate.call_follow_ups, id);
+                    sim.apply_call_follow_ups(rules, &mut ctx.effects);
+                    return delay;
                 }
             }
         }
@@ -415,7 +419,9 @@ pub(super) fn mission_patrol(
             let _ = sim.assign_target_represented(id, None, rules, &mut ctx.effects);
             let Some(archive) = sim.substrate.entities.get(id).unwrap().archive_target() else {
                 set_state(&mut sim.substrate.entities, id, 0);
-                return idle(sim, id, rules, ctx);
+                let delay = idle(&mut sim.substrate.call_follow_ups, id);
+                sim.apply_call_follow_ups(rules, &mut ctx.effects);
+                return delay;
             };
             let current = object_navigation_cell_identity(
                 &sim.substrate.entities,
@@ -570,7 +576,9 @@ pub(super) fn mission_patrol(
                 let _ = sim.assign_target_represented(id, None, rules, &mut ctx.effects);
                 let Some(archive) = sim.substrate.entities.get(id).unwrap().archive_target() else {
                     set_state(&mut sim.substrate.entities, id, 0);
-                    return idle(sim, id, rules, ctx);
+                    let delay = idle(&mut sim.substrate.call_follow_ups, id);
+                    sim.apply_call_follow_ups(rules, &mut ctx.effects);
+                    return delay;
                 };
                 let _ = sim.assign_destination_represented(
                     id,
@@ -1041,9 +1049,13 @@ fn set_state(entities: &mut EntityStore, id: u64, state: u32) {
         .set_handler_state(state);
 }
 
-fn idle(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut ObjectAiCtx<'_>) -> i32 {
-    crate::sim::world::enter_idle_mode(sim, id, rules, ctx.overlay_registry, &mut ctx.effects);
-    set_state(&mut sim.substrate.entities, id, 3);
+/// Enter_Idle_Mode, then state 3 on whatever mission it leaves, left for
+/// the world caller in that order ([`CallFollowUp::Idle`],
+/// [`CallFollowUp::MissionState`]).
+fn idle(call_follow_ups: &mut CallFollowUps, id: u64) -> i32 {
+    let notes = &mut *call_follow_ups;
+    notes.idle(id);
+    notes.push(CallFollowUp::MissionState { id, state: 3 });
     1
 }
 

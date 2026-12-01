@@ -68,6 +68,7 @@ pub(crate) use emp::ares_cell_spread_items;
 pub(crate) use emp::ares_cell_spread_technos;
 pub(crate) use emp::copy_ares_emp_to_undeployed;
 pub(crate) use emp::recover_ares_emp_foot_mission;
+pub(crate) use emp::update_ares_emp_operability;
 pub(crate) use type_conversion::store_techno_type;
 
 /// Constructor state captured while a generated-map Techno still owns the

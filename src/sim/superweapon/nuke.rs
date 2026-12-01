@@ -874,8 +874,9 @@ fn drop_payload(
     ) else {
         return false;
     };
+    // The bullet carries its superweapon type (BulletExt NukeSW) into its
+    // Fire, which stores it.
+    let bullet = bullet.with_ares_nuke_sw(Some(sw_type_id));
     crate::sim::combat::admit_fired_bullet(sim, rules, weapon, bullet_id, bullet);
-    sim.projectiles
-        .set_ares_nuke_sw(bullet_id, Some(sw_type_id));
     true
 }

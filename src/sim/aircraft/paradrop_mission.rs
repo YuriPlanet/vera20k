@@ -25,10 +25,15 @@
 //!   sim/mission, sim/world.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::mission::MissionType;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 
 /// Every Approach visit's return (`0x00415907`, `0x00415925`, `0x00415956`).
@@ -46,35 +51,49 @@ const OVERFLY_FRAMES: i32 = 5;
 ///   (`ObjectClass::Distance_To @ 0x005F6440`, a signed `JG` at
 ///   `0x00415940`): Overfly queued and one pass taken (`0x00415942..
 ///   0x00415950`).
+///
+/// The destination, and the Retreat after it, are left for the world caller
+/// ([`CallFollowUp::AircraftDestination`], [`CallFollowUp::AircraftMission`]).
 pub(super) fn approach(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    terrain_objects: &TerrainObjectStore,
+    projectiles: &ProjectileStore,
+    terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
 ) -> i32 {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = substrate.entities.get(id) else {
         return APPROACH_FRAMES;
     };
     match entity.attack_target.target() {
         None => {
-            sim.assign_aircraft_destination(id, None, rules, frame_effects);
-            super::queue_mission(&mut sim.substrate, id, MissionType::Retreat);
+            let notes = &mut substrate.call_follow_ups;
+            notes.push(CallFollowUp::AircraftDestination { id, target: None });
+            notes.push(CallFollowUp::AircraftMission {
+                id,
+                mission: MissionType::Retreat,
+            });
         }
-        Some(target) if super::nav_com_absent(&sim.substrate.entities, id) => {
-            sim.assign_aircraft_destination(id, Some(target.into()), rules, frame_effects);
+        Some(target) if super::nav_com_absent(&substrate.entities, id) => {
+            substrate
+                .call_follow_ups
+                .push(CallFollowUp::AircraftDestination {
+                    id,
+                    target: Some(target.into()),
+                });
         }
         Some(target) => {
             if super::target_distance(
-                &sim.substrate.entities,
-                &sim.terrain_objects,
-                &sim.projectiles,
-                sim.resolved_terrain.as_ref(),
+                &substrate.entities,
+                terrain_objects,
+                projectiles,
+                terrain,
                 id,
                 Some(target),
             ) <= rules.general.paradrop_radius
             {
-                super::queue_mission(&mut sim.substrate, id, MissionType::ParadropOverfly);
-                if let Some(entity) = sim.substrate.entities.get_mut(id) {
+                super::queue_mission(&mut *substrate, id, MissionType::ParadropOverfly);
+                if let Some(entity) = substrate.entities.get_mut(id) {
                     entity.mission_leaf.take_paradrop_pass();
                 }
             }

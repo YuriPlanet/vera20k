@@ -117,7 +117,8 @@ impl Simulation {
     /// cleared (`0x0070F871`), then `Assign_Mission(Guard)` (`0x0070F87B`).
     /// Callers include the capture reset (`0x00471EA5`), the slave manager
     /// (the deploy hand-off `0x006B0D10` and the release `0x006B0BC5`) and
-    /// SetInOpenTransport (`0x00710484`, [`Self::enter_open_topped`]).
+    /// SetInOpenTransport (`0x00710484`, which leaves it as
+    /// [`CallFollowUp::GuardOrders`](crate::sim::world::CallFollowUp::GuardOrders)).
     pub(crate) fn reset_orders_to_guard(
         &mut self,
         id: u64,

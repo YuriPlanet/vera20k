@@ -101,6 +101,8 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::vision::FogState;
+use crate::sim::world::CallFollowUp;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
@@ -601,7 +603,7 @@ impl Simulation {
 
     /// Ares conductAbduction's tail (10054A80), after its Limbo: the
     /// abductee's Transporter (`+0x11C`) is the abductor, an allied rider of
-    /// an `OpenTopped=` abductor enters it ([`Self::enter_open_topped`],
+    /// an `OpenTopped=` abductor enters it ([`enter_open_topped`],
     /// through the DLL's thunk 10044880 at 10054FB1), then AddPassenger
     /// (vt+0x394). CreateInitialPayload's Foot arm (10043C10,
     /// `sim::ares_transports`) takes the same steps with
@@ -624,7 +626,8 @@ impl Simulation {
             });
         }
         if rider {
-            let _ = self.enter_open_topped(passenger, context.rules(), context.effects());
+            enter_open_topped(&mut self.substrate.call_follow_ups, passenger);
+            self.apply_call_follow_ups(context.rules(), context.effects());
         }
         self.add_passenger_voiced(carrier, &[(passenger, size)], voices, context)
     }
@@ -647,26 +650,31 @@ impl Simulation {
             });
         }
         if open_topped {
-            let registered = self.enter_open_topped(passenger, rules, effects);
-            debug_assert!(registered, "accepted open-topped passenger remains active");
+            enter_open_topped(&mut self.substrate.call_follow_ups, passenger);
+            self.apply_call_follow_ups(rules, effects);
+            debug_assert!(
+                self.substrate
+                    .entities
+                    .get(passenger)
+                    .is_some_and(|rider| rider.seldom.in_logic_vector.is_member()),
+                "accepted open-topped passenger remains active"
+            );
         }
     }
+}
 
-    /// TechnoClass::SetInOpenTransport (`0x00710470`, Ares' EnteredOpenTopped)
-    /// for a rider whose carrier link already marks it open-topped (`+0x82`,
-    /// `0x0071047D`): ResetOrdersToGuard (vt+0x3D0, `0x00710484`), then
-    /// LogicClass::AddObject(rider, false) (`0x00710492`), so its AI stays in
-    /// the logic order. Answers whether the rider is in that order.
-    fn enter_open_topped(
-        &mut self,
-        passenger: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        self.reset_orders_to_guard(passenger, rules, effects);
-        self.register_open_topped_passenger(passenger)
-    }
+/// TechnoClass::SetInOpenTransport (`0x00710470`, Ares' EnteredOpenTopped)
+/// for a rider whose carrier link already marks it open-topped (`+0x82`,
+/// `0x0071047D`): ResetOrdersToGuard (vt+0x3D0, `0x00710484`), then
+/// LogicClass::AddObject(rider, false) (`0x00710492`), so its AI stays in
+/// the logic order. Both are left for the world caller, in that order
+/// ([`CallFollowUp::GuardOrders`], [`CallFollowUp::OpenToppedLogic`]).
+fn enter_open_topped(call_follow_ups: &mut CallFollowUps, passenger: u64) {
+    call_follow_ups.push(CallFollowUp::GuardOrders { id: passenger });
+    call_follow_ups.push(CallFollowUp::OpenToppedLogic { id: passenger });
+}
 
+impl Simulation {
     /// CargoClass::AddPassenger4733A0: Limbo the supplied head, then attach
     /// its existing member chain without count/size admission. The caller
     /// owns transport/rider policy; this native leaf does not write +11C or

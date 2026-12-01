@@ -2698,7 +2698,20 @@ fn run_special_detonation_arm(
                 );
             }
         }
-        SpecialDetonationAction::NukeMaker => nuke_maker(world, rules, detonation),
+        SpecialDetonationAction::NukeMaker => {
+            nuke_maker(
+                &mut world.substrate,
+                &mut world.interner,
+                &world.terrain_objects,
+                &mut world.native_unique_ids,
+                &world.projectiles,
+                world.resolved_terrain.as_ref(),
+                &world.shared_cell_dummy,
+                rules,
+                detonation,
+            );
+            world.apply_call_follow_ups(rules, effects);
+        }
         SpecialDetonationAction::MakesDisguise => {
             // 0x00469A03..0x00469A2A: no bullet Owner (+0xB0) -> nothing;
             // otherwise Owner->DisguiseAs(Target) through vt+0x46C.
@@ -2778,20 +2791,29 @@ fn run_special_detonation_arm(
 /// drops nothing then.
 ///
 /// [`missile_launch_velocity`]: crate::sim::projectile::launch::missile_launch_velocity
-fn nuke_maker(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDetonation) {
+fn nuke_maker(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    projectiles: &ProjectileStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    rules: &RuleSet,
+    detonation: &ProjectileDetonation,
+) {
     /// `[0x007E4900]` = -1.0.
     const FALL_SCALE: NativeF64Bits = NativeF64Bits::from_bits(0xbff0_0000_0000_0000);
-    let terrain = world.resolved_terrain.as_ref();
+    let terrain = resolved_terrain;
     let target_coords = match detonation.target {
         ProjectileTarget::Entity(id) => object_get_coords(
-            &world.substrate.entities,
-            &world.substrate.voxel_anims,
-            &world.terrain_objects,
-            world.resolved_terrain.as_ref(),
+            &substrate.entities,
+            &substrate.voxel_anims,
+            &*terrain_objects,
+            resolved_terrain,
             id,
         ),
-        ProjectileTarget::Terrain(id) => world
-            .terrain_objects
+        ProjectileTarget::Terrain(id) => terrain_objects
             .objects()
             .get(&id)
             .map(|tree| tree.world_coord()),
@@ -2799,14 +2821,14 @@ fn nuke_maker(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
             Some(crate::sim::projectile::cell_ground_coord(terrain, rx, ry))
         }
         ProjectileTarget::DummyCell => Some(crate::sim::projectile::dummy_cell_ground_coord(
-            &effective_shared_cell_dummy(world.resolved_terrain.as_ref(), &world.shared_cell_dummy),
+            &effective_shared_cell_dummy(resolved_terrain, shared_cell_dummy),
         )),
         ProjectileTarget::None => None,
     };
     let altitude = detonation
         .payload
         .installed_weapon()
-        .and_then(|weapon| world.interner.weapon_type(weapon, rules))
+        .and_then(|weapon| interner.weapon_type(weapon, rules))
         .and_then(|weapon| rules.weapon_projectile(weapon))
         .map_or(0, |projectile| projectile.detonation_altitude);
     let weapon = rules.weapon(NUKE_PAYLOAD_WEAPON);
@@ -2816,14 +2838,13 @@ fn nuke_maker(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
     // type's `Nuke.Payload` (its speed and BulletType) with its GetDamage
     // and GetWarhead; without a payload it logs and keeps NukePayload.
     let nuke_sw = rules.ares().then(|| {
-        world
-            .projectiles
+        projectiles
             .get(detonation.projectile_id)
             .and_then(|bullet| bullet.ares_nuke_sw())
     });
     let (weapon, warhead, damage) = match nuke_sw
         .flatten()
-        .and_then(|sw| rules.super_weapon(world.interner.resolve(sw)))
+        .and_then(|sw| rules.super_weapon(interner.resolve(sw)))
         .and_then(|sw| crate::sim::superweapon::nuke::ares_payload_hit(rules, sw))
     {
         Some((payload, payload_warhead, payload_damage)) => {
@@ -2841,25 +2862,25 @@ fn nuke_maker(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
     );
     let ground = crate::sim::projectile::cell_ground_coord(terrain, rx, ry);
     let origin = ProjectileCoord::new(ground.x, ground.y, ground.z.wrapping_add(altitude));
-    let bullet_id = world.substrate.allocate_stable_id();
-    let native_unique_id = next_native_runtime_id(&mut world.native_unique_ids);
+    let bullet_id = substrate.allocate_stable_id();
+    let native_unique_id = next_native_runtime_id(&mut *native_unique_ids_slot);
     let velocity = crate::sim::projectile::launch::missile_launch_velocity(FALL_SCALE);
     let payload = ProjectilePayload::new(
         damage,
-        world.interner.intern(&warhead.id),
+        interner.intern(&warhead.id),
         weapon
             .projectile
             .as_deref()
-            .map(|name| world.interner.intern(name)),
+            .map(|name| interner.intern(name)),
         true,
     )
-    .with_installed_weapon(Some(world.interner.intern(&weapon.id)));
+    .with_installed_weapon(Some(interner.intern(&weapon.id)));
     if let Some(bullet) = super::FiredBullet::launched(
-        &world.substrate.entities,
-        &world.interner,
-        &world.terrain_objects,
-        world.resolved_terrain.as_ref(),
-        &world.shared_cell_dummy,
+        &substrate.entities,
+        &*interner,
+        &*terrain_objects,
+        resolved_terrain,
+        shared_cell_dummy,
         rules,
         native_unique_id,
         detonation.source_id,
@@ -2869,11 +2890,12 @@ fn nuke_maker(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
         origin,
         velocity,
     ) {
-        super::admit_fired_bullet(world, rules, weapon, bullet_id, bullet);
-    }
-    // Hook 46B423 (10036930): the falling nuke keeps the superweapon type.
-    if let Some(nuke_sw) = nuke_sw {
-        world.projectiles.set_ares_nuke_sw(bullet_id, nuke_sw);
+        // Hook 46B423 (10036930): the falling nuke keeps the superweapon
+        // type, from before its Fire. The Fire is left for the world caller.
+        let bullet = bullet.with_ares_nuke_sw(nuke_sw.flatten());
+        substrate
+            .call_follow_ups
+            .admit_bullet(&mut *interner, weapon, bullet_id, bullet);
     }
 }
 
