@@ -106,7 +106,7 @@ fn run_mounted() -> Result<()> {
 /// scans — would otherwise run on a single thread despite three usable cores.
 fn install_worker_pool() {
     let workers = vera20k::util::parallel::worker_count();
-    match rayon::ThreadPoolBuilder::new()
+    let builder = rayon::ThreadPoolBuilder::new()
         .num_threads(workers)
         .thread_name(|index| format!("rayon-{index}"))
         .start_handler(|index| {
@@ -120,9 +120,8 @@ fn install_worker_pool() {
             }
             #[cfg(not(feature = "horizon-frame-profile"))]
             let _ = index;
-        })
-        .build_global()
-    {
+        });
+    match vera20k::util::parallel::install_horizon_worker_pool(builder) {
         Ok(()) => log::info!("Global worker pool: {workers} thread(s)"),
         Err(err) => log::warn!("Global worker pool unavailable: {err}"),
     }

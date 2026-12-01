@@ -4332,20 +4332,30 @@ impl ShpRasterWork {
         Ok((rendered, unrenderable))
     }
 
-    /// Draw on a worker thread, which sends the output once and ends; the
-    /// receiver may be dropped at any time.
-    ///
-    /// A console at its memory ceiling cannot create the thread (`ENOMEM` from
-    /// `pthread_create`), and the growth would then be dropped with the sprites
-    /// missing from the picture. Fall back to drawing here: the frame pays for
-    /// it, the atlas still lands.
+    /// Draw on a worker and send the result through this receiver. On Horizon,
+    /// reuse the startup pool because creating a thread mid-match can fail when
+    /// the process is near its memory limit. Keep the inline fallback for a
+    /// missing worker so the atlas still receives the sprites.
     pub(crate) fn spawn(self) -> std::io::Result<std::sync::mpsc::Receiver<ShpRasterOutput>> {
         let (sender, receiver) = std::sync::mpsc::channel();
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         {
             let _ = sender.send(self.render());
         }
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        #[cfg(target_os = "horizon")]
+        {
+            let raster = move || {
+                let _ = sender.send(self.render());
+            };
+            if let Err(raster) = crate::util::parallel::try_spawn_on_horizon_pool(raster) {
+                log::warn!("Switch worker pool unavailable; rasterizing the sprite atlas here");
+                raster();
+            }
+        }
+        #[cfg(not(any(
+            target_os = "horizon",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+        )))]
         {
             let work = std::sync::Arc::new(std::sync::Mutex::new(Some(self)));
             let worker = std::sync::Arc::clone(&work);
