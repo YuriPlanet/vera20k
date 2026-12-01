@@ -1,10 +1,10 @@
 ---
 layout: default
-title: "Ares战斗和模拟挂钩"
+title: "Ares战斗和模拟钩子"
 lang: zh-CN
 ---
 
-# Ares战斗和模拟挂钩
+# Ares战斗和模拟钩子
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
@@ -12,7 +12,7 @@ lang: zh-CN
 
 ## 移植
 
-| 挂钩 | Ares.dll | 名称 | 位置 |
+| 钩子 | Ares.dll | 名称 | 位置 |
 |---|---|---|---|
 | `0x4895B8` | `100531F0` | DamageArea_CellSpread1 | `sim::combat::cell_spread::area_damage_cells` |
 | `0x4895C7` | `10053250` | DamageArea_CellSpread2 | 相同 |
@@ -68,7 +68,7 @@ lang: zh-CN
 
 ## 相等的
 
-| 挂钩 | Ares.dll | 名称 | 原因 |
+| 钩子 | Ares.dll | 名称 | 原因 |
 |---|---|---|---|
 | `0x70CEA0` | `10054310` | TechnoClass_EvalThreatRating_Verses1 | the threat score reads `WarheadType::interaction`, the Ares verses table (`sim::combat::greatest_threat`) |
 | `0x70CF45` | `100542E0` | TechnoClass_EvalThreatRating | 相同 |
@@ -82,7 +82,7 @@ lang: zh-CN
 
 ## 不适用
 
-| 挂钩 | Ares.dll | 名称 | 原因 |
+| 钩子 | Ares.dll | 名称 | 原因 |
 |---|---|---|---|
 | `0x5BE974` | `100079D0` | MouseClass_GetCursorFirstFrame | the table readers serve only `Tactical::DrawWaypointPaths`, whose YR paths are always empty (`render::cursor_atlas`) |
 | `0x5BE994` | `10007A50` | MouseClass_GetCursorFrameCount | 相同 |
@@ -93,7 +93,7 @@ lang: zh-CN
 
 ## 残差
 
-| 挂钩 | Ares.dll | 名称 | 原因 |
+| 钩子 | Ares.dll | 名称 | 原因 |
 |---|---|---|---|
 | `0x5227A3` | `1002F9C0` | Sides_Disguise | the PermaDisguise arm of `InfantryClass::ClearDisguise` (`0x522780`) has no Rust caller (the damage reveal admits only non-PermaDisguise types); the construction arm `0x6F422F` of the same function is ported |
 | `0x4016F0` | `1005AF20` | IDXContainer_LoadSample | Ares 松散 WAV 样本和额外音频包 (`Misc/Audio.cpp`)；客户端音频两者都没有 |

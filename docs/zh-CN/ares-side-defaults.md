@@ -37,7 +37,7 @@ lang: zh-CN
 | `Sidebar.YuriFileNames` | 没有 | 侧边栏文件名 |
 | `EVA.Tag` | 索引 0（盟军） | EVA队列 |
 
-每个乐谱名称都会自行替换，就像 `0x1002F270` 将每个 SideExt 字段复制到 gamemd 缓冲区上一样，因此 Ares 游戏永远不会选择 640 宽的 `*SM.SHP` 形状：`SideExt::initialize` 始终保留中等名称。 SideExt 读取器还保留 `HunterSeeker`，Hunter Seeker 启动时读取的内容是 ([ares-hunter-seeker.md](ares-hunter-seeker.md))。 `DialogBackground.*` 为 shell 对话框 chrome 提供信息：`0x622223` (body `0x1002FB50`) 处的钩子将侧面的图像和调色板替换为三个侧面选择的背景，同时两个加载的插槽均非空，并在 `0x62226A` 处恢复； `0x62225F` 处的无会话分支仍保留为 `PUDLGBGN.SHP`，因为挂钩不会对其进行修补。游戏加载写入器 `0x1002ECC0` 仅在设置其名称且加载文件时才填充每个槽，因此丢失或不可加载的文件会保留原版选择。 `GraphicalText.*`被胜利/失败横幅消耗：`Game_LoadUI_LoadSideData`（`0x1002F4A0`）通过`0x1002ECC0`处的写入器将本地侧的两个文件加载到覆盖槽中，并且绘制钩子`0x1002FAD0`（补丁站点`0x6D4E79`）通过`0x1002DF00` / `0x1002DF10`读取每个槽，这回落到InitGame的文字`GRFXTXT` 每个槽的表面。
+每个乐谱名称都会自行替换，就像 `0x1002F270` 将每个 SideExt 字段复制到 gamemd 缓冲区上一样，因此 Ares 游戏永远不会选择 640 宽的 `*SM.SHP` 形状：`SideExt::initialize` 始终保留中等名称。 SideExt 读取器还保留 `HunterSeeker`，Hunter Seeker 启动时读取的内容是 ([ares-hunter-seeker.md](ares-hunter-seeker.md))。 `DialogBackground.*` 为 shell 对话框 chrome 提供信息：`0x622223` (body `0x1002FB50`) 处的钩子将侧面的图像和调色板替换为三个侧面选择的背景，同时两个加载的插槽均非空，并在 `0x62226A` 处恢复； `0x62225F` 处的无会话分支仍保留为 `PUDLGBGN.SHP`，因为钩子不会对其进行修补。游戏加载写入器 `0x1002ECC0` 仅在设置其名称且加载文件时才填充每个槽，因此丢失或不可加载的文件会保留原版选择。 `GraphicalText.*`被胜利/失败横幅消耗：`Game_LoadUI_LoadSideData`（`0x1002F4A0`）通过`0x1002ECC0`处的写入器将本地侧的两个文件加载到覆盖槽中，并且绘制钩子`0x1002FAD0`（补丁站点`0x6D4E79`）通过`0x1002DF00` / `0x1002DF10`读取每个槽，这回落到InitGame的文字`GRFXTXT` 每个槽的表面。
 
 ## 读者语义
 

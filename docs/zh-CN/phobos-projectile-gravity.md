@@ -29,9 +29,9 @@ Retail 会在弹道弹需要的地方加载整数`[General] Gravity=` (`Rules+0x
 | `WeaponTypeClass_SetSpeed_ApplyGravity` | `0x00772A0A`, the rules-time `Speed` | `rules/native_processing.rs` |
 | `WeaponTypeClass_GetSpeed_ApplyGravity` | `0x00773087`，射击速度 | `sim/projectile/launch.rs` |
 
-弹片儿童携带着他们自己的弹丸的价值。飞行步挂钩仅替换`0x004671B9`处的负载：Floater外壳仍然丢弃`0x004671C3`处的值并调用`0x0048ACF0`，因此在飞行中，无论`Gravity=`说什么，Floater都会以规则重力的一半下落。其他挂钩替换整个 Floater 选择并使用一半的类型值。
+弹片儿童携带着他们自己的弹丸的价值。飞行步钩子仅替换`0x004671B9`处的负载：Floater外壳仍然丢弃`0x004671C3`处的值并调用`0x0048ACF0`，因此在飞行中，无论`Gravity=`说什么，Floater都会以规则重力的一半下落。其他钩子替换整个 Floater 选择并使用一半的类型值。
 
-来源：`src/Ext/BulletType/Body.cpp` 和 `src/Ext/Bullet/Hooks.cpp`（由 secsome 提供），WeaponType 挂钩位于 `src/Ext/WeaponType/Hooks.cpp` 中。
+来源：`src/Ext/BulletType/Body.cpp` 和 `src/Ext/Bullet/Hooks.cpp`（由 secsome 提供），WeaponType 钩子位于 `src/Ext/WeaponType/Hooks.cpp` 中。
 
 ## 残差
 

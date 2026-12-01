@@ -21,7 +21,7 @@ BuildingTypeSelectable=false    ; boolean, default no
 
 当 CanBeSelectedNow 虚拟 (vt+0x13C) 回答 true 时，或者对于建筑物，当其类型具有 `UndeploysInto=` (`0x00732C61..0x00732C83`) 时，类型选择的 ID 匹配 (`0x00732C30`) 接纳列出类型的对象。建筑物的 CanBeSelectedNow (`0x00459C00`) 首先询问 `0x00465D40`，仅对于具有 `UndeploysInto=`（Phobos 将其命名为 `Is1x1AndUndeployable`）的 1x1 类型，其答案为 true，然后 TechnoClass 在 `0x006FC030` 处进行检查。两只分支都需要`UndeploysInto=`，因此未经修改的游戏类型仅选择取消部署的建筑物，例如建造场； `GAPOWR` 绝不是种子。
 
-Phobos 在 `0x00465D40` 处的 `BuildingClass_Is1x1AndUndeployable_BuildingMassSelectable` 挂钩使其在 ID 匹配运行且设置了 `[General] BuildingTypeSelectable` 时回答 true，因此 CanBeSelectedNow 承认通过其 TechnoClass 检查的每个建筑物。当 Ares 未加载时 (`AresHelper::CanUseAres`)，挂钩会立即返回，因为两者都修补同一区域，因此 VERA 仅在 `phobos` 构建中读取开关，并且游戏以 Ares 方式读取，其中将加载 Ares.dll。
+Phobos 在 `0x00465D40` 处的 `BuildingClass_Is1x1AndUndeployable_BuildingMassSelectable` 钩子使其在 ID 匹配运行且设置了 `[General] BuildingTypeSelectable` 时回答 true，因此 CanBeSelectedNow 承认通过其 TechnoClass 检查的每个建筑物。当 Ares 未加载时 (`AresHelper::CanUseAres`)，钩子会立即返回，因为两者都修补同一区域，因此 VERA 仅在 `phobos` 构建中读取开关，并且游戏以 Ares 方式读取，其中将加载 Ares.dll。
 
 香草的工作方法 - 按住第二个T键并单击建筑物 - 永远不会运行ID匹配，这就是为什么它已经到达建筑物；点击和侧边栏按钮都运行`UICommands_TypeSelect`，这是钩子补丁的路径。
 

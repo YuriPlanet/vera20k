@@ -1,14 +1,14 @@
 ---
 layout: default
-title: "可选的Ares建筑、阵营、步兵和 SWType 挂钩"
+title: "可选的Ares建筑、阵营、步兵和 SWType 钩子"
 lang: zh-CN
 ---
 
-# 可选的Ares建筑、阵营、步兵和 SWType 挂钩
+# 可选的Ares建筑、阵营、步兵和 SWType 钩子
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-当游戏玩 Ares 时，每个构建都会采用这些钩子 ([Ares](ares.md))；其他游戏保留下面指定的每个原版路径。本页涵盖`Ext/Building/Hooks.cpp`、`Hooks.Foundation.cpp`、`Ext/House/*.cpp`、`Ext/HouseType/Hooks.cpp`、`Ext/Infantry/*.cpp` 和`Ext/SWType/Hooks.cpp` 的钩子。最后的表格给出了每个人的性格；挂钩其他页面已经将显示描述为“较早移植”。
+当游戏玩 Ares 时，每个构建都会采用这些钩子 ([Ares](ares.md))；其他游戏保留下面指定的每个原版路径。本页涵盖`Ext/Building/Hooks.cpp`、`Hooks.Foundation.cpp`、`Ext/House/*.cpp`、`Ext/HouseType/Hooks.cpp`、`Ext/Infantry/*.cpp` 和`Ext/SWType/Hooks.cpp` 的钩子。最后的表格给出了每个人的性格；钩子其他页面已经将显示描述为“较早移植”。
 
 ```ini
 [MyYard]                     ; BuildingType
@@ -53,9 +53,9 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 - 演示和输入：`Message.SilosNeeded` (0x4F8C23)、Money SW 工具提示 (0x6A932B)、观察条 (0x6AA0CA、0x6AA164)、两栖水声 (0x51D799) 和Phobos外子弹动画的 MakeInfantryOwner (0x469C4E)。
 - 驻守（0x51DF38、0x51DFFD、0x518434）。
 
-## 挂钩桌
+## 钩子桌
 
-移植：在此链中移植。等效：VERA 已经这样做了；代码引用了钩子。不适用：不存在 VERA 对应项。 3.0 DLL 删除的挂钩未列出。
+移植：在此链中移植。等效：VERA 已经这样做了；代码引用了钩子。不适用：不存在 VERA 对应项。 3.0 DLL 删除的钩子未列出。
 
 ### Building/Hooks.cpp
 

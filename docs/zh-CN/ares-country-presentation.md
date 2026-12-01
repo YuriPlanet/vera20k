@@ -38,7 +38,7 @@ lang: zh-CN
 
 ## 残差
 
-- **观战者艺术**（`File.ObserverFlag`、`File.ObserverBackground`、`File.ObserverFlagAltPalette`）被解析、默认和继承，但没有渲染器使用它。安装的DLL将`StripClass::Draw`内的两个绘图站点挂钩：`0x6AA0CA`（6字节）替代国家的观战者背景SHP，或将PCX位块传输到行原点大小为121x96的侧边栏中；当 `File.ObserverFlagAltPalette` 设置时，`0x6AA164`（6 字节）用调色板索引 9 替换观战者标志 SHP，否则为 0，或者在行原点 + (70, 70) 处位块传输 PCX 45x21。 VERA 的观察带绘制了每个国家的原版图片 (`render::sidebar_chrome` `ObserverArt`)；一个国家/地区自己的 SHP 或 PCX 及其调色板选择，需要在该地图集旁边加载每个国家/地区的图片。只有在 LAN 或有观战者的在线游戏中设置这些键的 Ares mod 才能看到差异。
+- **观战者艺术**（`File.ObserverFlag`、`File.ObserverBackground`、`File.ObserverFlagAltPalette`）被解析、默认和继承，但没有渲染器使用它。安装的DLL将`StripClass::Draw`内的两个绘图站点钩子：`0x6AA0CA`（6字节）替代国家的观战者背景SHP，或将PCX位块传输到行原点大小为121x96的侧边栏中；当 `File.ObserverFlagAltPalette` 设置时，`0x6AA164`（6 字节）用调色板索引 9 替换观战者标志 SHP，否则为 0，或者在行原点 + (70, 70) 处位块传输 PCX 45x21。 VERA 的观察带绘制了每个国家的原版图片 (`render::sidebar_chrome` `ObserverArt`)；一个国家/地区自己的 SHP 或 PCX 及其调色板选择，需要在该地图集旁边加载每个国家/地区的图片。只有在 LAN 或有观战者的在线游戏中设置这些键的 Ares mod 才能看到差异。
 - PCX 丢失或无法解析的`File.Flag` 离开该行时在 VERA 中没有徽章。当加载失败时，Ares 会清除名称 (`0x1001C7CA..0x1001C7E5`)，因此 gamemd 会看到空表面并回答 `0x4E3567` `rani.pcx` 分支。只有 `none` 键到达此处的该分支。
 - LAN 大厅自己的对等行保留`side_icon: None`，因此这些行函数中剩余的三个`Game_GetFlagSurface` 调用站点（`0x5DB239`、`0x5EA41C`、`0x5EA697`）没有可覆盖的VERA 对应项。
 - 加载行测量调用仍然保留索引0的图标大小（`insignia_measure_size`）；本地路由通过同一个钩子调用，因此清除 America 的 `File.Flag` 的 mod 会改为测量 `rani.pcx`。标签最多移动 1-2 像素。

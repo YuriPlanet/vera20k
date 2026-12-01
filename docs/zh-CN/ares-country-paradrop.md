@@ -36,7 +36,7 @@ SW_ParaDrop::LoadFromINI (`0x10073F70`) 在超级武器部分读取默认飞机 
 
 ## 消费者
 
-`[TechnoType] Parachute.Anim=`选择在国家和侧面之前掉落的步兵、车辆或飞机自己的座舱盖。 TechnoTypeExt 的构造函数将指针初始化为 null (`1003C884`)，其每层读取器 (`1003E385`、`Valueable::Read1000EB20`) 保留缺席、空和未知名称。 `none` 或`<none>` 清除指针并恢复国家/地区回退。 `ObjectClass_SpawnParachuted_Animation` 挂钩（`5F5ADD`、Ares.dll `10047C60`）替换了原版规则+BBC 加载，并使用此选择在 `5F5AE3` 处恢复。共享的 Canopy 资产闭合绑定了所有三个层以进行模拟和绘图。当类型级键在规则或地层中由其自身提供时，还可以启用其读取器和 Ares 行为。
+`[TechnoType] Parachute.Anim=`选择在国家和侧面之前掉落的步兵、车辆或飞机自己的座舱盖。 TechnoTypeExt 的构造函数将指针初始化为 null (`1003C884`)，其每层读取器 (`1003E385`、`Valueable::Read1000EB20`) 保留缺席、空和未知名称。 `none` 或`<none>` 清除指针并恢复国家/地区回退。 `ObjectClass_SpawnParachuted_Animation` 钩子（`5F5ADD`、Ares.dll `10047C60`）替换了原版规则+BBC 加载，并使用此选择在 `5F5AE3` 处恢复。共享的 Canopy 资产闭合绑定了所有三个层以进行模拟和绘图。当类型级键在规则或地层中由其自身提供时，还可以启用其读取器和 Ares 行为。
 
 - `sim::superweapon::paradrop::ares_launch`（SW_ParaDrop::激活`0x10073CD0`，通过`superweapon::fire`中的Ares重定向）解析代理家族的国家、边和`[General]`列表上的超级武器飞机，以及SideExt飞机和`PDPLANE`之前的国家飞机。
 - `sim::aircraft::drop_payload` 从飞机下方的牢房中心投放一名非步兵乘客（AircraftClass_Paradrop_Units `0x10048BA0`，钩 `0x415CA6`）。

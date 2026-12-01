@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-使用 `--features phobos` 进行构建，在放置网格上绘制建筑物的艺术作品。该功能遵循 Phobos `BuildingTypeExt` 放置字段及其两个挂钩：`TacticalClass_DrawPlacement_PlacementPreview @ 0x6D528A` (`src/Ext/BuildingType/Hooks.cpp`) 和 `CellClass_Draw_It_SetPlacementGridTranslucency @ 0x47EFAE`。
+使用 `--features phobos` 进行构建，在放置网格上绘制建筑物的艺术作品。该功能遵循 Phobos `BuildingTypeExt` 放置字段及其两个钩子：`TacticalClass_DrawPlacement_PlacementPreview @ 0x6D528A` (`src/Ext/BuildingType/Hooks.cpp`) 和 `CellClass_Draw_It_SetPlacementGridTranslucency @ 0x47EFAE`。
 
 预览一次需要三个开关：规则全局`[AudioVisual] PlacementPreview=yes`、客户端`[Phobos] ShowPlacementPreview=yes`和建筑类型自己的`PlacementPreview=yes`（默认是）。
 
@@ -44,7 +44,7 @@ PlacementPreview.Translucency=          ; 0|25|50|75; unset inherits the global
 
 ## 网格和绘图
 
-`PlacementGrid.Translucency` 在放置建筑物时适用。当`PlacementPreview` 和`ShowPlacementPreview` 都打开时，`PlacementGrid.TranslucencyWithPreview` 会替换它，即使当前构建集`PlacementPreview=no` （本机网格挂钩不参考类型）。这些值使用本机 0/25/50/75 映射（0 = 不透明，25 = 75% 不透明度，50 = 50%，75 = 25%）。
+`PlacementGrid.Translucency` 在放置建筑物时适用。当`PlacementPreview` 和`ShowPlacementPreview` 都打开时，`PlacementGrid.TranslucencyWithPreview` 会替换它，即使当前构建集`PlacementPreview=no` （本机网格钩子不参考类型）。这些值使用本机 0/25/50/75 映射（0 = 不透明，25 = 75% 不透明度，50 = 50%，75 = 25%）。
 
 在放置过程中的 PLACE 单位之后，通过现有的 alpha 混合表面材料提交重影。条带缓存按匹配进行，并按类型、创作的形状/调色板和放置阵营颜色进行键控。
 

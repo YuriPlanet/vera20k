@@ -37,7 +37,7 @@ Message.Launch=MSG:ShieldUp
 Text.Ready=TXT_RELEASE
 ```
 
-这些端口遵循 Rust 旁边引用的已安装的 Ares 3.0 主体（`SWTypeExt` 阅读器 `0x10033370` 及其挂钩）；没有加载 Ares DLL。
+这些端口遵循 Rust 旁边引用的已安装的 Ares 3.0 主体（`SWTypeExt` 阅读器 `0x10033370` 及其钩子）；没有加载 Ares DLL。
 
 ## 常用 SWTypeExt 键
 
@@ -49,9 +49,9 @@ Text.Ready=TXT_RELEASE
 - `SW.CreateRadarEvent` 将 13 型雷达事件添加到新型发射中 (`0x10032ED0`)。
 - `SW.Group` 选择 Ares 的脚本操作 55 触发的类型 (`0x10039EF0`)：其组等于参数的第一个 `SW.AITargeting=IronCurtain` 类型。
 - `EVA.Impatient` 在无法发射的图标压机上播放； `EVA.SelectTarget` 取代了原版目标线。
-- `Message.Detected`、`.Ready`、`.Launch`、`.Activate` 在检测、准备、发射和 UnitDelivery 到达挂钩处打印，按照 Ares 颜色规则。
+- `Message.Detected`、`.Ready`、`.Launch`、`.Activate` 在检测、准备、发射和 UnitDelivery 到达钩子处打印，按照 Ares 颜色规则。
 - `Text.Preparing`、`.Hold`、`.Ready`、`.Charging`、`.Active` 替换每种类型的图标状态标签 (`0x100356A0`)；空标签不显示任何内容。
-- `SidebarPalette` 命名类型的 SHP 图标绘制所用的调色板；未加载的文件保留 CAMEO.PAL（挂钩 `6A9948`/`6A9A2A`）。 `~~~` 剧院替换不适用。
+- `SidebarPalette` 命名类型的 SHP 图标绘制所用的调色板；未加载的文件保留 CAMEO.PAL（钩子 `6A9948`/`6A9A2A`）。 `~~~` 剧院替换不适用。
 
 ## 电池、保护和 SonarPulse
 

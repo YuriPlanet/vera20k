@@ -62,11 +62,11 @@ PlayerAutoRepel=no               ; the same for a human player
 
 ## 火箭队
 
-`Missile.Custom` 为 AircraftType 提供其自己的 RocketStruct（TechnoTypeExt +0x330，由构造函数 1003C710 归零并由 10040740 读取），Rocket Process、Move_To、Detonate 和 Draw_Matrix 使用它来代替规则 V3、DMisl 或 CMisl 块（挂钩 0x6622E0、0x6632F2、 0x66305A、0x6634F6）。使用`Missile.Weapon`时，撞击会引爆该武器的子弹，拥有者并瞄准火箭，而不是爆炸、光和区域伤害（0x663218）。自定义类型的生成池插槽是等待其自己的 PauseFrames 和 TiltFrames 的导弹（0x6B6D60、0x6B78F8、0x6B7A72）。每个 AircraftType 都命名自己的起飞和拖车喷口（0x66238A、0x662512、0x6627E5、0x662D85、0x6B752E）；初始化 (1003DEC0) 在第一次读取类型时按名称查找 V3TAKOFF 和 V3TRAIL，因此未注册的类型不会产生任何影响。
+`Missile.Custom` 为 AircraftType 提供其自己的 RocketStruct（TechnoTypeExt +0x330，由构造函数 1003C710 归零并由 10040740 读取），Rocket Process、Move_To、Detonate 和 Draw_Matrix 使用它来代替规则 V3、DMisl 或 CMisl 块（钩子 0x6622E0、0x6632F2、 0x66305A、0x6634F6）。使用`Missile.Weapon`时，撞击会引爆该武器的子弹，拥有者并瞄准火箭，而不是爆炸、光和区域伤害（0x663218）。自定义类型的生成池插槽是等待其自己的 PauseFrames 和 TiltFrames 的导弹（0x6B6D60、0x6B78F8、0x6B7A72）。每个 AircraftType 都命名自己的起飞和拖车喷口（0x66238A、0x662512、0x6627E5、0x662D85、0x6B752E）；初始化 (1003DEC0) 在第一次读取类型时按名称查找 V3TAKOFF 和 V3TRAIL，因此未注册的类型不会产生任何影响。
 
 ## 弹药、加特林机枪和战斗
 
-重新加载将`ReloadAmount`（或`EmptyReloadAmount`到空计数）添加到零和`Ammo=`（10047A70，挂钩0x6FB05B），用于单位和步兵重新加载。 `NoAmmoWeapon` 在其顶部开口的分支（10047AE0，0x6F3410）之后立即回答What_Weapon_Should_I_Use。 Ares 的加特林钩子（1004B6C0，0x70DEBA）使阶段测试读取充电值，因此在玩Ares的游戏中，每个加特林都会提前一次充电，并在上限处重新启动 `Gattling.Cycle` 类型。粉碎 Techno 会使粉碎机收到 `CrushDamage` (1004BCE0, 0x7418AA)。狂暴射击者的重新武装是`ftol(ROF * multiplier)`（1004A3D0，0x6FF28F）。对于人类玩家的 Foot on Guard，`CanPassiveAquire.*` 未从 Foot 的 Greatest_Threat 条目返回任何目标（100491E0，0x4D9920）； `CivilianEnemy` 和`AutoRepel` 跳过Evaluate_Candidate 的passive-house 和Insignificant 门（10049D00、0x6F826E）。飞机烟雾（10047B60，0x415085），损坏火花（1004B760，0x6FACD9），坠毁旋转（10049050，0x4DECAE）和乘客炮塔（1004B320，0x6F9E50）跟随他们的钥匙。
+重新加载将`ReloadAmount`（或`EmptyReloadAmount`到空计数）添加到零和`Ammo=`（10047A70，钩子0x6FB05B），用于单位和步兵重新加载。 `NoAmmoWeapon` 在其顶部开口的分支（10047AE0，0x6F3410）之后立即回答What_Weapon_Should_I_Use。 Ares 的加特林钩子（1004B6C0，0x70DEBA）使阶段测试读取充电值，因此在玩Ares的游戏中，每个加特林都会提前一次充电，并在上限处重新启动 `Gattling.Cycle` 类型。粉碎 Techno 会使粉碎机收到 `CrushDamage` (1004BCE0, 0x7418AA)。狂暴射击者的重新武装是`ftol(ROF * multiplier)`（1004A3D0，0x6FF28F）。对于人类玩家的 Foot on Guard，`CanPassiveAquire.*` 未从 Foot 的 Greatest_Threat 条目返回任何目标（100491E0，0x4D9920）； `CivilianEnemy` 和`AutoRepel` 跳过Evaluate_Candidate 的passive-house 和Insignificant 门（10049D00、0x6F826E）。飞机烟雾（10047B60，0x415085），损坏火花（1004B760，0x6FACD9），坠毁旋转（10049050，0x4DECAE）和乘客炮塔（1004B320，0x6F9E50）跟随他们的钥匙。
 
 ## VERA20K 拥有它的地方
 
@@ -108,7 +108,7 @@ ReloadAmount=1                   ; now also a building's, on its reload clock
 
 ## 自愈
 
-GetSelfHealAmount (10044E80) 替换了 AI_Update 中的资格虚拟（钩子 0x70BE80）及其 `+1`（钩子 0x6FA743）：战斗计时器（TechnoExt+0x5C）运行时没有任何操作，原版 SelfHealing/SELF_HEAL 门，全局 `Frame % max(ftol(rate * 900), 1)`（因此每帧零速率脉冲而不是故障），最高为`SelfHealing.%sAmount`，而生命值低于`clamp(ftol(Strength * SelfHealing.%sMax) + 1, 1, Strength)`。崩溃或下沉的 techno 会跳过它自己的脉冲和 House 脉冲 (1004B820)。 ReceiveDamage 后果（1004AB50，挂钩 0x702819）启动计时器，以获得初始正命中的非零结果。原版脉冲的治疗效果高于力量，因此其原生回放（`signed_health_tests`）仅在没有Ares的情况下运行。
+GetSelfHealAmount (10044E80) 替换了 AI_Update 中的资格虚拟（钩子 0x70BE80）及其 `+1`（钩子 0x6FA743）：战斗计时器（TechnoExt+0x5C）运行时没有任何操作，原版 SelfHealing/SELF_HEAL 门，全局 `Frame % max(ftol(rate * 900), 1)`（因此每帧零速率脉冲而不是故障），最高为`SelfHealing.%sAmount`，而生命值低于`clamp(ftol(Strength * SelfHealing.%sMax) + 1, 1, Strength)`。崩溃或下沉的 techno 会跳过它自己的脉冲和 House 脉冲 (1004B820)。 ReceiveDamage 后果（1004AB50，钩子 0x702819）启动计时器，以获得初始正命中的非零结果。原版脉冲的治疗效果高于力量，因此其原生回放（`signed_health_tests`）仅在没有Ares的情况下运行。
 
 ## 跌倒和运输
 
@@ -116,7 +116,7 @@ ObjectClass_Update_MaxFallRate（10049BA0，钩子 0x5F3FB2）通过 `FallRate.*
 
 ## 类型角色
 
-`IsDesolator` 替换部署的 Guard shim 中的`ImmuneToRadiation=`（100497C0/100497F0，钩子 0x5215F9/0x52138C）和步兵 Mission_Unload 中的 `DESO` ID（10049790，0x51F76D）； `IsCow` 替换了空闲卷中的 `COW` ID（10049740，0x51CE9A），其 EMP 分支不采取任何偏置，并让卷寄存器保持框架。 `IsBomb` 在伞降座舱盖上引发 IsABomb（10047C60，0x5F5ADD）。 `Drain.Local` 植物或排水器从 House 输出中减去有限排水量，而不是将其归零，然后永远不会保持负值（10024690/10024760，挂钩 0x508D32/0x508D4A）。医院或军械库以外的建筑物通过 TechnoClass::Reload（100478E0，钩子 0x43FE8E）重新加载，因此 `ReloadAmount` 和重新加载时钟到达原版访问立即重新填充空弹匣的位置。
+`IsDesolator` 替换部署的 Guard shim 中的`ImmuneToRadiation=`（100497C0/100497F0，钩子 0x5215F9/0x52138C）和步兵 Mission_Unload 中的 `DESO` ID（10049790，0x51F76D）； `IsCow` 替换了空闲卷中的 `COW` ID（10049740，0x51CE9A），其 EMP 分支不采取任何偏置，并让卷寄存器保持框架。 `IsBomb` 在伞降座舱盖上引发 IsABomb（10047C60，0x5F5ADD）。 `Drain.Local` 植物或排水器从 House 输出中减去有限排水量，而不是将其归零，然后永远不会保持负值（10024690/10024760，钩子 0x508D32/0x508D4A）。医院或军械库以外的建筑物通过 TechnoClass::Reload（100478E0，钩子 0x43FE8E）重新加载，因此 `ReloadAmount` 和重新加载时钟到达原版访问立即重新填充空弹匣的位置。
 
 ## VERA20K 拥有第 2 部分
 
@@ -129,16 +129,16 @@ ObjectClass_Update_MaxFallRate（10049BA0，钩子 0x5F3FB2）通过 `FallRate.*
 <a id="presentation-keys"></a>
 ## 演示键
 
-- `VoiceAirstrikeAttack`、`VoiceAirstrikeAbort` (NullableIdx<VocClass>)：第一架飞机的，然后是指示符的，替换规则空袭声音（`sim/airstrike.rs`、10048D60/10048DE0、挂钩 0x41D940/0x41D5AE）。
+- `VoiceAirstrikeAttack`、`VoiceAirstrikeAbort` (NullableIdx<VocClass>)：第一架飞机的，然后是指示符的，替换规则空袭声音（`sim/airstrike.rs`、10048D60/10048DE0、钩子 0x41D940/0x41D5AE）。
 - `EnemyUIName`：建筑物的工具提示名称为其所有者的玩家不算作盟友，除非它监视了该建筑物（`app/input/tooltips.rs`，10015DA0，钩子0x459ED0）。
-- `RadialIndicatorRadius`：建筑物的 GetSensorRange 答案（`ObjectType::building_sensor_range`，10048E60，挂钩 0x4566B0）。
-- 艺术`CameoPalette`：加载时SHP图标的调色板（`render/sidebar_cameo_atlas.rs`，1005E390，挂钩0x6A9A2A）。
+- `RadialIndicatorRadius`：建筑物的 GetSensorRange 答案（`ObjectType::building_sensor_range`，10048E60，钩子 0x4566B0）。
+- 艺术`CameoPalette`：加载时SHP图标的调色板（`render/sidebar_cameo_atlas.rs`，1005E390，钩子0x6A9A2A）。
 
 ## 第 2 部分中未涵盖
 
 这些键被读取（`ResidualTypeRules` in `rules/ares_techno_type.rs`）并且没有任何东西消耗它们：
 
-- `Carryall.Allowed`、`Carryall.SizeLimit`：VERA 没有 Carryall 手提包（挂钩 0x417D75、0x416E37）；原版没有手提包。
+- `Carryall.Allowed`、`Carryall.SizeLimit`：VERA 没有 Carryall 手提包（钩子 0x417D75、0x416E37）；原版没有手提包。
 - `DigIn`、`DigOut`、`DigInSound`、`DigOutSound` 现已消耗 ([ares-subterranean.md](ares-subterranean.md))。
 - `Convert.Deploy` 和 `InitialPayload.Types`/`.Nums` 现已被消耗 ([ares-transports.md](ares-transports.md))。
 - `CanBeReversed`、`ReversedAs` 和 `Unsellable` 现已被消耗 ([ares-reverse-engineering.md](ares-reverse-engineering.md))。
@@ -147,4 +147,4 @@ ObjectClass_Update_MaxFallRate（10049BA0，钩子 0x5F3FB2）通过 `FallRate.*
 - `NoSelfGuardArea` 被治疗步兵自身上方的 GuardArea 消耗（10049710，钩子 0x51E748；[ares-techno-hooks.md](ares-techno-hooks.md)）。
 - 非建筑技术 (0x41BE80) 的 `RadialIndicatorRadius` 和 `CameoPalette` 中的 `~~~` 剧院占位符（图标图集不是为每个剧院构建的）。
 - 步兵`NoManualEnter`钩也允许Ares隧道，但未移植。
-- `HunterSeeker.*` 速度和接近度以及 RulesExt `HunterSeeker*` 默认值，需要未移植的猎人飞行（挂钩 0x4CCB84..0x4D8D95）。
+- `HunterSeeker.*` 速度和接近度以及 RulesExt `HunterSeeker*` 默认值，需要未移植的猎人飞行（钩子 0x4CCB84..0x4D8D95）。

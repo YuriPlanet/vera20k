@@ -39,7 +39,7 @@ CloningFacility=yes                ; clones vehicles of its Naval=
 ## VERA20K 拥有它的地方
 
 - `rules/ares_veterancy.rs`、`rules/ares_production.rs`：TechnoTypeExt 和 BuildingTypeExt 读取（Ares `1003DFB0`、`1000DD40`）、RulesExt `VeteranFlashTimer` (`1002AB60`) 和 ClonedAt/CloningFacility 验证 (`100677B0`)。 EVA 提示与其他 EVA 参考绑定。
-- `sim/ares_veterancy.rs`：`UpdateVeterancy`（`10046AF0`，挂钩`0x006FA054`）以及学院列表和奖金（`10022760`，`10020750`；挂钩`0x00446366`，`0x00445905`，`0x00448AB2`，`0x004491D5`和InitFromType挂钩，应用于`world_spawn/construction.rs`）。
+- `sim/ares_veterancy.rs`：`UpdateVeterancy`（`10046AF0`，钩子`0x006FA054`）以及学院列表和奖金（`10022760`，`10020750`；钩子`0x00446366`，`0x00445905`，`0x00448AB2`，`0x004491D5`和InitFromType钩子，应用于`world_spawn/construction.rs`）。
 - `sim/combat/record_kill.rs`：谁获得击杀经验（`1004EEF0`，钩子`0x00702E9D`）和添加经验（`1004EE30`）。
 - `sim/production/factory.rs`：GetBuildSpeed (`10041D40`) 和 GetBuildTime (`10041AB0`)； `rules/ruleset.rs` HouseCostFactors：GetCostMult (`10041780`); `sim/production/production_queue.rs`：KickOutClones（`100127C0`、钩子`0x00444DBC`、`0x004445F6`、`0x0044441A`、`0x004449DF`）。
 

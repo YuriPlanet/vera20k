@@ -47,7 +47,7 @@ SuperWeapon=ExampleStrike
 - 正常的授予、指挥调度、充电、一次性消耗和保存都使用现有的超级武器实例。没有引入平行超级武器状态。与Ares的新类型动作一样，该类型使用默认的攻击光标（接受`Action=Custom`）；用户`PreClick`、`PostClick` 和`PreDependent` 标签无法将其变成双击超级武器。
 - `SW.AITargeting=Offensive` 是处理程序默认值，在类型的第一个规则传递时设置一次，因此仅在后面的层中成为 GenericWarhead 的类型会保留其存储的第一个 `Type` 处理程序的模式。目标、约束、手动/自动掩码和范围属于通用 SWType 元数据，与 `Type=UnitDelivery` 和 `Type=HunterSeeker` 共享；它们在有效负载中不会重复。
 - `SW.UseAITargeting=yes` 使左键单击队列成为自动选择器，而不是输入目标光标。不会根据不同的手动掩码再次检查选择器的结果。脚本启动保留其显式单元格。
-- `SW.AutoFire=yes` 还启用了人屋策略挂钩。 `SW.ManualFire` 仅在启用自动射击时限制图标。后台 AI 故障不会产生本地拒绝消息。
+- `SW.AutoFire=yes` 还启用了人屋策略钩子。 `SW.ManualFire` 仅在启用自动射击时限制图标。后台 AI 故障不会产生本地拒绝消息。
 - `SW.Designators`/`SW.Inhibitors` 按构造顺序解析现有类别不同的TechnoType。 `SW.AnyDesignator`/`SW.AnyInhibitor` 使用相同的收集器。 `DesignatorRange`/`InhibitorRange` 是可为空的整数覆盖；省略使用 Sight，无效的后续值保留较早的覆盖。
 - `Message.InsufficientFunds` 和`Message.CannotFire` 使用现有的CSF、消息列表、颜色、过期和插入声音所有者。 `Message.FirerColor` 和 `Message.Color` 选择样式。准备工作先于资金，然后是 UseAI 限制；失败的排队 UseAI 选择器也会警告其所属玩家。
 

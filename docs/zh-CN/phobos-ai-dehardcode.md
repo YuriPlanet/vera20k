@@ -22,7 +22,7 @@ GatherWhenMCVDeploy=true  ; boolean
 
 当电脑玩家的 MCV 部署到其建造场时，`GatherWhenMCVDeploy=no` 会跳过 `HouseClass::MoveGroundForcesToBase`，将首发力量留在其现有命令上。仅在小规模冲突电脑阵营中输入本地块：`0x50B730` 会在人类或玩家控制的阵营中跳过它。
 
-来源： `0x4FD8F7` 处的 `src/Ext/House/Hooks.cpp` 挂钩（`sell all and all in` 块）、`src/Ext/House/Body.h` 中的 `AIFireSaleDelayTimer` 以及 `0x739920` 处的 `src/Ext/Techno/Hooks.Misc.cpp` 挂钩（`UnitClass::TryToDeploy`，跳过 `0x50C920` 调用）。延迟计时器使用与 YRpp 的 `TimerStruct<FrameTimer>` 相同的当前帧锚点和 `start + delay` 到期时间；它的`-1` 起始哨兵是VERA 的`None`。
+来源： `0x4FD8F7` 处的 `src/Ext/House/Hooks.cpp` 钩子（`sell all and all in` 块）、`src/Ext/House/Body.h` 中的 `AIFireSaleDelayTimer` 以及 `0x739920` 处的 `src/Ext/Techno/Hooks.Misc.cpp` 钩子（`UnitClass::TryToDeploy`，跳过 `0x50C920` 调用）。延迟计时器使用与 YRpp 的 `TimerStruct<FrameTimer>` 相同的当前帧锚点和 `start + delay` 到期时间；它的`-1` 起始哨兵是VERA 的`None`。
 
 ## VERA20K 拥有它的地方
 

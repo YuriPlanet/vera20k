@@ -93,7 +93,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 - [Firestorm walls](ares-firestorm.md)：防火墙超级武器（`Type=Firestorm`），`Firestorm.Wall`部分及其动画，燃烧，通过性，子弹拦截和销售门，`Firestorm*`全局和触发动作92/93。切换后区域重建，沟槽线位于[building hooks](ares-building-hooks.md)；没有 Ares 函数引发 FirewallToggle 事件。
 - [Mouse cursors](ares-cursors.md)：带有九个Ares光标的`[MouseCursors]`列表，技术、武器、建筑和超级武器类型的每个`Cursor.*`键，以及战术地图和雷达上的行动覆盖。
 - [Keyboard commands](ares-commands.md)：TogglePower 命令及其装备的电源模式、FPSCounter 命令和战场左下角的发行说明，以及 VERA 没有对应项的调试命令。
-- [Gameplay bugfixes](ares-bugfixes.md)：Misc/Bugfixes 挂钩，每个挂钩都列为已移植、演示、等效或不适用，包括仅查找类型列表阅读器（不包含注册表的列表名称将被删除）。
+- [Gameplay bugfixes](ares-bugfixes.md)：Misc/Bugfixes 钩子，每个钩子都列为已移植、演示、等效或不适用，包括仅查找类型列表阅读器（不包含注册表的列表名称将被删除）。
 - [Anim and particle extensions](ares-anim-particles.md)：`Damage.Delay`，动画`Weapon`，`SpawnsParticle.Range*`，气体`DamageRange`和ParticleSystemExt，Ares自己的烟雾，火花和轨道炮模拟及其后空气绘制。
 - [Remaining Techno hooks](ares-techno-hooks.md)和[Building, House, Infantry and SWType hooks](ares-building-house-hooks.md)：每个钩子的配置，包括治疗师、间隙和聚光灯钩子、等级免疫、AI基本计划和单位选择器修复、电源切换和EMP电源以及步兵死亡动物所有者。
 - `report/ini_coverage.tsv` 的最后一个 ExtData 键。 [RulesExt general keys](ares-techno-hooks.md#rulesext-general-keys) 和[presentation keys](ares-techno-types.md#presentation-keys) 列出了有线消费者（空袭声音、`EnemyUIName`、门和关门声音、子弹`AnimLength`、`InfantryElectrocuted`、`EnemyWrench`、`DiskLaserAnimEnabled`、`AIFriendlyDistance`、`StartInMultiplayerUnitCost`、`CameoPalette`）以及其机制仍然缺失的按键（请参阅[remaining work](ares-remaining.md)）。
@@ -103,7 +103,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 - [Transports and payloads](ares-transports.md)：`InitialPayload.*`、`Convert.Deploy`、医院/军械库出售和捕获驱逐、Carryall 手提包（`Carryall.Allowed`、`Carryall.SizeLimit` 和 3.0 吊钩）、飞机运输上的 `Passengers.Allowed`/`.Disallowed` 以及原版攻击上的 `Assaulter.Level` ([dormant-stock-rules.md](dormant-stock-rules.md#assaulters))。
 - [Warhead, AI and techno residuals](ares-warhead-residuals.md)：幕布的空中受害者、EMP 和 AttachEffect、PoweredBy 团队、产卵和奴隶更新、`TeamRetaliate`、`AIInnerBase`、`EVA.Lost`、EMP on Fly 和 Jumpjet 受害者以及 `CanMakeStuffUp` 抽奖。
 - [Sidebar and interface hooks](ares-sidebar-ui-hooks.md)：无图标限制，Ares图标插入和顶行，Shift单击批量生产，额外的字符串表和`NOSTR:`标签。
-- [Radiation types](ares-radiation.md)：Ares 3.0从不加载`[RadiationTypes]`；它的雪剧场挂钩是唯一的现场辐射挂钩。
+- [Radiation types](ares-radiation.md)：Ares 3.0从不加载`[RadiationTypes]`；它的雪剧场钩子是唯一的现场辐射钩子。
 - [Random-map generator](ares-rmg.md)：对话框中的群岛和沙漠，城市区域框和让我惊讶，`GenerateUrbanAreas`和`[Urban]`列表，城市区域的道路，建筑物，脚部和广场，以及桥梁，路端和`Medians`修复。
 - [Hooks skipped on purpose](ares-skipped-hooks.md) 和[remaining work](ares-remaining.md)。
 - [INI Include and inheritance](ini-directives.md)。只读 `asset ini-expand` 探针适用于每个版本。

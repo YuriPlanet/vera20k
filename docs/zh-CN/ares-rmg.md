@@ -33,7 +33,7 @@ Vehicles=TRUCKA,TRUCKB,COP,EUROC,SUVW,SUVB,FTRK,AMBU
   - 桥梁和城市道路末端始终占据路端块；可以交换直线路段的硬币永远不会被抽出。
   - 没有 `[General] Medians=` (SNOWMD.INI) 的剧院读取图块集 71，即其铺好的道路位。这也改变了每个雪图（无论是否生成）的铺路 LAT 豁免。
 
-## 挂钩
+## 钩子
 
 | 钩 | Ares.dll | 名称 |处置 |
 |---|---|---|---|

@@ -43,7 +43,7 @@ Mutate.IgnoreCyborg=yes
 Mutate.KillNatural=no
 ```
 
-这些端口遵循 Rust 旁边引用的已安装的 Ares 3.0 主体（`Misc/SWTypes/` 处理程序和 `Ext/SWType` 挂钩）；没有加载 Ares DLL。
+这些端口遵循 Rust 旁边引用的已安装的 Ares 3.0 主体（`Misc/SWTypes/` 处理程序和 `Ext/SWType` 钩子）；没有加载 Ares DLL。
 
 ## 重定向
 
@@ -191,7 +191,7 @@ Primary=EMPulseShell
 - 被占用的大炮的炮塔枢轴占据未被占用的武器：不会读取占用者的端口。
 - 建筑施工人员的桶组（`0x0043BA5E`、`0x0043BACB`）未移植；桶从 Unlimbo 离开的地方开始。
 - TargetSelf 爆炸会在步行过程中移除阵营的一栋建筑，并跳过本机中的下一座建筑（矢量移动）；维拉没有跳过它。
-- 调色板`Light.*`（挂钩`0x555E50`）仍然没有应用（参见第3部分）。
+- 调色板`Light.*`（钩子`0x555E50`）仍然没有应用（参见第3部分）。
 
 ## 第 5 部分：DropPod 启动
 

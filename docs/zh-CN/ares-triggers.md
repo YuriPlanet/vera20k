@@ -19,7 +19,7 @@ FEW=1,82,2,2,HTNK            ; the Trigger's House owns at most 2 HTNK
 POWER=1,146,11,0,0,0,0,0,200 ; House 0 (Value) gains 200 power (token 8)
 ```
 
-这些端口遵循 Rust 旁边引用的已安装的 Ares 3.0 主体：TEventExt HasOccured `0x1004F7A0`（挂钩 `0x71E949`）、GetFlags `0x1004F6A0`（挂钩 `0x71F683`）、TActionExt 执行 `0x100396C0`（挂钩 `0x6DD8D7`）和 GetFlags `0x10039930`（挂钩 `0x6E3EE0`）。未加载 Ares DLL。
+这些端口遵循 Rust 旁边引用的已安装的 Ares 3.0 主体：TEventExt HasOccured `0x1004F7A0`（钩子 `0x71E949`）、GetFlags `0x1004F6A0`（钩子 `0x71F683`）、TActionExt 执行 `0x100396C0`（钩子 `0x6DD8D7`）和 GetFlags `0x10039930`（钩子 `0x6E3EE0`）。未加载 Ares DLL。
 
 ## 活动
 
@@ -51,7 +51,7 @@ GetFlags 使 62..74、79、80、83 和 84 个附加对象事件、75..78、81、
 
 ## 阵营参数
 
-HasOccured 的事件值查找（挂钩 `0x71ED01`、`0x71ED33`、`0x71F06C`、`0x71F1C9`、`0x71F1ED`）将 `<Player @ X>` 选择器作为起始槽的 House，将 8997 作为无 House；其他值保留在国家/地区。大多数事件结束的共享查找对于没有 House 的 Player@X 槽位返回 false（原版：true）。受到 House 攻击 (44) 首先将 Player@X 值转换为该 House 的索引（钩子 `0x71EE79`）。
+HasOccured 的事件值查找（钩子 `0x71ED01`、`0x71ED33`、`0x71F06C`、`0x71F1C9`、`0x71F1ED`）将 `<Player @ X>` 选择器作为起始槽的 House，将 8997 作为无 House；其他值保留在国家/地区。大多数事件结束的共享查找对于没有 House 的 Player@X 槽位返回 false（原版：true）。受到 House 攻击 (44) 首先将 Player@X 值转换为该 House 的索引（钩子 `0x71EE79`）。
 
 ## 行动
 

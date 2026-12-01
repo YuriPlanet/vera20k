@@ -8,13 +8,13 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-本页涵盖了 Ares 3.0 的 AnimTypeExt (`Ext/AnimType`)、ParticleTypeExt (`Ext/ParticleType`) 和 ParticleSystemExt (`Ext/ParticleSystem`)，每个版本在游戏玩 Ares ([Ares](ares.md)) 时都会运行。 AnimType 键由 `AnimTypeExt::LoadFromINIFile`（`1000A4B0`、`1000A760` 处 `0x4287DC`/`0x4287E9`）在原始主体之后从动画的 ART 部分读取；来自其规则部分的 ParticleType 键（`100291A0`，在 `0x645405` 处挂钩 `10029230`）。没有Ares的游戏不会使用它们。
+本页涵盖了 Ares 3.0 的 AnimTypeExt (`Ext/AnimType`)、ParticleTypeExt (`Ext/ParticleType`) 和 ParticleSystemExt (`Ext/ParticleSystem`)，每个版本在游戏玩 Ares ([Ares](ares.md)) 时都会运行。 AnimType 键由 `AnimTypeExt::LoadFromINIFile`（`1000A4B0`、`1000A760` 处 `0x4287DC`/`0x4287E9`）在原始主体之后从动画的 ART 部分读取；来自其规则部分的 ParticleType 键（`100291A0`，在 `0x645405` 处钩子 `10029230`）。没有Ares的游戏不会使用它们。
 
 重点测试：`sim::ares_anim_type_tests`、`sim::particles::ares_gas_tests`、`sim::particles::ares_system::tests`。
 
 在规则 `[WeaponTypes]` 列表中声明仅限动画的武器。 Ares 在类型主体（`0x679A15`、`1002B2FF..1002B34D`）之前注册该列表，因此动画的 `Weapon=` 查找可以在该规则传递上解析它们。未注册的名称保留以前的引用，`none` 会清除它。这包括其武器具有零伤害弹头的治疗光环。请参阅[Ares animation documentation](https://ares-developers.github.io/Ares-docs/new/animations.html)。
 
-|钥匙或挂钩| Ares.dll |读者/行为 |状态 |
+|钥匙或钩子| Ares.dll |读者/行为 |状态 |
 | --- | --- | --- | --- |
 | `MakeInfantryOwner` | `1000A4B0` | 有价值<OwnerHouseKind>，祈求者 | 较早移植（`art_data`、`destruction_effects`） |
 | `Damage.Delay` | `1000A4B0`; hook `0x424538` `1000AFE0` | Valueable<int>, 0. Above zero with `Damage=` at least 1, the +0x188 count (seeded 1.0 by the constructor) rises by one a frame and the whole truncated Damage (times 5 on a terrain owner) lands when it reaches the delay, then restarts at 0. Otherwise the original fraction accumulates. The DLL's conversion (`100772B0`) truncates and gives `i32::MIN` out of range; a result below 1 or a no-effects anim delivers nothing | ported: `Simulation::anim_frame_damage` |

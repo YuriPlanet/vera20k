@@ -14,7 +14,7 @@ lang: zh-CN
 
 IsTypeEMPProne（内联在 isEMPImmune10062D90 中）使 BuildingType 在使用正漏极、雷达、SuperWeapon/SuperWeapon2（已解析索引）、UndeploysInto、PowersUnit、传感器、LaserFencePost 或 GapGenerator 供电时容易出现问题； InvisibleInGame 从来都不是。明确的 `ImmuneToEMP=no` 使得任何其他类型都容易发生（战争工厂、克隆缸）。除了雷达/间谍卫星和 LaserFencePost 之外，交付或效果机构中没有任何内容测试建筑物的类型：每种结果都是 gamemd 的共享所有者对停用、禁用、不可操作的建筑物所做的事情，其阵营重新检查其技术树和电源。 VERA 到达这些业主：
 
-- 工厂和建造场：Ares Deactivate1004CDC0 和 Activate1004CCB0（挂钩 70FC90/70FBE0）在转换时刷新建筑物的工厂队列（UpdateFactoryQueues10013250 -> Update_FactoriesQueues509140）。 Ares FindFactory10020D40 将已停用的工厂视为离线，因此当工厂处于 EMP 状态时，生产会暂停，而当工厂重新激活时，系统会保持解除状态。 UpdateConstructionOptions 的 hook4456E5 在阵营技术遍历中掉落了 EMPed 工厂的图标；放置和 Ares CanBuild 保留自己的答案（AtLimit，而不是 No）。当 IKnowWhatImDoing（A8E7AC，VERA 的对象放置范围）被提升时，两个钩子也会跳过激活声音。电脑工厂自己的产品（Factory_AI4500F0）读取没有停用并继续构建，就像在gamemd中一样。
+- 工厂和建造场：Ares Deactivate1004CDC0 和 Activate1004CCB0（钩子 70FC90/70FBE0）在转换时刷新建筑物的工厂队列（UpdateFactoryQueues10013250 -> Update_FactoriesQueues509140）。 Ares FindFactory10020D40 将已停用的工厂视为离线，因此当工厂处于 EMP 状态时，生产会暂停，而当工厂重新激活时，系统会保持解除状态。 UpdateConstructionOptions 的 hook4456E5 在阵营技术遍历中掉落了 EMPed 工厂的图标；放置和 Ares CanBuild 保留自己的答案（AtLimit，而不是 No）。当 IKnowWhatImDoing（A8E7AC，VERA 的对象放置范围）被提升时，两个钩子也会跳过激活声音。电脑工厂自己的产品（Factory_AI4500F0）读取没有停用并继续构建，就像在gamemd中一样。
 - 间隙生成器：DisableStuff452480 消除命中时的间隙；下一个操作样本（43FB20 -> 4549B0）在到期后恢复它。
 - 超级武器：Ares 用 GetSuperWeaponStatuses10038F10 取代了 House Super 遍历（钩子 50AF10、10039450；授予 10039580），其提供者仅由 HasPower 供电，没有 EMP 和操作员（10062F50），并且仅在未扭曲且既不是当前也不是排队的建造/销售时才充电。 IsPowered 类型在没有供电提供商（或低功率）的情况下保持，任何其他类型在没有充电提供商的情况下保持。原版通证永远不会持有非 IsPowered 的类型。
 - PowersUnit：运行边缘失去阵营的动力中心（LostPoweredCenter50E0E0）并且机器人离线；到期后的边缘将他们带回来（50E010），并且Ares PoweredUnit100454F0拒绝EMP下的中心。
@@ -37,7 +37,7 @@ Expiry100627F0 对 House 失效之前的运行状态进行采样。全功率使 
 
 效果前坐标 100536E0/10053727 是扩展效果的局部坐标；原始伤害保留其自身的影响。它的 10053660 蹦床调用现有的平面 Distance_To5F6440 所有者，忽略 Z 并忽略目标建筑物的地基。严格距离<64 会重新读取目标 GetCoords+48，而不是 Building+A4 或 TargetCoordOffset。距离 API 现在可以从同一抽象 ID 空间解析源身份，包括 Bullet 的保留位置；所有六位前 Techno 源呼叫者仍然阅读他们原来的现场接收器。没有引入第二距离内核或坐标缓存。八个原始调用者切片控制 pin63/64、高 Z、基础折扣边界、非零目标偏移、缺失目标以及与子弹位置不同的传入影响。他们在效果生成器之前停下来，并没有建立完整的 AttachEffect/武器等效性。没有保留子弹的裸组件爆炸和共享虚拟单位路线保留了其明确的影响；它们剩余的指针/调用者行为在这个普通的实时父链之外（边界/临时目标频率未测量，可能存在局部效应中心差异）。
 
-[native corpus](../../tools/rules_oracle/ares_emp.json) 增加了四种免疫、三种基础/收集器、四种连接的建筑历史和一种有界暂停/定时器控制。历史记录执行原始的 Stun70F850、选定的建筑导航/目标设置器、AssignMission5B2FD0 和安装的激活挂钩，包括非空供电插槽 3。制作人提供的 House dirty 确认和任务输入更改仍然是明确的固定输入。它限制了这条无管理器路径上的 RNG/Detach 调用，而不是整个武器对等。 `ares_emp_building_native_admission_refresh_and_slot_lifecycle` 使用这些控件，加上两个原始的有效获取器/延迟历史记录。这些使用实际的 Construction18，将当前 Move2 与排队的 Construction 进行对比，并比较已确认的 House 脏旗、原始 LastMission、已清除的 Focus、任务计时器、保留的供电插槽和未触及的 RNG。他们提供的队列更改仍然是显式输入，而不是完整的玩家放置回放。现有的生产 Unlimbo -> Enter_Idle_Mode44D6A0 队列所有者在 current=-1/queued Construction 出现的地方建立。母子弹/真实AI测试还连接了拒绝射击、低功率到期、下一头恢复和恢复塔射击；合成图像边界不是原版绘图比较。 Server Rust 检查和发布生产捕获是单独的验证步骤，而不是本机语料库声明。
+[native corpus](../../tools/rules_oracle/ares_emp.json) 增加了四种免疫、三种基础/收集器、四种连接的建筑历史和一种有界暂停/定时器控制。历史记录执行原始的 Stun70F850、选定的建筑导航/目标设置器、AssignMission5B2FD0 和安装的激活钩子，包括非空供电插槽 3。制作人提供的 House dirty 确认和任务输入更改仍然是明确的固定输入。它限制了这条无管理器路径上的 RNG/Detach 调用，而不是整个武器对等。 `ares_emp_building_native_admission_refresh_and_slot_lifecycle` 使用这些控件，加上两个原始的有效获取器/延迟历史记录。这些使用实际的 Construction18，将当前 Move2 与排队的 Construction 进行对比，并比较已确认的 House 脏旗、原始 LastMission、已清除的 Focus、任务计时器、保留的供电插槽和未触及的 RNG。他们提供的队列更改仍然是显式输入，而不是完整的玩家放置回放。现有的生产 Unlimbo -> Enter_Idle_Mode44D6A0 队列所有者在 current=-1/queued Construction 出现的地方建立。母子弹/真实AI测试还连接了拒绝射击、低功率到期、下一头恢复和恢复塔射击；合成图像边界不是原版绘图比较。 Server Rust 检查和发布生产捕获是单独的验证步骤，而不是本机语料库声明。
 
 Airburst 儿童风扇和 AttachEffect 仍然是独立的全武器残留。父`Airburst=yes`仍然进入现有的爆炸接收器一次，EMP在普通伤害和后来的原生Airburst尾部之前运行；没有童迷消费者并不能成为抑制父母EMP的理由。上述建筑类型由其各自的所有者涵盖，而不是由该连接的样本涵盖。负功率塔比较不包括正输出建筑物（包括明确的 ImmuneToEMP=无提供者和升级添加的输出）。他们的 EMP/产出核算和下游阵营效应仍未得到证实；频率未知，明确使用可能会暴露不正确的电源可用性。从该覆盖范围差距中无法推断出本机免疫/输出行为。
 
@@ -53,7 +53,7 @@ EMP 下的收割机不抽取矿石收集叠加层：UnitClass_Draw_OreGatherAnim
 
 DisableEMPEffect100627F0 的 Foot tail (100628B2..10062972) 是一个所有者 `recover_ares_emp_foot_mission`，PoweredBy 的 DisableEMPEffect2 10062650 用 Hunt 调用它：无人驾驶的 Foot 排队并启动 Harmless；单位收割机（类型+E0E）或资源收集者（+5EC），人或电脑，排队并启动其保存的TechnoExt+14 LastMission，输入保存的守卫（100628DF..10062911）；任何其他没有人类控制的阵营的脚下都会排队恢复任务未开始。战争矿工、时空矿工和奴隶矿工占据矿工分支；在此之前，奴隶矿工拿走了电脑狩猎。
 
-雷达或 SpySat 提供商遵循独立构建路径。对于雷达 (+16A4) 或 SpySat (+16A5) 类型，两个效应体都脏了 RecheckRadar (House+5779)，启用 at10062B73..10062B91 并禁用 at10062840..1006285E，无论功率如何，House 雷达和 SpySat 扫描（Ares10024550/10024620，挂钩 508EBC/508F91）跳过 EMP 提供者。雷达类型无需耗电即可使用（IsTypeEMPProne 内联于 10062D90）。
+雷达或 SpySat 提供商遵循独立构建路径。对于雷达 (+16A4) 或 SpySat (+16A5) 类型，两个效应体都脏了 RecheckRadar (House+5779)，启用 at10062B73..10062B91 并禁用 at10062840..1006285E，无论功率如何，House 雷达和 SpySat 扫描（Ares10024550/10024620，钩子 508EBC/508F91）跳过 EMP 提供者。雷达类型无需耗电即可使用（IsTypeEMPProne 内联于 10062D90）。
 
 ## 宣布攻击
 

@@ -40,7 +40,7 @@ AlliedSolidTransparency=yes     ; buildings let their owner's allies through
 - `sim/combat/shrapnel.rs`：`BulletClass_Shrapnel_WeaponType1/2`（`1001ABF0`，钩子`0x46A5B2`/`0x46AA27`）为每个弹片碎片赋予武器，其爆炸读数为（`RadLevel=`，伊万炸弹），`FlakScatter=` Inviso碎片的火焰位置除以（`Simulation::ares_shrapnel_flak_placement`）。
 - `sim/combat/world_fire.rs`：`TechnoClass_Fire_BallisticScatter1/2`（`10019930`、`10019980`、钩子`0x6FE709`/`0x6FE7FE`）从`BallisticScatter.Min/.Max`获取散点绘制的边界。
 
-恢复的源与`(target - source) * (1.0 / steps)`一起行走； 3.0 DLL 对整数进行除法（`IDIV` at `1006E411..1006E42B`），VERA 遵循该除法。在玩 Ares 的游戏中，三个 `0x4CC1xx`/`0x4CC3xx` 挂钩本身没有调用者：它们唯一的调用者位于上面的挂钩跳过的代码内。
+恢复的源与`(target - source) * (1.0 / steps)`一起行走； 3.0 DLL 对整数进行除法（`IDIV` at `1006E411..1006E42B`），VERA 遵循该除法。在玩 Ares 的游戏中，三个 `0x4CC1xx`/`0x4CC3xx` 钩子本身没有调用者：它们唯一的调用者位于上面的钩子跳过的代码内。
 
 `AnimLength`和Ares自己的旋转子弹面转换，`0x3FFF - ftol(angle * 65535/2pi)`，它可以在桶边缘拾取相邻的面（`projectile_shp_frame`，`1001A840`，钩`468000`）：`AnimLength`在每个面拥有那么多帧的情况下，每`AnimRate`帧步进； `AnimRate=0` 将在 DLL 中除以零，VERA 保留面的第一帧。
 

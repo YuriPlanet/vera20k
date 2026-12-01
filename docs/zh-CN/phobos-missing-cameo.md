@@ -25,7 +25,7 @@ MissingCameo=XXICON.SHP       ; filename, including the .shp or .pcx extension
 
 PCX分支拉过原版手柄，因此需要`XXICON.SHP`来加载；没有它，该类型就不会绘制任何内容。带有两个扩展名的名称首先尝试`.shp` 分支，然后尝试`.pcx` 分支。
 
-该键适用于 TechnoType 图标和 SuperWeaponType 图标； Phobos 挂钩 `ReadINI`/`Load` 对。具有自己的图标艺术的类型不受影响。
+该键适用于 TechnoType 图标和 SuperWeaponType 图标； Phobos 钩子 `ReadINI`/`Load` 对。具有自己的图标艺术的类型不受影响。
 
 ## VERA20K 拥有它的地方
 

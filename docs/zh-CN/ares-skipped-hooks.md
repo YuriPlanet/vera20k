@@ -12,7 +12,7 @@ lang: zh-CN
 
 ## ExtData 生命周期（等效）
 
-在其 gamemd 所有者旁边分配、释放、保存和加载 Ares ExtData 对象。 VERA20K 在类型或对象拥有的 Rust 结构中保持相同的状态，通过 serde 保存并折叠到世界哈希中，因此不需要挂钩。
+在其 gamemd 所有者旁边分配、释放、保存和加载 Ares ExtData 对象。 VERA20K 在类型或对象拥有的 Rust 结构中保持相同的状态，通过 serde 保存并折叠到世界哈希中，因此不需要钩子。
 
 | 钩 | Ares.dll | 名称 |来源 |
 |---|---|---|---|
@@ -147,7 +147,7 @@ lang: zh-CN
 
 ## 保存流和标头（等效）
 
-Ares 在 gamemd 的保存流之后写入自己的数据，将其读回，用 mod 和 Ares 版本标记保存头，并在加载对话框中隐藏来自另一个 mod 或 Ares 版本的保存（`0x559F48` 设置该行的其他版本标志）。 VERA20K 使用游戏的处理规则将 Ares 状态保存在其自己的快照 (serde) 中，并且其负载通过固定 ARTMD 哈希和 Ares 读取方式检查（`app::persistence::resource_load`、`rules::process_owner`）拒绝另一个游戏的保存。启动挂钩和日志行仅修复日志。
+Ares 在 gamemd 的保存流之后写入自己的数据，将其读回，用 mod 和 Ares 版本标记保存头，并在加载对话框中隐藏来自另一个 mod 或 Ares 版本的保存（`0x559F48` 设置该行的其他版本标志）。 VERA20K 使用游戏的处理规则将 Ares 状态保存在其自己的快照 (serde) 中，并且其负载通过固定 ARTMD 哈希和 Ares 读取方式检查（`app::persistence::resource_load`、`rules::process_owner`）拒绝另一个游戏的保存。启动钩子和日志行仅修复日志。
 
 | 钩 | Ares.dll | 名称 |来源 |
 |---|---|---|---|
@@ -176,7 +176,7 @@ Ares 取代了 gamemd 的 Checksummer 加法器，在网络游戏启动时记录
 
 ## 可执行启动、CD 和命令行（不适用）
 
-Ares 的启动和退出挂钩、其命令行开关（`-LOG`、`-CD`、`-NOLOGO`、`-STRICT`、`-AI-CONTROL`、`-LOG-CSF`、`-AFFINITY:`）、CD 文件查找和 `Ares.ini` `DirectX.Force` 设置。 VERA20K有自己的启动器，不读取CD并使用wgpu绘制。
+Ares 的启动和退出钩子、其命令行开关（`-LOG`、`-CD`、`-NOLOGO`、`-STRICT`、`-AI-CONTROL`、`-LOG-CSF`、`-AFFINITY:`）、CD 文件查找和 `Ares.ini` `DirectX.Force` 设置。 VERA20K有自己的启动器，不读取CD并使用wgpu绘制。
 
 | 钩 | Ares.dll | 名称 |来源 |
 |---|---|---|---|

@@ -1,10 +1,10 @@
 ---
 layout: default
-title: "可选的Ares门、墙壁、沟渠、隧道和基础挂钩"
+title: "可选的Ares门、墙壁、沟渠、隧道和基础钩子"
 lang: zh-CN
 ---
 
-# 可选的Ares门、墙壁、沟渠、隧道和基础挂钩
+# 可选的Ares门、墙壁、沟渠、隧道和基础钩子
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
@@ -41,9 +41,9 @@ SizeLimit=15              ; the largest Size= that may enter
 
 - 壕沟遍历：光标和点击行仅是选定建筑物的行；带有战壕的混合选择不会提供它们，并且在友方战壕上按 Ctrl+Alt 会保持其原版空答案。乘员的 TechnoExt `GarrisonedIn` 不会被保留（3.0 中没有任何内容读取它）； VERA 改为移动乘员的载体链接。在网上，VERA 的网络门拒绝源建筑是Ares信任的另一座阵营的事件。
 - 隧道：EnterTunnel 在 Limbo 之后而不是之前清除 OnBridge（如`board_passenger` 所做的那样）； UnloadOne 保留最近单位搜索或 Unlimbo 失败的成员，其中本机将车辆放置在单位 (0, 0) 上或将其丢弃。
-- `Passengers.Allowed`/`.Disallowed` 还可以控制飞机货舱（`10048D10`、挂钩`0x41949F`），VERA 并不代表这些（没有原版飞机载客）。
+- `Passengers.Allowed`/`.Disallowed` 还可以控制飞机货舱（`10048D10`、钩子`0x41949F`），VERA 并不代表这些（没有原版飞机载客）。
 
-## 挂钩
+## 钩子
 
 | 钩 | Ares.dll | 名称 |处置 |
 |---|---|---|---|

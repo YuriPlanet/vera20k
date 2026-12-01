@@ -24,7 +24,7 @@ Strength=250
 
 ## 优先级和边界
 
-- 使用 `--features phobos`，文档的 `[$Include]` 运行并接管其 `[#include]`，就像 Phobos `-Include` 通过在 Ares 挂钩 (gamemd `0x474200`/`0x474314`) 处恢复普通字节所做的那样。在游戏阅读 Ares 的方式中，没有 `[$Include]` 的文档会扩展其 `[#include]`，在 `phobos` 构建中也是如此：VERA 没有 `-Include` 启动开关，而本机一次启动运行一种方言。
+- 使用 `--features phobos`，文档的 `[$Include]` 运行并接管其 `[#include]`，就像 Phobos `-Include` 通过在 Ares 钩子 (gamemd `0x474200`/`0x474314`) 处恢复普通字节所做的那样。在游戏阅读 Ares 的方式中，没有 `[$Include]` 的文档会扩展其 `[#include]`，在 `phobos` 构建中也是如此：VERA 没有 `-Include` 启动开关，而本机一次启动运行一种方言。
 - 包含列表按存储的条目顺序读取，因为 Ares 使用 `INIClass::GetKeyName` (`0x00526CC0`) 遍历它们。 Phobos 迭代该节的 `EntryIndex`、gamemd 的 CRC 查找索引； VERA 也保留了它的存储顺序。看起来数字的键仅提供唯一的名称；他们不会重新排序读取。
 - 在两种方言中，当前文档都会在其包含的文件之前被读取。后代会覆盖其包含文档，而后面的列表条目会覆盖较早的条目。 Ares 记录了相同的结果： root `[E1] Strength=200` 加上包含的 `Strength=300` 给出 `300` ([official example](https://ares-developers.github.io/Ares-docs/new/misc/include.html))； Phobos 表示，稍后读取的值会获胜。Ares在`0x474314`处的尾钩和Phobos在`0x474230`处的`CCINIClass_Load_Inheritance`在加载后都会合并。
 - 两种方言每次根加载时都会读取每个文件一次。 Ares 记录它读取的每个文件（`CCINIClass_ReadCCFile1`），跳过已记录的列出名称（不区分大小写`_stricmp`），并仅在最外层读取返回时清除记录；Phobos保留着`SavedIncludes`。列出的缺失文件会被 Ares 跳过，并在 Phobos (`Debug::FatalErrorAndExit`) 下致命。

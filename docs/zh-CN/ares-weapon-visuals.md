@@ -60,7 +60,7 @@ IsDetachedRailgun=yes            ; railgun line and system on every shot
 
 - `rules/ares_weapon.rs`：按键（WeaponTypeExt构造函数`100548B0`、`LoadFromINIFile 10055520`）； `Bolt.ParticleSystem` 由`rules/native_processing.rs` 中的有序处理器找到。
 - `sim/combat/radiation_beam.rs`：SpawnRadBeam 的 Ares 钩子（`10056010`/`10056080`、gamemd `0x6FD64A`/`0x6FD79C`）；演示解决了阵营颜色（+0x56F9）。
-- `sim/combat/electric_bolt.rs`、`render/electric_bolt.rs`：CreateBolt 以及螺栓颜色和粒子挂钩（`10056350`、`100561F0`..`100562C0`）。
+- `sim/combat/electric_bolt.rs`、`render/electric_bolt.rs`：CreateBolt 以及螺栓颜色和粒子钩子（`10056350`、`100561F0`..`100562C0`）。
 - `sim/combat/world_fire.rs`：分离轨道炮（`1004D0C0`/`1004D0F0`）。
 - `sim/world/mod.rs`、`sim/world/techno_ai.rs`、`sim/wave.rs`：CreateWave (`10055160`)、WaveClass_Update (`100571A0`)、Update_Beam (`10057290`) 和 DamageCell (`10056FA0`)；拥有者的波槽是实体上的TechnoExt+8。
 - `sim/combat/world_fire.rs`：TechnoClass_Fire_OtherWaves (`10056E60`) 的激光分支； `sim/wave.rs` 保存激光类型的构造函数和 Draw_NonMagnetic 几何形状（`0x75E950`、`0x761640`）。

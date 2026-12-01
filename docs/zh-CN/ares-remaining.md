@@ -14,7 +14,7 @@ lang: zh-CN
 
 - 一切都在每个构建中，并在游戏运行 Ares 时运行 ([ares.md](ares.md))；其他游戏保持其行为。每款游戏都有一个特意的改变：建筑物和飞机不再从`Cloakable=`中隐身（原生香草从来没有这样做过；参见[ares-bugfixes.md](ares-bugfixes.md)）。
 - INI 键：恢复的 Ares 源读取 684 个不同的键。引擎读取其中的每个游戏键。仍未读取的键是 UI 和前端键（uimd.ini `[UISettings]`、活动 `HoverSound`、电影列表、`DebugKeysEnabled`、`DirectX.Force`）以及演示键 `DamageSmokeParticleSystems` / `DamageSparksParticleSystems`。 Ares 3.0 本身从不加载`[RadiationTypes]` 或`AttachEffect.Damage`/`.DamageDelay`（DLL 中没有读取器；请参阅[ares-radiation.md](ares-radiation.md) 和[ares-attach-effect.md](ares-attach-effect.md)）。 `ares-src/report/ini_coverage.tsv` 并不详尽；使用“工具”下的按键扫描。
-- 挂钩：Ares 3.0 安装了 1448 个（`report/hooks.tsv` 还列出了 3.0 删除的 234 个 0.A 挂钩）。引擎来源引用1060；链文档给了 384 更多的处置（移植到其他地方，等效，不适用，跳过或残留）； 4 个未受影响，列在最后。残差处理仍然是一个缺口：链文档中的所有残差都收集在这个页面上，游戏玩法的残差在[Smaller gameplay residuals](#smaller-gameplay-residuals)下。
+- 钩子：Ares 3.0 安装了 1448 个（`report/hooks.tsv` 还列出了 3.0 删除的 234 个 0.A 钩子）。引擎来源引用1060；链文档给了 384 更多的处置（移植到其他地方，等效，不适用，跳过或残留）； 4 个未受影响，列在最后。残差处理仍然是一个缺口：链文档中的所有残差都收集在这个页面上，游戏玩法的残差在[Smaller gameplay residuals](#smaller-gameplay-residuals)下。
 - 在添加此页面的提交中进行测试，当时 Ares 仍是一个构建功能（RA2_DIR 设置为原版安装）：除了随后修复的一个固定装置期望（WithConst 测试）之外，失败仅是环境方面的：本地原版安装是繁体中文，因此`rules::campaign_loading::tests::campaign_mission_names_use_physical_mission_and_csf_inputs` 和六个客户端 CSF 测试（selection_navigation x4、`messages::trigger_message_csf_labels_match_original_lookup_through_retail_archive_reader`、`tooltips::retail_ifv_tip_names_its_turret_or_passenger`）与英文文本进行比较。他们在 main 上以同样的方式失败。
 
 ## 路过发现原版缺口
@@ -38,10 +38,10 @@ lang: zh-CN
 
 该链记录了其他游戏玩法残留。他们需要一个模组键或者在原版数据上处于休眠状态。
 
-|剩余 |挂钩|哪里 |
+|剩余 |钩子|哪里 |
 |---|---|---|
 | 飞行航母：生成的飞机保持其发射 Z 轴，生成管理器将它们瞄准其单元格 | `0x414338`, `0x6B783B` | [ares-techno-hooks.md](ares-techno-hooks.md) |
-| 使用寄生虫槽挂钩捕获任何武器槽 (TechnoClass Init_1) 上的管理器和寄生虫 | `0x6F407D`, `0x629804`, `0x62A020`, `0x62A7B1` | [ares-techno-hooks.md](ares-techno-hooks.md) |
+| 使用寄生虫槽钩子捕获任何武器槽 (TechnoClass Init_1) 上的管理器和寄生虫 | `0x6F407D`, `0x629804`, `0x62A020`, `0x62A7B1` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | 炮手时间交换 | `0x74642C`, `0x74653C` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | 悬停`DeployToLand`着陆 | `0x513EAA`, `0x514A21`, `0x514DFE` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | 占用者 + VehicleThief 目的地到期 | `0x4D9A83` | [ares-techno-hooks.md](ares-techno-hooks.md) |
@@ -75,7 +75,7 @@ Open：一对，其两种类型的 TurretCount 或 IsGattling 不同。 Native �
 - 音频：磁控管下的移动声音（`0x4DAA68`、`0x7101CF`）、两栖水声（`0x51D799`）以及松散的 WAV 样本和额外的音频包（`0x4016F0`）。
 - Ares 战役菜单（uimd.ini `[UISettings]` `CampaignList`、`Campaign1`..`Campaign4`、战役键 `DebugOnly`/`HoverSound`/`Summary`）和无限的玩家颜色（`[Colors] Count` 以上 8）。 Ares 的默认设置与引擎匹配。请参阅[ares-sidebar-ui-hooks.md](ares-sidebar-ui-hooks.md)。
 - Ares 的 MapSnapshot 键盘命令（钩`0x533058`）； FPSCounter、TogglePower 和调试命令位于[ares-commands.md](ares-commands.md) 中。
-- 前端挂钩在以下未触及的部分中：遭遇战 MultiEngineer 选项和 uimd.ini 设置。 DLL 管道（校验和、保存流、复制保护、日志、调配、启动和命令行）位于[ares-skipped-hooks.md](ares-skipped-hooks.md) 中。
+- 前端钩子在以下未触及的部分中：遭遇战 MultiEngineer 选项和 uimd.ini 设置。 DLL 管道（校验和、保存流、复制保护、日志、调配、启动和命令行）位于[ares-skipped-hooks.md](ares-skipped-hooks.md) 中。
 - 叠加雷达颜色（OverlayTypeClass_GetRadarColor、`1006ACC0`、钩子`0x5FED00`）：Ares 返回 OverlayType 的 `RadarColor` 字段，VERA 在其中读取地图预览的 SHP 帧标题颜色。 `Misc/RMG.cpp` 的其余部分位于[ares-rmg.md](ares-rmg.md) 中。
 
 ## 如何继续

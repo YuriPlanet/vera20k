@@ -39,5 +39,5 @@ AirstrikeLineColor=           ; R,G,B, defaults to [AudioVisual]
 
 ## 残差
 
-- Phobos的建筑色调挂钩（`src/Ext/Techno/Hooks.Tint.cpp`，来自`0x0043D386`）重建了整个颜色词，包括其铁幕和力盾部件。 VERA20K 遵守原版业的Promise，仅移植空袭部分。
+- Phobos的建筑色调钩子（`src/Ext/Techno/Hooks.Tint.cpp`，来自`0x0043D386`）重建了整个颜色词，包括其铁幕和力盾部件。 VERA20K 遵守原版业的Promise，仅移植空袭部分。
 - 不读取`[AudioVisual] ColorAddUse8BitRGB=`（默认为否），这使得`GetColorFromColorAdd`读取8位RGB。

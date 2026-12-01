@@ -39,11 +39,11 @@ PrismForwarding.EliteSupportWeapon=     ; same, elite array
 ## VERA20K 拥有它的地方
 
 - `rules/ares_prism_forwarding.rs`：键（Initialize `100105A0`、LoadFromINIFile `10010680`），保留在`BuildingTypeExtRules`中；支持武器的插槽，NeverUse和C4Warhead在`rules/native_processing.rs`中写入（`100103F0`）。
-- `sim/world/techno_ai/ares_prism_forwarding.rs`：网络状态（BuildingExt `+0x10`，保存并散列）、Mi_Attack_IsPrism `100167E0`（挂钩`0x44B2FE`）、AcquireSlaves `100185B0`/`10018630`、ValidateSupportTower `10018F10`、SetChargeDelay `10018CD0`、Update_Prism `100169A0` (`0x4503F0`)、FireLaser `10016490` (`0x44ABD0`) 和RemoveFromNetwork `10018BB0`。
+- `sim/world/techno_ai/ares_prism_forwarding.rs`：网络状态（BuildingExt `+0x10`，保存并散列）、Mi_Attack_IsPrism `100167E0`（钩子`0x44B2FE`）、AcquireSlaves `100185B0`/`10018630`、ValidateSupportTower `10018F10`、SetChargeDelay `10018CD0`、Update_Prism `100169A0` (`0x4503F0`)、FireLaser `10016490` (`0x44ABD0`) 和RemoveFromNetwork `10018BB0`。
 - 钩住它们的主人：GetFireError `10016360` (`0x447FAE`, `combat/fire_error.rs`), 子弹奖励 (`combat/world_fire.rs`), 主光束的强度火力_IsLaser `100563D0` (`0x6FF4DE`, `combat/laser.rs`), ReceiveDamage `0x4424EF`, Sell `0x447113`, ChangeOwner `100163B0`（`0x448277`，雷达干扰器清除）、Detach_All `0x44EBF0`、UpdatePowered `0x454B3D`、Install_Drain_Link `0x70FD9A` 和 TemporalClass::InitiateWarp `0x71AF76` 与 UnwarpableA `0x71AF2B`。 `[General]PrismSupportModifier` 在`rules/ruleset.rs` 中保留其Ares百分比修复（`1005D040`、钩`0x671152`）。
 
 ## 未涵盖
 
 - `IsRadBeam=` 和 `IsElectricBolt=` 支持武器不绘制任何内容；他们的`Report=` 和`ROF=` 仍然适用。
-- 医院/军械库驱逐 Sell 和 ChangeOwner 挂钩。
+- 医院/军械库驱逐 Sell 和 ChangeOwner 钩子。
 - BuildingExt 析构函数对未使用 Detach_All 删除的建筑物进行清理；网络行走会跳过此类 ID。

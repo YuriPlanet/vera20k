@@ -24,4 +24,4 @@ ShowFlashOnSelecting=yes       ; client switch, default no
 
 - `rules/phobos_selection_flash.rs`：`[AudioVisual] SelectionFlashDuration`（`RulesExt::LoadBeforeTypeData`，构造函数默认0）。
 - `app/persistence/phobos_settings.rs`：`[Phobos] ShowFlashOnSelecting`，从导入的玩家配置文件中读取（Phobos 直接读取`RA2MD.INI [Phobos]`；VERA 将该文件导入`VERA.INI`）。
-- `app/presentation/state.rs`：选择边缘将闪光灯武装在每个本地选择上，与Phobos的`ObjectClass_Select`挂钩（`0x5F46AE`/`0x5F4718`）相匹配。
+- `app/presentation/state.rs`：选择边缘将闪光灯武装在每个本地选择上，与Phobos的`ObjectClass_Select`钩子（`0x5F46AE`/`0x5F4718`）相匹配。

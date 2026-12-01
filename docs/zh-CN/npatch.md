@@ -28,7 +28,7 @@ NPSE 的海军车辆选择使用现有的移动选择所有者。阵营更新按
 
 `[General] DisableParallelAIQueues=` 默认为否，需要 `npatch`。 NPatch Extended (ext173) 拼写相同的全局开关`DisableAIParallelProduction=`（“我们是否应该阻止人工智能工厂‘克隆’单位”）。 ext173 的 `ReadGeneral` 钩子到达 `0xC2BDDA..0xC2BDE7` 处的读取器，它在 `Rules+0x641` 处的 `EnableAIBuildLimitation` 之前写入 `Rules+0x640`； `0xC2D482` 控制相同的五个计数器。 VERA 首先读取 NPSE 名称，当 ext173 名称不存在或无法解析时，会转至 ext173 名称。 [PR #2877](https://github.com/YuriPlanet/vera20k/pull/2877) 讨论的 2022 时代修订版设置了每种类型的名称；这里只咨询`[General]`，因此类型部分键保持未读状态，而不是驱动此全局开关。 NPSE 本机读取器保留当前字节 (`0xC30303..0xC3031A`)；规则构造函数将其归零 (`0x66569B`)。如果是，Factory_AI 在兼容性、分配和建造之前保留五个阵营生产计数器之一（`0xC2F07C`）：飞机、陆地车辆、海军车辆、步兵和建筑物。仅由 `Naval=` 分割的车辆。现有的 House AI 生产所有者保存并散列这些计数器。
 
-移动设备在其本地班级入学前缀处退出释放，之后的安置可能会失败； Unlimbo 成功后释放建筑物（`0xC33940`、`0xC2F184`、`0xC2F1A3`）。放弃在退款前释放所持有对象的阵营（`0xC2EFB4`）。启动失败和 PointerExpired 保留其保留。释放独立于开关运行，并将带符号的负计数钳位为零，与原始挂钩相匹配。
+移动设备在其本地班级入学前缀处退出释放，之后的安置可能会失败； Unlimbo 成功后释放建筑物（`0xC33940`、`0xC2F184`、`0xC2F1A3`）。放弃在退款前释放所持有对象的阵营（`0xC2EFB4`）。启动失败和 PointerExpired 保留其保留。释放独立于开关运行，并将带符号的负计数钳位为零，与原始钩子相匹配。
 
 ## 原始项目和作者
 

@@ -41,7 +41,7 @@ TechnoTypeExt `LoadFromINIFile` (`1003DFB0`) 在 `Survivor.*` 键后读取：`Pr
 
 ## 证据和界限
 
-[native control documentation](../../tools/rules_oracle/ares_prerequisites.md)链接再现命令、[57-control corpus](../../tools/rules_oracle/ares_prerequisites.json)和[binary identities and execution boundaries](../../tools/rules_oracle/ares_prerequisites.meta.json)。原始 Ares 3.0 指令建立解析器/加载行为、拥有/计划检查、安装升级回退、清除/默认生命周期和 11 个备用刷新挂钩控件。这些控件提供注册表、计数器、已安装的插槽、ReadString 结果和选定的运行时服务。整个安装、放置、销毁、发现和所有权转换不是由这些组件控件执行的。调用者排序取决于指令读取。在检查的先决条件主体中没有发生 RNG 绘制、计时器写入或分离调用；支持构造函数和销毁保留它们自己的生命周期效果。
+[native control documentation](../../tools/rules_oracle/ares_prerequisites.md)链接再现命令、[57-control corpus](../../tools/rules_oracle/ares_prerequisites.json)和[binary identities and execution boundaries](../../tools/rules_oracle/ares_prerequisites.meta.json)。原始 Ares 3.0 指令建立解析器/加载行为、拥有/计划检查、安装升级回退、清除/默认生命周期和 11 个备用刷新钩子控件。这些控件提供注册表、计数器、已安装的插槽、ReadString 结果和选定的运行时服务。整个安装、放置、销毁、发现和所有权转换不是由这些组件控件执行的。调用者排序取决于指令读取。在检查的先决条件主体中没有发生 RNG 绘制、计时器写入或分离调用；支持构造函数和销毁保留它们自己的生命周期效果。
 
 所选范围是新匹配，规则/类型加载在成员资格查询之前完成，并在游戏期间修复了备用成员资格。剩余：Ares 保存初始化标志并缓存每种类型的备用成员资格；恢复本机缓存或在填充 INI 后重新读取它超出了既定的范围。此类加载/重读可能会影响以后的刷新请求，并使侧边栏或生产资格失效。 Rust 目录持久性不演示本机缓存保存或实时重读奇偶校验。
 

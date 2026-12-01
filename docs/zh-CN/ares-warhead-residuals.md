@@ -32,7 +32,7 @@ DontScore=yes              ; ... as does any DontScore/Insignificant type
 - `sim/ares_make_stuff_up.rs`：CanMakeStuffUp。 ValidateThings（`100677B0`，钩子`0x687C16`）在秘密实验室通过后从`finalize_scenario_post_map`运行，在每种模式下：它的25到28个规则抽奖加上日志的“Gremlins”洗牌的十个抽奖，按照DLL的顺序，保存为`AresMadeUpRules`（与模拟一起保存在其状态散列中）。 LogicClass_Update_1000（`100680F0`，钩`0x55AFB3`）主导主框架的逻辑：每第90帧，每个站立的InfantryClass行绘制`RandomRanged(0, 99)`（低于8个Panic `0x00521C10`，低于12个UnPanic `0x00521C40`），并且一个在415个轻子之上的伞降掉落其座舱盖并像炸弹一样落下跌倒率 0。
 - `sim/game_entity/emp.rs`：EMP 传送 (`10062320`) 现在可以带走 Fly 和 Jumpjet 受害者和生成器； enableEMPEffect (`10062B40`) 使用发射器运行 updateSpawnManager，因此火箭杀伤是实时的 ([ares-emp.md](ares-emp.md))。
 
-## 挂钩
+## 钩子
 
 | 钩 | Ares.dll | 名称 |处置 |
 |---|---|---|---|

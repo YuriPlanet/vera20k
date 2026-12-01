@@ -106,7 +106,7 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x7BB445` | `1005D7D0` | 在失败的锁上绘制椭圆 | 不适用：表面管道 |
 | `0x7272B5` | `1005E2B0` | A trigger naming an unknown house gets none | equivalent: `map::triggers` resolves a negative index to no house |
 | `0x41088D` | `1005E230` | 超过 24 个字符的类型 ID 的消息 | 不适用：诊断 |
-| `0x42461D`, `0x42463A`, `0x48A507`, `0x6CF3CF`, `0x7077EE`, `0x71A922` | — | 3.0 DLL 中缺少 Ares 0.A 挂钩 | 不适用：Ares 3.0 中没有 |
+| `0x42461D`, `0x42463A`, `0x48A507`, `0x6CF3CF`, `0x7077EE`, `0x71A922` | — | 3.0 DLL 中缺少 Ares 0.A 钩子 | 不适用：Ares 3.0 中没有 |
 | `0x44A03C`, `0x739956`, `0x519FF8` | — | 0.A hooks 在 3.0 中移出 Bugfixes.cpp | 此处不适用：现在在 `Ext/Techno/Hooks.cpp` 和 `Ext/Infantry/Hooks.Saboteur.cpp` |
 | `0x66D55E` | `1005BB00` | Buf_General：首先通过 ParseList 读取 `[General]` paradrop、AnimToInfantry、Secret*、HarvesterUnit、BaseUnit、PadAircraft、Shipyard、RepairBay、WeatherCon* 和 BridgeExplosions 列表：0x800 缓冲区，仅查找（未知名称被删除，未分配）； `*ParaDropNum=` 通过 ParseList<int> (`1005B030`)，它会删除不转换的令牌 | ported: `native_processing::allocate_general_references`, `ParadropList::read_counts`; DefaultMirageDisguises' original read still follows and replaces it |
 | `0x67062F`, `0x66FA13`, `0x66F7C0`, `0x66F589`, `0x66F34B`, `0x66DD13`, `0x66DB93` | `1005BA30`, `1005BDF0`, `1005BDB0`, `1005BE00`, `1005BDD0`, `1005BE10`, `1005BA40` | 跳过这些列表的原始 0x80 FindOrAllocate 读取（Buf_PPA 恢复 PrecessionProcAlternate、Buf_RepairBay NoParachuteMaxFallRate） | 移植`0x66D55E` |

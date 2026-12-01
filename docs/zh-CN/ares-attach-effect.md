@@ -34,7 +34,7 @@ lang: zh-CN
 
 现有的`current_type_speed`/Foot getter消耗其原始House、截断、FASTER和速度分数顺序中的有效乘数。驾驶/运输、步行、悬停、运动准备和目标领先已经共享该吸气剂；没有人再次乘以 AttachEffect。通过现有的确定性算术所有者，折叠保留本机有序 x87 状态，直到进行二进制 64 存储为止。当前的 Rust Fly、Jumpjet 和 Rocket 运动不读取此 Foot getter。他们的附加速度消费者行为仍未得到该 Drive 链的证实；来源观察并不能证明本地人不需要这种支持。
 
-[Four native speed histories](../../tools/rules_oracle/ares_attach_speed.json) 覆盖刷新/过期、先前的速度箱子、减速时箱子拾取，然后重复拒绝和DiscardOnEntry，以及与中性附件共存。他们的[producer](../../tools/rules_oracle/ares_attach_speed.py) 重用现有的本机探针并执行真正的读取器、聚合、木箱挂钩和常见的 Foot getter。这些历史是与六部保留的中立历史分开执行的；断言输出投影不会重新运行或从 Rust 派生数字黄金。 [Metadata](../../tools/rules_oracle/ares_attach_speed.meta.json) 记录本地身份和提供的世界边界。
+[Four native speed histories](../../tools/rules_oracle/ares_attach_speed.json) 覆盖刷新/过期、先前的速度箱子、减速时箱子拾取，然后重复拒绝和DiscardOnEntry，以及与中性附件共存。他们的[producer](../../tools/rules_oracle/ares_attach_speed.py) 重用现有的本机探针并执行真正的读取器、聚合、木箱钩子和常见的 Foot getter。这些历史是与六部保留的中立历史分开执行的；断言输出投影不会重新运行或从 Rust 派生数字黄金。 [Metadata](../../tools/rules_oracle/ares_attach_speed.meta.json) 记录本地身份和提供的世界边界。
 
 在那些有界控件中，文本`0.2`存储`3FC9999999999999`；原始速度 10 变为 1，而不是 2。 prior1.2 crate 会降低速度2并在到期时恢复11。 Drive Process 和父 Bullet 是 Rust 生产集成检查，而不是本机移动距离黄金。父级 Airburst 爆炸先于其后来的子级风扇达到共享的预效果。未实现的Airburst风扇仍然是一个单独的射弹残留物；该链不制造它。
 
@@ -54,7 +54,7 @@ lang: zh-CN
 
 `ForceDecloak` 在新条目动画/聚合工作或非累积刷新后调用现有的 `CloakRuntime::start_uncloaking` 所有者。安装的 Ares `AttachEffectTypeClass::Attach` (`0x100586A4..0x100586C0`) 使用声音抑制参数集调用 Stock `StartUncloaking` (`0x007036C0`)。状态1/2进入解锁状态；状态 0/3 保留其时钟和进度。效果到期不会逆转该转变。没有引入额外的斗篷计时器或状态，并且没有Ares的游戏保留原版读取器/调度。
 
-地面弹头装甲效果使用现有的木箱倍增器所有者作为永久木箱基准和有效装甲。 Ares `RecalculateStats`（`0x100460A0`，装甲环`0x10046192..0x10046199`）从Ext+88开始，乘以有序效果并发布Techno+158。现有原版 ReceiveDamage 和 EstimateDamage 消费者会读取该有效值。 Armor1/Armor2 木箱挂钩 (`0x1005F840`/`0x1005F870`、[Ares Crates.cpp](https://github.com/Ares-Developers/Ares/blob/master/src/Misc/Crates.cpp)) 测试/写入基准，然后在下一个接收者之前重新计算。 Expiry 和 DiscardOnEntry 通过共享附件生命周期恢复基准。基准和有效装甲都会在恢复时保存、散列和验证；添加的保存字段仅限Ares。 Ares 不玩的游戏会保留其状态和哈希值。
+地面弹头装甲效果使用现有的木箱倍增器所有者作为永久木箱基准和有效装甲。 Ares `RecalculateStats`（`0x100460A0`，装甲环`0x10046192..0x10046199`）从Ext+88开始，乘以有序效果并发布Techno+158。现有原版 ReceiveDamage 和 EstimateDamage 消费者会读取该有效值。 Armor1/Armor2 木箱钩子 (`0x1005F840`/`0x1005F870`、[Ares Crates.cpp](https://github.com/Ares-Developers/Ares/blob/master/src/Misc/Crates.cpp)) 测试/写入基准，然后在下一个接收者之前重新计算。 Expiry 和 DiscardOnEntry 通过共享附件生命周期恢复基准。基准和有效装甲都会在恢复时保存、散列和验证；添加的保存字段仅限Ares。 Ares 不玩的游戏会保留其状态和哈希值。
 
 当前链允许禁用 TemporalHidesAnim 的效果。时间隐藏行为和空中半距离收集仍然是后期机制，而不是默默的纯视觉效果。他们的活跃调用者保持更广泛的兼容性目标开放。共享收集器保留其记录的分数距离舍入残差。除了实际的正持续时间访问之外，没有添加明确的 RNG 抽签或计时器；现有的 Anim 构造函数拥有自己的 RNG，同步 UnInit 拥有分离/到期工作。手动游戏接受仍有待确定。
 
