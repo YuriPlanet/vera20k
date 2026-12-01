@@ -471,31 +471,54 @@ impl Input {
             0
         };
         let ime_allowed = focused && shared.ime_allowed.load(Ordering::Acquire);
+        // ZL and ZR are chord prefixes rather than keys of their own: with one
+        // of them held, all four face buttons send the team keys, and A and B
+        // stop being the mouse buttons. R keeps its Ctrl (force fire and force
+        // move stay on its clicks) and turns X and Y into the scatter and guard
+        // keys. Held alone, X and Y are the sell and repair cursors.
+        let pad_r = held & (1 << 7) != 0;
+        let pad_zl = held & (1 << 8) != 0;
+        let pad_zr = held & (1 << 9) != 0;
         // Merge physical keys before computing edges so releasing a controller
         // modifier cannot clear the same modifier still held on a USB keyboard.
-        for (button, hid_key) in [
-            (2, 104), // X: Sell mode (ToggleSell's VERA default, F13).
-            (3, 105), // Y: Repair mode (ToggleRepair's VERA default, F14).
-            (6, 225),
-            (7, 224),
-            (8, 43),
-            (9, 44),
-            (10, 41),
-            (11, 67),
-            (12, 10), // D-pad Left: Guard (G).
-            (13, 30), // D-pad Up: Team 1.
-            (14, 29), // D-pad Right: Planning Mode (Z), held until release.
-            (15, 31), // D-pad Down: Team 2.
-        ] {
-            // An active edit owns controller Plus. Clearing only the edge
-            // frame would synthesize Escape on the next poll while it is held.
-            if ime_allowed && button == 10 {
-                continue;
-            }
-            if held & (1 << button) != 0 {
-                keyboard[hid_key / 64] |= 1 << (hid_key % 64);
+        {
+            let mut merge = |button: u64, hid_key: u16| {
+                // An active edit owns controller Plus. Clearing only the edge
+                // frame would synthesize Escape on the next poll while it is held.
+                if ime_allowed && button == 10 {
+                    return;
+                }
+                if held & (1 << button) != 0 {
+                    keyboard[usize::from(hid_key / 64)] |= 1 << (hid_key % 64);
+                }
+            };
+            merge(6, 225); // L: Shift, and the pointer's speed-up.
+            merge(7, 224); // R: Ctrl, for the click's force fire and force move.
+            merge(10, 41); // Plus: Escape.
+            merge(11, 67); // Minus: F10.
+            merge(12, 10); // D-pad Left: Guard (G).
+            merge(13, 30); // D-pad Up: Team 1.
+            merge(14, 29); // D-pad Right: Planning Mode (Z), held until release.
+            merge(15, 31); // D-pad Down: Team 2.
+            if pad_zl {
+                // A, B, X, Y create teams 1-4 (F17-F20).
+                merge(0, 108);
+                merge(1, 109);
+                merge(2, 110);
+                merge(3, 111);
+            } else if pad_zr {
+                // A, B, X, Y select teams 1-4 (F21-F24).
+                merge(0, 112);
+                merge(1, 113);
+                merge(2, 114);
+                merge(3, 115);
+            } else {
+                // F13/F14 on their own; F15/F16 while R holds Ctrl.
+                merge(2, if pad_r { 106 } else { 104 });
+                merge(3, if pad_r { 107 } else { 105 });
             }
         }
+        let face_is_team_key = pad_zl || pad_zr;
         // Modifiers precede ordinary keys and mouse edges in this poll, so
         // Ctrl+click and Shift+hotkey also work when pressed in the same sample.
         let caps_lock = keyboard_modifiers & (1 << 8) != 0;
@@ -628,7 +651,9 @@ impl Input {
             (0.0, 0.0)
         };
         *shared.camera_pan.lock().unwrap() = CameraPan { velocity };
-        let synthetic_buttons = (held as u32 & 3) | u32::from(touch_left);
+        // While a team chord owns the face buttons they are keys, not clicks.
+        let pad_clicks = if face_is_team_key { 0 } else { held as u32 & 3 };
+        let synthetic_buttons = pad_clicks | u32::from(touch_left);
         for (button, state) in pointer_button_edges(
             self.pointer_buttons,
             synthetic_buttons,

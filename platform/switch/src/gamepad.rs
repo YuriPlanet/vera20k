@@ -1,17 +1,16 @@
-//! Two reserved gamepad schemes, as data only.
+//! The two gamepad schemes as data.
 //!
-//! Nothing here is wired into the frame loop. The sticks already drive the
-//! pointer and the camera (`winit-horizon` reads them every frame), so they are
-//! deliberately absent from these tables: only button and chord meanings are
-//! being fixed here.
+//! Scheme A is what the client runs: `winit-horizon`'s poll resolves the chords
+//! into F13-F24 and the engine answers those keys from `PAD_CHORD_KEYS`.
+//! Scheme B stays reserved until the sidebar and minimap get a focus mode.
 
 #![allow(dead_code)]
 
-/// The two schemes the port plans to offer. The chosen one is not stored yet.
+/// The two schemes the port offers. Only the chorded one is wired in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Scheme {
     /// Direct chords, the PlayStation Red Alert layout: the sidebar stays as it
-    /// is and every extra verb is a shoulder-modifier chord.
+    /// is and every extra verb is a shoulder chord.
     Chorded,
     /// Focus-based: `Y` hands the directions to the sidebar, `X` to the
     /// minimap. Needs the sidebar and minimap focus work first.
@@ -38,28 +37,26 @@ pub enum Button {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
     /// Held directions nudge the pointer a slow step at a time; the sticks stay
-    /// the coarse pointer.
+    /// the coarse pointer. Not wired: the d-pad still sends retail keys.
     Nudge,
     /// Click at the cursor or the touch point.
     Confirm,
     CancelSelection,
-    /// Normal → sell → repair → guard.
-    CycleSpecialCursor,
-    ToggleSidebar,
+    SellMode,
+    RepairMode,
+    /// `R` + click, which is retail's Ctrl click — what the pad already sends.
+    ForceFire,
+    ForceMove,
+    Scatter,
+    Guard,
+    TeamCreate(u8),
+    TeamSelect(u8),
     /// Held directions move inside the sidebar grid.
     SidebarFocus,
     /// Held directions move the view from the minimap.
     MinimapFocus,
     /// Held on its own (see `HELD`), never a chord.
     CursorSpeed,
-    RepeatBuild,
-    Scatter,
-    ForceAttack,
-    ForceMove,
-    Guard,
-    TeamCreate(u8),
-    TeamSelect(u8),
-    SelectVisible,
     Exit,
 }
 
@@ -80,8 +77,10 @@ const fn bind(modifiers: &'static [Button], button: Button, action: Action) -> B
 /// Verbs that take effect while the button is held, with no chord partner.
 pub const HELD: &[(Button, Action)] = &[(Button::L, Action::CursorSpeed)];
 
-/// PlayStation Red Alert's layout, mapped onto the Switch pad. Every verb rides
-/// on a shoulder modifier; no sidebar or cursor redesign is needed.
+/// What the client runs today. `X` and `Y` are the sell and repair cursors; `R`
+/// keeps its Ctrl so its clicks force fire and force move, and turns `X` and `Y`
+/// into scatter and guard; `ZL` and `ZR` are pure prefixes that make the four
+/// face buttons create and select teams 1-4.
 pub const CHORDED: &[Binding] = &[
     bind(&[], Button::Up, Action::Nudge),
     bind(&[], Button::Down, Action::Nudge),
@@ -89,12 +88,12 @@ pub const CHORDED: &[Binding] = &[
     bind(&[], Button::Right, Action::Nudge),
     bind(&[], Button::A, Action::Confirm),
     bind(&[], Button::B, Action::CancelSelection),
-    bind(&[], Button::X, Action::CycleSpecialCursor),
-    bind(&[], Button::Y, Action::ToggleSidebar),
-    bind(&[Button::R], Button::A, Action::RepeatBuild),
-    bind(&[Button::R], Button::B, Action::Scatter),
-    bind(&[Button::R], Button::X, Action::ForceAttack),
-    bind(&[Button::R], Button::Y, Action::ForceMove),
+    bind(&[], Button::X, Action::SellMode),
+    bind(&[], Button::Y, Action::RepairMode),
+    bind(&[Button::R], Button::A, Action::ForceFire),
+    bind(&[Button::R], Button::B, Action::ForceMove),
+    bind(&[Button::R], Button::X, Action::Scatter),
+    bind(&[Button::R], Button::Y, Action::Guard),
     bind(&[Button::Zl], Button::A, Action::TeamCreate(1)),
     bind(&[Button::Zl], Button::B, Action::TeamCreate(2)),
     bind(&[Button::Zl], Button::X, Action::TeamCreate(3)),
@@ -103,13 +102,11 @@ pub const CHORDED: &[Binding] = &[
     bind(&[Button::Zr], Button::B, Action::TeamSelect(2)),
     bind(&[Button::Zr], Button::X, Action::TeamSelect(3)),
     bind(&[Button::Zr], Button::Y, Action::TeamSelect(4)),
-    bind(&[Button::Zl, Button::Zr], Button::A, Action::Guard),
-    bind(&[Button::Zl, Button::Zr], Button::B, Action::SelectVisible),
     bind(&[], Button::Plus, Action::Exit),
 ];
 
-/// Reserves the focus layout. The sidebar and minimap borrow the directions, so
-/// the chords stay short; it cannot ship before those two focus modes exist.
+/// Reserves the focus layout: the same verbs, but `Y` gives the directions to
+/// the sidebar and `X` to the minimap, so the chords stay short.
 pub const FOCUS: &[Binding] = &[
     bind(&[], Button::Up, Action::Nudge),
     bind(&[], Button::Down, Action::Nudge),
@@ -119,10 +116,8 @@ pub const FOCUS: &[Binding] = &[
     bind(&[], Button::B, Action::CancelSelection),
     bind(&[], Button::Y, Action::SidebarFocus),
     bind(&[], Button::X, Action::MinimapFocus),
-    bind(&[Button::R], Button::A, Action::RepeatBuild),
-    bind(&[Button::R], Button::B, Action::Scatter),
-    bind(&[Button::R], Button::X, Action::ForceAttack),
-    bind(&[Button::R], Button::Y, Action::ForceMove),
+    bind(&[Button::R], Button::A, Action::ForceFire),
+    bind(&[Button::R], Button::B, Action::ForceMove),
     bind(&[Button::Zl], Button::A, Action::TeamCreate(1)),
     bind(&[Button::Zl], Button::B, Action::TeamCreate(2)),
     bind(&[Button::Zl], Button::X, Action::TeamCreate(3)),
@@ -131,8 +126,6 @@ pub const FOCUS: &[Binding] = &[
     bind(&[Button::Zr], Button::B, Action::TeamSelect(2)),
     bind(&[Button::Zr], Button::X, Action::TeamSelect(3)),
     bind(&[Button::Zr], Button::Y, Action::TeamSelect(4)),
-    bind(&[Button::Zl, Button::Zr], Button::A, Action::Guard),
-    bind(&[Button::Zl, Button::Zr], Button::B, Action::SelectVisible),
     bind(&[], Button::Plus, Action::Exit),
 ];
 
@@ -200,23 +193,52 @@ mod tests {
     }
 
     #[test]
-    fn the_chorded_scheme_reaches_every_verb_without_a_focus_mode() {
-        for action in [
-            Action::CycleSpecialCursor,
-            Action::ToggleSidebar,
-            Action::RepeatBuild,
-            Action::Scatter,
-            Action::ForceAttack,
-            Action::ForceMove,
-            Action::Guard,
-            Action::SelectVisible,
-            Action::TeamCreate(4),
-            Action::TeamSelect(4),
-        ] {
-            assert!(
-                CHORDED.iter().any(|binding| binding.action == action),
-                "{action:?} is unreachable in the chorded scheme"
+    fn r_keeps_the_force_click_and_owns_scatter_and_guard() {
+        for scheme in ALL {
+            assert_eq!(
+                action_for(scheme, &[Button::R], Button::A),
+                Some(Action::ForceFire)
             );
+            assert_eq!(
+                action_for(scheme, &[Button::R], Button::B),
+                Some(Action::ForceMove)
+            );
+        }
+        assert_eq!(
+            action_for(Scheme::Chorded, &[], Button::X),
+            Some(Action::SellMode)
+        );
+        assert_eq!(
+            action_for(Scheme::Chorded, &[], Button::Y),
+            Some(Action::RepairMode)
+        );
+        assert_eq!(
+            action_for(Scheme::Chorded, &[Button::R], Button::X),
+            Some(Action::Scatter)
+        );
+        assert_eq!(
+            action_for(Scheme::Chorded, &[Button::R], Button::Y),
+            Some(Action::Guard)
+        );
+    }
+
+    #[test]
+    fn every_face_button_reaches_a_team_under_both_shoulders() {
+        for scheme in ALL {
+            for (index, button) in [Button::A, Button::B, Button::X, Button::Y]
+                .into_iter()
+                .enumerate()
+            {
+                let slot = u8::try_from(index + 1).unwrap();
+                assert_eq!(
+                    action_for(scheme, &[Button::Zl], button),
+                    Some(Action::TeamCreate(slot))
+                );
+                assert_eq!(
+                    action_for(scheme, &[Button::Zr], button),
+                    Some(Action::TeamSelect(slot))
+                );
+            }
         }
     }
 
