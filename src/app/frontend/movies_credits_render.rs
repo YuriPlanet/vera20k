@@ -240,14 +240,11 @@ pub(crate) fn render_fullscreen_movie(
         texture: movie.surface().batch_texture(),
         instances: vec![instance],
     }];
-    let subtitle: Vec<_> = movie
-        .subtitle_text(
-            &renderer.bit_font,
-            renderer.gpu.config.width as i32,
-            renderer.gpu.config.height as i32,
-        )
-        .into_iter()
-        .collect();
+    let subtitle: Vec<_> = movie.subtitle_text(
+        &renderer.bit_font,
+        renderer.gpu.config.width as i32,
+        renderer.gpu.config.height as i32,
+    );
     encode_shell_pass(
         renderer,
         encoder,

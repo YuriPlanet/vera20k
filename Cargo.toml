@@ -33,6 +33,11 @@ path = "src/bin/asset.rs"
 name = "extract-ini"
 path = "src/bin/extract-ini.rs"
 
+# Offline PNG contact sheet of movie subtitles, for reviewing issue 5381.
+[[bin]]
+name = "subtitle-preview"
+path = "src/bin/subtitle-preview.rs"
+
 # Synthetic telemetry fixture; normal game integration is the vera20k binary.
 [[bin]]
 name = "telemetry-serve"
