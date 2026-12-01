@@ -1065,7 +1065,7 @@ impl Simulation {
                     .unwrap_or_default();
                 for member in members {
                     let found = match action.action_id {
-                        60 => self.foot_enter_grinder(member, rules, frame_effects),
+                        60 => self.foot_enter_grinder(member, rules),
                         61 => self.foot_enter_tank_bunker(member, rules, frame_effects),
                         62 => foot_enter_bio_reactor(
                             &mut self.substrate,
@@ -1081,7 +1081,7 @@ impl Simulation {
                             member,
                             rules,
                         ),
-                        _ => self.foot_enter_battle_bunker(member, rules, frame_effects),
+                        _ => self.foot_enter_battle_bunker(member, rules),
                     };
                     self.apply_call_follow_ups(rules, frame_effects);
                     if found {

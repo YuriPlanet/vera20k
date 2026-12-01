@@ -415,7 +415,8 @@ impl Simulation {
             );
             // Then a Building's factory queues (`10013250`): an offline
             // factory no longer serves its production.
-            self.ares_update_factory_queues(id, rules, effects);
+            self.ares_update_factory_queues(id, rules);
+            self.apply_call_follow_ups(rules, effects);
         }
     }
 
@@ -678,7 +679,8 @@ impl Simulation {
             self.construct_spotlight(id, rules);
             // Then a Building's factory queues (`10013250`): a factory back
             // online resumes a system hold.
-            self.ares_update_factory_queues(id, rules, effects);
+            self.ares_update_factory_queues(id, rules);
+            self.apply_call_follow_ups(rules, effects);
         }
     }
 

@@ -364,7 +364,8 @@ impl Simulation {
                 destination,
                 rules,
             ) {
-                self.track_zone_drop(id, rules, effects);
+                self.track_zone_drop(id);
+                self.apply_call_follow_ups(rules, effects);
                 return false;
             }
         }

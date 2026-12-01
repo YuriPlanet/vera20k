@@ -219,13 +219,9 @@ impl Simulation {
     /// Foot PutInGrinder4DFA70..4DFB6D, original Steam gamemd.
     /// No radio admission, latch or reissue gate:
     /// walk House+98 backwards, keep the first strict nearest, set its
-    /// destination, then Queue(Eaten9,0). Distance shares the existing port.
-    pub(crate) fn foot_enter_grinder(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    /// destination, then Queue(Eaten9,0), both left for the world caller in
+    /// that order. Distance shares the existing port.
+    pub(crate) fn foot_enter_grinder(&mut self, id: u64, rules: &RuleSet) -> bool {
         let Some(foot) = self.substrate.entities.get(id) else {
             return false;
         };
@@ -244,19 +240,28 @@ impl Simulation {
         let Some(best) = pick_nearest_admitted(walk, |_| true) else {
             return false;
         };
-        let _ = self.assign_destination_represented(
+        let _ = crate::sim::mission::authority::leave_destination_represented(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
             id,
             Some(NavTargetRef::object(best)),
             rules,
-            effects,
         );
-        let _ = self.mission_queue_exact(
-            id,
-            MissionId::from_known(MissionType::Eaten),
-            0,
-            self.session.binary_frame(),
-            &LiveReadyInputProvider { rules },
-        );
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::QueueMission {
+                id,
+                mission: MissionType::Eaten,
+                commence: false,
+            });
         true
     }
 
@@ -673,13 +678,9 @@ impl Simulation {
     /// the latch clears and the answer is false. With one the latch sets
     /// and, unless [`garrison_seek_reissues`] says otherwise, the Foot takes
     /// the building as its destination (vt+0x480(pick, 1)) and queues
-    /// Capture to commence now (vt+0x1E8(8, 1)); the answer is true.
-    pub(crate) fn foot_enter_battle_bunker(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    /// Capture to commence now (vt+0x1E8(8, 1)), both left for the world
+    /// caller in that order; the answer is true.
+    pub(crate) fn foot_enter_battle_bunker(&mut self, id: u64, rules: &RuleSet) -> bool {
         let Some(foot) = self.substrate.entities.get(id) else {
             return false;
         };
@@ -719,26 +720,28 @@ impl Simulation {
         if !garrison_seek_reissues(best, foot.navigation.nav_com(), foot.mission.current()) {
             return true;
         }
-        let _ = self.assign_destination_represented(
+        let _ = crate::sim::mission::authority::leave_destination_represented(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
             id,
             Some(NavTargetRef::object(best)),
             rules,
-            effects,
         );
-        let now = self.session.binary_frame();
-        let _ = mission_queue_exact(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.interner,
-            &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            id,
-            MissionId::from_known(MissionType::Capture),
-            1,
-            now,
-            &LiveReadyInputProvider { rules },
-        );
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::QueueMission {
+                id,
+                mission: MissionType::Capture,
+                commence: true,
+            });
         true
     }
 
@@ -761,7 +764,9 @@ impl Simulation {
                 .get(id)
                 .is_some_and(|foot| foot.seldom.ares.vehicle_driver.vehicle_seek())
         {
-            return self.ares_enter_nearest_vehicle(id, rules, effects);
+            let found = self.ares_enter_nearest_vehicle(id, rules);
+            self.apply_call_follow_ups(rules, effects);
+            return found;
         }
         let mut best = None;
         let mut best_distance = i32::MAX;

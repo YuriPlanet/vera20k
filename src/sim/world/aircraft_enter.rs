@@ -152,12 +152,11 @@ impl EnterHost for WorldEnter<'_> {
     }
 
     fn approach_pending_entry(&mut self) -> bool {
-        crate::sim::docking::building_dock::park_pending_entry(
-            self.sim,
-            self.rules,
-            self.id,
-            &mut self.effects,
-        )
+        let parked =
+            crate::sim::docking::building_dock::park_pending_entry(self.sim, self.rules, self.id);
+        self.sim
+            .apply_call_follow_ups(self.rules, &mut self.effects);
+        parked
     }
 
     fn enter_idle_mode(&mut self) {

@@ -2414,8 +2414,12 @@ impl Simulation {
         }
         // 47260E..47261D ->4725E5: preserve PutInGrinder's Eaten and
         // destination on success; only a failed seek falls through to Hunt.
-        if choice == 2 && unit_is_foot && self.foot_enter_grinder(unit_id, rules, frame_effects) {
-            return;
+        if choice == 2 && unit_is_foot {
+            let found = self.foot_enter_grinder(unit_id, rules);
+            self.apply_call_follow_ups(rules, frame_effects);
+            if found {
+                return;
+            }
         }
         // `0x0047261F..0x0047262E` -> `0x004725E5`: 3 "Put in Bio Reactor"
         // keeps the seek's orders when it found one (a building's vt+0x340

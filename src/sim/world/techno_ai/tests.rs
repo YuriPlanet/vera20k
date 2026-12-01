@@ -2210,12 +2210,8 @@ fn a_berserk_object_calms_down_when_its_time_runs_out() {
         actor.berserk.set_active_for_test(true);
         actor.berserk.set_timer_for_test(2);
         let step = |sim: &mut Simulation| {
-            berserk_step(
-                sim,
-                1,
-                &rules,
-                &mut crate::sim::world::FrameEffects::default(),
-            );
+            berserk_step(sim, 1, &rules);
+            sim.apply_call_follow_ups_for_test(&rules);
             let actor = sim.substrate.entities.get(1).unwrap();
             (
                 actor.berserk.is_active(),

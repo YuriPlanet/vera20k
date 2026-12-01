@@ -271,6 +271,7 @@ pub(crate) fn unit_damage_response(
         notes.push(CallFollowUp::QueueMission {
             id,
             mission: MissionType::Move,
+            commence: false,
         });
         return;
     }

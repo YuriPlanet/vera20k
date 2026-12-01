@@ -61,8 +61,8 @@ pub(crate) fn mission_enter(
             // 4D9425..9466: pending entry may queue Move. Otherwise an
             // object destination to a Unit/Aircraft suppresses idle. Every
             // path commences before sampling the CURRENT mission's Rate.
-            let parked =
-                crate::sim::docking::building_dock::park_pending_entry(sim, rules, id, effects);
+            let parked = crate::sim::docking::building_dock::park_pending_entry(sim, rules, id);
+            sim.apply_call_follow_ups(rules, effects);
             let nav = sim
                 .substrate
                 .entities

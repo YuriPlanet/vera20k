@@ -583,15 +583,13 @@ impl Simulation {
 
     /// A successful ExitUnit or PointerExpired release re-adds the owner to
     /// its team to rejoin (`+0x434`, `Add_Member(owner, 0)` at `0x0062A759`
-    /// and `0x0062A3BC`), which asks `Can_Add`.
-    fn parasite_rejoin_team(
-        &mut self,
-        owner: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    /// and `0x0062A3BC`), which asks `Can_Add`; the add is left for the world
+    /// caller ([`CallFollowUp::TeamAdd`](crate::sim::world::CallFollowUp::TeamAdd)).
+    fn parasite_rejoin_team(&mut self, owner: u64) {
         if let Some(team) = self.team_script_vm.team_to_rejoin(owner) {
-            self.team_add_member(team, owner, false, rules, effects);
+            self.substrate
+                .call_follow_ups
+                .push(crate::sim::world::CallFollowUp::TeamAdd { team, id: owner });
         }
     }
 }
@@ -978,7 +976,8 @@ impl Simulation {
                 effects,
             );
             self.apply_call_follow_ups(rules, effects);
-            self.parasite_rejoin_team(owner, rules, effects);
+            self.parasite_rejoin_team(owner);
+            self.apply_call_follow_ups(rules, effects);
             self.parasite_released_owner_orders(owner, true, rules, effects);
             if let Some(entity) = self.substrate.entities.get_mut(owner) {
                 entity.parasite.paralysis = CdTimer::started(frame as i32, rof.wrapping_mul(3));
@@ -1142,7 +1141,8 @@ impl Simulation {
                 effects,
             );
             self.apply_call_follow_ups(rules, effects);
-            self.parasite_rejoin_team(owner, rules, effects);
+            self.parasite_rejoin_team(owner);
+            self.apply_call_follow_ups(rules, effects);
             self.parasite_released_owner_orders(owner, true, rules, effects);
         } else {
             self.substrate

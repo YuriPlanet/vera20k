@@ -16,7 +16,6 @@ use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::intern::StringInterner;
-use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ground_pose;
 use crate::sim::movement::locomotor::MovementLayer;
@@ -51,6 +50,12 @@ impl TeslaCharger {
     /// Infantry51B310/51B33F and a successful charging Attack scan4D4E53.
     pub(crate) fn clear(&mut self) {
         self.active = false;
+    }
+
+    /// The adjacency scan took a coil
+    /// ([`Simulation::acquire_adjacent_tesla_coil`]).
+    pub(crate) fn engage(&mut self) {
+        self.active = true;
     }
 }
 
@@ -186,14 +191,11 @@ impl Simulation {
     }
 
     /// Foot Guard/AreaGuard adjacency. Both callers retain their own idle
-    /// placement and cadence. A successful search queues Attack synchronously
-    /// before that cadence, without commencing it here.
-    pub(crate) fn acquire_adjacent_tesla_coil(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    /// placement and cadence. A successful search takes the coil as its
+    /// Target, sets the charge latch and queues Attack without commencing it,
+    /// all left for the world caller, in that order, which applies them
+    /// before that cadence.
+    pub(crate) fn acquire_adjacent_tesla_coil(&mut self, id: u64, rules: &RuleSet) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
@@ -247,26 +249,29 @@ impl Simulation {
             }) else {
                 continue;
             };
-            let _ = self.assign_target_represented(
+            let _ = crate::sim::mission::authority::leave_target_represented(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
                 id,
                 Some(TargetKind::Entity(building)),
                 rules,
-                effects,
+                false,
             );
-            self.substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .seldom
-                .tesla_charger
-                .active = true;
-            let _ = self.mission_queue_exact(
+            let notes = &mut self.substrate.call_follow_ups;
+            notes.push(crate::sim::world::CallFollowUp::TeslaCharge { id });
+            notes.push(crate::sim::world::CallFollowUp::QueueMission {
                 id,
-                MissionId::from_known(MissionType::Attack),
-                0,
-                self.session.binary_frame(),
-                &LiveReadyInputProvider { rules },
-            );
+                mission: MissionType::Attack,
+                commence: false,
+            });
             return true;
         }
         false

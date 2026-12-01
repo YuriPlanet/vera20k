@@ -357,7 +357,8 @@ fn tesla_charger_team_recalls_an_automatic_target_but_keeps_an_explicit_attack()
         let source = sim
             .spawn_object("SHK", "Americans", 11, 12, 0, &rules)
             .unwrap();
-        assert!(sim.acquire_adjacent_tesla_coil(source, &rules, &mut FrameEffects::default()));
+        assert!(sim.acquire_adjacent_tesla_coil(source, &rules));
+        sim.apply_call_follow_ups_for_test(&rules);
         if !automatic {
             sim.assign_target_represented(
                 source,

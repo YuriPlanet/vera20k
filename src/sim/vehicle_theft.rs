@@ -166,13 +166,10 @@ pub fn ares_vehicle_capture_action(
 
 impl Simulation {
     /// Installed Ares TechnoExt::FindHijackTarget10046950..10046AE0,
-    /// reached by Foot4DFE00's hook10049130 and Script67's dispatcher.
-    pub(crate) fn ares_enter_nearest_vehicle(
-        &mut self,
-        actor_id: u64,
-        rules: &RuleSet,
-        effects: &mut crate::sim::world::FrameEffects<'_>,
-    ) -> bool {
+    /// reached by Foot4DFE00's hook10049130 and Script67's dispatcher. A
+    /// found vehicle becomes the destination and Capture is queued to
+    /// commence now, both left for the world caller in that order.
+    pub(crate) fn ares_enter_nearest_vehicle(&mut self, actor_id: u64, rules: &RuleSet) -> bool {
         use crate::sim::components::NavTargetRef;
         use crate::sim::movement::ground_pose::position_world_coord;
         let Some(actor) = self.substrate.entities.get(actor_id) else {
@@ -253,19 +250,28 @@ impl Simulation {
         {
             return true;
         }
-        let _ = self.assign_destination_represented(
+        let _ = crate::sim::mission::authority::leave_destination_represented(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
             actor_id,
             Some(NavTargetRef::object(target)),
             rules,
-            effects,
         );
-        let _ = self.mission_queue_exact(
-            actor_id,
-            crate::sim::mission::MissionId::from_known(MissionType::Capture),
-            1,
-            self.session.binary_frame(),
-            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-        );
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::QueueMission {
+                id: actor_id,
+                mission: MissionType::Capture,
+                commence: true,
+            });
         true
     }
 
@@ -833,7 +839,8 @@ mod tests {
             ),
             None
         );
-        assert!(sim.ares_enter_nearest_vehicle(driver, &rules, &mut FrameEffects::default()));
+        assert!(sim.ares_enter_nearest_vehicle(driver, &rules));
+        sim.apply_call_follow_ups_for_test(&rules);
         let seeking = sim.substrate.entities.get(driver).unwrap();
         assert_eq!(
             seeking.navigation.nav_com(),
@@ -895,7 +902,7 @@ mod tests {
             ),
             None
         );
-        assert!(!sim.ares_enter_nearest_vehicle(driver, &rules, &mut FrameEffects::default()));
+        assert!(!sim.ares_enter_nearest_vehicle(driver, &rules));
         let stopped = sim.substrate.entities.get(driver).unwrap();
         assert!(
             !stopped

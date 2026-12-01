@@ -246,7 +246,9 @@ fn seek_team(sim: &mut Simulation, action_id: i32, members: Vec<u64>) -> u64 {
 }
 
 fn garrison_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
-    sim.foot_enter_battle_bunker(id, rules, &mut FrameEffects::default())
+    let found = sim.foot_enter_battle_bunker(id, rules);
+    sim.apply_call_follow_ups_for_test(rules);
+    found
 }
 
 fn whole_map_garrison_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {

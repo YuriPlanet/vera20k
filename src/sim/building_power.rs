@@ -197,7 +197,8 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) {
         for id in self.substrate.take_ares_temporal_factory_refresh() {
-            self.ares_update_factory_queues(id, rules, effects);
+            self.ares_update_factory_queues(id, rules);
+            self.apply_call_follow_ups(rules, effects);
         }
     }
 
@@ -207,13 +208,9 @@ impl Simulation {
     /// `Factory=` or no longer stored does nothing. Callers: the temporal
     /// refresh above, and Ares Activate `1004CCB0` / Deactivate `1004CDC0`
     /// on a Building's transition (`Simulation::techno_reactivate`,
-    /// `Simulation::techno_deactivate`).
-    pub(crate) fn ares_update_factory_queues(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    /// `Simulation::techno_deactivate`). The refresh is left for the world
+    /// caller ([`CallFollowUp::FactoryQueues`](crate::sim::world::CallFollowUp::FactoryQueues)).
+    pub(crate) fn ares_update_factory_queues(&mut self, id: u64, rules: &RuleSet) {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
@@ -225,7 +222,9 @@ impl Simulation {
             .object_type(entity.type_ref(), rules)
             .and_then(crate::sim::production::factory_category_for_building)
         {
-            crate::sim::production::update_factory_queue(self, rules, owner, category, effects);
+            self.substrate
+                .call_follow_ups
+                .push(crate::sim::world::CallFollowUp::FactoryQueues { owner, category });
         }
     }
 }

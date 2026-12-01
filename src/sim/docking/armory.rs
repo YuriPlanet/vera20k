@@ -106,6 +106,7 @@ pub(super) fn mission_repair(
     call_follow_ups.push(CallFollowUp::QueueMission {
         id: armory,
         mission: MissionType::Guard,
+        commence: false,
     });
     1
 }

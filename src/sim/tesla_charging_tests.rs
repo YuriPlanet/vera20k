@@ -603,10 +603,8 @@ fn adjacency_uses_native_direction_order_and_same_owner_not_alliance() {
         .entry("Americans".into())
         .or_default()
         .insert("Russians".into());
-    assert!(
-        f.sim
-            .acquire_adjacent_tesla_coil(foot, &f.rules, &mut FrameEffects::default())
-    );
+    assert!(f.sim.acquire_adjacent_tesla_coil(foot, &f.rules));
+    f.sim.apply_call_follow_ups_for_test(&f.rules);
     assert_eq!(
         f.sim
             .substrate
@@ -643,10 +641,8 @@ fn adjacency_uses_native_direction_order_and_same_owner_not_alliance() {
         )
         .unwrap();
     f.assign(foot, None);
-    assert!(
-        f.sim
-            .acquire_adjacent_tesla_coil(foot, &f.rules, &mut FrameEffects::default())
-    );
+    assert!(f.sim.acquire_adjacent_tesla_coil(foot, &f.rules));
+    f.sim.apply_call_follow_ups_for_test(&f.rules);
     assert_eq!(
         f.sim
             .substrate
@@ -663,10 +659,8 @@ fn adjacency_uses_native_direction_order_and_same_owner_not_alliance() {
 fn infantry_same_target_clears_intent_but_deployment_refusal_preserves_it() {
     let Some(mut f) = Fixture::new() else { return };
     let a = f.troopers[0];
-    assert!(
-        f.sim
-            .acquire_adjacent_tesla_coil(a, &f.rules, &mut FrameEffects::default())
-    );
+    assert!(f.sim.acquire_adjacent_tesla_coil(a, &f.rules));
+    f.sim.apply_call_follow_ups_for_test(&f.rules);
     f.assign(a, Some(f.coil));
     assert!(
         !f.sim
@@ -759,10 +753,8 @@ fn guard_and_area_guard_queue_charging_before_their_normal_cadence() {
 fn charging_attack_keeps_its_coil_until_a_direct_enemy_scan_succeeds() {
     let Some(mut f) = Fixture::new() else { return };
     let source = f.troopers[0];
-    assert!(
-        f.sim
-            .acquire_adjacent_tesla_coil(source, &f.rules, &mut FrameEffects::default())
-    );
+    assert!(f.sim.acquire_adjacent_tesla_coil(source, &f.rules));
+    f.sim.apply_call_follow_ups_for_test(&f.rules);
     let passive = f.sim.substrate.entities.get(source).unwrap().passive_scan;
     f.dispatch(source, MissionType::Attack);
     assert_eq!(
@@ -822,10 +814,8 @@ fn freezing_a_retail_charger_clears_its_intent_before_release() {
         .unwrap();
     let owner = f.sim.substrate.entities.get(source).unwrap().owner();
     f.sim.fog.reveal_all_for_owner(owner);
-    assert!(
-        f.sim
-            .acquire_adjacent_tesla_coil(source, &f.rules, &mut FrameEffects::default())
-    );
+    assert!(f.sim.acquire_adjacent_tesla_coil(source, &f.rules));
+    f.sim.apply_call_follow_ups_for_test(&f.rules);
     f.hit(source, f.coil);
     crate::sim::world::Simulation::update_tesla_charge(
         &f.sim.interner,

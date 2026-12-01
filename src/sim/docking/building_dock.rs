@@ -1382,13 +1382,9 @@ pub(crate) fn depot_owns_enter(
 /// the aircraft's (`0x00419D86`, `0x00419E1B`). The Foot's native
 /// pending-entry pointer owns the pending depot; a valid nearby cell becomes
 /// the destination through the class setter (vt+0x480) and Move is queued,
-/// keeping that entry. The caller commences afterward.
-pub(crate) fn park_pending_entry(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    id: u64,
-    frame_effects: &mut FrameEffects<'_>,
-) -> bool {
+/// keeping that entry; both are left for the world caller, in that order,
+/// which applies them before it commences.
+pub(crate) fn park_pending_entry(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
     let Some(depot) = sim
         .substrate
         .entities
@@ -1429,14 +1425,28 @@ pub(crate) fn park_pending_entry(
         return false;
     };
     let cell = crate::sim::components::NavTargetRef::cell(x, y);
-    let _ = sim.assign_destination_represented(id, Some(cell), rules, frame_effects);
-    let _ = sim.mission_queue_exact(
+    let _ = crate::sim::mission::authority::leave_destination_represented(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
         id,
-        MissionId::from_known(MissionType::Move),
-        0,
-        sim.session.binary_frame(),
-        &LiveReadyInputProvider { rules },
+        Some(cell),
+        rules,
     );
+    sim.substrate
+        .call_follow_ups
+        .push(crate::sim::world::CallFollowUp::QueueMission {
+            id,
+            mission: MissionType::Move,
+            commence: false,
+        });
     true
 }
 
