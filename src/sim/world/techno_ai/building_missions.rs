@@ -655,7 +655,15 @@ fn mission_factory_unload(
                     rules,
                 );
             }
+            // VERA: the Unload keeps this art choice until its door has closed
+            // (BuildingArt::factory_unload_roof); gamemd's DrawIt re-reads
+            // contact 0 every frame (0x0043D33F).
+            let roof = contact
+                .and_then(|product| sim.substrate.entities.get(product))
+                .and_then(|product| sim.object_type(product.type_ref(), rules))
+                .is_some_and(|product| product.jumpjet || product.balloon_hover);
             let entity = sim.substrate.entities.get_mut(id).unwrap();
+            entity.building_art.set_factory_unload_roof(roof);
             entity.open_door(ticks, now);
             entity.mission.set_handler_state(if naval { 4 } else { 1 });
             //44DDBF/44DE16: use the existing animation lifetime owner. The
@@ -821,6 +829,9 @@ fn mission_factory_unload(
             entity.mission.set_handler_state(4);
         }
         4 if phase == DoorPhase::ClosedStable || naval => {
+            if let Some(entity) = sim.substrate.entities.get_mut(id) {
+                entity.building_art.clear_factory_unload_roof();
+            }
             building_enter_idle_mode(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,

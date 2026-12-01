@@ -107,6 +107,14 @@ pub struct BuildingArt {
     stuff_enabled: bool,
     /// Building+6E4: OnConstructionComplete's one-time allocation guard.
     actually_placed: bool,
+    /// VERA: the roof/front art choice a factory Unload keeps from its start.
+    /// gamemd's DrawIt re-reads radio contact 0 every frame
+    /// (`0x0043D33F..0x0043D381`), so a Floating Disc that releases it before
+    /// the door closes shows the front door opening again. Not saved, so the
+    /// save layout stays: a game loaded mid-Unload draws gamemd's choice for
+    /// the rest of that Unload.
+    #[serde(skip)]
+    factory_unload_roof: Option<bool>,
     /// Ares BuildingExt `FreeUnits_Done` (`+0xC`): a Place has reached the
     /// free-unit block (BuildingClass_Place_SkipFreeUnits, `10036860`).
     #[serde(default)]
@@ -152,6 +160,18 @@ impl BuildingTintSample {
 impl BuildingArt {
     pub fn wall_tower_variant(&self) -> i32 {
         self.wall_tower_variant
+    }
+
+    pub(crate) fn set_factory_unload_roof(&mut self, roof: bool) {
+        self.factory_unload_roof = Some(roof);
+    }
+
+    pub(crate) fn clear_factory_unload_roof(&mut self) {
+        self.factory_unload_roof = None;
+    }
+
+    pub fn factory_unload_roof(&self) -> Option<bool> {
+        self.factory_unload_roof
     }
 
     /// PowerDown451690's turret branch writes Building+5FC = -1 (4516EE).
@@ -326,6 +346,7 @@ impl Default for BuildingArt {
             storage: BuildingStorage::default(),
             stuff_enabled: true,
             actually_placed: false,
+            factory_unload_roof: None,
             free_units_done: false,
             tint_sample: None,
         }

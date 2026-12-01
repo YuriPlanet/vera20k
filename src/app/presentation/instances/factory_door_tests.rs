@@ -62,11 +62,20 @@ fn retail_war_factories_read_their_unload_art() {
 /// footprint) in its radio slot 0, unloading once `unload` is queued and a
 /// frame has run.
 fn unloading_factory(rules: &RuleSet, product: &str, unload: bool) -> (Simulation, u64) {
+    unloading_factory_of(rules, "GAWEAP", product, unload)
+}
+
+fn unloading_factory_of(
+    rules: &RuleSet,
+    factory_type: &str,
+    product: &str,
+    unload: bool,
+) -> (Simulation, u64) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 60);
     sim.intern_rule_type_ids(rules);
     sim.resolve_type_handles(rules);
     let factory = sim
-        .spawn_object("GAWEAP", "Americans", 10, 10, 0, rules)
+        .spawn_object(factory_type, "Americans", 10, 10, 0, rules)
         .expect("factory");
     let product = sim
         .spawn_object(product, "Americans", 20, 20, 64, rules)
@@ -80,10 +89,19 @@ fn unloading_factory(rules: &RuleSet, product: &str, unload: bool) -> (Simulatio
 }
 
 fn selected_art(sim: &Simulation, rules: &RuleSet, factory: u64) -> Option<[Option<String>; 2]> {
-    let object = rules.object("GAWEAP").unwrap();
+    selected_art_of(sim, rules, factory, "GAWEAP")
+}
+
+fn selected_art_of(
+    sim: &Simulation,
+    rules: &RuleSet,
+    factory: u64,
+    factory_type: &str,
+) -> Option<[Option<String>; 2]> {
+    let object = rules.object(factory_type).unwrap();
     let art = rules
         .art()
-        .resolve_metadata_entry("GAWEAP", &object.image)
+        .resolve_metadata_entry(factory_type, &object.image)
         .unwrap();
     factory_unload_art(
         sim,
@@ -123,6 +141,35 @@ fn an_unloading_factory_selects_its_door_or_roof_art() {
         selected_art(&sim, rules, factory),
         Some([Some("GAWEAP_3 -40".into()), Some("GAWEAP_4".into())])
     );
+}
+
+#[test]
+fn disk_unload_keeps_roof_art_after_contact_release() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    assert!(rules.object("DISK").unwrap().balloon_hover);
+    let (mut sim, factory) = unloading_factory_of(rules, "YAWEAP", "DISK", false);
+    sim.queue_order_mission(factory, MissionType::Unload, rules);
+    let roof = Some([Some("YAWEAP_3 -40".into()), Some("YAWEAP_4".into())]);
+    let mut released = false;
+
+    for frame in 0..300 {
+        sim.advance_tick(&[], Some(rules), None, None, 67);
+        let entity = sim.entities().get(factory).unwrap();
+        if entity.mission.effective().known() != Some(MissionType::Unload) {
+            break;
+        }
+        released |= entity.seldom.radio_contacts.slot(0).is_none();
+        assert_eq!(
+            selected_art_of(&sim, rules, factory, "YAWEAP"),
+            roof,
+            "DISK frame {frame}"
+        );
+    }
+
+    assert!(released, "the DISK must release its factory contact");
 }
 
 fn entry(page: u8) -> ShpSpriteEntry {

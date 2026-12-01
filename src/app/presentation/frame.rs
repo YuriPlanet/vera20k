@@ -498,6 +498,8 @@ pub(crate) struct StructureArt {
     /// How a Wasm module's `DoorOpen` write holds its door drawn
     /// (`Simulation::ext_module_door`).
     pub(crate) module_door: Option<bool>,
+    /// The roof/front choice retained for the current factory Unload.
+    pub(crate) factory_unload_roof: Option<bool>,
 }
 
 impl StructureArt {
@@ -545,6 +547,7 @@ impl StructureArt {
                 }
             }),
             module_door: at.sim.ext_module_door(entity.stable_id()),
+            factory_unload_roof: entity.building_art.factory_unload_roof(),
         })
     }
 }
