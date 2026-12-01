@@ -474,8 +474,8 @@ impl Input {
         // Merge physical keys before computing edges so releasing a controller
         // modifier cannot clear the same modifier still held on a USB keyboard.
         for (button, hid_key) in [
-            (2, 7),
-            (3, 4),
+            (2, 104), // X: Sell mode (ToggleSell's VERA default, F13).
+            (3, 105), // Y: Repair mode (ToggleRepair's VERA default, F14).
             (6, 225),
             (7, 224),
             (8, 43),
@@ -1016,6 +1016,8 @@ fn keyboard_mapping(hid_key: u16) -> Option<(KeyCode, Key, KeyLocation)> {
         98 => numpad(KeyCode::Numpad0, Key::Character("0".into())),
         99 => numpad(KeyCode::NumpadDecimal, Key::Character(".".into())),
         100 => standard(KeyCode::Backslash, Key::Character("\\".into())),
+        104 => standard(KeyCode::F13, Key::Named(N::F13)),
+        105 => standard(KeyCode::F14, Key::Named(N::F14)),
         224 => Some((
             KeyCode::ControlLeft,
             Key::Named(N::Control),

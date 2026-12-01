@@ -28,7 +28,7 @@ const VK_DELETE: u16 = 0x2e;
 /// Alt+T.
 /// Retail `KEYBOARDMD.INI` binds none of these keys but F, which is its
 /// Follow; [`HotkeyBindings::move_follow_off_formation_key`] moves that.
-const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 16] = [
+const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 18] = [
     (HotkeyCommand::PerformanceStats, CTRL_BIT | ALT_BIT | 0x46),
     (HotkeyCommand::ThreadStats, CTRL_BIT | ALT_BIT | 0x47),
     (HotkeyCommand::LockCursor, CTRL_BIT | ALT_BIT | 0x4c),
@@ -48,6 +48,11 @@ const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 16] = [
     (HotkeyCommand::TeamColours, ALT_BIT | 0x54),
     // Ctrl+D: the smart-command hotkey (AutoLoad and its extended actions).
     (HotkeyCommand::AutoLoad, CTRL_BIT | 0x44),
+    // The controller's X and Y reach the sell and repair cursors through these
+    // two keys: the Switch pad translates them, and retail binds neither
+    // command, so the VERA default installs unless the player assigns his own.
+    (HotkeyCommand::ToggleSell, 0x7c),
+    (HotkeyCommand::ToggleRepair, 0x7d),
 ];
 /// F: Formation Line's default key and retail Follow's.
 const FORMATION_LINE_KEY: u16 = 0x46;
@@ -1113,6 +1118,18 @@ mod tests {
         assert_eq!(
             command_from_name("TeamSelect_10"),
             Some(HotkeyCommand::TeamSelect(0))
+        );
+    }
+
+    #[test]
+    fn the_controller_sell_and_repair_keys_install_as_vera_defaults() {
+        // The Switch pad sends F13 and F14 for X and Y; retail binds neither
+        // command, so a stock profile must land on these two.
+        let bindings = HotkeyBindings::reload_from_ini_bytes(Some(b"[Hotkey]\n"));
+        assert_eq!(bindings.command_at(0x7c), Some(HotkeyCommand::ToggleSell));
+        assert_eq!(
+            bindings.command_at(0x7d),
+            Some(HotkeyCommand::ToggleRepair)
         );
     }
 
