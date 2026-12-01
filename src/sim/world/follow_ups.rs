@@ -178,11 +178,14 @@ impl Simulation {
 /// `Apply_area_damage` a callee leaves as its last act
 /// ([`CallFollowUp::Damage`]); and a Tag raise a callee leaves as its last
 /// act ([`CallFollowUp::Tag`]), with the rest of its caller's native body
-/// where that reads what the raise's actions change; and the other class
-/// calls a callee makes as its last act without reading their answer: a
-/// scatter, an idle entry, a destination, a Stun, a Limbo, a slave reset,
-/// a (de)activation, a bullet's Fire, a parasite's exit, a captive's Guard,
-/// a building's stuff and a lifted object's release. Every function holding the world applies them
+/// where that reads what the raise's actions change; the represented
+/// Target and destination setters a callee calls as its last act, whose
+/// read-only preflight answers at the call ([`CallFollowUp::Target`],
+/// [`CallFollowUp::Destination`]); and the other class calls a callee
+/// makes as its last act without reading their answer: a scatter, an idle
+/// entry, a destination, a Stun, a Limbo, a slave reset, a (de)activation,
+/// a bullet's Fire, a parasite's exit, a captive's Guard, a building's
+/// stuff and a lifted object's release. Every function holding the world applies them
 /// right after its call into such a chain returns
 /// ([`Simulation::apply_call_follow_ups`]), before it reads the owner
 /// again: a unit its stop destroys is dead when the caller looks.
@@ -280,7 +283,7 @@ pub(crate) enum CallFollowUp {
     SelectTail { id: u64 },
     /// The rest of a surviving building's hit response after
     /// NotifyUnderAttack (`0x00442980` on): building `id`'s retaliation
-    /// against `source` ([`Simulation::building_hit_retaliation`]).
+    /// against `source` ([`building_hit_retaliation`]).
     BuildingHitTail { id: u64, source: u64 },
     /// Ares' grinder refund for the hijacker of the ground `vehicle` it ate,
     /// after the grinder's Tag events (Ares.dll 100498D0 / 1004C460).
@@ -304,8 +307,7 @@ pub(crate) enum CallFollowUp {
     /// last act, whose answer it did not read.
     Idle { id: u64 },
     /// `Assign_Destination(NULL)` (vtable `+0x480`,
-    /// [`Simulation::assign_null_destination`]) its callee made on `id` as
-    /// its last act.
+    /// [`assign_null_destination`]) its callee made on `id` as its last act.
     NullDestination { id: u64 },
     /// `Stun` (Foot `0x004D5660`, Techno vt+0x3A0, [`Simulation::stun`]) a
     /// sinking start made on `id` as its last act.
@@ -471,6 +473,56 @@ impl CallFollowUps {
     /// ([`CallFollowUp::NullDestination`]).
     pub(crate) fn null_destination(&mut self, id: u64) {
         self.push(CallFollowUp::NullDestination { id });
+    }
+
+    /// Leave `id`'s represented Target setter for the world caller
+    /// ([`CallFollowUp::Target`]).
+    pub(crate) fn target(
+        &mut self,
+        id: u64,
+        target: Option<crate::sim::combat::TargetKind>,
+        discard_effects: bool,
+    ) {
+        self.push_alone(CallFollowUp::Target {
+            id,
+            target,
+            discard_effects,
+        });
+    }
+
+    /// Leave `id`'s represented destination setter for the world caller
+    /// ([`CallFollowUp::Destination`]).
+    pub(crate) fn destination(&mut self, id: u64, target: Option<NavTargetRef>) {
+        self.push_alone(CallFollowUp::Destination { id, target });
+    }
+
+    /// Leave `bullet`'s Fire with `weapon` for the world caller
+    /// ([`CallFollowUp::AdmitBullet`]).
+    pub(crate) fn admit_bullet(
+        &mut self,
+        interner: &mut crate::sim::intern::StringInterner,
+        weapon: &crate::rules::weapon_type::WeaponType,
+        bullet_id: u64,
+        bullet: crate::sim::combat::FiredBullet,
+    ) {
+        let weapon = interner.intern(&weapon.id);
+        self.push_alone(CallFollowUp::AdmitBullet {
+            weapon,
+            bullet_id,
+            bullet,
+        });
+    }
+
+    /// Leave `follow_up` as its callee's last act. Nothing waits before
+    /// it: every world caller applies what a call left before it goes on,
+    /// so the world caller applies this one next, with what it passes.
+    fn push_alone(&mut self, follow_up: CallFollowUp) {
+        debug_assert!(
+            self.0.is_empty(),
+            "a note its world caller did not apply: {:?}",
+            self.0
+        );
+        self.push(follow_up);
     }
 
     /// How many wait: compared around a call, whether it left any.

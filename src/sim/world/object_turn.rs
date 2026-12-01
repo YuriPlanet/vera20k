@@ -694,7 +694,7 @@ impl Simulation {
         }
         // Teleport Process's warp step (`0x007192F0`), after the relocation.
         // Its `vt+0x480(NULL, 1)` is the owner's class setter
-        // (`Simulation::assign_null_destination`), which reaches the
+        // (`crate::sim::movement::track_path::assign_null_destination`), which reaches the
         // Teleport's own Stop_Moving through Foot's null arm.
         if teleport_reached {
             // 0x007197B4: vt+0x480(NULL, 1) before Stop_Moving.

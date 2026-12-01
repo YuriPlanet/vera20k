@@ -560,7 +560,7 @@ impl Simulation {
 }
 
 /// `FootClass::EnterBioReactor @ 0x004DFB70`. Each of the house's
-/// absorbers (House+0xB0, [`Self::house_absorbers`]), from the last, is
+/// absorbers (House+0xB0, [`house_absorbers`]), from the last, is
 /// asked CAN_LOAD (vt+0x278, `0x004DFBB9`); of those answering ROGER the
 /// first strictly nearest is taken. With none the latch clears and the
 /// answer is false. With one the latch sets and, unless the Foot's first

@@ -29,7 +29,7 @@ use crate::sim::world::Simulation;
 use super::concrete_effects::UnavailableConcreteMissionEffects;
 use super::concrete_effects::{
     AuthorityUnavailable, ConcreteMissionEffects, ConcreteSetterRequest,
-    RepresentedConcreteMissionEffects,
+    RepresentedConcreteMissionEffects, RepresentedPrepared,
 };
 use super::readiness::{
     AircraftReadyView, BuildingReadyView, InfantryReadyView, ReadyLeptonPoint, ReadyResult,
@@ -682,11 +682,7 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), MissionAuthorityError> {
-        if !self.substrate.entities.contains(receiver) {
-            return Err(MissionAuthorityError::MissingReceiver(receiver));
-        }
-        let mut effects = RepresentedConcreteMissionEffects::new(rules, frame_effects.reborrow());
-        let prepared = effects.preflight(
+        let prepared = preflight_represented(
             &self.substrate.entities,
             &self.substrate.voxel_anims,
             &self.interner,
@@ -698,8 +694,10 @@ impl Simulation {
             self.overlay_grid.as_ref(),
             receiver,
             ConcreteSetterRequest::Target { requested },
+            rules,
         )?;
-        effects.apply_target(self, &prepared, requested);
+        RepresentedConcreteMissionEffects::new(rules, frame_effects.reborrow())
+            .apply_target(self, &prepared, requested);
         Ok(())
     }
 
@@ -718,6 +716,7 @@ impl Simulation {
             RepresentedConcreteMissionEffects::new(rules, frame_effects.reborrow()),
             receiver,
             requested,
+            rules,
         )
     }
 
@@ -736,11 +735,12 @@ impl Simulation {
             RepresentedConcreteMissionEffects::new(rules, frame_effects.reborrow()).keeping_queue(),
             receiver,
             requested,
+            rules,
         )
     }
 }
 
-/// [`Self::assign_target_represented`] as its caller's last act: the
+/// [`Simulation::assign_target_represented`] as its caller's last act: the
 /// setter's read-only preflight answers now, and the setter itself is
 /// left for the world caller ([`crate::sim::world::CallFollowUp::Target`]),
 /// which makes it right after the call returns. `discard_effects`: the
@@ -775,15 +775,11 @@ pub(crate) fn leave_target_represented(
         ConcreteSetterRequest::Target { requested },
         rules,
     )?;
-    call_follow_ups.push(crate::sim::world::CallFollowUp::Target {
-        id: receiver,
-        target: requested,
-        discard_effects,
-    });
+    call_follow_ups.target(receiver, requested, discard_effects);
     Ok(())
 }
 
-/// [`Self::assign_destination_represented`] as its caller's last act: the
+/// [`Simulation::assign_destination_represented`] as its caller's last act: the
 /// setter's read-only preflight answers now, and the setter itself is
 /// left for the world caller
 /// ([`crate::sim::world::CallFollowUp::Destination`]), which makes it
@@ -817,14 +813,12 @@ pub(crate) fn leave_destination_represented(
         ConcreteSetterRequest::Destination { requested },
         rules,
     )?;
-    call_follow_ups.push(crate::sim::world::CallFollowUp::Destination {
-        id: receiver,
-        target: requested,
-    });
+    call_follow_ups.destination(receiver, requested);
     Ok(())
 }
 
-/// The represented setters' preflight alone, which only reads.
+/// The represented setters' read-only preflight: the receiver, then
+/// whether the class setters take the request.
 fn preflight_represented(
     entities: &EntityStore,
     voxel_anims: &VoxelAnimStore,
@@ -838,24 +832,27 @@ fn preflight_represented(
     receiver: u64,
     request: ConcreteSetterRequest,
     rules: &RuleSet,
-) -> Result<(), MissionAuthorityError> {
+) -> Result<RepresentedPrepared, MissionAuthorityError> {
     if !entities.contains(receiver) {
         return Err(MissionAuthorityError::MissingReceiver(receiver));
     }
-    RepresentedConcreteMissionEffects::new(rules, FrameEffects::empty()).preflight(
-        entities,
-        voxel_anims,
-        interner,
-        terrain_objects,
-        session,
-        alliances,
-        houses,
-        terrain,
-        overlays,
-        receiver,
-        request,
-    )?;
-    Ok(())
+    // The preflight reads only the rules, never the frame effects or the
+    // queue mode, so a fresh provider answers as the caller's would.
+    Ok(
+        RepresentedConcreteMissionEffects::new(rules, FrameEffects::empty()).preflight(
+            entities,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            terrain,
+            overlays,
+            receiver,
+            request,
+        )?,
+    )
 }
 
 impl Simulation {
@@ -864,11 +861,9 @@ impl Simulation {
         mut effects: RepresentedConcreteMissionEffects<'_>,
         receiver: u64,
         requested: Option<NavTargetRef>,
+        rules: &RuleSet,
     ) -> Result<(), MissionAuthorityError> {
-        if !self.substrate.entities.contains(receiver) {
-            return Err(MissionAuthorityError::MissingReceiver(receiver));
-        }
-        let prepared = effects.preflight(
+        let prepared = preflight_represented(
             &self.substrate.entities,
             &self.substrate.voxel_anims,
             &self.interner,
@@ -880,6 +875,7 @@ impl Simulation {
             self.overlay_grid.as_ref(),
             receiver,
             ConcreteSetterRequest::Destination { requested },
+            rules,
         )?;
         effects.apply_destination(self, &prepared, requested);
         Ok(())

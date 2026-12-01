@@ -1252,7 +1252,7 @@ fn native_decide_unit_fate_corpus() {
 
 /// DecideUnitFate's choice 3 (`0x0047261F..0x0047262E`): the computer
 /// controller's new Foot seeks a Bio Reactor of its house
-/// ([`Simulation::foot_enter_bio_reactor`]) and, one taking it, gets no Hunt.
+/// ([`crate::sim::building_entry::foot_enter_bio_reactor`]) and, one taking it, gets no Hunt.
 /// The corpus above stubs the seek to find none.
 #[test]
 fn a_captive_sent_to_a_bio_reactor_does_not_hunt() {

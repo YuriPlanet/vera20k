@@ -28,7 +28,6 @@ use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
-use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
@@ -121,12 +120,9 @@ pub(crate) fn trigger_chemical_strike(
         // Fire is this strike's last act: left for the world caller
         // ([`CallFollowUp::AdmitBullet`]), which makes it right after this
         // returns.
-        let weapon = interner.intern(&weapon.id);
-        substrate.call_follow_ups.push(CallFollowUp::AdmitBullet {
-            weapon,
-            bullet_id: stable_id,
-            bullet,
-        });
+        substrate
+            .call_follow_ups
+            .admit_bullet(interner, weapon, stable_id, bullet);
     }
     true
 }
@@ -313,12 +309,9 @@ pub(crate) fn launch_nuke_payload_at_cell(
         // Fire is this drop's last act: left for the world caller
         // ([`CallFollowUp::AdmitBullet`]), which makes it right after
         // this returns.
-        let weapon = interner.intern(&weapon.id);
-        substrate.call_follow_ups.push(CallFollowUp::AdmitBullet {
-            weapon,
-            bullet_id: stable_id,
-            bullet,
-        });
+        substrate
+            .call_follow_ups
+            .admit_bullet(interner, weapon, stable_id, bullet);
     }
     // 6E35D1 returns true independently of Fire's Boolean result.
     Some(location)

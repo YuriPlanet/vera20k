@@ -153,7 +153,7 @@ impl Simulation {
     /// `result` is not PostMortem. Returns the already submitted
     /// NotifyUnderAttack ping for component observations.
     /// NotifyUnderAttack's House Tag walk and the retaliation after it
-    /// (`0x00442980` on, [`Self::building_hit_retaliation`]) are left for the
+    /// (`0x00442980` on, [`building_hit_retaliation`]) are left for the
     /// world caller in that order, which applies them right after this
     /// returns: the retaliation reads what the walk's actions changed.
     ///
@@ -197,7 +197,7 @@ impl Simulation {
 /// `result` is not PostMortem. Returns the already submitted
 /// NotifyUnderAttack ping for component observations.
 /// NotifyUnderAttack's House Tag walk and the retaliation after it
-/// (`0x00442980` on, [`Self::building_hit_retaliation`]) are left for the
+/// (`0x00442980` on, [`building_hit_retaliation`]) are left for the
 /// world caller in that order, which applies them right after this
 /// returns: the retaliation reads what the walk's actions changed.
 ///
@@ -267,7 +267,7 @@ pub(crate) fn building_hit_response(
     ping
 }
 
-/// The rest of [`Self::building_hit_response`] after NotifyUnderAttack
+/// The rest of [`building_hit_response`] after NotifyUnderAttack
 /// (`0x00442980..`), for building `id` hit by `source`: the source's House
 /// index, then turning to face or targeting the source. The source is
 /// read again, as the House Tag walk before it may have removed it.

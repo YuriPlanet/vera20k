@@ -2725,7 +2725,7 @@ pub(super) fn evaluate_foot_area_guard(
 /// The head `FootClass::Mission_Guard` (`0x004D5076..0x004D50CD`) and
 /// `Mission_AreaGuard` (`0x004D6ACC..0x004D6B22`) share: with `+0x68F` set
 /// the Foot runs its Bio Reactor seek (vt+0x340,
-/// [`Simulation::foot_enter_bio_reactor`]), else with `+0x690` set its
+/// [`crate::sim::building_entry::foot_enter_bio_reactor`]), else with `+0x690` set its
 /// garrison seek (vt+0x348, [`Simulation::foot_enter_battle_bunker`]);
 /// either answer is unread, and the handler returns the then-current
 /// mission's `ftol(Rate × 900)` (`0x005B3A00`) with no draw: Capture's,

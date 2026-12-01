@@ -384,14 +384,9 @@ fn spawn_ares_child(
         // Fire is this child's last act: left for the world caller
         // ([`crate::sim::world::CallFollowUp::AdmitBullet`]), which makes it
         // right after this returns.
-        let weapon = interner.intern(&weapon.id);
         substrate
             .call_follow_ups
-            .push(crate::sim::world::CallFollowUp::AdmitBullet {
-                weapon,
-                bullet_id,
-                bullet,
-            });
+            .admit_bullet(interner, weapon, bullet_id, bullet);
     }
 }
 

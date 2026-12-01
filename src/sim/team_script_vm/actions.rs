@@ -1050,7 +1050,7 @@ impl Simulation {
             // `0x006E9E3E..0x006E9E82` (61), `0x006E9E83..0x006E9EC7` (62)
             // and `0x006E9EC8..` (63): each member, in list order, seeks a
             // grinder (vt+0x33C), tank bunker (Foot vt+0x344),
-            // a Bio Reactor (vt+0x340, [`Self::foot_enter_bio_reactor`]) or
+            // a Bio Reactor (vt+0x340, [`crate::sim::building_entry::foot_enter_bio_reactor`]) or
             // an occupiable building (vt+0x348,
             // [`Self::foot_enter_battle_bunker`]); one that finds one leaves
             // the team (`Remove_Member(member, -1, 1)`, `0x006E9E69`,

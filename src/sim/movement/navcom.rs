@@ -86,7 +86,7 @@ pub struct NavigationState {
     nav_list_loops: bool,
     /// A class-setter call (vt+0x480) that Rust deferred and still owes: a
     /// mission restore's `Assign_Destination(saved, 1)` (`0x004D8F99`) made
-    /// where only NavCom could be written. `Simulation::complete_pending_order`
+    /// where only NavCom could be written. `crate::sim::movement::track_path::complete_pending_order`
     /// makes it at the object's next Process entry.
     #[serde(default)]
     pending_destination_setter: bool,
@@ -400,12 +400,12 @@ impl NavigationState {
         self.pending_destination_setter = false;
     }
 
-    /// Whether a call is owed for `Simulation::complete_pending_order`.
+    /// Whether a call is owed for `crate::sim::movement::track_path::complete_pending_order`.
     pub(crate) fn destination_setter_owed(&self) -> bool {
         self.pending_destination_setter
     }
 
-    /// Take the owed call for `Simulation::complete_pending_order` to make.
+    /// Take the owed call for `crate::sim::movement::track_path::complete_pending_order` to make.
     pub(crate) fn take_destination_setter(&mut self) -> bool {
         std::mem::take(&mut self.pending_destination_setter)
     }

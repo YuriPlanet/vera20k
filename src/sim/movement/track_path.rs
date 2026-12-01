@@ -905,9 +905,9 @@ pub(super) fn track_owner_alive(entities: &EntityStore, id: u64) -> bool {
 /// or, after a track end, before the same-call continuation's gates
 /// (`track_continuation`), where natively the setter already ran.
 ///
-/// It makes the call through the class setters
-/// ([`Self::assign_destination_represented`]) when one takes it
-/// ([`Self::destination_setter_available`]); otherwise the receiver keeps
+/// It leaves the call through the class setters for its world caller
+/// ([`crate::sim::world::CallFollowUp::Destination`]) when one takes it
+/// ([`destination_setter_available`]); otherwise the receiver keeps
 /// the represented NavCom. NavCom is cleared first, so the Unit setter's
 /// unchanged-NavCom return cannot swallow the call: the NavCom the native
 /// call sees is the override's (Override_Mission saved NavCom at
@@ -999,12 +999,12 @@ impl Simulation {
     /// - an Aircraft's null arm (0x41AA8B -> 0x41ADAC) is Foot's own, whose
     ///   Fly Stop re-targets a moving aircraft (`crate::sim::world::fly_orders::fly_stop_moving`).
     ///
-    /// A Building takes Building455D50 ([`Self::set_building_destination`]):
+    /// A Building takes Building455D50 ([`Simulation::set_building_destination`]):
     /// it clears an eligible rally ArchiveTarget and never writes Foot NavCom.
     ///
     /// What the stops leave for the world ([`crate::sim::world::CallFollowUp`])
     /// is left for the caller, which applies it right after this returns
-    /// ([`Self::apply_call_follow_ups`]).
+    /// ([`Simulation::apply_call_follow_ups`]).
     #[cfg(test)]
     pub(crate) fn assign_null_destination(&mut self, id: u64, rules: &RuleSet) {
         assign_null_destination(
@@ -1054,12 +1054,12 @@ impl Simulation {
 /// - an Aircraft's null arm (0x41AA8B -> 0x41ADAC) is Foot's own, whose
 ///   Fly Stop re-targets a moving aircraft (`crate::sim::world::fly_orders::fly_stop_moving`).
 ///
-/// A Building takes Building455D50 ([`Self::set_building_destination`]):
+/// A Building takes Building455D50 ([`Simulation::set_building_destination`]):
 /// it clears an eligible rally ArchiveTarget and never writes Foot NavCom.
 ///
 /// What the stops leave for the world ([`crate::sim::world::CallFollowUp`])
 /// is left for the caller, which applies it right after this returns
-/// ([`Self::apply_call_follow_ups`]).
+/// ([`Simulation::apply_call_follow_ups`]).
 pub(crate) fn assign_null_destination(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -2515,7 +2515,7 @@ impl Simulation {
     ///   a NULL destination installs a Drive over the Teleport, which the
     ///   FootClass::AI tail ends again once it is stopped.
     /// - The BalloonHover arm runs ahead of all of these
-    ///   ([`Self::balloon_hover_keeps_nav_com`]).
+    ///   ([`balloon_hover_keeps_nav_com`]).
     ///
     /// What Foot's stop leaves for the world (a Jumpjet whose search fails
     /// destroys itself, Foot's null tail) is left for the caller, which
@@ -2574,7 +2574,7 @@ impl Simulation {
 ///   a NULL destination installs a Drive over the Teleport, which the
 ///   FootClass::AI tail ends again once it is stopped.
 /// - The BalloonHover arm runs ahead of all of these
-///   ([`Self::balloon_hover_keeps_nav_com`]).
+///   ([`balloon_hover_keeps_nav_com`]).
 ///
 /// What Foot's stop leaves for the world (a Jumpjet whose search fails
 /// destroys itself, Foot's null tail) is left for the caller, which

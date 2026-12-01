@@ -684,7 +684,7 @@ impl Simulation {
     /// the exit calls (the Infantry self-Scatter's, `0x0051D478`) is the
     /// locomotor's alone and reads no tube.
     ///
-    /// The owed destination setter ([`Simulation::complete_pending_order`])
+    /// The owed destination setter ([`crate::sim::movement::track_path::complete_pending_order`])
     /// runs first, as at a Process entry.
     pub(crate) fn tube_object_turn(
         &mut self,
