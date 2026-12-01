@@ -185,6 +185,7 @@ fn removes(layout: &PreviousLayout, owner: &str, field: &str) -> bool {
 /// Read the old layout and record each missing field's wire offset and
 /// width. The caller can then preserve every original byte, including
 /// normalized values.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn deserialize_previous<'de, T: serde::Deserialize<'de>>(
     bytes: &'de [u8],
     layout: PreviousLayout,
