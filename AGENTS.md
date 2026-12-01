@@ -100,10 +100,8 @@ build constant; only platform and tool features (`wasm`, `dev-overlays`,
 `test-support`) are build features. An engine extension (Ares, Phobos, NPatch, Kratos,
 VeraX) is in every build and switches on from the game's data (its keys, or a mod that
 ships it); its code reads its keys or its switch (`RuleSet::ares`, `phobos`, `npatch`,
-`kratos`). `phobos` and `verax` are no Cargo features: code still behind
-`cfg(feature = "phobos")` or `"verax"` is unported and no build compiles it, so don't
-build, test or fix it; port it into every build behind its switch (VeraX's first
-run-time code adds its switch). Document a VERA feature's INI keys under `docs/`. A bug
+`kratos`). Code still behind the `phobos` or `verax` feature may stay; VeraX's first
+run-time code adds its switch. Document a VERA feature's INI keys under `docs/`. A bug
 gamemd has stays unless the maintainer asks for an opt-in fix (NPatch's NPExt fix
 chains). A change in or beside a [capability](docs/capabilities.md) compiles with it
 on and off.
