@@ -56,8 +56,8 @@ pub(crate) use simulation_restore::validate_ares_state_for_load;
 /// so it still writes the stores, as production construction does.
 #[cfg(any(test, feature = "test-support"))]
 pub fn adopt_manager_caches_for_test(sim: &mut Simulation) {
-    sim.substrate.adopt_manager_caches();
-    sim.bombs.adopt_entity_caches_for_test(&sim.substrate);
+    let stores = ManagerStores::from_entity_caches(sim);
+    stores.install(sim);
 }
 
 /// The layout this build writes and accepts: a digest of the

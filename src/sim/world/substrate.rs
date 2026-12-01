@@ -597,40 +597,7 @@ impl ObjectSubstrate {
 }
 
 impl ObjectSubstrate {
-    /// Populate the five manager tables from the entity caches an old save
-    /// decoded. The converter calls this once before writing the current
-    /// layout; a normal load installs the saved tables instead.
-    pub(crate) fn adopt_manager_caches(&mut self) {
-        let mut capture_managers = std::collections::BTreeMap::new();
-        let mut spawn_managers = std::collections::BTreeMap::new();
-        let mut slave_managers = std::collections::BTreeMap::new();
-        let mut cloaks = std::collections::BTreeMap::new();
-        let mut miners = std::collections::BTreeMap::new();
-        for (id, entity) in self.entities.iter_sorted() {
-            if let Some(record) = entity.capture_manager() {
-                capture_managers.insert(id, record.clone());
-            }
-            if let Some(record) = entity.spawn_manager() {
-                spawn_managers.insert(id, record.clone());
-            }
-            if let Some(record) = entity.slave_manager() {
-                slave_managers.insert(id, record.clone());
-            }
-            if let Some(record) = entity.cloak() {
-                cloaks.insert(id, *record);
-            }
-            if let Some(record) = entity.miner() {
-                miners.insert(id, record.clone());
-            }
-        }
-        self.capture_managers.replace_records(capture_managers);
-        self.spawn_managers.replace_records(spawn_managers);
-        self.slave_managers.replace_records(slave_managers);
-        self.cloaks.replace_records(cloaks);
-        self.miners.replace_records(miners);
-    }
-
-    /// Install the authoritative tables into every entity's read/save cache.
+    /// Install the authoritative tables into every entity's read cache.
     /// A load calls this once after the tables are in place; runtime writers
     /// keep the two in step themselves.
     pub(crate) fn mirror_manager_caches(&mut self) {

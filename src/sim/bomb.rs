@@ -2,8 +2,8 @@
 //!
 //! Native owner: `BombListClass` (the live list at `0x0087F5D8`) and its
 //! `BombClass` records; the carrier holds its bomb at `ObjectClass+0x38`.
-//! Here the carrier's `GameEntity::bomb` is the record and `Simulation::bombs`
-//! the list; only this module writes either.
+//! Here `Simulation::bombs` owns the record and `GameEntity::bomb` is its
+//! read cache; only this module writes either.
 //!
 //! - Planting: the IvanBomb arm of `BulletClass::DetonateAtCoord`
 //!   (`0x00469343`, on both deliveries: the stock bombs are Inviso) calls
@@ -116,10 +116,10 @@ use crate::sim::world::control_projection;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// `BombListClass` (`0x0087F5D8`): the authoritative BombClass records and the
-/// BombVisible countdown. Each carrier's `GameEntity::bomb` is a derived
-/// read/save cache kept in step by this module. A load starts from `Default`
-/// (`BombListClass::Clear`) and rebuilds both from the saved entity caches
-/// ([`Simulation::rebuild_bomb_carriers`]).
+/// BombVisible countdown. Each carrier's `GameEntity::bomb` is a derived read
+/// cache kept in step by this module. A current save writes the records from
+/// this list; a load installs them and mirrors the caches, and an old save's
+/// entity caches are moved into the list by the layout converter.
 #[derive(Debug, Clone)]
 pub(crate) struct BombList {
     /// The authoritative BombClass records, keyed by carrier stable id.
@@ -157,20 +157,7 @@ impl BombList {
         self.carriers = self.records.keys().copied().collect();
     }
 
-    /// Adopt the entity caches a fixture installed before its world was
-    /// stored. Production construction imports through its owner instead.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn adopt_entity_caches_for_test(&mut self, substrate: &ObjectSubstrate) {
-        self.records.clear();
-        for (id, entity) in substrate.entities.iter_sorted() {
-            if let Some(bomb) = entity.bomb() {
-                self.records.insert(id, bomb.clone());
-            }
-        }
-        self.carriers = self.records.keys().copied().collect();
-    }
-
-    /// Install the authoritative records into every entity's read/save cache.
+    /// Install the authoritative records into every entity's read cache.
     /// A load calls this once after the replaced world is back; runtime
     /// writers keep the two in step themselves.
     pub(crate) fn mirror_entity_caches(&mut self, substrate: &mut ObjectSubstrate) {
@@ -471,17 +458,6 @@ pub(crate) fn bomb_carriers(bombs: &crate::sim::bomb::BombList) -> &BTreeSet<u64
 }
 
 impl Simulation {
-    /// Rebuild the authoritative records and carrier index from the derived
-    /// entity caches after a load.
-    pub(crate) fn rebuild_bomb_carriers(substrate: &ObjectSubstrate, bombs: &mut BombList) {
-        bombs.records = substrate
-            .entities
-            .iter_sorted()
-            .filter_map(|(id, entity)| entity.bomb().cloned().map(|bomb| (id, bomb)))
-            .collect();
-        bombs.carriers = bombs.records.keys().copied().collect();
-    }
-
     /// Whether the player owning `house` sees the carrier's bomb: its
     /// BombVisible (`+0x68`) as of the last refresh.
     pub fn bomb_seen_by(&self, carrier: u64, house: InternedId) -> bool {

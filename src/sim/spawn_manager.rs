@@ -352,13 +352,6 @@ impl SpawnManagerStore {
         }
     }
 
-    fn rebuild(&mut self, entities: &crate::sim::entity_store::EntityStore) {
-        self.records = entities
-            .iter_sorted()
-            .filter_map(|(id, entity)| entity.spawn_manager().cloned().map(|manager| (id, manager)))
-            .collect();
-    }
-
     fn remove(&mut self, entities: &mut crate::sim::entity_store::EntityStore, owner: u64) {
         self.records.remove(&owner);
         if let Some(entity) = entities.get_mut(owner) {
@@ -461,12 +454,6 @@ impl ObjectSubstrate {
         } else if let Some(entity) = self.entities.get_mut(owner) {
             entity.install_spawn_manager(Box::new(manager.clone()));
         }
-    }
-
-    pub(crate) fn rebuild_spawn_managers(&mut self) {
-        self.spawn_managers.rebuild(&self.entities);
-        #[cfg(debug_assertions)]
-        self.debug_assert_spawn_managers();
     }
 
     pub(crate) fn remove_spawn_manager(&mut self, owner: u64) {
