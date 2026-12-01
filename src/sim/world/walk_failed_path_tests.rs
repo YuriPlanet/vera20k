@@ -173,6 +173,7 @@ fn obstructed_target_beyond_close_enough_redirects_only_when_the_nearby_cell_is_
         &rules,
     )
     .unwrap();
+    sim.apply_call_follow_ups_for_test(&rules);
     assert_eq!((goal.x / 256, goal.y / 256), (12, 10));
     let e = sim.substrate.entities.get(id).unwrap();
     let destination = e.locomotor.as_ref().unwrap().walk_destination().unwrap();

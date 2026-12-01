@@ -669,6 +669,7 @@ fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
         7,
         &rules,
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     let moving_to = sim
         .substrate
         .entities
