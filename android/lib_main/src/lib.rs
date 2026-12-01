@@ -443,6 +443,16 @@ pub extern "system" fn Java_org_vera20k_VeraActivity_nativeBackPressed(
     jni::sys::jboolean::from(taken)
 }
 
+/// Whether the current screen takes BACK: the activity keeps the system's edge
+/// gestures off the game surface only while it does.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_vera20k_VeraActivity_nativeBackConsumed(
+    _env: jni::JNIEnv,
+    _activity: JObject,
+) -> jni::sys::jboolean {
+    jni::sys::jboolean::from(vera20k::app::android_back::consumed())
+}
+
 /// The activity's folder-picker answer: the chosen tree as a `content://` URI,
 /// or an empty string when the player cancelled.
 #[unsafe(no_mangle)]

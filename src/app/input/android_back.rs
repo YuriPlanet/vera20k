@@ -50,6 +50,11 @@ impl Requests {
     fn take(&self) -> bool {
         self.requested.swap(false, Ordering::AcqRel)
     }
+
+    /// Whether the screen takes BACK, as of the last pump.
+    fn consumed(&self) -> bool {
+        self.consumed.load(Ordering::Acquire)
+    }
 }
 
 static BACK: Requests = Requests::new();
@@ -64,6 +69,13 @@ pub fn press() -> bool {
 /// while one does.
 pub fn set_consumed(consumed: bool) {
     BACK.set_consumed(consumed);
+}
+
+/// Whether a queued press waits, without clearing it: the activity reads this
+/// to keep the system's edge gestures off the game surface only while the
+/// current screen takes BACK.
+pub fn consumed() -> bool {
+    BACK.consumed()
 }
 
 /// One queued press, clearing it.
