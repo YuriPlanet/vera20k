@@ -486,7 +486,7 @@ impl Simulation {
 /// it are the removal's last acts: left for the caller
 /// ([`crate::sim::world::CallFollowUp::Idle`],
 /// [`crate::sim::world::CallFollowUp::TeamRemoveTail`]), which makes them
-/// right after this returns.
+/// when its call returns.
 pub(crate) fn team_remove_member(
     object_placement_scope_depth: u32,
     entities: &mut EntityStore,
@@ -590,33 +590,36 @@ pub(crate) fn team_has_entered_map(
     })
 }
 
-impl Simulation {
-    /// Remove `entity_id` from whatever team it is in; the object side's
-    /// `if (Team) Team->Remove_Member(this, -1, no_idle)`.
-    pub(crate) fn leave_team(
-        &mut self,
-        entity_id: u64,
-        no_idle: bool,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        if let Some(team_id) = self.team_script_vm.member_team.get(&entity_id).copied() {
-            team_remove_member(
-                self.object_placement_scope_depth(),
-                &mut self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.session,
-                &mut self.team_script_vm,
-                &self.houses,
-                &mut self.trigger_runtime,
-                team_id,
-                entity_id,
-                no_idle,
-            );
-            self.apply_call_follow_ups(rules, frame_effects);
-        }
+/// Remove `entity_id` from whatever team it is in; the object side's
+/// `if (Team) Team->Remove_Member(this, -1, no_idle)`.
+pub(crate) fn leave_team(
+    object_placement_scope_depth: u32,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    session: &ScenarioSession,
+    teams: &mut TeamScriptVm,
+    houses: &Houses,
+    triggers: &mut TriggerRuntime,
+    entity_id: u64,
+    no_idle: bool,
+) {
+    if let Some(team_id) = teams.member_team.get(&entity_id).copied() {
+        team_remove_member(
+            object_placement_scope_depth,
+            &mut *entities,
+            &mut *call_follow_ups,
+            session,
+            &mut *teams,
+            houses,
+            &mut *triggers,
+            team_id,
+            entity_id,
+            no_idle,
+        );
     }
+}
 
+impl Simulation {
     /// Remove every member of team `team_id`, head first, as the destructor
     /// and the base-defense suspension do (`while (Member)
     /// Remove_Member(Member, -1, 0)`).

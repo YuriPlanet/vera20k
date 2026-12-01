@@ -39,6 +39,7 @@ use crate::sim::production::ProductionState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::building_operational_state;
 use crate::sim::world::control_projection;
 use crate::sim::world::encode_place_mobile_record;
@@ -907,6 +908,7 @@ fn exit_at_dock(
                 overlay_registry,
                 effects,
             );
+            sim.apply_call_follow_ups(rules, effects);
         } else {
             generic_exit_tail(sim, rules, producer_id, spawned, exit.cell, effects);
         }
@@ -1170,7 +1172,30 @@ fn infantry_exit_tail(
             log::debug!("{spawned} factory exit destination: {cause}");
         }
     }
-    infantry_exit_post(sim, rules, producer_id, spawned, effects);
+    infantry_exit_post(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        rules,
+        producer_id,
+        spawned,
+    );
+    // Sim-scale deviation (notes wait for the world caller): what the post
+    // leaves (0x00444D11..0x00444DB7) applies after the HELLO and TetherBack
+    // below (0x00444DBC..0x00444DD9), or with Ares during the clones' exits,
+    // which may apply waiting notes.
     // Ares BuildingClass_KickOutUnit_Infantry (hook 0x00444DBC -> 10041660)
     // clones before the HELLO, with the A8E7AC scope lowered around them.
     if rules.ares_form() {
@@ -1219,53 +1244,60 @@ fn infantry_exit_tail(
 /// The Infantry tail's post (`0x00444D11..0x00444DB7`); see
 /// [`infantry_exit_tail`].
 fn infantry_exit_post(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     producer_id: u64,
     spawned: u64,
-    effects: &mut FrameEffects<'_>,
 ) {
-    let Some(producer) = ExitProducer::of(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.session,
-        &sim.houses,
-        rules,
-        producer_id,
-    ) else {
+    let Some(producer) =
+        ExitProducer::of(&*entities, interner, session, houses, rules, producer_id)
+    else {
         return;
     };
     if !producer.computer && !producer.hospital {
         return;
     }
     if let Some(post) = exit_post(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &mut sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        &mut sim.scenario_rng,
-        &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
-        sim.session.binary_frame(),
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        &mut *entities,
+        interner,
+        terrain_objects,
+        &mut *rng,
+        houses,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        session.binary_frame(),
         rules,
         &producer,
         spawned,
     ) {
         queue_navigation_list(
-            &mut sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            &sim.interner,
+            &mut *entities,
+            &mut *call_follow_ups,
+            interner,
             spawned,
             post,
             rules,
         );
-        sim.apply_call_follow_ups(rules, effects);
     }
 }
 

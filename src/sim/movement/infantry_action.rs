@@ -1153,7 +1153,9 @@ impl Simulation {
                     false
                 }
                 DO_DEPLOY | 31 => {
-                    if let Err(cause) = self.infantry_deploy_completion(id, doing, rules, effects) {
+                    let completion = self.infantry_deploy_completion(id, doing, rules, effects);
+                    self.apply_call_follow_ups(rules, effects);
+                    if let Err(cause) = completion {
                         log::debug!("infantry {id} deployment completion: {cause}");
                     }
                     false
@@ -1505,7 +1507,7 @@ impl Simulation {
 ///
 /// The arm reads in that order and draws no RNG. The setter is its last
 /// act: left for the caller ([`crate::sim::world::CallFollowUp::NullDestination`]),
-/// which makes it right after this returns.
+/// which makes it when its call returns.
 fn infantry_drop_unreachable_nav_com(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,

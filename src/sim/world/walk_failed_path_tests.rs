@@ -9,6 +9,7 @@ use crate::rules::mission_data::MissionType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::DriveCoord;
 use crate::sim::mission::MissionId;
+use crate::sim::movement::find_path_goal_for_answer;
 use crate::sim::world::Simulation;
 
 fn human_house(sim: &mut Simulation) {
@@ -148,15 +149,31 @@ fn obstructed_target_beyond_close_enough_redirects_only_when_the_nearby_cell_is_
     // leptons from the target: closer than the actor (0x4D3C39), same zone
     // (EstimateZoneCost = Chebyshev), so SetDestination(cell, 1) retargets.
     order_walk(&mut sim, &rules, id, (13, 10));
-    let goal = sim
-        .find_path_goal_for_answer(
-            id,
-            DriveCoord::cell(13, 10, 0),
-            6,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
+    let goal = find_path_goal_for_answer(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        id,
+        DriveCoord::cell(13, 10, 0),
+        6,
+        &rules,
+    )
+    .unwrap();
+    sim.apply_call_follow_ups_for_test(&rules);
     assert_eq!((goal.x / 256, goal.y / 256), (12, 10));
     let e = sim.substrate.entities.get(id).unwrap();
     let destination = e.locomotor.as_ref().unwrap().walk_destination().unwrap();
@@ -167,15 +184,30 @@ fn obstructed_target_beyond_close_enough_redirects_only_when_the_nearby_cell_is_
     );
     // Within CloseEnough the obstructed target is searched unchanged.
     order_walk(&mut sim, &rules, id, (12, 10));
-    let goal = sim
-        .find_path_goal_for_answer(
-            id,
-            DriveCoord::cell(12, 10, 0),
-            6,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
+    let goal = find_path_goal_for_answer(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        id,
+        DriveCoord::cell(12, 10, 0),
+        6,
+        &rules,
+    )
+    .unwrap();
     assert_eq!((goal.x / 256, goal.y / 256), (12, 10));
 }
 

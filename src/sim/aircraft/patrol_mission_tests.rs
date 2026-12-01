@@ -2,6 +2,7 @@
 //! production search/landing/coordinate/Rate/RNG owners as the native fixture.
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::team_script_vm::team_assign_mission_target;
 use crate::sim::world::aircraft_nav_cell_free;
 use crate::sim::world::{FrameEffects, aircraft_search_fixture};
 use serde_json::{Value, json};
@@ -436,7 +437,24 @@ fn patrol_initialization_updates_the_team_through_its_target_owner() {
         .team_script_vm
         .create_team(owner, script, vec![plane, wing], 0);
     let old = TeamTarget::Cell { x: 18, y: 10 };
-    sim.team_assign_mission_target(team, Some(old), &rules, &mut FrameEffects::default());
+    team_assign_mission_target(
+        sim.playfield_bounds(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        team,
+        Some(old),
+        &rules,
+    );
     sim.assign_aircraft_destination(
         wing,
         Some(NavTargetRef::cell(18, 10)),

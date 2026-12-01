@@ -282,7 +282,7 @@ pub(crate) fn walk_find_sub_cell_dest(
 ///
 /// It leaves what its callees leave (`CallFollowUp`: FindSubCellDest's
 /// crate pickup, the +0x54C callback's) for its world caller, which
-/// applies them right after this returns. Sim-scale deviation: a crate at
+/// applies them when its call returns. Sim-scale deviation: a crate at
 /// the forced spot is picked up after the IsMoving clear and the +0x54C
 /// callback, not before them (the crate deviation: when the host's world
 /// caller returns).

@@ -311,7 +311,35 @@ pub(crate) fn dispatch_mission(
             spyplane_mission::approach(sim, id, rules, &mut ctx.effects)
         }
         Some(MissionType::SpyplaneOverfly) => {
-            spyplane_mission::overfly(sim, id, rules, &mut ctx.effects)
+            let delay = spyplane_mission::overfly(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.discovery_follow_ups,
+                &mut sim.substrate.call_follow_ups,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                &sim.projectiles,
+                &mut sim.houses,
+                &sim.reveal_viewers,
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                id,
+                rules,
+                &mut ctx.effects,
+            );
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
+            delay
         }
         Some(MissionType::Capture | MissionType::Sabotage) => {
             // `FootClass::Mission_Capture @ 0x004D4B20`, which Infantry,

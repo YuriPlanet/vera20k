@@ -24,6 +24,7 @@ use crate::sim::house_tracking::phobos_tracking_before_limbo;
 use crate::sim::movement::foot_stop_driver;
 use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::radar_jammer::remove_radar_jammer;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::world::house_base::recalculate_house_base_geometry;
 use crate::sim::world::lifecycle::logic_objects::unregister_logic_object;
 use crate::sim::world::lifecycle::object_placement_scope_active;
@@ -233,7 +234,18 @@ impl Simulation {
         // the object still takes its idle mode. It skips that inside an
         // object-placement scope (`[0x00A8E7AC]`, `0x004D9736..0x004D9744`).
         if !object_placement_scope_active(*self.object_placement_scope_depth) {
-            self.leave_team(stable_id, false, context.rules(), context.effects());
+            leave_team(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                stable_id,
+                false,
+            );
+            self.apply_call_follow_ups(context.rules(), context.effects());
         }
         // This Detach_All(1) (`0x005F4D61`) also visits the concealed object
         // itself, so a live spawner's Limbo runs its SpawnManager's owner arm:

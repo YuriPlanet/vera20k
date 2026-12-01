@@ -49,8 +49,8 @@ use crate::sim::world::{FrameEffects, Simulation};
 /// `WeaponsFactory=` building (`0x0065AD30`, BuildingType `+0x16BD`).
 /// The native null-target return (`0x004DA0EB`) has no caller here. The
 /// idle entry ends the call: left for the world caller
-/// ([`crate::sim::world::CallFollowUp::Idle`]), which makes it right after
-/// this returns.
+/// ([`crate::sim::world::CallFollowUp::Idle`]), which makes it when its
+/// call returns.
 ///
 /// [`NavigationState::queue_nav_list`]: super::navcom::NavigationState::queue_nav_list
 pub(crate) fn queue_navigation_list(

@@ -1528,7 +1528,6 @@ fn initialized_gi_findpath_redirects_match_original_class_returns() {
                 crate::sim::components::DriveCoord::cell(xy.0, xy.1, 0),
                 answer,
                 &rules,
-                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         let native_near = calls

@@ -632,36 +632,43 @@ impl Simulation {
         }
         self.add_passenger_voiced(carrier, &[(passenger, size)], voices, context)
     }
+}
 
-    /// Transporter and SetInOpenTransport710470 belong to the arrival
-    /// caller, outside AddPassenger. Infantry51A45E..51A46E runs them before
-    /// the class call; Unit73A740..73A768 runs them afterwards.
-    fn mark_boarded_transport_passenger(
-        &mut self,
-        passenger: u64,
-        carrier: u64,
-        open_topped: bool,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        if let Some(passenger) = self.substrate.entities.get_mut(passenger) {
-            passenger.passenger_role_mut().board_carrier(CarrierLink {
-                transport_id: carrier,
-                open_topped,
-            });
-        }
-        if open_topped {
-            enter_open_topped(&mut self.substrate.call_follow_ups, passenger);
-            self.apply_call_follow_ups(rules, effects);
-            debug_assert!(
-                self.substrate
-                    .entities
-                    .get(passenger)
-                    .is_some_and(|rider| rider.seldom.in_logic_vector.is_member()),
-                "accepted open-topped passenger remains active"
-            );
-        }
+/// Transporter and SetInOpenTransport710470 belong to the arrival caller,
+/// outside AddPassenger. Infantry51A45E..51A46E runs them before the class
+/// call; Unit73A740..73A768 runs them afterwards. SetInOpenTransport is left
+/// for the world caller.
+fn mark_boarded_transport_passenger(
+    substrate: &mut ObjectSubstrate,
+    passenger: u64,
+    carrier: u64,
+    open_topped: bool,
+) {
+    if let Some(entity) = substrate.entities.get_mut(passenger) {
+        entity.passenger_role_mut().board_carrier(CarrierLink {
+            transport_id: carrier,
+            open_topped,
+        });
     }
+    if open_topped {
+        enter_open_topped(&mut substrate.call_follow_ups, passenger);
+    }
+}
+
+/// An accepted open-topped rider stays in the logic vector once its
+/// SetInOpenTransport has applied.
+fn debug_assert_rider_active(
+    entities: &crate::sim::entity_store::EntityStore,
+    pax_id: u64,
+    open_topped: bool,
+) {
+    debug_assert!(
+        !open_topped
+            || entities
+                .get(pax_id)
+                .is_some_and(|rider| rider.seldom.in_logic_vector.is_member()),
+        "accepted open-topped passenger remains active"
+    );
 }
 
 /// TechnoClass::SetInOpenTransport (`0x00710470`, Ares' EnteredOpenTopped)
@@ -1572,13 +1579,9 @@ pub(crate) fn board_passenger(
         .get(pax_id)
         .and_then(|pax| pax.passenger_role().transporter());
     if arm == BoardingArm::InfantryTransport {
-        sim.mark_boarded_transport_passenger(
-            pax_id,
-            carrier_id,
-            open_topped,
-            rules,
-            context.effects(),
-        );
+        mark_boarded_transport_passenger(&mut sim.substrate, pax_id, carrier_id, open_topped);
+        sim.apply_call_follow_ups(rules, context.effects());
+        debug_assert_rider_active(&sim.substrate.entities, pax_id, open_topped);
     }
     let boarded = if arm.building() {
         // A building's cargo shares VERA's carrier relation; Transporter
@@ -1639,7 +1642,9 @@ pub(crate) fn board_passenger(
         ));
     }
     if arm == BoardingArm::UnitTransport {
-        sim.mark_boarded_transport_passenger(pax_id, carrier_id, open_topped, rules, effects);
+        mark_boarded_transport_passenger(&mut sim.substrate, pax_id, carrier_id, open_topped);
+        sim.apply_call_follow_ups(rules, effects);
+        debug_assert_rider_active(&sim.substrate.entities, pax_id, open_topped);
         sim.open_topped_passengers_take_target(pax_id, None, rules, effects);
     }
     true

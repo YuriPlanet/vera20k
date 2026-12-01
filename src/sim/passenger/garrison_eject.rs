@@ -29,6 +29,7 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::temporal::occupant_port_coord;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
@@ -308,7 +309,18 @@ fn place_garrison_passenger_at_cell(
     if mode == GarrisonEjectMode::Hunt {
         // 45811B..45813E: Scatter completes first, then Remove(-1,0)
         // and QueueMission(Hunt,0). Do not replace Scatter with Hunt.
-        sim.leave_team(passenger_id, false, rules, context.effects());
+        leave_team(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.session,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            &mut sim.trigger_runtime,
+            passenger_id,
+            false,
+        );
+        sim.apply_call_follow_ups(rules, context.effects());
         sim.mission_queue_exact(
             passenger_id,
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Hunt),

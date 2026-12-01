@@ -832,7 +832,8 @@ impl Simulation {
                 .is_some_and(|entity| entity.temporal.head == Some(head))
         {
             self.substrate.clear_temporal_target(target);
-            self.temporal_clear_linked_list(head, rules, effects);
+            temporal_clear_linked_list(&mut self.substrate, head, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
             return;
         }
         // 0x0071A79D..0x0071A846: from an open transport, a target beyond
@@ -1396,8 +1397,8 @@ fn temporal_veterancy(
 /// `Enter_Idle_Mode(0, 1)` (vtable `+0x484`) on an attacker. Every stock
 /// Temporal firer is a Foot; a building or aircraft firer has no VERA
 /// idle selector. Left for the caller
-/// ([`crate::sim::world::CallFollowUp::Idle`]), which makes it right after
-/// this returns.
+/// ([`crate::sim::world::CallFollowUp::Idle`]), which makes it when its
+/// call returns.
 fn temporal_owner_idle(entities: &EntityStore, call_follow_ups: &mut CallFollowUps, attacker: u64) {
     #[cfg(any(test, feature = "test-support"))]
     IDLE_TRACE.with(|trace| trace.borrow_mut().push(attacker));
@@ -1488,138 +1489,138 @@ impl Simulation {
         }
         substrate.temporal_clear_fields(attacker);
     }
+}
 
-    /// `ClearLinkedList @ 0x0071ADE0`: frees the target, then walks Next and
-    /// Prev, unlinking a neighbour's back-link only where it points here
-    /// (`0x0071AE02`, `0x0071AE19`), and idles each attacker last.
-    pub(crate) fn temporal_clear_linked_list(
-        &mut self,
-        attacker: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        // A link without a target faults natively (`0x0071ADE9` writes
-        // through it); VERA stops, which also ends any walk of a cycle.
-        let Some(target) =
-            Self::temporal_link(&self.substrate, attacker).and_then(|link| link.target)
-        else {
-            return;
-        };
-        self.substrate.clear_temporal_target(target);
-        //71ADE9..71ADF2 clears Warp/Head, without ForceOnline or House
-        //dirty writes. This is not ClearWarp71ACD0 and can leave660 false.
-        if let Some(stored) = self.substrate.temporal_link_mut(attacker) {
+/// `ClearLinkedList @ 0x0071ADE0`: frees the target, then walks Next and
+/// Prev, unlinking a neighbour's back-link only where it points here
+/// (`0x0071AE02`, `0x0071AE19`), and idles each attacker last.
+pub(crate) fn temporal_clear_linked_list(
+    substrate: &mut ObjectSubstrate,
+    attacker: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    // A link without a target faults natively (`0x0071ADE9` writes
+    // through it); VERA stops, which also ends any walk of a cycle.
+    let Some(target) =
+        Simulation::temporal_link(&*substrate, attacker).and_then(|link| link.target)
+    else {
+        return;
+    };
+    substrate.clear_temporal_target(target);
+    //71ADE9..71ADF2 clears Warp/Head, without ForceOnline or House
+    //dirty writes. This is not ClearWarp71ACD0 and can leave660 false.
+    if let Some(stored) = substrate.temporal_link_mut(attacker) {
+        stored.target = None;
+    }
+    if let Some(next) = Simulation::temporal_link(&*substrate, attacker).and_then(|link| link.next)
+    {
+        if let Some(next_link) = substrate.temporal_link_mut(next)
+            && next_link.prev == Some(attacker)
+        {
+            next_link.prev = None;
+        }
+        temporal_clear_linked_list(substrate, next, rules, effects);
+    }
+    // Prev is read again after the Next walk (`0x0071AE12`).
+    if let Some(prev) = Simulation::temporal_link(&*substrate, attacker).and_then(|link| link.prev)
+    {
+        if let Some(prev_link) = substrate.temporal_link_mut(prev)
+            && prev_link.next == Some(attacker)
+        {
+            prev_link.next = None;
+        }
+        temporal_clear_linked_list(substrate, prev, rules, effects);
+    }
+    substrate.temporal_clear_fields(attacker);
+    // Sim-scale deviation (notes wait for the world caller): each attacker's
+    // idle applies after the whole walk, in the order gamemd makes them as
+    // the walk unwinds (0x0071ADE0).
+    temporal_owner_idle(
+        &substrate.entities,
+        &mut substrate.call_follow_ups,
+        attacker,
+    );
+}
+
+/// `0x0071AD40`, the house blow-up's release of the chain warping one of
+/// its objects (`HouseClass::Blowup_All @ 0x004FC6D0`, at `0x004FC742`),
+/// run on the head: frees the target, then walks Next and Prev through
+/// ClearLinkedList, which idles those attackers, but never idles its own.
+pub(crate) fn temporal_release_chain_no_idle(
+    substrate: &mut ObjectSubstrate,
+    attacker: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    let Some(target) = Simulation::temporal_link(&*substrate, attacker).map(|link| link.target)
+    else {
+        return;
+    };
+    if let Some(target) = target {
+        //71AD40 clears only +270/+278 here. Unlike ClearWarp71ACD0,
+        //it never calls ForceOnline452210 or dirties the target House.
+        substrate.clear_temporal_target(target);
+        if let Some(stored) = substrate.temporal_link_mut(attacker) {
             stored.target = None;
         }
-        if let Some(next) =
-            Self::temporal_link(&self.substrate, attacker).and_then(|link| link.next)
+    }
+    if let Some(next) = Simulation::temporal_link(&*substrate, attacker).and_then(|link| link.next)
+    {
+        if let Some(next_link) = substrate.temporal_link_mut(next)
+            && next_link.prev == Some(attacker)
         {
-            if let Some(next_link) = self.substrate.temporal_link_mut(next)
-                && next_link.prev == Some(attacker)
-            {
-                next_link.prev = None;
-            }
-            self.temporal_clear_linked_list(next, rules, effects);
+            next_link.prev = None;
         }
-        // Prev is read again after the Next walk (`0x0071AE12`).
-        if let Some(prev) =
-            Self::temporal_link(&self.substrate, attacker).and_then(|link| link.prev)
+        temporal_clear_linked_list(substrate, next, rules, effects);
+    }
+    if let Some(prev) = Simulation::temporal_link(&*substrate, attacker).and_then(|link| link.prev)
+    {
+        if let Some(prev_link) = substrate.temporal_link_mut(prev)
+            && prev_link.next == Some(attacker)
         {
-            if let Some(prev_link) = self.substrate.temporal_link_mut(prev)
-                && prev_link.next == Some(attacker)
-            {
-                prev_link.next = None;
-            }
-            self.temporal_clear_linked_list(prev, rules, effects);
+            prev_link.next = None;
         }
-        self.substrate.temporal_clear_fields(attacker);
-        temporal_owner_idle(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            attacker,
+        temporal_clear_linked_list(substrate, prev, rules, effects);
+    }
+    substrate.temporal_clear_fields(attacker);
+}
+
+/// `TechnoClass::PointerExpired`'s forward (`0x00707B34` ->
+/// `0x0071AB60`), outside the removal gate: the attacker's own expiry lets
+/// go; its target's expiry clears the link and idles the attacker without
+/// relinking the chain.
+pub(crate) fn temporal_pointer_expired(
+    substrate: &mut ObjectSubstrate,
+    houses: &mut Houses,
+    power_states: &mut PowerStates,
+    listener: u64,
+    expired: u64,
+    rules: &RuleSet,
+) {
+    let Some(target) = Simulation::temporal_link(&*substrate, listener).map(|link| link.target)
+    else {
+        return;
+    };
+    if expired == listener {
+        Simulation::temporal_let_go(
+            &mut *substrate,
+            &mut *houses,
+            &mut *power_states,
+            listener,
+            rules.ares_form(),
         );
-        self.apply_call_follow_ups(rules, effects);
+    } else if target == Some(expired) {
+        substrate.temporal_clear_fields(listener);
+        temporal_owner_idle(
+            &substrate.entities,
+            &mut substrate.call_follow_ups,
+            listener,
+        );
     }
+}
 
-    /// `0x0071AD40`, the house blow-up's release of the chain warping one of
-    /// its objects (`HouseClass::Blowup_All @ 0x004FC6D0`, at `0x004FC742`),
-    /// run on the head: frees the target, then walks Next and Prev through
-    /// ClearLinkedList, which idles those attackers, but never idles its own.
-    pub(crate) fn temporal_release_chain_no_idle(
-        &mut self,
-        attacker: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(target) = Self::temporal_link(&self.substrate, attacker).map(|link| link.target)
-        else {
-            return;
-        };
-        if let Some(target) = target {
-            //71AD40 clears only +270/+278 here. Unlike ClearWarp71ACD0,
-            //it never calls ForceOnline452210 or dirties the target House.
-            self.substrate.clear_temporal_target(target);
-            if let Some(stored) = self.substrate.temporal_link_mut(attacker) {
-                stored.target = None;
-            }
-        }
-        if let Some(next) =
-            Self::temporal_link(&self.substrate, attacker).and_then(|link| link.next)
-        {
-            if let Some(next_link) = self.substrate.temporal_link_mut(next)
-                && next_link.prev == Some(attacker)
-            {
-                next_link.prev = None;
-            }
-            self.temporal_clear_linked_list(next, rules, effects);
-        }
-        if let Some(prev) =
-            Self::temporal_link(&self.substrate, attacker).and_then(|link| link.prev)
-        {
-            if let Some(prev_link) = self.substrate.temporal_link_mut(prev)
-                && prev_link.next == Some(attacker)
-            {
-                prev_link.next = None;
-            }
-            self.temporal_clear_linked_list(prev, rules, effects);
-        }
-        self.substrate.temporal_clear_fields(attacker);
-    }
-
-    /// `TechnoClass::PointerExpired`'s forward (`0x00707B34` ->
-    /// `0x0071AB60`), outside the removal gate: the attacker's own expiry lets
-    /// go; its target's expiry clears the link and idles the attacker without
-    /// relinking the chain.
-    pub(crate) fn temporal_pointer_expired(
-        &mut self,
-        listener: u64,
-        expired: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(target) = Self::temporal_link(&self.substrate, listener).map(|link| link.target)
-        else {
-            return;
-        };
-        if expired == listener {
-            Self::temporal_let_go(
-                &mut self.substrate,
-                &mut self.houses,
-                &mut self.power_states,
-                listener,
-                rules.ares_form(),
-            );
-        } else if target == Some(expired) {
-            self.substrate.temporal_clear_fields(listener);
-            temporal_owner_idle(
-                &self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                listener,
-            );
-            self.apply_call_follow_ups(rules, effects);
-        }
-    }
-
+impl Simulation {
     /// `UnitClass` vtable `+0x4D8` (`0x007464E0`), when the last passenger
     /// leaves a `Gunner=` transport (`0x004DE738..0x004DE742`): the
     /// TemporalClass returns to the gunner, which lets go of the IFV's victim

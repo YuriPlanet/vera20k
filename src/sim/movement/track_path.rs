@@ -85,6 +85,7 @@ use crate::sim::production::production_spawn::is_weapons_factory;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::team_scan_limit;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -426,7 +427,9 @@ impl Simulation {
             if !track_owner_alive(&self.substrate.entities, id) {
                 return Ok(FootPathOutcome::Returned);
             }
-            return self.finish_track_path_tail(id, rules, registry, frame_effects);
+            let tail = self.finish_track_path_tail(id, rules, registry, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
+            return tail;
         }
         //4B2A47..4B2B17 / 6A2097..: the cell ahead of the body facing.
         let frame = self.session.binary_frame();
@@ -445,7 +448,9 @@ impl Simulation {
             .ok_or("retired Drive/Ship path owner")?;
         if actor.navigation.path_runtime().retries_left() > 0 {
             actor.navigation.path_runtime_mut().decrement_retries_left();
-            return self.finish_track_path_tail(id, rules, registry, frame_effects);
+            let tail = self.finish_track_path_tail(id, rules, registry, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
+            return tail;
         }
         //4B2DDE..4B2E30: the exhausted ladder.
         if self.stop_or_take_next_waypoint(id, rules, frame_effects) {
@@ -464,7 +469,9 @@ impl Simulation {
             .navigation
             .path_runtime_mut()
             .clear_scold_latch();
-        self.finish_track_path_tail(id, rules, registry, frame_effects)
+        let tail = self.finish_track_path_tail(id, rules, registry, frame_effects);
+        self.apply_call_follow_ups(rules, frame_effects);
+        tail
     }
 }
 
@@ -536,7 +543,23 @@ impl Simulation {
                 .mark_stopped_cannot_fire();
         }
         if let Some((team_id, _)) = self.team_script_vm.team_for_member(id) {
-            self.team_scan_limit(team_id, rules, frame_effects);
+            team_scan_limit(
+                self.playfield_bounds(),
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &mut self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                team_id,
+                rules,
+            );
         }
         let _ = self.assign_target_represented(id, None, rules, frame_effects);
     }
@@ -998,7 +1021,7 @@ impl Simulation {
     /// it clears an eligible rally ArchiveTarget and never writes Foot NavCom.
     ///
     /// What the stops leave for the world ([`crate::sim::world::CallFollowUp`])
-    /// is left for the caller, which applies it right after this returns
+    /// is left for the caller, which applies it when its call returns
     /// ([`Simulation::apply_call_follow_ups`]).
     #[cfg(test)]
     pub(crate) fn assign_null_destination(&mut self, id: u64, rules: &RuleSet) {
@@ -1053,7 +1076,7 @@ impl Simulation {
 /// it clears an eligible rally ArchiveTarget and never writes Foot NavCom.
 ///
 /// What the stops leave for the world ([`crate::sim::world::CallFollowUp`])
-/// is left for the caller, which applies it right after this returns
+/// is left for the caller, which applies it when its call returns
 /// ([`Simulation::apply_call_follow_ups`]).
 pub(crate) fn assign_null_destination(
     playfield_bounds: Option<PlayfieldBounds>,
@@ -2514,7 +2537,7 @@ impl Simulation {
     ///
     /// What Foot's stop leaves for the world (a Jumpjet whose search fails
     /// destroys itself, Foot's null tail) is left for the caller, which
-    /// applies it right after this returns
+    /// applies it when its call returns
     /// ([`crate::sim::world::Simulation::apply_call_follow_ups`]). A NULL
     /// destination gives the Teleporter arm no pad (`0x007424D7`), so the
     /// arm's own stop does not run here.
@@ -2573,7 +2596,7 @@ impl Simulation {
 ///
 /// What Foot's stop leaves for the world (a Jumpjet whose search fails
 /// destroys itself, Foot's null tail) is left for the caller, which
-/// applies it right after this returns
+/// applies it when its call returns
 /// ([`crate::sim::world::Simulation::apply_call_follow_ups`]). A NULL
 /// destination gives the Teleporter arm no pad (`0x007424D7`), so the
 /// arm's own stop does not run here.

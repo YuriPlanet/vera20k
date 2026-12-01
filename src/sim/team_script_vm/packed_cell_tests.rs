@@ -324,11 +324,23 @@ fn packed_cell_dummy_keeps_its_pointer_across_restamps_and_reload() {
     );
     sim.apply_call_follow_ups_for_test(rules);
     let changed_token = canonical_team_cell(sim.resolved_terrain.as_ref(), (-2, 0));
-    sim.team_assign_mission_target(
+    team_assign_mission_target(
+        sim.playfield_bounds(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
         team,
         Some(changed_token),
         rules,
-        &mut FrameEffects::default(),
     );
     assert_eq!(
         sim.entities().get(member).unwrap().attack_target.target(),
@@ -376,7 +388,24 @@ fn a_team_only_dummy_target_makes_its_live_coordinate_part_of_the_hash() {
     )
     .unwrap();
     let target = canonical_team_cell(sim.resolved_terrain.as_ref(), (-1, 0));
-    sim.team_assign_mission_target(team, Some(target), &rules, &mut FrameEffects::default());
+    team_assign_mission_target(
+        sim.playfield_bounds(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        team,
+        Some(target),
+        &rules,
+    );
     let before = sim.state_hash();
     let _ = canonical_team_cell(sim.resolved_terrain.as_ref(), (-2, 0));
     assert_ne!(

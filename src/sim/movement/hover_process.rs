@@ -1567,7 +1567,6 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_call_follow_ups(rules, effects);
             return Ok(());
         }
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -1611,7 +1610,6 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_call_follow_ups(rules, effects);
             if !hover_alive(&self.substrate.entities, id) {
                 return Ok(());
             }
@@ -1656,7 +1654,6 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_call_follow_ups(rules, effects);
             if !hover_alive(&self.substrate.entities, id) {
                 return Ok(());
             }
@@ -1665,6 +1662,9 @@ impl Simulation {
                 entity.navigation.path_runtime_mut().clear_scold_latch();
             }
         }
+        // Sim-scale deviation (notes wait for the world caller): what the
+        // null setters above leave applies after the scold, the target drop,
+        // the head and Stop_Moving (516822..5168C3).
         //516822..5168C3: a stopped Foot drops a target it cannot fire at;
         //then the head and Stop_Moving.
         if !hover_is_moving(&self.substrate.entities, id) {

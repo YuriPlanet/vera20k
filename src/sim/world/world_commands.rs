@@ -110,6 +110,7 @@ pub(crate) use records::encode_selected_production_record;
 pub(crate) use records::encode_sell_wall_at_cell_record;
 #[cfg(test)]
 pub(crate) use records::encode_stop_record;
+pub(crate) use records::house_cheer;
 pub(in crate::sim::world) use records::house_command_record;
 pub(crate) use records::house_record_command;
 pub(in crate::sim::world) use records::superweapon_command_from_record;
@@ -1500,7 +1501,35 @@ impl Simulation {
                 if !self.houses.contains_key(&owner) {
                     return Err(CommandRefusal::Other);
                 }
-                self.house_cheer(owner, rules, frame_effects);
+                house_cheer(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.super_weapons,
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    owner,
+                    rules,
+                    frame_effects,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
                 Ok(())
             }
             // VERA extension: a Wasm client module's message, queued for

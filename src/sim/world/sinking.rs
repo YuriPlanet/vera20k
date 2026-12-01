@@ -109,7 +109,7 @@ pub fn begin_ship_sinking(
     entity.lifecycle.restore_alive();
     entity.sinking.active = true;
     // The Stun is this start's last act: left for the world caller
-    // ([`CallFollowUp::Stun`]), which makes it right after this returns.
+    // ([`CallFollowUp::Stun`]), which makes it when its call returns.
     call_follow_ups.push(CallFollowUp::Stun { id });
 }
 

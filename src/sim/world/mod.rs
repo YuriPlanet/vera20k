@@ -869,6 +869,7 @@ pub(crate) use world_commands::encode_scatter_record;
 pub(crate) use world_commands::encode_selected_production_record;
 #[cfg(test)]
 pub(crate) use world_commands::encode_stop_record;
+pub(crate) use world_commands::house_cheer;
 pub(crate) use world_commands::house_record_command;
 pub(crate) use world_commands::object_deselect;
 #[cfg(test)]

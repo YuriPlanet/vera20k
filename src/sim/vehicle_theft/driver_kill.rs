@@ -14,6 +14,7 @@ use crate::sim::movement::{ground_pose, locomotor::MovementLayer};
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::passenger::remove_cargo_passenger;
 use crate::sim::passenger::{DepartureRoute, depart_cargo_head};
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::house_kind;
 use crate::sim::world::{FrameEffects, UninitContext};
@@ -540,7 +541,18 @@ impl Simulation {
             actor.seldom.mind_control.clear_house_controller();
         }
         self.free_all_captures(target, rules, registry, context.effects());
-        self.leave_team(target, false, rules, context.effects());
+        leave_team(
+            self.object_placement_scope_depth(),
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.session,
+            &mut self.team_script_vm,
+            &self.houses,
+            &mut self.trigger_runtime,
+            target,
+            false,
+        );
+        self.apply_call_follow_ups(rules, context.effects());
         crate::sim::spawn_manager::kill_all_spawns_with_context(self, target, context.reborrow());
         crate::sim::spawn_manager::clear_all_spawn_targets(self, target, rules, context.effects());
         self.free_slaves_for_driver_change(

@@ -111,6 +111,7 @@ use crate::sim::projectile::{ProjectileDetonation, ProjectileTarget};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
@@ -1990,7 +1991,7 @@ fn reset_captured_orders(
         return;
     }
     // Left for the world caller ([`CallFollowUp::GuardOrders`]), which
-    // makes it right after this returns.
+    // makes it when its call returns.
     call_follow_ups.push(CallFollowUp::GuardOrders { id: target_id });
 }
 
@@ -2306,7 +2307,18 @@ impl Simulation {
         };
         let unit_is_foot = unit.category() != EntityCategory::Structure;
         if unit_is_foot {
-            self.leave_team(unit_id, false, rules, frame_effects);
+            leave_team(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                unit_id,
+                false,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         // 0x004723E4..0x004723F3: a unit holding a Temporal target lets go.
         Self::temporal_release_if_warping(

@@ -7,11 +7,15 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::spawn_anim_at_world;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::hunter_seeker::acquire_hunter_seeker_target;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_queue_exact;
@@ -21,8 +25,12 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::vision::RevealViewers;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
@@ -30,6 +38,7 @@ use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::aircraft_fire_location::fire_location_center;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::object_entry::aircraft_can_enter;
 use crate::sim::world::shroud_refresh::refresh_object_sight;
 use crate::sim::world::sim_combat_commit::receive_own_health_c4;
@@ -528,8 +537,8 @@ impl Simulation {
 
 /// Landing4CEF6E -> null MoveTo -> AssignDestination(NULL,1). Both native
 /// IsMoving inputs are now zero; Foot's Stop receiver returns immediately.
-/// The setter is left for the caller, which makes it right after this
-/// returns.
+/// The setter is left for the caller, which makes it when its
+/// call returns.
 fn clear_landed_fly_destination(
     entities: &mut EntityStore,
     call_follow_ups: &mut CallFollowUps,
@@ -705,98 +714,115 @@ pub(super) fn foot_land_zone_clear(
     !held
 }
 
-impl Simulation {
-    pub(super) fn finish_fly_layer_transition(
-        &mut self,
-        id: u64,
-        layer: Option<DisplayLayer>,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        if layer == Some(DisplayLayer::GROUND) {
-            clear_fly_foot_destination(&mut self.substrate.call_follow_ups, id);
-            self.apply_call_follow_ups(rules, frame_effects);
-            crate::sim::radio::broadcast_object_message(
-                &mut self.substrate,
-                &self.interner,
-                &self.house_alliances,
-                &self.houses,
-                &self.ares_tunnels,
-                &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                &mut self.lifecycle_test_events,
-                id,
-                crate::sim::radio::RadioMessage::Tether,
-                rules,
-            );
-            refresh_object_sight(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &mut self.substrate.discovery_follow_ups,
-                &self.interner,
-                &self.session,
-                &mut self.fog,
-                &self.house_alliances,
-                &mut self.houses,
-                &self.reveal_viewers,
-                &self.path_grid,
-                self.resolved_terrain.as_ref(),
-                &mut self.dirty_cells,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                id,
-                rules,
-                0,
-                frame_effects,
-            );
-            //567DA0 updates client fog edges/redraw requests. VERA's
-            // ShroudBuffer rebuilds from this owner when its generation
-            // changes; there is no second simulation fog-edge authority.
-        } else {
-            crate::sim::radio::broadcast_object_message(
-                &mut self.substrate,
-                &self.interner,
-                &self.house_alliances,
-                &self.houses,
-                &self.ares_tunnels,
-                &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                &mut self.lifecycle_test_events,
-                id,
-                crate::sim::radio::RadioMessage::Untether,
-                rules,
-            );
-            if self.substrate.entities.get(id).is_some_and(|e| {
-                !e.seldom.radio_contacts.is_empty()
-                    && e.navigation.nav_com().is_some()
-                    && match e.navigation.nav_com() {
-                        Some(NavTargetRef::Object { id }) => {
-                            e.seldom.radio_contacts.slot(0) != Some(id)
-                        }
-                        Some(NavTargetRef::Cell { .. }) => true,
-                        None => false,
+pub(super) fn finish_fly_layer_transition(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &mut Houses,
+    reveal_viewers: &RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    id: u64,
+    layer: Option<DisplayLayer>,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    if layer == Some(DisplayLayer::GROUND) {
+        // Sim-scale deviation (notes wait for the world caller): the null
+        // setter (`0x004CD2A0`'s layer arm) applies after the Tether
+        // broadcast and the sight refresh below.
+        clear_fly_foot_destination(&mut substrate.call_follow_ups, id);
+        crate::sim::radio::broadcast_object_message(
+            &mut *substrate,
+            interner,
+            alliances,
+            &*houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            session.binary_frame(),
+            &mut *lifecycle_test_events,
+            id,
+            crate::sim::radio::RadioMessage::Tether,
+            rules,
+        );
+        refresh_object_sight(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            &substrate.occupancy,
+            &mut substrate.entities,
+            &mut substrate.discovery_follow_ups,
+            interner,
+            session,
+            &mut *fog,
+            alliances,
+            &mut *houses,
+            reveal_viewers,
+            path_grid_slot,
+            terrain,
+            &mut *dirty_cells,
+            &mut *power_states,
+            triggers,
+            id,
+            rules,
+            0,
+            frame_effects,
+        );
+        //567DA0 updates client fog edges/redraw requests. VERA's
+        // ShroudBuffer rebuilds from this owner when its generation
+        // changes; there is no second simulation fog-edge authority.
+    } else {
+        crate::sim::radio::broadcast_object_message(
+            &mut *substrate,
+            interner,
+            alliances,
+            &*houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            session.binary_frame(),
+            &mut *lifecycle_test_events,
+            id,
+            crate::sim::radio::RadioMessage::Untether,
+            rules,
+        );
+        if substrate.entities.get(id).is_some_and(|e| {
+            !e.seldom.radio_contacts.is_empty()
+                && e.navigation.nav_com().is_some()
+                && match e.navigation.nav_com() {
+                    Some(NavTargetRef::Object { id }) => {
+                        e.seldom.radio_contacts.slot(0) != Some(id)
                     }
-            }) {
-                crate::sim::radio::broadcast_object_message(
-                    &mut self.substrate,
-                    &self.interner,
-                    &self.house_alliances,
-                    &self.houses,
-                    &self.ares_tunnels,
-                    &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
-                    self.session.binary_frame(),
-                    &mut self.lifecycle_test_events,
-                    id,
-                    crate::sim::radio::RadioMessage::Break,
-                    rules,
-                );
-            }
+                    Some(NavTargetRef::Cell { .. }) => true,
+                    None => false,
+                }
+        }) {
+            crate::sim::radio::broadcast_object_message(
+                &mut *substrate,
+                interner,
+                alliances,
+                &*houses,
+                ares_tunnels,
+                terrain_objects,
+                terrain,
+                session.binary_frame(),
+                &mut *lifecycle_test_events,
+                id,
+                crate::sim::radio::RadioMessage::Break,
+                rules,
+            );
         }
     }
 }

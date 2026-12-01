@@ -154,8 +154,8 @@ impl Simulation {
     /// NotifyUnderAttack ping for component observations.
     /// NotifyUnderAttack's House Tag walk and the retaliation after it
     /// (`0x00442980` on, [`building_hit_retaliation`]) are left for the
-    /// world caller in that order, which applies them right after this
-    /// returns: the retaliation reads what the walk's actions changed.
+    /// world caller in that order, which applies them when its
+    /// call returns: the retaliation reads what the walk's actions changed.
     ///
     /// `source` is the source object; one no longer in the store is NULL, as
     /// native detaches a destroyed object (a bullet's source is cleared when
@@ -198,8 +198,8 @@ impl Simulation {
 /// NotifyUnderAttack ping for component observations.
 /// NotifyUnderAttack's House Tag walk and the retaliation after it
 /// (`0x00442980` on, [`building_hit_retaliation`]) are left for the
-/// world caller in that order, which applies them right after this
-/// returns: the retaliation reads what the walk's actions changed.
+/// world caller in that order, which applies them when its
+/// call returns: the retaliation reads what the walk's actions changed.
 ///
 /// `source` is the source object; one no longer in the store is NULL, as
 /// native detaches a destroyed object (a bullet's source is cleared when

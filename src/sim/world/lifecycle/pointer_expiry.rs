@@ -31,6 +31,7 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::spawn_manager::SpawnManagerStore;
+use crate::sim::temporal::temporal_pointer_expired;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::ObjectSubstrate;
@@ -1761,12 +1762,15 @@ impl Simulation {
                 }
                 // The TemporalClass forward (`0x00707B34` -> `0x0071AB60`)
                 // follows, outside the control test like the SpawnManager's.
-                self.temporal_pointer_expired(
+                temporal_pointer_expired(
+                    &mut self.substrate,
+                    &mut self.houses,
+                    &mut self.power_states,
                     listener_id,
                     expired_id,
                     context.rules(),
-                    context.effects(),
                 );
+                self.apply_call_follow_ups(context.rules(), context.effects());
                 self.airstrike_pointer_expired(
                     listener_id,
                     expired_id,

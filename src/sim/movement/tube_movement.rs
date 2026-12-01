@@ -247,7 +247,7 @@ impl GameEntity {
 ///   setter's null destination (vt+0x480(NULL, 1), `0x0075B58C`). Both are
 ///   left for the world caller: the stop's notes, then the setter
 ///   ([`crate::sim::world::CallFollowUp::NullDestination`]), which it
-///   applies right after this returns, in that order.
+///   applies when its call returns, in that order.
 ///
 /// Answers whether the word was a tube word; either arm ends the Process.
 pub(crate) fn walk_tube_head(

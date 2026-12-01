@@ -370,6 +370,7 @@ impl Simulation {
         let foot = entity.category().is_foot();
         let was_offline = entity.deactivated.is_offline();
         self.reset_orders_to_guard(id, rules, effects);
+        self.apply_call_follow_ups(rules, effects);
         object_deselect(
             &mut self.substrate.entities,
             &mut self.lifecycle_outputs,
@@ -535,8 +536,8 @@ pub(crate) fn update_ares_operator_operability(
     };
     // Deactivate and Reactivate are this update's last acts: left for
     // the world caller ([`CallFollowUp::Deactivate`],
-    // [`CallFollowUp::Reactivate`]), which makes them right after this
-    // returns.
+    // [`CallFollowUp::Reactivate`]), which makes them when its
+    // call returns.
     if !operated {
         if !offline {
             call_follow_ups.push(CallFollowUp::Deactivate { id });
@@ -599,7 +600,6 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_call_follow_ups(rules, effects);
         if let Err(cause) = answer {
             log::warn!("Deactivated unit {id} driver: {cause}");
         }
@@ -661,6 +661,7 @@ impl Simulation {
             .get(id)
             .is_some_and(|entity| entity.deactivated.is_offline());
         self.reset_orders_to_guard(id, rules, effects);
+        self.apply_call_follow_ups(rules, effects);
         if foot
             && let Some(locomotor) = self
                 .substrate
@@ -767,7 +768,7 @@ pub(crate) fn powered_unit_arrival(
         return;
     }
     // Left for the world caller ([`CallFollowUp::Deactivate`]), which
-    // makes it right after this returns.
+    // makes it when its call returns.
     call_follow_ups.push(CallFollowUp::Deactivate { id });
 }
 

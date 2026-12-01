@@ -13,9 +13,11 @@ use super::foot_path::{chebyshev, coord_cell};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_kernel::cell_center;
 use crate::sim::cell_rect;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -45,16 +47,21 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_hierarchy::ThreatPrecheckMemo;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::map_size_diamond;
 use crate::sim::world::owner_is_human;
@@ -644,7 +651,9 @@ impl Simulation {
         if !crate::sim::movement::motion_query::is_moving(actor).unwrap_or(false) {
             // A deploy the Wasm module `DeployAllowed` refuses leaves him
             // standing; the next Approach asks again.
-            if let Err(cause) = self.infantry_request_deploy(id, false, rules, frame_effects) {
+            let deploy = self.infantry_request_deploy(id, false, rules);
+            self.apply_call_follow_ups(rules, frame_effects);
+            if let Err(cause) = deploy {
                 log::debug!("infantry {id} Approach deploy: {cause}");
             }
             return;
@@ -1060,8 +1069,39 @@ impl Simulation {
         if category == EntityCategory::Infantry && close_range {
             radius = radius.max(332);
         }
-        let forced = close_range
-            && self.approach_close_range_spot(id, target, own, rules, registry, frame_effects)?;
+        let forced = close_range && {
+            let forced = approach_close_range_spot(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.trigger_runtime,
+                id,
+                target,
+                own,
+                rules,
+                registry,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
+            forced?
+        };
         let terrain = self.resolved_terrain.as_ref().unwrap();
         let cells = NativeCellQuery::canonical(terrain);
         //4D5F6F target+50 may resample ground and flags before any candidate.
@@ -1473,131 +1513,146 @@ fn approach_nav_center(
     .ok_or_else(|| "retired Approach NavCom".to_owned())
 }
 
-impl Simulation {
-    /// The CloseRange= arm ahead of the search (`0x004D5D37..0x004D5F62`).
-    /// When the mover's cell centre lies at most 384 (`0x007E9240`) from the
-    /// Target's cell centre (the same cell or a neighbour), it asks for the
-    /// spot in its own cell that the Target's coordinate `target_center`
-    /// prefers ([`Self::place_infantry_spot_in_cell`]). A spot strictly nearer
-    /// the Target's cell centre becomes its Locomotor's immediate destination
-    /// ([`Self::foot_force_immediate_destination`]; both callers pass no-move
-    /// false), and the body then sends it to the Target's cell. Answers
-    /// whether it did.
-    fn approach_close_range_spot(
-        &mut self,
-        id: u64,
-        target: TargetKind,
-        target_center: DriveCoord,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, String> {
-        use super::ground_pose::{position_world_coord, query_object_cell};
-        use crate::sim::cell_kernel::{native_cell_own_xy, native_xy_distance};
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("Approach requires map cells")?;
-        let cells = NativeCellQuery::canonical(terrain);
-        let location = position_world_coord(
-            &self
-                .substrate
-                .entities
-                .get(id)
-                .ok_or("Approach actor retired")?
-                .position,
-        );
-        //4D5D4F..5DEB: the centre (vt+0x48) of this->GetCell() (vt+0x1BC),
-        // then of a Techno Target's GetCell(), or of a Cell Target itself.
-        let own_centre = native_cell_own_xy(query_object_cell(&cells, location), &cells);
-        let target_centre = match target {
-            TargetKind::Entity(target) => {
-                // 4D5D83 tests the Techno bit before GetCell. Terrain
-                // follows 4D5DCB's virtual+48 and the common Map565730.
-                let coordinate = if let Some(target) = self.substrate.entities.get(target) {
-                    position_world_coord(&target.position)
-                } else {
-                    super::ground_pose::target_get_coords(
-                        TargetKind::Entity(target),
-                        &self.substrate.entities,
-                        &self.substrate.voxel_anims,
-                        &self.terrain_objects,
-                        Some(&cells),
-                    )
-                    .ok_or("Approach Target retired")?
-                };
-                native_cell_own_xy(query_object_cell(&cells, coordinate), &cells)
-            }
-            TargetKind::Cell(..) => native_cell_own_xy(
-                target
-                    .cell_identity(terrain)
-                    .ok_or("Approach Cell Target")?,
-                &cells,
-            ),
-        };
-        //4D5DF2..5E80: each centre's Cell again (Map 565730), then the XY
-        // distance between their centres through Sqrt_Approx and ftol.
-        let [ax, ay] = native_cell_own_xy(cells.lookup_world(own_centre[0], own_centre[1]), &cells);
-        let [bx, by] = native_cell_own_xy(
-            cells.lookup_world(target_centre[0], target_centre[1]),
+/// The CloseRange= arm ahead of the search (`0x004D5D37..0x004D5F62`).
+/// When the mover's cell centre lies at most 384 (`0x007E9240`) from the
+/// Target's cell centre (the same cell or a neighbour), it asks for the
+/// spot in its own cell that the Target's coordinate `target_center`
+/// prefers ([`Self::place_infantry_spot_in_cell`]). A spot strictly nearer
+/// the Target's cell centre becomes its Locomotor's immediate destination
+/// ([`Self::foot_force_immediate_destination`]; both callers pass no-move
+/// false), and the body then sends it to the Target's cell. Answers
+/// whether it did.
+fn approach_close_range_spot(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    target: TargetKind,
+    target_center: DriveCoord,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Result<bool, String> {
+    use super::ground_pose::{position_world_coord, query_object_cell};
+    use crate::sim::cell_kernel::{native_cell_own_xy, native_xy_distance};
+    let terrain = resolved_terrain
+        .as_ref()
+        .ok_or("Approach requires map cells")?;
+    let cells = NativeCellQuery::canonical(terrain);
+    let location = position_world_coord(
+        &substrate
+            .entities
+            .get(id)
+            .ok_or("Approach actor retired")?
+            .position,
+    );
+    //4D5D4F..5DEB: the centre (vt+0x48) of this->GetCell() (vt+0x1BC),
+    // then of a Techno Target's GetCell(), or of a Cell Target itself.
+    let own_centre = native_cell_own_xy(query_object_cell(&cells, location), &cells);
+    let target_centre = match target {
+        TargetKind::Entity(target) => {
+            // 4D5D83 tests the Techno bit before GetCell. Terrain
+            // follows 4D5DCB's virtual+48 and the common Map565730.
+            let coordinate = if let Some(target) = substrate.entities.get(target) {
+                position_world_coord(&target.position)
+            } else {
+                super::ground_pose::target_get_coords(
+                    TargetKind::Entity(target),
+                    &substrate.entities,
+                    &substrate.voxel_anims,
+                    terrain_objects,
+                    Some(&cells),
+                )
+                .ok_or("Approach Target retired")?
+            };
+            native_cell_own_xy(query_object_cell(&cells, coordinate), &cells)
+        }
+        TargetKind::Cell(..) => native_cell_own_xy(
+            target
+                .cell_identity(terrain)
+                .ok_or("Approach Cell Target")?,
             &cells,
-        );
-        let reach = native_xy_distance(ax - bx, ay - by);
-        //4D5E84..5E93: FCOMP 384.0, TEST AH,0x41 admits equality.
-        if reach > 384 {
-            return Ok(false);
-        }
-        //4D5E99..5EC6: PlaceInfantryInCell(out, Target->Center, 0, 0, 1) on
-        // this->GetCell().
-        let cell = query_object_cell(&cells, location);
-        let spot = Self::place_infantry_spot_in_cell(
-            &self.interner,
-            &mut self.scenario_rng,
-            &self.substrate,
-            &self.resolved_terrain,
-            rules,
-            cell,
-            target_center,
-        )?;
-        //4D5ECB..5F25: the spot's distance to the Target's cell centre, the
-        // empty coordinate's from the origin.
-        let [x, y] = spot.map_or([0, 0], |spot| [spot.x, spot.y]);
-        if native_xy_distance(x - target_centre[0], y - target_centre[1]) >= reach {
-            return Ok(false);
-        }
-        //4D5F2E..5F5F: Locomotor (+0x674) vt+0x78.
-        let forced = foot_force_immediate_destination(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &self.team_script_vm,
-            &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.trigger_runtime,
-            id,
-            spot,
-            rules,
-            registry,
-        );
-        self.apply_call_follow_ups(rules, frame_effects);
-        forced?;
-        Ok(true)
+        ),
+    };
+    //4D5DF2..5E80: each centre's Cell again (Map 565730), then the XY
+    // distance between their centres through Sqrt_Approx and ftol.
+    let [ax, ay] = native_cell_own_xy(cells.lookup_world(own_centre[0], own_centre[1]), &cells);
+    let [bx, by] = native_cell_own_xy(
+        cells.lookup_world(target_centre[0], target_centre[1]),
+        &cells,
+    );
+    let reach = native_xy_distance(ax - bx, ay - by);
+    //4D5E84..5E93: FCOMP 384.0, TEST AH,0x41 admits equality.
+    if reach > 384 {
+        return Ok(false);
     }
+    //4D5E99..5EC6: PlaceInfantryInCell(out, Target->Center, 0, 0, 1) on
+    // this->GetCell().
+    let cell = query_object_cell(&cells, location);
+    let spot = Simulation::place_infantry_spot_in_cell(
+        &*interner,
+        &mut *rng,
+        &*substrate,
+        resolved_terrain,
+        rules,
+        cell,
+        target_center,
+    )?;
+    //4D5ECB..5F25: the spot's distance to the Target's cell centre, the
+    // empty coordinate's from the origin.
+    let [x, y] = spot.map_or([0, 0], |spot| [spot.x, spot.y]);
+    if native_xy_distance(x - target_centre[0], y - target_centre[1]) >= reach {
+        return Ok(false);
+    }
+    //4D5F2E..5F5F: Locomotor (+0x674) vt+0x78.
+    let forced = foot_force_immediate_destination(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        &mut *substrate,
+        &mut *interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        &mut *rng,
+        fog,
+        alliances,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        teams,
+        houses,
+        zone_grid,
+        path_grid_slot,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlays,
+        ares_firestorm,
+        triggers,
+        id,
+        spot,
+        rules,
+        registry,
+    );
+    forced?;
+    Ok(true)
 }
 
 /// Whether an Approach candidate point will do: In_Range of it

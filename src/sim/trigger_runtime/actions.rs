@@ -38,6 +38,7 @@ use crate::sim::world::emit_trigger_sound;
 use crate::sim::world::grow_shroud;
 use crate::sim::world::home_camera_coordinate;
 use crate::sim::world::house_by_trigger_selector;
+use crate::sim::world::house_cheer;
 use crate::sim::world::request_player_outcome;
 use crate::sim::world::reveal_talk_bubble_actor;
 use crate::sim::world::set_spotlight_behavior;
@@ -660,7 +661,35 @@ impl Simulation {
                 ) else {
                     return false;
                 };
-                self.house_cheer(owner, rules, frame_effects);
+                house_cheer(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.super_weapons,
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    owner,
+                    rules,
+                    frame_effects,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             52 => {
                 //Execute6DEFBC..6DF04E: forward live Building array; no House filter.
@@ -1519,15 +1548,16 @@ impl Simulation {
                 let Some(cell) = self.session.waypoint_cell(waypoint as i32) else {
                     return false;
                 };
-                return self
-                    .chronoshift_house_to(owner, cell, rules, overlay_registry, frame_effects)
-                    .map_or_else(
-                        |error| {
-                            log::debug!("Action128: {error}");
-                            false
-                        },
-                        |_| true,
-                    );
+                let shifted =
+                    self.chronoshift_house_to(owner, cell, rules, overlay_registry, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
+                return shifted.map_or_else(
+                    |error| {
+                        log::debug!("Action128: {error}");
+                        false
+                    },
+                    |_| true,
+                );
             }
             127 => {
                 // Execute6DFABF -> ChronoScreen53B460. A nonpositive duration

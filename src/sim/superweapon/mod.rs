@@ -2157,7 +2157,7 @@ pub(super) fn deactivate_ares_handler(
 /// trigger event 77 (fired near a waypoint, source the Super and its target
 /// Cell), then 75 (activated, source the Super), each on every House Tag of
 /// the owner. They end Activate: left for the caller, which raises them
-/// right after this returns.
+/// when its call returns.
 pub(super) fn raise_ares_activation_events(
     call_follow_ups: &mut CallFollowUps,
     owner: InternedId,

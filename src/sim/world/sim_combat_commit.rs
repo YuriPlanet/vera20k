@@ -1133,8 +1133,8 @@ pub fn receive_own_health_c4(
     };
     let warhead = interner.intern(&rules.bridge_warheads.c4_name);
     // The damage is this call's only act: left for the world caller
-    // ([`super::CallFollowUp::Damage`]), which commits it right after
-    // this returns.
+    // ([`super::CallFollowUp::Damage`]), which commits it when its
+    // call returns.
     call_follow_ups.damage(super::DamageNote::Object(
         crate::sim::combat::EntityDamageEvent::direct_receiver(
             id,
@@ -1262,7 +1262,7 @@ impl Simulation {
 /// client admission state, so both selection and delivery precede them.
 /// The walk ends the call: left for the world caller
 /// ([`crate::sim::trigger_runtime::TagNote::HouseAttacked`]), which raises
-/// it right after this returns.
+/// it when its call returns.
 pub(crate) fn notify_house_under_attack(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,

@@ -52,7 +52,11 @@ mod team_ai;
 mod team_array;
 
 pub(crate) use actions::member_team_is_moving_outside_playfield;
+pub(crate) use actions::team_assign_mission_target;
+pub(crate) use actions::team_fire_once_complete;
 pub(crate) use actions::team_leader;
+pub(crate) use actions::team_scan_limit;
+pub(crate) use membership::leave_team;
 #[cfg(test)]
 pub(crate) use membership::team_can_add;
 pub(crate) use membership::team_has_entered_map;

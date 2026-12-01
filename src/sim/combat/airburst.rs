@@ -383,7 +383,7 @@ fn spawn_ares_child(
     ) {
         // Fire is this child's last act: left for the world caller
         // ([`crate::sim::world::CallFollowUp::AdmitBullet`]), which makes it
-        // right after this returns.
+        // when its call returns.
         substrate
             .call_follow_ups
             .admit_bullet(interner, weapon, bullet_id, bullet);

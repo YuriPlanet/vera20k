@@ -7,6 +7,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::components::NavTargetRef;
 use crate::sim::movement::FacingClass;
 use crate::sim::movement::foot_path::astar_code2_chain;
+use crate::sim::movement::foot_path::find_path_goal_for_answer;
 use crate::sim::movement::foot_path::find_path_redirect;
 use crate::sim::movement::foot_path::find_path_target_answer;
 use crate::sim::movement::foot_path::foot_core_search;
@@ -645,13 +646,30 @@ fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
     // An earlier miss left the Dummy at another cell.
     let dummy = sim.resolved_terrain.as_ref().unwrap().shared_cell_dummy();
     dummy.stamp_coord(5, 6);
-    let goal = sim.find_path_goal_for_answer(
+    let goal = find_path_goal_for_answer(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
         tank,
         request.destination,
         7,
         &rules,
-        &mut FrameEffects::default(),
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     let moving_to = sim
         .substrate
         .entities

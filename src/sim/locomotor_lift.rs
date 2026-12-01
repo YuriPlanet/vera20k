@@ -77,6 +77,7 @@ use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::production::unit_in_contact_war_factory;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::world::begin_living_ship_sinking;
 use crate::sim::world::cell_objects;
 use crate::sim::world::next_cell_object;
@@ -564,6 +565,7 @@ impl Simulation {
             entity.foot_occupation_enabled.resume();
         }
         self.reset_orders_to_guard(target, rules, effects);
+        self.apply_call_follow_ups(rules, effects);
         if matches!(
             kind,
             LocomotorKind::Fly | LocomotorKind::Rocket | LocomotorKind::Hover
@@ -631,7 +633,18 @@ impl Simulation {
             &mut self.lifecycle_outputs,
             target,
         );
-        self.leave_team(target, false, rules, effects);
+        leave_team(
+            self.object_placement_scope_depth(),
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.session,
+            &mut self.team_script_vm,
+            &self.houses,
+            &mut self.trigger_runtime,
+            target,
+            false,
+        );
+        self.apply_call_follow_ups(rules, effects);
         let Some(entity) = self.substrate.entities.get_mut(target) else {
             return;
         };

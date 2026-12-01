@@ -597,7 +597,7 @@ fn parasite_rejoin_team(call_follow_ups: &mut CallFollowUps, teams: &TeamScriptV
 /// (`0x0062A71C`, `0x0062A37F`) for a human player's house
 /// (`HouseClass::IsHumanPlayer @ 0x0050B6F0`), then Select (vt+0x14C,
 /// `0x0062A744`/`0x0062A3A7`) with the current voice latch, whose Tag
-/// event and tail the caller applies right after this returns.
+/// event and tail the caller applies when its call returns.
 fn parasite_reselect(
     entities: &mut EntityStore,
     call_follow_ups: &mut CallFollowUps,
@@ -1731,8 +1731,8 @@ pub(crate) fn parasite_force_release(
         state.suppress(frame, suppression);
     }
     // ExitUnit is this release's last act: left for the world caller
-    // ([`CallFollowUp::ParasiteExit`]), which makes it right after this
-    // returns.
+    // ([`CallFollowUp::ParasiteExit`]), which makes it when its
+    // call returns.
     call_follow_ups.push(CallFollowUp::ParasiteExit { owner: eater });
 }
 

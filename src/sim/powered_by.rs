@@ -34,9 +34,11 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::power_system::PowerStates;
 use crate::sim::slave_manager::SlaveManager;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::vehicle_theft::ares_is_operated;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::DamageNote;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::building_operational_state;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation};
@@ -140,65 +142,71 @@ pub(crate) fn ares_techno_destroy(
     call_follow_ups.damage(DamageNote::Object(event));
 }
 
-impl Simulation {
-    /// Ares EMPulse::updateSpawnManager 10063070, which both PoweredBy
-    /// effect bodies call with a NULL Source and the EMP's enableEMPEffect
-    /// (10062B40, `sim::game_entity::emp`) with its firer: while the spawner
-    /// is under EMP (Techno+0x504 above 0) each rocket node (`+0x14` set)
-    /// with a Unit in states 1..4 is destroyed (TechnoExt::Destroy, the
-    /// Source as killer when it is a Techno), then the SpawnTimer (`+0x5C`)
-    /// and the UpdateTimer (`+0x50`) pause; otherwise both resume from a -1
-    /// start.
-    pub(crate) fn ares_update_spawn_manager(
-        &mut self,
-        id: u64,
-        source: Option<u64>,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        use crate::sim::spawn_manager::SpawnSlotState;
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(manager) = entity.spawn_manager() else {
-            return;
-        };
-        let under_emp = entity.emp_remaining() > 0;
-        let rockets: Vec<u64> = if under_emp {
-            manager
-                .slots()
-                .iter()
-                .filter(|slot| {
-                    slot.is_missile_spawn()
-                        && matches!(
-                            slot.state(),
-                            SpawnSlotState::KamikazeWait
-                                | SpawnSlotState::InFlight
-                                | SpawnSlotState::Attacking
-                                | SpawnSlotState::ComingHome
-                        )
-                })
-                .filter_map(|slot| slot.spawn())
-                .collect()
-        } else {
-            Vec::new()
-        };
-        for rocket in rockets {
-            ares_techno_destroy(
-                &self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &mut self.interner,
-                rocket,
-                source,
-                rules,
-            );
-            self.apply_call_follow_ups(rules, effects);
-        }
-        let frame = self.session.binary_frame() as i32;
-        self.substrate
-            .update_spawn_manager(id, |manager| manager.ares_hold_timers(under_emp, frame));
+/// Ares EMPulse::updateSpawnManager 10063070, which both PoweredBy
+/// effect bodies call with a NULL Source and the EMP's enableEMPEffect
+/// (10062B40, `sim::game_entity::emp`) with its firer: while the spawner
+/// is under EMP (Techno+0x504 above 0) each rocket node (`+0x14` set)
+/// with a Unit in states 1..4 is destroyed (TechnoExt::Destroy, the
+/// Source as killer when it is a Techno), then the SpawnTimer (`+0x5C`)
+/// and the UpdateTimer (`+0x50`) pause; otherwise both resume from a -1
+/// start.
+pub(crate) fn ares_update_spawn_manager(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    binary_frame: u32,
+    id: u64,
+    source: Option<u64>,
+    rules: &RuleSet,
+) {
+    use crate::sim::spawn_manager::SpawnSlotState;
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some(manager) = entity.spawn_manager() else {
+        return;
+    };
+    let under_emp = entity.emp_remaining() > 0;
+    let rockets: Vec<u64> = if under_emp {
+        manager
+            .slots()
+            .iter()
+            .filter(|slot| {
+                slot.is_missile_spawn()
+                    && matches!(
+                        slot.state(),
+                        SpawnSlotState::KamikazeWait
+                            | SpawnSlotState::InFlight
+                            | SpawnSlotState::Attacking
+                            | SpawnSlotState::ComingHome
+                    )
+            })
+            .filter_map(|slot| slot.spawn())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    for rocket in rockets {
+        ares_techno_destroy(
+            &substrate.entities,
+            &mut substrate.call_follow_ups,
+            &mut *interner,
+            rocket,
+            source,
+            rules,
+        );
     }
+    // Sim-scale deviation (notes wait for the world caller): every
+    // rocket's Destroy reads its Health before any of them dies, where
+    // 10063070 kills each in turn. Residual: Damage notes take no dead rule,
+    // so a rocket another rocket's death killed still takes its Destroy, at
+    // Health 0, which the receiver's exact-zero arm (0x0070202E) may take as
+    // a death again. Trigger: an EMP or a lost PoweredBy source on an Ares
+    // spawner whose rocket's death kills another of its rockets; Ares only.
+    let frame = binary_frame as i32;
+    substrate.update_spawn_manager(id, |manager| manager.ares_hold_timers(under_emp, frame));
+}
 
+impl Simulation {
     /// PoweredUnitClass::Update1006A6F0. True keeps the object alive.
     fn ares_powered_by_update(
         &mut self,
@@ -467,7 +475,18 @@ impl Simulation {
         }
         // A Foot in a team leaves it (LiberateMember(this, -1, false)).
         if category.is_foot() {
-            self.leave_team(id, false, rules, effects);
+            leave_team(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                id,
+                false,
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
         self.ares_deactivate_with_reselection(id, rules, effects);
         if category.is_foot() {
@@ -487,7 +506,15 @@ impl Simulation {
         {
             self.free_all_captures(id, rules, Some(rules.overlay_registry()), effects);
         }
-        self.ares_update_spawn_manager(id, None, rules, effects);
+        ares_update_spawn_manager(
+            &mut self.substrate,
+            &mut self.interner,
+            self.session.binary_frame(),
+            id,
+            None,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         self.substrate
             .update_slave_manager(id, SlaveManager::suspend_work);
         false
@@ -560,7 +587,15 @@ impl Simulation {
         {
             entity.set_archive_target(focus);
         }
-        self.ares_update_spawn_manager(id, None, rules, effects);
+        ares_update_spawn_manager(
+            &mut self.substrate,
+            &mut self.interner,
+            self.session.binary_frame(),
+            id,
+            None,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         let frame = self.session.binary_frame() as i32;
         self.substrate
             .update_slave_manager(id, |manager| manager.resume_work(frame));

@@ -1645,7 +1645,7 @@ pub(super) fn scatter_blocked_track_cell(
 /// The same call with the deck flag read from `deck_cell` and the
 /// objects taken from `list_cell`, which only the chain arm separates
 /// (`0x004B1EC0..0x004B1F43`). Each Scatter is left for the world caller,
-/// which makes them right after this returns.
+/// which makes them when its call returns.
 pub(super) fn scatter_blocked_track_list(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
@@ -1689,7 +1689,7 @@ pub(super) fn scatter_blocked_track_list(
 /// `CellClass::Scatter_Objects(null, 1, no_kidding, deck)` on `cell`
 /// ([`Self::scatter_cell_objects`]); also the computer's site clearing
 /// (`sim::build_site::flush_for_placement`). Each Scatter is left for the
-/// world caller, which makes them right after this returns.
+/// world caller, which makes them when its call returns.
 pub(crate) fn scatter_cell_contacts(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,

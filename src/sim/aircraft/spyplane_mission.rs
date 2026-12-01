@@ -36,8 +36,10 @@ use crate::sim::mission::MissionType;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::vision::RevealViewers;
@@ -163,62 +165,80 @@ pub(super) fn approach(
 /// (`0x004157E3..0x00415854`); with no NavCom the opposite edge's cell, as
 /// in Approach (`0x00415859..0x004158C1`). Returns 3.
 pub(super) fn overfly(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    discovery_follow_ups: &mut DiscoveryFollowUps,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &ProjectileStore,
+    houses: &mut Houses,
+    reveal_viewers: &RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
     id: u64,
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) -> i32 {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = entities.get(id) else {
         return OVERFLY_FRAMES;
     };
     let target = entity.attack_target.target();
     let distance = super::target_distance(
-        &sim.substrate.entities,
-        &sim.terrain_objects,
-        &sim.projectiles,
-        sim.resolved_terrain.as_ref(),
+        &*entities,
+        terrain_objects,
+        projectiles,
+        resolved_terrain.as_ref(),
         id,
         target,
     );
-    if weapon(&sim.substrate.entities, &sim.interner, id, rules)
-        .is_some_and(|(range, _)| distance <= range)
-    {
+    if weapon(&*entities, interner, id, rules).is_some_and(|(range, _)| distance <= range) {
         snapshot(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            sim.object_placement_scope_depth(),
-            &sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &mut sim.substrate.discovery_follow_ups,
-            &sim.interner,
-            &sim.session,
-            &mut sim.fog,
-            &sim.house_alliances,
-            &mut sim.sound_events,
-            &mut sim.houses,
-            &sim.reveal_viewers,
-            &sim.path_grid,
-            &sim.resolved_terrain,
-            &mut sim.dirty_cells,
-            &mut sim.power_states,
-            &sim.trigger_runtime,
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            occupancy,
+            &mut *entities,
+            &mut *discovery_follow_ups,
+            interner,
+            session,
+            &mut *fog,
+            alliances,
+            &mut *sounds,
+            &mut *houses,
+            reveal_viewers,
+            path_grid_slot,
+            resolved_terrain,
+            &mut *dirty_cells,
+            &mut *power_states,
+            triggers,
             id,
             rules,
             false,
             frame_effects,
         );
     }
-    if super::nav_com_absent(&sim.substrate.entities, id) {
+    if super::nav_com_absent(&*entities, id) {
         head_for_opposite_edge(
-            sim.playfield_bounds(),
-            &sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            &mut sim.scenario_rng,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            playfield_bounds,
+            &*entities,
+            &mut *call_follow_ups,
+            &mut *rng,
+            &*houses,
+            resolved_terrain.as_ref(),
             id,
         );
-        sim.apply_call_follow_ups(rules, frame_effects);
     }
     OVERFLY_FRAMES
 }
@@ -258,8 +278,8 @@ fn head_for_opposite_edge(
         .filter(|&cell| cell != (0, 0))
     {
         // The setter is this turn's last act: left for the world caller
-        // ([`CallFollowUp::AircraftDestination`]), which makes it right after
-        // this returns.
+        // ([`CallFollowUp::AircraftDestination`]), which makes it when its
+        // call returns.
         call_follow_ups.push(CallFollowUp::AircraftDestination {
             id,
             target: Some(NavTargetRef::cell(rx, ry)),

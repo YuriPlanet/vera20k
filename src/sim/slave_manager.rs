@@ -720,6 +720,7 @@ impl Simulation {
                     return Ok(());
                 };
                 self.slave_returning_step(master, slave, node, rules, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             SlaveState::Reloading => {
                 if !node.timer.expired(now) {
@@ -746,6 +747,7 @@ impl Simulation {
             SlaveState::Dead => {
                 if node.timer.expired(now) {
                     self.regrow_slave(master, node, rules, frame_effects);
+                    self.apply_call_follow_ups(rules, frame_effects);
                 }
             }
         }
@@ -809,8 +811,10 @@ impl Simulation {
                 master,
                 rules,
             );
+            // Sim-scale deviation (notes wait for the world caller): the
+            // Limbo (0x006AFBCC on) applies after the node's Reloading state
+            // and timer, which only the manager reads.
             limbo_slave(&mut self.substrate.call_follow_ups, slave);
-            self.apply_call_follow_ups(rules, frame_effects);
             let reload = self
                 .substrate
                 .slave_manager(master)
@@ -1280,8 +1284,8 @@ pub(crate) fn begin_slave_hunt(substrate: &mut ObjectSubstrate, master: u64) {
     }
     substrate.set_manager_state(master, ManagerState::Scanning, i32::MAX);
     // The reset is this state change's last act: left for the world
-    // caller ([`CallFollowUp::ResetSlaves`]), which makes it right after
-    // this returns.
+    // caller ([`CallFollowUp::ResetSlaves`]), which makes it when its
+    // call returns.
     substrate
         .call_follow_ups
         .push(CallFollowUp::ResetSlaves { master });
@@ -1502,7 +1506,6 @@ impl Simulation {
         mission: MissionType,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<Option<i32>, TiberiumImageError> {
         let Some(entity) = self.substrate.entities.get(id) else {
             return Ok(None);
@@ -1532,7 +1535,10 @@ impl Simulation {
             return Ok(None);
         }
         begin_slave_hunt(&mut self.substrate, id);
-        self.apply_call_follow_ups(rules, frame_effects);
+        // Sim-scale deviation (notes wait for the world caller): the slaves'
+        // Guard resets apply after the master's epilogue draw; a slave whose null
+        // destination draws (a Jumpjet stop's failed search, mods only) takes its
+        // draw after the master's.
         Ok(Some(Self::mission_rate_epilogue_for(
             &mut self.scenario_rng,
             &self.substrate,
@@ -1758,7 +1764,7 @@ impl Simulation {
 
 /// The slave's Limbo (`vt+0xD4`, `InfantryClass::Limbo @ 0x0051DF10`).
 /// Left for the world caller ([`CallFollowUp::Limbo`]), which makes it
-/// right after this returns.
+/// when its call returns.
 fn limbo_slave(call_follow_ups: &mut CallFollowUps, slave: u64) {
     call_follow_ups.push(CallFollowUp::Limbo { id: slave });
 }
@@ -1805,8 +1811,10 @@ impl Simulation {
         let Some(slave) = slave else {
             return;
         };
+        // Sim-scale deviation (notes wait for the world caller): the new
+        // slave's Limbo (0x006AF650) applies after its SlaveOwner and the
+        // node's state are written.
         limbo_slave(&mut self.substrate.call_follow_ups, slave);
-        self.apply_call_follow_ups(rules, frame_effects);
         if let Some(entity) = self.substrate.entities.get_mut(slave) {
             entity.seldom.slave.owner = Some(master);
         }
@@ -2176,6 +2184,7 @@ impl Simulation {
             };
             self.change_owner_with_rules(slave, new_house, rules, registry, frame_effects);
             self.reset_orders_to_guard(slave, rules, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
             infantry_cheer(
                 self.playfield_bounds(),
                 self.playfield_size_height(),

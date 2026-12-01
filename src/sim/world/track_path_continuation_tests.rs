@@ -23,6 +23,7 @@ use crate::rules::mission_data::MissionType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::{DriveCoord, FootPathQueue, NavTargetRef};
 use crate::sim::mission::MissionId;
+use crate::sim::movement::begin_track_end_continuation;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::movement::current_speed_for_test;
 use crate::sim::movement::force_track;
@@ -1119,14 +1120,22 @@ fn after_active_rows_gate_the_same_call_continuation() {
             .set_nav_com_for_test(navcom.map(|(target, _)| target));
         let aborted = int(input, "active_return", 0) & 0xFF != 0;
         let continued = !aborted
-            && sim
-                .begin_track_end_continuation(
-                    id,
-                    family,
-                    &rules,
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap();
+            && begin_track_end_continuation(
+                &mut sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                id,
+                family,
+                &rules,
+            )
+            .unwrap();
         let events = row["events"].as_array().unwrap();
         let native_fresh = events
             .iter()

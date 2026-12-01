@@ -573,8 +573,9 @@ impl Simulation {
                     .path_runtime_mut()
                     .decrement_retries_left();
             } else {
-                self.finish_exhausted_walk_retry(id, rules, frame_effects)?;
+                let retry = self.finish_exhausted_walk_retry(id, rules, frame_effects);
                 self.apply_call_follow_ups(rules, frame_effects);
+                retry?;
             }
         }
         let actor = self
@@ -691,8 +692,10 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_call_follow_ups(rules, frame_effects);
         }
+        // Sim-scale deviation (notes wait for the world caller): the null
+        // setter's notes apply after the target checks below (0x0075B18A..); in
+        // retail only a Wasm `DeployAllowed` deploy is among them.
         //75B18A asks a nonnull target's+4C even when3D5 will then be false.
         let target = self
             .substrate
