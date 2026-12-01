@@ -413,6 +413,7 @@ fn the_armed_superweapon_index_answers_first() {
 /// whose `Cursor=` is Nuke draws the Nuke answer's frames, but that stock
 /// answer would launch no Lightning Storm, so the radar keeps the Ares launch.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_super_weapon_drawing_another_index_cursor_keeps_its_radar_launch() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(

@@ -210,6 +210,7 @@ fn order_move(scene: &mut HeadlessScenario, tank: u64, goal: (u16, u16), frames:
 
 /// `has_kind` lists the movement decisions and both actions.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn has_kind_lists_the_movement_kinds() {
     let Some(scene) = super::tests::scenario() else {
         return;
@@ -234,6 +235,7 @@ fn has_kind_lists_the_movement_kinds() {
 /// much in one frame; the request carried the tank, `value` 0 (not moving)
 /// and a 16-byte area holding the zero step.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_move_frame_step_moves_the_tank() {
     let Some((mut scene, tank, _)) = tank_scene() else {
         return;
@@ -256,6 +258,7 @@ fn a_move_frame_step_moves_the_tank() {
 /// A step of a cell east enters the free cell east of the tank: its mark
 /// moves with it.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_move_frame_step_enters_the_next_cell() {
     let Some((mut scene, tank, _)) = tank_scene() else {
         return;
@@ -280,6 +283,7 @@ fn a_move_frame_step_enters_the_next_cell() {
 /// A held step (move, no displacement) keeps the tank where it stands
 /// through a move order; the requests that came later say it is moving.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_held_step_keeps_the_tank_from_its_order() {
     let Some((mut scene, tank, (x, y))) = tank_scene() else {
         return;
@@ -296,6 +300,7 @@ fn a_held_step_keeps_the_tank_from_its_order() {
 /// A `PathFound` decider answering no route keeps a tank ordered three
 /// cells east in its cell; the request named a goal cell.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_path_found_refusal_keeps_the_tank_in_its_cell() {
     let Some((mut scene, tank, (x, y))) = tank_scene() else {
         return;
@@ -316,6 +321,7 @@ fn a_path_found_refusal_keeps_the_tank_in_its_cell() {
 /// ends. While it
 /// runs it is in the state hash and survives a save.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_push_moves_the_tank_over_its_frames() {
     let Some((mut scene, tank, (x, y))) = tank_scene() else {
         return;
@@ -365,6 +371,7 @@ fn a_push_moves_the_tank_over_its_frames() {
 /// `SetFacing` turns the tank's body toward the facing through its Drive
 /// locomotor (Set, at its ROT).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn set_facing_turns_the_tank() {
     let Some((mut scene, tank, _)) = tank_scene() else {
         return;
@@ -434,6 +441,7 @@ fn body_rate(scene: &HeadlessScenario, tank: u64) -> u16 {
 /// one of 4.0 makes it double the native word, a save keeps the scaled word,
 /// and removing both brings back the native word bit for bit.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_rot_multiplier_scales_the_body_rate() {
     let Some((mut scene, tank, _)) = tank_scene() else {
         return;
@@ -467,6 +475,7 @@ fn a_rot_multiplier_scales_the_body_rate() {
 /// destination in place of the search's cell. The request carried the
 /// target and its cell, and the chosen cell as `cell` and `value`.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_approach_point_answer_replaces_the_approach_cell() {
     use crate::sim::command::{Command, CommandEnvelope};
     use crate::sim::components::NavTargetRef;

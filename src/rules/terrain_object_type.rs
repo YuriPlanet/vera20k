@@ -755,6 +755,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_tree_strength_retains_pass_value_before_later_general_override() {
         use crate::rules::ruleset::RuleSet;
         use crate::sim::world::Simulation;
@@ -821,6 +822,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retained_tree_strength_survives_saved_rules_and_damaged_snapshot_continuation() {
         use crate::rules::native_processing::{
             ProcessedRulesLayers, RulesLayerKind, RulesLayerStack,
@@ -964,6 +966,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn terrain_flammability_retains_native_bool_across_rule_passes() {
         use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
         use crate::rules::ruleset::RuleSet;
@@ -993,6 +996,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn occupation_reads_retain_signed_values_across_rule_passes() {
         use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
         use crate::rules::ruleset::RuleSet;
@@ -1023,6 +1027,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn terrain_veinhole_logic_disable_survives_later_rule_passes() {
         use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
         use crate::rules::ruleset::RuleSet;
@@ -1064,6 +1069,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retained_occupation_defaults_change_configuration_identity() {
         use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
         use crate::rules::ruleset::RuleSet;
@@ -1113,6 +1119,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retained_terrain_logic_changes_configuration_identity() {
         use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
         use crate::rules::ruleset::RuleSet;

@@ -654,6 +654,7 @@ fn distributed_scan_preserves_retained_bucket_order_across_reentry_and_movement(
 /// action_lines_attack_prerequisites.json; a Direct caller supplies the valid
 /// explicit argument independently. Stock Cannon physics is unchanged.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn distributed_failed_fireat_remembers_argument_but_unit_attack_bypasses_tail() {
     use crate::sim::combat::world_fire::FireVisit;
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(
@@ -729,6 +730,7 @@ fn distributed_failed_fireat_remembers_argument_but_unit_attack_bypasses_tail() 
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn distributed_building_attack_takes_the_common_history_tail() {
     use crate::sim::combat::world_fire::FireVisit;
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(
@@ -779,6 +781,7 @@ fn distributed_building_attack_takes_the_common_history_tail() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn distributed_collection_flat_entry_clears_but_class_early_return_preserves() {
     use crate::sim::game_entity::DistributedFireCandidate;
     let Some(mut scene) = GuardScene::new(false) else {

@@ -482,6 +482,7 @@ mod tests {
         assert!(trigger_anim_class_roots(&cleared, &flare).is_empty());
     }
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn waypoint_cue_retail_beacon_binds_and_constructs_through_the_shared_asset_root() {
         let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
             return;
@@ -514,6 +515,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_map_whose_action_41_names_unbindable_art_still_loads() {
         // Retail GAWEAP_3's LoopEnd passes its frames; it binds as written
         // (`0x00427FE8`). Native never fails a scenario on anim art; neither

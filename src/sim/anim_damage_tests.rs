@@ -218,6 +218,7 @@ fn advance(scene: &mut Scene, steps: usize) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_cell_anim_damage_reaches_terrain_only_after_the_due_timer_and_receiver_gates() {
     // Native AnimAI4244B7..424654: due advance, then positive Damage and
     // shared AreaDamage. Kernel489220 truncates falloff before armor: a
@@ -268,6 +269,7 @@ fn retail_cell_anim_damage_reaches_terrain_only_after_the_due_timer_and_receiver
 /// (WhatAmI 0x24) adds five times its Damage per damage step (`0x007E3568` =
 /// 5.0).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_tree_owned_anim_adds_five_times_its_damage() {
     let accumulator = |scene: &Scene| {
         f64::from_bits(
@@ -305,6 +307,7 @@ fn a_tree_owned_anim_adds_five_times_its_damage() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn saved_cell_anim_keeps_its_debited_fraction_timer_and_type_reference() {
     let Some(mut scene) = retail_scene("[Fire2]\nCellSpread=1\nPercentAtMax=1\n") else {
         return;
@@ -368,6 +371,7 @@ fn saved_cell_anim_keeps_its_debited_fraction_timer_and_type_reference() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn no_effects_accumulates_and_next_clears_the_same_retained_owner() {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let Some(mut scene) = retail_scene("[Fire2]\nCellSpread=1\nPercentAtMax=1\n") else {

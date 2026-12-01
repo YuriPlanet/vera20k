@@ -549,6 +549,7 @@ fn stock_slot(facing: u8) -> i32 {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_drone_firing_counter_and_frames_match_original() {
     let native = crate::test_fixture::json("tools/spatial_oracle/unit_shp_fire_frames.json");
     let mut entity = gsi_13_06_active_shp_unit("DRON", LocomotorKind::Drive);
@@ -1101,6 +1102,7 @@ fn sequence_sound_plays_on_its_stage_frame_after_a_step() {
 /// the stage growing past the count, so a Walk sound plays once per cycle of
 /// real stage steps (Techno `0x006FABC4`, then the sequencer).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn layered_slave_sequence_keeps_runtime_frames_and_sound_in_one_bank() {
     use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
     use crate::rules::sound_ini::SoundRegistry;

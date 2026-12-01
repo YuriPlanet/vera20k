@@ -173,6 +173,7 @@ fn replay_row(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn superweapon_reset_dispatch_matches_original_controls() {
     let Some((rules, _)) = all03_inputs() else {
         return;
@@ -221,6 +222,7 @@ fn superweapon_reset_history_survives_snapshot_between_reset_and_clear() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn superweapon_reset_releases_a_production_chrono_placement_without_destroying_it() {
     let Some((mut rules, _)) = all03_inputs() else {
         return;

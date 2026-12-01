@@ -1221,6 +1221,7 @@ fn a_house_recheck_stays_pending_until_the_projection_runs_it() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn building_production_darkens_other_cameos_until_cancelled() {
     for ares_way in [false, true] {
         let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
@@ -1403,6 +1404,7 @@ fn building_production_darkens_other_cameos_until_cancelled() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn busy_strip_draw_matches_native_pending_and_linked_controls() {
     use crate::sim::command::{Command, CommandEnvelope};
     for ares_way in [false, true] {

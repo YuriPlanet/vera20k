@@ -588,6 +588,7 @@ fn a_captured_center_counts_for_its_captor_only_at_its_next_edge() {
 /// touches down; from a standing start that is inside its own cell, where
 /// it stays.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_robot_tank_without_a_powered_center_goes_offline_when_it_moves() {
     let Some(rules) = retail_rules() else {
         return;
@@ -641,6 +642,7 @@ fn a_robot_tank_without_a_powered_center_goes_offline_when_it_moves() {
 /// then lands the fall through the C4 receiver and removes its occupation.
 /// The same power edges on land leave a living, grounded offline tank.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn losing_robot_power_drops_water_hover_and_keeps_land_hover_alive() {
     let Some(mut rules) = retail_rules() else {
         return;

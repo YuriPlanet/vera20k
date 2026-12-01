@@ -2136,6 +2136,7 @@ fn an_attack_order_captures_without_damage() {
 /// Real startup/mode/map readers retain stock cues over bad map overrides;
 /// a type's unknown first override still falls back through live FreeUnit.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_rules_bind_the_stock_controllers() {
     let patch = IniFile::from_str(
         "[AudioVisual]\nYuriMindControlSound=Unknown\nMindClearedSound=Unknown\n\
@@ -2706,6 +2707,7 @@ fn a_killing_overload_frees_the_captives_before_the_sparks() {
 /// can emit another overload pulse. Stock rules, four actual capture shots and all
 /// intervening ordinary object/particle turns use their production owners.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
     use crate::sim::arena_fixture::mastermind::{MindScene, spark_ids};
 

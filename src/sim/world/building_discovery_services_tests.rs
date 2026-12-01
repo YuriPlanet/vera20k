@@ -108,6 +108,7 @@ fn provider_ids(sim: &Simulation, owner: InternedId) -> Vec<u64> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn remote_campaign_services_wait_for_ordinary_discovery_and_retain_it_on_load() {
     // Execute125/6E4200 binds Country through TriggerSpring7265C0/502D30;
     // no direct action context or owner/discovery/power fixture bypass.
@@ -250,6 +251,7 @@ fn remote_campaign_services_wait_for_ordinary_discovery_and_retain_it_on_load() 
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn mapped_retained_objects_promote_silently_in_ordinary_ai_and_action40() {
     let Some((mut sim, rules, remote)) = campaign_fixture(
         "[Triggers]\nCREATE=Americans,<none>,Create,0,1,1,1,0\n\
@@ -433,6 +435,7 @@ fn a_left_grand_opening_skips_a_building_in_limbo() {
 /// building its own Unlimbo discovery (`0x00440D61`) destroys is taken out of
 /// both by its Limbo and stays out.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn building_destroyed_by_its_unlimbo_discovery_stays_out_of_display_and_logic() {
     let Some((mut sim, rules, _)) = campaign_fixture(
         "[Triggers]\nDIE=Americans,<none>,Die,0,1,1,1,0\n\

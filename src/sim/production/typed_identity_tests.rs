@@ -397,6 +397,7 @@ fn typed_duplicate_paid_start_place_and_promotion_preserve_constructor_type() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identity() {
     use crate::sim::snapshot::GameSnapshot;
     use crate::sim::world::SnapshotProcessState;

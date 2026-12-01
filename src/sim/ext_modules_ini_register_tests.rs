@@ -182,6 +182,7 @@ fn hit(scene: &mut HeadlessScenario, victim: u64, damage: i32) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn registered_names_reach_their_handlers_and_a_raised_event_fires_its_listener() {
     let Some(mut scene) = scene() else {
         eprintln!("SKIPPED: retail install not found");
@@ -241,6 +242,7 @@ fn registered_names_reach_their_handlers_and_a_raised_event_fires_its_listener()
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_unregistered_module_event_refuses_the_ini_trigger() {
     let Some(mut scene) = scene() else {
         eprintln!("SKIPPED: retail install not found");

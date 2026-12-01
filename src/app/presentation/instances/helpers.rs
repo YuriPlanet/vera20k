@@ -1425,6 +1425,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn undeployable_building_band_uses_registered_screen_candidates() {
         use crate::app::input::entity_pick::compute_box_selection_snapshot;
         use crate::rules::ini_parser::IniFile;

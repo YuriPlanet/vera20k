@@ -356,6 +356,7 @@ fn assert_boundary(sim: &Simulation, id: u64, native: &Value, name: &str) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_64_slot_expiry_controls_and_actual_sprite_frame_histories() {
     let golden = corpus();
     let rows = golden["rows"].as_array().unwrap();

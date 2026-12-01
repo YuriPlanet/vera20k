@@ -533,6 +533,7 @@ fn an_aircraft_click_keeps_a_river_cell() {
 /// (0x004DE528). Its Winged speed admits the cell before the zone comparison
 /// (CellClass::CheckCellPassability, 0x004834A7).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_shrouded_aircraft_click_keeps_the_cell_when_its_fly_zone_is_split() {
     let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
     else {
@@ -1475,6 +1476,7 @@ fn a_wall_warhead_reaches_the_attack_rung_over_an_enemy_wall() {
 /// SROCK01, which is `IsARock=` but not `LegalTarget=`; the GI's M60 does
 /// not.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_terrain_fire_weapon_reaches_the_attack_rung_over_a_rock() {
     let patch = IniFile::from_str("[105mm]\nTerrainFire=yes\n");
     let Some(fixture) =

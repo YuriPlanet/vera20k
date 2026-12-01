@@ -77,6 +77,7 @@ fn frame(sim: &mut Simulation, rules: &RuleSet) {
 /// Original ChooseBuilding4FE4B0..4FE518 removes -3, expands through5082C0,
 /// and returns before selecting a generated wall on a later House visit.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn authored_campaign_perimeter_expands_through_the_ordinary_house_rung() {
     let Some((mut sim, rules, owner)) = campaign_perimeter(1, "") else {
         return;
@@ -235,6 +236,7 @@ fn perimeter_breaks_preserve_short_walls_and_gate_orientation_without_rng() {
 /// BaseSave42F070/Load42EE30 retain the committed bounds. A second scan
 /// grows those loaded bounds; ordinary FactoryAI4500F0 places its first wall.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn loaded_perimeter_expands_again_and_the_factory_places_a_generated_wall() {
     use crate::sim::snapshot::GameSnapshot;
 

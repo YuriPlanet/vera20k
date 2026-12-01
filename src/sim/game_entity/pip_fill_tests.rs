@@ -130,6 +130,7 @@ fn check_fill(row: &serde_json::Value, rules: &RuleSet) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn base_fill_query_matches_original_on_existing_live_state_owners() {
     let Some(retail) = retail_battle_rules_for_map("XMP03T4.MAP") else {
         return;

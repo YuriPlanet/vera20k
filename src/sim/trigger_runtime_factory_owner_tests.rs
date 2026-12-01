@@ -189,6 +189,7 @@ fn stock_world(with_plant: bool) -> Option<(Simulation, RuleSet, InternedId, Int
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn transferred_held_infantry_uses_its_owner_for_rates_and_survives_restore() {
     let Some((mut sim, rules, owner, target)) = stock_world(false) else {
         return;
@@ -402,6 +403,7 @@ fn transfer(sim: &mut Simulation, rules: &RuleSet, owner: InternedId, target: In
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn transferred_held_tank_refund_values_its_owner_but_credits_factory_house() {
     let Some((mut sim, rules, owner, target)) = stock_world(true) else {
         return;

@@ -702,6 +702,7 @@ mod tests {
         assert_eq!(catalog[0].footprint[11], (3, 2));
     }
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn stock_contract_catalog_matches_selected_retail_startup() {
         let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;

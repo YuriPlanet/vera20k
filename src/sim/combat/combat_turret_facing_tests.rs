@@ -462,6 +462,7 @@ fn gsi_08_03_homing_projectile_widens_the_fire_tolerance_to_0x1000() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn gsi_08_04_voxel_turret_building_needs_an_exact_match_then_snaps_within_one_rot_step() {
     // `BuildingClass::GetFireError @ 0x00448010`..`0x00448045` narrows the
     // tolerance to `0x0000` when `BuildingTypeClass+0x16C5` (`TurretAnimIsVoxel=`)

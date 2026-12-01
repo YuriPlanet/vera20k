@@ -2759,6 +2759,7 @@ mod tests {
     /// and the airborne set every entity's tracker membership through them
     /// and through `set_air_membership`.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn storage_answers_as_an_ordered_map_through_compactions() {
         let mut store = EntityStore::new();
         let mut model: BTreeMap<u64, u16> = BTreeMap::new();
@@ -3314,6 +3315,7 @@ mod tests {
     /// the base as that copy: the same saved form, reads and touch and look
     /// logs, a log narrowed to buildings included.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_fork_reads_and_commits_as_a_copy_making_its_writes() {
         let ids = [2, 3, 5, 8, 13, 21, 34];
         let mut base = store_of([2, 3, 5, 8, 13, 21]);

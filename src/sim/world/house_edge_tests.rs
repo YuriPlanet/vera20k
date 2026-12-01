@@ -77,6 +77,7 @@ fn toggle(sim: &mut Simulation, rules: &RuleSet, entity_id: u64) {
 /// North reference, but its foundation centre, two cells further south-east,
 /// is nearest West. The House starts North (constructor) and takes West.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_deployed_yard_takes_the_edge_nearest_its_foundation_centre() {
     let Some(fixture) = new_heights() else {
         return;
@@ -116,6 +117,7 @@ fn a_deployed_yard_takes_the_edge_nearest_its_foundation_centre() {
 /// Making the second yard primary moves the edge to it; clearing its flag
 /// does not call DetermineEdge (`0x00448189` jumps to `0x00448246`).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_second_yard_moves_the_edge_only_while_made_primary() {
     let Some(fixture) = new_heights() else {
         return;
@@ -148,6 +150,7 @@ fn a_second_yard_moves_the_edge_only_while_made_primary() {
 /// yard makes the captured yard primary and measures from its centre. The old
 /// owner's edge stays as it was.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_captured_yard_moves_only_a_yardless_captors_edge() {
     let Some(fixture) = new_heights() else {
         return;
@@ -210,6 +213,7 @@ fn every_stock_building_factory_is_a_construction_yard() {
 /// not reach: with no primary yard it keeps the last live yard; with no live
 /// yard, the first other live Building; with neither, the edge stays.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn the_house_walk_falls_back_to_the_last_yard_then_the_first_building() {
     let Some(fixture) = new_heights() else {
         return;

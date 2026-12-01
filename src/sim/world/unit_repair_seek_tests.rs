@@ -192,6 +192,7 @@ fn useless_harvester_contact() -> Option<(Simulation, RuleSet, PathGrid, u64, u6
 /// A no-ore HARV contact sold by a repair depot is refunded to its current AI
 /// owner exactly once, then follows the shared Stun/Limbo/UnInit cleanup.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
     let Some((mut sim, rules, grid, harvester, depot, targeter)) = useless_harvester_contact()
     else {
@@ -376,6 +377,7 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
 /// The same explicit Repair contact is not sold while its current owner is
 /// human (`HouseClass::IsControlledByHuman @ 0x0050B730`).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_human_owned_useless_harvester_is_not_sold() {
     let Some((mut sim, rules, grid, harvester, _depot, _targeter)) = useless_harvester_contact()
     else {
@@ -438,6 +440,7 @@ fn a_human_owned_useless_harvester_is_not_sold() {
 /// its ore scan. A subsequent miss therefore reads a live NavCom and clears a
 /// stale useless latch at the native post-scan branch.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_archive_destination_clears_a_stale_useless_latch_after_a_scan_miss() {
     let Some((mut sim, rules, _grid, harvester, _depot, _targeter)) = useless_harvester_contact()
     else {

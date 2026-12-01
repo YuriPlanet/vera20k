@@ -148,6 +148,7 @@ fn income_scene(row: &Value) -> Scene {
 // Ares replaces the stock payment (DepositTiberium 10044230, hooks
 // 0x73E4A2/0x522D75): no score (`sim::ares_tiberium_storage` tests).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_income_controls_reach_unit_and_slave_payment_callers() {
     let native = crate::test_fixture::json("tools/spatial_oracle/refinery_income.json");
     let rows = native["unit_rows"].as_array().unwrap();
@@ -995,6 +996,7 @@ pub(super) fn compare_delay(
 /// The docking handshake (`can_dock`: the miner's CanDock to its refinery)
 /// and the radio core's other transmits.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn docking_handshake_and_radio_core_match_the_original_transmits() {
     let corpus = corpus();
     for group in ["can_dock", "radio"] {
@@ -1167,6 +1169,7 @@ fn mission_harvest_states_two_and_three_match_the_original_dispatch() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn mission_unload_matches_the_original_harvester_branch() {
     let corpus = corpus();
     for row in corpus["mission_unload"].as_array().unwrap() {

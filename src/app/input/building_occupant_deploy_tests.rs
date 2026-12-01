@@ -264,6 +264,7 @@ fn deploy_key_on_a_selected_loaded_bio_reactor_does_not_unload_absorber_cargo() 
 /// Event4C77F8/4C7804 clears destination/target before Queue Unload. Check
 /// the actual admitted D command's authoritative result, not just its opcode.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
     use crate::sim::command::CommandEnvelope;
     use crate::sim::house_state::{HouseState, resolve_multiplay_passive};

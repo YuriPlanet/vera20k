@@ -1046,6 +1046,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn wrapped_map_selection_charges_repeated_bytes_to_total_budget() {
         // The physical body is only ~1 MiB, so a per-file limit alone cannot
         // bound the repeated INI scans. The next candidate crosses 32 MiB.

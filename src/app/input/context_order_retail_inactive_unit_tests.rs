@@ -125,6 +125,7 @@ fn hover_cursor(
 /// for an object that is not controllable (vt+0xA0). The one on the tank
 /// selects.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_inactive_robot_tank_crushes_or_selects_instead_of_attacking() {
     for ares_way in [false, true] {
         let _ares = crate::rules::ares_switch::read_ares_way(ares_way);

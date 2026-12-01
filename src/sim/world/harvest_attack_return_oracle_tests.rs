@@ -545,6 +545,7 @@ impl Replay {
 /// The attack-expiry/idle/harvest corpus, then the area-guard transition
 /// corpus read under the same reader receipts.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn attack_expiry_idle_area_guard_and_harvest_match_original_executable_steps() {
     let corpus = corpus();
     assert_eq!(corpus["row_count"], 53);

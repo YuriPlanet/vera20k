@@ -21,6 +21,7 @@ use crate::util::config::GameConfig;
 /// (Ares1002FA00). A fourth side takes the nonzero geometry (6A5090) only on
 /// the Ares arm, as it did in each build before.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn only_a_side_with_a_retained_configuration_draws_the_ares_sidebar() {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch;

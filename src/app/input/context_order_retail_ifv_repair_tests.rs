@@ -305,6 +305,7 @@ fn retail_engineer_ifv_offers_normal_repair_cursor_on_damaged_friend() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_berserk_engineer_ifv_keeps_cursor_but_refuses_click() {
     for ares_way in [false, true] {
         let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
@@ -984,6 +985,7 @@ fn unit_repair_vehicle_class_matches_fire_error_including_undeploy_building() {
 /// answers Select, and so does a sound ally, where the stock arm kept the base
 /// action.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_repair_ifv_selects_a_sound_ally_and_under_alt() {
     use crate::sim::world::HealArmKeys;
     let _ares = crate::rules::ares_switch::read_ares_way(true);
@@ -1027,6 +1029,7 @@ fn ares_repair_ifv_selects_a_sound_ally_and_under_alt() {
 /// unarmed civilians carry `Heal` (Organic, which no retail type allocates
 /// before the map pass, so the patch restates it) and `RepairBullet`.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_healer_infantry_heal_what_their_warhead_reaches() {
     use crate::sim::world::{HealArmKeys, InfantryHealAction};
     let _ares = crate::rules::ares_switch::read_ares_way(true);
@@ -1164,6 +1167,7 @@ const HEALER_PATCH: &str = "[CIV1]\nPrimary=Heal\nElitePrimary=Heal\n\
 /// guards its own area through Foot's AreaGuard case (0x4D7543). No retail
 /// infantryman heals, so a civilian carries `Heal` here.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_healer_infantryman_clicked_on_itself_guards_its_area() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
         "XMP03T4.MAP",
@@ -1186,6 +1190,7 @@ fn a_healer_infantryman_clicked_on_itself_guards_its_area() {
 /// healer itself; `NoSelfGuardArea=yes` (hook 0x51E748, 10049710) skips it,
 /// so that healer answers NoMove over itself as an unarmed infantryman does.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_no_self_guard_area_keeps_a_healer_off_its_own_guard() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
@@ -1300,6 +1305,7 @@ impl HealerArena {
 /// ClickedAction (`0x0051F190`) sends it as Attack. Over any other ally, Ctrl
 /// included, the arm answers Select (`0x0051E78B`), and the release selects.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_stock_healer_infantryman_heals_a_hurt_infantryman_and_selects_the_rest() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
         "XMP03T4.MAP",
@@ -1394,6 +1400,7 @@ fn a_stock_healer_infantryman_heals_a_hurt_infantryman_and_selects_the_rest() {
 /// ally whose coordinate the player's map shrouds Move, so the healer moves
 /// there, cursor and click alike, where in a skirmish it selects.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_healer_keeps_the_campaign_shroud_move_over_an_ally() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
         "XMP03T4.MAP",
@@ -1462,6 +1469,7 @@ fn a_healer_keeps_the_campaign_shroud_move_over_an_ally() {
 /// arrow, and Foot's case 0x3B (`0x004D74E0`) puts the healer on Area Guard
 /// of itself, as its Primary heals.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_healer_infantryman_guards_itself_over_an_enemy_or_a_tree() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
         "XMP03T4.MAP",
@@ -1530,6 +1538,7 @@ fn a_healer_infantryman_guards_itself_over_an_enemy_or_a_tree() {
 /// GuardArea, the arrow and the same Guard; Shift's ToggleSelect returns
 /// before it.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_secondary_healer_guards_itself_and_its_arm_outranks_alt_over_a_tree() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
         "XMP03T4.MAP",
@@ -1628,6 +1637,7 @@ fn a_secondary_healer_guards_itself_and_its_arm_outranks_alt_over_a_tree() {
 /// refuses (`0x0051E6B4..0x0051E6D5`) before the healer's self arm. Alone it
 /// answers Self over itself first (`0x007000B9`), so the arm guards.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_healing_engineer_in_a_group_refuses_ctrl_over_itself() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
         "XMP03T4.MAP",

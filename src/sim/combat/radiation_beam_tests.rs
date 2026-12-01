@@ -91,6 +91,7 @@ fn omitted_rad_color_uses_the_original_black_constructor_default() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_deso_attack_emits_a_copied_straight_radiation_beam() {
     let Some(retail) = retail() else {
         return;
@@ -173,6 +174,7 @@ fn retail_deso_attack_emits_a_copied_straight_radiation_beam() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_cleg_first_attack_emits_a_copied_chrono_beam() {
     let Some(retail) = retail_for_map("ordinary-cleg-chrono.map") else {
         return;
@@ -260,6 +262,7 @@ fn retail_cleg_first_attack_emits_a_copied_chrono_beam() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_deso_selected_readers_match_the_native_mode0_inputs() {
     let Some(retail) = retail() else {
         return;
@@ -405,6 +408,7 @@ fn place_native_actor(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn six_native_deso_births_use_the_shared_flh_and_effect_depth_owners() {
     let Some(retail) = retail() else {
         return;
@@ -419,6 +423,7 @@ fn six_native_deso_births_use_the_shared_flh_and_effect_depth_owners() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn four_native_cleg_births_use_the_shared_flh_and_effect_depth_owners() {
     let Some(retail) = retail_for_map("ordinary-cleg-chrono.map") else {
         return;
@@ -579,6 +584,7 @@ fn eruption_rules() -> Option<RetailBattleRules> {
 /// sets `IsRadEruption=no`; this map layer turns it on and makes the weapon
 /// an ordinary attack, not AreaFire's own-cell shot.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_eruption_shot_creates_eight_kind2_beams_around_the_firer() {
     let Some(patched) = eruption_rules() else {
         return;
@@ -654,6 +660,7 @@ fn an_eruption_shot_creates_eight_kind2_beams_around_the_firer() {
 /// rad_eruption): target cell order, Map/Cell centre heights including the
 /// stamped dummy, Main draw order and count, and the inert 0.0 travel scale.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_eruption_births_and_main_draws_match_the_original() {
     let Some(patched) = eruption_rules() else {
         return;

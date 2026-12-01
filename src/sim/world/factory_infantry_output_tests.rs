@@ -1735,6 +1735,7 @@ fn check_initialized_no_order_contexts(names: &[&str]) {
 /// With Doing27, the input query can emit Move while the independent human
 /// destination-class guard refuses. Compare the actual Event/class outcome.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn initialized_gi_non_deployer_input_reaches_original_class_refusal() {
     let corpus = ground_command_corpus();
     let row = ground_command_history(&corpus, "nonDeployer_Doing27_B");
@@ -2026,6 +2027,7 @@ enum OutputRoute {
 /// first, and Exit443C60 copies the new Archive to the retained GI instead of
 /// its previous value.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn two_paid_gi_walk_out_without_a_rally_or_with_one_set_before_place() {
     for route in [
         OutputRoute::NoRally,

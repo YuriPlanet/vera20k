@@ -32,6 +32,7 @@ fn retail_rules() -> Option<RuleSet> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn magnetron_ground_release_change_house_at_touchdown() {
     use crate::rules::art_data::ArtRegistry;
     use crate::rules::ini_parser::IniFile;
@@ -335,6 +336,7 @@ fn pull_sensor_ship_across_cell(
 /// Imbue710000 preserves the sensor circle; Jumpjet54AEC0 has no airborne
 /// PerCell. FootLimbo4DB376 removes at current GetCoords, not that old center.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_lifted_destroyer_keeps_its_sensor_circle_until_real_lifecycle_callbacks() {
     let Some((retail, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
@@ -417,6 +419,7 @@ fn retail_lifted_destroyer_keeps_its_sensor_circle_until_real_lifecycle_callback
 /// Fatal Techno702112 -> CaptureFreeAll472140 -> FreeUnit471FF0 restores
 /// a previously captured ship while airborne; Foot4DBED0 uses its current cell.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_controller_death_restores_a_lifted_ships_current_sensor_circle() {
     let Some((retail, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
@@ -1677,6 +1680,7 @@ fn retail_lifted_team_member_commences_guard_at_once() {
 /// The actual detonation arm reads the fractional MTNK Size through the
 /// retail Battle layers and the current Type getter before applying FCOMP.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_magnetron_admission_reads_fractional_type_size() {
     let patch = crate::rules::ini_parser::IniFile::from_str("[MTNK]\nSize=1.5\n");
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(

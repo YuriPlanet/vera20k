@@ -484,6 +484,7 @@ fn runner_destination_progress_and_fall_survive_serde_and_affect_world_hash() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_oil_derrick_death_weapon_produces_a_running_flameguy_in_master_frames() {
     use crate::sim::command::{Command, CommandEnvelope};
     use crate::sim::world::TickLane;

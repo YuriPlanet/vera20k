@@ -17,6 +17,7 @@ fn step(sim: &mut Simulation, rules: &RuleSet) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_mcvs_repack_and_follow_the_ground_click_after_deployment() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
@@ -223,6 +224,7 @@ fn construction_yard_ground_orders_match_native_redeploy_admission() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_rally_yard_issues_no_ground_orders_when_redeploy_is_disabled() {
     use crate::rules::ini_parser::IniFile;
     use crate::sim::world::{CellActionQuery, MoveAction};

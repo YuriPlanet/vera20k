@@ -260,6 +260,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn paid_superweapon_selection_tracks_the_ticket_and_never_revives_cancelled_source() {
         let _ares = crate::rules::ares_switch::read_ares_way(true);
         use crate::sim::command::Command;

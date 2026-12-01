@@ -1030,6 +1030,7 @@ fn assert_recorded_scores(fixture: &SuppliedFootFixture, rules: &RuleSet, row: &
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_concrete_greatest_threat_matches_winner_latch_and_three_rng_streams() {
     let Some(rules) = legacy_rules("greatest_threat_rows") else {
         return;
@@ -1801,6 +1802,7 @@ fn run_recorded_handler(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_rescue_and_area_guard_complete_represented_handler_rows() {
     let Some(rules) = legacy_rules("rows") else {
         return;
@@ -2073,6 +2075,7 @@ fn original_full_retail_supplied_rescue_gates_compare_distance_and_range_prerequ
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_retail_foot_stray_and_empty_rescue_home_complete_destination_transaction() {
     let Some((root, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
@@ -2137,6 +2140,7 @@ fn original_retail_foot_stray_and_empty_rescue_home_complete_destination_transac
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_initial_stationary_e1_action_enters_ready_without_rng() {
     let Some(rules) = legacy_rules("initial_action_receipt") else {
         return;
@@ -2295,6 +2299,7 @@ fn original_ground_fireup_stage_uses_absolute_native_frames() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_idle_completion_releases_doing_at_existing_completion_owner() {
     let Some(rules) = legacy_rules("retail_idle_rows") else {
         return;

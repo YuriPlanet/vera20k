@@ -84,6 +84,7 @@ fn fire_ids(world: &Simulation, rules: &RuleSet) -> Vec<u64> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn sparky_hit_uses_the_foundation_floor_and_does_not_repeat_without_a_crossing() {
     let Some((mut world, rules, building)) = scene(true, "FIRE01,FIRE02,FIRE03") else {
         return;

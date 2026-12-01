@@ -944,6 +944,7 @@ mod tests {
     /// Native Image721C5C, classification5FDD20 and Place487190/Overlay5FC380:
     /// Image selects numeric objects; cargo kind stays with the Tiberium slot.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retained_image_uses_slots_and_runs_foreign_overlay_mark_synchronously() {
         use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
         use crate::rules::retail_ini_fixture::{

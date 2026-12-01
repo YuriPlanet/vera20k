@@ -248,6 +248,7 @@ fn campaign_recruitment_fallback_checks_autocreate_flags_and_team_identity() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_all05_initiate_team_accepts_its_campaign_barracks() {
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
     let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {

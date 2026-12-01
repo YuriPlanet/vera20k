@@ -597,6 +597,7 @@ fn entire_grapple(elite: bool) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_normal_and_elite_squid_grapples_roll_bite_cull_and_retire_the_ship() {
     for elite in [false, true] {
         entire_grapple(elite);
@@ -882,6 +883,7 @@ fn stock_squid_third_party_victim_death_uninits_suppressed_owner_and_owned_anim(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_squid_internal_snapshot_preserves_live_roll_progress_and_reference() {
     let Some(mut scene) = Encounter::retail(false) else {
         return;
@@ -1015,6 +1017,7 @@ fn stock_squid_internal_snapshot_preserves_live_roll_progress_and_reference() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_squid_cull_thresholds_include_red_and_elite_yellow_boundaries() {
     // Explicit initial hull HP boundary inputs; the ordinary stock encounter
     // above retains its full starting health and reaches these bands by bites.

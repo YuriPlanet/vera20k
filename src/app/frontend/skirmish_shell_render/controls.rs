@@ -721,6 +721,7 @@ mod tests {
     use vera20k_gui::shell::list::ListMetrics;
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn skirmish_dropdown_highlight_follows_pointer_without_committing_selection() {
         use crate::rules::ini_parser::IniFile;
         use crate::rules::ruleset::RuleSet;

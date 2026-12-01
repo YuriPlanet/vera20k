@@ -863,11 +863,13 @@ fn retail_trigger_indices_and_named_eva_share_sfx_admission_including_empty_colu
 
 // One test per master setting, so their real-time playbacks overlap.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn reached_unit_voice_uses_sound_master_with_sound_muted() {
     assert_reached_unit_voice_uses_sound_master(1_000, 0.0, 1.0, false);
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn reached_unit_voice_uses_sound_master_with_voice_muted() {
     assert_reached_unit_voice_uses_sound_master(2_000, 1.0, 0.0, true);
 }
@@ -1148,6 +1150,7 @@ fn the_quiet_switch_queues_eva_but_never_plays_it() {
 /// runs out, so a pump that comes 600 ms late finds the 500 ms gap
 /// (`0x00752794..0x007527D5`) already passed and starts the next line.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_late_pump_measures_the_eva_gap_from_the_real_end() {
     let Some((_root, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;

@@ -20,6 +20,7 @@ use crate::rules::voxel_frame_catalog::{
 use crate::sim::world::Simulation;
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn water_voxel_draw_switches_live_cell_model_and_preserves_bridge_dispatch() {
     use crate::map::resolved_terrain::{NativeCellQuery, test_flat_cell, test_grid};
     use crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch;
@@ -359,6 +360,7 @@ Turret=yes
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_siege_chopper_draws_schd_only_after_deployment_completes() {
     let Some(battle) = retail_battle_rules() else {
         return;
@@ -961,6 +963,7 @@ fn deployed_model_overrides_disguise_no_spawn_alt_and_miner_display_hints() {
 /// HORV's one body sprite, an aircraft for its one body sprite. Other map,
 /// mode and campaign layers are not covered by this fixture.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_voxel_bodies_draw_the_sprites_their_model_is_seeded_with() {
     let Some(battle) = retail_battle_rules() else {
         return;

@@ -255,6 +255,7 @@ fn assert_houses(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn campaign_house_segment_matches_six_stock_rows_and_nine_startup_controls() {
     let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;

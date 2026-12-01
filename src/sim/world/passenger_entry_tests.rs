@@ -155,6 +155,7 @@ fn a_moving_carrier_turns_passengers_away() {
 /// 0x74031A): a `NoManualEnter` carrier offers no passenger row, so the
 /// base action stands.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_no_manual_enter_carrier_offers_no_entry() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let patch = crate::rules::ini_parser::IniFile::from_str("[FV]\nNoManualEnter=yes\n");

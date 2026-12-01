@@ -230,6 +230,7 @@ fn ares_emp_lifts_a_gap_generators_gap_until_expiry() {
 /// IsPowered=, while no provider is Charging, and an EMPed provider is not
 /// powered (10038F10). The stock pass never holds such a type.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_emp_holds_a_psychic_sensors_reveal_until_expiry() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let Some(rules) = rules() else {
@@ -426,6 +427,7 @@ fn ares_emp_takes_a_coil_a_garrisonable_building_and_cloning_vats_offline() {
 /// even while its House is short of power, which leaves any other type's
 /// disabled; VERA has no fence sections for that to rebuild.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_emp_expiry_enables_an_unpowered_laser_fence_posts_stuff() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let Some(rules) = rules() else {

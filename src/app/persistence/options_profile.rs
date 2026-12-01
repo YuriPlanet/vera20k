@@ -279,7 +279,7 @@ pub(crate) struct RetailOptionsProfile {
     /// read clamped to 0..=60.
     pub(crate) autosave_minutes: u8,
     /// `[VERA] SaveCompression=`: compress the body of newly written saves
-    /// (`util::save_storage`), keeping their header clear for the Load page.
+    /// (`sim::snapshot::storage`), keeping their header clear for the Load page.
     /// Off by default, so existing saves stay byte-for-byte as gamemd wrote
     /// them; older and plain saves are still read either way.
     pub(crate) save_compression: bool,

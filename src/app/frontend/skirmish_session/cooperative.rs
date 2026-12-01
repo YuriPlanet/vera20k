@@ -1730,6 +1730,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn native_cooperative_rounds_preserve_full_rng_and_current_stage_draw_order() {
         let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/storage_oracle/lan_lobby.json",

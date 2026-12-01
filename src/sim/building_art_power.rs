@@ -953,6 +953,7 @@ mod tests {
     /// 4547C0 pauses each Powered slot, 4545D0 resumes it. GAAIRC/AMRADR omit
     /// Powered (constructor 45E04B defaults false), unlike NARADR/NAPSIS.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_building_animations_follow_house_power_loss_and_restore() {
         fn settle(sim: &mut Simulation, rules: &RuleSet) {
             for _ in 0..300 {
@@ -1160,6 +1161,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn original_192_building_edges_keep_normal_and_special_outages_distinct() {
         let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
             "tools/spatial_oracle/building_power_dispatch.json",

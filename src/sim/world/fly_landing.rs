@@ -1267,6 +1267,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn fly_landing_space_matches_original_occupants_and_reservations() {
         let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
             "tools/spatial_oracle/fly_landing_space.json",
@@ -1505,6 +1506,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn fly_landing_phase_matches_complete_original_calls() {
         let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
             "tools/spatial_oracle/fly_landing_phase.json",

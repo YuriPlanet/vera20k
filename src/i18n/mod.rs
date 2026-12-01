@@ -1745,6 +1745,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn shipped_languages_are_complete() {
         for (tag, text) in shipped::FILES {
             let report = check(&format!("vera20k.{tag}.ini"), text);

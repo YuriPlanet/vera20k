@@ -68,6 +68,7 @@ fn guard_pick(patch: &str, wall_owner: &str) -> Option<Option<TargetKind>> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_computer_tank_picks_an_enemy_wall_where_its_difficulty_destroys_walls() {
     // Retail RULESMD sets `DestroyWalls=no` on every difficulty row.
     let Some(retail) = guard_pick("", "Americans") else {

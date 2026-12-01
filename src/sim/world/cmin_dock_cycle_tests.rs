@@ -276,6 +276,7 @@ fn far_chrono_miner_drives_in_then_warps_onto_the_pad() {
 /// `ChronoInSound=`/`ChronoOutSound=ChronoMinerTeleport`, `Dock=NAREFN,GAREFN`)
 /// and `[General] ChronoHarvTooFarDistance=50`.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn chrono_miner_visit_on_retail_rules() {
     let Some(rules_ini) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
         return;

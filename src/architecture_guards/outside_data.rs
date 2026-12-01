@@ -645,7 +645,7 @@ const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
     (
         "rules/ini_parser.rs",
         "index",
-        23,
+        22,
         "slices at boundaries found in the same line and indices into its own entry lists",
     ),
     (

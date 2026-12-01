@@ -262,6 +262,7 @@ fn lan_player_left_uses_fixed_catalog_and_retains_failed_later_reads() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_startup_rules_bind_the_main_menu_options_changed_cue() {
     // Rules+6B4 (66A868..66A8AE) from the shell's startup rules: RULESMD
     // [AudioVisual] OptionsChanged=OptionsChanged, bound in SOUNDMD.

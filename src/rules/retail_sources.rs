@@ -894,15 +894,18 @@ impl StartupRulesLoad {
     }
 }
 
-/// Production cold-start selection. Failed compatibility projection does not
-/// discard the native registry owner; only selection/cold construction can fail.
+/// Production cold-start selection of the native registry owner alone: only
+/// selection/cold construction can fail. The shell's compatibility projection
+/// ([`RetailRulesSources::into_startup`]) is left out; none of these callers
+/// reads it, and deriving it took about half of each headless scenario's
+/// startup Rules load.
 pub fn load_startup_rules(
     assets: &AssetManager,
     sounds: Arc<SoundRegistry>,
     eva: Arc<EvaRegistry>,
-) -> Option<StartupRulesLoad> {
+) -> Option<NativeRulesProcessOwner> {
     RetailRulesSources::select(assets)
-        .and_then(|sources| sources.into_startup(sounds, eva))
+        .and_then(|sources| sources.into_owner(sounds, eva))
         .map_err(|error| log::warn!("{error}"))
         .ok()
 }
@@ -1163,9 +1166,8 @@ mod tests {
         );
         let load = |name| {
             let selected = select_mode_ini(&assets, Some(name)).expect("select mode");
-            let (_, _, mut owner) = load_startup_rules(&assets, Arc::default(), Default::default())
-                .expect("startup")
-                .into_parts();
+            let mut owner =
+                load_startup_rules(&assets, Arc::default(), Default::default()).expect("startup");
             let (rules, ini, _, receipt) = owner
                 .load_scenario(
                     crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(
@@ -1237,9 +1239,8 @@ mod tests {
                 .get_for_test("FlightLevel"),
             Some("1200")
         );
-        let (_, _, mut owner) = load_startup_rules(&assets, Arc::default(), Default::default())
-            .expect("startup")
-            .into_parts();
+        let mut owner =
+            load_startup_rules(&assets, Arc::default(), Default::default()).expect("startup");
         let (_, ini, _, _) = owner
             .load_scenario(
                 crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(Some(
@@ -1317,9 +1318,8 @@ mod tests {
             MediaArchiveMode::STOCK_DIGITAL,
         )
         .unwrap();
-        let (_, _, owner) = load_startup_rules(&assets, Arc::default(), Default::default())
-            .expect("startup")
-            .into_parts();
+        let owner =
+            load_startup_rules(&assets, Arc::default(), Default::default()).expect("startup");
         directory.write(
             "langrule.ini",
             b"[AI]\nNeutralTechBuildings=WRONG\n[Digest]\n1=CGLFHoNX2UiC0RYwRTmgBnJVpec=\n",

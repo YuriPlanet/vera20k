@@ -19,6 +19,7 @@ fn int(value: &Value) -> i32 {
 /// Every frame's bytes hash, count and value set as the original's; the
 /// retail sine table is the repository's checked copy.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn generated_frames_match_the_original() {
     let native = native();
     let frames = RippleFrames::generate(TrigTable::embedded());

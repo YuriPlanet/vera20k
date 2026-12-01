@@ -177,6 +177,7 @@ fn a_native_readable_map_keeps_the_original_wrapped_distance() {
 /// only VERA loads, the whole loop must finish at the near refinery: contact
 /// it, dock and empty the hold.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_512_map_war_miner_returns_to_the_near_refinery_and_deposits() {
     let Some((mut sim, rules, grid)) = scene_with_size(300) else {
         return;
@@ -280,6 +281,7 @@ fn a_512_map_war_miner_returns_to_the_near_refinery_and_deposits() {
 /// native 32-bit pair wraps negative. The fixed scan must pick the near
 /// refinery, warp the miner onto its pad and unload the hold.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_512_map_chrono_miner_warps_to_the_near_refinery_and_deposits() {
     let Some((mut sim, rules, _)) = scene_with_size(300) else {
         return;

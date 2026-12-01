@@ -167,6 +167,7 @@ fn compare_native_phase(scene: &TerrorScene, phase: &serde_json::Value) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_terror_suicide_short_circuits_normal_fire() {
     use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
     use crate::sim::mission::{MissionId, MissionType};

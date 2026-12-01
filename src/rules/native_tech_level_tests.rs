@@ -421,6 +421,7 @@ fn process_owner_accepts_retired_values_before_its_existing_full_init_reset() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_tech_levels_read_all_reached_layers_through_the_production_owner() {
     let native = corpus();
     let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {

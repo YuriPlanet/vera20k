@@ -247,6 +247,7 @@ fn the_launch_matches_native() {
 /// `ForceShieldFading` plays at the cell on the 425th frame after the launch
 /// frame, once.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_force_shield_shields_allied_buildings_and_fades() {
     let Some(mut rules) = retail_rules_binding(&[("FORCSHLD", 20)]) else {
         return;

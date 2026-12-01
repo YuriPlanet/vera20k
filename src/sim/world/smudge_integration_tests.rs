@@ -24,6 +24,7 @@ use crate::sim::world::time_warp::trigger_clear_all_smudges;
 /// SmudgeRead6B56D0 retains signed dimensions; CanPlace6B5F80 and Place6B6080
 /// skip empty loops while the ordinary constructor/UnInit still run.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn signed_empty_smudge_footprints_still_construct_on_an_occupied_cell() {
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
     use crate::sim::combat::SmudgeSpawnRequest;

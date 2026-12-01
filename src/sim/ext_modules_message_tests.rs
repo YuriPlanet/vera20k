@@ -123,6 +123,7 @@ fn a_message_record_carries_its_source_and_bytes() {
 /// A message travels as a player's record, reaches the same source's
 /// `on_message` with the sender's house and its bytes, before `on_frame`.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_message_reaches_on_message_before_on_frame() {
     let Some(mut scene) = scenario() else { return };
     scene
@@ -181,6 +182,7 @@ fn a_message_reaches_on_message_before_on_frame() {
 /// frames; a message for a source without `on_message`, a third source or
 /// more than 96 bytes is refused.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn messages_past_the_limits_are_dropped() {
     let Some(mut scene) = scenario() else { return };
     scene
@@ -232,6 +234,7 @@ fn messages_past_the_limits_are_dropped() {
 /// A module sends a declared notification to a house: the client outbox
 /// holds it, at most 256 a frame, and the state hash does not see it.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn notifications_go_to_the_client_outbox() {
     let Some(mut scene) = scenario() else { return };
     let (house, _) = house_and_unit(&scene);
@@ -286,6 +289,7 @@ fn notifications_go_to_the_client_outbox() {
 /// client outbox though no trigger listens; without modules nothing is
 /// built.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn forwarded_events_reach_the_outbox_only_with_modules() {
     let Some(mut plain) = scenario() else { return };
     let Some(mut scene) = scenario() else { return };
@@ -383,6 +387,7 @@ fn the_message_rate_counts_per_house_and_source() {
 
 /// `AutomationAllowed` reads the room switch: 0 by default.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn automation_allowed_reads_the_room_switch() {
     use crate::skirmish_launch::HostRules;
     let mut own = crate::rules::personal_rules::PersonalRules::default();

@@ -60,6 +60,7 @@ fn external_player_save_resumes_and_saves_again() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn packed_ice_bytes_survive_materialization_and_saved_resource_loading() {
     crate::test_fixture::on_game_stack(
         packed_ice_bytes_survive_materialization_and_saved_resource_loading_body,
@@ -200,6 +201,7 @@ fn packed_ice_bytes_survive_materialization_and_saved_resource_loading_body() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn bundled_ice_map_restores_its_tiles_without_the_source_file() {
     crate::test_fixture::on_game_stack(|| {
         let Some((root, mut assets)) = retail_assets() else {
@@ -927,6 +929,7 @@ fn frontend_main() -> crate::sim::rng::MainRng {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn saved_local_lighting_projects_pending_history_and_rejects_invalid_cells() {
     crate::test_fixture::on_game_stack(
         saved_local_lighting_projects_pending_history_and_rejects_invalid_cells_body,
@@ -1234,6 +1237,7 @@ fn saved_local_lighting_projects_pending_history_and_rejects_invalid_cells_body(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_saved_resources_prepare_cold() {
     crate::test_fixture::on_game_stack(retail_saved_resources_prepare_cold_body);
 }
@@ -1308,6 +1312,7 @@ fn retail_saved_resources_prepare_cold_body() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn cold_custom_player_load_keeps_the_saved_scenario_rng_at_menu_handoff() {
     crate::test_fixture::on_game_stack(
         cold_custom_player_load_keeps_the_saved_scenario_rng_at_menu_handoff_body,
@@ -1368,6 +1373,7 @@ fn cold_custom_player_load_keeps_the_saved_scenario_rng_at_menu_handoff_body() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn saved_infantry_sequence_bank_survives_image_without_sequence() {
     crate::test_fixture::on_game_stack(
         saved_infantry_sequence_bank_survives_image_without_sequence_body,
@@ -1426,6 +1432,7 @@ fn saved_infantry_sequence_bank_survives_image_without_sequence_body() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn unread_cell_anim_loads_its_own_retail_shape_without_replaying_construction() {
     crate::test_fixture::on_game_stack(
         unread_cell_anim_loads_its_own_retail_shape_without_replaying_construction_body,
@@ -1583,6 +1590,7 @@ fn unread_cell_anim_loads_its_own_retail_shape_without_replaying_construction_bo
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn unknown_terrain_type_load_validates_then_commits_and_resaves_its_same_owner() {
     crate::test_fixture::on_game_stack(
         unknown_terrain_type_load_validates_then_commits_and_resaves_its_same_owner_body,
@@ -1774,6 +1782,7 @@ fn unknown_terrain_type_load_validates_then_commits_and_resaves_its_same_owner_b
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn arctic_type_load_validates_before_mutation_and_resaves_the_same_owner() {
     crate::test_fixture::on_game_stack(
         arctic_type_load_validates_before_mutation_and_resaves_the_same_owner_body,
@@ -1950,6 +1959,7 @@ fn arctic_type_load_validates_before_mutation_and_resaves_the_same_owner_body() 
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_saved_resources_prepare_cross_map_and_roll_back_late_failure() {
     crate::test_fixture::on_game_stack(
         retail_saved_resources_prepare_cross_map_and_roll_back_late_failure_body,

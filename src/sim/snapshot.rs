@@ -23,6 +23,7 @@ pub mod saved_local_view;
 #[path = "snapshot/scenario_resources.rs"]
 pub mod scenario_resources;
 mod simulation_restore;
+pub mod storage;
 
 use saved_local_view::SavedLocalView;
 use scenario_resources::{SavedScenarioResources, SavedScenarioResourcesRef};

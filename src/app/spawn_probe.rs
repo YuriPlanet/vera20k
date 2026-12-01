@@ -851,6 +851,7 @@ mod tests {
     /// The desktop probe on retail data offers the ten stock countries on the
     /// sides retail `[Sides]` gives them, each with its menu label.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_probe_offers_the_stock_countries_on_their_sides() {
         let Some((root, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
@@ -1065,6 +1066,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn campaign_probe_lists_the_authored_missions_without_a_multiplayer_catalog() {
         let Some((retail, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
@@ -1113,6 +1115,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn selected_catalog_probe_reports_custom_mode_and_its_actual_rules() {
         let Some((retail, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
