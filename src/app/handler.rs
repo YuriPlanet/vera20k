@@ -978,17 +978,8 @@ impl App {
             Self::close_validation_modal_from_controller(&mut state.frontend);
             return true;
         }
-        if state.frontend.skirmish_shell_state.choose_map_modal.is_some() {
-            use crate::app::frontend::shell_transition::ShellSlideKind;
-            let step = crate::app::shell_main_menu::ClientStep::Leave(
-                ShellSlideKind::ChooseMap,
-                Box::new(|state: &mut AppState| {
-                    Self::close_choose_map_modal(&mut state.frontend)
-                }),
-            );
-            Self::apply_step(state, step);
-            return true;
-        }
+        // The random-map dialog sits over a hidden chooser when it was opened
+        // from Create Random Map, so it answers first.
         if state.frontend.skirmish_shell_state.random_map_setup_modal.is_some() {
             use crate::app::frontend::shell_transition::ShellSlideKind;
             let step = crate::app::shell_main_menu::ClientStep::Leave(
@@ -998,6 +989,17 @@ impl App {
                         state.platform.game_config.as_ref(),
                         &mut state.frontend,
                     )
+                }),
+            );
+            Self::apply_step(state, step);
+            return true;
+        }
+        if state.frontend.skirmish_shell_state.choose_map_modal.is_some() {
+            use crate::app::frontend::shell_transition::ShellSlideKind;
+            let step = crate::app::shell_main_menu::ClientStep::Leave(
+                ShellSlideKind::ChooseMap,
+                Box::new(|state: &mut AppState| {
+                    Self::close_choose_map_modal(&mut state.frontend)
                 }),
             );
             Self::apply_step(state, step);
