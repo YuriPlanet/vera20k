@@ -127,6 +127,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::ares_transports::ares_kick_out_hospital_armory;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_art::aim_building_turret_anim;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::set_building_anim_slot;
@@ -428,7 +429,25 @@ pub(super) fn dispatch(
     }
     let delay = match current {
         Some(MissionType::Guard | MissionType::Sticky | MissionType::AreaGuard) => {
-            let delay = mission_guard(sim, id, rules, ctx);
+            let delay = mission_guard(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.main_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.houses,
+                &sim.map,
+                &sim.super_weapons,
+                &sim.ares_tunnels,
+                id,
+                rules,
+                ctx,
+            );
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             delay
         }
@@ -778,7 +797,16 @@ fn mission_factory_unload(
             //Draw-dirty and activation sound remain presentation dependencies.
         }
         1 => {
-            let busy = clear_factory_exit_bib(sim, id, track, rules);
+            let busy = clear_factory_exit_bib(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.interner,
+                &sim.houses,
+                id,
+                track,
+                rules,
+            );
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             if !busy {
                 //44DE3C: no synchronous early fallthrough into state2.
@@ -937,35 +965,32 @@ fn mission_factory_unload(
 ///
 ///[`CallFollowUp::ExitBibNeighbours`]: crate::sim::world::CallFollowUp::ExitBibNeighbours
 fn clear_factory_exit_bib(
-    sim: &mut Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    houses: &Houses,
     producer: u64,
     track: crate::sim::components::DriveCoord,
     rules: &RuleSet,
 ) -> bool {
     let head = ((track.x / 256) as i16, (track.y / 256) as i16);
-    let Some(cell) = exit_bib_busy(
-        &sim.substrate.occupancy,
-        &sim.substrate.entities,
-        producer,
-        head,
-    ) else {
+    let Some(cell) = exit_bib_busy(occupancy, entities, producer, head) else {
         return false;
     };
     scatter_cell_objects(
-        &sim.substrate.occupancy,
-        &sim.substrate.entities,
-        &mut sim.substrate.call_follow_ups,
-        &sim.interner,
-        &sim.houses,
+        occupancy,
+        entities,
+        &mut *call_follow_ups,
+        interner,
+        houses,
         cell,
         crate::sim::movement::locomotor::MovementLayer::Ground,
         None,
         crate::sim::movement::ScatterFlags::new(true, true),
         rules,
     );
-    sim.substrate
-        .call_follow_ups
-        .push(crate::sim::world::CallFollowUp::ExitBibNeighbours { producer, cell });
+    call_follow_ups.push(crate::sim::world::CallFollowUp::ExitBibNeighbours { producer, cell });
     true
 }
 
@@ -1077,29 +1102,47 @@ fn rate_delay(scenario_rng: &mut SimRng, frames: i32, multiplier: i32) -> i32 {
 }
 
 /// `BuildingClass::Mission_Guard` (`0x004496B0`).
-fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut ObjectAiCtx<'_>) -> i32 {
+fn mission_guard(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    main_rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    map: &WorldMap,
+    super_weapons: &SuperWeapons,
+    ares_tunnels: &AresTunnels,
+    id: u64,
+    rules: &RuleSet,
+    ctx: &mut ObjectAiCtx<'_>,
+) -> i32 {
     // The head (`0x004496C1..0x004496DF`), armed or not, before anything else
     // the handler reads or draws.
     gattling_step(
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.main_rng,
-        &sim.fog,
-        &sim.house_alliances,
-        &mut sim.sound_events,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        &sim.super_weapons,
+        &mut *substrate,
+        interner,
+        session,
+        &mut *main_rng,
+        fog,
+        alliances,
+        &mut *sounds,
+        houses,
+        map.resolved_terrain.as_ref(),
+        super_weapons,
         id,
         rules,
         StageCall::Update,
         &mut ctx.effects,
     );
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = substrate.entities.get(id) else {
         return 0;
     };
-    let Some(obj) = sim.interner.object_type(entity.type_ref(), rules) else {
+    let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
         return 0;
     };
     let current = entity
@@ -1108,20 +1151,20 @@ fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut Objec
         .known()
         .unwrap_or(MissionType::Guard);
     // vt+0x2AC, `BuildingClass::Is_Armed 0x00458DB0`.
-    if combat_weapon::is_armed(entity, obj, &sim.substrate.entities, rules, &sim.interner) {
+    if combat_weapon::is_armed(entity, obj, &substrate.entities, rules, interner) {
         let empty_garrison = obj.can_be_occupied && entity.passenger_role().occupants().is_empty();
         let has_target = entity.attack_target.target().is_some();
-        if let Some(entity) = sim.substrate.entities.get_mut(id) {
+        if let Some(entity) = substrate.entities.get_mut(id) {
             // `0x00449701`.
             entity.mission_leaf.set_building_ready_latch(1);
         }
         if !obj.emp_pulse_cannon && !empty_garrison && has_target {
             queue_and_commence(
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                sim.session.binary_frame(),
+                &mut *substrate,
+                interner,
+                houses,
+                map.resolved_terrain.as_ref(),
+                session.binary_frame(),
                 id,
                 MissionType::Attack,
                 rules,
@@ -1130,19 +1173,19 @@ fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut Objec
         }
         // `0x004497AF..0x004497DA`: the AARate delay.
         let frames = rules.mission_control.aa_rate_frames(current);
-        return rate_delay(&mut sim.scenario_rng, frames, 1);
+        return rate_delay(&mut *rng, frames, 1);
     }
     if obj.has_stupid_guard_mode {
         return STUPID_GUARD_DELAY;
     }
     let status = entity.mission.handler_state();
     if status == 0
-        && let Some(entity) = sim.substrate.entities.get_mut(id)
+        && let Some(entity) = substrate.entities.get_mut(id)
     {
         // `0x0044995D..0x00449966`: the idle body, then status 1.
         entity.begin_building_body(
             crate::sim::building_construction::BuildingBodyMode::Idle,
-            sim.session.binary_frame() as i32,
+            session.binary_frame() as i32,
         );
         entity.mission.set_handler_state(1);
     }
@@ -1150,7 +1193,7 @@ fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut Objec
     // (`+0x16A9/+0x16AA/+0x16AB`) takes the contact arm.
     if status == 1
         && (obj.unit_repair || obj.unit_reload || obj.bunker)
-        && let Some(depot) = sim.substrate.entities.get(id)
+        && let Some(depot) = substrate.entities.get(id)
     {
         //449839..44994A: scan contacts in slot order, raw GetCoords 3D
         //distance <64 (no Building foundation discount), then NEED_MOVE;
@@ -1159,22 +1202,22 @@ fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut Objec
         //contacts as they stood when it began.
         let contacts: Vec<_> = depot.seldom.radio_contacts.iter_live().collect();
         for contact in contacts {
-            let Some(unit) = sim.substrate.entities.get(contact) else {
+            let Some(unit) = substrate.entities.get(contact) else {
                 continue;
             };
             if unit.mission.effective() != MissionId::from_known(MissionType::Enter) {
                 continue;
             }
-            let Some(depot) = sim.substrate.entities.get(id) else {
+            let Some(depot) = substrate.entities.get(id) else {
                 break;
             };
             let center = crate::sim::movement::ground_pose::object_get_coords(
                 depot,
-                sim.map.resolved_terrain.as_ref(),
+                map.resolved_terrain.as_ref(),
             );
             let position = crate::sim::movement::ground_pose::object_get_coords(
                 unit,
-                sim.map.resolved_terrain.as_ref(),
+                map.resolved_terrain.as_ref(),
             );
             if crate::util::native_x87::distance_3d_leptons(
                 [center.x, center.z, center.y],
@@ -1184,15 +1227,15 @@ fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut Objec
                 continue;
             }
             if crate::sim::radio::transmit_object_message(
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.house_alliances,
-                &sim.houses,
-                &sim.ares_tunnels,
-                &sim.terrain_objects,
-                sim.map.resolved_terrain.as_ref(),
-                sim.session.binary_frame(),
-                &mut sim.lifecycle_test_events,
+                &mut *substrate,
+                interner,
+                alliances,
+                houses,
+                ares_tunnels,
+                terrain_objects,
+                map.resolved_terrain.as_ref(),
+                session.binary_frame(),
+                &mut *lifecycle_test_events,
                 id,
                 contact,
                 crate::sim::radio::RadioMessage::NeedToMove,
@@ -1200,11 +1243,17 @@ fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut Objec
                 rules,
             ) == crate::sim::radio::RadioResponse::Roger
             {
-                let _ = sim.mission_queue_exact(
+                let _ = mission_queue_exact(
+                    &substrate.occupancy,
+                    &mut substrate.entities,
+                    interner,
+                    houses,
+                    map.resolved_terrain.as_ref(),
+                    session.binary_frame(),
                     id,
                     MissionId::from_known(MissionType::Repair),
                     0,
-                    sim.session.binary_frame(),
+                    session.binary_frame(),
                     &LiveReadyInputProvider { rules },
                 );
                 return 1;
@@ -1215,8 +1264,8 @@ fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut Objec
     //and clear its bib through the same449540 owner as Unload. Ignore its
     //answer: Guard remains in status1 even when the head is already clear.
     if status == 1
-        && let Some(entity) = sim.substrate.entities.get(id)
-        && let Some(object) = sim.object_type(entity.type_ref(), rules)
+        && let Some(entity) = substrate.entities.get(id)
+        && let Some(object) = interner.object_type(entity.type_ref(), rules)
         && object.weapons_factory
     {
         let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
@@ -1227,7 +1276,16 @@ fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut Objec
         // (`0x00449970..0x00449A36`); a weapons factory is no UnitReload
         // depot in retail rules, and the Scatters' Scenario draws follow the
         // Rate's.
-        clear_factory_exit_bib(sim, id, track, rules);
+        clear_factory_exit_bib(
+            &substrate.occupancy,
+            &substrate.entities,
+            &mut substrate.call_follow_ups,
+            interner,
+            houses,
+            id,
+            track,
+            rules,
+        );
     }
     // `0x00449970..0x004499B5`, reached from every status: a UnitReload
     // type in radio contact (`0x0065AE30`, any slot filled) asks its first
@@ -1236,58 +1294,59 @@ fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut Objec
     // same way, and on ROGER queues Repair without Commence (vt+0x1E8). It
     // falls through to the Rate tail and its draw either way.
     if obj.unit_reload
-        && sim
-            .substrate
+        && substrate
             .entities
             .get(id)
             .is_some_and(|entity| !entity.seldom.radio_contacts.is_empty())
     {
         use crate::sim::radio::{RadioMessage, RadioResponse};
         if crate::sim::radio::transmit_object_message_to_contact(
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.house_alliances,
-            &sim.houses,
-            &sim.ares_tunnels,
-            &sim.terrain_objects,
-            sim.map.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
-            &mut sim.lifecycle_test_events,
+            &mut *substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            map.resolved_terrain.as_ref(),
+            session.binary_frame(),
+            &mut *lifecycle_test_events,
             id,
             RadioMessage::QueryReloaded,
             rules,
         ) != RadioResponse::Roger
             && crate::sim::radio::transmit_object_message_to_contact(
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.house_alliances,
-                &sim.houses,
-                &sim.ares_tunnels,
-                &sim.terrain_objects,
-                sim.map.resolved_terrain.as_ref(),
-                sim.session.binary_frame(),
-                &mut sim.lifecycle_test_events,
+                &mut *substrate,
+                interner,
+                alliances,
+                houses,
+                ares_tunnels,
+                terrain_objects,
+                map.resolved_terrain.as_ref(),
+                session.binary_frame(),
+                &mut *lifecycle_test_events,
                 id,
                 RadioMessage::NeedToMove,
                 rules,
             ) == RadioResponse::Roger
         {
-            let _ = sim.mission_queue_exact(
+            let _ = mission_queue_exact(
+                &substrate.occupancy,
+                &mut substrate.entities,
+                interner,
+                houses,
+                map.resolved_terrain.as_ref(),
+                session.binary_frame(),
                 id,
                 MissionId::from_known(MissionType::Repair),
                 0,
-                sim.session.binary_frame(),
+                session.binary_frame(),
                 &LiveReadyInputProvider { rules },
             );
         }
     }
     // `0x004499BB..0x00449A36`: Rate for a depot, three times it otherwise.
     let frames = rules.mission_control.rate_frames(current);
-    rate_delay(
-        &mut sim.scenario_rng,
-        frames,
-        if obj.unit_repair { 1 } else { 3 },
-    )
+    rate_delay(&mut *rng, frames, if obj.unit_repair { 1 } else { 3 })
 }
 
 /// `BuildingClass::Mission_Attack` (`0x0044ACF0`).

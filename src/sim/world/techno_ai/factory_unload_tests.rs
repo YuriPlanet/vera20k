@@ -1195,7 +1195,14 @@ fn a_busy_factory_exit_pushes_its_neighbours_away_from_the_head() {
             z: 0,
         };
         assert!(super::clear_factory_exit_bib(
-            &mut sim, producer, track, &rules,
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &sim.houses,
+            producer,
+            track,
+            &rules,
         ));
         // The world caller's drain: the head's Scatters, then the
         // neighbours' pass.

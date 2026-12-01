@@ -19,6 +19,7 @@ use crate::sim::movement::FacingClass;
 use crate::sim::movement::fly_height::FlyRuntime;
 use crate::sim::movement::ground_pose;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::powered_unit::techno_reactivate;
 use crate::sim::rng::SimRng;
 use crate::sim::world::Simulation;
 use crate::sim::world::command_schedule::take_due_commands;
@@ -1047,7 +1048,32 @@ fn a_harrier_powered_off_while_moving_spins_until_power_returns() {
         assert_eq!(facing(&sim), before.wrapping_add((turned << 8) as u16));
         assert_eq!(spin(&sim), Some(turned - turned.signum()));
     }
-    sim.techno_reactivate(plane, &rules);
+    techno_reactivate(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.team_script_vm,
+        &sim.houses,
+        &sim.map,
+        &sim.ares_firestorm,
+        &sim.ares_tunnels,
+        &sim.trigger_runtime,
+        plane,
+        &rules,
+    );
     sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
     step(&mut sim);
     assert_eq!(spin(&sim), None);

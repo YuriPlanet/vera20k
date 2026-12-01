@@ -34,6 +34,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::power_system::PowerStates;
+use crate::sim::powered_unit::techno_reactivate;
 use crate::sim::slave_manager::SlaveManager;
 use crate::sim::team_script_vm::leave_team;
 use crate::sim::vehicle_theft::ares_is_operated;
@@ -612,7 +613,32 @@ impl Simulation {
                 .expect("same object")
                 .archive_target()
         });
-        self.techno_reactivate(id, rules);
+        techno_reactivate(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            rules,
+        );
         self.apply_call_follow_ups(rules, effects);
         if let Some(focus) = focus
             && let Some(entity) = self.substrate.entities.get_mut(id)

@@ -85,6 +85,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::game_entity::GameEntity;
@@ -103,6 +104,8 @@ use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
@@ -127,6 +130,7 @@ use crate::sim::world::civilian_side_house;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::terrain_cell_level;
 use crate::sim::world::unlimbo_class_entry;
 use crate::sim::world::{
@@ -1927,122 +1931,142 @@ impl Simulation {
         node.state = SlaveState::Ready;
         node.timer.start(Self::now_frame(&self.session), 0);
     }
+}
 
-    /// `InfantryClass::Mission_Harvest @ 0x00522E70`, the slave's Harvest
-    /// handler (Infantry `vt+0x224`). No `Storage`: Do_Action(0) and
-    /// Queue_Mission(Guard), one frame. On Tiberium land and not full: dig
-    /// (Do_Action(0x26) unless already), take one level through
-    /// Reduce_Tiberium into its Storage, and wait `HarvestRate` frames.
-    /// Anywhere else: Do_Action(0) and Guard, one frame. Answers the delay
-    /// and whether Guard is queued. What Do_Action leaves is left for the
-    /// world caller, which applies it when this call returns.
-    pub(crate) fn infantry_mission_harvest(
-        &mut self,
-        slave: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) -> Result<(i32, bool), TiberiumImageError> {
-        let Some(entity) = self.substrate.entities.get(slave) else {
-            return Ok((1, false));
-        };
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return Ok((1, false));
-        };
-        let storage = object.storage;
-        let harvest_rate = object.harvest_rate;
-        let cell = (entity.position.rx(), entity.position.ry());
-        let doing = entity.mission_leaf.as_infantry().map(|leaf| leaf.doing());
-        if storage != 0
-            && crate::sim::miner::ore_scan::cell_is_tiberium_land(
-                self.map.resolved_terrain.as_ref(),
-                self.map.overlay_grid.as_ref(),
-                registry,
-                cell,
-            )
-            && !slave_is_full(&self.substrate.entities, &self.interner, slave, rules)
-        {
-            if doing != Some(DO_SHOVEL) {
-                slave_do_action(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &self.team_script_vm,
-                    &self.houses,
-                    self.map.zone_grid.as_ref(),
-                    &self.map.path_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    self.map.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.trigger_runtime,
-                    slave,
-                    DO_SHOVEL,
-                    rules,
-                );
-                // Sim-scale deviation (notes wait for the world caller): what
-                // Do_Action leaves (its Stop_Driver at Health exactly 0,
-                // `0x0051DA96`) applies after the level is taken
-                // (`Reduce_Tiberium`), not before it.
-            }
-            // ftol(min(1.0, Storage - total)): one level while not full.
-            if let Some(bale) = crate::sim::miner::extract_bale(
-                &self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &self.substrate,
-                &mut self.map.resolved_terrain,
-                &mut self.map.overlay_grid,
-                &mut self.dirty_cells,
+/// `InfantryClass::Mission_Harvest @ 0x00522E70`, the slave's Harvest
+/// handler (Infantry `vt+0x224`). No `Storage`: Do_Action(0) and
+/// Queue_Mission(Guard), one frame. On Tiberium land and not full: dig
+/// (Do_Action(0x26) unless already), take one level through
+/// Reduce_Tiberium into its Storage, and wait `HarvestRate` frames.
+/// Anywhere else: Do_Action(0) and Guard, one frame. Answers the delay
+/// and whether Guard is queued. What Do_Action leaves is left for the
+/// world caller, which applies it when this call returns.
+pub(crate) fn infantry_mission_harvest(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    slave: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Result<(i32, bool), TiberiumImageError> {
+    let Some(entity) = substrate.entities.get(slave) else {
+        return Ok((1, false));
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return Ok((1, false));
+    };
+    let storage = object.storage;
+    let harvest_rate = object.harvest_rate;
+    let cell = (entity.position.rx(), entity.position.ry());
+    let doing = entity.mission_leaf.as_infantry().map(|leaf| leaf.doing());
+    if storage != 0
+        && crate::sim::miner::ore_scan::cell_is_tiberium_land(
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            registry,
+            cell,
+        )
+        && !slave_is_full(&substrate.entities, &*interner, slave, rules)
+    {
+        if doing != Some(DO_SHOVEL) {
+            slave_do_action(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope.depth(),
+                &mut *substrate,
+                &mut *interner,
+                terrain_objects,
+                session,
+                debug_tools,
+                &mut *rng,
+                fog,
+                alliances,
+                &mut *lifecycle_test_events,
+                &mut *sounds,
+                teams,
+                houses,
+                map.zone_grid.as_ref(),
+                &map.path_grid,
+                &map.resolved_terrain,
+                &map.shared_cell_dummy,
+                map.overlay_grid.as_ref(),
+                ares_firestorm,
+                triggers,
+                slave,
+                DO_SHOVEL,
                 rules,
-                registry,
-                cell,
-            )? && let Some(entity) = self.substrate.entities.get_mut(slave)
-            {
-                entity.seldom.slave.add_bales(bale, 1);
-            }
-            return Ok((harvest_rate, false));
+            );
+            // Sim-scale deviation (notes wait for the world caller): what
+            // Do_Action leaves (its Stop_Driver at Health exactly 0,
+            // `0x0051DA96`) applies after the level is taken
+            // (`Reduce_Tiberium`), not before it.
         }
-        slave_do_action(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &self.team_script_vm,
-            &self.houses,
-            self.map.zone_grid.as_ref(),
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.trigger_runtime,
-            slave,
-            DO_READY,
+        // ftol(min(1.0, Storage - total)): one level while not full.
+        if let Some(bale) = crate::sim::miner::extract_bale(
+            terrain_objects,
+            ore_growth_config,
+            &mut *ore_growth_state,
+            session,
+            &mut *rng,
+            &*substrate,
+            &mut map.resolved_terrain,
+            &mut map.overlay_grid,
+            &mut *dirty_cells,
             rules,
-        );
-        Ok((1, true))
+            registry,
+            cell,
+        )? && let Some(entity) = substrate.entities.get_mut(slave)
+        {
+            entity.seldom.slave.add_bales(bale, 1);
+        }
+        return Ok((harvest_rate, false));
     }
+    slave_do_action(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope.depth(),
+        &mut *substrate,
+        &mut *interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        &mut *rng,
+        fog,
+        alliances,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        teams,
+        houses,
+        map.zone_grid.as_ref(),
+        &map.path_grid,
+        &map.resolved_terrain,
+        &map.shared_cell_dummy,
+        map.overlay_grid.as_ref(),
+        ares_firestorm,
+        triggers,
+        slave,
+        DO_READY,
+        rules,
+    );
+    Ok((1, true))
 }
 
 fn slave_do_action(

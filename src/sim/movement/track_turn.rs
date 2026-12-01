@@ -13,6 +13,8 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::foot_path::foot_path_zone_precheck;
@@ -25,6 +27,7 @@ use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
+use crate::sim::world::WorldMap;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// The outer Process distinguishes an immediate return from its common tail.
@@ -250,39 +253,51 @@ impl Simulation {
             TrackProcessEntry::Tail
         })
     }
+}
 
-    /// Drive4B0828..4B0880 / Ship69FEF0..69FF47, reached only through the
-    /// common Process tail, up to its speed write: the owed class setter is
-    /// published and left for the caller, which applies it and then makes
-    /// the write ([`track_rest_speed_tail`]).
-    pub(crate) fn track_process_rest_tail(&mut self, id: u64, rules: &RuleSet) {
-        if !self.substrate.entities.get(id).is_some_and(|entity| {
-            entity.lifecycle.object_alive()
-                && entity
-                    .locomotor
-                    .as_ref()
-                    .is_some_and(|loco| TrackFamily::from_kind(loco.active_kind()).is_some())
-        }) {
-            return;
-        }
-        // A PerCell/idle callback's restored destination ran synchronously in
-        // native code. Publish the existing owed setter before reading the
-        // class coordinates, as the active-track continuation already does.
-        complete_pending_order(
-            &mut self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            id,
-            rules,
-        );
+/// Drive4B0828..4B0880 / Ship69FEF0..69FF47, reached only through the
+/// common Process tail, up to its speed write: the owed class setter is
+/// published and left for the caller, which applies it and then makes
+/// the write ([`track_rest_speed_tail`]).
+pub(crate) fn track_process_rest_tail(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+) {
+    if !entities.get(id).is_some_and(|entity| {
+        entity.lifecycle.object_alive()
+            && entity
+                .locomotor
+                .as_ref()
+                .is_some_and(|loco| TrackFamily::from_kind(loco.active_kind()).is_some())
+    }) {
+        return;
     }
+    // A PerCell/idle callback's restored destination ran synchronously in
+    // native code. Publish the existing owed setter before reading the
+    // class coordinates, as the active-track continuation already does.
+    complete_pending_order(
+        &mut *entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        id,
+        rules,
+    );
 }
 
 /// The rest of the common Process tail after [`Simulation::track_process_rest_tail`]

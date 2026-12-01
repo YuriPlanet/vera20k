@@ -117,6 +117,7 @@ use crate::sim::occupancy::RawCellKey;
 use crate::sim::passenger::clear_all_in_open_transport;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::team_add_member;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::owner_is_human;
@@ -1166,7 +1167,31 @@ impl Simulation {
             if !owner_is_human(&self.session, &self.houses, passenger_owner) {
                 match self.team_script_vm.team_of(unit_id) {
                     Some(team_id) => {
-                        self.team_add_member(team_id, passenger, false, rules);
+                        team_add_member(
+                            self.playfield_bounds(),
+                            &self.substrate.occupancy,
+                            &self.substrate.raw_cell_occupation,
+                            &mut self.substrate.entities,
+                            &mut self.substrate.call_follow_ups,
+                            &self.substrate.voxel_anims,
+                            &self.interner,
+                            &self.type_tech_levels,
+                            &self.terrain_objects,
+                            &self.session,
+                            &self.debug_tools,
+                            &self.object_placement_scope,
+                            &self.fog,
+                            &self.house_alliances,
+                            &mut self.team_script_vm,
+                            &self.houses,
+                            &self.map,
+                            &self.ares_firestorm,
+                            &mut self.trigger_runtime,
+                            team_id,
+                            passenger,
+                            false,
+                            rules,
+                        );
                         self.apply_call_follow_ups(rules, effects);
                     }
                     None => self

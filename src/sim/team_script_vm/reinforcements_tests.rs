@@ -28,6 +28,7 @@ use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::rng::SimRng;
+use crate::sim::team_script_vm::membership::destroy_team;
 use crate::sim::trigger_runtime::install_team_ai_registry;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::install_fixture_path_grid;
@@ -1605,7 +1606,16 @@ fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners
     let reinforcement = *sim.team_script_vm.teams.keys().next().unwrap();
     let mut original_members: Vec<_> = sim.team_script_vm.teams[&reinforcement].members().collect();
     original_members.sort_unstable();
-    sim.destroy_team(reinforcement, &rules);
+    destroy_team(
+        &mut sim.substrate,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        &mut sim.trigger_runtime,
+        reinforcement,
+        &rules,
+    );
     sim.apply_call_follow_ups_for_test(&rules);
     let rng_before = [
         sim.scenario_rng.native_state_hex(),

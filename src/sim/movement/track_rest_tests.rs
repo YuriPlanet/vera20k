@@ -1,6 +1,7 @@
 use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::movement::track_path::complete_pending_order;
 use crate::sim::movement::track_process::TrackFamily;
+use crate::sim::movement::track_turn::track_process_rest_tail;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::retain_process_state_for_load;
 use crate::util::fixed_math::{SIM_ZERO, SimFixed};
@@ -451,7 +452,19 @@ fn a_callback_destination_is_published_before_the_drive_rest_decision() {
         .navigation
         .set_nav_com_for_test(Some(NavTargetRef::cell(11, 10)));
     entity.navigation.owe_destination_setter();
-    sim.track_process_rest_tail(id, &rules);
+    track_process_rest_tail(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        id,
+        &rules,
+    );
     sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
     crate::sim::movement::track_turn::track_rest_speed_tail(&mut sim.substrate.entities, id);
     let entity = sim.substrate.entities.get(id).unwrap();

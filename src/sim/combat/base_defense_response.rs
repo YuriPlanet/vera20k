@@ -347,6 +347,7 @@ use crate::sim::movement::foot_should_be_on_bridge;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::suspend_teams_for_base_defense;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
@@ -517,7 +518,14 @@ pub(crate) fn respond_to_base_attack(
         return;
     }
 
-    world.suspend_teams_for_base_defense(
+    suspend_teams_for_base_defense(
+        &mut world.substrate.entities,
+        &mut world.substrate.call_follow_ups,
+        &world.session,
+        &world.object_placement_scope,
+        &mut world.team_script_vm,
+        &world.houses,
+        &mut world.trigger_runtime,
         victim_owner,
         rules.general.suspend_priority,
         response_delay_frames(rules.general.suspend_delay_minutes),

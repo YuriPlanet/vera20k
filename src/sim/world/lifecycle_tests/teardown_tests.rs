@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::sim::team_script_vm::create_team;
+use crate::sim::team_script_vm::team_add_member;
 use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
@@ -134,7 +135,31 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
             })
             .unwrap();
         assert!(sim.with_object_placement_scope(|sim| {
-            sim.team_add_member(team, member, false, &rules)
+            team_add_member(
+                sim.playfield_bounds(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.object_placement_scope,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.team_script_vm,
+                &sim.houses,
+                &sim.map,
+                &sim.ares_firestorm,
+                &mut sim.trigger_runtime,
+                team,
+                member,
+                false,
+                &rules,
+            )
         }));
         let actor = sim.entities().get(member).unwrap();
         assert!(actor.lifecycle.object_alive() && actor.lifecycle.in_limbo());

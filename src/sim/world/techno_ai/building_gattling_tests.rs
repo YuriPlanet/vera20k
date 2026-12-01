@@ -660,7 +660,20 @@ fn gattling_guard_matches_the_original() {
             .stage();
         let returns = with_draws(&mut sim, row, |sim| {
             mission_guard(
-                sim,
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.main_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.houses,
+                &sim.map,
+                &sim.super_weapons,
+                &sim.ares_tunnels,
                 building,
                 &rules,
                 &mut crate::sim::world::ObjectAiCtx::default(),

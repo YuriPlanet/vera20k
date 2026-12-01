@@ -54,6 +54,7 @@ use crate::sim::pathfinding::passability::LandType;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::team_add_member;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::ObjectSubstrate;
@@ -765,7 +766,31 @@ fn eject_head_passenger(
             // passenger into it (`Add_Member(passenger, 0)`); boarding's
             // Conceal had removed it from its own.
             if let Some(team) = sim.team_script_vm.team_of(transport_id) {
-                sim.team_add_member(team, pax_id, false, rules);
+                team_add_member(
+                    sim.playfield_bounds(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.object_placement_scope,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &mut sim.team_script_vm,
+                    &sim.houses,
+                    &sim.map,
+                    &sim.ares_firestorm,
+                    &mut sim.trigger_runtime,
+                    team,
+                    pax_id,
+                    false,
+                    rules,
+                );
                 sim.apply_call_follow_ups(rules, effects);
             }
 
@@ -1723,7 +1748,31 @@ pub(crate) fn mission_unload(
                     && sim.team_script_vm.team_of(pax_id).is_some()
                     && let Some(team) = sim.team_script_vm.team_of(id)
                 {
-                    sim.team_add_member(team, pax_id, false, rules);
+                    team_add_member(
+                        sim.playfield_bounds(),
+                        &sim.substrate.occupancy,
+                        &sim.substrate.raw_cell_occupation,
+                        &mut sim.substrate.entities,
+                        &mut sim.substrate.call_follow_ups,
+                        &sim.substrate.voxel_anims,
+                        &sim.interner,
+                        &sim.type_tech_levels,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.object_placement_scope,
+                        &sim.fog,
+                        &sim.house_alliances,
+                        &mut sim.team_script_vm,
+                        &sim.houses,
+                        &sim.map,
+                        &sim.ares_firestorm,
+                        &mut sim.trigger_runtime,
+                        team,
+                        pax_id,
+                        false,
+                        rules,
+                    );
                     sim.apply_call_follow_ups(rules, effects);
                 }
                 let hold_empty = sim
