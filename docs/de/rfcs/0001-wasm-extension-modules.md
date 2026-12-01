@@ -449,7 +449,7 @@ Auslöser können jederzeit erstellt, entfernt, gebunden oder entbunden werden. 
   ```
 
 - Für hochfrequente Ereignisse (Schaden, Feuer, Treffer, Projektildetonation, Zertrümmerung und Befehlsausführung) gibt es kein All-Objects-Abonnement. Wenn alle Objekte benötigt werden, bindet `bindAllTypes` des SDK den Trigger einzeln an jeden Typ, wodurch die Kosten deutlich werden. Die Kostenüberlagerung kennzeichnet diese Bindungen (Abschnitt 13).
-- Code kann einen Auslöser nur für Ereignisse, die in [appendix 4.1](0001-wasm-extension-modules-api.md#41-stock-events-061) für die Zellbindung markiert sind, an eine Zellreferenz binden. Eine Zellbindung für andere Ereignisse ist ein ungültiges Argument. Map CellTags behalten ihr Bestandsverhalten.
+- Code kann einen Auslöser nur für Ereignisse, die in [appendix 4.1](0001-wasm-extension-modules-api.md#41-stock-events-061) für die Zellbindung markiert sind, an eine Zellreferenz binden. Eine Zellbindung für andere Ereignisse ist ein ungültiges Argument. Map CellTags behalten ihr Retail-verhalten.
 - Von einem Objekt unabhängige globale Ereignisse (Hausereignisse, Logikereignisse, `Timer`, `SuperWeaponLaunched`) erfordern keine Bindung.
 - Ein typgebundener Trigger führt für jedes gebundene Objekt eine separate Instanz aus (Abschnitt 7).
 
@@ -550,7 +550,7 @@ Validierung:
 - Modifikatoren sind Objekte mit Eigenschaften (verbleibende Frames, Ziel, Quelle, Gruppe). `ModifierStart`, `ModifierStacks` und `ModifierExpire` melden sie. Ein Hausmodifikator löst diese als globale Ereignisse mit diesem Haus in `house` ([appendix 4.3](0001-wasm-extension-modules-api.md#43-new-delivered-events)) aus.
 - Frühere anhaltende Effekte werden zu modifizierbaren Eigenschaften, einschließlich Multiplikatoren, Reichweite, Tarnung, Feuerverbot und Todesverhütung ([appendix 7.2](0001-wasm-extension-modules-api.md#72-modifiable-properties)). In Proberfällen werden die Angriffsimmunitätsbitmaske `ImmunityFlags`, Überschreibungen von `PrimaryWeapon` und `SecondaryWeapon`, `LaserTrailType`, die Aktion `AttachAnim`, zeitgesteuertes `Convert`, zukünftige Bewegungsaktionen für Würfe und Stöße und `Teleport` verwendet. Transformation, Chronobewegung und Bewegung schließen sich gegenseitig aus. Ihr Besitzer stellt sicher, dass nur einer aktiv ist.
 - Text, Zahlen oder Schaltflächen über einem Objekt gehören zu Client-Knoten und sind nicht in Version 1 (Abschnitt 10) enthalten.
-- Durch die Aktivierung der Modulfunktion (Abschnitt 14) wird der Modifikatorbesitzer unabhängig von Phobos aktiviert. Nur der Phobos-Schalter ermöglicht das Lesen seiner AttachEffect-INI-Schlüssel (`AttachEffect.*` für Typen, Waffen und Sprengköpfe und `[AttachEffectTypes]`), wodurch das Verhalten des Bestands erhalten bleibt. Der Phobos AttachEffect-Besitzer hält sie zeitlich pro Effektinstanz und setzt sie vor den Modifikatoren in derselben Lesephase zusammen. Sie sind keine Modifikatoren: Sie erscheinen nicht in `find(Modifiers)` und lösen keine Modifikatorereignisse aus. Gemeinsamer Phobos- und Modulmodifikatorcode ist in jedem Build enthalten. Laufzeitschalter geben die jeweiligen Eingänge frei (Abschnitt 14).
+- Durch die Aktivierung der Modulfunktion (Abschnitt 14) wird der Modifikatorbesitzer unabhängig von Phobos aktiviert. Nur der Phobos-Schalter ermöglicht das Lesen seiner AttachEffect-INI-Schlüssel (`AttachEffect.*` für Typen, Waffen und Sprengköpfe und `[AttachEffectTypes]`), wodurch das Verhalten des Retail- erhalten bleibt. Der Phobos AttachEffect-Besitzer hält sie zeitlich pro Effektinstanz und setzt sie vor den Modifikatoren in derselben Lesephase zusammen. Sie sind keine Modifikatoren: Sie erscheinen nicht in `find(Modifiers)` und lösen keine Modifikatorereignisse aus. Gemeinsamer Phobos- und Modulmodifikatorcode ist in jedem Build enthalten. Laufzeitschalter geben die jeweiligen Eingänge frei (Abschnitt 14).
 
 **Suchen.** `find(query, len, out, cap)` durchsucht Objekte, Häuser, Zellen, Typen, Teams, Auslöser, Tags, Modifikatoren oder Superwaffen. Es schreibt in einen vom Aufrufer bereitgestellten Puffer, schreibt die geschriebene Anzahl und die Fortsetzungsposition in eine kleine Ergebnisstruktur und gibt den Status zurück.
 
@@ -619,12 +619,12 @@ Version 1 friert drei entscheidbare Ereignisse ein: `TakeDamage` (endgültiger S
 | Schild 30, Hülle 50 %, Schildpanzerung 100 %, Eintreffen 100 | Schild 0, Gesundheit verliert 35 |
 | Schild 20, Hülle 100 %, Schildpanzerung 50 %, Eintreffen 100 | Schild 0, Gesundheit verliert 60 |
 | Negativer Eingang, Schild nicht voll | Schild erholt sich, Gesundheit unverändert |
-| Ignorieren-Verteidigung, Eiserner Vorhang, Immunität | Nicht gefragt, einheimische Siedlung |
+| Ignorieren-Verteidigung, Eiserner Vorhang, Immunität | Nicht gefragt, native Siedlung |
 | Falloff-, Cap- oder Rüstungsmultiplikator | `value2` entspricht dem Wert des Motorschadenskernels |
 | Direktfeuerwaffe, Wanne 0 %, Schildpanzerung 100 % | Zielt und feuert, während man abgeschirmt ist, stoppt nach der Pause (ein Frame zu spät ist erlaubt) |
 | Mehrere Treffer im Frame, Selbstschaden, Entscheidungsbudget aufgebraucht | Wie in Abschnitt 5, auf jeder Maschine identisch |
 | Gespeichert bei Überladung oder einem Treffer vor der Pause | Das Fortfahren liefert den vollständigen Hash eines kontinuierlichen Laufs (Abschnitt 15.1) |
-| Kein Modul | Zustands-Hash ist in jedem Frame mit dem Bestand identisch |
+| Kein Modul | Zustands-Hash ist in jedem Frame mit dem Retail identisch |
 
 <a id="6g-house-orders"></a>
 ### 6g. Hausreihenfolgen
@@ -674,7 +674,7 @@ Trigger.on(Event.TakeDamage).bind(Rules.technoType("E1")).enqueue(giPanic).done(
 - Ein Objekt mit einer Bindung oder einem Tag, das einen Modul-Trigger oder einen Trigger für ein neues VERA-Ereignis enthält, erhält ein eigenes Flag. Ereignissites lösen dann diese Ereignisse für das Objekt aus, auch wenn sein Typ keine Bindungen aufweist (Abschnitt 15).
 - Jedes gebundene Objekt führt seine eigene Instanz eines gebundenen Triggers aus. Der Wiedergabesstatus gilt pro Objekt, sodass ein einmaliger Auslöser einmal pro Objekt ausgelöst wird. Typbindungen teilen sich eine Triggerdefinition. Der Status pro Objekt wird nur zugewiesen, wenn er vom Standard abweicht, beispielsweise nachdem ein einmaliger Trigger ausgelöst wurde (Abschnitt 15). Das Deaktivieren oder Entfernen eines Triggers wirkt sich auf jede Instanz aus. Wenn das Haus der Definition 0 ist, ist das auslösende Haus zum Zeitpunkt des Schießens der Eigentümer des Subjekts. Der Tag-Inhaber ist das Objekt, das das Ereignis auslöst.
 - Durch das Entfernen eines Objekts werden seine Bindungen gelöscht. Der Auslöser bleibt erhalten und kann mit `trigger_remove` entfernt werden. `trigger_unbind` entfernt Bindungen vorzeitig. Beim Entfernen von Objekten, Tags und Triggern wird die vorhandene Trigger-Laufzeitbereinigung verwendet, um Links zu trennen.
-- Zahlen: Ereignis- und Aktionstabellen sind unabhängig und enthalten beide Bestands- und Ares-Zahlen (Ereignisse 0..88, Aktionen 0..149). Unter 100000 gibt es nur Bedeutungen, die Original oder andere Erweiterungen bereits haben. Neue VERA-Typen werden in 100000..199999 zugewiesen, und eine zugewiesene Nummer ändert sich nie und wird nie wiederverwendet. In Version 1 akzeptieren Bestandskartenauslöser nur die Aktion 100036 (`Module`) aus diesem Bereich. Eine andere Aktion in diesem Bereich in `[Actions]` oder ein beliebiges Ereignis daraus in `[Events]` verweigert die Übereinstimmung und benennt den Auslöser, da Original ein unbekanntes Ereignis als wahr behandelt. Karten mit Modulaktionen, die auf `VeraMinVersion` festgelegt sind.
+- Zahlen: Ereignis- und Aktionstabellen sind unabhängig und enthalten beide Retail-- und Ares-Zahlen (Ereignisse 0..88, Aktionen 0..149). Unter 100000 gibt es nur Bedeutungen, die Original oder andere Erweiterungen bereits haben. Neue VERA-Typen werden in 100000..199999 zugewiesen, und eine zugewiesene Nummer ändert sich nie und wird nie wiederverwendet. In Version 1 akzeptieren Retail-kartenauslöser nur die Aktion 100036 (`Module`) aus diesem Bereich. Eine andere Aktion in diesem Bereich in `[Actions]` oder ein beliebiges Ereignis daraus in `[Events]` verweigert die Übereinstimmung und benennt den Auslöser, da Original ein unbekanntes Ereignis als wahr behandelt. Karten mit Modulaktionen, die auf `VeraMinVersion` festgelegt sind.
 
 <a id="8-changing-rules"></a>
 ### 8. Regeln ändern
@@ -714,7 +714,7 @@ Alle vier Stufen laufen in `rules.wasm`, weil sie bestimmen, was getroffen wird.
 
 - Die Engine erzeugt die aufgelisteten Projektile in dem Moment, in dem der native Schuss abgefeuert würde, und lässt das native Projektil weg. Ein gehandhabter leerer Plan löst nichts aus. Bei einer unbehandelten Entscheidung bleibt das vorherige Ergebnis erhalten, beginnend mit dem nativen Schuss am ersten Link.
 - Alle anderen nativen Feuereffekte treten normal auf: Feuerrate-Timer, Munitionsverbrauch und -nachladen, Salvenzähler, Sound, Mündungsanimation, Rückstoß und feuerbezogenes Enttarnen oder Enthüllen.
-- Geplante Projektile lösen `ProjectileIncoming` und das `AttackedBy` des Ziels aus, wie es bei einheimischen Projektilen der Fall ist. Das übermittelte Ereignis `Fire` tritt immer noch auf, wenn `projectile` gleich 0 ist.
+- Geplante Projektile lösen `ProjectileIncoming` und das `AttackedBy` des Ziels aus, wie es bei nativen Projektilen der Fall ist. Das übermittelte Ereignis `Fire` tritt immer noch auf, wenn `projectile` gleich 0 ist.
 - Entscheiden sowohl Mod als auch Map über die Aufnahme, erhält die Map den Plan des Mods und darf diesen behalten, bearbeiten oder ersetzen.
 
 <a id="10-client-modules"></a>
@@ -1002,7 +1002,7 @@ Die Nummern der Fragen bleiben unverändert, sodass frühere Diskussionen weiter
 13. **Modifikatorstapelung (beschlossen).** Siehe Abschnitt 6c. Phobos AttachEffect behält seine Instanzen und Timer und wird nicht auf Modifikatoren abgebildet.
 14. **UI-Layout und Knotenarten (entschlossen).** Mods verwenden `veraui.ini`, ordnet `[VeraUI]` Abschnitte zu (Abschnitt 10 und Anhang 7.10).
 15. **Kartentext (beschlossen).** Verwenden Sie CSF in Dateien, die mit der Karte verteilt werden, eine Sprache pro Karte, ohne neues Format (Abschnitt 10).
-16. **Kampagnen (beschlossen).** Jede Mission beginnt neu und nur Globals im Bestandsübertragungsdatensatz bleiben bestehen (Abschnitt 6e).
+16. **Kampagnen (beschlossen).** Jede Mission beginnt neu und nur Globals im Retail-übertragungsdatensatz bleiben bestehen (Abschnitt 6e).
 17. **Kettengrenzen (zum Messen).** Über die Grenzen hinaus verschieben, pro Quelle zählen, mit Werten in Abschnitt 15.4. Experiment: Messen Sie die High-Water-Marken des nativen Stacks bei Tiefe 8 auf jeder Plattform (Windows-Debugging zuerst), die höchstens der Hälfte des verfügbaren Stacks entsprechen darf. 1.024 verkettete Schüsse dürfen höchstens 2 ms und ein Frame mit 5.120 Schüssen höchstens 15 ms dauern, andernfalls senken Sie die Grenzwerte.
 18. **Hauskontrolle (beschlossen).** Nicht in Version 1. `order` teilt das Haus mit nativer KI (Abschnitt 6g). Die Übernahme ist ein Kandidat für die Zeit nach dem Einfrieren.
 

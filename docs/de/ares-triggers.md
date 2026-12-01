@@ -23,7 +23,7 @@ Die Ports folgen den neben dem Rust genannten installierten Ares 3.0-Körpern: T
 
 ## Ereignisse
 
-Ares beantwortet seine eigenen Fragen vor dem Originalwechsel. Keiner schreibt das Persistenz-Flag oder die Latches: Der Bestand StateA (`0x71F950`) ist über 59 falsch, daher erreicht die Persistable-Antwort von Ares (Hook `0x71F9C0`) nie einen Latch.
+Ares beantwortet seine eigenen Fragen vor dem Originalwechsel. Keiner schreibt das Persistenz-Flag oder die Latches: Der Retail StateA (`0x71F950`) ist über 59 falsch, daher erreicht die Persistable-Antwort von Ares (Hook `0x71F9C0`) nie einen Latch.
 
 | Freundlich | Erfüllt, als | Aufgezogen von |
 | --- | --- | --- |

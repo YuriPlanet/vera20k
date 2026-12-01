@@ -80,7 +80,7 @@ Nachladen fügt `ReloadAmount` (oder `EmptyReloadAmount` zu einer leeren Zählun
 
 - `DamageSparksParticleSystems`; der Rest ist in Teil 2 unten.
 - Ein `Missile.Weapon` ohne `Projectile=`: Ares dereferenziert den Null-BulletType; VERA zündet es ohne.
-- Ein Null-`Strength=`-Typ: Die Rauch- und Funkenschleusen von Ares vergleichen ein NaN-Gesundheitsverhältnis mit nicht beschädigt, wohingegen die Bestandstests von VERA sie weiterhin als beschädigt einstufen.
+- Ein Null-`Strength=`-Typ: Die Rauch- und Funkenschleusen von Ares vergleichen ein NaN-Gesundheitsverhältnis mit nicht beschädigt, wohingegen die Retail-tests von VERA sie weiterhin als beschädigt einstufen.
 
 ## Teil 2: Selbstheilung, Stürze, Transporte und Typrollen
 

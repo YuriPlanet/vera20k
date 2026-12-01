@@ -55,7 +55,7 @@ TypeScript verwendet `i64`-Aliase und Rust verwendet neue Typen. `NO_HANDLE = 0`
 | 100..149 | Roter Alarm 2 globale Variablen 0..49 |
 | Ab 1000 | Variablen in `vera.vars`, in der Ladereihenfolge (zuerst Mod, dann Map), dann Deklarationsreihenfolge |
 
-Namen sind innerhalb der Ereignis-, Aktions-, Clientaktions- und Eigenschaftstabellen eindeutig. Eigenschaften mit einem Namen haben eine gemeinsame ID und Werttyp und Einheiten folgen der Referenzart. Eigenschaften, Ereignisse und Aktionen behalten Bestandsnummern. Neue Ereignisse und Aktionen verwenden die in ihren Tabellen angegebenen Zahlen (100000..199999), nur angehängt. Die Zeilenreihenfolge ist keine Identität.
+Namen sind innerhalb der Ereignis-, Aktions-, Clientaktions- und Eigenschaftstabellen eindeutig. Eigenschaften mit einem Namen haben eine gemeinsame ID und Werttyp und Einheiten folgen der Referenzart. Eigenschaften, Ereignisse und Aktionen behalten Retail-nummern. Neue Ereignisse und Aktionen verwenden die in ihren Tabellen angegebenen Zahlen (100000..199999), nur angehängt. Die Zeilenreihenfolge ist keine Identität.
 
 ### Werte <a id="values"></a>
 
@@ -482,7 +482,7 @@ Die Tabelle verwendet TypeScript. Rust verwendet Newtypes und Snake Case (`where
 | Auslöser | `Trigger.on(event).bind(ref).immediate(def).enqueue(fn).done()`, `.decideSync(fn)` | `.decideSync` and `.done` call `trigger_create`, then `trigger_bind` for each `.bind` |
 | Immobilienumfrage | `Trigger.onProperty(prop, op, value, interval)` | Konstruiert ein `EventDef` für `PropertyPoll` (4.4) |
 | Bindungen | `Trigger.bind(t, ref)`, `Trigger.unbind(t, ref)`, `Trigger.remove(t)`, `Trigger.bindAllTypes(t, NameKind.TechnoType)` | `trigger_bind`, `trigger_unbind`, `trigger_remove`. `bindAllTypes` ruft `find` mit dem Gültigkeitsbereich `Types` und einem Art Platzhalter auf, dann `trigger_bind` einmal pro Typ. |
-| Variablen | Deklarationen erzeugen `Wave.get()`, `Panicked.get(unit)`, `ReinforcementsBought.set(house, 1)`. Bestandsvariablen verwenden `Var.local(n).get()`, `Var.global(n).set(value)`. | Cache `lookup` bei der Initialisierung (Bestands-IDs sind festgelegt). Ein `var_get` oder `var_set` pro Zugriff. Clients haben nur `client_var_get`. |
+| Variablen | Deklarationen erzeugen `Wave.get()`, `Panicked.get(unit)`, `ReinforcementsBought.set(house, 1)`. Retail-variablen verwenden `Var.local(n).get()`, `Var.global(n).set(value)`. | Cache `lookup` bei der Initialisierung (Retail--IDs sind festgelegt). Ein `var_get` oder `var_set` pro Zugriff. Clients haben nur `client_var_get`. |
 | Namen | `Rules.technoType("E1")`, `Rules.weapon("RedEye2")`, `Rules.superWeaponType("NukeSpecial")` geben Referenzen zurück, ebenso wie `Rules.country(name)` für einen Ländernamen | Codieren Sie die Typreferenz bei erfolgreichem `lookup`. Bei einem Fehler gibt das SDK `NO_HANDLE` zurück und behält `NotFound` bei. |
 | Regeln | `Rules.get(section, key)`, `Rules.set(section, key, value)` | `rules_get`, `rules_set` |
 | Suchen | `.first()` oder `.page(buffer, after)`. `.country(americans)` filtert nach Land. | Ein `find` pro `.page` Anruf. Verwendet zuerst Kapazität 1, ruft erneut von `next` auf, bis eine Übereinstimmung oder `next=0` vorliegt, und gibt dann 0 für keine Übereinstimmung zurück. „country“ nimmt einen aufgelösten Ländertypverweis und generiert eine Ländergleichheitsklausel. |
@@ -706,7 +706,7 @@ enum ActionTarget { Subject = 0, Other = 1, TagHolder = 2, Projectile = 3, House
 
 ### 5.2 Originalaktionen 0..145
 
-Parameter sind Felder von `ActionParams`. Wenn Bestandsaktionen einen Wegpunkt annehmen, akzeptiert die API eine Zell- oder Wegpunktreferenz in `cell`.
+Parameter sind Felder von `ActionParams`. Wenn Retail-aktionen einen Wegpunkt annehmen, akzeptiert die API eine Zell- oder Wegpunktreferenz in `cell`.
 
 Siehe [section 9](#9-version-1-inventory) für Version 1-Stufen.
 
@@ -874,17 +874,17 @@ Nummern dienen der Identität und werden nur angehängt. 100041 ist reserviert (
 
 | # | Name | Ziel | Parameter | Wirkung und Ergebnis ungleich Null | RNG | Stufe |
 | --- | --- | --- | --- | --- | --- | --- |
-| 100000 | `FireWeapon` | Objekt (Schütze) | `id` weapon, or −1 to use slot `value` (default 0, primary). Aim at `cell`, then `other`, then the current target in that order. No target gives `Gone` | Wird ausgelöst oder gibt `Refused` zurück, wenn es jetzt nicht ausgelöst werden kann | einheimisch | v1 |
-| 100001 | `LaunchSuperWeapon` | `House` | `id` Superwaffentyp, `cell` (erforderlich, Auslassung ist ein ungültiges Argument) | Startet die Superwaffe dieses Hauses | einheimisch | v1 |
-| 100002 | `SpawnAnim` | Zelle | `id` Animation | Erstellt eine Animation | einheimisch | v1 |
-| 100003 | `AttachAnim` | Objekt | `id` Animation, `value2` Frames (negativ bedeutet, bis entfernt) | Hängt die Animation an das Objekt | an einheimisch | später |
+| 100000 | `FireWeapon` | Objekt (Schütze) | `id` weapon, or −1 to use slot `value` (default 0, primary). Aim at `cell`, then `other`, then the current target in that order. No target gives `Gone` | Wird ausgelöst oder gibt `Refused` zurück, wenn es jetzt nicht ausgelöst werden kann | nativ | v1 |
+| 100001 | `LaunchSuperWeapon` | `House` | `id` Superwaffentyp, `cell` (erforderlich, Auslassung ist ein ungültiges Argument) | Startet die Superwaffe dieses Hauses | nativ | v1 |
+| 100002 | `SpawnAnim` | Zelle | `id` Animation | Erstellt eine Animation | nativ | v1 |
+| 100003 | `AttachAnim` | Objekt | `id` Animation, `value2` Frames (negativ bedeutet, bis entfernt) | Hängt die Animation an das Objekt | an nativ | später |
 | 100004 | `Remove` | Objekt | — | Entfernt ohne Todes-, Überlebens- oder Tötungsgutschrift | keine | v1 |
-| 100005 | `Kill` | Objekt | `other` optionale Quelle | Tötet über den Schadenspfad mit Schaden in Höhe der aktuellen Gesundheit und ignoriert die Verteidigung. Führt Todesanimationen und Überlebenslogik aus und nennt dabei die Quelle | einheimisch | v1 |
-| 100006 | `Damage` | Objekt | `id` Sprengkopf, `value` Schaden, `other` optionale Quelle | Wendet Sprengkopf- und Panzerungsregeln mit Tötungs- und Erfahrungspunkte an | einheimisch | v1 |
+| 100005 | `Kill` | Objekt | `other` optionale Quelle | Tötet über den Schadenspfad mit Schaden in Höhe der aktuellen Gesundheit und ignoriert die Verteidigung. Führt Todesanimationen und Überlebenslogik aus und nennt dabei die Quelle | nativ | v1 |
+| 100006 | `Damage` | Objekt | `id` Sprengkopf, `value` Schaden, `other` optionale Quelle | Wendet Sprengkopf- und Panzerungsregeln mit Tötungs- und Erfahrungspunkte an | nativ | v1 |
 | 100007 | `Heal` | Objekt | `value` Gesundheitspunkte | Stellt Gesundheit wieder her, ohne Tötungsguthaben | keine | v1 |
-| 100008 | `CreateObject` | Zellen- oder Fabrikgebäude | `id` Typ, `house` Besitzer, `arg` erste Mission (`Mission`, 255 für Standard). Kopieren Sie das Tag von `other`, wenn es ungleich Null ist | Gibt bei Erfolg das neue Objekt zurück. In einer Fabrik öffnet sich die Tür und die Einheit geht zum Sammelpunkt hinaus und wartet, falls sie blockiert wird. Eine inkompatible Fabrik oder eine besetzte Zielzelle ergibt (0, abgelehnt) | einheimisch | v1 |
+| 100008 | `CreateObject` | Zellen- oder Fabrikgebäude | `id` Typ, `house` Besitzer, `arg` erste Mission (`Mission`, 255 für Standard). Kopieren Sie das Tag von `other`, wenn es ungleich Null ist | Gibt bei Erfolg das neue Objekt zurück. In einer Fabrik öffnet sich die Tür und die Einheit geht zum Sammelpunkt hinaus und wartet, falls sie blockiert wird. Eine inkompatible Fabrik oder eine besetzte Zielzelle ergibt (0, abgelehnt) | nativ | v1 |
 | 100009 | `SetMission` | Objekt | `arg` Mission, `cell` oder `other` Missionsziel | Stellt eine Mission wie einen Spielerbefehl in die Warteschlange. `Move` mit einer Zelle bewegt sich dorthin | keine | v1 |
-| 100010 | `Teleport` | Objekt | `cell` Ziel, `arg` Richtlinie für besetzte Zellen (`Blocked`) | Chronoshift-Uhrwerk. `Nearby` wählt eine nahe gelegene Zelle, `Fail` lehnt ab | einheimisch | v1 |
+| 100010 | `Teleport` | Objekt | `cell` Ziel, `arg` Richtlinie für besetzte Zellen (`Blocked`) | Chronoshift-Uhrwerk. `Nearby` wählt eine nahe gelegene Zelle, `Fail` lehnt ab | nativ | v1 |
 | 100011 | `ClearTarget` | Objekt | — | Löscht das aktuelle Ziel | keine | v1 |
 | 100012 | `ClearDisguise` | Objekt | — | Entfernt die Verkleidung eines Spions oder eines Mirage-Panzers | keine | v1 |
 | 100013 | `ClearMindControl` | Objekt | — | Gibt die Gedankenkontrolle frei und stellt den ursprünglichen Besitzer wieder her | keine | v1 |
@@ -893,25 +893,25 @@ Nummern dienen der Identität und werden nur angehängt. 100041 ist reserviert (
 | 100016 | `AllowType` | `House` | `id` Typ, `value` 1 zum Erlauben oder 0 zum Verbieten | Aktualisiert die erstellbare Liste | keine | v1 |
 | 100017 | `SetOwner` | Objekt | `house` neuer Besitzer | Überträgt das Eigentum, wie beim Schreiben von `Owner` | keine | v1 |
 | 100018 | `AddAmmo` | Objekt | `value` Munition | Fügt Munition hinzu | keine | v1 |
-| 100019 | `AddPassenger` | Objekt (Transport) | `other` Passagier | Steigt in den Passagier ein | einheimisch | v1 |
-| 100020 | `RemovePassenger` | Objekt (Transport) | `other` Passagier | Entlädt den Passagier | einheimisch | später |
+| 100019 | `AddPassenger` | Objekt (Transport) | `other` Passagier | Steigt in den Passagier ein | nativ | v1 |
+| 100020 | `RemovePassenger` | Objekt (Transport) | `other` Passagier | Entlädt den Passagier | nativ | später |
 | 100021 | `SetProperty` | Objekt, `House` oder Zelle | `id` Eigenschaft, `value` neuer Wert | Schreibt eine beschreibbare Eigenschaft, wie in `set` | keine | v1 |
 | 100022 | `Modify` | Objekt oder `House` | `id` Eigenschaft, `arg` Operation (`ModifierOp`), `arg2` Gruppe, `value` Operand, `value2` Frames, `other` optionale Quelle | Fügt einen Modifikator hinzu und gibt ihn zurück, wie in `modify` | keine | v1 |
 | 100023 | `RemoveModifiers` | Objekt oder `House` | `arg2` Gruppe, beschränkt auf Eigenschaft `id`, sofern nicht −1 | Entfernt die Modifikatoren dieses Modulursprungs in der Gruppe | keine | v1 |
 | 100024 | `SetVar` | Objekt, `House` oder – | `id` Variable, `value` neuer Wert | Schreibt wie in `var_set`. Der Objektbereich verwendet das Zielobjekt. Der Hausbereich verwendet das Ziel `House` (0 wird wie bei `ActionParams.house` aufgelöst). Der globale Bereich ignoriert das Ziel | keine | v1 |
-| 100025 | `DetonateWeapon` | Zelle | `id` Waffe, `other` optionale Quelle | Detoniert die Waffe in der Zellenmitte, ohne ein Projektil zu erzeugen | einheimisch | v1 |
-| 100026 | `DetonateWarhead` | Zelle | `id` Sprengkopf, `value` Schaden, `other` optionale Quelle | Verursacht Flächenschaden durch Sprengköpfe | einheimisch | v1 |
-| 100027 | `CreateProjectile` | Objekt oder Zelle (Ursprung) | `extra` eine `ProjectileSpec`, `other` Quelle für Tötungs- und Erfahrungspunkte (kann 0 sein) | Erstellt ein Projektil und gibt es an der durch `origin` angegebenen Position zurück, oder 0 bei Fehler. Nur Code | einheimisch | später |
-| 100028 | `DetonateProjectile` | `Projectile` | — | Detoniert sofort | einheimisch | später |
+| 100025 | `DetonateWeapon` | Zelle | `id` Waffe, `other` optionale Quelle | Detoniert die Waffe in der Zellenmitte, ohne ein Projektil zu erzeugen | nativ | v1 |
+| 100026 | `DetonateWarhead` | Zelle | `id` Sprengkopf, `value` Schaden, `other` optionale Quelle | Verursacht Flächenschaden durch Sprengköpfe | nativ | v1 |
+| 100027 | `CreateProjectile` | Objekt oder Zelle (Ursprung) | `extra` eine `ProjectileSpec`, `other` Quelle für Tötungs- und Erfahrungspunkte (kann 0 sein) | Erstellt ein Projektil und gibt es an der durch `origin` angegebenen Position zurück, oder 0 bei Fehler. Nur Code | nativ | später |
+| 100028 | `DetonateProjectile` | `Projectile` | — | Detoniert sofort | nativ | später |
 | 100029 | `RemoveProjectile` | `Projectile` | — | Entfernt ohne zu explodieren | keine | später |
 | 100030 | `EndFor` | `House` | `arg` Ergebnis (`Outcome`) | Lässt dieses Haus gewinnen oder verlieren | keine | v1 |
 | 100031 | `SetScore` | `House` | `value` Partitur | Legt die Punktzahl fest | keine | v1 |
 | 100032 | `AddScore` | `House` | `value` Partitur | Fügt der Partitur hinzu | keine | v1 |
 | 100033 | `Log` | — | `text` | Schreibt eine Zeile in das In-Game-Protokoll | keine | v1 |
-| 100034 | `Convert` | Objekt | `id` Typ, `value2` Frames (0 für dauerhaft, positiv, um bei Ablauf wiederherzustellen) | Ändert den Typ mithilfe der Ares-Konvertierungsregeln. Gegenseitig ausschließend mit Teleportation und Zwangsbewegung | einheimisch | v1 |
-| 100035 | `Push` | Objekt | `cell` Richtungsziel, `value` Kraft | Schiebt oder schleudert das Objekt zusätzlich zu seiner Bewegung. Sich gegenseitig ausschließend mit Konvertierung und Teleportation | einheimisch | später |
+| 100034 | `Convert` | Objekt | `id` Typ, `value2` Frames (0 für dauerhaft, positiv, um bei Ablauf wiederherzustellen) | Ändert den Typ mithilfe der Ares-Konvertierungsregeln. Gegenseitig ausschließend mit Teleportation und Zwangsbewegung | nativ | v1 |
+| 100035 | `Push` | Objekt | `cell` Richtungsziel, `value` Kraft | Schiebt oder schleudert das Objekt zusätzlich zu seiner Bewegung. Sich gegenseitig ausschließend mit Konvertierung und Teleportation | nativ | später |
 | 100036 | `Module` | Irgendein | `id` Versandschlüssel | Stellt eine Modulaktion für die Modulphase in die Warteschlange. INI-Schreibweise ist `Action=Wasm:name` in benannten Abschnitten, Aktion 100036 in Karten | keine | v1 |
-| 100037 | `CreateTeamUnlimited` | `House` | `id` Teamtyp | Startet ein Team und gibt es zurück, ohne Max zu überprüfen, wie Skriptaktion 18 | einheimisch | später |
+| 100037 | `CreateTeamUnlimited` | `House` | `id` Teamtyp | Startet ein Team und gibt es zurück, ohne Max zu überprüfen, wie Skriptaktion 18 | nativ | später |
 | 100038 | `DisbandTeam` | — | `other` Team | Zerstört das Team, zeichnet das Ergebnis des KI-Auslösers auf und gibt seine Mitglieder frei | keine | später |
 | 100039 | `AddTeamMember` | Objekt | `other` Team | Tritt einem Team bei, das einer Zulassungskontrolle unterliegt | keine | später |
 | 100040 | `RemoveTeamMember` | Objekt | — | Verlässt das aktuelle Team | keine | später |

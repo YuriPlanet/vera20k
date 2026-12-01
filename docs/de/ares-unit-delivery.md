@@ -48,7 +48,7 @@ Die Implementierung nutzt die vorhandenen Status- und Lebenszyklusbesitzer von V
 
 ## Persistenz- und Kompatibilitätsgrenzen
 
-Die private ausstehende Warteschlange und das Flag pro Gebäude werden gespeichert und gehasht. Leere Warteschlangen/Standardflags fügen keine Bestands-Hash-Eingabe hinzu. Aufgelöste Erweiterungseinstellungen werden in den Regel-Hash eingetragen. Die geänderten Positionsregeln, Simulations- und Entitätsdatensätze ändern die Speicherlayout-ID, sodass ältere Speicherungen abgelehnt werden.
+Die private ausstehende Warteschlange und das Flag pro Gebäude werden gespeichert und gehasht. Leere Warteschlangen/Standardflags fügen keine Retail--Hash-Eingabe hinzu. Aufgelöste Erweiterungseinstellungen werden in den Regel-Hash eingetragen. Die geänderten Positionsregeln, Simulations- und Entitätsdatensätze ändern die Speicherlayout-ID, sodass ältere Speicherungen abgelehnt werden.
 
 Leere Nutzlasten, ungültige Ziele, fehlende Besitzer und nicht unterstützte Ladungsentladung verweigern die Ladung oder Effekte. Der Typ bleibt auch dann ein Klick, wenn PreClick oder PostClick erstellt wird. Fehlende/benutzerdefinierte Aktionen werden für die Cameo-Zulassung einmal auf ParaDrop normalisiert. Der Cursor ist der SWTypeExt `Cursor` des behandelten Typs (standardmäßig Angriff, da `SW_UnitDelivery::Initialize` keinen setzt) und `NoCursor` (nicht zulässig); siehe [ares-cursors.md](ares-cursors.md). Explizite andere Aktionen behalten ihre normale Bedeutung. Erweiterungsbezeichner können nicht in die Standard-EVA-Tabelle aufgenommen werden oder als nativer PreDependent-Typ dienen.
 

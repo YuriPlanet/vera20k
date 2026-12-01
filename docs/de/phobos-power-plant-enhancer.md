@@ -26,7 +26,7 @@ ShowPowerPlantEnhancerRange=true
 ShowPowerPlantEnhancerRange=false
 ```
 
-Ein Gebäude ist ein Enhancer, wenn seine Liste nicht leer ist und `Amount` nicht 0 oder `Factor` nicht 1 ist. Der `BuildingClass_GetPowerOutput_Enhancer`-Hook von Phobos (`0x44E826`) ersetzt die Bestandsausgabesumme:
+Ein Gebäude ist ein Enhancer, wenn seine Liste nicht leer ist und `Amount` nicht 0 oder `Factor` nicht 1 ist. Der `BuildingClass_GetPowerOutput_Enhancer`-Hook von Phobos (`0x44E826`) ersetzt die Retail-ausgabesumme:
 
 - eine Anlage ohne Strom (`HasPower`) oder unter EMP gibt 0 aus;
 - Jeder der Verstärker des Besitzers, der aktiv und mit Strom versorgt ist, benennt den Typ der Anlage (oder eines installierten Upgrades), liegt innerhalb von `Range` der Anlage um `ObjectClass::Distance_To` (`0x5F6440`, planar, abzüglich des Fundaments der Anlage) und liegt unter `MaxCount` seines Typs, multipliziert `Factor` und fügt `Amount` (`BuildingTypeExt::GetEnhancedPower`) hinzu;

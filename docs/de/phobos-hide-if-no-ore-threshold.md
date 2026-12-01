@@ -24,4 +24,6 @@ HideIfNoOre.Threshold=0            ; integer
 
 Da `Get_Tiberium_Value` gleich `TiberiumClass::Value * (OverlayData + 1)` ist, handelt es sich bei dem Schwellenwert um einen Kreditwert und nicht um eine Dichte: Beim Retail `Riparius Value=25` verbirgt ein Schwellenwert von `60` die Animation über Dichte 0 und 1 (25 und 50) und sorgt dafür, dass sie ab Dichte 2 (75) aufwärts zieht. Das ist die Verwendung des Tags „Verstecken, bis das Erz weit genug entfernt ist“. Ein benutzerdefinierter Typ mit einem negativen `Value=` wird bei jeder Dichte ausgeblendet, da sein Zellenwert dann immer auf oder unter dem Schwellenwert liegt.
 
+## Residuals
+
 Diese Funktion lädt keine Phobos-DLLs und stellt keine vollständige Mod-Kompatibilität her.

@@ -39,4 +39,6 @@ drawing from density 2 (75) up. That is the "hide until the ore is far enough
 along" use the tag exists for. A custom type with a negative `Value=` hides at
 every density, since its cell value is then always at or below the threshold.
 
+## Residuals
+
 This feature does not load Phobos DLLs or establish complete mod compatibility.

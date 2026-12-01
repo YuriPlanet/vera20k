@@ -15,13 +15,13 @@ Erstellen Sie mit `--features phobos`, um den Platzhalter zu ersetzen, den die S
 MissingCameo=XXICON.SHP       ; filename, including the .shp or .pcx extension
 ```
 
-Der Standardwert ist der Bestand `XXICON.SHP`, den das Spiel für einen Typ lädt, dessen eigener Cameo nicht geladen wird. `none` oder `<none>` löscht den Namen, wodurch die Bestandsdatei verbleibt. Die beiden Haken von Phobos entscheiden dann anhand des kleingeschriebenen Namens:
+Der Standardwert ist der Retail `XXICON.SHP`, den das Spiel für einen Typ lädt, dessen eigener Cameo nicht geladen wird. `none` oder `<none>` löscht den Namen, wodurch die Retail-datei verbleibt. Die beiden Haken von Phobos entscheiden dann anhand des kleingeschriebenen Namens:
 
 | Name | Pfad |
 | --- | --- |
 | nicht `XXICON.SHP`, enthält `.shp` | Das konfigurierte SHP ersetzt das geladene `XXICON.SHP`-Handle, wenn diese Datei geladen wird (`Replace_XXICON_With_New`: `0x715A4D`, `0x716D13`, `0x6CEE31`, `0x6CE8AA`) |
-| enthält `.pcx` | über den Bestand `XXICON.SHP`, `StripClass_Draw_DrawMissing` (`0x6A99F3`) spaltet den PCX in die 60x48-Zelle, wenn dieser PCX geladen wird |
-| irgendetwas anderes oder eine Datei, die nicht geladen wird | der Bestand `XXICON.SHP` |
+| enthält `.pcx` | über den Retail `XXICON.SHP`, `StripClass_Draw_DrawMissing` (`0x6A99F3`) spaltet den PCX in die 60x48-Zelle, wenn dieser PCX geladen wird |
+| irgendetwas anderes oder eine Datei, die nicht geladen wird | der Retail `XXICON.SHP` |
 
 Der PCX-Arm wird über den Schaftgriff gezogen, sodass zum Laden `XXICON.SHP` erforderlich ist. Ohne sie zeichnet der Typ nichts. Ein Name, der beide Erweiterungen trägt, versucht es zuerst mit dem `.shp`-Arm und dann mit dem `.pcx`-Arm.
 

@@ -61,4 +61,6 @@ RadHasInvoker=false                ; boolean
 
 `RadSiteWarhead.Detonate` 将站点的足部伤害转化为弹头在目标处爆炸，而不是直接 `ReceiveDamage` 呼叫，因此弹头自己的 `CellSpread`、诗句和效果适用于受害者周围。 `RadSiteWarhead.Detonate.Full`选择`WarheadTypeExt::DetonateAt`形式，然后运行普通的爆炸动画和闪光；如果没有它，站点将进行`DamageAreaWithTarget` 进行的裸露区域调用。弹头无法解析的站点不会造成任何形式的伤害，就像本地人的弹头缺失跳跃一样。
 
+## Residuals
+
 建筑辐射目前采用中性直接接收器。此功能不会加载 Phobos DLL 或建立完整的 mod 兼容性。

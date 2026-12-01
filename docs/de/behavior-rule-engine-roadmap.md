@@ -20,7 +20,7 @@ Im aktuellen `main` befindet sich der zugehörige Code an zwei Stellen: Phobos `
 
 1. **In jeden Build kompiliert, durch Daten aktiviert** Der gesamte Engine-Code befindet sich im Standard-Build (einschließlich Release und Wasm) ohne `cfg(feature = "...")` Gating. Während des Ladens von Regeln und Karten zeichnet `RuleSet::vera_behaviors()` auf, ob ein `[VeraBehaviors]`-, `[VeraRules]`- oder `Vera.*=`-Schlüssel vorhanden war (nach [phobos_switch.rs](../../src/rules/phobos_switch.rs) und [ares_switch.rs](../../src/rules/ares_switch.rs)) und berücksichtigt außerdem Regelpakete, die über `MatchSpec` / `RulePolicy` ([Mode Rework Plan](../zh-CN/mode-core-plan.md)) aktiviert wurden. Die drei Standardvoreinstellungen (`stock_campaign`, `stock_multiplayer`, `stock_cooperative`) und Retail-Karten ohne diese Tasten lassen den Schalter ausgeschaltet, Simulationsschleifen überspringen die Engine vollständig, der Speicheraufwand ist Null und `state_hash()` ändert sich nicht.
 2. **Eine Laufzeit für Einheitenverhalten und Phobos `[AttachEffectTypes]`** Ein Regelgrenzen-Compiler `rules::phobos_ae_compiler` übersetzt Phobos `[AttachEffectTypes]`, Einheit `AttachEffect.*` und Waffen-Gating-Schlüssel in die gleichen internen Definitionen. Sobald vorhandene Phobos AE-Tests mit den alten Ergebnissen auf der neuen Engine übereinstimmen, werden die doppelte Laufzeit der `6,087`-Zeile in [sim/attach_effect.rs](../../src/sim/attach_effect.rs) und das AE-`#[cfg(feature = "phobos")]`-Gate entfernt, sodass ein Eigentümer im Repo verbleibt.
-3. **Bestandskartenauslöser beibehalten, drei Berührungspunkte überbrücken** [trigger_runtime.rs](../../src/sim/trigger_runtime.rs) reproduziert viele Macken der `gamemd.exe` (`strtok` Tokenisierung, zerstörte Objekte werden nicht dekrementiert `Tag.refs`, gemeinsame `TEvent+54` Weiterleitung, vorangestellte Ereignislisten). Es bleibt für die Kompatibilität von Retail-Kampagnen und Scharmützeln bestehen und teilt nur drei enge Berührungspunkte mit der neuen Engine: gemeinsame Emissionspunkte für Simulationsereignisse, gemeinsame globale/lokale Szenariovariablen und Aktionsaufrufe in den beiden Systemen.
+3. **Retail-kartenauslöser beibehalten, drei Berührungspunkte überbrücken** [trigger_runtime.rs](../../src/sim/trigger_runtime.rs) reproduziert viele Macken der `gamemd.exe` (`strtok` Tokenisierung, zerstörte Objekte werden nicht dekrementiert `Tag.refs`, gemeinsame `TEvent+54` Weiterleitung, vorangestellte Ereignislisten). Es bleibt für die Kompatibilität von Retail-Kampagnen und Scharmützeln bestehen und teilt nur drei enge Berührungspunkte mit der neuen Engine: gemeinsame Emissionspunkte für Simulationsereignisse, gemeinsame globale/lokale Szenariovariablen und Aktionsaufrufe in den beiden Systemen.
 
 ### 1.2 Platzierung der Kistenebene
 
@@ -78,7 +78,7 @@ Regeln und Verhaltensweisen können über `HostScope` an jeden von fünf Hosttyp
 * **`World`**: einzelner szenarioweiter Host für verstrichene Zeit, globale Variablen, Timer und Spielergebnisse.
 * **`House(HouseId)`**: Host auf Fraktionsebene für Credits, Leistungsstatus, Technologiestatus und Superwaffen-Events.
 * **`Spatial(SpatialRegionId)`**: Kartengeometrie-Host, der einzelne Zellen, horizontale/vertikale Triggerlinien, Zellsätze/Rechtecke und Wegpunktradien unterstützt, verbunden mit [occupancy.rs](../../src/sim/occupancy.rs) Bewegung und Brückenzustandsänderungen.
-* **`Group(GroupId, AggregatePolicy)`**: fasst mehrere Akteure, Teams oder räumliche Regionen unter einer Regel unter Verwendung von drei Auslöserrichtlinien zusammen (für Bestand `Tag.repeat = 0 / 1 / 2`):
+* **`Group(GroupId, AggregatePolicy)`**: fasst mehrere Akteure, Teams oder räumliche Regionen unter einer Regel unter Verwendung von drei Auslöserrichtlinien zusammen (für Retail `Tag.repeat = 0 / 1 / 2`):
   * `AnyOnce`: Wird einmal ausgelöst, wenn ein Mitglied auslöst, trennt dann alle Mitglieder und geht in den Ruhestand.
   * `AllOnce { initial_refs }`: Jedes zufriedene Mitglied trennt die verbleibende Anzahl und verringert sie. Die Regelaktionen werden nur ausgeführt, wenn das letzte aktive Mitglied fertig ist.
   * `EachRepeat`: Wird jedes Mal unabhängig ausgelöst, wenn ein Mitglied auslöst.
@@ -195,7 +195,7 @@ Um zu vermeiden, dass in jedem Frame 20.000 Entitäten gescannt werden, abonnier
 | Flächenscan | `SearchArea` | Scannt Zellen, Einheiten oder Projektile innerhalb des Radius/der Form und wendet untergeordnete Effekte an. Muss [occupancy.rs](../../src/sim/occupancy.rs) räumliche Buckets abfragen, anstatt alle Entitäten zu scannen |
 | Eigentum & Fracht | `TechModifier`, `TransferOwnership`, `ClearMindControl`, `AmmoModifier`, `PassengerModifier` | `TechModifier` passt die Hausvoraussetzungen an; `TransferOwnership` verwaltet explizit die Verhaltenseigentümerschaft über `KeepInvoker`, `RetargetNewOwner` oder `TransferOnlyIfMarked`; `ClearMindControl` stellt das ursprüngliche Haus wieder her; `AmmoModifier` und `PassengerModifier` aktualisieren Munition/Fracht und geben Ereignisse aus |
 | Audio | `PlayAudio` | zu ändern |
-| Szenario & Brücke | `EnableRule`, `DisableRule`, `ForceRule`, `AttachToGroup`, `DetachFromGroup`, `DestroyGroup`, `SetVar`, `ControlTimer`, `SetDiplomacy`, `SpawnTeam`, `EndMatch`, `BridgeLegacyTrigger` | Steuert benannte Regeln und Gruppen, Variablen, Szenario-Timer, Hausallianzen, Team-Spawns, Spielergebnisse und Aufrufe in den Bestand [trigger_runtime.rs](../../src/sim/trigger_runtime.rs) |
+| Szenario & Brücke | `EnableRule`, `DisableRule`, `ForceRule`, `AttachToGroup`, `DetachFromGroup`, `DestroyGroup`, `SetVar`, `ControlTimer`, `SetDiplomacy`, `SpawnTeam`, `EndMatch`, `BridgeLegacyTrigger` | Steuert benannte Regeln und Gruppen, Variablen, Szenario-Timer, Hausallianzen, Team-Spawns, Spielergebnisse und Aufrufe in den Retail [trigger_runtime.rs](../../src/sim/trigger_runtime.rs) |
 
 #### B. Unterstützte Zustände (21 Zustände + `Mark`)
 
@@ -302,7 +302,7 @@ flowchart TD
 
 ### 4.1 Abschnitte und Anhangsschlüssel
 
-Das Laden der Konfiguration bewahrt den Bestand an `RULESMD.INI` → `LANGRULE.INI` → Modus-INI → Karten-INI-Layering und `[Child]:[Base]`-Vererbung und fügt sieben offene Katalogabschnitte hinzu, die über [ini_value.rs](../../src/rules/ini_value.rs) geparst werden (fehlende Schlüssel verwenden Konstruktorstandards; außerhalb des Bereichs liegende oder fehlerhafte Werte klemmen oder protokollieren eine Diagnose und überspringen sicher ohne `unwrap`):
+Das Laden der Konfiguration bewahrt den Retail an `RULESMD.INI` → `LANGRULE.INI` → Modus-INI → Karten-INI-Layering und `[Child]:[Base]`-Vererbung und fügt sieben offene Katalogabschnitte hinzu, die über [ini_value.rs](../../src/rules/ini_value.rs) geparst werden (fehlende Schlüssel verwenden Konstruktorstandards; außerhalb des Bereichs liegende oder fehlerhafte Werte klemmen oder protokollieren eine Diagnose und überspringen sicher ohne `unwrap`):
 
 * **Katalogabschnitte**: `[VeraBehaviors]`, `[VeraRules]`, `[VeraEffects]`, `[VeraConditions]`, `[VeraRecorders]`, `[VeraOperators]`, `[VeraButtons]`
 * **Anhangsschlüssel**: TechnoTypes `Vera.InitialBehaviors=`, `Vera.Rules=`, `Vera.ButtonSlots=`; Sprengkopftypen `Vera.AttachBehaviors=`, `Vera.RemoveByMark=`, `Vera.DetonateEffects=`; Waffentypen `Vera.FireConditions=`, `Vera.FireEffects=`, `Vera.SpawnFireEffects=`; Kartenausschnitte `[VeraMapRules]`, `[VeraGroups]`, `[VeraSpatialRegions]`
@@ -533,10 +533,10 @@ Paintball.Intensity=0.4
 
 `LaserTrail.Type` bleibt wie in [phobos-attach-effect.md](phobos-attach-effect.md) dokumentiert schreibgeschützt, bis ein Trail-Eigentümer vorhanden ist. Sobald alle bestehenden Phobos AE-Tests mit identischen Ergebnissen auf dem neuen Backend bestanden haben, entfernt ein einzelner PR die alte `sim/attach_effect.rs`-Laufzeitumgebung und hebt das `#[cfg(feature = "phobos")]`-Gate aus AE auf.
 
-### 5.2 Drei Brückenpunkte mit Bestand `TriggerRuntime`
+### 5.2 Drei Brückenpunkte mit Retail `TriggerRuntime`
 
 1. **Gemeinsame Emission von Simulationsereignissen**: Schadens-, Tötungs-, Zelleneintritts-, Produktions-, Gefangennahme- und Superwaffen-Hooks werden einmal in ihrem eigenen Modul emittiert; Welche Engine auch immer aktiviert ist, abonniert sie.
-2. **Gemeinsam genutzte Szenariovariablen**: `VarScope::Campaign(0..50)` und `VarScope::Match(0..100)` werden direkt auf `globals_set` und `locals_set` in [trigger_runtime.rs](../../src/sim/trigger_runtime.rs) abgebildet, sodass neue Regeln die Überwachung von Bestandskennzeichenänderungen über `OnVarChanged` ermöglichen.
+2. **Gemeinsam genutzte Szenariovariablen**: `VarScope::Campaign(0..50)` und `VarScope::Match(0..100)` werden direkt auf `globals_set` und `locals_set` in [trigger_runtime.rs](../../src/sim/trigger_runtime.rs) abgebildet, sodass neue Regeln die Überwachung von Retail-kennzeichenänderungen über `OnVarChanged` ermöglichen.
 3. **Gegenübereinstimmungen**: `BridgeLegacyTrigger` kann einen Originalauslöser aktivieren, deaktivieren oder erzwingen, und erweiterte Skriptaktionen können neue Verhaltensweisen oder Effekte auf Entitäten, Häuser oder Regionen anwenden.
 
 ### 5.3 Integration mit dem Mode Rework

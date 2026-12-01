@@ -10,7 +10,7 @@ lang: de
 
 Ein Spiel, das `ares.mix` ausliefert, liest diese Schlüssel in jedem Build ([Ares](ares.md)). Andere Spiele behalten ihr Drei-Seiten-Verhalten bei.
 
-`[Sides]` registriert bereits eine beliebige Anzahl von Nebenidentitäten; das `Side=` eines Landes wählt eines aus. Ares 3.0 fügt jeder zugewiesenen Seite ein `SideExt` hinzu. Für eine vierte oder spätere Seite fallen die Getter auf die alliierten Bestandswerte zurück, während die eigene Sektion einer Seite sie ersetzen kann:
+`[Sides]` registriert bereits eine beliebige Anzahl von Nebenidentitäten; das `Side=` eines Landes wählt eines aus. Ares 3.0 fügt jeder zugewiesenen Seite ein `SideExt` hinzu. Für eine vierte oder spätere Seite fallen die Getter auf die alliierten Retail-werte zurück, während die eigene Sektion einer Seite sie ersetzen kann:
 
 | Schlüssel | Standard auf der vierten Seite (Ares 3.0) | Verbraucher |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ Ein Spiel, das `ares.mix` ausliefert, liest diese Schlüssel in jedem Build ([Ar
 | `MultiplayerScore.Background` / `.Palette` | `MPASCRNL.SHP` + `MPASCRN.PAL`, `MPSSCRNL.SHP` + `MPSSCRN.PAL`, `MPYSCRNL.SHP` + `MPYSCRN.PAL` | Bildschirmkunst für die Skirmish-Partitur (`build_score_art`) |
 | `MultiplayerScore.Bars` | `mpascrnlbar~~.pcx` / `mpsscrnlbar~~.pcx` / `mpyscrnlbar~~.pcx` | die zehn Partiturbänder; das erste `~~` erhält die zweistellige Bandnummer |
 | `CampaignScore.UnderParTheme` / `.OverParTheme` | `SCORE` | Thema: Der Kampagnendialog `0x103` beginnt bei `WM_INIT`, ausgewählt durch denselben `0x6C9231` Vergleich wie die Rangfolgen |
-| `DialogBackground.Image` + `.Palette` | nicht gesetzt: der Bestand `PUDLGBGN/A/S/Y.SHP` mit `DIALOG(N/Y).PAL` daneben | Die drei Seitenschlitze des Shell-Dialogs Chrome |
+| `DialogBackground.Image` + `.Palette` | nicht gesetzt: der Retail `PUDLGBGN/A/S/Y.SHP` mit `DIALOG(N/Y).PAL` daneben | Die drei Seitenschlitze des Shell-Dialogs Chrome |
 | `MultiplayerScore.WinTheme` / `.LoseTheme` | `SCORE` | Thema: Der Scharmützel-Dialog `0x108` beginnt, ausgewählt auf der Flagge des lokalen Spielers `HouseClass+0x1F5` besiegt |
 | `MessageTextColor` | Laufzeit ColorScheme 21 (`[Colors]` Eintrag 10) | Map-Aktion 11 Nachricht |
 | `Sidebar.MixFileIndex` | 1 | Seitenleiste MIX |

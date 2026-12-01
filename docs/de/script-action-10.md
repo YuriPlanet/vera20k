@@ -40,7 +40,7 @@ Die folgenden Vergleiche beziehen sich auf den Spender-Snapshot, der zuerst für
 
 - Der ursprüngliche C#-Fortschrittsrückruf gab immer „Warten“ zurück. VERA behält stattdessen die gemeinsame native Bewegungsabschlussbedingung bei.
 - Der Spender vergleicht die genaue quadrierte Distanz. VERA verwendet seinen nativen numerischen Längenbesitzer wieder, einschließlich Bindungen ganzer Leptonen.
-- Der Spender bittet den Teambesitzer um eine Allianz; der inspizierte einheimische Zweig fragt beim Haus des Kandidaten nach.
+- Der Spender bittet den Teambesitzer um eine Allianz; der inspizierte native Zweig fragt beim Haus des Kandidaten nach.
 - Der generische Busy-Task-Schutz und der Befehlsdeduplizierung des Spenders werden nicht über die bestehenden Missions-/Navigationsrichtlinien des Hosts kopiert. Bewegungsläufe vor dem separaten, bewachten, angriffsspiegelnden Pass.
 
 Es gibt keinen neuen beibehaltenen Status, RNG-Stream, Timer, Serialisierungsfeld oder Speicherversion. Die Auswahl wird anhand bestehender maßgeblicher Einheiten und Mitgliedschaften neu berechnet. Zentrum, Fokus, Befehle und Röhrenstatus verwenden ihre aktuellen Speichereigentümer. Kandidatenscans verwenden den vorhandenen Kategoriespalten-Iterator, keine neue Weltkopie oder einen Kandidaten-Cache pro Team. Hierbei handelt es sich nicht um einen Leistungsanspruch von 20.000 Einheiten.

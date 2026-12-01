@@ -247,7 +247,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
-| `44E2B0` | BuildingClass_Mi_Unload_LargeGap | `1004D1B0` | portiert: die int Radien (`toggle_gap_supercharge`). Ares agiert nur, wenn sich die Ladung ändert, daher überspringt es das Entfernen des Bestands und das erneute Hinzufügen von Leergut für einen ungeladenen Generator, der nicht betriebsbereit ist (`0x44E30E..0x44E326`): Äquivalent: Die Betriebskante (`0x454B91..0x454BEB`, Ares `0x454BDC`) entfernt eine Lücke, die der laufende Client bis zum Ende dieses Updates in beiden Richtungen hat, und das Hinzufügen von Beständen hinterlegt nichts, solange es nicht betriebsbereit ist |
+| `44E2B0` | BuildingClass_Mi_Unload_LargeGap | `1004D1B0` | portiert: die int Radien (`toggle_gap_supercharge`). Ares agiert nur, wenn sich die Ladung ändert, daher überspringt es das Entfernen des Retail- und das erneute Hinzufügen von Leergut für einen ungeladenen Generator, der nicht betriebsbereit ist (`0x44E30E..0x44E326`): Äquivalent: Die Betriebskante (`0x454B91..0x454BEB`, Ares `0x454BDC`) entfernt eine Lücke, die der laufende Client bis zum Ende dieses Updates in beiden Richtungen hat, und das Hinzufügen von Beständen hinterlegt nichts, solange es nicht betriebsbereit ist |
 | `454BDC` | BuildingClass_UpdatePowered_LargeGap | `1004D250` | portiert: int GapRadiusInCells |
 | `4566D5` | BuildingClass_GetRangeOfRadial_LargeGap | `1004D170` | portiert: int radius in GetSensorRange |
 | `65731F` | RadarClass_UpdateMinimap_Lock | `1004D2C0` | nicht anwendbar: Radaroberflächensperre (DirectDraw-Leistung) |

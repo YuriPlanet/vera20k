@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第五轮术语：德语 30 篇（`einheimisch`→`native`、`Bestand`→`Retail`、`Phobos-Bau`→`Phobos-Build`），中文 3 篇（`校验和和`→`校验和与`）；四篇 Phobos 长页补齐 `## Residuals`。
 - 第四轮术语：中文 58 篇（`密钥`→`键`、`释放构建`→`发布构建`），德语 `Retail-Schecks`→`Retail-Prüfungen`。
 - GUI 设计文档代码块：英文页与德文页共 101 行中文注释改写为英文／德文。
 - 第二轮术语：德语 136 处（`Stock`／`Aktien`→`Original`、`Cameo-Auftritt`→`Cameo`、`Einheimische`→`Native`），中文 349 篇（`房屋`／`房子`／`众议院`→`阵营`、`单元`→`单位`、`细胞`→`单元格`、`院子`／`施工场`→`建造场`）。
@@ -49,7 +50,7 @@
 
 以下问题不是单篇偶发，而是批量出现在译文里，修一处不如改生成流程：
 
-状态：1、2、3、8、11、12、13、14、15、16、17、18、19 已修；4、5、7、10 部分修复；6 保留；9 口径已定，代码迁移待办。
+状态：1、2、3、8、10、11、12、13、14、15、16、17、18、19 已修；4、5、7 部分修复；6 保留；9 口径已定，代码迁移待办。
 
 1. **零宽字符污染**：0 个文件共 0 个 `U+200B/200C/200D/FEFF`，典型是德文 „Alias“ 后成对插入（`de/phobos-locomotor-aliases.md` 一篇 8 个）。渲染无影响，但破坏按字节比对、全文搜索与 diff。
 2. **锚点失效**：0 个文件共 0 处 `x.md#frag` 指向译文中已不存在的英文锚点（译文标题被翻译后 slug 变了）。少数页手动补了 `<a id="…">`（如 `virtual-call-references`），多数没补，`#the-phobos-switch`、`#cross-extension-compatibility`、`#room-list-summaries` 全部落在页首。
@@ -3914,7 +3915,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 需复核：
   - 结构差异 · 行内代码 · L3
   - 结构差异 · 链接 · L5
-  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Image`、`Panel`
+  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Panel`、`Image`
   - 译文缺少源文链接目标：../src/ui/veraui_default.ini、examples/veraui.ini
   - 5 段疑似残留英文正文：| `Money` | The money number. Its `X` is measured from the middle of the plate | `Credits` | 0, 2 | 
 - 说明：
@@ -5183,10 +5184,9 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 
 - 标题：Optionale benutzerdefinierte Phobos-Strahlungsarten
 - 源文：`docs/phobos-custom-radiation.md`
-- 需复核：
-  - 标题层级不同：源文 2 个，译文 1 个
 - 说明：
   - 机器译；语义未逐句人工确认
+  - 标题与源文相同（可能是术语/专名）：residuals
 - 人工阅读发现：
   - 阅读：德文译文，6,738 字节 / 64 行；1 个标题（H1，全页无 `##` 小节）、16 段正文（+1 段声明）、0 表格、0 链接、46 处行内代码、1 个 `ini` 代码块。全文逐句读完，含 43 行的大代码块逐行比对。
   - 第 11 行又是残句：„Erstellen Sie mit `--features phobos`, um `[RadiationTypes]` zu registrieren, **binden Sie** … **und lesen Sie** …“（`um … zu` 从句内塞两个祈使句）。
@@ -5226,10 +5226,10 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/phobos-custom-radiation.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 标题层级不同：源文 2 个，译文 1 个
   - 译文缺少行内代码：`min(level, remaining share of RadLevelMa`
 - 说明：
   - 机器译；语义未逐句人工确认
+  - 标题与源文相同（可能是术语/专名）：residuals
 - 人工阅读发现：
   - 阅读：中文译文，5,666 字节 / 64 行；1 个标题（H1，无 `##` 小节）、16 段正文（+1 段声明）、0 表格、0 链接、**45 处行内代码**（英文 46，见下）、1 个代码块。全文逐句读完。
   - **结构缺漏（唯一一处行内代码丢失）**：英文第 60 行 `each type's sites apply `min(level, remaining share of RadLevelMax) x RadLevelFactor` through the type's own `RadSiteWarhead`` 在中文第 52 行变成 „每种类型的位点通过**输入**自己的`RadSiteWarhead`“ —— 公式整段消失、动词 apply 变成“输入”，句子失去全部数值信息。
@@ -5484,6 +5484,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/phobos-hide-if-no-ore-threshold.md`
 - 说明：
   - 机器译；语义未逐句人工确认
+  - 标题与源文相同（可能是术语/专名）：residuals
 - 人工阅读发现：
   - 阅读：德文译文，2,339 字节 / 27 行；1 个标题（H1，无 `##` 小节）、9 段正文（+1 段声明）、0 表格、0 链接、23 处行内代码、1 个 `ini` 代码块。全文逐句读完。
   - 标题 „Optionales Ausblenden der Phobos-**Erz-Stage**-Animation“ 把 `ore-stage animation` 半译半留（Stage 未译）；正文未再出现该词。
@@ -5515,6 +5516,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/phobos-hide-if-no-ore-threshold.md`
 - 说明：
   - 机器译；语义未逐句人工确认
+  - 标题与源文相同（可能是术语/专名）：residuals
 - 人工阅读发现：
   - 阅读：中文译文，1,958 字节 / 27 行；1 个标题（H1，无 `##` 小节）、9 段正文（+1 段声明）、0 表格、0 链接、23 处行内代码、1 个 `ini` 代码块。全文逐句读完。
   - 第 21 行 „将**密钥**读取为构造函数默认值 0 的 `Valueable<int>`“（key→密钥）。
@@ -7932,7 +7934,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：泰伯利亚太阳冰
 - 源文：`docs/ts-ice.md`
 - 需复核：
-  - 译文缺少行内代码：`0x506EB7..0x506F6B`、`0x651890..0x651975`、`0x520870`、`0x520EB0`、`0x520670`
+  - 译文缺少行内代码：`0x506EB7..0x506F6B`、`0x651890..0x651975`、`0x520870`、`0x520EB0`、`0x520D20`
   - 译文缺少源文链接目标：../LEGAL.md#game-files、../Terrain/vera_ice.mix、../Terrain/vera_ice_tiles.ini、../maps/Arctic_Circle_16_Ice_Passages.map、../src/map/bundled/vera-ice-lake.map
   - 正文段落数量差异：源文 21，译文 11
 - 说明：

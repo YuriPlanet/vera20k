@@ -74,7 +74,7 @@ Unterstützte Erweiterungen:
 
 ## Originalprojekt und Autoren
 
-VERA20K implementiert das Verhalten in Rust. Es lädt weder `Phobos.dll` noch importiert es den Phobos C++-Quellcode und verteilt keine Phobos-Binärdateien weiter. Die auf diesen Seiten zitierten einheimischen Identitäten sind die auf jeder Seite genannten Phobos-Quellen.
+VERA20K implementiert das Verhalten in Rust. Es lädt weder `Phobos.dll` noch importiert es den Phobos C++-Quellcode und verteilt keine Phobos-Binärdateien weiter. Die auf diesen Seiten zitierten nativen Identitäten sind die auf jeder Seite genannten Phobos-Quellen.
 
 Dieses Produkt enthält von den Phobos-Entwicklern entwickelte Software.
 

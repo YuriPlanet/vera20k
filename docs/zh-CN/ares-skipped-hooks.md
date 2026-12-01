@@ -159,7 +159,7 @@ Ares 在 gamemd 的保存流之后写入自己的数据，将其读回，用 mod
 | `0x559F31` | `1006AE70` | LoadOptionsClass_GetFileInfo | `Misc/Savegame.cpp` |
 | `0x67CEFE` | `1006ADF0` | Game_Save_FixLog | `Misc/Savegame.cpp` |
 
-## 校验和和同步日志（不适用）
+## 校验和与同步日志（不适用）
 
 Ares 取代了 gamemd 的 Checksummer 加法器，在网络游戏启动时记录 INI 校验和，并在不同步时写入自己的同步日志。 VERA20K 在对等体之间比较其自己的世界哈希和规则摘要，并且从不使用 gamemd 的校验和。
 

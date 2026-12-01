@@ -187,7 +187,7 @@ Primary=EMPulseShell
 
 - Einführung von `Type=DropPod`: siehe Teil 5.
 - Eine EMP-Kanone, deren Waffe 0 `IsLaser=` ist, zielt mit ihrem Lauf auf den Laserarm von vt+0x2C8 (`0x0043E968`); VERA nutzt den EMP-Arm. Wenn kein Lichtbogen die Zelle erreicht, nimmt der Vorratszylinder ein nicht initialisiertes Wort an; VERAs Lauf gilt als gezielt.
-- Eine Kanone ohne Waffe 0 bringt das Standardspiel zum Absturz (`0x0043E95A`); VERA parkt es. Ein nicht vorhandener Bestand `PULSBALL` wird außerhalb des zulässigen Bereichs gelesen; VERA zeigt nichts. Eine Standardwaffe ohne `Report=` dividiert durch Null; VERA spielt nichts (wie Ares' Hook 44D4CA).
+- Eine Kanone ohne Waffe 0 bringt das Standardspiel zum Absturz (`0x0043E95A`); VERA parkt es. Ein nicht vorhandener Retail `PULSBALL` wird außerhalb des zulässigen Bereichs gelesen; VERA zeigt nichts. Eine Standardwaffe ohne `Report=` dividiert durch Null; VERA spielt nichts (wie Ares' Hook 44D4CA).
 - Der Turmdrehpunkt einer besetzten Kanone nimmt die unbesetzten Arme mit: Der Hafen des Insassen wird nicht gelesen.
 - Die Fasssätze des Bauherrn (`0x0043BA5E`, `0x0043BACB`) sind nicht portiert; das Fass beginnt dort, wo Unlimbo es verlässt.
 - Eine TargetSelf-Detonation, die während des Spaziergangs eines der Gebäude des Hauses entfernt, überspringt das nächste Gebäude in Native (der Vektor verschiebt sich); VERA lässt es nicht aus.
