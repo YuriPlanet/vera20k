@@ -1274,7 +1274,7 @@ pub(crate) mod tests {
         )
         .expect("valid crate fixture")
     }
-    fn place_crate(
+    pub(crate) fn place_crate(
         sim: &mut Simulation,
         rules: &RuleSet,
         registry: &OverlayTypeRegistry,

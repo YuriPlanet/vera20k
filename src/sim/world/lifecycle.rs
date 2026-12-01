@@ -620,11 +620,9 @@ impl ObjectPlacementScope {
         self.depth = self.depth.wrapping_sub(1);
     }
 
-    /// Crate validation `0x004A18F0` saves the dword, clears it at
-    /// `0x004A190B`, and restores it on both success (`0x004A1A7D`) and
-    /// refusal (`0x004A1A8E`): its callbacks use ordinary admission even
-    /// inside an initial-object scope. Callers: crate pickup and the wall
-    /// autofill.
+    /// Clear the scope until [`Self::resume`] puts it back, so what runs in
+    /// between uses ordinary admission even inside an initial-object scope.
+    /// Each caller cites the native save, clear and restore it follows.
     pub(crate) fn suspend(&mut self) -> SuspendedPlacementScope {
         SuspendedPlacementScope(std::mem::take(&mut self.depth))
     }

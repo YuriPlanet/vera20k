@@ -310,6 +310,13 @@ impl Simulation {
             self.substrate.call_follow_ups.is_empty(),
             "a call's follow-up was left between frames"
         );
+        // Nor a placement scope a step opened (`0xA8E7AC` is balanced
+        // around every native bracket).
+        debug_assert_eq!(
+            self.object_placement_scope.depth(),
+            0,
+            "a placement scope was left open between frames"
+        );
         // The disabled path reads no clock and does not construct a ledger.
         let mut frame_clock = self
             .frame_profiling
