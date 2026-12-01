@@ -39,6 +39,9 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::announce_building_capture;
 use crate::sim::world::control_scope_for_source;
@@ -69,94 +72,94 @@ impl RaidState {
     }
 }
 
-impl Simulation {
-    /// `InfantryClass_GarrisonBuilding_OccupierEntered @ 10017240` (hook
-    /// `0x0052297F`, after the occupier joins the list, before the threat
-    /// refresh): an occupier of `occupier_owner` entering a building of
-    /// another house that is not already raided raids it, unless it is a
-    /// civilian building (TechLevel -1) of a `MultiplayPassive=` house, which
-    /// the original garrison reconciliation takes over. The building then
-    /// changes to the occupier's house with the capture announcement
-    /// (`SetOwningHouse(owner, true)`): the announcement here, the change
-    /// left for the world caller ([`CallFollowUp::ChangeOwner`]).
-    pub(crate) fn ares_occupier_entered(
-        &mut self,
-        building_id: u64,
-        occupier_owner: InternedId,
-        rules: &RuleSet,
-    ) {
-        let Some(building) = self.substrate.entities.get(building_id) else {
-            return;
-        };
-        let owner = building.owner();
-        if owner == occupier_owner || building.seldom.ares.ares_raid.raided() {
-            return;
-        }
-        let Some(object) = self.object_type(building.type_ref(), rules) else {
-            return;
-        };
-        let civilian = self.object_tech_level(object) == -1
-            && self
-                .houses
-                .get(&owner)
-                .is_some_and(|house| house.multiplay_passive());
-        if civilian {
-            return;
-        }
-        if let Some(building) = self.substrate.entities.get_mut(building_id) {
-            building.seldom.ares.ares_raid.owner_before_raid = Some(owner);
-        }
-        announce_building_capture(
-            &self.substrate.entities,
-            &mut self.interner,
-            &self.session,
-            &mut self.sound_events,
-            &self.houses,
-            building_id,
-            occupier_owner,
-            rules,
-        );
-        self.substrate
-            .call_follow_ups
-            .push(CallFollowUp::ChangeOwner {
-                id: building_id,
-                owner: occupier_owner,
-            });
+/// `InfantryClass_GarrisonBuilding_OccupierEntered @ 10017240` (hook
+/// `0x0052297F`, after the occupier joins the list, before the threat
+/// refresh): an occupier of `occupier_owner` entering a building of
+/// another house that is not already raided raids it, unless it is a
+/// civilian building (TechLevel -1) of a `MultiplayPassive=` house, which
+/// the original garrison reconciliation takes over. The building then
+/// changes to the occupier's house with the capture announcement
+/// (`SetOwningHouse(owner, true)`): the announcement here, the change
+/// left for the world caller ([`CallFollowUp::ChangeOwner`]).
+pub(crate) fn ares_occupier_entered(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    session: &ScenarioSession,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    building_id: u64,
+    occupier_owner: InternedId,
+    rules: &RuleSet,
+) {
+    let Some(building) = entities.get(building_id) else {
+        return;
+    };
+    let owner = building.owner();
+    if owner == occupier_owner || building.seldom.ares.ares_raid.raided() {
+        return;
     }
-
-    /// `BuildingExt::ExtData::evalRaidStatus @ 100136C0`: an empty raided
-    /// building goes back to its house without an announcement
-    /// (`SetOwningHouse(owner, false)`), unless that house is defeated; it
-    /// is no longer raided either way. The owner change is left for the world
-    /// caller ([`CallFollowUp::ChangeOwner`]), so OwnerBeforeRaid is cleared
-    /// before it applies: nothing the change runs reads it (its readers are
-    /// the occupier's raid test above and the sell check, `10017200`), so
-    /// the order is invisible.
-    pub(crate) fn ares_eval_raid_status(&mut self, building_id: u64) {
-        let Some(building) = self.substrate.entities.get(building_id) else {
-            return;
-        };
-        let Some(owner) = building.seldom.ares.ares_raid.owner_before_raid else {
-            return;
-        };
-        if !building.passenger_role().occupants().is_empty() {
-            return;
-        }
-        if self
-            .houses
+    let Some(object) = interner.object_type(building.type_ref(), rules) else {
+        return;
+    };
+    let civilian = type_tech_levels.get(object) == -1
+        && houses
             .get(&owner)
-            .is_some_and(|house| !house.is_defeated())
-        {
-            self.substrate
-                .call_follow_ups
-                .push(CallFollowUp::ChangeOwner {
-                    id: building_id,
-                    owner,
-                });
-        }
-        if let Some(building) = self.substrate.entities.get_mut(building_id) {
-            building.seldom.ares.ares_raid.owner_before_raid = None;
-        }
+            .is_some_and(|house| house.multiplay_passive());
+    if civilian {
+        return;
+    }
+    if let Some(building) = entities.get_mut(building_id) {
+        building.seldom.ares.ares_raid.owner_before_raid = Some(owner);
+    }
+    announce_building_capture(
+        &*entities,
+        &mut *interner,
+        session,
+        &mut *sounds,
+        houses,
+        building_id,
+        occupier_owner,
+        rules,
+    );
+    call_follow_ups.push(CallFollowUp::ChangeOwner {
+        id: building_id,
+        owner: occupier_owner,
+    });
+}
+
+/// `BuildingExt::ExtData::evalRaidStatus @ 100136C0`: an empty raided
+/// building goes back to its house without an announcement
+/// (`SetOwningHouse(owner, false)`), unless that house is defeated; it
+/// is no longer raided either way. The owner change is left for the world
+/// caller ([`CallFollowUp::ChangeOwner`]), so OwnerBeforeRaid is cleared
+/// before it applies: nothing the change runs reads it (its readers are
+/// the occupier's raid test above and the sell check, `10017200`), so
+/// the order is invisible.
+pub(crate) fn ares_eval_raid_status(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    houses: &Houses,
+    building_id: u64,
+) {
+    let Some(building) = entities.get(building_id) else {
+        return;
+    };
+    let Some(owner) = building.seldom.ares.ares_raid.owner_before_raid else {
+        return;
+    };
+    if !building.passenger_role().occupants().is_empty() {
+        return;
+    }
+    if houses.get(&owner).is_some_and(|house| !house.is_defeated()) {
+        call_follow_ups.push(CallFollowUp::ChangeOwner {
+            id: building_id,
+            owner,
+        });
+    }
+    if let Some(building) = entities.get_mut(building_id) {
+        building.seldom.ares.ares_raid.owner_before_raid = None;
     }
 }
 
@@ -278,7 +281,12 @@ impl Simulation {
                 .occupants_mut()
                 .repair_fire_index();
         }
-        self.ares_eval_raid_status(source_id);
+        ares_eval_raid_status(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.houses,
+            source_id,
+        );
         self.apply_call_follow_ups(rules, effects);
         true
     }

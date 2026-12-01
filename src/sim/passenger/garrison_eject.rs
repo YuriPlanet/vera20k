@@ -15,6 +15,7 @@ use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_garrison::ares_eval_raid_status;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -522,7 +523,12 @@ pub(crate) fn kill_building_occupants(
                 // Ares 3.0 100136C0 (hook 0x4586CA): evalRaidStatus; the
                 // vector still holds every occupant here, so it returns
                 // nothing yet.
-                sim.ares_eval_raid_status(building_id);
+                ares_eval_raid_status(
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.houses,
+                    building_id,
+                );
                 sim.apply_call_follow_ups(context.rules(), context.effects());
                 // Ares 3.0 1005C510 (hook 0x4586D6) books the occupant as
                 // killed by the assaulter, as it is UnInit next.
@@ -559,7 +565,12 @@ pub(crate) fn kill_building_occupants(
     }
     // Ares 3.0 100136C0 (hook 0x458729): an emptied raided building goes back.
     if ares {
-        sim.ares_eval_raid_status(building_id);
+        ares_eval_raid_status(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.houses,
+            building_id,
+        );
         sim.apply_call_follow_ups(context.rules(), context.effects());
     }
     refresh_spatial_threat(
@@ -629,7 +640,12 @@ pub(crate) fn sell_building_occupants(
     }
     // Ares 3.0 100136C0 (hook 0x4581CD): an emptied raided building goes back.
     if rules.ares_form() {
-        sim.ares_eval_raid_status(building_id);
+        ares_eval_raid_status(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.houses,
+            building_id,
+        );
         sim.apply_call_follow_ups(rules, frame_effects);
     }
 

@@ -126,6 +126,7 @@ mod ares_prism_forwarding;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::anim_owner_coords;
+use crate::sim::ares_transports::ares_kick_out_hospital_armory;
 use crate::sim::building_art::aim_building_turret_anim;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::set_building_anim_slot;
@@ -542,7 +543,13 @@ fn mission_unload(
     // 0x0044D8A1): a `Hospital=` or `Armory=` building kicks out its first
     // passenger (BuildingExt::KickOutHospitalArmory, `sim::ares_transports`).
     if rules.ares() {
-        sim.ares_kick_out_hospital_armory(id, rules);
+        ares_kick_out_hospital_armory(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            id,
+            rules,
+        );
         sim.apply_call_follow_ups(rules, &mut ctx.effects);
     }
     // Ares 3.0 100174A0 (hook 0x0044D8A7): a loaded tunnel entrance unloads

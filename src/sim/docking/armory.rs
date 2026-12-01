@@ -17,9 +17,11 @@
 //! explicit Ammo promotes exactly one soldier. `Ammo=0` promotes none.
 
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::MissionType;
-use crate::sim::world::{CallFollowUp, Simulation};
+use crate::sim::world::CallFollowUp;
+use crate::sim::world::CallFollowUps;
 use crate::util::native_x87::{
     MaskedX87Chop53 as X87, MaskedX87Ordering as Ordering, NativeF64Bits,
 };
@@ -55,9 +57,15 @@ fn spend_promotion(building: &mut GameEntity) {
 /// promoted and exits through the shared produced-object exit, and the
 /// Armory queues Guard. Both are left for the world caller, in that order
 /// ([`CallFollowUp::HospitalExit`], [`CallFollowUp::QueueMission`]).
-pub(super) fn mission_repair(sim: &mut Simulation, rules: &RuleSet, armory: u64) -> i32 {
-    let now = sim.session.binary_frame();
-    let Some(building) = sim.substrate.entities.get_mut(armory) else {
+pub(super) fn mission_repair(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    binary_frame: u32,
+    rules: &RuleSet,
+    armory: u64,
+) -> i32 {
+    let now = binary_frame;
+    let Some(building) = entities.get_mut(armory) else {
         return 1;
     };
     let state = building.mission.handler_state();
@@ -91,12 +99,11 @@ pub(super) fn mission_repair(sim: &mut Simulation, rules: &RuleSet, armory: u64)
     // is the shape the native Armory's shared exit uses. We deliberately do
     // not reproduce the retail "trainee sticks at the upper-left corner"
     // bug: a refused exit still leaves the promoted soldier removed.
-    let notes = &mut sim.substrate.call_follow_ups;
-    notes.push(CallFollowUp::HospitalExit {
+    call_follow_ups.push(CallFollowUp::HospitalExit {
         building: armory,
         promote: true,
     });
-    notes.push(CallFollowUp::QueueMission {
+    call_follow_ups.push(CallFollowUp::QueueMission {
         id: armory,
         mission: MissionType::Guard,
     });

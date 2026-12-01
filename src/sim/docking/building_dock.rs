@@ -1929,7 +1929,13 @@ pub(crate) fn mission_repair(
     // The Armory shares MissionRepairAndProduce's dispatch with Hospital and
     // the depots, but promotes its trainee instead of healing or refuelling.
     if object.armory() {
-        let delay = super::armory::mission_repair(sim, rules, depot);
+        let delay = super::armory::mission_repair(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            sim.session.binary_frame(),
+            rules,
+            depot,
+        );
         sim.apply_call_follow_ups(rules, frame_effects);
         return Some(delay);
     }

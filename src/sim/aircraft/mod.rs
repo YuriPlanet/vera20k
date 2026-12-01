@@ -53,13 +53,17 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::{MISSION_STUB_FRAMES, MissionId, MissionType};
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::aircraft_approach;
+use crate::sim::world::aircraft_approach_face;
 use crate::sim::world::aircraft_begin_attack;
+use crate::sim::world::aircraft_reengage;
+use crate::sim::world::aircraft_reengage_state;
 use crate::sim::world::damage_consequences::DamageCommitReceipt;
 use crate::sim::world::{FrameEffects, ObjectAiCtx, Simulation};
-use std::ops::ControlFlow;
 pub(crate) use airfield::aircraft_find_docking_bay;
 pub(crate) use airfield::aircraft_nearest_friendly_airfield_cell;
 pub(crate) use leave_map::aircraft_may_leave_map;
+use std::ops::ControlFlow;
 pub(crate) use trailer::emit_aircraft_trailer;
 
 /// Techno `+0x3D4` (VERA name; the native name is unconfirmed): the object
@@ -416,16 +420,59 @@ fn attack_visit(
     Some(match state {
         0 => aircraft_begin_attack(&sim.substrate.entities, &sim.terrain_objects, id),
         1 => {
-            let set = sim.aircraft_reengage(id, rules);
+            let set = aircraft_reengage(
+                sim.playfield_bounds(),
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                sim.resolved_terrain.as_ref(),
+                id,
+                rules,
+            );
             sim.apply_call_follow_ups(rules, frame_effects);
-            sim.aircraft_reengage_state(id, set, rules)
+            aircraft_reengage_state(
+                &sim.substrate.entities,
+                &mut sim.scenario_rng,
+                id,
+                set,
+                rules,
+            )
         }
         3 => {
-            let state = match sim.aircraft_approach(id, rules) {
+            let state = match aircraft_approach(
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.projectiles,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                id,
+                rules,
+            ) {
                 ControlFlow::Break(state) => state,
                 ControlFlow::Continue(target) => {
                     sim.apply_call_follow_ups(rules, frame_effects);
-                    let state = sim.aircraft_approach_face(id, target, rules);
+                    let state = aircraft_approach_face(
+                        &mut sim.substrate.entities,
+                        &mut sim.substrate.call_follow_ups,
+                        &sim.substrate.voxel_anims,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.projectiles,
+                        sim.resolved_terrain.as_ref(),
+                        sim.session.binary_frame(),
+                        id,
+                        target,
+                        rules,
+                    );
                     sim.apply_call_follow_ups(rules, frame_effects);
                     state
                 }
