@@ -2443,6 +2443,46 @@ mod tests {
     }
 
     #[test]
+    fn launcher_extensions_align_each_group_and_keep_dropdowns_clear() {
+        use LauncherComboId::{Ares, HdLook, Kratos, Npatch};
+
+        for (w, h) in [(800, 600), (1920, 1080)] {
+            let layout = LauncherOptionsLayout::responsive(w, h, Category::Extensions);
+            let [ares, kratos, npatch, hd] =
+                [Ares, Kratos, Npatch, HdLook].map(|id| layout.combo_rect(id).unwrap());
+            assert_eq!((ares.x, ares.w), (npatch.x, npatch.w));
+            assert_eq!((kratos.x, kratos.w), (hd.x, hd.w));
+            assert_eq!((ares.y, ares.w), (kratos.y, kratos.w));
+            assert!(ares.x + ares.w < kratos.x && ares.y + ares.h < npatch.y);
+            let checks = checkboxes(&layout);
+            assert_eq!(checks.len(), 4 + usize::from(cfg!(target_os = "android")));
+            for &(_, rect) in &checks {
+                assert_eq!((rect.x, rect.w), (hd.x, hd.w));
+                assert!(npatch.y <= rect.y && rect.y + rect.h < hd.y);
+            }
+
+            for (id, face) in [(Ares, ares), (Kratos, kratos), (Npatch, npatch), (HdLook, hd)] {
+                let mut dialog = state();
+                dialog.select_category(Category::Extensions);
+                dialog.values.hd_look_available = true;
+                dialog.shell_mouse_down(face.x + face.w / 2, face.y + face.h / 2, &layout);
+                let popup = dialog.shell_popup(&layout).unwrap();
+                assert_eq!(popup.combo, id);
+                assert!(popup.rect.y + popup.rect.h <= layout.status_help.y);
+                for (other, rect) in layout.settings() {
+                    if other != Setting::List(id) {
+                        assert!(disjoint(popup.rect, rect), "{id:?} dropdown overlaps {other:?}");
+                    }
+                }
+                let first = popup.row_rect(0);
+                dialog.shell_mouse_down(first.x + 2, first.y + 2, &layout);
+                assert!(dialog.shell_popup(&layout).is_none());
+                assert_eq!(dialog.drain_output().events.len(), 1);
+            }
+        }
+    }
+
+    #[test]
     fn launcher_subpages_show_previous_and_return_to_options() {
         let previous = LauncherButton::Category(Category::LauncherMain);
         for category in [
