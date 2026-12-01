@@ -18,7 +18,6 @@ use crate::map::tube_facts::{TubeFact, TubeId};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
-use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::cell_kernel;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::{DriveCoord, NavTargetRef, Position};
@@ -33,7 +32,6 @@ use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::ground_pose;
 use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::movement::track_path::assign_null_destination;
 use crate::sim::movement::walk_head::foot_force_immediate_destination;
 use crate::sim::movement::walk_path::walk_stop_moving;
 use crate::sim::occupancy::OccupancyGrid;
@@ -245,7 +243,10 @@ impl GameEntity {
 /// - at no tube (`0x0075B34A`, `0x0075B356`), clears the head word and
 ///   the Walk head (`0x0075B554..0x0075B57A`), then calls Walk's
 ///   Stop_Moving (ILocomotion `+0x48`, `0x0075B57D`) and the class
-///   setter's null destination (vt+0x480(NULL, 1), `0x0075B58C`).
+///   setter's null destination (vt+0x480(NULL, 1), `0x0075B58C`). Both are
+///   left for the world caller: the stop's notes, then the setter
+///   ([`crate::sim::world::CallFollowUp::NullDestination`]), which it
+///   applies right after this returns, in that order.
 ///
 /// Answers whether the word was a tube word; either arm ends the Process.
 pub(crate) fn walk_tube_head(
@@ -271,7 +272,6 @@ pub(crate) fn walk_tube_head(
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
     ares_firestorm: &FirestormHouses,
-    ares_tunnels: &AresTunnels,
     triggers: &TriggerRuntime,
     id: u64,
     rules: &RuleSet,
@@ -342,33 +342,10 @@ pub(crate) fn walk_tube_head(
         rules,
     );
     answer?;
-    assign_null_destination(
-        playfield_bounds,
-        playfield_size_height,
-        object_placement_scope_depth,
-        substrate,
-        interner,
-        terrain_objects,
-        session,
-        debug_tools,
-        rng,
-        fog,
-        alliances,
-        lifecycle_test_events,
-        sounds,
-        teams,
-        houses,
-        zone_grid_slot.as_ref(),
-        &*path_grid_slot,
-        &*resolved_terrain,
-        shared_cell_dummy,
-        overlay_grid.as_ref(),
-        ares_firestorm,
-        ares_tunnels,
-        triggers,
-        id,
-        rules,
-    );
+    //0x0075B58C: the class setter, left behind the stop's own notes (a Wasm
+    //DeployAllowed deploy), so its refusal gate (0x0051AA49) reads Doing
+    //after the deploy, as in gamemd.
+    substrate.call_follow_ups.null_destination(id);
     Ok(true)
 }
 

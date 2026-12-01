@@ -1687,7 +1687,7 @@ impl Simulation {
     /// in `change_owner_impl`; this consumer handles only the new-house tail:
     /// - `0x007014D5..0x0070151A`: `Assign_Target(0)` (`+0x3C8`),
     ///   `Assign_Destination(0, 1)` (`+0x480` at `0x007014E9`; a Drive/Ship
-    ///   Unit's is the Unit setter, [`Self::assign_null_destination`]), and
+    ///   Unit's is the Unit setter, [`assign_null_destination`](crate::sim::movement::track_path::assign_null_destination)), and
     ///   the ArchiveTarget (`+0x218`) cleared unless a Unit is deploying
     ///   (`0x00746DB0`, the `+0x6E1`/`+0x6E2` latches);
     /// - `0x00701524..0x0070156E`: `Queue_Mission(Guard, commence_now = 1)`

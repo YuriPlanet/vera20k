@@ -1644,7 +1644,8 @@ pub(super) fn scatter_blocked_track_cell(
 
 /// The same call with the deck flag read from `deck_cell` and the
 /// objects taken from `list_cell`, which only the chain arm separates
-/// (`0x004B1EC0..0x004B1F43`). The Scatters are made before this returns.
+/// (`0x004B1EC0..0x004B1F43`). Each Scatter is left for the world caller,
+/// which makes them right after this returns.
 pub(super) fn scatter_blocked_track_list(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,

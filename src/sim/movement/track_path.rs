@@ -969,7 +969,7 @@ impl Simulation {
     /// (vtables 0x7F5C70, 0x7EB058 and 0x7E22A4, whatever the locomotor) ends
     /// in Foot's null arm ([`crate::sim::movement::navcom::foot_null_destination`]) and so in its
     /// active locomotor's Stop_Moving:
-    /// - a Unit takes Unit 0x741970 ([`Self::set_unit_null_destination`]);
+    /// - a Unit takes Unit 0x741970 ([`set_unit_null_destination`](crate::sim::movement::track_path::set_unit_null_destination));
     /// - an Infantry takes Infantry 0x51AA40
     ///   ([`crate::sim::movement::infantry_scatter::set_infantry_null_destination`]), which may refuse a human
     ///   deploy action before any write;
@@ -1024,7 +1024,7 @@ impl Simulation {
 /// (vtables 0x7F5C70, 0x7EB058 and 0x7E22A4, whatever the locomotor) ends
 /// in Foot's null arm ([`crate::sim::movement::navcom::foot_null_destination`]) and so in its
 /// active locomotor's Stop_Moving:
-/// - a Unit takes Unit 0x741970 ([`Self::set_unit_null_destination`]);
+/// - a Unit takes Unit 0x741970 ([`set_unit_null_destination`](crate::sim::movement::track_path::set_unit_null_destination));
 /// - an Infantry takes Infantry 0x51AA40
 ///   ([`crate::sim::movement::infantry_scatter::set_infantry_null_destination`]), which may refuse a human
 ///   deploy action before any write;
@@ -2469,7 +2469,7 @@ pub(crate) fn unit_teleporter_arm(
 impl Simulation {
     /// Unit 0x741970(NULL, 1), the null destination of every Unit, as
     /// Find_Path's failure continuation (0x4D413A), the Process continuations
-    /// and [`Self::assign_null_destination`] call it.
+    /// and [`assign_null_destination`](crate::sim::movement::track_path::assign_null_destination) call it.
     /// - 0x741A80..0x741A9C: without a NavCom it returns before any write
     ///   unless the Techno+0x1F8 override is up; the call then clears it.
     /// - The WeaponsFactory arm ([`unit_factory_exit_arm`]): a Unit
@@ -2487,14 +2487,12 @@ impl Simulation {
     /// - The BalloonHover arm runs ahead of all of these
     ///   ([`Self::balloon_hover_keeps_nav_com`]).
     ///
-    /// What the Teleporter arm's and Foot's stops leave for the world (a
-    /// Jumpjet whose search fails destroys itself, Foot's null tail) is left
-    /// for the caller, which applies it right after this returns
-    /// ([`Self::apply_call_follow_ups`]). Sim-scale deviation (the stops,
-    /// [`crate::sim::world::CallFollowUp`]): gamemd applies the Teleporter
-    /// arm's inside its stop, before 0x741E88; here the rest of the setter
-    /// runs first. Only a teleporting Unit whose Jumpjet or Tunnel locomotor
-    /// is still active at its pad leaves one.
+    /// What Foot's stop leaves for the world (a Jumpjet whose search fails
+    /// destroys itself, Foot's null tail) is left for the caller, which
+    /// applies it right after this returns
+    /// ([`crate::sim::world::Simulation::apply_call_follow_ups`]). A NULL
+    /// destination gives the Teleporter arm no pad (`0x007424D7`), so the
+    /// arm's own stop does not run here.
     /// Returns whether Foot 0x4D94B0 ran.
     #[cfg(test)]
     pub(crate) fn set_unit_null_destination(&mut self, id: u64, rules: &RuleSet) -> bool {
@@ -2530,7 +2528,7 @@ impl Simulation {
 
 /// Unit 0x741970(NULL, 1), the null destination of every Unit, as
 /// Find_Path's failure continuation (0x4D413A), the Process continuations
-/// and [`Self::assign_null_destination`] call it.
+/// and [`assign_null_destination`](crate::sim::movement::track_path::assign_null_destination) call it.
 /// - 0x741A80..0x741A9C: without a NavCom it returns before any write
 ///   unless the Techno+0x1F8 override is up; the call then clears it.
 /// - The WeaponsFactory arm ([`unit_factory_exit_arm`]): a Unit
@@ -2548,14 +2546,12 @@ impl Simulation {
 /// - The BalloonHover arm runs ahead of all of these
 ///   ([`Self::balloon_hover_keeps_nav_com`]).
 ///
-/// What the Teleporter arm's and Foot's stops leave for the world (a
-/// Jumpjet whose search fails destroys itself, Foot's null tail) is left
-/// for the caller, which applies it right after this returns
-/// ([`Self::apply_call_follow_ups`]). Sim-scale deviation (the stops,
-/// [`crate::sim::world::CallFollowUp`]): gamemd applies the Teleporter
-/// arm's inside its stop, before 0x741E88; here the rest of the setter
-/// runs first. Only a teleporting Unit whose Jumpjet or Tunnel locomotor
-/// is still active at its pad leaves one.
+/// What Foot's stop leaves for the world (a Jumpjet whose search fails
+/// destroys itself, Foot's null tail) is left for the caller, which
+/// applies it right after this returns
+/// ([`crate::sim::world::Simulation::apply_call_follow_ups`]). A NULL
+/// destination gives the Teleporter arm no pad (`0x007424D7`), so the
+/// arm's own stop does not run here.
 /// Returns whether Foot 0x4D94B0 ran.
 pub(crate) fn set_unit_null_destination(
     playfield_bounds: Option<PlayfieldBounds>,

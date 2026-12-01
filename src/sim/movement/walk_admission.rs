@@ -102,7 +102,6 @@ impl Simulation {
             &self.shared_cell_dummy,
             &mut self.overlay_grid,
             &self.ares_firestorm,
-            &self.ares_tunnels,
             &self.trigger_runtime,
             id,
             rules,
@@ -410,7 +409,7 @@ impl Simulation {
                 if request.allows_retry() {
                     return Self::walk_retry_admission(&self.session, &mut self.substrate, request);
                 }
-                walk_scatter_or_stop(
+                let stopped = walk_scatter_or_stop(
                     self.playfield_bounds(),
                     self.playfield_size_height(),
                     self.object_placement_scope_depth(),
@@ -437,8 +436,9 @@ impl Simulation {
                     id,
                     cell,
                     rules,
-                )?;
+                );
                 self.apply_call_follow_ups(rules, frame_effects);
+                stopped?;
                 Ok(None)
             }
             7 => Self::walk_retry_admission(&self.session, &mut self.substrate, request),
@@ -682,6 +682,7 @@ fn walk_scatter_or_stop(
         if let Some(loco) = actor.locomotor.as_mut() {
             loco.set_step_head(None);
         }
+        let left = substrate.call_follow_ups.len();
         let answer = walk_stop_moving(
             playfield_bounds,
             playfield_size_height,
@@ -715,33 +716,40 @@ fn walk_scatter_or_stop(
             .ok_or("Walk code6 owner retired during its callback")?
             .foot_speed
             .set_speed_fraction(SIM_ZERO);
-        assign_null_destination(
-            playfield_bounds,
-            playfield_size_height,
-            object_placement_scope_depth,
-            substrate,
-            interner,
-            terrain_objects,
-            session,
-            debug_tools,
-            rng,
-            fog,
-            alliances,
-            lifecycle_test_events,
-            sounds,
-            teams,
-            houses,
-            zone_grid,
-            path_grid_slot,
-            resolved_terrain,
-            shared_cell_dummy,
-            overlays,
-            ares_firestorm,
-            ares_tunnels,
-            triggers,
-            id,
-            rules,
-        );
+        if substrate.call_follow_ups.len() > left {
+            // The stop left its +0x54C deploy (a Wasm DeployAllowed check):
+            // gamemd deploys inside Stop, before the setter's refusal gate
+            // (0x0051AA49) reads Doing, so the setter waits behind it.
+            substrate.call_follow_ups.null_destination(id);
+        } else {
+            assign_null_destination(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                session,
+                debug_tools,
+                rng,
+                fog,
+                alliances,
+                lifecycle_test_events,
+                sounds,
+                teams,
+                houses,
+                zone_grid,
+                path_grid_slot,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlays,
+                ares_firestorm,
+                ares_tunnels,
+                triggers,
+                id,
+                rules,
+            );
+        }
         substrate.clear_walk_admission_path(id)?;
         return Ok(());
     }

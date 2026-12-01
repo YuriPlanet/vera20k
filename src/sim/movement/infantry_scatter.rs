@@ -1315,7 +1315,7 @@ impl Simulation {
     ///
     /// NavQueue is not touched. The Jumpjet Stop's failed search uses the
     /// caller's overlay registry for synchronous damage. Walk's virtual class
-    /// callers dispatch through [`Self::assign_null_destination`].
+    /// callers dispatch through [`assign_null_destination`](crate::sim::movement::track_path::assign_null_destination).
     #[cfg(test)]
     pub(crate) fn set_infantry_null_destination(&mut self, id: u64, rules: &RuleSet) -> bool {
         set_infantry_null_destination(
@@ -1363,7 +1363,7 @@ impl Simulation {
 ///
 /// NavQueue is not touched. The Jumpjet Stop's failed search uses the
 /// caller's overlay registry for synchronous damage. Walk's virtual class
-/// callers dispatch through [`Self::assign_null_destination`].
+/// callers dispatch through [`assign_null_destination`](crate::sim::movement::track_path::assign_null_destination).
 pub(crate) fn set_infantry_null_destination(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
