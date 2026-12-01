@@ -26,6 +26,7 @@ use crate::sim::movement::complete_pending_order;
 use crate::sim::movement::foot_idle_scatter;
 use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
+use crate::sim::movement::infantry_action::infantry_crash_impact;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::movement::path_batch::finish_batched_path_searches;
 use crate::sim::movement::run_walk_boundary;
@@ -518,7 +519,32 @@ impl Simulation {
             // The Infantry notice keeps the infantryman: its class AI runs on
             // to the sequencer and locomotion actions.
             self.substrate.aircraft_tracker_remove(stable_id);
-            self.infantry_crash_impact(stable_id, rules, effects);
+            infantry_crash_impact(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &mut self.houses,
+                &mut self.map,
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.ares_firestorm,
+                &self.trigger_runtime,
+                stable_id,
+                rules,
+                effects,
+            );
             self.apply_call_follow_ups(rules, effects);
             return Ok(process);
         }

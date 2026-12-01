@@ -12,6 +12,7 @@ use crate::sim::world::master_frame::take_frame_step_trace;
 use crate::sim::world::sim_frame_upkeep::hash_state_every;
 use crate::sim::world::sim_frame_upkeep::next_frame_hashes_state;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::world_commands::try_select_object;
 
 fn game_speed_command_sim() -> (Simulation, crate::sim::intern::InternedId) {
     let mut sim = Simulation::with_seed(0x5EED_0001);
@@ -99,7 +100,15 @@ fn combatant_selection_ingress_precedes_destroy_and_is_not_replayed_at_tail() {
     assert!(!sim.entities().get(1).unwrap().lifecycle.in_limbo());
     // A distinct later real P remains admitted, as the executed native
     // infantry_health_zero_alive_true control pins. Do not add a health gate.
-    assert!(sim.try_select_object(
+    assert!(try_select_object(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_outputs,
+        &sim.houses,
         1,
         UninitContext::new(crate::rules::ruleset::RuleSet::empty_for_test())
     ));

@@ -17,6 +17,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::spawn_move_flash;
+use crate::sim::ares_garrison::ares_respond_to_trench_redirect;
 use crate::sim::ares_tunnel::ares_tunnel_offers_unload;
 use crate::sim::combat;
 #[cfg(test)]
@@ -123,6 +124,8 @@ pub(crate) use selection::takes_rally_point;
 pub(crate) use selection::techno_select;
 pub(crate) use selection::techno_select_admits;
 pub(crate) use selection::techno_select_voice;
+#[cfg(test)]
+pub(crate) use selection::try_select_object;
 
 mod admission;
 mod records;
@@ -673,7 +676,12 @@ impl Simulation {
                     && let Some(event) =
                         crate::sim::command::AresTrenchRedirectRecord::decode(record)
                 {
-                    let moved = self.ares_respond_to_trench_redirect(
+                    let moved = ares_respond_to_trench_redirect(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.session,
+                        &self.houses,
+                        &self.map,
                         granted_source.map(|(source, _)| source),
                         &event,
                         rules,

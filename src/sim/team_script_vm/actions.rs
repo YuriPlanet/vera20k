@@ -152,6 +152,8 @@ pub(crate) use mission_target::{
 };
 #[path = "coordinate_move.rs"]
 mod coordinate_move;
+use crate::sim::movement::infantry_action::foot_play_idle_animation;
+use crate::sim::world::WorldMap;
 #[cfg(all(test, tests_sim_t_z))]
 pub(super) use coordinate_move::team_quarry_mission;
 pub(super) use coordinate_move::team_quarry_threat;
@@ -558,7 +560,29 @@ impl Simulation {
                     .get(&team_id)
                     .and_then(|team| team.members().next());
                 while let Some(current) = member {
-                    self.foot_play_idle_animation(current, action.argument, rules);
+                    foot_play_idle_animation(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &self.team_script_vm,
+                        &self.houses,
+                        &self.map,
+                        &self.ares_firestorm,
+                        &self.trigger_runtime,
+                        current,
+                        action.argument,
+                        rules,
+                    );
                     self.apply_call_follow_ups(rules, frame_effects);
                     member = self
                         .team_script_vm
@@ -3082,7 +3106,26 @@ impl Simulation {
             let seed = regroup_seed_cell(own, enemy, distance, || {
                 self.scenario_rng.next_range_i32_inclusive(0, 255)
             });
-            self.team_assign_gather_cell(team_id, seed, speed_type, rules);
+            team_assign_gather_cell(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &mut self.team_script_vm,
+                &self.houses,
+                &self.map,
+                team_id,
+                seed,
+                speed_type,
+                rules,
+            );
             self.apply_call_follow_ups(rules, frame_effects);
         }
         self.team_coordinate_move(team_id, rules, registry, frame_effects);
@@ -3157,57 +3200,11 @@ impl Simulation {
             }
             return;
         };
-        self.team_assign_gather_cell(team_id, seed, speed_type, rules);
-        self.apply_call_follow_ups(rules, frame_effects);
-        self.team_coordinate_move(team_id, rules, registry, frame_effects);
-    }
-
-    /// Actions 53 and 54's mission target (`0x006EF947..0x006EF9AB`,
-    /// `0x006EFBEE..0x006EFC59`, the same FNPC arguments): the passable 3x3
-    /// area nearest `seed` for the leader's `speed_type`, or the cell
-    /// `(0, 0)` without one.
-    fn team_assign_gather_cell(
-        &mut self,
-        team_id: u64,
-        seed: (i32, i32),
-        speed_type: Option<crate::rules::locomotor_type::SpeedType>,
-        rules: &RuleSet,
-    ) {
-        let cell = speed_type
-            .and_then(|speed_type| {
-                nearby_passable_cell(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.map.zone_grid.as_ref(),
-                    self.map.path_grid.as_deref(),
-                    self.map.resolved_terrain.as_ref(),
-                    self.map.overlay_grid.as_ref(),
-                    self.session.binary_frame(),
-                    seed,
-                    NearbyArgs::plain(
-                        PassabilityArgs {
-                            speed_type,
-                            required_zone_id: None,
-                            movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
-                            bridge_aware_zone: false,
-                        },
-                        NearbyFootprint::new(3, 3),
-                    ),
-                )
-            })
-            .unwrap_or((0, 0));
-        // Gather53/54: Map5657A0 at6EF99F/6EFC4F precedes the setter.
-        let target = canonical_team_cell(
-            self.map.resolved_terrain.as_ref(),
-            (cell.0 as i16, cell.1 as i16),
-        );
-        team_assign_mission_target(
+        team_assign_gather_cell(
             self.playfield_bounds(),
+            self.playfield_size_height(),
             &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
             &mut self.substrate.entities,
             &mut self.substrate.call_follow_ups,
             &self.substrate.voxel_anims,
@@ -3217,14 +3214,94 @@ impl Simulation {
             &self.house_alliances,
             &mut self.team_script_vm,
             &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
+            &self.map,
             team_id,
-            Some(target),
+            seed,
+            speed_type,
             rules,
         );
+        self.apply_call_follow_ups(rules, frame_effects);
+        self.team_coordinate_move(team_id, rules, registry, frame_effects);
     }
+}
 
+/// Actions 53 and 54's mission target (`0x006EF947..0x006EF9AB`,
+/// `0x006EFBEE..0x006EFC59`, the same FNPC arguments): the passable 3x3
+/// area nearest `seed` for the leader's `speed_type`, or the cell
+/// `(0, 0)` without one.
+fn team_assign_gather_cell(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    teams: &mut TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    team_id: u64,
+    seed: (i32, i32),
+    speed_type: Option<crate::rules::locomotor_type::SpeedType>,
+    rules: &RuleSet,
+) {
+    let cell = speed_type
+        .and_then(|speed_type| {
+            nearby_passable_cell(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                raw_occupation,
+                &*entities,
+                terrain_objects,
+                map.zone_grid.as_ref(),
+                map.path_grid.as_deref(),
+                map.resolved_terrain.as_ref(),
+                map.overlay_grid.as_ref(),
+                session.binary_frame(),
+                seed,
+                NearbyArgs::plain(
+                    PassabilityArgs {
+                        speed_type,
+                        required_zone_id: None,
+                        movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+                        bridge_aware_zone: false,
+                    },
+                    NearbyFootprint::new(3, 3),
+                ),
+            )
+        })
+        .unwrap_or((0, 0));
+    // Gather53/54: Map5657A0 at6EF99F/6EFC4F precedes the setter.
+    let target = canonical_team_cell(
+        map.resolved_terrain.as_ref(),
+        (cell.0 as i16, cell.1 as i16),
+    );
+    team_assign_mission_target(
+        playfield_bounds,
+        occupancy,
+        &mut *entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        &mut *teams,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        team_id,
+        Some(target),
+        rules,
+    );
+}
+
+impl Simulation {
     /// Script action 58 (`0x006EE5C0`), move to own building: on its first
     /// frame the team's mission target becomes a passable cell (FNPC, in the
     /// leader's zone) nearest the top-left cell of the leader's house's
