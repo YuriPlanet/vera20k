@@ -7,6 +7,7 @@ use crate::sim::world::effective_shared_cell_dummy;
 
 /// A SHOOTER whose `Range=10` GUN fires TESTPROJ, with `projectile` and
 /// `warhead` keys, at a TARGET.
+#[cfg(not(feature = "phobos"))]
 fn shooter_rules(projectile: &str, warhead: &str) -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(&format!(
         "\
@@ -178,6 +179,7 @@ fn persistent_projectile_delays_damage_across_save_load_continuation() {
 /// One Inviso bullet's detonation draws in the frame's tail: the anim
 /// scatter (one raw draw), then the cluster successor
 /// (`RandomRanged(0x100, 0x200)` and one raw draw, `0x00469057`).
+#[cfg(not(feature = "phobos"))]
 fn inviso_detonation_draws(
     rng: &mut SimRng,
     coord: (u16, u16, SimFixed, SimFixed),

@@ -132,6 +132,109 @@ pub(crate) fn tiberium_reduction_cell_admitted(
         .is_some_and(|flags| flags.tiberium && flags.chain_reaction)
 }
 
+/// `TechnoClass::TriggersCellInset @ 0x006F7660`, retained as a dormant
+/// production query until its native caller is established. It asks the
+/// shared deploy-weapon owner for the selected WeaponType, applies native
+/// `IsAreaFire @ 0x0070DD50`, resolves that weapon's Warhead, then compares
+/// `ftol(Sqrt_Approx(dx² + dy²))` in signed-cell coordinates against
+/// `CellSpread - CellInset`. Native `TriggersCellInset @ 0x006F7660` calls
+/// `Sqrt_Approx @ 0x004CAC40` then `Math__ftol @ 0x007C5F00`. The coordinate
+/// owner dispatches `GetCoords` at vtable +0x48 (Object `0x005F65A0`, Building
+/// `0x00447AC0`, Cell `0x00486840`). Native's `IsAreaFire` and subsequent
+/// weapon read both use `GetDeployWeapon @ 0x0070E120`; this pure selection is
+/// resolved once here and consumes no RNG or mutable state.
+#[cfg(test)]
+pub fn techno_triggers_cell_inset(
+    entities: &EntityStore,
+    voxel_anims: &crate::sim::voxel_anim::VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &crate::sim::terrain_object::TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    techno_id: u64,
+    target: super::TargetKind,
+    rules: &RuleSet,
+) -> bool {
+    let Some(techno) = entities.get(techno_id) else {
+        return false;
+    };
+    let Some(object_type) = interner.object_type(techno.type_ref(), rules) else {
+        return false;
+    };
+    let (_, deployed) = super::combat_weapon::deploy_weapon(object_type, techno.veterancy.rank());
+    let Some((weapon_id, _)) = deployed else {
+        return false;
+    };
+    let Some(weapon) = rules.weapon(weapon_id) else {
+        return false;
+    };
+    if !weapon.area_fire {
+        return false;
+    }
+    let Some(warhead) = rules.weapon_warhead(weapon) else {
+        return false;
+    };
+
+    // Keep the native GetCoords (+0x48) dispatch in ground_pose/target_get_coords
+    // so Buildings, Cells and Terrain targets do not fall back to raw Location
+    // fields or a fabricated point.
+    let cells = terrain.map(NativeCellQuery::canonical);
+    let Some(techno_coords) = crate::sim::movement::ground_pose::target_get_coords(
+        super::TargetKind::Entity(techno_id),
+        entities,
+        voxel_anims,
+        terrain_objects,
+        cells.as_ref(),
+    ) else {
+        return false;
+    };
+    let Some(target_coords) = crate::sim::movement::ground_pose::target_get_coords(
+        target,
+        entities,
+        voxel_anims,
+        terrain_objects,
+        cells.as_ref(),
+    ) else {
+        return false;
+    };
+    let techno_x = crate::util::lepton::lepton_to_cell_packed(techno_coords.x);
+    let techno_y = crate::util::lepton::lepton_to_cell_packed(techno_coords.y);
+    let target_x = crate::util::lepton::lepton_to_cell_packed(target_coords.x);
+    let target_y = crate::util::lepton::lepton_to_cell_packed(target_coords.y);
+    let dx = target_x.wrapping_sub(techno_x);
+    let dy = target_y.wrapping_sub(techno_y);
+    let distance =
+        crate::util::native_x87::sqrt_approx_length([i32::from(dx), i32::from(dy)]) as i16;
+
+    // Native FLD CellSpread / FSUB CellInset / FSTP float produces one
+    // binary32 threshold. The distance is then narrowed to signed i16, so
+    // comparing that exact integer to a downward-projected I16F16 threshold
+    // preserves the inclusive integer boundary while keeping sim math fixed.
+    let threshold = warhead.cell_spread_f64 as f32 - warhead.cell_inset_f32;
+    cell_inset_distance_within_threshold(distance, threshold)
+}
+
+fn cell_inset_distance_within_threshold(distance: i16, threshold: f32) -> bool {
+    if threshold.is_nan() {
+        // Native FCOMP sets the unordered C0/C3 flags; TEST AH, 0x41 is then
+        // nonzero, so the following JZ (false path) is not taken.
+        return true;
+    }
+    if threshold >= 32767.0 {
+        return true;
+    }
+    if threshold < -32768.0 {
+        return false;
+    }
+
+    let nearest = SimFixed::from_num(threshold);
+    let threshold_fixed = if nearest.to_num::<f32>() > threshold {
+        SimFixed::from_bits(nearest.to_bits() - 1)
+    } else {
+        nearest
+    };
+    SimFixed::from_num(i32::from(distance)) <= threshold_fixed
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AoEAirImpact {
     pub sub_x: SimFixed,

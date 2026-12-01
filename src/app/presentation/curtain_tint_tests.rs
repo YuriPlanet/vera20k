@@ -8,6 +8,7 @@ use crate::app::presentation::frame::{ObjectRecord, PresentationFrame};
 use crate::map::entities::EntityCategory;
 use crate::render::palette_light::PaletteLight;
 use crate::render::tactical_draw_plan::{BlitPolicy, SpriteEncoding};
+#[cfg(not(feature = "phobos"))]
 use crate::rules::ini_parser::IniFile;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::superweapon::invulnerability::{InvulnKind, InvulnerabilityState};

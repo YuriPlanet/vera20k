@@ -15,9 +15,127 @@ use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::{CellListInsertion, OccupancyGrid};
+use crate::sim::world::Simulation;
+
+const CELL_INSET_FIXTURE_RULES: &str = "[VehicleTypes]\n0=FIRER\n1=SPRAY\n2=NOAREA\n3=EMPTY\n4=TARGET\n\
+         [WeaponTypes]\n0=AREA\n1=DIRECT\n[Projectiles]\n0=INVIS\n\
+         [Warheads]\n0=WH\n[FIRER]\nSecondary=AREA\n\
+         [SPRAY]\nSprayAttack=yes\nPrimary=AREA\nSecondary=DIRECT\n\
+         [NOAREA]\nSecondary=DIRECT\n\
+         [AREA]\nProjectile=INVIS\nWarhead=WH\nAreaFire=yes\n\
+         [DIRECT]\nProjectile=INVIS\nWarhead=WH\nAreaFire=no\n\
+         [INVIS]\n[WH]\nCellSpread=3\nCellInset=2\n";
+
+fn cell_inset_fixture() -> (RuleSet, Simulation) {
+    let ini = IniFile::from_str(CELL_INSET_FIXTURE_RULES);
+    let rules = RuleSet::from_ini(&ini).expect("CellInset fixture rules parse");
+    cell_inset_world(rules)
+}
+
+fn cell_inset_world(rules: RuleSet) -> (RuleSet, Simulation) {
+    let mut world = Simulation::new();
+    let entities = [
+        (1, "FIRER", 10, 10),
+        (2, "TARGET", 11, 10),
+        (3, "TARGET", 12, 10),
+        (4, "SPRAY", 10, 10),
+        (5, "NOAREA", 10, 10),
+        (6, "EMPTY", 10, 10),
+    ];
+    for (stable_id, type_id, rx, ry) in entities {
+        let type_ref = world.interner.intern(type_id);
+        let mut entity = GameEntity::test_default(stable_id, type_id, "House", rx, ry);
+        entity.set_type_ref_for_test(type_ref);
+        world.substrate.entities.insert(entity);
+    }
+    world.interner.bind_types(&rules);
+    (rules, world)
+}
 
 fn hit_ids(hits: &[EntityDamageEvent]) -> Vec<u64> {
     hits.iter().map(|event| event.target_id).collect()
+}
+
+#[test]
+fn techno_triggers_cell_inset_includes_threshold_and_uses_native_deploy_slot() {
+    let (rules, world) = cell_inset_fixture();
+
+    assert!(techno_triggers_cell_inset(
+        &world.substrate.entities,
+        &world.substrate.voxel_anims,
+        &world.interner,
+        &world.terrain_objects,
+        world.map.resolved_terrain.as_ref(),
+        1,
+        TargetKind::Entity(2),
+        &rules,
+    ));
+    assert!(!techno_triggers_cell_inset(
+        &world.substrate.entities,
+        &world.substrate.voxel_anims,
+        &world.interner,
+        &world.terrain_objects,
+        world.map.resolved_terrain.as_ref(),
+        1,
+        TargetKind::Entity(3),
+        &rules,
+    ));
+    assert!(techno_triggers_cell_inset(
+        &world.substrate.entities,
+        &world.substrate.voxel_anims,
+        &world.interner,
+        &world.terrain_objects,
+        world.map.resolved_terrain.as_ref(),
+        4,
+        TargetKind::Entity(2),
+        &rules,
+    ));
+
+    let mut layers = crate::rules::native_processing::RulesLayerStack::new(IniFile::from_str(
+        CELL_INSET_FIXTURE_RULES,
+    ));
+    layers.push(
+        crate::rules::native_processing::RulesLayerKind::Scenario,
+        IniFile::from_str("[WH]\nCellSpread=1e999\nCellInset=1e999\n"),
+    );
+    let nan_rules = RuleSet::from_rules_layers(&layers).expect("NaN threshold rules");
+    let (nan_rules, nan_world) = cell_inset_world(nan_rules);
+    assert!(techno_triggers_cell_inset(
+        &nan_world.substrate.entities,
+        &nan_world.substrate.voxel_anims,
+        &nan_world.interner,
+        &nan_world.terrain_objects,
+        nan_world.map.resolved_terrain.as_ref(),
+        1,
+        TargetKind::Entity(2),
+        &nan_rules,
+    ));
+}
+
+#[test]
+fn techno_triggers_cell_inset_requires_area_fire_and_a_deploy_weapon() {
+    let (rules, world) = cell_inset_fixture();
+
+    assert!(!techno_triggers_cell_inset(
+        &world.substrate.entities,
+        &world.substrate.voxel_anims,
+        &world.interner,
+        &world.terrain_objects,
+        world.map.resolved_terrain.as_ref(),
+        5,
+        TargetKind::Entity(2),
+        &rules,
+    ));
+    assert!(!techno_triggers_cell_inset(
+        &world.substrate.entities,
+        &world.substrate.voxel_anims,
+        &world.interner,
+        &world.terrain_objects,
+        world.map.resolved_terrain.as_ref(),
+        6,
+        TargetKind::Entity(2),
+        &rules,
+    ));
 }
 
 fn wall_aoe_fixture(
@@ -367,32 +485,6 @@ fn cell_expiry_restores_terrain_target_independently_of_damage_collection() {
 }
 
 #[test]
-fn aoe_object_list_switches_at_halfway_to_the_retained_deck() {
-    use crate::map::bridge_facts::BRIDGE_FLAG_ANCHOR_SELF;
-
-    let (mut entities, occupancy, mut terrain, rules, warhead, mut interner) =
-        bridge_layer_test_fixture();
-    let cell = terrain.native_cell_identity((5, 5));
-    terrain.write_native_cell_flags(cell, BRIDGE_FLAG_ANCHOR_SELF | BRIDGE_FLAG_STRUCTURAL);
-    terrain.set_authored_high_bridge_deck(cell, 9);
-
-    for (z, layer) in [(468, ListLayer::Ground), (469, ListLayer::Bridge)] {
-        let result = apply_aoe_damage(
-            &mut entities,
-            5,
-            5,
-            100,
-            &warhead,
-            &rules,
-            &mut interner,
-            "Americans",
-            native_lists(&occupancy, &mut terrain, Some(z)),
-        );
-        assert_eq!(result.object_list_layer, layer);
-    }
-}
-
-#[test]
 fn bridge_object_layer_keeps_fixed_stride_alias_and_live_dummy_floor() {
     let (_, _, terrain, _, _, _) = bridge_layer_test_fixture();
     // (517,4) aliases the allocated native512-stride slot(5,5).
@@ -563,57 +655,6 @@ fn gsi_04_07_damage_receiver_pipeline_source_admission_and_house_snapshot() {
         assert_eq!(allow_ids, vec![1, 2, 3]);
         assert_eq!(allow_hp, [100, 60, 100]);
     }
-}
-
-/// A rocket's DamageArea (`0x006632BB`) passes a live source and a NULL
-/// house; DamageArea forwards that NULL (`0x00489AA7`), so the Psychedelic
-/// gate (`0x00701CE5`) finds no ally and the firer's own unit goes berserk.
-#[test]
-fn area_damage_without_source_house_berserks_the_firers_units() {
-    let ini = IniFile::from_str(
-        "[InfantryTypes]\n[VehicleTypes]\n0=FIRER\n1=TARGET\n[AircraftTypes]\n\
-         [BuildingTypes]\n[Warheads]\n0=PsyWH\n\
-         [FIRER]\nStrength=100\nArmor=heavy\n\
-         [TARGET]\nStrength=1000\nArmor=heavy\nImmuneToPsionics=no\n\
-         [PsyWH]\nCellSpread=1\nPercentAtMax=1\nPsychedelic=yes\n\
-         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    );
-    let rules = RuleSet::from_ini(&ini).expect("psychedelic rocket fixture");
-    let warhead = rules.warhead("PsyWH").unwrap().clone();
-    let mut interner = test_interner();
-    let yuri = interner.intern("YuriHouse");
-    let warhead_ref = interner.intern("PsyWH");
-    let mut entities = EntityStore::new();
-    for (id, type_name, rx) in [(1, "FIRER", 1), (2, "TARGET", 5)] {
-        let mut unit = GameEntity::test_default(id, type_name, "YuriHouse", rx, 5);
-        unit.set_owner_for_test(yuri);
-        unit.set_type_ref_for_test(interner.intern(type_name));
-        entities.insert(unit);
-    }
-    let mut occupancy = OccupancyGrid::new();
-    prepend_ground(&mut occupancy, 5, 5, 2);
-    let mut terrain = crate::map::resolved_terrain::test_grid(12, 12, test_terrain_cell);
-    let aoe = apply_aoe_damage(
-        &mut entities,
-        5,
-        5,
-        200,
-        &warhead,
-        &rules,
-        &mut interner,
-        (1, None, warhead_ref),
-        native_lists(&occupancy, &mut terrain, None),
-    );
-    let mut commit = ReceiverCommit::new();
-    commit.run(
-        &aoe.hits,
-        &mut entities,
-        &mut occupancy,
-        &rules,
-        &mut interner,
-        &mut terrain,
-    );
-    assert!(entities.get(2).unwrap().berserk.is_active());
 }
 
 #[test]

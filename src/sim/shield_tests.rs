@@ -74,20 +74,6 @@ fn health(sim: &Simulation) -> i32 {
     sim.substrate.entities.get(1).unwrap().health.current()
 }
 
-fn arm_chrono_warp(sim: &mut Simulation) {
-    use crate::rules::locomotor_type::LocomotorKind;
-    use crate::sim::movement::{locomotor::LocomotorState, teleport_movement::ChronoWarp};
-    let frame = sim.session.binary_frame();
-    let entity = sim.substrate.entities.get_mut(1).unwrap();
-    let destination = crate::sim::movement::ground_pose::object_get_coords(entity, None);
-    let mut locomotor = LocomotorState::for_test_kind(LocomotorKind::Teleport);
-    locomotor
-        .teleport_runtime_mut()
-        .unwrap()
-        .arm_chrono(ChronoWarp::new(destination, frame));
-    entity.locomotor = Some(locomotor);
-}
-
 #[test]
 fn self_healing_restores_points_on_its_rate() {
     let rules = rules("SelfHealing=0.25\nSelfHealing.Rate=0.2", "");

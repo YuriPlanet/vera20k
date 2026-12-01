@@ -1013,11 +1013,7 @@ mod tests {
 #[cfg(all(test, tests_sim_combat_d_z, feature = "phobos"))]
 mod phobos_enhancement_tests {
     use super::*;
-    use crate::map::entities::EntityCategory;
     use crate::rules::ini_parser::IniFile;
-    use crate::sim::game_entity::GameEntity;
-    use crate::sim::movement::locomotor::MovementLayer;
-    use crate::sim::occupancy::CellListInsertion;
 
     fn animation_rules(keys: &str, splash_global: &str, general: &str) -> RuleSet {
         let ini = IniFile::from_str(&format!(
@@ -1032,13 +1028,6 @@ mod phobos_enhancement_tests {
 
     fn name(interner: &crate::sim::intern::StringInterner, id: InternedId) -> String {
         interner.resolve(id).to_owned()
-    }
-
-    fn effect_abs(effect: &ExplosionEffect) -> (i32, i32) {
-        (
-            i32::from(effect.rx as i16) * 256 + effect.sub_x.to_num::<i32>(),
-            i32::from(effect.ry as i16) * 256 + effect.sub_y.to_num::<i32>(),
-        )
     }
 
     #[test]

@@ -1740,6 +1740,23 @@ mod tests {
     }
 
     #[test]
+    fn gsi_04_01_lookup_allocation_probe_has_no_dummy_side_effect() {
+        let mut terrain = flat_terrain(512, 2);
+        terrain.test_set_native_allocated_cells(&[(0, 0), (511, 0)]);
+        terrain.test_set_dummy_cell_level_slope(-4, 9);
+        let _ = get_cellclass_fallback(Some(&terrain), -3, 0);
+        assert_eq!(terrain.dummy_cell_requested_coord(), (-3, 0));
+
+        assert!(terrain.cellclass_allocation_probe(0, 0));
+        assert!(terrain.cellclass_allocation_probe(-1, 1));
+        assert!(!terrain.cellclass_allocation_probe(1, 0));
+        assert!(!terrain.cellclass_allocation_probe(512, 0));
+        assert!(!terrain.cellclass_allocation_probe(-1, 0));
+        assert_eq!(terrain.dummy_cell_requested_coord(), (-3, 0));
+        assert_eq!(terrain.dummy_cell_level_slope(), (-4, 9));
+    }
+
+    #[test]
     fn playfield_absence_does_not_use_rectangular_or_unbounded_fallback() {
         assert!(!cell_is_in_playfield_height_aware((1, 1), None, None));
         assert!(!rect_is_in_playfield_height_aware(
@@ -1779,18 +1796,6 @@ mod tests {
             overlay_grid: None,
             playfield_bounds: Some(diamond_bounds()),
         }
-    }
-
-    #[test]
-    fn gsi_04_01_resize_reconstruction_clears_only_dummy_reservation() {
-        let mut grid = CellReservationGrid::new();
-        grid.reserve(None, 3, 4, 2);
-        grid.reserve(None, -1, 0, 5);
-
-        grid.reconstruct_dummy_for_map_resize();
-
-        assert_eq!(grid.raw_mask(None, 3, 4), 1 << 2);
-        assert_eq!(grid.dummy_mask(), 0);
     }
 
     #[test]

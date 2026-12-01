@@ -359,6 +359,27 @@ impl Simulation {
 /// The post-movement Ready-to-Commence checkpoint for one object, called
 /// immediately after that object's own locomotion. This is the second
 /// checkpoint for Unit/Infantry and the sole checkpoint for Aircraft.
+///
+/// `InfantryClass::AI` and `UnitClass::AI` each gate twice per tick, once on
+/// either side of the object's own locomotion, and both checkpoints are the
+/// same pair of virtuals — the readiness predicate at self-vtable `+0x200`
+/// followed by `Commence` at `+0x1ec` when it returns true. Our object-AI
+/// stage is the first checkpoint (it runs immediately before the object's
+/// own ground movement); this is the second.
+///
+/// Without it a unit that came to rest during its own movement step could
+/// not commence until the next tick, so every mission commencement that
+/// depends on having stopped was one tick late. That compounds through
+/// chained handoffs — harvest dock/unload/exit, guard→attack — at one extra
+/// tick per stage.
+///
+/// Aircraft reach it as their sole checkpoint: `AircraftClass::AI @ 0x00414BB0`
+/// calls `FootClass::AI` (which processes the locomotor) at `0x00414DA3`, then
+/// calls ReadyToCommence/Commence at `0x0041504A`/`0x00415058`. Buildings
+/// gate inside their own update, which is not this movement bracket.
+///
+/// The AI counter is NOT ticked here. Native increments it once per AI pass,
+/// and the pre-movement mission step already did so for every category.
 pub(crate) fn object_ai_post_movement_promote_one(
     substrate: &mut crate::sim::world::ObjectSubstrate,
     interner: &StringInterner,

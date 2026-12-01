@@ -1,4 +1,4 @@
-use super::{InsigniaTypeCatalog, PhobosInsignia, normalize_insignia_image};
+use super::{InsigniaTypeCatalog, PhobosInsignia};
 use crate::rules::ini_parser::{IniFile, IniSection};
 
 fn catalog(text: &str) -> InsigniaTypeCatalog {

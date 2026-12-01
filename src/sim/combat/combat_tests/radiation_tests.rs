@@ -92,37 +92,6 @@ fn irradiate_bound(
     );
 }
 
-/// [`irradiate_bound`] with Phobos `RadHasOwner`/`RadHasInvoker` attribution:
-/// the detonation names a firing house and an invoker object.
-#[cfg(feature = "phobos")]
-fn irradiate_attributed(
-    sim: &mut crate::sim::world::Simulation,
-    rules: &RuleSet,
-    (rx, ry): (u16, u16),
-    rad_level: i32,
-    spread: i32,
-    rad_type: Option<&str>,
-    firing_house: Option<crate::sim::intern::InternedId>,
-    invoker: Option<u64>,
-) {
-    sim.radiation.apply_detonation(
-        crate::sim::radiation::RadDetonation {
-            rx,
-            ry,
-            rad_level,
-            spread,
-            rad_type: rad_type.map(str::to_owned),
-            firing_house,
-            invoker,
-        },
-        0,
-        sim.session.theater(),
-        rules,
-        sim.map.resolved_terrain.as_ref(),
-        &mut sim.lighting_sources,
-    );
-}
-
 /// Radiation damage applies only on `frame % RadApplicationDelay == 0`
 /// boundaries. Original reader/Foot producer/Object receiver outcomes are
 /// pinned in spatial_oracle/radiation_damage_boundary. This checks selected

@@ -32,14 +32,6 @@ fn house_row<'a>(snapshot: &'a TelemetrySnapshot, name: &str) -> &'a HousePopula
         .unwrap_or_else(|| panic!("no house row for {name} in {snapshot:?}"))
 }
 
-fn house_index(snapshot: &TelemetrySnapshot, name: &str) -> u16 {
-    snapshot
-        .houses
-        .iter()
-        .position(|house| house.name == name)
-        .unwrap_or_else(|| panic!("no house row for {name} in {snapshot:?}")) as u16
-}
-
 #[test]
 fn snapshot_tallies_entities_per_house() {
     let rules = vehicle_rules();

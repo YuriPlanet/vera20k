@@ -434,7 +434,6 @@ impl CritRules {
 #[cfg(all(test, tests_rules_o_z))]
 mod tests {
     use super::*;
-    use crate::rules::ini_parser::IniFile;
 
     /// Constructor defaults: no chance, no extra warhead, full detonation, all
     /// targets and houses, `(0.0, 1.0]`.

@@ -127,16 +127,6 @@ fn detonate_once(
     run.finish();
 }
 
-/// The Scenario stream of a plain scene after `doubles` `RandomDouble` draws.
-fn after_doubles(doubles: usize) -> crate::sim::rng::SimRngLogicalState {
-    let (sim, _rules, _firer, _target) = scene("", "", "", "", "Russians");
-    let mut expected = sim.scenario_rng.clone();
-    for _ in 0..doubles {
-        expected.random_double();
-    }
-    expected.logical_state()
-}
-
 /// `SelectDamageAnimation_CritAnim` (`0x48A5B3`) runs before the `AnimList`
 /// empty test, so a warhead with only `Crit.AnimList` still shows it; the
 /// `0x48A4F3` hook selects a negative packet by its magnitude.

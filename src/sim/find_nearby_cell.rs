@@ -356,6 +356,27 @@ fn nearest_to_target(
         .map(|(index, _)| index)
 }
 
+/// Walk concentric square (Chebyshev-perimeter) rings outward from the seed,
+/// collecting surviving candidates in the engine's fixed visit order, capping at
+/// `MAX_CANDIDATES` and applying the per-ring early-out.
+///
+/// The outer loop runs `r = 0 .. cap` where `cap = min(caller radius_cap,
+/// [`RADIUS_HARD_CAP`])`; the largest ring actually scanned is `cap - 1`. The engine
+/// derives its own cap from a map-rectangle sum capped at the same constant, and that
+/// sum exceeds it on any playable map, so the cap IS [`RADIUS_HARD_CAP`] there. It is
+/// NOT `Speed + Sight` — that reading is refuted. Ring shape and order match the
+/// engine exactly (see [`square_ring_cells`]).
+///
+/// Per-ring early-out: once ANY direct candidate has been accepted, the search
+/// finishes the *current* ring and then STOPS scanning further rings — biasing the
+/// result toward the nearest ring that yields a direct hit. The 24-candidate cap is
+/// also honored mid-ring (the engine compares the running count to the same 24 after
+/// every accept and jumps straight to selection on equality).
+///
+/// Arming the early-out is ASYMMETRIC with the pool split: in the bridge-aware zone the
+/// engine skips the occlusion projection entirely, so *any* accepted candidate arms the
+/// early-out there, while selection still re-runs the projection on every stored
+/// candidate to split the pools.
 fn collect_candidates_with_projection<F>(
     seed: (i32, i32),
     q: &NearbyQuery<'_>,

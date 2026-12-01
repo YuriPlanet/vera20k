@@ -3,12 +3,8 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
-use crate::sim::projectile::{
-    ProjectileCoord, ProjectileDetonation, ProjectileDetonationReason, ProjectilePayload,
-    ProjectileTarget,
-};
+use crate::sim::projectile::{ProjectilePayload, ProjectileTarget};
 use crate::sim::world::intern_rule_type_ids;
-use crate::util::native_x87::NativeF64Bits;
 
 fn scene() -> (Simulation, RuleSet, u64, u64, InternedId) {
     let rules = RuleSet::from_ini(&IniFile::from_str(

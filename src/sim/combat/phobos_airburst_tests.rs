@@ -1,7 +1,6 @@
 //! Phobos airburst/splits production-reader and emitter regressions.
 
 use super::*;
-use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::world::intern_rule_type_ids;
@@ -60,18 +59,11 @@ fn rules_ini_full(
     crate::sim::arena_fixture::clear_ground_ini(&text)
 }
 
-enum TargetChoice {
-    Cell(u16, u16),
-    Entity(usize),
-}
-
 struct Scene {
     world: Simulation,
     rules: RuleSet,
-    source: u64,
     parent: u64,
     request: ProjectileDetonation,
-    victims: Vec<u64>,
 }
 
 fn build_scene(
@@ -79,8 +71,7 @@ fn build_scene(
     source_cell: (u16, u16),
     parent_cell: (u16, u16),
     parent_z: i32,
-    target: TargetChoice,
-    victims: &[(&str, u16, u16, i32)],
+    (rx, ry): (u16, u16),
     parent_firepower: f64,
 ) -> Scene {
     let mut rules = RuleSet::from_ini(ini).unwrap();
@@ -107,41 +98,7 @@ fn build_scene(
         .get_mut(source)
         .unwrap()
         .set_in_playfield(true);
-    let mut victim_ids = Vec::new();
-    for &(kind, rx, ry, height) in victims {
-        let id = world
-            .spawn_object(kind, "Russians", rx, ry, 0, &rules)
-            .unwrap();
-        world.add_entity_occupancy(id);
-        world
-            .substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .set_in_playfield(true);
-        if world.substrate.entities.get(id).unwrap().category()
-            == crate::map::entities::EntityCategory::Aircraft
-        {
-            crate::sim::world::Simulation::aircraft_tracker_add(
-                &world.session,
-                &mut world.substrate,
-                id,
-            );
-        }
-        if height != 0 {
-            crate::sim::world::Simulation::set_object_height_unmarked(
-                &mut world.substrate,
-                &world.map.resolved_terrain,
-                id,
-                height,
-            );
-        }
-        victim_ids.push(id);
-    }
-    let target = match target {
-        TargetChoice::Cell(rx, ry) => ProjectileTarget::Cell { rx, ry },
-        TargetChoice::Entity(index) => ProjectileTarget::Entity(victim_ids[index]),
-    };
+    let target = ProjectileTarget::Cell { rx, ry };
     let payload = ProjectilePayload::new(
         0,
         world.interner.intern("QUIET"),
@@ -171,10 +128,8 @@ fn build_scene(
     Scene {
         world,
         rules,
-        source,
         parent,
         request,
-        victims: victim_ids,
     }
 }
 
@@ -207,25 +162,6 @@ fn child_targets(scene: &Scene) -> Vec<ProjectileTarget> {
         .collect()
 }
 
-fn child_damage(scene: &Scene) -> Vec<i32> {
-    child_ids(scene)
-        .into_iter()
-        .map(|id| {
-            scene
-                .world
-                .projectiles
-                .get(id)
-                .unwrap()
-                .payload()
-                .base_damage
-        })
-        .collect()
-}
-
-fn component(velocity: ProjectileVelocity, index: usize) -> f64 {
-    f64::from_bits(velocity.native()[index].bits())
-}
-
 #[test]
 fn default_airburst_spread_is_the_native_three_by_three_area() {
     let ini = rules_ini(
@@ -236,15 +172,7 @@ fn default_airburst_spread_is_the_native_three_by_three_area() {
         "",
         "",
     );
-    let mut scene = build_scene(
-        &ini,
-        (6, 20),
-        (10, 20),
-        600,
-        TargetChoice::Cell(10, 20),
-        &[],
-        1.0,
-    );
+    let mut scene = build_scene(&ini, (6, 20), (10, 20), 600, (10, 20), 1.0);
     detonate(&mut scene);
     let targets = child_targets(&scene);
     assert_eq!(targets.len(), 9, "AirburstSpread defaults to 1.5 cells");

@@ -1,13 +1,4 @@
 use super::*;
-use crate::sim::anim_class::anim_absolute_coord;
-#[cfg(feature = "phobos")]
-use crate::sim::attach_effect::combat::apply_unkillable_clamp;
-#[cfg(feature = "phobos")]
-use crate::sim::attach_effect::combat::attach_effect_armor_multiplier;
-#[cfg(feature = "phobos")]
-use crate::sim::attach_effect::update::record_phobos_attach_damage;
-#[cfg(feature = "phobos")]
-use crate::sim::attach_effect::update::record_phobos_attach_firing;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::world::intern_rule_type_ids;
 
@@ -149,26 +140,6 @@ fn attach_count(entities: &EntityStore, id: u64) -> usize {
         .phobos_attach_effects()
         .instances()
         .len()
-}
-
-fn direct_hit(
-    target: u64,
-    damage: i32,
-    attacker: u64,
-    warhead: crate::sim::intern::InternedId,
-) -> crate::sim::combat::EntityDamageEvent {
-    crate::sim::combat::EntityDamageEvent::direct_receiver(
-        target,
-        damage,
-        0,
-        attacker,
-        None,
-        warhead,
-        crate::sim::combat::ReceiverCallFlags {
-            ignore_defenses: false,
-            arg6: false,
-        },
-    )
 }
 
 const ALL_HIT: &str = "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";

@@ -1992,6 +1992,16 @@ fn body_pose_with_angles(
     }
 }
 
+/// Drive4AFFB0..4AFFE8 / Ship69F6C0..69F6F8 key dynamic draws for an unsettled slope or either
+/// qualifying angle. Hover's rocking arm (`0x00513F53..0x00513F7F`, keyed -1
+/// at `0x005140A2`) is that dynamic matrix without a slope: it multiplies the
+/// lift by `LocomotionClass::Draw_Matrix @ 0x0055A730`'s facing matrix and
+/// then by the shifted, rolled and pitched frame (`0x00514262`,
+/// `0x00514270`). The shared owner's extra identity-slope product is exact,
+/// so a rocking Hover draws through it at the slope 0
+/// [`unit_render_slope_state`] gives it, gun parts included.
+/// Model loading stays with UnitModel; no ART boolean is
+/// used as evidence that a VXL loaded. Read-only: no RNG/timer/detach writes.
 fn ground_pose_with_angles(
     entity: &crate::app::presentation::frame::ObjectRecord,
     slope: UnitRenderSlopeState,

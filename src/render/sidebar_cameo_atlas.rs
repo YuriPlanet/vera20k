@@ -1177,18 +1177,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "phobos")]
-    fn missing_cameo_rules(name: &str, art: &str) -> crate::rules::ruleset::RuleSet {
-        use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
-        let ini = IniFile::from_str(&format!(
-            "[AudioVisual]\nMissingCameo={name}\n[BuildingTypes]\n0=NOART\n[NOART]\n"
-        ));
-        let art = IniFile::from_str(art);
-        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
-        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
-        rules
-    }
-
     #[test]
     fn test_rendered_cameo_retains_canvas_and_nonzero_crop_origin() {
         let canvas_width = 6;
