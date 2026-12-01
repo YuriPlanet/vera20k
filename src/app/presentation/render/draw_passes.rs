@@ -486,6 +486,13 @@ pub(super) fn dispatch_draw_passes(
                     .as_ref()
                     .map(|atlas| atlas.texture.bind_group.clone()),
             ],
+            twin_art: [
+                presentation
+                    .tile_atlas
+                    .as_ref()
+                    .map_or(0, |atlas| atlas.hd_generation()),
+                overlay_atlas.map_or(0, |atlas| atlas.hd_generation()),
+            ],
             targets: [view.texture().clone(), world_depth.texture().clone()],
         };
         let draws = TerrainDraws {

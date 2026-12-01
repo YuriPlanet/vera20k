@@ -7,12 +7,13 @@
 //! waits for the second equal frame.
 //!
 //! A moved camera reuses a kept copy of the ground, the tiles and smudges
-//! under the cell bodies. The move is whole pixels, so the ground moves with
-//! it unchanged: the frame draws only the strips it exposed, and the depth
-//! moves through [`DepthShift`] by as many rows as the Z seed's origin row
-//! moved (none while the seed pans with the view, `native_z::ZSeed`).
-//! Remembered buildings and cell bodies stay out of that copy and draw every
-//! frame. What the kept ground
+//! under the cell bodies. At a whole zoom the move is whole pixels, the
+//! world pixels moved times the zoom, so the ground moves with it unchanged:
+//! the frame draws only the strips it exposed, and the depth moves through
+//! [`DepthShift`] by as many rows as the Z seed's origin row moved (none
+//! while the seed pans with the view, `native_z::ZSeed`). A fractional zoom
+//! draws the ground in full. Remembered buildings and cell bodies stay out
+//! of that copy and draw every frame. What the kept ground
 //! was drawn from is compared with this frame's, over the pixels it still
 //! shows; anything else in the frame that changed draws the ground in full.
 
@@ -46,6 +47,9 @@ pub(super) struct TerrainInputs {
     /// through.
     pub(super) fogged_sources: Vec<wgpu::BindGroup>,
     pub(super) atlases: [Option<wgpu::BindGroup>; 4],
+    /// The generation of the tile and overlay atlases' HD art twins, whose
+    /// art lands under the bindings in `atlases` (`RgbaTwin::generation`).
+    pub(super) twin_art: [u64; 2],
     /// The colour and depth targets it is drawn into.
     pub(super) targets: [wgpu::Texture; 2],
 }
@@ -117,7 +121,7 @@ pub(super) struct GroundShift {
     /// The target pixels the kept ground still shows.
     overlap: [u32; 4],
     /// The target pixel `p` shows the kept pixel `p + offset`: the camera's
-    /// move in whole pixels.
+    /// move in world pixels times the zoom.
     offset: [i32; 2],
     /// What the kept depth gains: the rows the Z seed's origin row moved
     /// (`CameraUniform::native_z_origin_row`).
@@ -125,15 +129,57 @@ pub(super) struct GroundShift {
     /// The rest of the tactical rect, which the kept ground lacks; either
     /// may be empty.
     strips: [[u32; 4]; 2],
+    /// Target pixels per world pixel: the camera's zoom, a whole number.
+    zoom: i32,
 }
 
 impl GroundShift {
-    /// The shift for a camera moved by `[dx, dy]` over the tactical rect, if
-    /// the kept ground still shows at least three quarters of it.
-    fn between([x, y, width, height]: [u32; 4], [dx, dy]: [i32; 2], rows: i32) -> Option<Self> {
+    /// The shift for the camera `kept` moved to `now` over the tactical rect,
+    /// if only its position moved, at a whole zoom, and the kept ground still
+    /// shows at least three quarters of the rect.
+    ///
+    /// The camera's owner rounds its position to whole world pixels
+    /// (`BatchRenderer::update_cameras`), the world blitters snap every
+    /// corner to whole world pixels from it, and a world pixel is a block
+    /// `zoom` target pixels wide (`world_block_corner` in tactical_a.wgsl).
+    /// At a whole zoom every quad and A plane read then moves by the world
+    /// pixels moved times the zoom, whole target pixels, and the ground with
+    /// them unchanged but for its Z (`rows`). A fractional zoom moves the
+    /// blocks' edges by fractions of a pixel. HD art's twins, sampled
+    /// linearly, also need the GPU to interpolate a moved quad's UVs alike,
+    /// or a rare pixel's colour rounds one step apart.
+    fn for_cameras(tactical: [u32; 4], kept: &CameraUniform, now: &CameraUniform) -> Option<Self> {
+        let unmoved = |camera: &CameraUniform| CameraUniform {
+            camera_pos: [0.0; 2],
+            native_z_pan: 0.0,
+            ..*camera
+        };
+        if unmoved(now) != unmoved(kept) || now.zoom < 1.0 || now.zoom.fract() != 0.0 {
+            return None;
+        }
+        let moved = |axis: usize| (now.camera_pos[axis] - kept.camera_pos[axis]) as i32;
+        Self::between(
+            tactical,
+            [moved(0), moved(1)],
+            now.zoom as i32,
+            now.native_z_origin_row()
+                .wrapping_sub(kept.native_z_origin_row()),
+        )
+    }
+
+    /// The shift for a camera moved by `moved` world pixels at the whole
+    /// zoom `zoom` over the tactical rect, if the kept ground still shows at
+    /// least three quarters of it.
+    fn between(
+        [x, y, width, height]: [u32; 4],
+        moved: [i32; 2],
+        zoom: i32,
+        rows: i32,
+    ) -> Option<Self> {
+        let [dx, dy] = moved.map(|world| world.saturating_mul(zoom));
         let (width, height) = (width as i32, height as i32);
-        let (left, right) = ((-dx).max(0), width - dx.max(0));
-        let (top, bottom) = ((-dy).max(0), height - dy.max(0));
+        let (left, right) = (dx.saturating_neg().max(0), width - dx.max(0));
+        let (top, bottom) = (dy.saturating_neg().max(0), height - dy.max(0));
         if right <= left || bottom <= top {
             return None;
         }
@@ -161,28 +207,36 @@ impl GroundShift {
                     rect(left, 0, right, top)
                 },
             ],
+            zoom,
         })
     }
 
     /// The world pixels (left, top, right, bottom) `overlap` shows under
     /// `camera`, whose owner rounds it to whole pixels
-    /// (`BatchRenderer::update_camera_on_queue`).
+    /// (`BatchRenderer::update_cameras`): target pixel `p` shows world pixel
+    /// `camera + p / zoom`, rounded down.
     fn world_area(&self, camera: [f32; 2]) -> [i32; 4] {
         let [x, y, width, height] = self.overlap.map(|side| side as i32);
         let [camera_x, camera_y] = camera.map(|side| side as i32);
+        // `between` never leaves the overlap empty: `start + length - 1` is
+        // its last pixel.
+        let world = |start: i32, length: i32| {
+            [start, start + length - 1].map(|pixel| pixel.div_euclid(self.zoom))
+        };
+        let ([left, last_column], [top, last_row]) = (world(x, width), world(y, height));
         [
-            x + camera_x,
-            y + camera_y,
-            x + width + camera_x,
-            y + height + camera_y,
+            left + camera_x,
+            top + camera_y,
+            last_column + 1 + camera_x,
+            last_row + 1 + camera_y,
         ]
     }
 }
 
 /// Whether two instance lists draw the same on the world pixels `area`
 /// (left, top, right, bottom): the same quads over it, in the same order.
-/// The quads' edges snap as the shaders snap them at zoom 1, so this is
-/// exact.
+/// The quads' edges snap to whole world pixels as the shaders snap them at
+/// every zoom (`world_block_corner`), so this is exact.
 fn same_quads_over(area: [i32; 4], kept: &[SpriteInstance], now: &[SpriteInstance]) -> bool {
     let over = |quad: &&SpriteInstance| {
         let snapped = |axis: usize| {
@@ -235,6 +289,7 @@ struct KeptGround {
     camera_group: wgpu::BindGroup,
     tactical: [u32; 4],
     atlases: [Option<wgpu::BindGroup>; 4],
+    twin_art: [u64; 2],
     terrain: Vec<SpriteInstance>,
     smudge: Vec<SpriteInstance>,
     a_plane: Option<KeptPlane>,
@@ -246,6 +301,7 @@ impl KeptGround {
         self.camera_group.clone_from(&inputs.camera_group);
         self.tactical = inputs.tactical;
         self.atlases.clone_from(&inputs.atlases);
+        self.twin_art = inputs.twin_art;
         self.terrain.clear();
         self.terrain.extend_from_slice(ground.terrain);
         self.smudge.clear();
@@ -258,36 +314,21 @@ impl KeptGround {
     }
 
     /// How a frame drawing `inputs` and `ground` can reuse this copy, if it
-    /// can: the camera only moved, and everything drawn on the pixels the
+    /// can: the camera only moved, at a whole zoom
+    /// ([`GroundShift::for_cameras`]), and everything drawn on the pixels the
     /// copy still shows is what it was.
     fn shift_for(&self, inputs: &TerrainInputs, ground: GroundFrame<'_>) -> Option<GroundShift> {
-        let unmoved = |camera: &CameraUniform| CameraUniform {
-            camera_pos: [0.0; 2],
-            native_z_pan: 0.0,
-            ..*camera
-        };
-        if inputs.camera.zoom != 1.0
-            || unmoved(&inputs.camera) != unmoved(&self.camera)
-            || inputs.camera_group != self.camera_group
+        if inputs.camera_group != self.camera_group
             || inputs.tactical != self.tactical
             || inputs.atlases != self.atlases
+            || inputs.twin_art != self.twin_art
             || !fits(&self.textures[0], &inputs.targets[0])
             || !fits(&self.textures[1], &inputs.targets[1])
         {
             return None;
         }
+        let shift = GroundShift::for_cameras(inputs.tactical, &self.camera, &inputs.camera)?;
         let camera = inputs.camera.camera_pos;
-        let shift = GroundShift::between(
-            inputs.tactical,
-            [
-                (camera[0] - self.camera.camera_pos[0]) as i32,
-                (camera[1] - self.camera.camera_pos[1]) as i32,
-            ],
-            inputs
-                .camera
-                .native_z_origin_row()
-                .wrapping_sub(self.camera.native_z_origin_row()),
-        )?;
         let area = shift.world_area(camera);
         // A plane rounded apart from the camera addresses one pixel over at
         // the view's edge, so neither end may be.
@@ -413,6 +454,7 @@ impl TerrainPicture {
                     camera_group: inputs.camera_group.clone(),
                     tactical: inputs.tactical,
                     atlases: inputs.atlases.clone(),
+                    twin_art: inputs.twin_art,
                     terrain: Vec::new(),
                     smudge: Vec::new(),
                     a_plane: None,
@@ -549,24 +591,57 @@ mod tests {
     #[test]
     fn a_camera_move_shows_the_kept_ground_and_exposes_strips() {
         let tactical = [10, 20, 100, 100];
-        let shift = GroundShift::between(tactical, [10, -5], 0).unwrap();
+        let shift = GroundShift::between(tactical, [10, -5], 1, 0).unwrap();
         assert_eq!(shift.overlap, [10, 25, 90, 95]);
         assert_eq!(shift.offset, [10, -5]);
         assert_eq!(shift.strips, [[100, 20, 10, 100], [10, 20, 90, 5]]);
         assert_eq!(shift.world_area([1000.0, 500.0]), [1010, 525, 1100, 620]);
 
-        let shift = GroundShift::between(tactical, [-3, 7], 0).unwrap();
+        let shift = GroundShift::between(tactical, [-3, 7], 1, 0).unwrap();
         assert_eq!(shift.overlap, [13, 20, 97, 93]);
         assert_eq!(shift.strips, [[10, 20, 3, 100], [13, 113, 97, 7]]);
 
-        let unmoved = GroundShift::between(tactical, [0, 0], 0).unwrap();
+        let unmoved = GroundShift::between(tactical, [0, 0], 1, 0).unwrap();
         assert_eq!(unmoved.overlap, tactical);
         assert_eq!(unmoved.strips.map(|strip| strip[2] * strip[3]), [0, 0]);
 
         // Exactly a quarter exposed still reuses it; more draws it in full.
-        assert!(GroundShift::between(tactical, [25, 0], 0).is_some());
-        assert!(GroundShift::between(tactical, [26, 0], 0).is_none());
-        assert!(GroundShift::between(tactical, [0, -100], 0).is_none());
+        assert!(GroundShift::between(tactical, [25, 0], 1, 0).is_some());
+        assert!(GroundShift::between(tactical, [26, 0], 1, 0).is_none());
+        assert!(GroundShift::between(tactical, [0, -100], 1, 0).is_none());
+    }
+
+    #[test]
+    fn a_whole_zoom_moves_the_ground_by_the_camera_move_times_the_zoom() {
+        // At 300% a world pixel is a 3x3 block; the battlefield starting a
+        // pixel into the target cuts the blocks at its edge.
+        let camera = |camera_pos, zoom| CameraUniform {
+            camera_pos,
+            zoom,
+            ..CameraUniform::zeroed()
+        };
+        let tactical = [1, 0, 100, 60];
+        let shift = GroundShift::for_cameras(
+            tactical,
+            &camera([100.0, 200.0], 3.0),
+            &camera([102.0, 199.0], 3.0),
+        )
+        .expect("a scroll at a whole zoom reuses the ground");
+        assert_eq!(shift.offset, [6, -3]);
+        assert_eq!(shift.overlap, [1, 3, 94, 57]);
+        assert_eq!(shift.strips, [[95, 0, 6, 60], [1, 0, 94, 3]]);
+        // Target pixel 1 shows world column 102 + 1 / 3, and pixel 94, the
+        // overlap's last, 102 + 94 / 3.
+        assert_eq!(shift.world_area([102.0, 199.0]), [102, 200, 134, 219]);
+        // At 150% the blocks' edges move by half pixels: drawn in full.
+        assert!(
+            GroundShift::for_cameras(
+                tactical,
+                &camera([100.0, 200.0], 1.5),
+                &camera([102.0, 199.0], 1.5),
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -642,6 +717,7 @@ mod tests {
             tactical: [0, 0, SIDE, SIDE],
             fogged_sources: Vec::new(),
             atlases: [None, None, None, None],
+            twin_art: [0; 2],
             targets: [color.clone(), depth.clone()],
         };
         let clear_depth = |encoder: &mut wgpu::CommandEncoder, z: f32| {
@@ -699,6 +775,7 @@ mod tests {
                 offset: [0, 0],
                 rows: 0,
                 strips: [[0; 4]; 2],
+                zoom: 1,
             },
         );
         picture.keep_ground(&device, &mut encoder, NO_GROUND);
@@ -840,6 +917,7 @@ mod tests {
             tactical: [0, 0, 4, 4],
             fogged_sources: Vec::new(),
             atlases: [None, None, None, None],
+            twin_art: [0; 2],
             targets: [color.clone(), depth.clone()],
         };
         let color_view = color.create_view(&Default::default());

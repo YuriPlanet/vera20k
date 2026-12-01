@@ -450,6 +450,15 @@ impl OverlayAtlas {
         });
     }
 
+    /// VERA-only, experimental: a number that changes whenever the HD
+    /// twin's art changes under the page's `texture.bind_group`
+    /// (`RgbaTwin::generation`).
+    pub(crate) fn hd_generation(&self) -> u64 {
+        self.hd
+            .as_ref()
+            .map_or(0, crate::render::hd_terrain::RgbaTwin::generation)
+    }
+
     pub(crate) fn apply_zshape(
         &self,
         request: OverlayShapeRequest,
