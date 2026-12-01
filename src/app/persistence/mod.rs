@@ -34,6 +34,7 @@ use crate::sim::snapshot::{
     GameSnapshot, GameSnapshotHeader, SnapshotError, SnapshotMapRestoreOutput, SnapshotRestoreError,
 };
 use crate::sim::world::Simulation;
+use crate::util::save_storage;
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 const DEFAULT_SAVES_DIRECTORY: &str = "saves";
@@ -57,11 +58,18 @@ pub(crate) struct PersistenceState {
 
 impl PersistenceState {
     pub(crate) fn new(options_profile: options_profile::RetailOptionsProfile) -> Self {
+        // `[VERA] SaveCompression=` is a player option: retail saves stay
+        // byte-for-byte unless the player opts in.
+        let storage = if options_profile.save_compression {
+            save_storage::StorageMode::Zlib
+        } else {
+            save_storage::StorageMode::Plain
+        };
         Self {
             initial_campaign_save_attempted: false,
             pending_load: None,
             options_profile,
-            repository: SaveRepository::new(),
+            repository: SaveRepository::new().with_storage(storage),
             autosave: autosave::Autosave::default(),
         }
     }
@@ -164,7 +172,9 @@ impl PersistenceState {
             return Ok(());
         }
         std::fs::create_dir(directory)?;
-        self.repository = SaveRepository::at(directory);
+        // A capture keeps the player's chosen storage form, as it keeps the
+        // rest of the retained profile.
+        self.repository = SaveRepository::at(directory).with_storage(self.repository.storage);
         Ok(())
     }
 }
@@ -501,19 +511,29 @@ impl std::error::Error for SaveWriteError {
 /// Concrete owner of the save directory and every operation performed in it.
 pub(crate) struct SaveRepository {
     directory: PathBuf,
+    storage: save_storage::StorageMode,
 }
 
 impl SaveRepository {
     fn new() -> Self {
         Self {
             directory: PathBuf::from(DEFAULT_SAVES_DIRECTORY),
+            storage: save_storage::StorageMode::Plain,
         }
     }
 
     pub(crate) fn at(directory: impl Into<PathBuf>) -> Self {
         Self {
             directory: directory.into(),
+            storage: save_storage::StorageMode::Plain,
         }
+    }
+
+    /// Choose how newly written saves are stored. Plain is the original
+    /// byte-for-byte form; Zlib keeps the header clear and compresses the body.
+    pub(crate) fn with_storage(mut self, storage: save_storage::StorageMode) -> Self {
+        self.storage = storage;
+        self
     }
 
     #[cfg(any(feature = "dev-overlays", test))]
@@ -521,8 +541,19 @@ impl SaveRepository {
         &self.directory
     }
 
+    /// Read a save as the bincode stream the loader expects, decoding a
+    /// compressed body when present. Plain and older saves pass through.
     pub(crate) fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
-        crate::util::file_system::read(path)
+        let bytes = crate::util::file_system::read(path)?;
+        save_storage::decode(&bytes).map_err(|error| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, error)
+        })
+    }
+
+    /// Encode bytes for the configured storage form before they reach disk.
+    fn stored(&self, bytes: &[u8]) -> Result<Vec<u8>, SaveWriteError> {
+        save_storage::encode(bytes, self.storage)
+            .map_err(|error| SaveWriteError::write_file(std::io::Error::other(error)))
     }
 
     /// A slot's display description is stored verbatim. Only its generated
@@ -578,7 +609,8 @@ impl SaveRepository {
             }
         })?;
         let path = self.directory.join(file_name);
-        crate::util::file_system::write_new(&path, bytes).map_err(SaveWriteError::write_file)?;
+        crate::util::file_system::write_new(&path, &self.stored(bytes)?)
+            .map_err(SaveWriteError::write_file)?;
         Ok(path)
     }
 
@@ -600,17 +632,19 @@ impl SaveRepository {
     fn create_new_file(&self, path: &Path, bytes: &[u8]) -> Result<(), SaveWriteError> {
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         {
-            crate::util::file_system::write_new(path, bytes).map_err(SaveWriteError::write_file)
+            crate::util::file_system::write_new(path, &self.stored(bytes)?)
+                .map_err(SaveWriteError::write_file)
         }
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         {
             use std::io::Write;
+            let stored = self.stored(bytes)?;
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(path)
                 .map_err(SaveWriteError::write_file)?;
-            let result = file.write_all(bytes).and_then(|()| file.sync_all());
+            let result = file.write_all(&stored).and_then(|()| file.sync_all());
             drop(file);
             if let Err(source) = result {
                 let _ = crate::util::file_system::remove_file(path);
@@ -658,7 +692,8 @@ impl SaveRepository {
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         {
             validate().map_err(SaveWriteError::write_file)?;
-            crate::util::file_system::write(path, bytes).map_err(SaveWriteError::write_file)
+            crate::util::file_system::write(path, &self.stored(bytes)?)
+                .map_err(SaveWriteError::write_file)
         }
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         {
@@ -1689,6 +1724,89 @@ mod tests {
         repository.delete(&path).expect("delete repository fixture");
         assert!(!repository.exists(&path));
         std::fs::remove_dir_all(directory).expect("remove repository fixture directory");
+    }
+
+    #[test]
+    fn zlib_storage_writes_a_smaller_file_and_reads_back_the_same_snapshot() {
+        let directory = std::env::temp_dir().join(format!(
+            "vera20k-zlib-storage-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let bytes = snapshot("compressed slot", 3);
+        let plain = SaveRepository::at(&directory)
+            .write_named("plain.bin", &bytes)
+            .expect("write plain slot");
+        let compressed = SaveRepository::at(&directory)
+            .with_storage(save_storage::StorageMode::Zlib)
+            .write_named("compressed.bin", &bytes)
+            .expect("write compressed slot");
+        let plain_disk = std::fs::read(&plain).unwrap();
+        let compressed_disk = std::fs::read(&compressed).unwrap();
+        assert_eq!(plain_disk, bytes);
+        assert!(compressed_disk.len() < plain_disk.len());
+        // The browser reads the stored header directly, without decoding.
+        let header = SaveRepository::file_header(&compressed).expect("read stored header");
+        assert_eq!(header.description, "compressed slot");
+        // Loading decodes transparently and gets the exact original bytes.
+        let repository = SaveRepository::at(&directory);
+        assert_eq!(repository.read(&compressed).unwrap(), bytes);
+        repository.delete(&plain).unwrap();
+        repository.delete(&compressed).unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn save_compression_option_drives_the_repository_storage() {
+        let directory = std::env::temp_dir().join(format!(
+            "vera20k-save-compression-option-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let bytes = snapshot("option-driven slot", 4);
+        std::fs::create_dir_all(&directory).unwrap();
+        let plain_dir = directory.join("plain");
+        let compressed_dir = directory.join("compressed");
+
+        let mut default_profile = options_profile::RetailOptionsProfile::default();
+        default_profile.save_compression = false;
+        let mut plain_state = PersistenceState::new(default_profile);
+        plain_state.isolate_capture_saves(&plain_dir).unwrap();
+        let plain_path = plain_state
+            .repository
+            .write_named("plain.bin", &bytes)
+            .expect("write plain slot");
+        assert_eq!(std::fs::read(&plain_path).unwrap(), bytes);
+
+        let mut opted_in = options_profile::RetailOptionsProfile::default();
+        opted_in.save_compression = true;
+        let mut compressed_state = PersistenceState::new(opted_in);
+        // Isolating a capture keeps the player's chosen storage form.
+        compressed_state.isolate_capture_saves(&compressed_dir).unwrap();
+        let compressed_path = compressed_state
+            .repository
+            .write_named("compressed.bin", &bytes)
+            .expect("write compressed slot");
+        let stored = std::fs::read(&compressed_path).unwrap();
+        assert!(stored.len() < bytes.len());
+        // The Load page reads the header straight from the stored bytes.
+        assert_eq!(
+            SaveRepository::file_header(&compressed_path)
+                .expect("read stored header")
+                .description,
+            "option-driven slot"
+        );
+        assert_eq!(compressed_state.repository.read(&compressed_path).unwrap(), bytes);
+
+        plain_state.repository.delete(&plain_path).unwrap();
+        compressed_state.repository.delete(&compressed_path).unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }
 
