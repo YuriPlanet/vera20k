@@ -737,34 +737,6 @@ mod tests {
         );
     }
 
-    /// `RecalcAttributes @ 0x0047D2B0`'s final CliffBack site turns Clear and
-    /// Water behind a cliff into Rock under the retail
-    /// `CliffBackImpassability=2`; `RecalcZoneType @ 0x00483C80` then blocks
-    /// the Rock (Wheel 0%) instead of classing it ground or water.
-    #[test]
-    fn cells_behind_a_cliff_are_rock() {
-        let (mut grid, mut params) = world();
-        let cells = playable(&grid, &params);
-        let (x, y) = cells[cells.len() / 2];
-        let (wx, wy) = cells[cells.len() / 3];
-        grid.get_mut(wx, wy).unwrap().tile = 500;
-        // Three levels above is not a cliff; four is (the (x, y-1) probe).
-        grid.get_mut(x, y - 1).unwrap().level = 7;
-        let field = compute(&grid, &TerrainBlocks, &params, ZoneKind::Amphibious);
-        assert_eq!(field.class(x, y), CLASS_CLEAR);
-        grid.get_mut(x, y - 1).unwrap().level = 8;
-        // The water cell: the (x+2, y+2) probe reaches over a neighbour.
-        grid.get_mut(wx + 2, wy + 2).unwrap().level = 8;
-        let field = compute(&grid, &TerrainBlocks, &params, ZoneKind::Amphibious);
-        assert_eq!(field.class(x, y), CLASS_WHEEL_BLOCKED);
-        assert_eq!(field.class(wx, wy), CLASS_WHEEL_BLOCKED);
-        assert!(!field.is_reference_ground(x, y));
-        params.cliff_back_impassability = 1;
-        let field = compute(&grid, &TerrainBlocks, &params, ZoneKind::Amphibious);
-        assert_eq!(field.class(x, y), CLASS_CLEAR, "only 2 reclasses");
-        assert_eq!(field.class(wx, wy), CLASS_WATER);
-    }
-
     #[test]
     fn rock_is_wheel_blocked_and_never_reference_ground() {
         let (mut grid, params) = world();

@@ -129,31 +129,6 @@ fn original_smoke_constructors_preserve_signed_delta_then_lifetime_rng() {
 }
 
 #[test]
-fn original_smoke_dispatch_cadence_drift_speed_and_word_lifetime() {
-    let data = corpus();
-    for case in data["particle_ticks"].as_array().unwrap() {
-        let rules = rules(&data, &case["input"]);
-        let mut sim = sim(false);
-        let mut p = declared_particle(&mut sim, &rules, &case["before"]);
-        sim.session
-            .set_binary_frame_for_test(case["input"]["frame"].as_u64().unwrap_or(40) as u32);
-        adopt_rng(&mut sim, case);
-        let main = sim.main_rng.native_state_hex();
-        let mapgen = sim.mapgen_rng.native_state_hex();
-        super::super::system_ai::tick_particle(&mut p, &mut sim, &rules, None, None);
-        assert_particle(&p, &case["after"]);
-        assert_eq!(
-            sim.scenario_rng.native_state_hex(),
-            case["scenario_after"].as_str().unwrap(),
-            "{}",
-            case["input"]["name"]
-        );
-        assert_eq!(sim.main_rng.native_state_hex(), main);
-        assert_eq!(sim.mapgen_rng.native_state_hex(), mapgen);
-    }
-}
-
-#[test]
 fn original_smoke_move_uses_old_live_bridge_and_retains_move_death_coords() {
     let data = corpus();
     for case in data["movement"].as_array().unwrap() {

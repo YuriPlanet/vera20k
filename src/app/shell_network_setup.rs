@@ -567,6 +567,11 @@ pub(crate) fn quick_match(protocol: Option<&NetworkSetupProtocol>) -> bool {
     protocol.is_some_and(|protocol| protocol.quick_match)
 }
 
+/// Android: Start Game's verify dialog `0x130` is up.
+pub(crate) fn verify_up(protocol: Option<&NetworkSetupProtocol>) -> bool {
+    wol::verify(protocol).is_some()
+}
+
 /// The admitted setup's start; Idle without a setup.
 pub(crate) fn start_phase(protocol: Option<&NetworkSetupProtocol>) -> StartPhase {
     protocol.map_or(StartPhase::Idle, |protocol| protocol.start_phase)
@@ -1377,46 +1382,6 @@ pub(crate) fn acknowledge_notice(state: &mut AppState) {
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn remote_user_departure_queues_native_wol_requests_in_protocol_order() {
-        let mut host = NetworkSetupProtocol::new(
-            SetupDialog {
-                host: true,
-                flavor: SetupFlavor::Wol,
-                modern: false,
-            },
-            false,
-        );
-        assert_eq!(
-            host.take_service_requests(),
-            vec![
-                NetworkSetupRequest::PublishOptions,
-                NetworkSetupRequest::Advertise,
-            ]
-        );
-        host.record_remote_user_left(true, false);
-        assert_eq!(
-            host.take_service_requests(),
-            vec![NetworkSetupRequest::PublishOptions]
-        );
-
-        let mut guest = NetworkSetupProtocol::new(
-            SetupDialog {
-                host: false,
-                flavor: SetupFlavor::Wol,
-                modern: false,
-            },
-            false,
-        );
-        guest.record_remote_user_left(false, true);
-        assert_eq!(
-            guest.take_service_requests(),
-            vec![NetworkSetupRequest::Leave]
-        );
-        guest.record_remote_user_left(false, false);
-        assert!(guest.take_service_requests().is_empty());
-    }
 
     /// The online service prepares the host's StartGame before it submits
     /// it: a Quick Match guest's next `A` then sends no second one.

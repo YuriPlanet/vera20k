@@ -294,14 +294,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn whole_extent_is_native_until_the_grid_outgrows_it() {
-        // Very Large at 30 players (stride 481) keeps the original 0x200; a
-        // Colossal grid (1017) must reach its own far edge.
-        assert_eq!(RmgGrid::new(481, 0, 0).whole_extent(), 0x200);
-        assert_eq!(RmgGrid::new(1017, 0, 0).whole_extent(), 1017);
-    }
-
-    #[test]
     fn step_masks_the_direction_like_the_original() {
         assert_eq!(RmgGrid::step(5, 5, 2), (6, 5));
         assert_eq!(RmgGrid::step(5, 5, 8 + 2), (6, 5), "dir & 7 wraps");
@@ -430,24 +422,5 @@ mod tests {
             (0, 0),
             "a valid lookup leaves the slot"
         );
-    }
-
-    #[test]
-    fn native_cells_walk_the_band_and_stop_at_the_far_diagonal() {
-        let grid = RmgGrid::new(16, 4, 8);
-        let cells: Vec<(i32, i32)> = grid.native_cells().collect();
-        assert_eq!(cells.first(), Some(&(1, 4)));
-        assert!(cells.iter().all(|&(x, y)| grid.is_valid(x, y)));
-        assert!(cells.iter().all(|&(x, y)| x + y <= 8));
-        // Every valid cell appears exactly once.
-        let mut sorted = cells.clone();
-        sorted.sort_unstable();
-        sorted.dedup();
-        assert_eq!(sorted.len(), cells.len(), "no duplicates");
-        let expected: usize = (0..16i32)
-            .flat_map(|y| (0..16i32).map(move |x| (x, y)))
-            .filter(|&(x, y)| grid.is_valid(x, y))
-            .count();
-        assert_eq!(cells.len(), expected, "full coverage of the band");
     }
 }

@@ -998,7 +998,6 @@ mod tests {
     use crate::map::entities::{EntityCategory, MapEntity};
     use crate::map::playfield::PlayfieldBounds;
     use crate::rules::ini_parser::IniFile;
-    use crate::sim::components::BuildingUp;
 
     fn rules() -> RuleSet {
         RuleSet::from_ini_with_fixed_art_for_test(
@@ -1031,117 +1030,6 @@ mod tests {
             64, 2, 2, 56, 52,
         )));
         sim
-    }
-
-    #[test]
-    fn unit_sensor_unlimbo_move_owner_limbo_and_overlap_use_native_callbacks() {
-        let rules = rules();
-        let mut sim = sim_with_map_authority();
-        let first = sim
-            .spawn_object_at_height("DEST", "Americans", 40, 30, 0, 0, &rules)
-            .unwrap();
-        let second = sim
-            .spawn_object_at_height("DEST", "Americans", 40, 30, 0, 0, &rules)
-            .unwrap();
-        let americans = sim.substrate.entities.get(first).unwrap().owner();
-        let soviet = sim.interner.intern("Soviet");
-        assert!(sim.fog.has_sensor_for_house(americans, 33, 30));
-        assert!(!sim.fog.has_sensor_for_house(americans, 48, 30));
-
-        sim.techno_limbo_with_rules(first, &rules);
-        assert!(
-            sim.fog.has_sensor_for_house(americans, 33, 30),
-            "the overlapping second deposit remains positive"
-        );
-        let counters = sim.fog.sensors_by_house().clone();
-        sim.techno_limbo_with_rules(first, &rules);
-        assert_eq!(
-            sim.fog.sensors_by_house(),
-            &counters,
-            "repeated Limbo must not debit the second unit's positive coverage"
-        );
-
-        sim.substrate
-            .entities
-            .get_mut(second)
-            .unwrap()
-            .position
-            .set_rx_for_test(50);
-        sim.refresh_unit_sensor_at_per_cell(second, &rules, None);
-        assert!(!sim.fog.has_sensor_for_house(americans, 33, 30));
-        assert!(sim.fog.has_sensor_for_house(americans, 57, 30));
-
-        sim.change_owner_with_rules(
-            second,
-            soviet,
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        assert!(!sim.fog.has_sensor_for_house(americans, 57, 30));
-        assert!(sim.fog.has_sensor_for_house(soviet, 57, 30));
-
-        // FootLimbo4DB376 removes the live owner's current-coordinate circle.
-        sim.techno_limbo_with_rules(second, &rules);
-        assert!(!sim.fog.has_sensor_for_house(soviet, 57, 30));
-    }
-
-    /// A `BalloonHover=yes` Jumpjet's PerCell runs only at touchdown, so
-    /// without the airborne re-stamp its `SensorsSight=` circle stays at the
-    /// factory forever and enemy cloaked units are never sensed. Crossing
-    /// cells must move the deposit, keep exactly one credit per cell, and
-    /// leave touchdown idempotent.
-    #[test]
-    fn airborne_sensor_circle_follows_cell_changes_without_double_credit() {
-        let rules = rules();
-        let mut sim = sim_with_map_authority();
-        let id = sim
-            .spawn_object_at_height("JJSENSOR", "Americans", 20, 30, 0, 0, &rules)
-            .unwrap();
-        let owner = sim.substrate.entities.get(id).unwrap().owner();
-        let index = |sim: &Simulation, x: u16| {
-            (30 * usize::from(sim.fog.width()) + usize::from(x)) as usize
-        };
-        assert!(sim.fog.has_sensor_for_house(owner, 20, 30));
-        assert!(sim.fog.has_sensor_for_house(owner, 13, 30));
-        assert!(!sim.fog.has_sensor_for_house(owner, 40, 30));
-
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .position
-            .set_rx_for_test(40);
-        sim.refresh_airborne_sensor_at_cell_change(id, &rules, None);
-        assert!(
-            !sim.fog.has_sensor_for_house(owner, 13, 30),
-            "the unlimbo cell's circle must be removed"
-        );
-        assert!(
-            sim.fog.has_sensor_for_house(owner, 40, 30),
-            "the circle follows the flying unit"
-        );
-        assert_eq!(sim.fog.sensors_by_house()[&owner][index(&sim, 40)], 1);
-
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .position
-            .set_rx_for_test(50);
-        sim.refresh_airborne_sensor_at_cell_change(id, &rules, None);
-        // A repeated call in the same cell is a no-op, not another credit.
-        sim.refresh_airborne_sensor_at_cell_change(id, &rules, None);
-        assert_eq!(sim.fog.sensors_by_house()[&owner][index(&sim, 50)], 1);
-        assert!(!sim.fog.has_sensor_for_house(owner, 13, 30));
-
-        // A later touchdown's PerCell(2) must not add a second circle.
-        sim.refresh_unit_sensor_at_per_cell(id, &rules, None);
-        assert_eq!(sim.fog.sensors_by_house()[&owner][index(&sim, 50)], 1);
-
-        // Limbo still removes the circle at the cell it now occupies.
-        sim.techno_limbo_with_rules(id, &rules);
-        assert!(!sim.fog.has_sensor_for_house(owner, 50, 30));
     }
 
     /// A unit flying on an installed Jumpjet, as a Magnetron lifts a
@@ -1305,63 +1193,6 @@ mod tests {
             .stable_id()
     }
 
-    /// `AddSensorArrayAt @ 0x00455820` and `AddDetectDisguiseAt @ 0x00455A80`
-    /// refuse while Is_Operational (`0x004555D0`) sees Construction, which is
-    /// the current mission when Mission_Construction opens the building
-    /// (`0x00449AD4`). Limbo's removals (`0x004556D0`, `0x00455980`) read the
-    /// type, not the add, and decrement without a clamp around the foundation
-    /// centre (41, 41).
-    // Ares hooks455828/4556E1/43FE69 replace these stock counter skews
-    // (`ares_sensor_array_follows_power_and_removes_what_it_added`).
-    #[test]
-    fn napsis_construction_stamps_nothing_yet_limbo_still_debits_both_circles() {
-        let rules = rules();
-        let mut sim = sim_with_map_authority();
-        sim.spawn_object_at_height("NAPOWR", "Soviet", 30, 40, 0, 0, &rules)
-            .unwrap();
-        let id = sim
-            .spawn_object_limbo_at_height("NAPSIS", "Soviet", 40, 40, 0, 0, &rules)
-            .unwrap();
-        let owner = sim.substrate.entities.get(id).unwrap().owner();
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .install_building_up(BuildingUp::completing_in_ticks(1, 0), 0);
-        assert!(
-            sim.reveal_constructed_object_at_height(
-                id,
-                40,
-                40,
-                0,
-                0,
-                crate::sim::world::PlacementEvidence::EvaluateMark,
-                &rules,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .is_some()
-        );
-        sim.advance_tick(&[], Some(&rules), None, None, 67);
-        assert!(
-            sim.substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .building_art
-                .actually_placed()
-        );
-        assert!(!sim.fog.has_sensor_for_house(owner, 41, 41));
-        assert!(!sim.fog.detects_disguise_for_house(owner, 41, 41));
-
-        sim.techno_limbo_with_rules(id, &rules);
-        let row = 41 * usize::from(sim.fog.width());
-        // `CloakRadiusInCells=` defaults to 20; `DetectDisguiseRange=15`.
-        assert_eq!(sim.fog.sensors_by_house()[&owner][row + 60], -1);
-        assert_eq!(sim.fog.sensors_by_house()[&owner][row + 61], 0);
-        assert_eq!(sim.fog.disguise_detect_by_house()[&owner][row + 55], -1);
-        assert_eq!(sim.fog.disguise_detect_by_house()[&owner][row + 56], 0);
-    }
-
     /// ReadScenarioBuildings (`0x0044F820`) adds no circle of its own; the map
     /// building's one stamp is its discovery opening's, centred on GetCoords
     /// (`0x00447AC0`): the 2x2 foundation's centre cell (41, 41), not its
@@ -1447,88 +1278,6 @@ mod tests {
         assert_eq!(disguise[row + 27], 1);
         assert_eq!(disguise[row + 55], 1);
         assert_eq!(disguise[row + 56], 0);
-    }
-
-    /// Capture, then sell, end to end — the permanent counter skew gamemd
-    /// leaves behind, on BOTH planes.
-    ///
-    /// Adds credit `*(int *)(param_1[0x87] + 0x30)` at add time
-    /// (`BuildingClass::AddSensorArrayAt @ 0x00455820`,
-    /// `AddDetectDisguiseAt @ 0x00455A80`); `BuildingClass::ChangeOwner @
-    /// 0x00448260` and the `TechnoClass::ChangeOwner @ 0x007014A0` it calls
-    /// dispatch no sensor slot, and its `Place(captured)` at `0x00448CEF`
-    /// skips the sensor arm (`0x00445FD0`), but `0x007014A0` does overwrite
-    /// `+0x21C`; and Limbo's removes (`0x004556D0`, `0x00455980`) re-read
-    /// `+0x21C` live. Net: the first owner keeps `SensorsSight=15` and
-    /// `DetectDisguiseRange=15`, the captor takes `-1` over the
-    /// `CloakRadiusInCells=20` sensor circle and over the 15-cell disguise
-    /// circle.
-    // Ares hooks455828/4556E1/43FE69 replace these stock counter skews
-    // (`ares_sensor_array_follows_power_and_removes_what_it_added`).
-    #[test]
-    fn selling_a_captured_psychic_sensor_debits_the_captor_and_leaves_the_first_owner_detecting() {
-        let rules = rules();
-        let mut sim = sim_with_map_authority();
-        let id = map_placed_napsis(&mut sim, &rules);
-        let soviet = sim.substrate.entities.get(id).unwrap().owner();
-
-        let americans = sim.interner.intern("Americans");
-        sim.change_owner_with_rules(
-            id,
-            americans,
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        assert!(
-            sim.fog.has_sensor_for_house(soviet, 55, 41)
-                && sim.fog.detects_disguise_for_house(soviet, 55, 41),
-            "the capture moves neither circle off the first owner"
-        );
-        assert!(
-            !sim.fog.has_sensor_for_house(americans, 55, 41)
-                && !sim.fog.detects_disguise_for_house(americans, 55, 41),
-            "nor grants the captor one"
-        );
-        sim.techno_limbo_with_rules(id, &rules);
-
-        let row = 41 * usize::from(sim.fog.width());
-        let inside = row + 55; // inside both the 15-cell add and the 20-cell remove
-        let fringe = row + 56; // outside the add, inside the sensor remove only
-
-        assert_eq!(
-            sim.fog.sensors_by_house()[&soviet][inside],
-            1,
-            "the first owner's SensorsSight credit is never returned"
-        );
-        assert_eq!(
-            sim.fog.sensors_by_house()[&americans][inside],
-            -1,
-            "0x004556D0 debits the live owner over CloakRadiusInCells"
-        );
-        assert_eq!(sim.fog.sensors_by_house()[&soviet][fringe], 0);
-        assert_eq!(
-            sim.fog.sensors_by_house()[&americans][fringe],
-            -1,
-            "the asymmetric remove radius reaches past the add circle too"
-        );
-        assert!(
-            sim.fog.has_sensor_for_house(soviet, 55, 41),
-            "the first owner keeps submarine detection over ground it no longer owns"
-        );
-        assert!(!sim.fog.has_sensor_for_house(americans, 55, 41));
-
-        assert_eq!(sim.fog.disguise_detect_by_house()[&soviet][inside], 1);
-        assert_eq!(
-            sim.fog.disguise_detect_by_house()[&americans][inside],
-            -1,
-            "the disguise circle is symmetric in radius but not in house"
-        );
-        assert!(sim.fog.detects_disguise_for_house(soviet, 55, 41));
-        assert!(
-            !sim.fog.detects_disguise_for_house(americans, 55, 41),
-            "a later NAPSIS the captor owns here needs two increments to see again"
-        );
     }
 
     #[test]

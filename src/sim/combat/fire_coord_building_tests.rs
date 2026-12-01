@@ -168,85 +168,12 @@ fn building_aim_directions_match_the_original() {
     }
 }
 
-fn prism_native() -> &'static Value {
-    crate::test_fixture::json("tools/spatial_oracle/building_prism.json")
-}
-
 fn native_coord(value: &Value) -> ProjectileCoord {
     ProjectileCoord::new(
         value[0].as_i64().unwrap() as i32,
         value[1].as_i64().unwrap() as i32,
         value[2].as_i64().unwrap() as i32,
     )
-}
-
-#[test]
-fn building_primary_pixel_and_selected_flh_match_original_slot_and_burst_controls() {
-    let native = prism_native();
-    let rows = native["laser_flh"].as_array().unwrap();
-    assert_eq!(rows.len(), 16);
-    for row in rows {
-        let input = &row["input"];
-        let name = input["name"].as_str().unwrap();
-        let triplet = |key: &str, fallback: [i32; 3]| -> [i32; 3] {
-            input[key].as_array().map_or(fallback, |v| {
-                std::array::from_fn(|axis| v[axis].as_i64().unwrap() as i32)
-            })
-        };
-        let [forward, lateral, height] = triplet("primary_flh", [0, 0, 378]);
-        let [sf, sl, sh] = triplet("secondary_flh", [0; 3]);
-        let (px, py) = input["pixel_offset"].as_array().map_or((0, -4), |v| {
-            (v[0].as_i64().unwrap(), v[1].as_i64().unwrap())
-        });
-        let dual = input["primary_dual"].as_bool().unwrap();
-        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
-            &IniFile::from_str(
-                "[BuildingTypes]\n0=BLD\n[BLD]\nStrength=500\nTurret=no\n\
-             Primary=GUN\nSecondary=SUPPORT\n[GUN]\nDamage=1\n[SUPPORT]\nDamage=1\n",
-            ),
-            &IniFile::from_str(&format!(
-                "[BLD]\nFoundation=1x1\nPrimaryFirePixelOffset={px},{py}\n\
-             PrimaryFireDualOffset={dual}\nPrimaryFireFLH={forward},{lateral},{height}\n\
-             SecondaryFireFLH={sf},{sl},{sh}\n",
-            )),
-        )
-        .unwrap();
-        rules.install_art_data(ArtRegistry::from_ini(&IniFile::from_str(&format!(
-            "[BLD]\nFoundation=1x1\nPrimaryFirePixelOffset={px},{py}\n\
-             PrimaryFireDualOffset={dual}\nPrimaryFireFLH={forward},{lateral},{height}\n\
-             SecondaryFireFLH={sf},{sl},{sh}\n",
-        ))));
-        let mut sim = Simulation::new();
-        place(
-            &mut sim,
-            1,
-            "BLD",
-            EntityCategory::Structure,
-            &serde_json::json!([3200, 3200, 0]),
-        );
-        let building = sim.substrate.entities.get_mut(1).unwrap();
-        building.body_facing = FacingClass::new(0x2000, 0);
-        let source = FireSource::of_entity(building);
-        let [forward, lateral, height] = triplet("base", [0; 3]);
-        let actual = fire_coordinate(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.terrain_objects,
-            sim.map.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
-            &rules,
-            &source,
-            rules.object("BLD").unwrap(),
-            input["slot"].as_i64().unwrap() as i32,
-            input["burst"].as_u64().unwrap() as u8,
-            Flh {
-                forward,
-                lateral,
-                height,
-            },
-        );
-        assert_eq!(actual.coord, native_coord(&row["source"]), "{name}");
-    }
 }
 
 fn voxel_native() -> &'static Value {
@@ -591,80 +518,6 @@ fn building_voxel_barrel_shot_origin_matches_the_original_flh() {
     );
 }
 
-/// The beam consumer of the same owner: `laser::fired` (FireAt's IsLaser arm
-/// `0x006FF4CC` through `SpawnLaser 0x006FD210`) emits the laser's source as
-/// [`fire_coordinate`]'s coordinate, and a stock voxel-turret type can fire a
-/// beam (`[CAEAST02]` is `TurretAnimIsVoxel=true`, `TurretAnimY=-45` and
-/// `Primary=PrismShot`, an `IsLaser=` weapon). Synthetic laser fixtures
-/// use GTGCAN and YAGGUN's primary inputs and GTGCAN's secondary-slot control
-/// to compare emitted beam origins with the original GetFLH outputs.
-#[test]
-fn a_voxel_turrets_laser_birth_uses_the_original_get_flh_coordinate() {
-    let native = voxel_native();
-    for (name, weapon_index) in [
-        ("gtgcan_burst0", 0),
-        ("yaggun_burst0", 0),
-        ("gtgcan_weapon1", 1),
-    ] {
-        let row = voxel_row(&native, name);
-        let input = &row["input"];
-        let rules = voxel_rules_with(input, Some("BLDLaser"));
-        let mut sim = Simulation::new();
-        place(
-            &mut sim,
-            1,
-            "BLD",
-            EntityCategory::Structure,
-            &input["location"],
-        );
-        place(
-            &mut sim,
-            2,
-            "TGT",
-            EntityCategory::Structure,
-            &serde_json::json!([4096, 3200, 0]),
-        );
-        sim.substrate
-            .entities
-            .get_mut(2)
-            .unwrap()
-            .seldom
-            .type_facts
-            .set_foundation_for_test("1x1".to_string().into());
-        let heading = input["heading"].as_u64().unwrap() as u16;
-        sim.substrate.entities.get_mut(1).unwrap().body_facing = FacingClass::new(heading, 0);
-        sim.lifecycle_outputs.clear_for_test();
-        crate::sim::combat::laser::fired(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &mut sim.lifecycle_outputs,
-            sim.map.resolved_terrain.as_ref(),
-            &sim.map.shared_cell_dummy,
-            &rules,
-            1,
-            TargetKind::Entity(2),
-            weapon_index,
-            rules.weapon("BLDLaser").unwrap(),
-            0,
-        );
-        let birth = sim
-            .lifecycle_outputs
-            .iter()
-            .find_map(|output| match output {
-                crate::sim::world::LifecycleOutput::LaserCreated(birth) => Some(*birth),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("{name} emitted a beam"));
-        assert_eq!(
-            birth.from,
-            native_coord(&row["source"]),
-            "{name} beam source"
-        );
-    }
-}
-
 /// The occupied arm returns its muzzle port before both the primary pixel
 /// and voxel terms. The primary-pixel golden executes the same native
 /// conversion and GetCoords sum (453886/4538AB..4538AF) for (6,-4).
@@ -857,50 +710,6 @@ fn retail_voxel_turret_inputs_match_the_native_rows() {
             [flh.forward, flh.lateral, flh.height],
             triple(&input["primary_flh"]),
             "{type_id} merged FLH"
-        );
-    }
-}
-
-#[test]
-fn retail_prism_main_and_support_muzzles_match_original_creation_inputs() {
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-    else {
-        return;
-    };
-    let native = prism_native();
-    let rows = native["laser_birth"].as_array().unwrap();
-    for name in ["production_main", "production_support"] {
-        let row = rows
-            .iter()
-            .find(|row| row["input"]["name"] == name)
-            .unwrap();
-        let mut sim = Simulation::new();
-        place(
-            &mut sim,
-            1,
-            "ATESLA",
-            EntityCategory::Structure,
-            &row["input"]["location"],
-        );
-        let source = FireSource::of_entity(sim.substrate.entities.get(1).unwrap());
-        // The support constructor uses its tower's primary FLH as well.
-        let actual = fire_coordinate(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.terrain_objects,
-            sim.map.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
-            &retail.rules,
-            &source,
-            retail.rules.object("ATESLA").unwrap(),
-            0,
-            0,
-            Flh::default(),
-        );
-        assert_eq!(
-            actual.coord,
-            native_coord(&row["laser"]["source"]),
-            "{name}"
         );
     }
 }

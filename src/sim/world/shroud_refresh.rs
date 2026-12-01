@@ -295,27 +295,6 @@ thread_local! {
 #[cfg(test)]
 type FirstCellReceiver = Box<dyn FnOnce(&mut EntityStore, &mut FogState)>;
 
-#[cfg(test)]
-fn with_first_cell_receiver<T>(
-    receiver: impl FnOnce(&mut EntityStore, &mut FogState) + 'static,
-    run: impl FnOnce() -> T,
-) -> T {
-    FIRST_CELL_RECEIVER.with_borrow_mut(|hook| {
-        assert!(hook.is_none());
-        *hook = Some(Box::new(receiver));
-    });
-    struct Reset;
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            FIRST_CELL_RECEIVER.with_borrow_mut(|hook| *hook = None);
-        }
-    }
-    let reset = Reset;
-    let result = run();
-    drop(reset);
-    result
-}
-
 /// Native PlayerPtr names one process's map. The network simulation keeps
 /// every human's map in immutable House order; local input identity never
 /// selects shared fog. Offline/campaign retains its one current viewpoint.

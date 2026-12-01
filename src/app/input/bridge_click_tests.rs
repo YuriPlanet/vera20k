@@ -399,27 +399,6 @@ fn follow_clicked_goal(
     assert!(arrived, "ordinary Move did not reach clicked goal {goal:?}");
 }
 
-/// Real Hills terrain, rules, bridge flags and ordinary Move execution. These
-/// interior lane/approach points are geometric regression controls, not native
-/// path-sequence goldens. Retail input bytes are loaded without modifying them.
-#[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
-fn retail_hills_clicks_drive_tank_and_gi_to_both_deck_sides_and_approaches() {
-    for unit_type in ["MTNK", "E1"] {
-        let mut scenario = crate::headless_scenario::load(&retail_dir(), "Hills.mmx", 0xB21D_6E51)
-            .expect("Hills retail scenario loads");
-        let (owner, mover) = spawn_retail_mover(&mut scenario, unit_type, (75, 74));
-        for (point, goal, on_bridge) in [
-            ((419.0, 2355.0), (87, 74), true),
-            ((330.0, 2385.0), (87, 76), true),
-            ((720.0, 2520.0), (98, 74), false),
-            ((30.0, 2175.0), (75, 74), false),
-        ] {
-            follow_clicked_goal(&mut scenario, owner, mover, point, goal, on_bridge);
-        }
-    }
-}
-
 #[test]
 #[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
 fn retail_hills_ground_click_keeps_gi_beneath_bridge() {

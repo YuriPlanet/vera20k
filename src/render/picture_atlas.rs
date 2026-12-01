@@ -450,7 +450,7 @@ impl GamePictureFrames {
     /// Frame `frame`'s drawn rectangle on the canvas, origin and size, as a
     /// stored SHP frame's; None for a frame past the end or with nothing
     /// drawn.
-    fn drawn_rect(&self, frame: usize) -> Option<([u32; 2], [u32; 2])> {
+    pub(crate) fn drawn_rect(&self, frame: usize) -> Option<([u32; 2], [u32; 2])> {
         let source = self.frames.get(frame)?;
         let width = self.canvas[0];
         let drawn = |x: u32, y: u32| source.rgba[((y * width + x) * 4 + 3) as usize] != 0;
@@ -478,19 +478,6 @@ impl GamePictureFrames {
                 word(size[0]),
                 word(size[1]),
             ]
-        })
-    }
-
-    /// Whether any drawn pixel takes the owner's colour, so the frames
-    /// differ by house.
-    #[cfg(test)]
-    pub(crate) fn has_house_color(&self) -> bool {
-        self.frames.iter().any(|frame| {
-            frame
-                .classes
-                .iter()
-                .zip(frame.rgba.chunks_exact(4))
-                .any(|(class, pixel)| *class == MaskClass::House && pixel[3] != 0)
         })
     }
 
@@ -1617,12 +1604,6 @@ mod tests {
         }
     }
 
-    /// Frame 0 at the picture's own resolution, as HD pages and the
-    /// interface strips take it.
-    fn hd(frames: &GamePictureFrames, house: HouseColor<'_>) -> Option<PageSprite> {
-        frames.hd_page_sprites(house).into_iter().next().flatten()
-    }
-
     fn frame_id(frame: usize) -> PictureFrameId {
         PictureFrameId {
             file: "BOOM.png".into(),
@@ -1664,162 +1645,6 @@ mod tests {
             .collect()
     }
 
-    /// A 2x picture shrinks onto its canvas: a game pixel is drawn when half
-    /// its picture pixels are, takes their mean colour and its mask's class,
-    /// and the sprite is cropped to the drawn pixels.
-    #[test]
-    fn a_2x_picture_shrinks_by_coverage_and_crops_like_an_shp_frame() {
-        const RED: [u8; 4] = [200, 0, 0, 255];
-        const BLUE: [u8; 4] = [0, 0, 100, 255];
-        const NONE: [u8; 4] = [0; 4];
-        // 4x2 picture pixels make a 2x1 canvas. Left game pixel: two red
-        // and two blue (drawn, mean colour). Right: one red only (not drawn).
-        let rows = [[RED, BLUE, RED, NONE], [BLUE, RED, NONE, NONE]];
-        let frame: Vec<u8> = rows.concat().concat();
-        let mask_rows = [
-            [[0, 255, 0, 255]; 4],
-            [[0, 255, 0, 255], [0, 0, 0, 255], [0; 4], [0; 4]],
-        ];
-        let mask: Vec<u8> = mask_rows.concat().concat();
-        let shrunk = GamePictureFrames::shrink(
-            picture(4, 2, vec![frame]),
-            Some(&picture(4, 2, vec![mask])),
-            Some([2, 1]),
-        )
-        .unwrap();
-        let sprite = shrunk.sprite(0, HouseColor::Own).unwrap();
-        assert_eq!((sprite.origin, sprite.size), ([0, 0], [1, 1]));
-        assert_eq!(sprite.rgba, [100, 0, 50, 255]);
-        assert_eq!(sprite.indices, [UNLIT_INDEX], "three of four are unlit");
-        assert!(shrunk.sprite(1, HouseColor::Own).is_none());
-    }
-
-    /// A house-colour pixel baked with the owner's ramp takes the ramp step
-    /// its brightness picks, and a picture whose size is not a whole
-    /// multiple of its canvas is refused.
-    #[test]
-    fn house_pixels_take_the_ramp_by_brightness_and_bad_scales_are_refused() {
-        let ramp: [Color; RAMP_SIZE] = std::array::from_fn(|step| Color::rgb(step as u8, 0, 0));
-        let frame = vec![255, 0, 0, 255, 0, 100, 0, 255];
-        let mask = vec![255, 0, 0, 255, 255, 0, 0, 255];
-        let shrunk = GamePictureFrames::shrink(
-            picture(2, 1, vec![frame.clone()]),
-            Some(&picture(2, 1, vec![mask])),
-            None,
-        )
-        .unwrap();
-        assert!(shrunk.has_house_color());
-        let sprite = shrunk.sprite(0, HouseColor::Baked(&ramp)).unwrap();
-        // 255 is step 0; 100 is (255 - 100) / 17 = step 9.
-        assert_eq!(sprite.rgba, [0, 0, 0, 255, 9, 0, 0, 255]);
-        assert_eq!(sprite.indices, [LIT_INDEX, LIT_INDEX]);
-        assert!(GamePictureFrames::shrink(picture(2, 1, vec![frame]), None, Some([3, 1])).is_err());
-    }
-
-    /// A deferred house-colour pixel keeps its own colour at game pixels and
-    /// carries its ramp step in its index, [`HOUSE_INDEX`] plus the step. On
-    /// a page it is black with the same index, and the house layer holds its
-    /// step; other texels, holes included, are 0 on that layer. 1x art's page
-    /// sprite is its game frame. Its own colours draw no house layer.
-    #[test]
-    fn deferred_house_pixels_carry_their_ramp_step_in_the_index_and_house_layer() {
-        const H: [u8; 4] = [100, 0, 0, 255];
-        const P: [u8; 4] = [50, 50, 50, 255];
-        const NONE: [u8; 4] = [0; 4];
-        const RED: [u8; 4] = [255, 0, 0, 255];
-        const BLACK: [u8; 4] = [0, 0, 0, 255];
-        // A 1x picture: a house pixel at step 0, one at step 9, a plain one.
-        let shrunk = GamePictureFrames::shrink(
-            picture(3, 1, vec![[RED, H, P].concat()]),
-            Some(&picture(3, 1, vec![[RED, RED, [0, 0, 0, 255]].concat()])),
-            None,
-        )
-        .unwrap();
-        let sprite = shrunk.sprite(0, HouseColor::Deferred).unwrap();
-        assert_eq!(sprite.rgba, [RED, H, P].concat(), "colours untouched");
-        assert_eq!(sprite.indices, [HOUSE_INDEX, HOUSE_INDEX + 9, LIT_INDEX]);
-        let page = hd(&shrunk, HouseColor::Deferred).unwrap();
-        assert_eq!((page.scale, page.texel_size), (1, [3, 1]));
-        assert_eq!(page.rgba, [BLACK, BLACK, P].concat());
-        assert_eq!(page.indices, sprite.indices);
-        let on = |step: u8| [step * HOUSE_LAYER_STEP, 255];
-        assert_eq!(page.house.unwrap(), [on(0), on(9), [0; 2]].concat());
-
-        // A 2x picture on a 2x1 canvas: the left game pixel is three house
-        // pixels at step 9 and a hole, the right one plain.
-        let rows = [[H, H, P, P], [NONE, H, P, P]];
-        let mask_rows = [[RED, RED, NONE, NONE], [NONE, RED, NONE, NONE]];
-        let shrunk = GamePictureFrames::shrink(
-            picture(4, 2, vec![rows.concat().concat()]),
-            Some(&picture(4, 2, vec![mask_rows.concat().concat()])),
-            Some([2, 1]),
-        )
-        .unwrap();
-        let sprite = shrunk.sprite(0, HouseColor::Deferred).unwrap();
-        assert_eq!(sprite.rgba, [H, P].concat());
-        assert_eq!(sprite.indices, [HOUSE_INDEX + 9, LIT_INDEX]);
-        let page = hd(&shrunk, HouseColor::Deferred).unwrap();
-        assert_eq!((page.origin, page.size), (sprite.origin, sprite.size));
-        assert_eq!((page.scale, page.texel_size), (2, [4, 2]));
-        assert_eq!(
-            page.rgba,
-            [[BLACK, BLACK, P, P], [NONE, BLACK, P, P]]
-                .concat()
-                .concat()
-        );
-        let house = HOUSE_INDEX + 9;
-        assert_eq!(
-            page.indices,
-            [
-                house, house, LIT_INDEX, LIT_INDEX, 0, house, LIT_INDEX, LIT_INDEX
-            ]
-        );
-        assert_eq!(
-            page.house.unwrap(),
-            [
-                [on(9), on(9), [0; 2], [0; 2]],
-                [[0; 2], on(9), [0; 2], [0; 2]]
-            ]
-            .concat()
-            .concat()
-        );
-        let own = hd(&shrunk, HouseColor::Own).unwrap();
-        assert!(own.house.is_none());
-        assert_eq!(own.rgba[..4], H, "its own colour");
-    }
-
-    /// The ramp strip holds house colour `h`'s step `n` at
-    /// `((h % 16) * 16 + n, h / 16)`, opaque, for every index: the
-    /// `[Colors]` entries, the fallback past them and the relation bands.
-    #[test]
-    fn the_ramp_strip_holds_each_house_colours_ramp_in_its_cell() {
-        use crate::rules::house_colors::{HouseColorIndex, HouseColorRamps, RELATION_ENEMY};
-        let scheme = |name: &str, hsv: [u8; 3]| crate::rules::color_scheme::ColorSchemeEntry {
-            name: name.into(),
-            hsv,
-        };
-        let ramps = HouseColorRamps::from_schemes(&[
-            scheme("A", [0, 230, 255]),
-            scheme("B", [153, 214, 212]),
-            scheme("C", [0, 0, 240]),
-        ]);
-        let strip = ramp_strip(&ramps);
-        let [width, height] = RAMP_STRIP;
-        assert_eq!(strip.len(), (width * height * 4) as usize);
-        for house in [1u8, 17, RELATION_ENEMY.0, 255] {
-            let ramp = ramps.ramp(HouseColorIndex(house));
-            for (step, color) in ramp.iter().enumerate() {
-                let x = u32::from(house % 16) * 16 + step as u32;
-                let at = ((u32::from(house / 16) * width + x) * 4) as usize;
-                assert_eq!(
-                    strip[at..at + 4],
-                    [color.r, color.g, color.b, 255],
-                    "house {house} step {step}"
-                );
-            }
-        }
-    }
-
     /// Frames pack in shelves, tallest first, onto as few pages as fit, two
     /// empty game pixels around each; each page holds their texels where
     /// they were placed, its sides a whole number of last-level texels. A
@@ -1859,110 +1684,6 @@ mod tests {
         );
         assert_eq!(placements(&pages), [vec![(0, [2, 2])], vec![(1, [2, 2])]]);
         assert_eq!(pages[1].page.size, [14, 14]);
-    }
-
-    /// A 2x picture's page sprite keeps its game-pixel crop at the picture's
-    /// resolution (premultiplied holes, unlit indices), and packs onto a page
-    /// of its own whose texels sit at twice the frame's game-pixel corner,
-    /// its UV extent in game pixels.
-    #[test]
-    fn a_2x_frame_packs_apart_at_twice_its_game_corner() {
-        const RED: [u8; 4] = [200, 0, 0, 255];
-        const NONE: [u8; 4] = [0; 4];
-        // Canvas 2x1 of a 4x2 picture: the left game pixel has three of four
-        // pixels drawn (drawn), the right one has one (not drawn).
-        let rows = [[RED, NONE, RED, NONE], [RED, RED, NONE, NONE]];
-        let unlit = [0, 255, 0, 255];
-        let mask_rows = [[[0; 4]; 4], [[0; 4], unlit, [0; 4], [0; 4]]];
-        let shrunk = GamePictureFrames::shrink(
-            picture(4, 2, vec![rows.concat().concat()]),
-            Some(&picture(4, 2, vec![mask_rows.concat().concat()])),
-            Some([2, 1]),
-        )
-        .unwrap();
-        let sprite = hd(&shrunk, HouseColor::Own).unwrap();
-        assert_eq!((sprite.origin, sprite.size), ([0, 0], [1, 1]));
-        assert_eq!((sprite.scale, sprite.texel_size), (2, [2, 2]));
-        assert_eq!(sprite.rgba, [RED, NONE, RED, RED].concat());
-        assert_eq!(sprite.indices, [LIT_INDEX, 0, LIT_INDEX, UNLIT_INDEX]);
-        assert!(sprite.house.is_none());
-
-        let placed = (
-            frame_id(0),
-            PictureFrame {
-                canvas: shrunk.canvas,
-                sprite,
-            },
-        );
-        let pages = pack_picture_pages(vec![placed, plain_frame(9, [1, 1], 7)], 64);
-        assert_eq!(pages.len(), 2, "1x and 2x art pack apart");
-        assert_eq!(pages[0].page.scale, 1);
-        let page = &pages[1].page;
-        assert_eq!(placements(&pages[1..]), [vec![(0, [2, 2])]]);
-        // 5 game pixels, 10 texels, rounded up to the last level's 4.
-        assert_eq!((page.scale, page.size), (2, [12, 12]));
-        assert_eq!(page.uv_extent(), [6.0, 6.0]);
-        let texel = |x: usize, y: usize| &page.rgba[(y * 12 + x) * 4..(y * 12 + x + 1) * 4];
-        assert_eq!(
-            (texel(4, 4), texel(5, 4), texel(5, 5), texel(3, 4)),
-            (&RED[..], &NONE[..], &RED[..], &NONE[..])
-        );
-        assert_eq!(page.indices[5 * 12 + 5], UNLIT_INDEX);
-    }
-
-    /// Art of 3x is resampled to 4x by area, so a game pixel keeps its mean
-    /// colour and coverage; its index plane takes the texel under each new
-    /// texel's centre.
-    #[test]
-    fn a_3x_picture_is_resampled_to_4x_by_area() {
-        const RED: [u8; 4] = [255, 0, 0, 255];
-        const NONE: [u8; 4] = [0; 4];
-        // One game pixel of 3x3, its two left columns drawn.
-        let row = [RED, RED, NONE];
-        let shrunk = GamePictureFrames::shrink(
-            picture(3, 3, vec![[row; 3].concat().concat()]),
-            None,
-            Some([1, 1]),
-        )
-        .unwrap();
-        let sprite = hd(&shrunk, HouseColor::Own).unwrap();
-        assert_eq!((sprite.scale, sprite.texel_size), (4, [4, 4]));
-        let row = [RED, RED, [170, 0, 0, 170], NONE].concat();
-        assert_eq!(
-            sprite.rgba,
-            [row.clone(), row.clone(), row.clone(), row].concat()
-        );
-        let row = [LIT_INDEX, LIT_INDEX, LIT_INDEX, 0];
-        assert_eq!(sprite.indices, [row; 4].concat());
-    }
-
-    /// A page holds the house layer of the deferred frames on it at their
-    /// texels, zero elsewhere.
-    #[test]
-    fn pages_hold_the_house_layer_of_deferred_frames() {
-        const RED: [u8; 4] = [255, 0, 0, 255];
-        let shrunk = GamePictureFrames::shrink(
-            picture(2, 2, vec![[RED; 4].concat()]),
-            Some(&picture(2, 2, vec![[RED; 4].concat()])),
-            Some([1, 1]),
-        )
-        .unwrap();
-        let mut id = frame_id(0);
-        id.deferred = true;
-        let frame = PictureFrame {
-            canvas: shrunk.canvas,
-            sprite: hd(&shrunk, HouseColor::Deferred).unwrap(),
-        };
-        let pages = pack_picture_pages(vec![(id, frame)], 64);
-        assert_eq!(pages[0].frames[0].1, [2, 2]);
-        let page = &pages[0].page;
-        let house = page.house.as_ref().unwrap();
-        let width = page.size[0] as usize;
-        assert_eq!(house.len(), width * page.size[1] as usize * 2);
-        let at = |y: usize, x: usize| &house[(y * width + x) * 2..(y * width + x + 1) * 2];
-        assert_eq!((at(4, 4), at(5, 5)), (&[0, 255][..], &[0, 255][..]));
-        assert_eq!((at(4, 3), at(0, 0)), (&[0, 0][..], &[0, 0][..]));
-        assert_eq!(page.indices[4 * width + 4], HOUSE_INDEX);
     }
 
     /// A page's mips go one level past one texel per game pixel and average

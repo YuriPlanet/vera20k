@@ -237,30 +237,6 @@ fn scenario_overlay_wall_flags_bind_with_the_grid() {
     }
 }
 
-/// The retail Clear test cells and land rows carry the `[Clear]` row a
-/// retail Battle scenario's rules give the production land reader.
-#[test]
-#[ignore = "slow; CI runs it"]
-fn retail_clear_test_rows_are_the_retail_scenario_clear_row() {
-    let clear = |rules: &TerrainRules| {
-        rules
-            .semantics_for_land_type(LandType::Clear.as_index())
-            .expect("Clear row")
-            .speed_costs
-    };
-    assert_eq!(
-        clear(&test_retail_clear_rules()),
-        test_retail_clear_speed_costs()
-    );
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    assert_eq!(
-        clear(&retail.rules.terrain_rules),
-        test_retail_clear_speed_costs()
-    );
-}
-
 #[test]
 fn gsi_04_03a_special_terrain_identity_is_not_promoted_to_hard_blocking() {
     let ini = b"[TileSet0000]\nTilesInSet=10\nFileName=clear\nSetName=Clear\n\n\

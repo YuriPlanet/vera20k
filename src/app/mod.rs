@@ -85,6 +85,8 @@ pub(crate) mod input;
 /// Android's hardware pointing-device bridge (the JNI entry point in the
 /// `vera20k-android` cdylib).
 #[cfg(target_os = "android")]
+pub use input::android_back;
+#[cfg(target_os = "android")]
 pub use input::android_mouse;
 #[cfg(target_os = "android")]
 pub use input::android_stylus;
@@ -413,6 +415,29 @@ impl App {
     pub fn new_replay(request: crate::app::frontend::launch::ReplayLaunchRequest) -> Self {
         let mut app = Self::default();
         app.replay_request = Some(request);
+        app
+    }
+
+    /// A hidden replay-to-video run still needs the recorded retail folder at
+    /// startup; the hidden session owns the loading, playback and encoder.
+    #[cfg(feature = "video")]
+    pub fn new_replay_video(request: crate::app::frontend::launch::ReplayVideoRequest) -> Self {
+        use crate::app::frontend::launch::ReplayLaunchRequest;
+
+        let mut app = Self::default();
+        app.replay_request = Some(ReplayLaunchRequest {
+            replay: std::sync::Arc::clone(&request.replay),
+            retail_dir: request.retail_dir.clone(),
+            capture_output: None,
+            replay_sha256: request.replay_sha256.clone(),
+            map_beside: request.map_beside.clone(),
+            video: Some(request.clone()),
+        });
+        app.hidden_run = hidden_run::DesktopRun::new(hidden_run::HiddenRun::ReplayVideo(
+            Box::new(crate::app::diagnostics::replay_video::session::ReplayVideoSession::new(
+                request,
+            )),
+        ));
         app
     }
 

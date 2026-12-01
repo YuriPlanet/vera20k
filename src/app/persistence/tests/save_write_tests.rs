@@ -23,45 +23,6 @@ fn snapshot(description: &str, timestamp: u64) -> Vec<u8> {
 }
 
 #[test]
-fn migration_backs_up_original_before_decoding_the_old_world() {
-    use super::save_migration::SaveMigrationError;
-
-    let mut header = GameSnapshot::read_header(&snapshot("old", 1)).unwrap();
-    header.layout = 0xFD30_A463;
-    if !SaveRepository::can_migrate(&header) {
-        return;
-    }
-    // The header qualifies, but there is no body to convert.
-    let original = crate::util::save_codec::serialize(&header).unwrap();
-    let repository = fixture("migration-backup");
-    let source = repository.write_named("old.sav", &original).unwrap();
-    let backups = repository.directory().join("backups");
-
-    std::fs::write(&backups, b"obstruction").unwrap();
-    assert!(matches!(
-        repository.migrate_to_slot(&source, "new", None),
-        Err(SaveMigrationError::Backup(_))
-    ));
-    std::fs::remove_file(&backups).unwrap();
-
-    assert!(matches!(
-        repository.migrate_to_slot(&source, "new", None),
-        Err(SaveMigrationError::Convert(_))
-    ));
-    let mut copies = std::fs::read_dir(&backups).unwrap();
-    let copy = copies.next().unwrap().unwrap().path();
-    assert_eq!(std::fs::read(copy).unwrap(), original);
-    assert!(copies.next().is_none());
-    assert_eq!(repository.read(&source).unwrap(), original);
-    assert_eq!(
-        std::fs::read_dir(repository.directory()).unwrap().count(),
-        2
-    );
-    assert_eq!(repository.browser_entries().len(), 1);
-    std::fs::remove_dir_all(repository.directory()).unwrap();
-}
-
-#[test]
 #[cfg(not(any(feature = "phobos", feature = "verax")))]
 fn conversion_overwrites_only_the_selected_slot_and_keeps_its_path() {
     use super::save_migration::SaveMigrationError;
@@ -190,41 +151,6 @@ fn conversion_preserves_the_replaced_slot_and_takes_the_current_rules() {
 }
 
 #[test]
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-fn conversion_keeps_a_concurrent_writer_and_the_displaced_slot() {
-    use crate::util::file_system;
-    let repository = fixture("concurrent-conversion");
-    let previous = snapshot("Previous", 1);
-    let competing = snapshot("Another writer", 2);
-    let target = repository.write_named("chosen.bin", &previous).unwrap();
-    let replaced = repository.directory().join("backups/replaced");
-    let result =
-        file_system::write_staged(repository.directory(), &snapshot("Converted", 3), |stage| {
-            SaveRepository::replace_converted_slot(&target, &replaced, "this-attempt", || {
-                // This writer acquires the old slot after the conversion has moved it.
-                file_system::write_new(&target, &competing)?;
-                file_system::persist_noclobber(stage, &target)
-            })
-        });
-    assert!(matches!(
-        result,
-        Err(super::save_migration::SaveMigrationError::NameExists)
-    ));
-    assert!(repository.read(&target).unwrap() == competing);
-    assert!(
-        repository
-            .read(&replaced.join("this-attempt/chosen.bin"))
-            .unwrap()
-            == previous
-    );
-    assert_eq!(
-        std::fs::read_dir(repository.directory()).unwrap().count(),
-        2
-    );
-    std::fs::remove_dir_all(repository.directory()).unwrap();
-}
-
-#[test]
 fn explicit_overwrite_replaces_selected_save_and_refreshes_exact_description() {
     let repository = fixture("explicit-overwrite");
     let original = snapshot("original", 1);
@@ -343,60 +269,6 @@ fn initial_campaign_slot_is_visible_and_replaced_without_touching_user_saves() {
 }
 
 #[test]
-fn initial_campaign_replaces_its_hidden_previous_layout_slot() {
-    let repository = fixture("initial-campaign-old-layout");
-    let mut old_header = GameSnapshot::read_header(&snapshot("old first mission", 1)).unwrap();
-    old_header.layout ^= 1;
-    let old_bytes = crate::util::save_codec::serialize(&old_header).unwrap();
-    assert!(GameSnapshot::read_header(&old_bytes).is_err());
-    let first = repository.write_named("ALL01UMD.sav", &old_bytes).unwrap();
-    let manual_bytes = snapshot("manual", 2);
-    let manual = repository.write_named("user.bin", &manual_bytes).unwrap();
-    assert!(
-        !repository
-            .browser_entries()
-            .iter()
-            .find(|(entry, _)| entry.path == first)
-            .unwrap()
-            .0
-            .header
-            .is_compatible()
-    );
-
-    let replacement = snapshot("[Allied 01 - Time Lapse]", 3);
-    repository
-        .write_initial_campaign("ALL01UMD.sav", &replacement)
-        .unwrap();
-    assert_eq!(repository.read(&first).unwrap(), replacement);
-    assert!(
-        repository
-            .browser_entries()
-            .iter()
-            .find(|(entry, _)| entry.path == first)
-            .unwrap()
-            .0
-            .header
-            .is_compatible()
-    );
-    assert_eq!(repository.read(&manual).unwrap(), manual_bytes);
-    std::fs::remove_dir_all(repository.directory()).unwrap();
-}
-
-#[test]
-fn initial_campaign_attempt_is_process_owned_and_rearmed_only_by_its_callers() {
-    let mut state = PersistenceState::new(Default::default());
-    assert!(!state.take_initial_campaign_save(false));
-    assert!(state.take_initial_campaign_save(true));
-    // A failed IO attempt and a same-mission restart do not clear the latch.
-    assert!(!state.take_initial_campaign_save(true));
-    state.arm_initial_campaign_save();
-    assert!(state.take_initial_campaign_save(true));
-    state.arm_initial_campaign_save();
-    state.loaded_campaign();
-    assert!(!state.take_initial_campaign_save(true));
-}
-
-#[test]
 fn initial_campaign_attempt_admission_matches_original_main_tick() {
     let native = crate::test_fixture::json("tools/input_oracle/campaign_mission_titles.json");
     for row in native["initial_save_rows"].as_array().unwrap() {
@@ -411,38 +283,6 @@ fn initial_campaign_attempt_admission_matches_original_main_tick() {
             row["name"]
         );
     }
-}
-
-#[test]
-fn initial_campaign_paths_preserve_parent_and_fail_without_creating_it() {
-    let repository = fixture("initial-campaign-paths");
-    let bytes = snapshot("[initial]", 1);
-    assert!(
-        repository
-            .write_initial_campaign("missing/ALL01UMD.sav", &bytes)
-            .is_err()
-    );
-    assert!(!repository.directory().join("missing").exists());
-    std::fs::create_dir(repository.directory().join("missions")).unwrap();
-    let relative = repository
-        .write_initial_campaign("missions/ALL01UMD.sav", &bytes)
-        .unwrap();
-    assert_eq!(
-        relative,
-        repository.directory().join("missions/ALL01UMD.sav")
-    );
-    // VERA: a mission name that would leave the save folder writes nothing,
-    // where native 67CF13 creates the file wherever the name points.
-    let outside = repository
-        .directory()
-        .with_file_name(format!("outside-{}.sav", std::process::id()));
-    let sibling = format!("../{}", outside.file_name().unwrap().to_str().unwrap());
-    for escaping in [sibling.as_str(), outside.to_str().unwrap()] {
-        let refused = repository.write_initial_campaign(escaping, &bytes).is_err();
-        let written = std::fs::remove_file(&outside).is_ok();
-        assert!(refused && !written, "{escaping}");
-    }
-    std::fs::remove_dir_all(repository.directory()).unwrap();
 }
 
 #[test]

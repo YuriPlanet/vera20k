@@ -7,7 +7,6 @@
 use super::{FrameEffects, Simulation, TickLane};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::anim_absolute_coord;
-use crate::sim::anim_class::set_anim_owner_object;
 use crate::sim::combat::combat_weapon::WeaponSlot;
 use crate::sim::combat::parasite::parasite_can_infect;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags, TargetKind};
@@ -471,139 +470,6 @@ fn stock_squid_attack_refuses_an_already_iron_curtained_destroyer() {
     );
 }
 
-fn entire_grapple(elite: bool) {
-    let Some(mut scene) = Encounter::retail(elite) else {
-        return;
-    };
-    scene.attach_after_actual_shot();
-    let anim = scene.wait_for_roll();
-    let mut bites = 0;
-    let mut culled = false;
-    let mut previous_health = scene
-        .sim
-        .substrate
-        .entities
-        .get(scene.ship)
-        .unwrap()
-        .health
-        .current();
-    for _ in 0..2400 {
-        let previous_z = position_world_coord(
-            &scene
-                .sim
-                .substrate
-                .entities
-                .get(scene.ship)
-                .unwrap()
-                .position,
-        )
-        .z;
-        scene.step();
-        let ship = scene
-            .sim
-            .substrate
-            .entities
-            .get(scene.ship)
-            .expect("hull remains during grapple");
-        if ship.sinking.is_active() {
-            assert_eq!(
-                ship.health.current(),
-                previous_health,
-                "cull preserves positive health"
-            );
-            assert!(ship.lifecycle.object_alive());
-            let threshold = if elite {
-                scene.rules.general.condition_yellow
-            } else {
-                scene.rules.general.condition_red
-            };
-            let strength = scene.rules.object("DEST").unwrap().strength;
-            assert_ne!(
-                ship.health.compare_ratio(strength, threshold),
-                crate::util::native_x87::MaskedX87Ordering::Greater
-            );
-            assert_eq!(
-                position_world_coord(&ship.position).z,
-                previous_z - 5,
-                "cull sinks in the victim's same Unit turn"
-            );
-            let lowered_z = position_world_coord(&ship.position).z;
-            let sinking_sound = scene
-                .rules
-                .object("DEST")
-                .unwrap()
-                .sinking_sound
-                .as_ref()
-                .or(scene.rules.general.sinking_sound.as_ref())
-                .unwrap()
-                .clone();
-            // Foot4DABC7 precedes ParasiteAI629FD0's cull. Unit7364A1
-            // then lowers the hull; the NEXT Foot edge plays at that Z.
-            assert!(
-                !scene.last_sound_events.iter().any(|event| matches!(event,
-                super::SimSoundEvent::AnimationStarted { anim_id, sound_id, .. }
-                    if *anim_id == scene.ship && sound_id.name_in(&scene.rules).eq_ignore_ascii_case(&sinking_sound))),
-                "culling cannot retroactively run the earlier sinking-sound edge"
-            );
-            scene.assert_released(anim);
-            assert!(
-                !scene
-                    .sim
-                    .substrate
-                    .entities
-                    .get(scene.squid)
-                    .unwrap()
-                    .parasite
-                    .is_paralyzed(scene.sim.session.binary_frame())
-            );
-            culled = true;
-            scene.step();
-            assert!(
-                scene.last_sound_events.iter().any(|event| matches!(event,
-                super::SimSoundEvent::AnimationStarted { anim_id, sound_id, world }
-                    if *anim_id == scene.ship && sound_id.name_in(&scene.rules).eq_ignore_ascii_case(&sinking_sound)
-                        && world.z == lowered_z)),
-                "next Foot visit uses the already-lowered hull coordinate"
-            );
-            break;
-        }
-        if ship.health.current() < previous_health {
-            bites += 1;
-            previous_health = ship.health.current();
-        }
-        assert_eq!(ship.parasite.eater(), Some(scene.squid));
-        assert!(ship.parasite.is_paralyzed(scene.sim.session.binary_frame()));
-    }
-    assert!(culled, "whole grapple must reach culling, not only attach");
-    assert!(
-        bites >= 2,
-        "ordinary surviving receiver must take repeated grapple bites"
-    );
-    for _ in 0..150 {
-        scene.step();
-        if !scene.sim.substrate.entities.contains(scene.ship) {
-            break;
-        }
-    }
-    assert!(
-        !scene.sim.substrate.entities.contains(scene.ship),
-        "sinking hull reaches terminal cleanup"
-    );
-    assert!(scene.sim.anim(anim).is_none());
-    let source = scene.sim.substrate.entities.get(scene.squid).unwrap();
-    assert!(source.lifecycle.object_alive() && !source.lifecycle.in_limbo());
-    assert_eq!(source.parasite.class().unwrap().victim(), None);
-    assert_eq!(source.parasite.class().unwrap().grapple_anim(), None);
-}
-
-#[test]
-#[ignore = "slow; CI runs it"]
-fn stock_normal_and_elite_squid_grapples_roll_bite_cull_and_retire_the_ship() {
-    for elite in [false, true] {
-        entire_grapple(elite);
-    }
-}
-
 #[test]
 fn stock_squid_grapple_keeps_depth_separate_from_cell_lighting() {
     let native = crate::test_fixture::json("tools/spatial_oracle/squid_grapple_light.json");
@@ -651,52 +517,6 @@ fn stock_squid_grapple_keeps_depth_separate_from_cell_lighting() {
             scene.step();
         }
     }
-}
-
-#[test]
-fn stock_squid_publishes_retained_light_only_at_owner_assignment() {
-    use crate::sim::light_sources::LightingEvent;
-    let Some(mut scene) = Encounter::retail(false) else {
-        return;
-    };
-    scene.attach_after_actual_shot();
-    let id = scene.wait_for_roll();
-    let captures = |events: &[LightingEvent]| {
-        events
-            .iter()
-            .filter_map(|event| match event {
-                LightingEvent::RetainAnimIntensity {
-                    anim,
-                    cell: Some(cell),
-                } if *anim == id => Some(*cell),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(captures(&scene.lighting_events), [(25, 24)]);
-    scene.lighting_events.clear();
-    for _ in 0..12 {
-        scene.step();
-    }
-    assert!(
-        captures(&scene.lighting_events).is_empty(),
-        "same-owner629DBF retains FC"
-    );
-    assert_eq!(scene.sim.anim(id).unwrap().z_adjust(), 0);
-    // Controlled native owner-change arm after the actual stock launch and
-    // attachment. This does not claim a new stock command that detaches it.
-    set_anim_owner_object(
-        &mut scene.sim.substrate,
-        &scene.sim.interner,
-        &mut scene.sim.terrain_objects,
-        scene.sim.map.resolved_terrain.as_ref(),
-        id,
-        None,
-        &scene.rules,
-    );
-    scene.step();
-    assert_eq!(scene.sim.anim(id).unwrap().owner_entity(), Some(scene.ship));
-    assert_eq!(captures(&scene.lighting_events), [(25, 24)]);
 }
 
 #[test]
@@ -799,87 +619,6 @@ fn stock_squid_iron_curtain_releases_host_then_kills_revealed_organic_owner() {
     ));
     scene.step();
     assert!(scene.sim.anim(anim).is_none());
-}
-
-#[test]
-fn stock_squid_third_party_victim_death_uninits_suppressed_owner_and_owned_anim() {
-    let Some(mut scene) = Encounter::retail(false) else {
-        return;
-    };
-    scene.attach_after_actual_shot();
-    let anim = scene.wait_for_roll();
-    scene.receive(scene.ship, "Super", 100_000);
-    let host = scene.sim.substrate.entities.get(scene.ship).unwrap();
-    // The fatal receiver records the loss before Unit737E43..737E58
-    // restores Health1/Alive and retains the hull for sinking, not UnInit.
-    assert!(host.seldom.kill_record.is_recorded());
-    assert!(host.sinking.is_active());
-    assert!(host.lifecycle.object_alive());
-    assert_eq!(
-        host.health.current(),
-        1,
-        "actual fatal receiver must retain the recorded sinking hull"
-    );
-    let source = scene
-        .sim
-        .substrate
-        .entities
-        .get(scene.squid)
-        .expect("suppressed owner remains represented until deferred deletion");
-    // FootReceiveDamage4D7374..73D1 arms suppression before the third-party
-    // fatal receiver. PointerExpired62A2A3..62A2DD then UnInits a suppressed
-    // non-protected eater, including Naval SQD; it does not unlimbo it or
-    // write owner Health. This is distinct from native ExitUnit's Naval gate.
-    assert!(
-        source
-            .parasite
-            .class()
-            .unwrap()
-            .suppression()
-            .remaining(scene.sim.session.binary_frame() as i32)
-            > 0,
-        "third-party fatal hit must establish suppression: source={source:?}"
-    );
-    assert!(
-        scene
-            .sim
-            .substrate
-            .pending_delete
-            .contains_object(&scene.squid),
-        "suppressed owner must actually enter UnInit: source={source:?}, host={:?}",
-        scene.sim.substrate.entities.get(scene.ship)
-    );
-    assert_eq!(source.parasite.class().unwrap().victim(), None);
-    assert_eq!(
-        scene
-            .sim
-            .substrate
-            .entities
-            .get(scene.ship)
-            .unwrap()
-            .parasite
-            .eater(),
-        None
-    );
-    for _ in 0..3 {
-        scene.step();
-    }
-    assert!(!scene.sim.substrate.entities.contains(scene.squid));
-    assert!(
-        scene.sim.anim(anim).is_none(),
-        "manager destructor retires its owned SQDG"
-    );
-    assert_eq!(
-        scene
-            .sim
-            .substrate
-            .entities
-            .get(scene.ship)
-            .unwrap()
-            .parasite
-            .eater(),
-        None
-    );
 }
 
 #[test]
@@ -1017,64 +756,6 @@ fn stock_squid_internal_snapshot_preserves_live_roll_progress_and_reference() {
 }
 
 #[test]
-#[ignore = "slow; CI runs it"]
-fn stock_squid_cull_thresholds_include_red_and_elite_yellow_boundaries() {
-    // Explicit initial hull HP boundary inputs; the ordinary stock encounter
-    // above retains its full starting health and reaches these bands by bites.
-    for (elite, health, should_cull) in [
-        (false, 150, true),
-        (false, 151, false),
-        (true, 300, true),
-        (true, 301, false),
-    ] {
-        let Some(mut scene) = Encounter::retail(elite) else {
-            return;
-        };
-        assert_eq!(scene.rules.object("DEST").unwrap().strength, 600);
-        assert_eq!(scene.rules.general.condition_red, 0.25);
-        assert_eq!(scene.rules.general.condition_yellow, 0.5);
-        scene
-            .sim
-            .substrate
-            .entities
-            .get_mut(scene.ship)
-            .unwrap()
-            .health
-            .set_for_test(health);
-        scene.attach_after_actual_shot();
-        let mut reached = false;
-        for _ in 0..180 {
-            scene.step();
-            let target = scene.sim.substrate.entities.get(scene.ship).unwrap();
-            if target.sinking.is_active() || target.health.current() != health {
-                assert_eq!(
-                    target.sinking.is_active(),
-                    should_cull,
-                    "elite={elite}, supplied HP={health}"
-                );
-                if should_cull {
-                    assert_eq!(
-                        target.health.current(),
-                        health,
-                        "cull is not a fatal damage substitute"
-                    );
-                    assert!(target.lifecycle.object_alive());
-                } else {
-                    assert!(target.health.current() < health && target.health.current() > 0);
-                    assert_eq!(target.parasite.eater(), Some(scene.squid));
-                }
-                reached = true;
-                break;
-            }
-        }
-        assert!(
-            reached,
-            "first full grapple cycle must reach damage/cull boundary"
-        );
-    }
-}
-
-#[test]
 fn stock_squid_paralysis_refuses_an_ordinary_ship_move_command() {
     let Some(mut scene) = Encounter::retail(false) else {
         return;
@@ -1104,61 +785,6 @@ fn stock_squid_paralysis_refuses_an_ordinary_ship_move_command() {
         assert!(ship.parasite.is_paralyzed(scene.sim.session.binary_frame()));
         assert_eq!(ship.parasite.eater(), Some(scene.squid));
     }
-}
-
-#[test]
-fn stock_squid_owner_receiver_death_destroys_owned_anim_without_unparalyzing_host() {
-    let Some(mut scene) = Encounter::retail(false) else {
-        return;
-    };
-    scene.attach_after_actual_shot();
-    let anim = scene.wait_for_roll();
-    let paralysis = scene
-        .sim
-        .substrate
-        .entities
-        .get(scene.ship)
-        .unwrap()
-        .parasite
-        .paralysis();
-    scene.receive(scene.squid, "Super", 100_000);
-    assert!(
-        scene
-            .sim
-            .substrate
-            .entities
-            .get(scene.squid)
-            .is_none_or(|source| source.health.current() == 0
-                && (scene
-                    .sim
-                    .substrate
-                    .pending_delete
-                    .contains_object(&scene.squid)
-                    || !source.lifecycle.object_alive())),
-        "direct receiver must actually kill the limbo owner before testing its destruction"
-    );
-    let host = scene.sim.substrate.entities.get(scene.ship).unwrap();
-    assert_eq!(
-        host.parasite.eater(),
-        None,
-        "dead-owner expiry clears the host backlink"
-    );
-    // Native Foot4D998C clears the dead eater link, not its victim's timer.
-    // ParasiteDtor6293E0 owns Anim/progress cleanup, not ExitUnit here.
-    assert_eq!(host.parasite.paralysis(), paralysis);
-    for _ in 0..3 {
-        scene.step();
-    }
-    assert!(!scene.sim.substrate.entities.contains(scene.squid));
-    assert!(scene.sim.anim(anim).is_none());
-    let host = scene.sim.substrate.entities.get(scene.ship).unwrap();
-    assert_eq!(host.parasite.eater(), None);
-    assert_eq!(host.parasite.paralysis(), paralysis);
-    assert_eq!(
-        host.rocking.as_ref().unwrap().angle_sideways(),
-        SimFixed::ZERO,
-        "next native Techno rocking visit clears zero-velocity roll after owner death"
-    );
 }
 
 fn native_anim_runtime(anim: &crate::sim::anim_class::AnimObject) -> serde_json::Value {

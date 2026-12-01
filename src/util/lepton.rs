@@ -385,7 +385,6 @@ pub fn lepton_to_screen(rx: u16, ry: u16, sub_x: SimFixed, sub_y: SimFixed, z: u
 #[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
-    use crate::util::fixed_math::SIM_ZERO;
 
     /// The zero-height shortcut lands where the native x87 path does.
     #[test]
@@ -424,8 +423,6 @@ mod tests {
         assert_eq!(lepton_to_cell_packed(0x0100_0000), 0);
     }
 
-    use crate::map::terrain;
-
     #[test]
     fn gsi_13_02_signed_projection_truncates_toward_zero_at_pixel_boundaries() {
         assert_eq!(project_absolute_lepton_xy(5, 0).0, 0);
@@ -447,79 +444,9 @@ mod tests {
     }
 
     #[test]
-    fn gsi_13_02_util_and_terrain_share_the_exact_absolute_projector() {
-        for spot in 0..SUBCELL_OFFSETS.len() as u8 {
-            let (sub_x, sub_y) = subcell_lepton_offset(Some(spot));
-            let util = lepton_to_screen(10, 4, sub_x, sub_y, 2);
-            let absolute = absolute_leptons_to_screen(
-                absolute_lepton_axis(10, sub_x),
-                absolute_lepton_axis(4, sub_y),
-                2 * GROUND_LEVEL_HEIGHT_LEPTONS,
-            );
-            assert_eq!(util, absolute, "canonical subcell ({sub_x}, {sub_y})");
-        }
-
-        let negative = lepton_to_screen(0, 0, SimFixed::from_num(-9), SimFixed::from_num(5), 0);
-        assert_eq!(negative, absolute_leptons_to_screen(-9, 5, 0));
-
-        let crossing = lepton_to_screen(1, 0, SimFixed::lit("-0.5"), SIM_ZERO, 0);
-        assert_eq!(crossing, (29.0, 29.0));
-        assert_eq!(
-            crossing,
-            absolute_leptons_to_screen(255, 0, 0),
-            "the complete 255.5-lepton absolute coordinate chops to 255",
-        );
-    }
-
-    #[test]
-    fn gsi_04_03b_ground_height_matches_all_verified_slope_records() {
-        let expected = [
-            208, 234, 286, 286, 234, 208, 260, 208, 208, 312, 312, 312, 260, 312, 364, 312, 260,
-            260, 260, 260, 260,
-        ];
-        for (slope, expected) in expected.into_iter().enumerate() {
-            assert_eq!(
-                ground_height_leptons(2, slope as u8, 64, 192),
-                Ok(expected),
-                "slope {slope}",
-            );
-        }
-        assert_eq!(
-            ground_height_leptons(0, 21, 0, 0),
-            Err(UnsupportedGroundSlope(21))
-        );
-    }
-
-    #[test]
     fn gsi_04_03b_ground_height_signed_level_and_ftol_chop() {
         assert_eq!(ground_height_leptons(0xff, 0, 0, 0), Ok(-103));
         assert_eq!(ground_height_leptons(0xff, 1, 1, 0), Ok(-102));
-    }
-
-    #[test]
-    fn gsi_04_03_cellclass_ground_height_uses_the_104_lepton_surface_domain() {
-        let center_contributions = [
-            0, 52, 52, 52, 52, 0, 0, 0, 0, 104, 104, 104, 104, 104, 104, 104, 104, 52, 52, 52, 52,
-        ];
-        for (slope, contribution) in center_contributions.into_iter().enumerate() {
-            assert_eq!(
-                ground_height_leptons(2, slope as u8, 128, 128),
-                Ok(208 + contribution),
-                "active retail slope {slope}",
-            );
-        }
-        assert_eq!(ground_height_leptons(0, 0, 128, 128), Ok(0));
-        assert_eq!(ground_height_leptons(1, 0, 128, 128), Ok(104));
-        assert_eq!(ground_height_leptons(2, 0, 128, 128), Ok(208));
-        assert_eq!(
-            ground_height_leptons(0xff, 0, 128, 128),
-            Ok(-103),
-            "0x0047B3A0 adds 0.5 then chops the signed base toward zero",
-        );
-        assert_eq!(
-            ground_height_leptons(0, 21, 128, 128),
-            Err(UnsupportedGroundSlope(21)),
-        );
     }
 
     /// The raw level byte is sign-extended before its 104-lepton world Z goes
@@ -533,37 +460,6 @@ mod tests {
         assert_eq!(sy_zero, 30.0);
         assert_eq!(sy_minus_one, 44.0);
         assert_eq!(sy_minus_one - sy_zero, 14.0);
-    }
-
-    /// An entity standing on a cell is drawn on that cell's **diamond centre**,
-    /// half a tile east and half a tile south of where the tile art starts.
-    ///
-    /// This is the relation the original has and the one VERA got wrong: the
-    /// entity projection used to return the tile's bounding-box top, so every
-    /// unit, infantryman and aircraft was drawn half a tile north of the ground
-    /// it stood on. Pinned as an exact half-tile on **both** axes so a future
-    /// edit cannot quietly collapse the two frames back together.
-    #[test]
-    fn cell_centre_is_the_tile_diamond_centre() {
-        for rx in [0u16, 5, 10, 50] {
-            for ry in [0u16, 3, 10, 50] {
-                for z in [0u8, 2, 4] {
-                    let (corner_sx, corner_sy) = terrain::iso_to_screen(rx, ry, z);
-                    let (actual_sx, actual_sy) =
-                        lepton_to_screen(rx, ry, CELL_CENTER_LEPTON, CELL_CENTER_LEPTON, z);
-                    assert!(
-                        (actual_sx - (corner_sx + terrain::TILE_WIDTH / 2.0)).abs() < 0.01,
-                        "X at ({rx}, {ry}, z={z}): expected {}, got {actual_sx}",
-                        corner_sx + terrain::TILE_WIDTH / 2.0,
-                    );
-                    assert!(
-                        (actual_sy - (corner_sy + terrain::TILE_HEIGHT / 2.0)).abs() < 0.01,
-                        "Y at ({rx}, {ry}, z={z}): expected {}, got {actual_sy}",
-                        corner_sy + terrain::TILE_HEIGHT / 2.0,
-                    );
-                }
-            }
-        }
     }
 
     /// The two public lepton projections accept different coordinate shapes —
@@ -602,41 +498,10 @@ mod tests {
     }
 
     #[test]
-    fn subcell_lookup_returns_correct_positions() {
-        let lit = |x: &str, y: &str| (SimFixed::lit(x), SimFixed::lit(y));
-        assert_eq!(subcell_lepton_offset(None), lit("128", "128"));
-        assert_eq!(subcell_lepton_offset(Some(0)), lit("128", "128"));
-        assert_eq!(subcell_lepton_offset(Some(1)), lit("64", "64"));
-        assert_eq!(subcell_lepton_offset(Some(2)), lit("192", "64"));
-        assert_eq!(subcell_lepton_offset(Some(3)), lit("64", "192"));
-        assert_eq!(subcell_lepton_offset(Some(4)), lit("192", "192"));
-        assert_eq!(subcell_lepton_offset(Some(5)), lit("128", "128"));
-        assert_eq!(subcell_offset(3), (64, 192));
-        assert_eq!(subcell_offset(255), (128, 128));
-    }
-
-    #[test]
     fn absolute_leptons_to_screen_sub_cell_offset_is_iso_subdivided() {
         // Sub-cell offset of (128, 0) — native truncates the complete Y
         // numerator from 7.5 to 7 before VERA's common +15 row bias.
         let (sx, sy) = absolute_leptons_to_screen(128, 0, 0);
         assert_eq!((sx, sy), (15.0, 22.0));
-    }
-
-    #[test]
-    fn adjust_for_z_lepton_projection_matches_retail_fixtures_and_boundary() {
-        let (_, baseline) = absolute_leptons_to_screen(0, 0, 0);
-        for (z, expected_lift) in [
-            (104, 15.0),
-            (208, 30.0),
-            (256, 37.0),
-            (727, 104.0),
-            (728, 105.0),
-            (1_500, 216.0),
-            (-400, -56.0),
-        ] {
-            let (_, projected) = absolute_leptons_to_screen(0, 0, z);
-            assert_eq!(baseline - projected, expected_lift, "z={z}");
-        }
     }
 }

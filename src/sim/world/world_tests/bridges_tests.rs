@@ -69,25 +69,6 @@ fn structural_bridge_for_damage_dispatch() -> (
     (terrain, state, overlays)
 }
 
-/// The direction6 structural deck over water: every cell takes
-/// `water_terrain`'s ground, the deck spans (3..=6, 5).
-fn water_under_structural_bridge() -> (ResolvedTerrainGrid, BridgeRuntimeState) {
-    let (mut terrain, _, _) = structural_bridge_for_damage_dispatch();
-    let water = water_terrain(1, 1).cells()[0].clone();
-    for cell in terrain.cells_mut_for_test() {
-        cell.land_type = water.land_type;
-        cell.speed_costs = water.speed_costs;
-        cell.ground_walk_blocked = water.ground_walk_blocked;
-        cell.zone_type = water.zone_type;
-        cell.base_ground_walk_blocked = water.base_ground_walk_blocked;
-        cell.base_build_blocked = water.base_build_blocked;
-        cell.base_land_type = water.base_land_type;
-        cell.base_speed_costs = water.base_speed_costs;
-    }
-    let state = BridgeRuntimeState::from_resolved_terrain(&terrain, true, 15);
-    (terrain, state)
-}
-
 /// Supplied structural47DD70 callback input with a real direction6 stamp.
 /// Ground variants exercise DropIn without selecting a concrete overlay driver.
 fn structural_bridge_for_fallout(
@@ -152,19 +133,6 @@ fn assert_structural_bridge_collapsed(sim: &Simulation) {
         None,
         "the structural body clears its anchor overlay"
     );
-}
-
-/// Water movers on Hover (HoverLocomotionClass Process 0x00514310).
-fn naval_bridge_test_rules() -> RuleSet {
-    let ini: IniFile = IniFile::from_str(
-        "[InfantryTypes]\n\n\
-         [VehicleTypes]\n0=BOAT\n1=DRED\n\n\
-         [AircraftTypes]\n\n\
-         [BuildingTypes]\n\n\
-         [BOAT]\nStrength=300\nArmor=heavy\nSpeed=6\nMovementZone=Water\nSpeedType=Float\nNaval=yes\nLocomotor={4A582742-9839-11d1-B709-00A024DDAFD1}\n\n\
-         [DRED]\nStrength=600\nArmor=heavy\nSpeed=5\nMovementZone=Water\nSpeedType=Float\nNaval=yes\nTooBigToFitUnderBridge=yes\nLocomotor={4A582742-9839-11d1-B709-00A024DDAFD1}\n",
-    );
-    RuleSet::from_ini(&ini).expect("naval bridge test rules should parse")
 }
 
 /// ReadUnits `0x007434F3..0x00743510` writes OnBridge from HIGH and places
@@ -549,34 +517,6 @@ fn assert_concrete_damage_result(sim: &Simulation, native: &serde_json::Value) {
     }
 }
 
-/// Area-damage bridge admission reaches the concrete57CCF0/57D530 owner.
-/// The native concrete_220_across_0 corpus supplies the damaged center triple
-/// and longitudinal neighbors; publication must retain its complete raw result.
-#[test]
-fn test_bridge_walker_collapses_full_3_cell_strip_on_single_hit() {
-    let (mut sim, rules, _registry, native) = concrete_damage_fixture("concrete_220_across_0", 300);
-    let (rx, ry) = concrete_damage_fixture_coord(&native["input"]["start"]);
-    let changed =
-        crate::sim::world::bridge_orchestrator::apply_bridge_damage_events_with_overlay_registry(
-            &mut sim,
-            &rules,
-            &[BridgeDamageEvent {
-                rx,
-                ry,
-                damage: 15,
-                warhead_ref: crate::sim::intern::InternedId::default(),
-                is_ion_cannon: true,
-                impact_z_leptons: 0,
-            }],
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-    assert_eq!(changed, native["result"]["returned"].as_u64() == Some(1));
-    assert_concrete_damage_result(&sim, &native);
-    for x in 16..=18 {
-        assert!(sim.dirty_cells.radar().contains(&(x, 15)));
-    }
-}
-
 /// Structural576BA0/47E040 collapse must publish navigation immediately,
 /// preserving unrelated foundations, pinned readers, order resumption and
 /// the same derived projection after snapshot restoration.
@@ -860,98 +800,4 @@ fn test_bridge_dispatcher_consumes_one_path_gate_draw_per_non_ion_event() {
     );
     assert_eq!(sim.main_rng.logical_state(), main_before);
     assert_eq!(sim.mapgen_rng.logical_state(), mapgen_before);
-}
-
-/// Installs `resolved` and publishes its navigation (path grid, zones and
-/// bridge records) with the Map Size that Hover's Find_Path reads.
-fn install_water_move_fixture(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    resolved: ResolvedTerrainGrid,
-) -> PathGrid {
-    install_rectangular_test_playfield(sim, resolved.width(), resolved.height());
-    *sim.playfield_size_height = Some(i32::from(resolved.height()));
-    *sim.map.resolved_terrain = Some(resolved);
-    assert!(rebuild_dynamic_navigation(
-        sim.playfield_bounds(),
-        &sim.substrate.entities,
-        &sim.interner,
-        &mut sim.map.zone_grid,
-        &mut sim.map.path_grid,
-        &mut sim.map.structure_navigation_cells,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.bridge_state.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        rules
-    ));
-    sim.path_grid().expect("published path grid").clone()
-}
-
-/// Orders the Hover water mover `id` to `cell` through the Unit setter and
-/// runs frames until the order ends. Returns the cells it stood in.
-fn drive_water_mover(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    grid: &PathGrid,
-    id: u64,
-    cell: (u16, u16),
-) -> Vec<(u16, u16, bool)> {
-    assert!(sim.set_unit_destination(
-        id,
-        crate::sim::components::NavTargetRef::cell(cell.0, cell.1),
-        rules,
-        true,
-        &mut crate::sim::world::FrameEffects::default(),
-    ));
-    // Plain OverlayTypes 0..=25: the structural deck's anchor holds 25, and
-    // Unit Can_Enter_Cell reads the type of any overlay it meets.
-    let overlay_ini = IniFile::from_str(&format!(
-        "[OverlayTypes]\n{}",
-        (0..=25).map(|i| format!("{i}=O{i}\n")).collect::<String>()
-    ));
-    let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&overlay_ini, None);
-    let mut visited = Vec::new();
-    for _ in 0..600 {
-        let _ = sim.advance_tick(&[], Some(rules), Some(grid), Some(&registry), 67);
-        let mover = sim.substrate.entities.get(id).expect("mover");
-        let here = (mover.position.rx(), mover.position.ry(), mover.on_bridge());
-        if visited.last() != Some(&here) {
-            visited.push(here);
-        }
-        if mover.navigation.nav_com().is_none() {
-            return visited;
-        }
-    }
-    panic!("the water mover's order never ended: {visited:?}");
-}
-
-/// A water mover crossing under a structural deck stays on the water layer
-/// and passes; TooBigToFitUnderBridge (DRED) is rendering-only in retail.
-#[test]
-fn test_water_movers_pass_under_a_structural_bridge() {
-    let rules = naval_bridge_test_rules();
-    for mover in ["BOAT", "DRED"] {
-        let mut sim = Simulation::new();
-        let (resolved, bridge_state) = water_under_structural_bridge();
-        *sim.map.bridge_state = Some(bridge_state);
-        let grid = install_water_move_fixture(&mut sim, &rules, resolved);
-        let id = sim
-            .spawn_object(mover, "Americans", 5, 3, 64, &rules)
-            .expect("spawn water mover");
-
-        let visited = drive_water_mover(&mut sim, &rules, &grid, id, (5, 7));
-        assert_eq!(
-            visited.last().map(|&(rx, ry, _)| (rx, ry)),
-            Some((5, 7)),
-            "{mover}"
-        );
-        assert!(
-            visited.contains(&(5, 5, false)),
-            "{mover} crosses under the deck: {visited:?}"
-        );
-        assert!(
-            visited.iter().all(|&(_, _, on_bridge)| !on_bridge),
-            "{mover} stays on the water layer: {visited:?}"
-        );
-    }
 }

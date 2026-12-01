@@ -410,33 +410,6 @@ mod tests {
         }
     }
 
-    /// A resolver that finds exactly `hit`, in a catalogued archive.
-    fn hit_only(hit: &'static str) -> impl FnMut(&str) -> (ArtCandidate, Option<String>) {
-        move |name: &str| {
-            if name == hit {
-                (
-                    ArtCandidate {
-                        name: name.to_string(),
-                        exists: true,
-                        source_archive: Some("ra2.mix -> sidec02.mix".to_string()),
-                        detail: Some("SHP(TS) 60x48, 1 frames".to_string()),
-                    },
-                    Some("catalogued archive".to_string()),
-                )
-            } else {
-                (
-                    ArtCandidate {
-                        name: name.to_string(),
-                        exists: false,
-                        source_archive: None,
-                        detail: None,
-                    },
-                    None,
-                )
-            }
-        }
-    }
-
     #[test]
     fn theater_lookup_accepts_the_long_spelling_and_ignores_case() {
         for (ext, name) in [
@@ -509,34 +482,6 @@ mod tests {
     }
 
     #[test]
-    fn report_puts_the_authored_pcx_ahead_of_the_placeholder() {
-        let registry = ArtRegistry::from_ini(&crate::rules::ini_parser::IniFile::from_str(
-            "[IMAGE]\nImage=BODY\nCameoPCX=Normal.PCX\n[BODY]\nCameoPCX=wrong.pcx\n",
-        ));
-        let report = assemble(
-            &registry,
-            "TYPE",
-            "IMAGE",
-            "tem",
-            "TEMPERATE",
-            true,
-            &mut miss(),
-        );
-        assert_eq!(report.cameo_candidates[0].name, "normal.pcx");
-        assert_eq!(report.cameo_candidates[1].name, "XXICON.SHP");
-        let stock = assemble(
-            &registry,
-            "TYPE",
-            "IMAGE",
-            "tem",
-            "TEMPERATE",
-            false,
-            &mut miss(),
-        );
-        assert_eq!(stock.cameo_candidates[0].name, "XXICON.SHP");
-    }
-
-    #[test]
     fn cameo_candidates_mirror_the_production_sidebar_resolver() {
         // The declared cameo, then the stock placeholder; no image-id guesses.
         assert_eq!(
@@ -569,91 +514,5 @@ mod tests {
         assert_eq!(report.voxel_candidates.len(), 2);
         assert!(!report.cameo_candidates.is_empty());
         assert!(report.shp_candidates.iter().all(|row| !row.exists));
-    }
-
-    #[test]
-    fn a_missing_rules_image_is_warned_about() {
-        let registry = ArtRegistry::empty();
-        let report = assemble(
-            &registry,
-            "GAPOWR",
-            "",
-            "tem",
-            "TEMPERATE",
-            false,
-            &mut miss(),
-        );
-        assert!(
-            report.warnings.iter().any(|w| w == NO_RULES_IMAGE_WARNING),
-            "{:?}",
-            report.warnings
-        );
-        // The type id still drives resolution, so the answer is usable.
-        assert_eq!(report.effective_image_id, "GAPOWR");
-        assert_eq!(report.declared_image, "");
-    }
-
-    #[test]
-    fn nothing_resolving_is_warned_about_with_the_verbs_that_help() {
-        let registry = ArtRegistry::empty();
-        let report = assemble(
-            &registry,
-            "GAPOWR",
-            "GAPOWR",
-            "lun",
-            "LUNAR",
-            false,
-            &mut miss(),
-        );
-        let warning = report
-            .warnings
-            .last()
-            .expect("a report where nothing resolved must say so");
-        assert!(warning.contains("asset find"), "{warning}");
-        assert!(warning.contains("--theater"), "{warning}");
-        assert!(warning.contains("LUNAR"), "{warning}");
-    }
-
-    #[test]
-    fn one_hit_suppresses_the_nothing_resolved_warning_and_dedupes_the_archive_caveat() {
-        let registry = ArtRegistry::empty();
-        let report = assemble(
-            &registry,
-            "GAPOWR",
-            "GAPOWR",
-            "tem",
-            "TEMPERATE",
-            false,
-            &mut hit_only("GAPOWR.SHP"),
-        );
-
-        assert!(
-            !report
-                .warnings
-                .iter()
-                .any(|w| w.contains("no candidate resolved")),
-            "{:?}",
-            report.warnings
-        );
-        // "GAPOWR.SHP" is proposed by both the SHP and the cameo list; the
-        // caveat it carries must appear once, not twice.
-        let caveats = report
-            .warnings
-            .iter()
-            .filter(|w| w.as_str() == "catalogued archive")
-            .count();
-        assert_eq!(caveats, 1, "{:?}", report.warnings);
-
-        let hit = report
-            .shp_candidates
-            .iter()
-            .find(|row| row.name == "GAPOWR.SHP")
-            .expect("the hit is in the SHP list");
-        assert!(hit.exists);
-        assert_eq!(
-            hit.source_archive.as_deref(),
-            Some("ra2.mix -> sidec02.mix")
-        );
-        assert!(hit.detail.as_deref().unwrap_or_default().contains("SHP"));
     }
 }

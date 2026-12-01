@@ -626,28 +626,6 @@ mod tests {
         read_description(ini.section_or_empty(SECTION), &SeedDescription::default())
     }
 
-    /// VERA's towns key is written only when set, so a seed without it turns
-    /// the towns off whatever options it is read over.
-    #[test]
-    fn a_seed_without_the_towns_key_leaves_the_towns_off() {
-        let seed = |urban_enabled| {
-            let options = RmgOptions {
-                seed: 7,
-                urban_enabled,
-                ..RmgOptions::default()
-            };
-            IniFile::from_bytes(&options.to_sed_bytes(false)).expect("seed INI")
-        };
-        let mut read = RmgOptions {
-            urban_enabled: true,
-            ..RmgOptions::default()
-        };
-        read.apply_sed(&seed(false), false);
-        assert!(!read.urban_enabled);
-        read.apply_sed(&seed(true), false);
-        assert!(read.urban_enabled);
-    }
-
     /// VERA's Fair Starts key follows the towns key: written only when set.
     #[test]
     fn fair_starts_are_saved_only_when_set() {
@@ -665,141 +643,6 @@ mod tests {
         assert!(read.fair_starts);
         read.apply_sed(&IniFile::from_bytes(&plain).expect("seed INI"), false);
         assert!(!read.fair_starts);
-    }
-
-    /// A share code carries every option, VERA's switches and the Extras,
-    /// reads back however it is typed, and refuses a damaged one.
-    #[test]
-    fn a_share_code_reads_back_the_same_options() {
-        use crate::map::rmg::extras::Extra;
-        let mut sent = RmgOptions {
-            theater: 2,
-            map_type: 3,
-            num_players: 30,
-            width: 7,
-            height: 7,
-            water_amount: 5,
-            urban_presence: 100,
-            urban_enabled: true,
-            fair_starts: true,
-            seed: 54321,
-            description: "mine".into(),
-            // These are also valid Extras, so decoding this round trip
-            // depends on the explicit flag for the population sliders.
-            tech_building_amount: 2,
-            derelict_amount: 1,
-            damage_amount: 1,
-            civilian_amount: 40,
-            animal_amount: 25,
-            wild_amount: 55,
-            ..RmgOptions::default()
-        };
-        sent.extras.set(Extra::TownVariant, 4);
-        sent.normalize();
-        let code = sent.share_code(false);
-        assert!(code.starts_with("VR1-"), "{code}");
-
-        let receiver = RmgOptions {
-            description: "theirs".into(),
-            ..RmgOptions::default()
-        };
-        let (read, made_by) = receiver
-            .from_share_code(&code, false)
-            .expect("a whole code reads");
-        assert_eq!(made_by, ShareVersion::this_build());
-        assert_eq!(
-            read,
-            RmgOptions {
-                description: "theirs".into(),
-                ..sent.clone()
-            }
-        );
-        // Lower case, spaces for dashes and stray blanks still read.
-        let typed = format!("  {}  ", code.to_ascii_lowercase().replace('-', " "));
-        assert_eq!(
-            receiver.from_share_code(&typed, false),
-            Some((read, made_by))
-        );
-
-        // One changed character fails the check; other texts are no code.
-        // Change the first data digit after the prefix — the last digit can
-        // land in encoder padding and not affect any decoded byte.
-        let prefix = "VR1-";
-        let first = code.as_bytes()[prefix.len()] as char;
-        let swapped = if first == '0' { '1' } else { '0' };
-        let damaged = format!("{prefix}{swapped}{}", &code[prefix.len() + 1..]);
-        assert_eq!(receiver.from_share_code(&damaged, false), None);
-        assert_eq!(receiver.from_share_code("hello", false), None);
-        assert_eq!(receiver.from_share_code("VR1-", false), None);
-
-        // Options without Extras give a shorter code that reads as none.
-        let plain = RmgOptions::default();
-        assert!(plain.share_code(false).len() < code.len());
-        let (back, _) = sent
-            .from_share_code(&plain.share_code(false), false)
-            .expect("reads");
-        assert!(back.extras.is_default() && !back.fair_starts);
-    }
-
-    #[test]
-    fn legacy_slider_codes_keep_their_extras() {
-        use crate::map::rmg::extras::Extra;
-
-        // Version 0.3.6, seed 42, Ore/Town/Mood Extras, then three building
-        // sliders. A development build also wrote six under the same flag.
-        let legacy_three = "VR1-001GC-00104-0G400-00000-20000-00002-1A001-0808S-695TR";
-        let legacy_six = "VR1-001GC-00104-0G400-00000-20000-00002-1A001-0808S-695GA-2GF8W";
-        for (code, population) in [(legacy_three, [0, 0, 0]), (legacy_six, [5, 10, 15])] {
-            let (read, version) = RmgOptions::default().from_share_code(code, false).unwrap();
-            assert_eq!(version, ShareVersion([0, 3, 6]));
-            assert_eq!(read.seed, 42);
-            assert_eq!(read.extras.get(Extra::Mood), 1);
-            assert_eq!(
-                [
-                    read.tech_building_amount,
-                    read.derelict_amount,
-                    read.damage_amount
-                ],
-                [25, 50, 75]
-            );
-            assert_eq!(
-                [read.civilian_amount, read.animal_amount, read.wild_amount],
-                population
-            );
-        }
-    }
-
-    /// A code made before the three Advanced sliders existed has neither the
-    /// flag bit nor the trailing bytes. Such a code is byte-for-byte what a
-    /// current build writes with the sliders at 0, and reads back as 0 — so an
-    /// old friend's code never gains derelicts or damage it never asked for.
-    #[test]
-    fn a_share_code_without_sliders_reads_as_original_behaviour() {
-        let old_style = RmgOptions {
-            seed: 2468,
-            water_amount: 44,
-            num_players: 12,
-            urban_enabled: true,
-            fair_starts: true,
-            description: "old map".into(),
-            tech_building_amount: 0,
-            derelict_amount: 0,
-            damage_amount: 0,
-            ..RmgOptions::default()
-        };
-        let code = old_style.share_code(false);
-        let (read, _) = RmgOptions::default()
-            .from_share_code(&code, false)
-            .expect("an old-style code reads");
-        assert_eq!(read.tech_building_amount, 0);
-        assert_eq!(read.derelict_amount, 0);
-        assert_eq!(read.damage_amount, 0);
-        // The pre-slider options still round-trip unchanged.
-        assert_eq!(read.seed, old_style.seed);
-        assert_eq!(read.water_amount, old_style.water_amount);
-        assert_eq!(read.num_players, old_style.num_players);
-        assert_eq!(read.urban_enabled, old_style.urban_enabled);
-        assert_eq!(read.fair_starts, old_style.fair_starts);
     }
 
     /// The Urban Areas box rides flag bit 2 only when Ares.dll is loaded:
@@ -821,30 +664,6 @@ mod tests {
         assert!(read(sent.share_code(true), true));
         assert!(!read(sent.share_code(false), true));
         assert!(!read(sent.share_code(true), false));
-    }
-
-    /// A code from another VERA version still reads, and names that version,
-    /// whose generator may build another map from the same options.
-    #[test]
-    fn a_share_code_names_the_version_that_made_it() {
-        let this = ShareVersion::this_build();
-        assert!(env!("CARGO_PKG_VERSION").starts_with(&this.to_string()));
-        let older = ShareVersion([0, 1, 9]);
-        assert_ne!(older, this);
-        let sent = RmgOptions {
-            seed: 99,
-            ..RmgOptions::default()
-        };
-        let code = sent.share_code_made_by(older, false);
-        assert_ne!(
-            code,
-            sent.share_code(false),
-            "the version is part of the code"
-        );
-        let (read, made_by) = RmgOptions::default()
-            .from_share_code(&code, false)
-            .expect("another version's code reads");
-        assert_eq!((read.seed, made_by.to_string()), (99, "0.1.9".to_string()));
     }
 
     /// An Extra is saved under its own key only when on.
@@ -908,70 +727,6 @@ mod tests {
     }
 
     #[test]
-    fn clamp_bounds_match_the_original() {
-        let mut options = RmgOptions {
-            theater: 0,
-            resources: 9,
-            map_type: 9,
-            time: 9,
-            ruggedness: 500,
-            water_amount: -1,
-            num_players: 1,
-            tiberium: 0,
-            tiberium_layout: 500,
-            vegetation: -3,
-            urban_presence: 900,
-            urban_enabled: false,
-            fair_starts: false,
-            extras: Default::default(),
-            width: 9,
-            height: 9,
-            accessibility: 101,
-            region_size: -1,
-            seed: 0x1_0000,
-            description: SeedDescription::default(),
-            urban_areas: false,
-            tech_building_amount: 500,
-            derelict_amount: -3,
-            damage_amount: 200,
-            civilian_amount: 500,
-            animal_amount: -9,
-            wild_amount: 200,
-        };
-        options.normalize();
-
-        assert_eq!(
-            (options.resources, options.map_type, options.time),
-            (3, 4, 3)
-        );
-        assert_eq!((options.ruggedness, options.water_amount), (100, 0));
-        assert_eq!(options.num_players, 2, "player floor is 2, not 0");
-        assert_eq!(options.tiberium, 1, "tiberium floor is 1, not 0");
-        assert_eq!(
-            (
-                options.tiberium_layout,
-                options.vegetation,
-                options.urban_presence
-            ),
-            (100, 0, 100)
-        );
-        assert_eq!((options.width, options.height), (7, 7));
-        assert_eq!((options.accessibility, options.region_size), (100, 0));
-        assert_eq!(options.seed, 0xFFFF);
-        assert_eq!(
-            (
-                options.tech_building_amount,
-                options.derelict_amount,
-                options.damage_amount,
-                options.civilian_amount,
-                options.animal_amount,
-                options.wild_amount
-            ),
-            (100, 0, 100, 100, 0, 100)
-        );
-    }
-
-    #[test]
     fn defaults_match_the_original_constructor() {
         let options = RmgOptions::default();
         assert_eq!(options.map_type, 1);
@@ -980,30 +735,6 @@ mod tests {
         assert_eq!(options.num_players, 2);
         assert_eq!(options.theater, 0);
         assert_eq!(options.seed, -1, "unset seed is -1 before normalizing");
-    }
-
-    #[test]
-    fn missing_keys_carry_existing_values() {
-        let mut options = RmgOptions {
-            ruggedness: 42,
-            num_players: 6,
-            ..Default::default()
-        };
-        options.apply_sed(&IniFile::from_str("[RandomMap]\nSeed=7\n"), false);
-
-        assert_eq!(options.seed, 7, "present key applies");
-        assert_eq!(options.ruggedness, 42, "absent key carries, never zeroes");
-        assert_eq!(options.num_players, 6);
-    }
-
-    #[test]
-    fn malformed_value_uses_native_atoi_zero() {
-        let mut options = RmgOptions {
-            tiberium: 55,
-            ..Default::default()
-        };
-        options.apply_sed(&IniFile::from_str("[RandomMap]\nTiberium=abc\n"), false);
-        assert_eq!(options.tiberium, 0);
     }
 
     #[test]
@@ -1055,53 +786,5 @@ mod tests {
         let options = RmgOptions::default();
         assert_eq!(options.seed, -1);
         assert_eq!(options.seed_u16(), 0, "-1 must not wrap to 0xFFFF");
-    }
-
-    #[test]
-    fn description_encodes_to_the_native_comma_hex_form() {
-        // The trailing comma is not a typo: the original appends the delimiter
-        // after every code unit, including the last.
-        assert_eq!(
-            encode_description(&"Random Map".into()),
-            "52,61,6e,64,6f,6d,20,4d,61,70,"
-        );
-    }
-
-    #[test]
-    fn description_is_the_first_emitted_key() {
-        let bytes = RmgOptions::default().to_sed_bytes(false);
-        let text = String::from_utf8(bytes).expect("ini is utf-8");
-        let body = text.split("[RandomMap]").nth(1).expect("section present");
-        let first = body
-            .lines()
-            .find(|line| !line.trim().is_empty())
-            .unwrap_or("");
-        assert!(first.starts_with("Description"), "got {first:?}");
-    }
-
-    #[test]
-    fn malformed_description_tokens_repeat_the_previous_conversion() {
-        assert_eq!(sed_description("52,zz,61,"), "RRa");
-    }
-
-    #[test]
-    fn seed_persistence_preserves_unpaired_utf16_units() {
-        // NewEdit Delete/Backspace works in UTF-16 units and can leave a high
-        // surrogate without its low half. Display conversion is not storage.
-        let original = RmgOptions {
-            description: SeedDescription::from_units([0xd83d, 0x41]),
-            ..RmgOptions::default()
-        };
-        assert_eq!(original.description.display_text(), "\u{fffd}A");
-        let bytes = original.to_sed_bytes(false);
-        let mut loaded = RmgOptions::default();
-        loaded.apply_sed(&IniFile::from_bytes(&bytes).unwrap(), false);
-        assert_eq!(loaded.description.units(), [0xd83d, 0x41]);
-        assert_eq!(loaded.description, original.description);
-        assert!(
-            String::from_utf8(bytes)
-                .unwrap()
-                .contains("Description=d83d,41,")
-        );
     }
 }

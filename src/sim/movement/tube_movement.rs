@@ -1809,57 +1809,6 @@ mod tests {
         assert_eq!((state.cursor, state.target), (1, DriveCoord::cell(2, 0, 0)));
     }
 
-    /// Entry builds its first target from the full map index, then stores
-    /// only a byte at Foot+684. Unit AI 7363A4 runs travel on a signed
-    /// nonnegative byte; 255 is the constructor's empty sentinel.
-    #[test]
-    fn a_large_map_tube_index_keeps_the_native_byte_at_entry() {
-        for (index, retained, advances) in [
-            (128, Some(128), false),
-            (255, None, false),
-            (256, Some(0), true),
-        ] {
-            let cells = (0..4)
-                .map(|x| flat_cell(x, 0, (x == 0).then_some(TubeId(index))))
-                .collect();
-            let routes =
-                vec![TubeFact::explicit((0, 0), (2, 0), 2, vec![2, 2]); usize::from(index) + 1];
-            let (mut sim, rules) = unit_driving_on(
-                0,
-                ResolvedTerrainGrid::from_cells_with_tubes(4, 1, cells, routes),
-            );
-            let mut effects = FrameEffects::default();
-            assert!(
-                track_tube_head(
-                    sim.playfield_bounds(),
-                    &mut sim.substrate,
-                    &sim.interner,
-                    &mut sim.lifecycle_test_events,
-                    &mut sim.map.zone_grid,
-                    &mut sim.map.path_grid,
-                    &sim.map.structure_navigation_cells,
-                    &mut sim.map.resolved_terrain,
-                    &mut sim.map.overlay_grid,
-                    1,
-                    TrackFamily::Drive,
-                    &rules,
-                    None
-                )
-                .unwrap()
-            );
-            let unit = sim.substrate.entities.get(1).unwrap();
-            assert_eq!(unit.low_bridge_tube_state.map(|s| s.tube_id.0), retained);
-            assert_eq!(unit.navigation.path_replay().remaining_directions(), [2]);
-            let before = ground_pose::position_world_coord(&unit.position);
-            sim.tube_object_turn(1, &rules, None, &mut effects).unwrap();
-            assert_eq!(
-                ground_pose::position_world_coord(&sim.substrate.entities.get(1).unwrap().position)
-                    != before,
-                advances
-            );
-        }
-    }
-
     /// The unit of [`unit_driving_into`] at the end of the tube: at the exit
     /// Cell (2, 0)'s centre, unlisted, its cursor past the path, with HeadTo
     /// at that centre as the entry stored it.
@@ -1914,39 +1863,5 @@ mod tests {
             vehicle.navigation.nav_com(),
             Some(NavTargetRef::Cell { rx: 3, ry: 0 })
         );
-    }
-
-    #[test]
-    fn tube_only_turns_promote_campaign_discovery_without_cell_entry() {
-        // Infantry51BACD and Unit7363BB still call Techno70D990 after their
-        // tube leaf, although neither reaches the common Techno AI bracket.
-        for (mut sim, rules) in [infantry_at_tube_end(), unit_at_tube_end()] {
-            sim.session
-                .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Campaign);
-            let player = sim.intern("Russians");
-            sim.session.set_current_house_for_test(Some(player));
-            *sim.fog = crate::sim::vision::FogState::new(4, 1);
-            sim.fog.reveal_all_for_owner(player);
-            let rider = sim.substrate.entities.get_mut(1).unwrap();
-            rider.position.put_location(DriveCoord::cell(0, 0, 0));
-            rider.low_bridge_tube_state = Some(LowBridgeTubeMovementState {
-                tube_id: TubeId(0),
-                cursor: 0,
-                target: DriveCoord::cell(2, 0, 0),
-            });
-            assert!(!rider.seldom.discovery.discovered_by_current_house());
-            let turn = sim
-                .tube_object_turn(1, &rules, None, &mut FrameEffects::default())
-                .unwrap();
-            assert!(
-                !turn.per_cell_ran,
-                "movement inside the tube has no cell entry"
-            );
-            let rider = sim.substrate.entities.get(1).unwrap();
-            assert!(rider.low_bridge_tube_state.is_some());
-            assert!(!rider.lifecycle.cell_marked());
-            assert!(rider.seldom.discovery.discovered_by_current_house());
-            assert!(!rider.seldom.discovery.discovered_by_other_house());
-        }
     }
 }

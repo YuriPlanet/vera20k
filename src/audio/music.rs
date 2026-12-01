@@ -56,6 +56,7 @@ const STEREO: NonZero<u16> = NonZero::new(2).unwrap();
 
 #[cfg(not(any(
     test,
+    feature = "video",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 )))]
 type MusicOutput = MixerDeviceSink;
@@ -66,13 +67,19 @@ type MusicOutput = crate::audio::web_output::WebAudioSink;
 // Control-state regressions use rodio's offline mixer. Opening devices from
 // short-lived Windows test threads can outlive CPAL's cached COM apartment:
 // https://github.com/RustAudio/cpal/issues/1302.
-#[cfg(test)]
+#[cfg(all(
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+    any(test, feature = "video")
+))]
 enum MusicOutput {
     Device(MixerDeviceSink),
     Offline(rodio::mixer::Mixer),
 }
 
-#[cfg(test)]
+#[cfg(all(
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+    any(test, feature = "video")
+))]
 impl MusicOutput {
     fn mixer(&self) -> &rodio::mixer::Mixer {
         match self {
@@ -210,7 +217,10 @@ impl MusicPlayer {
             return;
         };
         log::info!("Music output reopened");
-        #[cfg(test)]
+        #[cfg(all(
+            not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+            any(test, feature = "video")
+        ))]
         let device = MusicOutput::Device(device);
         self.move_to(device);
         self.health = health;
@@ -286,7 +296,10 @@ impl MusicPlayer {
         let device = crate::audio::web_output::WebAudioSink::open()
             .map_err(|error| log::error!("Failed to initialize music audio: {error:?}"))
             .ok()?;
-        #[cfg(test)]
+        #[cfg(all(
+            not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+            any(test, feature = "video")
+        ))]
         let device = MusicOutput::Device(device);
         #[cfg_attr(
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
@@ -315,10 +328,36 @@ impl MusicPlayer {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(
+        test,
+        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+    ))]
     pub(crate) fn offline_for_test() -> (Self, rodio::mixer::MixerSource) {
         let (mixer, source) = rodio::mixer::mixer(STEREO, NonZero::new(22_050).unwrap());
         (Self::with_output(MusicOutput::Offline(mixer)), source)
+    }
+
+    /// Move the Theme stream to an offline mixer for replay-video capture.
+    /// Any song already queued is dropped so the match's own music starts
+    /// from its beginning on the recorded timeline.
+    #[cfg(all(
+        feature = "video",
+        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    pub(crate) fn switch_to_offline(
+        &mut self,
+        channels: std::num::NonZero<u16>,
+        rate: std::num::NonZero<u32>,
+    ) -> rodio::mixer::MixerSource {
+        let (mixer, source) = rodio::mixer::mixer(channels, rate);
+        mixer.add(rodio::source::Zero::new(channels, rate));
+        self.current_player = None;
+        self.carried = None;
+        drop(std::mem::replace(
+            &mut self._device,
+            MusicOutput::Offline(mixer),
+        ));
+        source
     }
 
     pub(crate) fn state(&self) -> MusicOutputState {

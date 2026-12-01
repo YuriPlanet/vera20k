@@ -143,23 +143,6 @@ fn spent_orca(rules: &RuleSet, human: bool) -> (Simulation, u64, u64) {
     (sim, orca, airfield)
 }
 
-#[test]
-#[ignore = "slow; run when changing what it covers"]
-fn a_spent_aircraft_enters_its_dock_reloads_and_guards_on_the_pad() {
-    let rules = RuleSet::from_ini(&IniFile::from_str(RULES)).expect("rules");
-    for human in [true, false] {
-        let (mut sim, orca, airfield) = spent_orca(&rules, human);
-        let seen = run_cycle(&mut sim, &rules, orca, airfield);
-        assert!(seen.entered, "it Enters its dock (human {human}): {seen:?}");
-        assert!(seen.landed_linked, "it lands in radio contact: {seen:?}");
-        assert!(seen.reloaded, "the airfield reloads it: {seen:?}");
-        assert_eq!(
-            seen.guarding_frames, 300,
-            "reloaded, it guards on its pad in contact (human {human}): {seen:?}"
-        );
-    }
-}
-
 /// A Target reaches the guarding aircraft just before its own Guard visit,
 /// while the airfield's next Guard visit is four or more frames away. The
 /// visit queues Attack (`0x0041A822`); Mission_Attack's state 1

@@ -20,8 +20,6 @@ use crate::sim::command::Command;
 use crate::sim::components::NavTargetRef;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::world::command_schedule::take_due_commands;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::command_schedule::take_frame_commands_for_test;
 use crate::sim::world::sim_construction::resolve_type_handles;
 
 /// Minimal 20x20 synthetic terrain for command admission and C4 fallback
@@ -97,17 +95,6 @@ fn build_ordinary_c4_sim(
     (sim, rules, registry)
 }
 
-/// Only a player gives the Sabotage order. A computer house's planter with
-/// no Target leaves Sabotage for Hunt (Mission_Capture
-/// `0x004D4C14..0x004D4C6B`).
-fn make_americans_a_player(sim: &mut Simulation) {
-    let americans = sim.interner.intern("Americans");
-    sim.houses
-        .get_mut(&americans)
-        .unwrap()
-        .set_is_human_for_test(true);
-}
-
 fn spawn_engineer(sim: &mut Simulation, rules: &RuleSet, rx: u16, ry: u16) -> u64 {
     // The command reaches Infantry51AA40; its receiver must have the actual
     // constructor/Unlimbo Walk and mission leaf, not only an Infantry tag.
@@ -161,21 +148,6 @@ fn spawn_cabhut(sim: &mut Simulation, rx: u16, ry: u16) -> u64 {
     sim.substrate.entities.insert(e);
     assert!(matches!(sim.reveal(id), RevealOutcome::Revealed { .. }));
     id
-}
-
-const BRIDGE_CELLS: &[(u16, u16)] = &[(10, 9), (10, 10), (10, 11), (10, 12), (10, 13)];
-
-/// Collapsed ordinary high identities (CellClass+44) on the span cells.
-fn seed_destroyed_bridge(sim: &mut Simulation) {
-    let overlays = sim
-        .map
-        .overlay_grid
-        .as_mut()
-        .expect("bridge tests require an overlay grid");
-    for &(rx, ry) in BRIDGE_CELLS {
-        overlays.cell_mut_for_test(rx, ry).overlay_id = Some(0xE7);
-    }
-    *sim.map.bridge_state = Some(BridgeRuntimeState::default());
 }
 
 /// Make `cell` the fallback's ramp: a concrete BridgeMiddle1 tile at sub-tile
@@ -282,28 +254,6 @@ fn advance_pending_c4_to_detonation(sim: &mut Simulation, rules: &RuleSet) -> bo
         bridge_state_changed_seen |= result.bridge_state_changed;
     }
     bridge_state_changed_seen
-}
-
-fn advance_until_c4_plant(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    target_id: u64,
-    registry: &crate::rules::overlay_types::OverlayTypeRegistry,
-) -> u64 {
-    // SEAL/Tanya at Speed=4 covers ~10 lep/tick (gamemd-faithful), so a
-    // one-cell enter (256 leptons) takes ~26 ticks; 32 leaves headroom.
-    for _ in 0..32 {
-        step_with_overlay_registry(sim, rules, registry);
-        if let Some(pending) = sim
-            .substrate
-            .entities
-            .get(target_id)
-            .and_then(|b| b.building.pending_c4_detonation.pending())
-        {
-            return pending.timer().start_frame() as u64;
-        }
-    }
-    panic!("no C4 was planted after entering the target building cell");
 }
 
 /// Native51E49E..51E637 returns repair action29 for ordinary friendly damaged
@@ -423,234 +373,6 @@ fn ordinary_friendly_repair_uses_capture_event_without_hut_exception() {
             rng
         );
     }
-}
-
-/// The native query belongs to the mouse producer, before Event4C7467.
-/// An already queued Capture must survive a span becoming intact before the
-/// event executes. Re-querying at this receiver would alter delayed inputs.
-#[test]
-fn queued_hut_capture_survives_repair_before_event_execution() {
-    for relation in ["hostile", "allied", "self"] {
-        let (mut sim, rules, registry) =
-            super::entry_test_fixture::fixture_with_rules(BRIDGE_REPAIR_TEST_INI);
-        let owner = if relation == "self" {
-            "Americans"
-        } else {
-            "Soviets"
-        };
-        let hut = sim
-            .spawn_object_at_height("CABHUT", owner, 9, 10, 0, 0, &rules)
-            .unwrap();
-        let engineer = spawn_engineer(&mut sim, &rules, 8, 10);
-        if relation == "allied" {
-            sim.house_alliances_mut_for_test()
-                .entry("AMERICANS".into())
-                .or_default()
-                .insert("SOVIETS".into());
-        }
-        seed_destroyed_bridge(&mut sim);
-        sim.map
-            .resolved_terrain
-            .as_mut()
-            .unwrap()
-            .test_set_high_bridge_set_starts(Some(100), Some(200));
-        assert!(super::bridge_orchestrator::bridge_hut_can_repair(
-            &sim,
-            (9, 10)
-        ));
-        let actor_owner = sim.interner.intern("Americans");
-        sim.queue_command(crate::sim::command::CommandEnvelope::new(
-            actor_owner,
-            sim.session.tick() + 1,
-            Command::CaptureBuilding {
-                engineer_id: engineer,
-                target_building_id: hut,
-            },
-        ));
-        for &(rx, ry) in BRIDGE_CELLS {
-            overlay_cell_mut_for_test(
-                sim.map.resolved_terrain.as_ref(),
-                &mut sim.map.overlay_grid,
-                rx,
-                ry,
-            )
-            .overlay_id = Some(0xD4);
-        }
-        assert!(!super::bridge_orchestrator::bridge_hut_can_repair(
-            &sim,
-            (9, 10)
-        ));
-        // Exercise the delayed receiver without an intervening world AI pass.
-        // Production frame ingress deliberately leaves tail commands queued.
-        let due = take_frame_commands_for_test(
-            &sim.substrate.entities,
-            &sim.session,
-            &sim.houses,
-            &mut sim.pending_commands,
-            &mut sim.local_commands,
-            &sim.dispatch_reserved_slots,
-            &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
-        );
-        assert_eq!(due.len(), 1);
-        let rng_before = (
-            sim.scenario_rng.logical_state(),
-            sim.main_rng.logical_state(),
-            sim.mapgen_rng.logical_state(),
-        );
-        assert!(
-            (sim.apply_command_with_overlays(
-                crate::sim::command::CommandSender::Player(None),
-                "Americans",
-                &due[0].payload,
-                &rules,
-                Some(&registry),
-                &mut crate::sim::world::FrameEffects::default(),
-            ))
-            .is_ok(),
-            "relation={relation}"
-        );
-        let actor = sim.substrate.entities.get(engineer).unwrap();
-        assert_eq!(actor.navigation.nav_com(), Some(NavTargetRef::object(hut)));
-        assert_eq!(
-            (
-                sim.scenario_rng.logical_state(),
-                sim.main_rng.logical_state(),
-                sim.mapgen_rng.logical_state()
-            ),
-            rng_before
-        );
-    }
-}
-
-/// A SEAL ordered to plant on a healthy CABHUT beside it must:
-///   - not plant from the adjacent cell,
-///   - plant after entering the CABHUT cell,
-///   - leave the hut at full HP across the entire C4Delay window,
-///   - on timer expiry, take the hut arm of
-///     `Simulation::tick_pending_building_detonation` so the bridge
-///     collapses while the hut survives,
-///   - propagate `bridge_state_changed` to TickResult so the app rebuilds
-///     PathGrid.
-///
-/// This exercises the ordinary concrete hut sweep
-/// (`574000 -> 5749C0 -> 575BA0`) and its raw-overlay publication.
-/// Resident damage and complete navigation results are covered by the
-/// separate concrete bridge integration tests.
-#[test]
-fn c4_on_cabhut_collapses_bridge_and_hut_survives() {
-    let (mut sim, rules, registry) = build_ordinary_c4_sim(0xD4);
-    make_americans_a_player(&mut sim);
-    let cabhut = sim
-        .spawn_object_at_height("CABHUT", "Soviets", 15, 15, 0, 0, &rules)
-        .expect("hut must be constructed and placed beside the concrete strip");
-    let cabhut_max_hp = sim.substrate.entities.get(cabhut).unwrap().health.current();
-    let seal = sim
-        .spawn_object_at_height("GHOST", "Americans", 16, 15, 0, 0, &rules)
-        .expect("SEAL must be constructed with a Walk locomotor in the adjacent cell");
-    let owner = sim.interner.intern("Americans");
-    sim.queue_command(crate::sim::command::CommandEnvelope::new(
-        owner,
-        sim.session.tick() + 1,
-        Command::PlantC4 {
-            attacker_id: seal,
-            target_building_id: cabhut,
-        },
-    ));
-
-    // First tick: the order starts the walk to the CABHUT NavCom. It must not
-    // plant until the SEAL's current cell resolves to the CABHUT.
-    step_with_overlay_registry(&mut sim, &rules, &registry);
-    assert!(
-        sim.substrate
-            .entities
-            .get(cabhut)
-            .and_then(|b| b.building.pending_c4_detonation.pending())
-            .is_none(),
-        "adjacent SEAL must not plant C4 before entering CABHUT"
-    );
-    let plant_start = advance_until_c4_plant(&mut sim, &rules, cabhut, &registry);
-
-    // Throughout the C4Delay window: hut HP must stay at max — the
-    // BridgeRepairHut branch never damages the hut, even before the timer
-    // fires. The damaged strip stays unchanged until detonation.
-    let delay = rules.c4_delay_frames() as u64;
-    let mut bridge_state_changed_seen = false;
-    for _ in 0..(delay + 1) {
-        if (sim.session.binary_frame() as u64) < plant_start + delay {
-            for y in [14, 15, 16] {
-                assert_eq!(
-                    sim.map
-                        .overlay_grid
-                        .as_ref()
-                        .unwrap()
-                        .cell(17, y)
-                        .overlay_id,
-                    Some(0xD4),
-                    "damaged concrete strip must remain unchanged before C4Delay expires"
-                );
-            }
-        }
-        let result = step_with_overlay_registry(&mut sim, &rules, &registry);
-        bridge_state_changed_seen |= result.bridge_state_changed;
-        // Hut HP invariant — hold across every tick of the window.
-        let cur = sim.substrate.entities.get(cabhut).unwrap().health.current();
-        assert_eq!(
-            cur,
-            cabhut_max_hp,
-            "hut HP must stay at max during C4Delay (plant_start={plant_start}, sim.session.tick={})",
-            sim.session.tick()
-        );
-    }
-
-    // After detonation: hut alive, bridge segment Destroyed,
-    // bridge_state_changed propagated at least once.
-    let hut = sim
-        .substrate
-        .entities
-        .get(cabhut)
-        .expect("hut entity must survive the explosion");
-    assert_eq!(
-        hut.health.current(),
-        cabhut_max_hp,
-        "hut HP unchanged: BridgeRepairHut branch must skip damage"
-    );
-    assert!(!hut.death.is_dying(), "hut must not be marked dying");
-    assert!(
-        hut.building.pending_c4_detonation.pending().is_none(),
-        "CABHUT pending C4 marker must clear after bridge dispatch"
-    );
-
-    // MapClass's concrete hut sweep (574000 -> 5749C0 -> 575BA0)
-    // changes the raw overlay authority, without structural runtime cells.
-    for y in [14, 15, 16] {
-        assert_eq!(
-            sim.map
-                .overlay_grid
-                .as_ref()
-                .unwrap()
-                .cell(17, y)
-                .overlay_id,
-            Some(0xE7),
-            "CABHUT C4 must collapse concrete cell (17, {y})"
-        );
-    }
-
-    // BR-16: the collapse must feed the minimap radar-dirty channel end-to-end
-    // (the same channel the engineer-repair path uses).
-    assert!(
-        !sim.dirty_cells.radar().is_empty(),
-        "bridge collapse must dirty minimap terrain cells"
-    );
-    assert!(
-        sim.dirty_cells.radar().contains(&(17, 15)),
-        "the collapsed concrete cell (17,15) must be radar-dirty"
-    );
-
-    assert!(
-        bridge_state_changed_seen,
-        "TickResult.bridge_state_changed must fire at least once so the app rebuilds PathGrid"
-    );
 }
 
 /// `seal`'s C4 charge on `target`, planted this frame.

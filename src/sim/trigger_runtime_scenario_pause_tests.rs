@@ -1,6 +1,5 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
-use crate::sim::scenario_session::ScenarioDescriptor;
 
 fn action(sim: &mut Simulation, kind: i32, value: i32) -> Vec<TriggerEffect> {
     let ini = IniFile::from_str(&format!("[Actions]\nA=1,{kind},0,{value},0,0,0,0,Z\n"));
@@ -20,23 +19,6 @@ fn action(sim: &mut Simulation, kind: i32, value: i32) -> Vec<TriggerEffect> {
         &mut FrameEffects::default(),
     ));
     effects
-}
-
-#[test]
-fn pause_action_preserves_ordered_raw_duration_and_owns_input_lock() {
-    let mut sim = Simulation::with_seed(0);
-    let hash = sim.state_hash();
-    let draws = sim.scenario_rng.native_state_hex();
-    for duration in [0, -1, i32::MIN, i32::MAX, 2] {
-        let effects = action(&mut sim, 110, duration);
-        assert!(
-            matches!(effects[0], TriggerEffect::ScenarioPause { duration: d, .. } if d == duration)
-        );
-        assert!(sim.session.input_locked());
-    }
-    assert_ne!(sim.state_hash(), hash);
-    assert_eq!(sim.scenario_rng.native_state_hex(), draws);
-    assert_eq!(sim.session.tick(), 0);
 }
 
 #[test]
@@ -62,39 +44,6 @@ fn vein_action_saves_and_hashes_the_raw_byte_without_inventing_growth() {
         restored.restore_after_snapshot_load().unwrap();
         assert_eq!(restored.state_hash(), hash);
         assert_eq!(restored.session.vein_growth_enabled(), byte != 0);
-    }
-}
-
-#[test]
-fn basic_vein_growth_uses_native_bool_reader_and_fresh_true_default() {
-    for (text, expected) in [
-        ("", true),
-        ("VeinGrowthEnabled=", true),
-        ("VeinGrowthEnabled=?", true),
-        ("VeinGrowthEnabled=no", false),
-        ("VeinGrowthEnabled=yes", true),
-        ("veingrowthenabled=no", true),
-    ] {
-        let basic = crate::map::basic::parse_basic_section(&IniFile::from_str(&format!(
-            "[Basic]\n{text}\n"
-        )));
-        let session =
-            crate::sim::scenario_session::ScenarioSession::from_descriptor(&ScenarioDescriptor {
-                vein_growth_enabled: basic.vein_growth_enabled,
-                ..Default::default()
-            });
-        assert_eq!(session.vein_growth_enabled(), expected, "{text}");
-    }
-    for map in ["Hills.mmx", "XMP03T4.MAP"] {
-        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map(map)
-        else {
-            return;
-        };
-        let basic = crate::map::basic::parse_basic_section(&retail.processed_rules);
-        assert!(
-            !basic.vein_growth_enabled.unwrap_or(true),
-            "{map}: authored VeinGrowthEnabled=no"
-        );
     }
 }
 

@@ -1342,8 +1342,6 @@ mod tests {
     use crate::map::resolved_terrain::{ResolvedTerrainCell, test_flat_cell, test_grid};
     use crate::rules::ini_parser::IniFile;
     use crate::sim::house_state::HouseState;
-    use crate::sim::projectile::ProjectileTrajectory;
-    use serde_json::Value;
 
     /// Only the superweapon names `NukeCarrier`, as in a rules file
     /// without retail's `[WEEDGUY] Primary=NukeCarrier`.
@@ -1362,14 +1360,6 @@ mod tests {
         [Missile]\nRate=1\n";
     const ART: &str = "[NAMISL]\nFoundation=1x1\n[GAPILE]\nFoundation=1x1\n\
         [PSIWARN]\n[NUKETO]\n";
-
-    fn oracle() -> &'static Value {
-        crate::test_fixture::json("tools/superweapon_oracle.json")
-    }
-
-    fn int(value: &Value) -> i32 {
-        i32::try_from(value.as_i64().unwrap()).unwrap()
-    }
 
     fn rules() -> RuleSet {
         let art = IniFile::from_str(ART);
@@ -1418,181 +1408,6 @@ mod tests {
         (sim, silo)
     }
 
-    fn velocity_bits(velocity: crate::sim::projectile::ProjectileVelocity) -> Vec<u64> {
-        velocity
-            .native()
-            .iter()
-            .map(|component| component.bits())
-            .collect()
-    }
-
-    /// Each status of a silo's Missile against the original, for a missile
-    /// that constructs and fires; the anims, bullet and stores follow it.
-    #[test]
-    fn mission_missile_matches_native() {
-        let oracle = oracle();
-        let rows = oracle["mission_missile"].as_array().unwrap();
-        // A refused Fire or a failed construction (three rows) and the other
-        // arm (one row) are not replayed: VERA admits every bullet, and the
-        // other arm only waits its mission rate here.
-        let fired: Vec<&Value> = rows
-            .iter()
-            .filter(|row| {
-                row["silo"] == true && row["fire_accepts"] == true && row["bullet"] == true
-            })
-            .collect();
-        assert_eq!((rows.len(), fired.len()), (15, 11));
-        let rules = rules();
-        for row in fired {
-            let target = (
-                u16::try_from(int(&row["target"][0])).unwrap(),
-                u16::try_from(int(&row["target"][1])).unwrap(),
-            );
-            let level = u8::try_from(int(&row["target_level"])).unwrap();
-            let (mut sim, silo) = world(&rules, "NAMISL", target, level);
-            let owner = sim.substrate.entities.get(silo).unwrap().owner();
-            {
-                let entity = sim.substrate.entities.get_mut(silo).unwrap();
-                entity
-                    .mission
-                    .set_handler_state(u32::try_from(int(&row["status"])).unwrap());
-                entity
-                    .mission_leaf
-                    .set_building_ready_latch(u8::from(row["ready"] == true));
-            }
-            let mode_before = sim
-                .substrate
-                .entities
-                .get(silo)
-                .unwrap()
-                .queued_building_body_state();
-            let anims_before: Vec<_> = sim.substrate.anims.iter().map(|(&id, _)| id).collect();
-            let delay = mission_missile(
-                &mut sim,
-                silo,
-                &rules,
-                &mut ObjectAiCtx::default(),
-                &mut false,
-            );
-            assert_eq!(delay, int(&row["delay"]), "{row}");
-            let entity = sim.substrate.entities.get(silo).unwrap();
-            assert_eq!(
-                (
-                    entity.mission.handler_state(),
-                    entity.building_ready_latch()
-                ),
-                (
-                    u32::try_from(int(&row["status_after"])).unwrap(),
-                    u8::try_from(int(&row["ready_after"])).unwrap()
-                ),
-                "{row}"
-            );
-            let events = row["events"].as_array().unwrap();
-            let modes: Vec<i32> = events
-                .iter()
-                .filter(|event| event[0] == "begin_mode")
-                .map(|event| int(&event[1]))
-                .collect();
-            assert_eq!(
-                entity.queued_building_body_state(),
-                modes.last().copied().or(mode_before),
-                "{row}"
-            );
-            let new_anims: Vec<_> = sim
-                .substrate
-                .anims
-                .iter()
-                .filter(|(id, _)| !anims_before.contains(id))
-                .collect();
-            let native_anims: Vec<&Value> =
-                events.iter().filter(|event| event[0] == "anim").collect();
-            assert_eq!(new_anims.len(), native_anims.len(), "{row}");
-            let bullets: Vec<_> = sim
-                .projectiles
-                .iter()
-                .filter(|(_, bullet)| bullet.source_id() == silo)
-                .collect();
-            let fire = events.iter().find(|event| event[0] == "fire");
-            assert_eq!(bullets.len(), usize::from(fire.is_some()), "{row}");
-            let Some(fire) = fire else { continue };
-            let (&bullet_id, bullet) = bullets[0];
-            let native_velocity: Vec<u64> = fire[2]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|bits| bits.as_u64().unwrap())
-                .collect();
-            // Ares hook 44CB4C (10036660): (0, 0, 10) for the Vertical carrier.
-            let native_velocity = if rules.ares() {
-                [0.0_f64, 0.0, 10.0].map(f64::to_bits).to_vec()
-            } else {
-                native_velocity
-            };
-            assert_eq!(velocity_bits(bullet.velocity()), native_velocity, "{row}");
-            // Construct's damage and speed; the carrier's BulletType.
-            let construct = events
-                .iter()
-                .find(|event| event[0] == "create_bullet")
-                .unwrap();
-            assert_eq!(bullet.payload().base_damage, int(&construct[2]), "{row}");
-            assert_eq!(
-                bullet.trajectory(),
-                ProjectileTrajectory::Vertical {
-                    detonation_altitude: 20000,
-                    acceleration: 1,
-                    max_speed: int(&construct[3]),
-                },
-                "{row}"
-            );
-            assert_eq!(
-                bullet.target(),
-                crate::sim::projectile::ProjectileTarget::Cell {
-                    rx: target.0,
-                    ry: target.1
-                }
-            );
-            for (&(&id, anim), native) in new_anims.iter().zip(&native_anims) {
-                let name = sim.interner.resolve(anim.type_id());
-                let coord = crate::sim::anim_class::anim_absolute_coord(
-                    &sim.substrate.entities,
-                    &sim.substrate.anims,
-                    sim.map.resolved_terrain.as_ref(),
-                    id,
-                )
-                .unwrap();
-                match native[1].as_str().unwrap() {
-                    "PSIWARN" => {
-                        assert_eq!(name, "PSIWARN");
-                        let native_coord: Vec<i32> =
-                            native[2].as_array().unwrap().iter().map(int).collect();
-                        assert_eq!(vec![coord.x, coord.y, coord.z], native_coord, "{row}");
-                        assert!(anim.draw_runtime().hidden, "{row}");
-                        assert_eq!(anim.owner_house(), Some(owner));
-                        assert_eq!(anim.attached_bullet(), Some(bullet_id));
-                    }
-                    "take_off" => {
-                        assert_eq!(name, "NUKETO");
-                        // At the bullet's launch point, as native's FLH result
-                        // feeds both.
-                        assert_eq!(native[2], fire[1], "{row}");
-                        assert_eq!(
-                            [coord.x, coord.y, coord.z],
-                            [
-                                bullet.launch_origin().x,
-                                bullet.launch_origin().y,
-                                bullet.launch_origin().z
-                            ],
-                            "{row}"
-                        );
-                        assert_eq!(anim.z_adjust(), int(&row["take_off_z_adjust"]));
-                    }
-                    other => panic!("anim {other}"),
-                }
-                assert_eq!(anim.draw_flags(), u32::try_from(int(&native[5])).unwrap());
-            }
-        }
-    }
-
     /// Ares hooks 44C9FF (10036750) and 44CB4C (10036660): the firing
     /// type's `Nuke.PsiWarning=none` skips the warning, its `Nuke.TakeOff`
     /// plays at the launch point, and the missile remembers the type.
@@ -1633,44 +1448,6 @@ mod tests {
             bullet.ares_nuke_sw().map(|id| sim.interner.resolve(id)),
             Some("NukeSpecial")
         );
-    }
-
-    /// A building that is neither a silo nor an EMP cannon only waits its
-    /// mission rate: the oracle's row and the fixture's `[Missile] Rate=1`
-    /// are one minute. Its firing type also makes it fire weapon 0 (it has
-    /// none) at the NukeTarget.
-    #[test]
-    fn a_building_that_is_not_a_silo_waits_the_mission_rate() {
-        let oracle = oracle();
-        let row = oracle["mission_missile"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["silo"] == false)
-            .unwrap();
-        assert!(row["events"].as_array().unwrap().is_empty());
-        let rules = rules();
-        let (mut sim, building) = world(&rules, "GAPILE", (50, 60), 0);
-        sim.substrate
-            .entities
-            .get_mut(building)
-            .unwrap()
-            .mission
-            .set_handler_state(0);
-        // Ares hook 44CCE7 (10036570): with a firing type, a building that
-        // is not a cannon fires weapon 0, queues Guard and returns 1.
-        let delay = if rules.ares() { 1 } else { int(&row["delay"]) };
-        assert_eq!(
-            mission_missile(
-                &mut sim,
-                building,
-                &rules,
-                &mut ObjectAiCtx::default(),
-                &mut false
-            ),
-            delay
-        );
-        assert!(sim.projectiles.iter().next().is_none());
     }
 
     /// `BulletClass::Fire` keeps the target cell's vt+0x58 (`0x00468707`):

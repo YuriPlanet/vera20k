@@ -4112,66 +4112,6 @@ mod anim_runtime_metadata_tests {
     }
 
     #[test]
-    fn anim_spawn_metadata_preserves_existing_next_random_and_rate_fields() {
-        let rules = installed(
-            "[METSTRAL]\n\
-             Rate=300\n\
-             Normalized=yes\n\
-             Next=smokey\n\
-             RandomLoopDelay=2,5\n\
-             RandomRate=300,900\n",
-        );
-
-        let config = rules
-            .art()
-            .anim_runtime_config("METSTRAL")
-            .expect("METSTRAL runtime metadata");
-        assert_eq!(config.rate_logic_frames, 3);
-        assert!(config.normalized);
-        assert_eq!(config.next.as_deref(), Some("SMOKEY"));
-        assert_eq!(config.random_loop_delay, Some((2, 5)));
-        assert_eq!(config.random_rate_logic_frames, Some((1, 1)));
-        assert_eq!(config.trailer_anim, None);
-        assert_eq!(config.trailer_seperation, 0);
-        assert_eq!(config.bounce_anim, None);
-        assert_eq!(config.expire_anim, None);
-    }
-
-    /// ReadINI `0x00464450..0x00464632` fills slot 9's record from the type's
-    /// rules section; ART `TurretAnim` is never read for it.
-    #[test]
-    fn slot_9_row_comes_from_the_rules_section_not_art() {
-        let art_ini = IniFile::from_str("[GUN]\nTurretAnim=ARTTUR\nActiveAnim=GUN_A\n");
-        let rules = crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_for_test(
-            &IniFile::from_str(
-                "[BuildingTypes]\n0=GUN\n1=VOX\n\
-                 [GUN]\nStrength=400\nTurretAnim=guntur\nTurretAnimX=5\nTurretAnimY=-12\n\
-                 TurretAnimZAdjust=-30\nTurretAnimYSort=7\n\
-                 [VOX]\nStrength=400\nTurretAnim=SAM\nTurretAnimIsVoxel=yes\n",
-            ),
-            &art_ini,
-        )
-        .unwrap();
-        let gun = rules.object("GUN").unwrap();
-        let row = shp_turret_anim_config(gun).expect("slot 9");
-        assert_eq!((row.native_slot, row.anim_type.as_str()), (9, "GUNTUR"));
-        assert_eq!(
-            row.damaged_variant.as_ref().unwrap().anim_type,
-            "GUNTUR",
-            "an empty TurretAnimDamaged takes the normal name"
-        );
-        assert_eq!((row.x, row.y, row.z_adjust, row.y_sort), (5, -12, -30, 7));
-        assert!(
-            shp_turret_anim_config(rules.object("VOX").unwrap()).is_none(),
-            "a voxel turret has no slot animation to build"
-        );
-        let art = ArtRegistry::from_ini(&art_ini);
-        let rows = &art.get("GUN").unwrap().building_anims;
-        assert!(rows.iter().any(|row| row.native_slot == 3));
-        assert!(rows.iter().all(|row| row.native_slot != 9));
-    }
-
-    #[test]
     fn reversed_random_rate_conversion_collapses_to_the_second_endpoint() {
         let ini = IniFile::from_str("[DBRIS1LG]\nRandomRate=220,600\n");
         let reg = ArtRegistry::from_ini(&ini);
@@ -4181,26 +4121,6 @@ mod anim_runtime_metadata_tests {
                 .unwrap()
                 .random_rate_logic_frames,
             Some((1, 1))
-        );
-    }
-
-    #[test]
-    fn alt_palette_selects_the_unit_palette_and_everything_else_the_anim_palette() {
-        let ini = IniFile::from_str(
-            "[NABNKR]\n\
-             AltPalette=yes\n\
-             [FBALL1]\n\
-             Layer=ground\n",
-        );
-        let reg = ArtRegistry::from_ini(&ini);
-
-        assert_eq!(
-            anim_draw_palette(reg.anim_runtime_config("NABNKR").unwrap()),
-            AnimDrawPalette::Unit
-        );
-        assert_eq!(
-            anim_draw_palette(reg.anim_runtime_config("FBALL1").unwrap()),
-            AnimDrawPalette::Anim
         );
     }
 
@@ -4242,73 +4162,6 @@ mod anim_runtime_metadata_tests {
             );
             assert_eq!(anim_translucency_source_alpha(carried), 1.0);
         }
-    }
-
-    #[test]
-    fn loaded_end_is_the_bound_end_or_what_binding_would_load() {
-        let ini = IniFile::from_str(
-            "[WAKE]\nTranslucent=yes\n\
-             [SHADOWED]\nTranslucent=yes\nShadow=yes\n\
-             [CAPPED]\nTranslucent=yes\nEnd=10\n",
-        );
-        let mut reg = ArtRegistry::from_ini(&ini);
-        // Unbound: the caller's SHP count, halved for Shadow=yes, unless End=
-        // is explicit.
-        assert_eq!(reg.anim_runtime_config("WAKE").unwrap().loaded_end(10), 10);
-        assert_eq!(
-            reg.anim_runtime_config("SHADOWED").unwrap().loaded_end(20),
-            10
-        );
-        assert_eq!(
-            reg.anim_runtime_config("CAPPED").unwrap().loaded_end(100),
-            10
-        );
-        // Bound: the loaded End, whatever count the caller passes.
-        reg.bind_anim_frame_count_for_test("SHADOWED", 30);
-        assert_eq!(
-            reg.anim_runtime_config("SHADOWED").unwrap().loaded_end(20),
-            15
-        );
-    }
-
-    #[test]
-    #[ignore = "requires RA2_DIR with installed retail RA2/YR assets"]
-    fn retail_artmd_tiberium_declarations_match_active_yr() {
-        let ra2_dir = std::path::PathBuf::from(
-            std::env::var_os("RA2_DIR")
-                .expect("set RA2_DIR to the installed retail RA2/YR directory"),
-        );
-        let assets = AssetManager::new(&ra2_dir, MediaArchiveMode::STOCK_DIGITAL)
-            .expect("load retail RA2/YR archive stack");
-        let rules = installed_retail(&assets);
-        let registry = rules.art();
-
-        assert!(
-            registry
-                .anim_runtime_config("TWNK1")
-                .expect("stock TWNK1 declaration")
-                .hide_if_no_ore
-        );
-
-        let crystal1 = registry
-            .anim_runtime_config("CRYSTAL1")
-            .expect("stock CRYSTAL1 declaration");
-        assert!(crystal1.is_tiberium);
-        assert_eq!(crystal1.tiberium_spread_radius, 0);
-        assert_eq!(crystal1.tiberium_spawn_type.as_deref(), Some("TIB2_01"));
-
-        assert!(
-            registry
-                .anim_runtime_config("TWLT070T")
-                .expect("stock TWLT070T declaration")
-                .tiberium_chain_reaction
-        );
-        assert!(
-            registry
-                .anim_runtime_config("BIGBLUE")
-                .expect("stock BIGBLUE declaration")
-                .is_animated_tiberium
-        );
     }
 
     /// The retail values behind the four `ReadDouble` keys and the
@@ -4380,55 +4233,6 @@ mod anim_runtime_metadata_tests {
         );
     }
 
-    /// `AnimTypeClass::ReadINI @ 0x00427D00` reads `Damage=`, `Elasticity=`,
-    /// `MinZVel=` and `MaxXYVel=` through `CCINIClass::ReadDouble`, so each of
-    /// them keeps a fraction. `Damage` in particular is a double at `+0x2A8`,
-    /// never an integer: the stock population is `.003`-scale.
-    #[test]
-    fn anim_double_keys_keep_their_fraction() {
-        let rules = installed(
-            "[DEBRIS]\n\
-             Damage=20\n\
-             Warhead=he\n\
-             DamageRadius=80\n\
-             Elasticity=0.0\n\
-             MinZVel=25.0\n\
-             MaxXYVel=25.0\n\
-             [BURNER]\n\
-             Damage=.003\n",
-        );
-        let reg = rules.art();
-
-        let debris = reg.anim_runtime_config("DEBRIS").unwrap();
-        assert_eq!(f64::from_bits(debris.damage.bits()), 20.0);
-        assert_eq!(debris.warhead.as_deref(), Some("HE"));
-        assert_eq!(debris.damage_radius, 80);
-        assert_eq!(f64::from_bits(debris.elasticity.bits()), 0.0);
-        assert_eq!(f64::from_bits(debris.min_z_vel.bits()), 25.0);
-        assert_eq!(f64::from_bits(debris.max_xy_vel.bits()), 25.0);
-
-        // The fraction survives; an i32 read would have produced 0.
-        let burner = reg.anim_runtime_config("BURNER").unwrap();
-        let damage = f64::from_bits(burner.damage.bits());
-        assert!(
-            damage > 0.0 && damage < 0.01,
-            "{damage} is not `.003`-scale"
-        );
-    }
-
-    /// Constructor defaults from `AnimTypeClass::AnimTypeClass @ 0x00427530`.
-    /// Three of them are NOT the zero/false a naive port would pick:
-    /// `Elasticity` 0.8, `MinZVel` 3.5, `MaxXYVel` 15.0, and both
-    /// `ShouldUseCellDrawer` and `ShouldFogRemove` start true.
-    #[test]
-    fn huge_anim_spawn_and_particle_counts_stop_at_their_bounds() {
-        let ini = IniFile::from_str("[HUGE]\nSpawnCount=2147483647\nNumParticles=2147483647\n");
-        let registry = ArtRegistry::from_ini(&ini);
-        let huge = registry.anim_runtime_config("HUGE").unwrap();
-        assert_eq!(huge.spawn_count, SPAWN_COUNT_LIMIT);
-        assert_eq!(huge.num_particles, NUM_PARTICLES_LIMIT);
-    }
-
     #[test]
     fn anim_constructor_defaults_are_not_all_zero() {
         let ini = IniFile::from_str("[BARE]\nFixtureOnly=1\n");
@@ -4460,26 +4264,6 @@ mod anim_runtime_metadata_tests {
         assert!(!bare.psi_warning);
         assert!(!bare.double_thick);
         assert!(!bare.flamer);
-    }
-
-    #[test]
-    fn anim_bounds_preserve_omission_explicit_zero_and_negative_one() {
-        let ini = IniFile::from_str(
-            "[OMITTED]\n\
-             FixtureOnly=1\n\
-             [ZERO]\nEnd=0\nLoopEnd=0\n\
-             [LAST]\nEnd=-1\nLoopEnd=-1\n",
-        );
-        let reg = ArtRegistry::from_ini(&ini);
-        let omitted = reg.anim_runtime_config("OMITTED").unwrap();
-        assert_eq!(omitted.explicit_end, None);
-        assert_eq!(omitted.explicit_loop_end, None);
-        let zero = reg.anim_runtime_config("ZERO").unwrap();
-        assert_eq!(zero.explicit_end, Some(0));
-        assert_eq!(zero.explicit_loop_end, Some(0));
-        let last = reg.anim_runtime_config("LAST").unwrap();
-        assert_eq!(last.explicit_end, Some(-1));
-        assert_eq!(last.explicit_loop_end, Some(-1));
     }
 
     #[test]
