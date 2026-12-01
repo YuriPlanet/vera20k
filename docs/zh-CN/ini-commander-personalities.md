@@ -108,7 +108,7 @@ Assign.Computer1=Warren
 
 |关键|默认 |效果|
 |---|---|---|
-| `Enabled=` | `yes` | `no` 不播放任何剪辑。每个计算机公司都保持其个性，因此其`TriggerDeny=` / `TriggerWeight.` / 节奏倾斜。 |
+| `Enabled=` | `yes` | `no` 不播放任何剪辑。每个电脑玩家都保持其个性，因此其`TriggerDeny=` / `TriggerWeight.` / 节奏倾斜。 |
 | `Personalities=` | `yes` | `no` 根本没有赋予阵营任何个性：原版的人工智能，未受影响的重量，没有夹子。这就是带有预设AI（塔防、脚本任务）的地图想要的。 |
 | `TroubleBuildingsLost=` | `1` | 在 `InTrouble` 火灾之前，阵营必须从其自身的高水位线中消失。至少 1。 |
 | `TroubleQuiet=` | `180` | 在 `InTrouble` 片段后默哀数秒，其条目名称不为`Timeout=`。 |

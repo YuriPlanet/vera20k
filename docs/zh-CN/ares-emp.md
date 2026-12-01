@@ -14,7 +14,7 @@ lang: zh-CN
 
 IsTypeEMPProne（内联在 isEMPImmune10062D90 中）使 BuildingType 在使用正漏极、雷达、SuperWeapon/SuperWeapon2（已解析索引）、UndeploysInto、PowersUnit、传感器、LaserFencePost 或 GapGenerator 供电时容易出现问题； InvisibleInGame 从来都不是。明确的 `ImmuneToEMP=no` 使得任何其他类型都容易发生（战争工厂、克隆缸）。除了雷达/间谍卫星和 LaserFencePost 之外，交付或效果机构中没有任何内容测试建筑物的类型：每种结果都是 gamemd 的共享所有者对停用、禁用、不可操作的建筑物所做的事情，其阵营重新检查其技术树和电源。 VERA 到达这些业主：
 
-- 工厂和施工场：Ares Deactivate1004CDC0 和 Activate1004CCB0（挂钩 70FC90/70FBE0）在转换时刷新建筑物的工厂队列（UpdateFactoryQueues10013250 -> Update_FactoriesQueues509140）。 Ares FindFactory10020D40 将已停用的工厂视为离线，因此当工厂处于 EMP 状态时，生产会暂停，而当工厂重新激活时，系统会保持解除状态。 UpdateConstructionOptions 的 hook4456E5 在阵营技术遍历中掉落了 EMPed 工厂的图标；放置和 Ares CanBuild 保留自己的答案（AtLimit，而不是 No）。当 IKnowWhatImDoing（A8E7AC，VERA 的对象放置范围）被提升时，两个钩子也会跳过激活声音。计算机工厂自己的产品（Factory_AI4500F0）读取没有停用并继续构建，就像在gamemd中一样。
+- 工厂和建造场：Ares Deactivate1004CDC0 和 Activate1004CCB0（挂钩 70FC90/70FBE0）在转换时刷新建筑物的工厂队列（UpdateFactoryQueues10013250 -> Update_FactoriesQueues509140）。 Ares FindFactory10020D40 将已停用的工厂视为离线，因此当工厂处于 EMP 状态时，生产会暂停，而当工厂重新激活时，系统会保持解除状态。 UpdateConstructionOptions 的 hook4456E5 在阵营技术遍历中掉落了 EMPed 工厂的图标；放置和 Ares CanBuild 保留自己的答案（AtLimit，而不是 No）。当 IKnowWhatImDoing（A8E7AC，VERA 的对象放置范围）被提升时，两个钩子也会跳过激活声音。计算机工厂自己的产品（Factory_AI4500F0）读取没有停用并继续构建，就像在gamemd中一样。
 - 间隙生成器：DisableStuff452480 消除命中时的间隙；下一个操作样本（43FB20 -> 4549B0）在到期后恢复它。
 - 超级武器：Ares 用 GetSuperWeaponStatuses10038F10 取代了 House Super 遍历（钩子 50AF10、10039450；授予 10039580），其提供者仅由 HasPower 供电，没有 EMP 和操作员（10062F50），并且仅在未扭曲且既不是当前也不是排队的建造/销售时才充电。 IsPowered 类型在没有供电提供商（或低功率）的情况下保持，任何其他类型在没有充电提供商的情况下保持。原版通证永远不会持有非 IsPowered 的类型。
 - PowersUnit：运行边缘失去阵营的动力中心（LostPoweredCenter50E0E0）并且机器人离线；到期后的边缘将他们带回来（50E010），并且Ares PoweredUnit100454F0拒绝EMP下的中心。
@@ -103,7 +103,7 @@ Delivery10062320 应用源导向联盟/可空所有者过滤、主动铁幕、�
 
 Ledger：EMP 交付/到期区块不绘制 RNG，也不调用 DetachAll；重用的 Hunt 处理程序保留其现有的节奏绘制，并且 Anim 构造函数可以针对创作的 RandomRate/bounce 设置进行绘制。计数器写入是每次实际 AI 访问的交付/上限和一次减量；停用/重新激活保留其现有的任务/目的地计时器写入。动画到期写入loop_remaining=0。建筑类型不添加自己的绘图或 DetachAll；它们的所有者保留自己的：悬停机器人坦克的停用绘制两次（Power_Off），移动的着陆飞机的停用绘制两次（Fly的Power_Off，其Stop_Moving可能会在Find_Attack_Cell中再次绘制），以及工厂队列的暂停/恢复和超级的保持/释放暂停并恢复其计时器。取消部署的副本仅写入该单位的计数器。
 
-原版山规则的真实火力回归，在地图上分层放置 EMP 枪，在 [`emp_victim_tests.rs`](../../src/sim/game_entity/emp_victim_tests.rs) 中：一名行走的计算机步兵、三名矿工、一辆尤里控制的坦克、一名坠落的伞兵、一辆悬停 APC 和一辆海蝎、一枚在发射器上倾斜的 V3 火箭、一个间谍卫星上行链路，以及玩家的矿工和基地警告。 [`emp_building_tests.rs`](../../src/sim/game_entity/emp_building_tests.rs)按照相同的规则添加了建筑类型：坦克掩体中的坦克、建造场的保留生产、重新包装时的院子撞击、间隙发生器、心灵传感器的揭示、机器人控制中心、棱镜支持者中间充电、带有驻防建筑和克隆桶的特斯拉线圈以及没有电源的激光栅栏柱。
+原版山规则的真实火力回归，在地图上分层放置 EMP 枪，在 [`emp_victim_tests.rs`](../../src/sim/game_entity/emp_victim_tests.rs) 中：一名行走的计算机步兵、三名矿工、一辆尤里控制的坦克、一名坠落的伞兵、一辆悬停 APC 和一辆海蝎、一枚在发射器上倾斜的 V3 火箭、一个间谍卫星上行链路，以及玩家的矿工和基地警告。 [`emp_building_tests.rs`](../../src/sim/game_entity/emp_building_tests.rs)按照相同的规则添加了建筑类型：坦克掩体中的坦克、建造场的保留生产、重新包装时的建造场撞击、间隙发生器、心灵传感器的揭示、机器人控制中心、棱镜支持者中间充电、带有驻防建筑和克隆桶的特斯拉线圈以及没有电源的激光栅栏柱。
 
 Delivery 的掩体测试 (10062357..10062376) 可以保护 BunkerLinkedItem 为建筑物、坦克掩体中的坦克的受害者，除非弹头穿透掩体；地堡本身就是一个普通建筑的受害者。
 

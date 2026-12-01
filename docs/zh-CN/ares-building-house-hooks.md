@@ -24,7 +24,7 @@ AllowParallelAIQueues=no         ; a computer house builds in one factory per ca
 
 ## AI基地计划、团队和制作
 
-基本计划复制整个优先级列表（0x505B58、0x505C34），并且在计划防御时，在任何绘制之前用防御节点填充少于四个的列表（10023B30、0x505CF1）。除非设置了难度`AllowBypassBuildLimit`，否则特遣队条目仅在其类型`BuildLimit`为整个条目留出空间时才允许进入工厂；否则它将采用招募路径（100240D0，0x50965E）。单位、步兵和飞机选择者根据`FillEarliestTeamProbability`绘制`RandomRanged(0, 99)`，而不是原版`RandomRanged(0, 0x7FFFFFFE)`阈值，收割机分支比较签名的TechLevels（HouseExt::GetTypeToProduce 100216A0，钩子0x4FEA60、0x4FEEE0、0x4FF210）。对`MultiplayPassive`阵营的愤怒在战役之外被忽略（10023FB0，0x504796）。施工场的队列更新也会刷新防御带（10025100，0x509140）。
+基本计划复制整个优先级列表（0x505B58、0x505C34），并且在计划防御时，在任何绘制之前用防御节点填充少于四个的列表（10023B30、0x505CF1）。除非设置了难度`AllowBypassBuildLimit`，否则特遣队条目仅在其类型`BuildLimit`为整个条目留出空间时才允许进入工厂；否则它将采用招募路径（100240D0，0x50965E）。单位、步兵和飞机选择者根据`FillEarliestTeamProbability`绘制`RandomRanged(0, 99)`，而不是原版`RandomRanged(0, 0x7FFFFFFE)`阈值，收割机分支比较签名的TechLevels（HouseExt::GetTypeToProduce 100216A0，钩子0x4FEA60、0x4FEEE0、0x4FF210）。对`MultiplayPassive`阵营的愤怒在战役之外被忽略（10023FB0，0x504796）。建造场的队列更新也会刷新防御带（10025100，0x509140）。
 
 玩家完成的建筑等待着动力工厂。仅当 `FindFactory(1, 1)` 找到一个时，它的图标才显示“就绪”，否则绘制为仍在构建（100251D0，0x6A9822）。结构和防御选项卡热键询问 `FindFactory(0, 1)` (10025150, 10025130; 0x535DB6, 0x535E76)，因此它们不会放置任何东西。图标点击询问 `HouseExt::FindFactory(owner, type, 0, 1, 0, 1)` (10025170, 0x6AB312)。当只有没有电源或停用的工厂适合时，点击结束时没有放弃，也没有 EVA。当根本不适合时，它就会放弃原版并“无法遵守”。
 

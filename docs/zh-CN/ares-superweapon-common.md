@@ -41,7 +41,7 @@ Text.Ready=TXT_RELEASE
 
 ## 常用 SWTypeExt 键
 
-- `SW.ChargeToDrainRatio` 取代了充电漏极 ClickFire (`0x10035130`) 和图标 AnimStage (`0x10035420`) 中的类型 `[General] ChargeToDrainRatio=`。 Ares 游戏还将舞台限制在 54 (`0x100354C0`)，并让电脑阵营屋像人类一样切换排水管。
+- `SW.ChargeToDrainRatio` 取代了充电漏极 ClickFire (`0x10035130`) 和图标 AnimStage (`0x10035420`) 中的类型 `[General] ChargeToDrainRatio=`。 Ares 游戏还将舞台限制在 54 (`0x100354C0`)，并让电脑阵营像人类一样切换排水管。
 - `Money.DrainAmount` / `Money.DrainDelay` 在排水运行时进行交易，其计时器上剩余的每个 `DrainDelay` 帧；无法承受的金额结束了流失（`0x100358A0`）。人类 House 在每个客户上听到 `EVA.InsufficientFunds` 并看到 `Message.InsufficientFunds`。
 - `SW.Unstoppable` 拒绝侧边栏点击排水类型 (`0x10034DA0`)。
 - `SW.AlwaysGranted` 授予可用类型，无需提供者构建 (`0x10038F10`)；可用性门仍然适用。低权力下的拨款仅保留 `IsPowered=yes` 类型。
