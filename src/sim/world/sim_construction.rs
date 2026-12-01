@@ -732,11 +732,6 @@ impl Simulation {
         &mut self.substrate.entities
     }
 
-    #[cfg(test)]
-    pub(crate) fn ground_occupation_bits_for_test(&self, rx: u16, ry: u16) -> u8 {
-        self.substrate.raw_cell_occupation.ground_bits(rx, ry)
-    }
-
     /// Borrow one fixture actor, recording the same touch as a simulation writer.
     #[cfg(any(test, feature = "test-support"))]
     pub fn entity_mut_for_test(

@@ -136,12 +136,6 @@ impl AresPrismForwarding {
     pub(crate) fn charge_delay(&self) -> i32 {
         self.charge_delay
     }
-
-    /// Install a fixture's modifier reserve.
-    #[cfg(test)]
-    pub(crate) fn set_modifier_reserve_for_test(&mut self, reserve: i32) {
-        self.modifier_reserve = i64::from(reserve);
-    }
 }
 
 /// The Building's type and its `PrismForwarding.*`.

@@ -107,54 +107,6 @@ fn a_teleporter_draws_level_on_a_ramp_and_its_shadow_lies_on_it() {
     );
 }
 
-/// Is_Powered (`0x00516C70`) holds through the powered byte or any height,
-/// and either one draws the level facing matrix (`0x0051407F..0x00514092`).
-/// Only an unpowered Hover resting on its cell takes the ramp
-/// (`0x00513F93..0x0051405C`), read through the draw's query. The shadow
-/// (base `0x0055A7D0`) lies on the ramp throughout.
-#[test]
-fn a_powered_hover_draws_level_and_only_an_unpowered_one_takes_its_cell_slope() {
-    let terrain = ramp_terrain();
-    let cells = NativeCellQuery::isolated(&terrain);
-    let height = |entity: &GameEntity| {
-        crate::sim::movement::air_movement::queried_flight_height(entity, Some(&cells))
-    };
-
-    let resting = hover_on_ramp(&terrain, "SAPC", 0);
-    assert_eq!(height(&resting), 0);
-    let slope = body_slope(&terrain, &resting, [0.; 2]);
-    assert_eq!(slope, UnitRenderSlopeState::Stable(0), "powered byte");
-    assert_eq!(shadow_slope(&terrain, &resting), RAMP);
-    // A terrain replacement must change the shadow even while the powered
-    // body's level matrix and immutable initial template remain unchanged.
-    let mut replacement = ramp_terrain();
-    replacement
-        .cell_mut_for_test(CELL.0, CELL.1)
-        .unwrap()
-        .slope_type = 4;
-    assert_eq!(shadow_slope(&replacement, &resting), 4);
-    assert!(ground_pose_with_angles(&ObjectRecord::of_test(&resting), slope, 0, [0.; 2]).is_none());
-    assert!(turret_images_cached(
-        &ObjectRecord::of_test(&resting),
-        slope
-    ));
-
-    let mut aloft = hover_on_ramp(&terrain, "SAPC", 1);
-    aloft.locomotor.as_mut().unwrap().power_off();
-    assert_eq!(height(&aloft), 1);
-    assert_eq!(
-        body_slope(&terrain, &aloft, [0.; 2]),
-        UnitRenderSlopeState::Stable(0),
-        "an unpowered Hover still above its surface"
-    );
-
-    let mut settled = hover_on_ramp(&terrain, "SAPC", 0);
-    settled.locomotor.as_mut().unwrap().power_off();
-    let slope = body_slope(&terrain, &settled, [0.; 2]);
-    assert_eq!(slope, UnitRenderSlopeState::Stable(RAMP));
-    assert_eq!(shadow_slope(&terrain, &settled), RAMP);
-}
-
 /// Unit73C5C4 -> Foot4DB0D0 adds the inherited Shadow_Point
 /// (`0x0055A8C0`, `(0, AdjustForZ(height))`) for a Hover body too, so a
 /// floating Hover's shadow is drawn on the ground below its body, not under

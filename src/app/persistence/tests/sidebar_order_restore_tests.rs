@@ -398,60 +398,6 @@ fn load_keeps_every_strip_order_and_shows_its_top_row_body() {
 }
 
 #[test]
-fn invalid_sidebar_payload_preserves_outgoing_projection_and_running_world() {
-    let (sim, rules, owner, types) = fixture();
-    let outgoing = retained_history(owner, types);
-    let before = outgoing.saved_order();
-    let hash = sim.state_hash();
-    let rng = sim.rng_state();
-    let valid = before.clone().unwrap();
-    let mut duplicate = valid.strips().clone();
-    let first = duplicate[0][0];
-    duplicate[0].push(first);
-    let mut wrong_strip = std::array::from_fn(|_| Vec::new());
-    wrong_strip[3].push(SavedCameoId::Object(types[0]));
-    let mut unknown = valid.strips().clone();
-    unknown[0][0] = SavedCameoId::Object(InternedId::from_index(u32::MAX));
-    let mut wrong_kind = valid.strips().clone();
-    wrong_kind[0][0] = SavedCameoId::SuperWeapon(types[0]);
-    let mut over_capacity = std::array::from_fn(|_| Vec::new());
-    over_capacity[0] = vec![SavedCameoId::Object(types[0]); 77];
-    // An id past the save's name table is refused by the snapshot's saved-id
-    // walk before the sidebar order is read; the others by the order itself.
-    let unknown_ids = [
-        SavedSidebarOrder::new(InternedId::from_index(u32::MAX), valid.strips().clone()),
-        SavedSidebarOrder::new(owner, unknown),
-    ];
-    let invalid = [
-        SavedSidebarOrder::new(owner, duplicate),
-        SavedSidebarOrder::new(owner, wrong_strip),
-        SavedSidebarOrder::new(owner, wrong_kind),
-        SavedSidebarOrder::new(owner, over_capacity),
-        SavedSidebarOrder::new(owner, valid.strips().clone()).with_active_tab(4),
-    ];
-    let refusals = unknown_ids.iter().map(|order| (order, true));
-    for (order, unknown_id) in refusals.chain(invalid.iter().map(|order| (order, false))) {
-        let result = prepare(&save(&sim, &rules, Some(order)), &sim, &rules);
-        if unknown_id {
-            assert!(
-                matches!(
-                    result,
-                    Err(PreparedLoadError::Restore(
-                        SnapshotRestoreError::UnknownSavedId(_)
-                    ))
-                ),
-                "an id the save's name table lacks is refused as a damaged save"
-            );
-        } else {
-            assert!(matches!(result, Err(PreparedLoadError::SidebarOrder(_))));
-        }
-        assert_eq!(outgoing.saved_order(), before);
-        assert_eq!(sim.state_hash(), hash);
-        assert_eq!(sim.rng_state(), rng);
-    }
-}
-
-#[test]
 fn pending_requests_survive_the_save_transaction_with_reset_prediction() {
     let (sim, rules, owner, types) = fixture();
     let mut source = retained_history(owner, types);

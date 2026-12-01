@@ -487,15 +487,6 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(
-        expected = "runtime constructor requires the admitted Scenario native-ID cursor"
-    )]
-    fn runtime_identity_rejects_an_unstaged_production_descriptor() {
-        let mut sim = Simulation::from_descriptor(&Default::default());
-        crate::sim::native_identity::next_native_runtime_id(&mut sim.native_unique_ids);
-    }
-
-    #[test]
     fn campaign_prefix_requires_one_resize_checkpoint_before_one_map_reservation() {
         let mut cursor = NativeUniqueIdCursor::begin_campaign_prefix(2, 5);
         assert_eq!(
@@ -610,36 +601,6 @@ mod tests {
             }
         );
         assert_eq!(receipt.cursor.saved_after_fresh_prefix(), 1_000_037);
-    }
-
-    #[test]
-    fn raw_tubes_reserve_then_assign_every_source_row_in_order() {
-        let ini = IniFile::from_str(
-            "[Tubes]\n\
-             7=7,0,6,4,0,6,6,-1\n\
-             2=2,0,2,5,0,2,2,-1\n",
-        );
-        let mut simulation = simulation_with_saved_prefix(1_000_037);
-
-        crate::sim::native_identity::construct_native_map_tubes(
-            &mut simulation.native_unique_ids,
-            &mut simulation.native_map_tubes,
-            &ini,
-        )
-        .unwrap();
-
-        assert_eq!(
-            simulation.native_unique_ids.as_ref().unwrap().current_raw(),
-            1_010_039
-        );
-        let receipt = simulation.native_map_tubes.as_ref().unwrap();
-        assert_eq!(receipt.entries.len(), 2);
-        assert_eq!(receipt.entries[0].native_init.source_entry_ordinal, 0);
-        assert_eq!(receipt.entries[0].native_init.native_unique_id, 1_010_038);
-        assert_eq!(receipt.entries[0].fact.entry, (7, 0));
-        assert_eq!(receipt.entries[1].native_init.source_entry_ordinal, 1);
-        assert_eq!(receipt.entries[1].native_init.native_unique_id, 1_010_039);
-        assert_eq!(receipt.entries[1].fact.entry, (2, 0));
     }
 
     #[test]

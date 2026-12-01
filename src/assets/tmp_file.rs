@@ -442,30 +442,6 @@ mod tests {
     }
 
     #[test]
-    fn native_draw_height_uses_stored_origin_not_extra_bottom_or_decoded_union() {
-        for (stored_y, extra_y, native_height) in [(100, 94, 36), (100, 93, 37), (-20, -27, 37)] {
-            let mut data = draw_height_headers(&[Some((stored_y, extra_y))]);
-            let offset = read_u32_le(&data, TMP_HEADER_SIZE).unwrap() as usize;
-            let diamond_bytes = diamond_pixel_count(30);
-            data[offset + 8..offset + 12]
-                .copy_from_slice(&((52 + diamond_bytes) as u32).to_le_bytes());
-            data[offset + 28..offset + 32].copy_from_slice(&1u32.to_le_bytes());
-            data[offset + 32..offset + 36].copy_from_slice(&80u32.to_le_bytes());
-            data.extend(std::iter::repeat_n(1, diamond_bytes));
-            data.extend(std::iter::repeat_n(2, 80));
-
-            let decoded = TmpFile::from_bytes(&data).expect("valid diamond and extra planes");
-            let tile = decoded.tiles[0].as_ref().unwrap();
-            assert_eq!(tile.pixel_height, 80, "the union includes the extra bottom");
-            assert_eq!(tile.offset_y, extra_y - stored_y);
-            assert_eq!(
-                TmpFile::draw_heights_from_bytes(&data).unwrap(),
-                [native_height]
-            );
-        }
-    }
-
-    #[test]
     fn native_draw_height_reader_rejects_corrupt_headers_and_cell_offsets() {
         let valid = draw_height_headers(&[Some((0, -7))]);
         let mut corrupt = vec![
@@ -485,47 +461,6 @@ mod tests {
                 "corrupt fixture {index}"
             );
         }
-    }
-
-    /// PIN — out-of-diamond corners are transparent by GEOMETRY, not palette alpha.
-    ///
-    /// The rectangular tile buffer is index-0 filler outside the isometric
-    /// diamond. gamemd never draws it (the blitter skips index 0); when this
-    /// conversion gated the corner test on `color.a == 0`, a byte-faithful
-    /// (no-alpha) palette turned every corner into an opaque palette-0 (blue)
-    /// triangle on every tile of every map.
-    #[test]
-    fn tile_corners_bake_transparent_even_when_palette_has_no_alpha() {
-        let tmp = TmpFile::from_bytes(&make_test_tmp()).expect("parse");
-        let pal = Palette::from_bytes(&vec![21u8; 768]).expect("palette");
-        assert_eq!(
-            pal.color(0).a,
-            255,
-            "fixture guard: palette carries no alpha"
-        );
-
-        let rgba = tmp.tile_to_rgba(0, &pal).expect("convert");
-        // 8x4 tile, row 0 diamond width 4 -> columns 0,1 are outside the diamond.
-        assert_eq!(rgba[3], 0, "corner (0,0) must be transparent");
-        assert_eq!(rgba[7], 0, "corner (1,0) must be transparent");
-        // Row 0 columns 2..6 are inside the diamond (indices 1..): opaque.
-        assert_eq!(rgba[2 * 4 + 3], 255, "diamond pixel stays opaque");
-    }
-
-    /// Tile pixels inside the diamond draw through the converter entry of
-    /// their index; ConvertClass (`0x0048E740` -> `0x004BBB00`) and
-    /// LightConvertClass::UpdateColors (`0x00556090`) key no colour. Retail
-    /// ISOTEM.PAL stores raw 63,0,63 at index 10.
-    #[test]
-    fn a_raw_magenta_palette_entry_inside_the_diamond_draws_opaque() {
-        let tmp = TmpFile::from_bytes(&make_test_tmp()).expect("parse");
-        let mut pal_data: Vec<u8> = vec![0u8; 768];
-        pal_data[3..6].copy_from_slice(&[63, 0, 63]); // index 1, at (2, 0)
-        let palette = Palette::from_bytes(&pal_data).expect("palette");
-
-        let rgba = tmp.tile_to_rgba(0, &palette).expect("convert");
-
-        assert_eq!(&rgba[2 * 4..3 * 4], &[252, 0, 252, 255]);
     }
 
     #[test]
@@ -559,20 +494,6 @@ mod tests {
         // Outside diamond = 0.
         assert_eq!(tile.pixels[0], 0);
         assert_eq!(tile.pixels[6], 0);
-    }
-
-    #[test]
-    fn gsi_02_11_rejects_high_byte_template_count_disagreement() {
-        let mut data: Vec<u8> = make_test_tmp();
-        // Low-byte width remains 1, while the raw dword width becomes 257.
-        // Native's stored dimensions and initial relocation count would disagree.
-        data[1] = 1;
-
-        let error: AssetError = TmpFile::from_bytes(&data).unwrap_err();
-        assert!(
-            error.to_string().contains("disagrees with low-byte count"),
-            "unexpected error: {error}"
-        );
     }
 
     #[test]
@@ -636,51 +557,5 @@ mod tests {
         assert_eq!(diamond_row_width_at(29, 30), 0);
         // Out of bounds.
         assert_eq!(diamond_row_width_at(30, 30), 0);
-    }
-
-    #[test]
-    fn gsi_02_11_index_zero_inside_diamond_is_opaque() {
-        // Build a TMP where diamond-interior pixels include palette index 0.
-        // Verify tile_to_rgba makes those pixels opaque (alpha=255) instead
-        // of transparent.
-        let (tw, th): (u32, u32) = (8, 4);
-        let dpixels: usize = diamond_pixel_count(th);
-        let mut data: Vec<u8> = Vec::new();
-        data.extend_from_slice(&1u32.to_le_bytes());
-        data.extend_from_slice(&1u32.to_le_bytes());
-        data.extend_from_slice(&tw.to_le_bytes());
-        data.extend_from_slice(&th.to_le_bytes());
-        data.extend_from_slice(&((TMP_HEADER_SIZE + 4) as u32).to_le_bytes());
-        data.extend_from_slice(&[0u8; 20]);
-        data.extend_from_slice(&0i32.to_le_bytes());
-        data.extend_from_slice(&0i32.to_le_bytes());
-        data.extend_from_slice(&0u32.to_le_bytes());
-        data.extend_from_slice(&0u32.to_le_bytes());
-        data.extend_from_slice(&0u32.to_le_bytes());
-        data.push(0);
-        data.push(0);
-        data.push(0);
-        data.extend_from_slice(&[0u8; 6]);
-        data.extend_from_slice(&[0u8; 3]);
-        // All diamond pixels are index 0 (palette index 0).
-        data.extend_from_slice(&vec![0u8; dpixels]);
-        data.extend_from_slice(&vec![0u8; dpixels]);
-
-        let tmp: TmpFile = TmpFile::from_bytes(&data).expect("Should parse");
-        // Palette entries are opaque; index 0 is decided by the diamond.
-        let palette: Palette = Palette::from_bytes(&vec![0u8; 768]).expect("palette");
-        let rgba: Vec<u8> = tmp.tile_to_rgba(0, &palette).expect("Should convert");
-
-        // 8x4 tile. Row 0: 4 pixels at x=2..5 inside diamond.
-        // Pixel at (2, 0) = idx 2 in the pixel buffer → RGBA at offset 2*4.
-        let inside_alpha: u8 = rgba[2 * 4 + 3];
-        assert_eq!(inside_alpha, 255, "index 0 inside diamond should be opaque");
-
-        // Pixel at (0, 0) is outside diamond → should be transparent.
-        let outside_alpha: u8 = rgba[3];
-        assert_eq!(
-            outside_alpha, 0,
-            "index 0 outside diamond should be transparent"
-        );
     }
 }

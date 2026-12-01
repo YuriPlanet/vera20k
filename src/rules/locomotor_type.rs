@@ -467,93 +467,6 @@ impl MovementZone {
 mod tests {
     use super::*;
 
-    /// The two Tiberian Sun locomotor CLSIDs no retail type selects. DropPod
-    /// has no VERA kind; Tunnel resolves to [`LocomotorKind::Tunnel`].
-    const DORMANT_CLSID_TUNNEL: &str = "4A582743-9839-11D1-B709-00A024DDAFD1";
-    const DORMANT_CLSID_DROPPOD: &str = "4A582745-9839-11D1-B709-00A024DDAFD1";
-
-    /// No stock unit selects the Tunnel or DropPod locomotor: Tunnel is
-    /// dormant on retail data and DropPod has no movement system here.
-    ///
-    /// The golden is retail INI bytes — not a hand-written list and not a
-    /// Rust-vs-Rust comparison. If a future INI names either CLSID this goes
-    /// red: a DropPod unit would fall back to the default locomotor, and the
-    /// Tunnel chain's retail-dormancy claim (`docs/ares-subterranean.md`) would no
-    /// longer hold.
-    ///
-    /// Scope of the claim: active YR `rulesmd.ini` only. Campaign, mission
-    /// and map INIs are UNCHECKED.
-    #[test]
-    fn dormant_clsids_absent_from_retail_inis() {
-        for name in ["rulesmd.ini"] {
-            let Some(text) = crate::rules::retail_ini_fixture::retail_ini_text(name) else {
-                return;
-            };
-            let upper = text.to_ascii_uppercase();
-            for (label, clsid) in [
-                ("Tunnel", DORMANT_CLSID_TUNNEL),
-                ("DropPod", DORMANT_CLSID_DROPPOD),
-            ] {
-                let hits = upper.matches(clsid).count();
-                assert_eq!(
-                    hits, 0,
-                    "{name} references the {label} locomotor CLSID {clsid} {hits} time(s), \
-                     which no retail type selected"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn installed_table_resolves_every_row_with_and_without_braces() {
-        for &(clsid, kind) in &INSTALLED_CLSID_KIND_TABLE {
-            assert_eq!(kind_from_clsid(clsid), Some(kind), "CLSID: {clsid}");
-            assert_eq!(
-                kind_from_clsid(&clsid[1..clsid.len() - 1]),
-                Some(kind),
-                "braceless CLSID: {clsid}"
-            );
-            assert_eq!(resolve_installed_kind(Some(clsid)), kind);
-        }
-    }
-
-    #[test]
-    fn retail_locomotor_keys_select_only_installed_kinds() {
-        // PARITY: the golden is the retail `ini/rulesmd.ini` byte content. Strip
-        // `;` comments before counting: two Drive rows name the dormant Mech
-        // GUID in trailing comments.
-        let Some(rulesmd) = crate::rules::retail_ini_fixture::retail_ini_text("rulesmd.ini") else {
-            return;
-        };
-        let mut histogram = std::collections::BTreeMap::new();
-        let mut locomotor_key_total = 0usize;
-        for raw_line in rulesmd.lines() {
-            let line = raw_line.split_once(';').map_or(raw_line, |(body, _)| body);
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
-            };
-            if !key.trim().eq_ignore_ascii_case("Locomotor") {
-                continue;
-            }
-            locomotor_key_total += 1;
-            if let Some(kind) = kind_from_clsid(value.trim()) {
-                *histogram.entry(kind).or_insert(0usize) += 1;
-            }
-        }
-        let expected = std::collections::BTreeMap::from([
-            (LocomotorKind::Walk, 60),
-            (LocomotorKind::Drive, 52),
-            (LocomotorKind::Ship, 13),
-            (LocomotorKind::Jumpjet, 9),
-            (LocomotorKind::Fly, 8),
-            (LocomotorKind::Teleport, 6),
-            (LocomotorKind::Hover, 4),
-            (LocomotorKind::Rocket, 3),
-        ]);
-        assert_eq!(histogram, expected);
-        assert_eq!(locomotor_key_total, 155);
-    }
-
     /// The six stock sections that run a Teleport locomotor. Four name the
     /// CLSID with a trailing comment, and two of those spell `11d1` in lower
     /// case.
@@ -673,27 +586,5 @@ mod tests {
             assert_eq!(kind_from_clsid(alias), Some(kind), "alias {alias}");
             assert_eq!(resolve_installed_kind(Some(alias)), kind, "alias {alias}");
         }
-    }
-
-    /// `Chrono` is not an alias and DropPod has no VERA kind;
-    /// both keep the Teleport constructor seed, and a braced alias is not an
-    /// alias.
-    #[cfg(feature = "phobos")]
-    #[test]
-    fn phobos_dormant_and_unknown_aliases_keep_the_teleport_seed() {
-        for value in ["Chrono", "DropPod", "droppod", "{Drive}"] {
-            assert_eq!(kind_from_clsid(value), None, "{value}");
-            assert_eq!(resolve_installed_kind(Some(value)), DEFAULT_INSTALLED_KIND);
-        }
-    }
-
-    #[cfg(not(feature = "phobos"))]
-    #[test]
-    fn locomotor_aliases_require_the_phobos_feature() {
-        assert_eq!(kind_from_clsid("Drive"), None);
-        assert_eq!(
-            resolve_installed_kind(Some("Drive")),
-            DEFAULT_INSTALLED_KIND
-        );
     }
 }

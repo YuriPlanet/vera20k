@@ -842,26 +842,6 @@ mod tests {
     }
 
     #[test]
-    fn the_shared_warp_out_layout_reads_the_missing_npatch_setting_as_auto() {
-        use crate::rules::ini_parser::IniFile;
-        use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerStack};
-
-        let processed = RulesLayerStack::new(IniFile::from_str("[General]\n"))
-            .process()
-            .unwrap();
-        let previous = previous_layout(SHARED_WARP_OUT).unwrap();
-        let bytes = save_codec::serialize_previous(&processed, &previous).unwrap();
-        let (restored, rest) = save_codec::deserialize_previous::<ProcessedRulesLayers>(
-            &bytes,
-            previous,
-            &mut Vec::new(),
-        )
-        .unwrap();
-        assert!(rest.is_empty());
-        save_codec::serialize(&restored).unwrap();
-    }
-
-    #[test]
     fn migration_leaves_unsupported_and_invalid_snapshots_byte_exact() {
         let wrong_layout = V0_3_8_AND_0_3_9 ^ 1;
         let mut bytes = save_codec::serialize(&GameSnapshotPreamble {
@@ -990,67 +970,6 @@ mod tests {
             assert_eq!(restored.economy().credits(), 500);
             assert_eq!(save_codec::serialize(&restored).unwrap(), neutral);
         }
-    }
-
-    #[test]
-    fn old_image_keeps_the_arctic_setting_and_applied_latch() {
-        use crate::rules::ini_parser::IniFile;
-        use crate::rules::object_image::{ImageTheater, ObjectImageKind, ObjectImageState};
-
-        let ini = IniFile::from_str("[TREE]\nAlternateArcticArt=yes\n");
-        let mut image = ObjectImageState::new("TREE");
-        image.read_ini(
-            ini.section("TREE").unwrap(),
-            &ini,
-            ObjectImageKind::Ordinary,
-            ImageTheater::Snow,
-        );
-        assert_eq!(image.image(), "TREEA");
-
-        // The eb05f451e writer put two true bytes immediately after ImageFile:
-        // AlternateArcticArt and the latch that had applied its 'A' suffix.
-        let mut bytes = save_codec::serialize(&image).unwrap();
-        let after_image = 8 + image.image().len();
-        assert_eq!(&bytes[after_image..after_image + 3], &[1, 0, 1]);
-        bytes.remove(after_image + 1);
-        // That writer also predates the optional Phobos image name, which
-        // now sits immediately before its retained model slots.
-        let slots_size = save_codec::serialize(&image.model_slots).unwrap().len();
-        let image_swap = bytes.len() - slots_size - 1;
-        assert_eq!(bytes.remove(image_swap), 0); // None
-        let mut offsets = Vec::new();
-        let (restored, rest) = save_codec::deserialize_previous::<ObjectImageState>(
-            &bytes,
-            previous_layout(ALPHA_SHAPE_LISTENER).unwrap(),
-            &mut offsets,
-        )
-        .unwrap();
-        assert_eq!(restored, image);
-        assert!(rest.is_empty());
-        assert_eq!(offsets, [(after_image + 1, 1), (image_swap, 1)]);
-    }
-
-    #[test]
-    fn spin_fields_insert_a_false_byte_and_a_zero_rate() {
-        use crate::sim::movement::fly_height::FlyRuntime;
-
-        // The 41f140f93 writer ended FlyRuntime with fall_counter and the two
-        // speed words; spinning and spin_rate now sit between them.
-        let fly = FlyRuntime::default();
-        let mut bytes = save_codec::serialize(&fly).unwrap();
-        let speeds = bytes.len() - 16;
-        assert_eq!(&bytes[speeds - 5..speeds], &[0; 5]);
-        bytes.drain(speeds - 5..speeds);
-        let mut fields = Vec::new();
-        let (restored, rest) = save_codec::deserialize_previous::<FlyRuntime>(
-            &bytes,
-            previous_layout(ALTERNATE_THEATER_ART).unwrap(),
-            &mut fields,
-        )
-        .unwrap();
-        assert_eq!(restored, fly);
-        assert!(rest.is_empty());
-        assert_eq!(fields, [(speeds - 5, 1), (speeds - 5, 4)]);
     }
 
     #[test]

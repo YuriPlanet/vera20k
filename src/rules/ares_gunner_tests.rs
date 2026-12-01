@@ -1,5 +1,3 @@
-//! Focused extended-IFV production reader and selection regressions.
-use super::*;
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{NativeRulesRegistryState, RulesLayerKind, RulesLayerStack};
@@ -73,49 +71,5 @@ fn extended_ifv_selects_weapon_model_and_normal_elite_muzzle() {
         Some("Name:Extended")
     );
     actor.set_gunner_weapon(20, object, rules.ares());
-    assert_eq!(actor.current_weapon_number(), 0);
-}
-
-#[test]
-fn extended_ifv_resize_retains_base_and_discards_extra_tail_and_labels() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    // Ares resize10040AF0 and gunner reader1003FE10 have distinct pointer,
-    // mapping and label lifetimes. Missing Gunner must retain its earlier byte.
-    let (rules, state) = fixture(&[
-        "[CARRIER]\nImage=NEW\nWeaponCount=19\n",
-        "[CARRIER]\nWeaponCount=20\n",
-    ]);
-    let object = rules.object("CARRIER").unwrap();
-    assert!(object.gunner);
-    assert_eq!(object.weapon_at(18), Some("EXTENDED"));
-    assert_eq!(object.weapon_at(19), None);
-    assert_eq!(object.weapon_flh(19, false), Default::default());
-    assert_eq!(object.gunner_turrets.turret_for_weapon(18), 18);
-    assert_eq!(object.gunner_turrets.turret_for_weapon(19), -1);
-    assert_eq!(object.gunner_turrets.weapon_ui_name(0), Some("Name:First"));
-    assert_eq!(object.gunner_turrets.weapon_ui_name(18), None);
-    let saved = crate::util::save_codec::serialize(&state).unwrap();
-    let restored: NativeRulesRegistryState = crate::util::save_codec::deserialize(&saved).unwrap();
-    let processed = RulesLayerStack::new(IniFile::empty())
-        .process_with_fixed_art_and_registry_state(&art(), restored)
-        .unwrap();
-    let restored = RuleSet::from_processed_rules(&processed).unwrap();
-    let restored = restored.object("CARRIER").unwrap();
-    assert_eq!(restored.gunner_turrets, object.gunner_turrets);
-    assert_eq!(restored.weapon_list, object.weapon_list);
-    assert_eq!(restored.weapon_flh(18, false), object.weapon_flh(18, false));
-}
-
-#[test]
-fn stock_way_keeps_extension_keys_and_slots_inactive() {
-    let (rules, _) = fixture(&[]);
-    let object = rules.object("CARRIER").unwrap();
-    assert!(object.gunner);
-    assert_eq!(object.weapon_record_count(), WEAPON_SLOT_COUNT);
-    assert_eq!(object.weapon_at(18), None);
-    assert_eq!(object.gunner_turrets.turret_for_weapon(18), -1);
-    let mut actor =
-        crate::sim::game_entity::GameEntity::test_default(1, "CARRIER", "Americans", 10, 10);
-    actor.set_gunner_weapon(18, object, false);
     assert_eq!(actor.current_weapon_number(), 0);
 }

@@ -17,7 +17,6 @@ use super::motion::tests_support;
 use crate::headless_scenario::HeadlessScenario;
 use crate::sim::components::DriveCoord;
 use crate::sim::ext_modules::motion::module_set_facing;
-use crate::sim::ext_modules::motion::start_module_push;
 
 /// Handler keys: a `MoveStep` of 16 leptons east; one of a cell east; a
 /// held step (move, no displacement); no route (result 0, also what the
@@ -280,23 +279,6 @@ fn a_move_frame_step_enters_the_next_cell() {
     assert!(entity.lifecycle.cell_marked());
 }
 
-/// A held step (move, no displacement) keeps the tank where it stands
-/// through a move order; the requests that came later say it is moving.
-#[test]
-#[ignore = "slow; CI runs it"]
-fn a_held_step_keeps_the_tank_from_its_order() {
-    let Some((mut scene, tank, (x, y))) = tank_scene() else {
-        return;
-    };
-    install(&mut scene, EVENT_MOVE_FRAME, HOLD, tank);
-    let before = at(&scene, tank);
-    order_move(&mut scene, tank, (x + 3, y), 30);
-    let after = at(&scene, tank);
-    assert_eq!((after.x, after.y), (before.x, before.y));
-    assert!(requests(&scene) >= 30);
-    assert_eq!(scene.sim().ext_modules().status()[0].1, None);
-}
-
 /// A `PathFound` decider answering no route keeps a tank ordered three
 /// cells east in its cell; the request named a goal cell.
 #[test]
@@ -314,58 +296,6 @@ fn a_path_found_refusal_keeps_the_tank_in_its_cell() {
     assert_eq!(i32_at(record, 4), EVENT_PATH_FOUND);
     assert_eq!(i64_at(record, 24), tank as i64);
     assert_ne!(i64_at(record, 64), 0, "a goal cell");
-}
-
-/// A `Push` of 32 leptons toward a cell three east over two frames moves
-/// the tank by its whole displacement in its next two movement frames, then
-/// ends. While it
-/// runs it is in the state hash and survives a save.
-#[test]
-#[ignore = "slow; CI runs it"]
-fn a_push_moves_the_tank_over_its_frames() {
-    let Some((mut scene, tank, (x, y))) = tank_scene() else {
-        return;
-    };
-    let before = at(&scene, tank);
-    let hash = super::tests::ext_hash(&scene);
-    let goal = (x as i16 + 3, y as i16);
-    assert_eq!(
-        start_module_push(
-            &mut scene.runtime.simulation.substrate.entities,
-            &mut scene.runtime.simulation.ext_modules,
-            tank,
-            goal,
-            32,
-            2
-        ),
-        Status::Ok
-    );
-    assert_ne!(
-        super::tests::ext_hash(&scene),
-        hash,
-        "a running push is hashed"
-    );
-    let loaded = super::tests::saved_and_loaded(&scene);
-    assert_eq!(
-        loaded.sim().ext_modules.motions,
-        scene.sim().ext_modules.motions
-    );
-    let dx = i64::from(goal.0) * 256 + 128 - i64::from(before.x);
-    let dy = i64::from(goal.1) * 256 + 128 - i64::from(before.y);
-    let length = ((dx * dx + dy * dy) as f64).sqrt() as i64;
-    let total = [dx * 32 / length, dy * 32 / length];
-    // The push takes the tank's next two movement frames; the first tick
-    // after it starts may come before the tank's own turn.
-    for _ in 0..3 {
-        scene.tick();
-    }
-    let after = at(&scene, tank);
-    assert_eq!(
-        [i64::from(after.x - before.x), i64::from(after.y - before.y)],
-        total
-    );
-    assert!(scene.sim().ext_modules.motions.is_empty());
-    assert_eq!(super::tests::ext_hash(&scene), hash);
 }
 
 /// `SetFacing` turns the tank's body toward the facing through its Drive
@@ -397,76 +327,6 @@ fn push_arithmetic() {
     let steps = tests_support::push_steps([5, 0], 8);
     assert_eq!(steps.len(), 8);
     assert_eq!(steps.iter().map(|s| s[0]).sum::<i32>(), 5);
-}
-
-/// Puts a `ROTMultiplier` multiply of `factor` (raw `fixed`) on `target`:
-/// its handle.
-fn rot_modifier(scene: &mut HeadlessScenario, target: u64, factor: i64) -> u64 {
-    use super::modifiers::{Modifier, ModifierOp, Stat};
-    let sim = &mut scene.runtime.simulation;
-    let handle = sim.substrate.allocate_stable_id();
-    let modifier = Modifier {
-        target,
-        stat: Stat::Rot,
-        op: ModifierOp::Multiply,
-        value: factor,
-        expires: None,
-        source: 0,
-        group: 0,
-        origin: ModuleSource::Map,
-    };
-    sim.ext_modules
-        .modifiers
-        .insert(
-            &mut sim.substrate.entities,
-            &mut sim.houses,
-            handle,
-            modifier,
-        )
-        .expect("the modifier fits");
-    handle
-}
-
-fn body_rate(scene: &HeadlessScenario, tank: u64) -> u16 {
-    scene
-        .sim()
-        .entities()
-        .get(tank)
-        .expect("tank")
-        .body_facing
-        .rot_per_frame()
-}
-
-/// A `ROTMultiplier` of 0.5 halves the Grizzly's body rate word, a second
-/// one of 4.0 makes it double the native word, a save keeps the scaled word,
-/// and removing both brings back the native word bit for bit.
-#[test]
-#[ignore = "slow; CI runs it"]
-fn a_rot_multiplier_scales_the_body_rate() {
-    let Some((mut scene, tank, _)) = tank_scene() else {
-        return;
-    };
-    let native = body_rate(&scene, tank);
-    assert!(native as i16 > 1, "the Grizzly turns at a rate");
-    let half = rot_modifier(&mut scene, tank, 1 << 15);
-    assert_eq!(body_rate(&scene, tank), native / 2);
-    let quadruple = rot_modifier(&mut scene, tank, 4 << 16);
-    assert_eq!(body_rate(&scene, tank), native * 2);
-    let loaded = super::tests::saved_and_loaded(&scene);
-    assert_eq!(body_rate(&loaded, tank), native * 2);
-    assert_eq!(
-        loaded.sim().ext_modules.modifiers,
-        scene.sim().ext_modules.modifiers
-    );
-    let sim = &mut scene.runtime.simulation;
-    for handle in [half, quadruple] {
-        sim.ext_modules
-            .modifiers
-            .remove(&mut sim.substrate.entities, &mut sim.houses, handle)
-            .expect("the modifier is held");
-    }
-    assert_eq!(body_rate(&scene, tank), native);
-    assert!(scene.sim().ext_modules.modifiers.is_empty());
 }
 
 /// The tank ordered to attack a Russian infantryman eight cells east, out

@@ -16,10 +16,6 @@ use crate::rules::object_image::ImageTheater;
 #[cfg(test)]
 use crate::rules::object_type::ObjectCategory;
 #[cfg(test)]
-use crate::rules::prerequisite::Prerequisite;
-#[cfg(test)]
-use crate::rules::prerequisite::PrerequisiteGroup;
-#[cfg(test)]
 use crate::rules::projectile_type::ProjectileArtState;
 use crate::rules::ruleset::RuleSet;
 #[cfg(test)]
@@ -41,8 +37,6 @@ mod processed_type;
 mod registry_state;
 mod type_projections;
 
-#[cfg(test)]
-use ares_house_state::AresCountryState;
 use ares_house_state::{
     AresSideState, SideRegisteredTypes, default_curtain_modifiers, read_ares_type_ref,
     read_valueable_int_vector, read_valueable_type, read_valueable_type_vector,

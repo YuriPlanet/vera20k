@@ -1381,9 +1381,4 @@ impl LightningStorm {
     pub(crate) fn clouds_for_test(&self) -> (&[AnimId], &[AnimId]) {
         (&self.clouds_present, &self.clouds_manifesting)
     }
-
-    pub(crate) fn set_clouds_for_test(&mut self, present: Vec<AnimId>, manifesting: Vec<AnimId>) {
-        self.clouds_present = present;
-        self.clouds_manifesting = manifesting;
-    }
 }

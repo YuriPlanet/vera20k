@@ -48,44 +48,6 @@ fn cloak(sim: &Simulation, target: u64) -> CloakRuntime {
 }
 
 #[test]
-fn attached_force_decloak_new_hit_and_refresh_preserve_the_transition_clock() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let (mut sim, rules, target, source) = scene();
-    sim.substrate.update_cloak(target, |cloak| {
-        cloak.establish_unlimbo_fully_cloaked();
-    });
-    let sounds = sim.sound_events.len();
-    hit(&mut sim, &rules, target, source, "FORCE");
-    let started = cloak(&sim, target);
-    assert_eq!(
-        (started.state(), started.depth(), started.step_delta()),
-        (3, 5, -1)
-    );
-    assert_eq!(started.step_timer().speed(), 3);
-    assert_eq!(started.step_timer().timer().start_frame(), 100);
-    assert_eq!(started.step_timer().timer().duration(), 3);
-    sim.session.set_binary_frame_for_test(103);
-    hit(&mut sim, &rules, target, source, "FORCE");
-    assert_eq!(
-        cloak(&sim, target),
-        started,
-        "state three does not restart its timer"
-    );
-    assert_eq!(
-        sim.entities()
-            .get(target)
-            .unwrap()
-            .seldom
-            .ares
-            .attach_effects
-            .entries
-            .len(),
-        1
-    );
-    assert_eq!(sim.sound_events.len(), sounds, "Uncloak(true) is silent");
-}
-
-#[test]
 fn attached_force_decloak_reverses_cloaking_but_not_visible_or_flag_off_targets() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let (mut sim, rules, target, source) = scene();

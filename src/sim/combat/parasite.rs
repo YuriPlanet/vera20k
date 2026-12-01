@@ -175,11 +175,6 @@ impl ParasiteState {
         self.grapple.anim()
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn suppression(&self) -> &CdTimer {
-        &self.suppression
-    }
-
     fn suppress(&mut self, frame: u32, duration: i32) {
         self.suppression = CdTimer::started(frame as i32, duration);
     }
