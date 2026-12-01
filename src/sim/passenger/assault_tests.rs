@@ -174,6 +174,7 @@ fn an_assaulter_kills_the_occupants_of_an_enemy_building() {
 /// level 1 refuses a level-0 assaulter, who is turned away at its door
 /// (the conscripts inside keep shooting him) and kills nobody.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_higher_assaulter_level_keeps_the_assaulter_out() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let Some(mut scene) = ordered_assault("[NABNKR]\nAssaulter.Level=1\n") else {

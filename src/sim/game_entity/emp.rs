@@ -45,6 +45,7 @@ pub(crate) use receiver::ares_cell_spread_items;
 pub(crate) use receiver::ares_cell_spread_technos;
 pub(crate) use receiver::copy_ares_emp_to_undeployed;
 pub(crate) use receiver::recover_ares_emp_foot_mission;
+pub(crate) use receiver::update_ares_emp_operability;
 use std::hash::{Hash, Hasher};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -793,7 +794,22 @@ mod receiver {
                     house.request_tech_recheck();
                 }
                 Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, false);
-                self.set_building_stuff_enabled(target, false, rules);
+                crate::sim::building_art::set_building_stuff_enabled(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_outputs,
+                    &mut self.lighting_sources,
+                    &self.houses,
+                    &self.resolved_terrain,
+                    &self.power_states,
+                    target,
+                    false,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
                 //10062B73..10062B91: a Radar (+16A4) or SpySat (+16A5) type
                 // dirties RecheckRadar (House+5779).
                 if ares_emp_radar_provider(&self.substrate.entities, &self.interner, target, rules)
@@ -829,7 +845,18 @@ mod receiver {
                 );
             }
             if category.is_foot() {
-                self.leave_team(target, false, rules, effects);
+                crate::sim::team_script_vm::leave_team(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.session,
+                    &mut self.team_script_vm,
+                    &self.houses,
+                    &mut self.trigger_runtime,
+                    target,
+                    false,
+                );
+                self.apply_call_follow_ups(rules, effects);
             }
             if self
                 .substrate
@@ -849,7 +876,15 @@ mod receiver {
             {
                 self.free_all_captures(target, rules, Some(rules.overlay_registry()), effects);
             }
-            self.ares_update_spawn_manager(target, source, rules, effects);
+            crate::sim::powered_by::ares_update_spawn_manager(
+                &mut self.substrate,
+                &mut self.interner,
+                self.session.binary_frame(),
+                target,
+                source,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
             self.substrate
                 .update_slave_manager(target, SlaveManager::suspend_work);
             announce_ares_emp_attack(
@@ -1027,7 +1062,22 @@ mod receiver {
                     .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
                     .is_some_and(|object| object.laser_fence_post);
                 if operational || fence_post {
-                    self.set_building_stuff_enabled(target, true, rules);
+                    crate::sim::building_art::set_building_stuff_enabled(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.session,
+                        &mut self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_outputs,
+                        &mut self.lighting_sources,
+                        &self.houses,
+                        &self.resolved_terrain,
+                        &self.power_states,
+                        target,
+                        true,
+                        rules,
+                    );
+                    self.apply_call_follow_ups(rules, effects);
                 }
                 //10062840..1006285E: RecheckRadar whatever the power.
                 if ares_emp_radar_provider(&self.substrate.entities, &self.interner, target, rules)
@@ -1060,7 +1110,15 @@ mod receiver {
             }
             // LAB_1006288A: updateSpawnManager (10063070, NULL Source)
             // resumes the spawn timers, then the inlined ResumeWork.
-            self.ares_update_spawn_manager(target, None, rules, effects);
+            crate::sim::powered_by::ares_update_spawn_manager(
+                &mut self.substrate,
+                &mut self.interner,
+                self.session.binary_frame(),
+                target,
+                None,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
             let frame = self.session.binary_frame() as i32;
             self.substrate
                 .update_slave_manager(target, |manager| manager.resume_work(frame));
@@ -1097,40 +1155,42 @@ mod receiver {
             .is_some_and(|object| object.radar || object.spy_sat)
     }
 
-    impl Simulation {
-        /// Installed common TechnoUpdate1004B528..575, before original tint:
-        /// an offline Building of any type recovers on its next reached head
-        /// after power returns. This is not EnableStuff and does not restore
-        /// saved Focus.
-        pub(crate) fn update_ares_emp_operability(
-            &mut self,
-            target: u64,
-            rules: &RuleSet,
-            effects: &mut FrameEffects<'_>,
-        ) {
-            let Some(entity) = self.substrate.entities.get(target) else {
-                return;
-            };
-            if entity.category() != EntityCategory::Structure
-                || !entity.deactivated.is_offline()
-                || entity.emp_remaining() > 0
-                || crate::sim::world::building_operational_state(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.power_states,
-                    self.session.binary_frame(),
-                    target,
-                    rules,
-                ) != Some(true)
-            {
-                return;
-            }
-            let owner = entity.owner();
-            self.techno_reactivate(target, rules, effects);
-            if let Some(house) = self.houses.get_mut(&owner) {
-                house.request_tech_recheck();
-            }
+    /// Installed common TechnoUpdate1004B528..575, before original tint:
+    /// an offline Building of any type recovers on its next reached head
+    /// after power returns. This is not EnableStuff and does not restore
+    /// saved Focus. The Reactivate and then the owner's tech recheck are
+    /// left for the world caller, in that order
+    /// ([`CallFollowUp::Reactivate`](crate::sim::world::CallFollowUp::Reactivate),
+    /// [`CallFollowUp::TechRecheck`](crate::sim::world::CallFollowUp::TechRecheck)).
+    pub(crate) fn update_ares_emp_operability(
+        entities: &EntityStore,
+        call_follow_ups: &mut CallFollowUps,
+        interner: &StringInterner,
+        power_states: &crate::sim::power_system::PowerStates,
+        binary_frame: u32,
+        target: u64,
+        rules: &RuleSet,
+    ) {
+        let Some(entity) = entities.get(target) else {
+            return;
+        };
+        if entity.category() != EntityCategory::Structure
+            || !entity.deactivated.is_offline()
+            || entity.emp_remaining() > 0
+            || crate::sim::world::building_operational_state(
+                entities,
+                interner,
+                power_states,
+                binary_frame,
+                target,
+                rules,
+            ) != Some(true)
+        {
+            return;
         }
+        let house = entity.owner();
+        call_follow_ups.push(crate::sim::world::CallFollowUp::Reactivate { id: target });
+        call_follow_ups.push(crate::sim::world::CallFollowUp::TechRecheck { house });
     }
 
     /// The Foot tail of disable100627F0 (100628B2..10062972), after the
@@ -2453,11 +2513,18 @@ mod receiver {
                 for (index, step) in row["steps"].as_array().unwrap().iter().enumerate() {
                     match step["action"].as_str().unwrap() {
                         "prepared" => {}
-                        "head" => sim.update_ares_emp_operability(
-                            target,
-                            &rules,
-                            &mut FrameEffects::empty(),
-                        ),
+                        "head" => {
+                            update_ares_emp_operability(
+                                &sim.substrate.entities,
+                                &mut sim.substrate.call_follow_ups,
+                                &sim.interner,
+                                &sim.power_states,
+                                sim.session.binary_frame(),
+                                target,
+                                &rules,
+                            );
+                            sim.apply_call_follow_ups_for_test(&rules);
+                        }
                         "hit" => assert_eq!(
                             sim.deliver_ares_emp(
                                 target,
@@ -2647,10 +2714,38 @@ mod receiver {
                 }
                 sim.session
                     .set_binary_frame_for_test(int(&fixture["global_frame"]) as u32);
-                sim.set_building_stuff_enabled(target, false, &rules);
+                crate::sim::building_art::set_building_stuff_enabled(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.fog,
+                    &sim.house_alliances,
+                    &mut sim.lifecycle_outputs,
+                    &mut sim.lighting_sources,
+                    &sim.houses,
+                    &sim.resolved_terrain,
+                    &sim.power_states,
+                    target,
+                    false,
+                    &rules,
+                );
                 for (name, enabled) in [("paused", false), ("resumed", true)] {
                     if enabled {
-                        sim.set_building_stuff_enabled(target, true, &rules);
+                        crate::sim::building_art::set_building_stuff_enabled(
+                            &mut sim.substrate,
+                            &sim.interner,
+                            &sim.session,
+                            &mut sim.fog,
+                            &sim.house_alliances,
+                            &mut sim.lifecycle_outputs,
+                            &mut sim.lighting_sources,
+                            &sim.houses,
+                            &sim.resolved_terrain,
+                            &sim.power_states,
+                            target,
+                            true,
+                            &rules,
+                        );
                     }
                     sim.object_ai_visit_one(
                         slot,

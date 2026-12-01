@@ -731,6 +731,7 @@ fn unit_delivery_building_builds_up() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn unit_delivery_retail_flying_foot_lifts_off_without_a_later_order() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     for name in ["JUMPJET", "ZEP"] {

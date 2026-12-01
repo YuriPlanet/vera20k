@@ -53,12 +53,18 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::{MISSION_STUB_FRAMES, MissionId, MissionType};
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::aircraft_approach;
+use crate::sim::world::aircraft_approach_face;
 use crate::sim::world::aircraft_begin_attack;
+use crate::sim::world::aircraft_reengage;
+use crate::sim::world::aircraft_reengage_state;
 use crate::sim::world::damage_consequences::DamageCommitReceipt;
 use crate::sim::world::{FrameEffects, ObjectAiCtx, Simulation};
 pub(crate) use airfield::aircraft_find_docking_bay;
 pub(crate) use airfield::aircraft_nearest_friendly_airfield_cell;
 pub(crate) use leave_map::aircraft_may_leave_map;
+pub(crate) use leave_map::remove_aircraft_off_map;
+use std::ops::ControlFlow;
 pub(crate) use trailer::emit_aircraft_trailer;
 
 /// Techno `+0x3D4` (VERA name; the native name is unconfirmed): the object
@@ -288,7 +294,16 @@ pub(crate) fn dispatch_mission(
             crate::sim::transport_unload::mission_unload(sim, id, rules, registry, &mut ctx.effects)
         }
         Some(MissionType::ParadropApproach) => {
-            paradrop_mission::approach(sim, id, rules, &mut ctx.effects)
+            let delay = paradrop_mission::approach(
+                &mut sim.substrate,
+                &sim.terrain_objects,
+                &sim.projectiles,
+                sim.resolved_terrain.as_ref(),
+                id,
+                rules,
+            );
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
+            delay
         }
         Some(MissionType::ParadropOverfly) => {
             paradrop_mission::overfly(sim, id, rules, &mut ctx.effects)
@@ -297,7 +312,35 @@ pub(crate) fn dispatch_mission(
             spyplane_mission::approach(sim, id, rules, &mut ctx.effects)
         }
         Some(MissionType::SpyplaneOverfly) => {
-            spyplane_mission::overfly(sim, id, rules, &mut ctx.effects)
+            let delay = spyplane_mission::overfly(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.discovery_follow_ups,
+                &mut sim.substrate.call_follow_ups,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                &sim.projectiles,
+                &mut sim.houses,
+                &sim.reveal_viewers,
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                id,
+                rules,
+                &mut ctx.effects,
+            );
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
+            delay
         }
         Some(MissionType::Capture | MissionType::Sabotage) => {
             // `FootClass::Mission_Capture @ 0x004D4B20`, which Infantry,
@@ -361,20 +404,6 @@ fn nav_com_absent(entities: &EntityStore, id: u64) -> bool {
         .is_some_and(|plane| plane.navigation.nav_com().is_none())
 }
 
-/// `Queue_Mission(mission, 0)` (vt+0x1E8 = `0x0041BA90`) of the aircraft `id`.
-pub(crate) fn queue_mission(
-    substrate: &mut crate::sim::world::ObjectSubstrate,
-    id: u64,
-    mission: MissionType,
-) {
-    if let Some(plane) = substrate.entities.get_mut(id) {
-        crate::sim::mission::authority::queue_entity_mission_deferred(
-            plane,
-            MissionId::from_known(mission),
-        );
-    }
-}
-
 /// Mission+0xBC after a Mission_Move or Mission_Attack visit that read
 /// `read` and left `next`. Those handlers write it only where it changes,
 /// and never after their `Enter_Idle_Mode(0, 1)` (vt+0x484), whose Commence
@@ -405,8 +434,66 @@ fn attack_visit(
     }
     Some(match state {
         0 => aircraft_begin_attack(&sim.substrate.entities, &sim.terrain_objects, id),
-        1 => sim.aircraft_reengage(id, rules, frame_effects),
-        3 => sim.aircraft_approach(id, rules, frame_effects),
+        1 => {
+            let set = aircraft_reengage(
+                sim.playfield_bounds(),
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                sim.resolved_terrain.as_ref(),
+                id,
+                rules,
+            );
+            sim.apply_call_follow_ups(rules, frame_effects);
+            aircraft_reengage_state(
+                &sim.substrate.entities,
+                &mut sim.scenario_rng,
+                id,
+                set,
+                rules,
+            )
+        }
+        3 => {
+            let state = match aircraft_approach(
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.projectiles,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                id,
+                rules,
+            ) {
+                ControlFlow::Break(state) => state,
+                ControlFlow::Continue(target) => {
+                    sim.apply_call_follow_ups(rules, frame_effects);
+                    let state = aircraft_approach_face(
+                        &mut sim.substrate.entities,
+                        &mut sim.substrate.call_follow_ups,
+                        &sim.substrate.voxel_anims,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.projectiles,
+                        sim.resolved_terrain.as_ref(),
+                        sim.session.binary_frame(),
+                        id,
+                        target,
+                        rules,
+                    );
+                    sim.apply_call_follow_ups(rules, frame_effects);
+                    state
+                }
+            };
+            (state, 1)
+        }
         // Each strike state opens with its own Target and Ammo test
         // (`attack_mission::strike_leaves`).
         4..=9 => return None,

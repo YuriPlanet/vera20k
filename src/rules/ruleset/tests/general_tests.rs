@@ -91,6 +91,7 @@ fn retail_production_click_keys_come_from_rulesmd() {
 /// This pins the Rust reader against the absent key and physical retail
 /// input; the arithmetic claim is still instruction-level native evidence.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn close_enough_keeps_constructor_default_and_reads_retail_range() {
     let absent = RuleSet::from_ini(&IniFile::from_str("[General]\n"))
         .expect("rules with absent CloseEnough parse");
@@ -544,6 +545,7 @@ fn parse_multiplayer_ai_cm_list_in_source_order() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ai_hate_delays_retain_layers_and_saved_rules_lifetime() {
     use crate::rules::native_processing::RulesLayerKind;
     let Some(root) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {

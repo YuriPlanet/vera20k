@@ -7,6 +7,7 @@ use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn attack_friendlies_uses_native_boolean_defaults_layers_and_retail_inputs() {
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
     let mut layers = RulesLayerStack::new(IniFile::from_str(

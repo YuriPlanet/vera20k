@@ -828,6 +828,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_map_overlay_list_naming_itself_adds_one_type() {
         let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(
             &IniFile::from_str("[OverlayTypes]\n4=OverlayTypes\n6=OverlayTypes\n"),
@@ -840,6 +841,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_wall_image_override_retains_damage_stages_through_a_hit() {
         let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(
             &IniFile::from_str("[Map]\nTheater=SNOW\n[GAWALL]\nImage=TIB01\n"),
@@ -874,6 +876,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_wide_wall_strength_keeps_the_damage_rng_gate() {
         let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(
             &IniFile::from_str("[GAWALL]\nStrength=65536\n"),
@@ -1291,6 +1294,7 @@ Image=4
     /// resolves to the Tiberium whose `Image=` selects its range. Overlay 168,
     /// which Dustbowl places, is the rock SROCK01, not ore.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_overlay_types_fill_the_native_tiberium_ranges() {
         let Some(rules) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
             return;

@@ -132,6 +132,7 @@ fn small_visceroids_seek_each_other_and_stay_small() {
 /// the seeker arriving on the other small visceroid leaves the game, and the
 /// other becomes a large visceroid at its full Strength.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn small_visceroids_merge_into_a_large_one() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let Some(mut scene) = two_small_visceroids() else {

@@ -20,7 +20,9 @@
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::capture_manager::capture_effective_count;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
@@ -32,10 +34,17 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::bump_crush::{CrushTarget, object_is_crushable_by};
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::production::ProductionState;
 use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::owner_is_human;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::world::{CallFollowUp, Simulation};
 use crate::util::native_x87::{MaskedX87Ordering, sqrt_approx_length};
 
 /// What `UnitClass::Should_Crush_It @ 0x007438F0` asks about a computer's
@@ -173,163 +182,174 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// `0x00738535..0x0073866E`, reached for results 0 to 3 of
-    /// `FootClass::ReceiveDamage` (result 0 skips only the ping,
-    /// `0x007384BB`). A unit in no team (`+0x5D4`), hit by a source, not
-    /// tethered (`+0x418`), whose owner is not allied to the source
-    /// (`0x004F9A90`) and is no human's (`0x0050B730`):
-    /// - charges a source it should crush ([`Self::unit_should_crush`]):
-    ///   `SetDestination(source, 1)` (vt+0x480, `0x00741970`) and
-    ///   `Queue_Mission(Move, 0)` (vt+0x1E8);
-    /// - otherwise, as a `Harvester=` (`+0xE0E`) or `Weeder=` (`+0xE0F`) with
-    ///   positive pips ([`GameEntity::techno_pip_fill_level`], Unit740E50's
-    ///   base708C30 thunk) at or below `ConditionYellow`
-    ///   (`GetHealthRatio @ 0x005F5C60` against `Rules+0x1700`: below, equal
-    ///   or unordered), asks each `Dock=` type in order for a narrow bay
-    ///   (vt+0x530, [`find_docking_bay_of_type`]) and takes the first answer;
-    ///   a bay not already among its contacts (`0x0065AD50`) that answers its
-    ///   HELLO (vt+0x278) with ROGER gets it `Queue_Mission(Enter, 0)`.
-    ///
-    /// A source no longer represented is a null source.
-    ///
-    /// [`find_docking_bay_of_type`]: crate::sim::miner::miner_system::find_docking_bay_of_type
-    pub(crate) fn unit_damage_response(
-        &mut self,
-        id: u64,
-        source: Option<u64>,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
+/// `0x00738535..0x0073866E`, reached for results 0 to 3 of
+/// `FootClass::ReceiveDamage` (result 0 skips only the ping,
+/// `0x007384BB`). A unit in no team (`+0x5D4`), hit by a source, not
+/// tethered (`+0x418`), whose owner is not allied to the source
+/// (`0x004F9A90`) and is no human's (`0x0050B730`):
+/// - charges a source it should crush ([`unit_should_crush`]):
+///   `SetDestination(source, 1)` (vt+0x480, `0x00741970`) and
+///   `Queue_Mission(Move, 0)` (vt+0x1E8);
+/// - otherwise, as a `Harvester=` (`+0xE0E`) or `Weeder=` (`+0xE0F`) with
+///   positive pips ([`GameEntity::techno_pip_fill_level`], Unit740E50's
+///   base708C30 thunk) at or below `ConditionYellow`
+///   (`GetHealthRatio @ 0x005F5C60` against `Rules+0x1700`: below, equal
+///   or unordered), asks each `Dock=` type in order for a narrow bay
+///   (vt+0x530, [`find_docking_bay_of_type`]) and takes the first answer;
+///   a bay not already among its contacts (`0x0065AD50`) that answers its
+///   HELLO (vt+0x278) with ROGER gets it `Queue_Mission(Enter, 0)`.
+///
+/// A source no longer represented is a null source. The charge's setter
+/// and its Move are left for the world caller, in that order
+/// ([`CallFollowUp::UnitDestination`], [`CallFollowUp::QueueMission`]).
+///
+/// [`find_docking_bay_of_type`]: crate::sim::miner::miner_system::find_docking_bay_of_type
+pub(crate) fn unit_damage_response(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    production: &ProductionState,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ares_tunnels: &AresTunnels,
+    id: u64,
+    source: Option<u64>,
+    rules: &RuleSet,
+) {
+    let Some(unit) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some((source, source_owner)) = source.and_then(|source| {
+        let owner = substrate.entities.get(source)?.owner();
+        Some((source, owner))
+    }) else {
+        return;
+    };
+    let owner = unit.owner();
+    if unit.category() != EntityCategory::Unit
+        || teams.team_of(id).is_some()
+        || unit.seldom.tether.partner().is_some()
+        || crate::sim::combat::combat_weapon::is_ally_by_object(
+            Some(alliances),
+            interner,
+            owner,
+            source_owner,
+        )
+        || owner_is_human(session, houses, owner)
+    {
+        return;
+    }
+    let now = session.binary_frame();
+    if unit_should_crush(
+        &substrate.entities,
+        interner,
+        fog,
+        alliances,
+        houses,
+        terrain,
+        session.binary_frame(),
+        id,
+        source,
+        rules,
     ) {
-        let Some(unit) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some((source, source_owner)) = source.and_then(|source| {
-            let owner = self.substrate.entities.get(source)?.owner();
-            Some((source, owner))
-        }) else {
-            return;
-        };
-        let owner = unit.owner();
-        if unit.category() != EntityCategory::Unit
-            || self.team_script_vm.team_of(id).is_some()
-            || unit.seldom.tether.partner().is_some()
-            || crate::sim::combat::combat_weapon::is_ally_by_object(
-                Some(&self.house_alliances),
-                &self.interner,
-                owner,
-                source_owner,
-            )
-            || owner_is_human(&self.session, &self.houses, owner)
-        {
-            return;
-        }
-        let now = self.session.binary_frame();
-        if unit_should_crush(
-            &self.substrate.entities,
-            &self.interner,
-            &self.fog,
-            &self.house_alliances,
-            &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
+        let notes = &mut substrate.call_follow_ups;
+        notes.push(CallFollowUp::UnitDestination {
             id,
-            source,
+            target: NavTargetRef::object(source),
+            clear_queue: true,
+        });
+        notes.push(CallFollowUp::QueueMission {
+            id,
+            mission: MissionType::Move,
+            commence: false,
+        });
+        return;
+    }
+    let Some(unit) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(unit.type_ref(), rules) else {
+        return;
+    };
+    if !(object.harvester || object.weeder)
+        || unit.techno_pip_fill_level(
+            object,
             rules,
-        ) {
-            self.set_unit_destination(id, NavTargetRef::object(source), rules, true, effects);
-            let _ = mission_queue_exact(
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &self.interner,
-                &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                id,
-                MissionId::from_known(MissionType::Move),
-                0,
-                now,
-                &LiveReadyInputProvider { rules },
-            );
-            return;
-        }
-        let Some(unit) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(object) = self.interner.object_type(unit.type_ref(), rules) else {
-            return;
-        };
-        if !(object.harvester || object.weeder)
-            || unit.techno_pip_fill_level(
-                object,
-                rules,
-                capture_effective_count(&self.substrate.entities, &self.interner, id, rules),
-            ) <= 0
-            || unit
-                .health
-                .compare_ratio(object.strength, rules.general.condition_yellow)
-                == MaskedX87Ordering::Greater
-        {
-            return;
-        }
-        let Some(dock) = object.dock.iter().find_map(|dock_type| {
-            crate::sim::miner::miner_system::find_docking_bay_of_type(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                &mut self.substrate,
-                &self.interner,
-                &self.production,
-                &self.terrain_objects,
-                &self.session,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &self.houses,
-                self.zone_grid.as_ref(),
-                self.resolved_terrain.as_ref(),
-                &self.ares_tunnels,
-                rules,
-                id,
-                dock_type,
-            )
-        }) else {
-            return;
-        };
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|unit| !unit.seldom.radio_contacts.contains(dock))
-            && crate::sim::radio::transmit_object_message(
-                &mut self.substrate,
-                &self.interner,
-                &self.house_alliances,
-                &self.houses,
-                &self.ares_tunnels,
-                &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                &mut self.lifecycle_test_events,
-                id,
-                dock,
-                RadioMessage::Hello,
-                RadioPayload::default(),
-                rules,
-            ) == RadioResponse::Roger
-        {
-            let _ = mission_queue_exact(
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &self.interner,
-                &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                id,
-                MissionId::from_known(MissionType::Enter),
-                0,
-                now,
-                &LiveReadyInputProvider { rules },
-            );
-        }
+            capture_effective_count(&substrate.entities, interner, id, rules),
+        ) <= 0
+        || unit
+            .health
+            .compare_ratio(object.strength, rules.general.condition_yellow)
+            == MaskedX87Ordering::Greater
+    {
+        return;
+    }
+    let Some(dock) = object.dock.iter().find_map(|dock_type| {
+        crate::sim::miner::miner_system::find_docking_bay_of_type(
+            playfield_bounds,
+            playfield_size_height,
+            &mut *substrate,
+            interner,
+            production,
+            terrain_objects,
+            session,
+            alliances,
+            &mut *lifecycle_test_events,
+            houses,
+            zone_grid,
+            terrain,
+            ares_tunnels,
+            rules,
+            id,
+            dock_type,
+        )
+    }) else {
+        return;
+    };
+    if substrate
+        .entities
+        .get(id)
+        .is_some_and(|unit| !unit.seldom.radio_contacts.contains(dock))
+        && crate::sim::radio::transmit_object_message(
+            &mut *substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            session.binary_frame(),
+            &mut *lifecycle_test_events,
+            id,
+            dock,
+            RadioMessage::Hello,
+            RadioPayload::default(),
+            rules,
+        ) == RadioResponse::Roger
+    {
+        let _ = mission_queue_exact(
+            &substrate.occupancy,
+            &mut substrate.entities,
+            interner,
+            houses,
+            terrain,
+            session.binary_frame(),
+            id,
+            MissionId::from_known(MissionType::Enter),
+            0,
+            now,
+            &LiveReadyInputProvider { rules },
+        );
     }
 }
 

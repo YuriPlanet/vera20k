@@ -41,6 +41,8 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::assign_null_destination;
+use crate::sim::team_script_vm::team_remove_member;
+use crate::sim::temporal::temporal_clear_linked_list;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 impl Simulation {
@@ -135,7 +137,19 @@ impl Simulation {
         }
         // TeamClass::LiberateMember (0x006EA870).
         if let Some(team) = self.team_script_vm.team_of(target) {
-            self.team_remove_member(team, target, false, rules, context.effects());
+            team_remove_member(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                team,
+                target,
+                false,
+            );
+            self.apply_call_follow_ups(rules, context.effects());
         }
         if let Some(controller) = self
             .substrate
@@ -154,7 +168,8 @@ impl Simulation {
             .get(target)
             .and_then(|entity| entity.temporal.chain_head())
         {
-            self.temporal_clear_linked_list(head, rules, context.effects());
+            temporal_clear_linked_list(&mut self.substrate, head, rules, context.effects());
+            self.apply_call_follow_ups(rules, context.effects());
         }
         // SpawnManagerClass::KillNodes, then SlaveManagerClass::Killed with
         // the abductor as the killer.

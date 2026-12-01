@@ -13,6 +13,7 @@ use super::ruleset::RuleSet;
 use serde_json::{Value, json};
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn infantry_disguise_defaults_use_retained_native_scalar_reads_and_retail_layers() {
     let mut layers = RulesLayerStack::new(IniFile::from_str(
         "[General]\nAlliedDisguise=A\nSovietDisguise=B\nThirdDisguise=C\n",
@@ -339,6 +340,7 @@ fn mirage_list_identity_and_signed_delay_match_original_layer_controls() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn physical_retail_mgtk_disguise_rules_match_original_root_reader() {
     let Some(raw) = super::retail_ini_fixture::retail_ini_bytes("rulesmd.ini") else {
         return;

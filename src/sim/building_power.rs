@@ -1,7 +1,11 @@
 //! Building+660 online state and its explicit map/trigger and Temporal writers.
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_art::set_building_stuff_enabled;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::intern::StringInterner;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
@@ -120,7 +124,22 @@ impl Simulation {
             .toggle(false, rules.ares_form());
         Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, true);
         self.houses.request_house_tech_tree_recheck(owner);
-        self.set_building_stuff_enabled(id, false, rules);
+        set_building_stuff_enabled(
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_outputs,
+            &mut self.lighting_sources,
+            &self.houses,
+            &self.resolved_terrain,
+            &self.power_states,
+            id,
+            false,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         //4523DE speaks before509140; the online arm reverses that order.
         if house_is_human_player(&self.session, &self.houses, owner) {
             self.sound_events.emit(SimSoundEvent::HouseEva {
@@ -165,7 +184,22 @@ impl Simulation {
             .toggle(true, rules.ares_form());
         Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, true);
         self.houses.request_house_tech_tree_recheck(owner);
-        self.set_building_stuff_enabled(id, true, rules);
+        set_building_stuff_enabled(
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_outputs,
+            &mut self.lighting_sources,
+            &self.houses,
+            &self.resolved_terrain,
+            &self.power_states,
+            id,
+            true,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         if let Some(category) = factory {
             crate::sim::production::update_factory_queue(self, rules, owner, category, effects);
         }
@@ -197,36 +231,45 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) {
         for id in self.substrate.take_ares_temporal_factory_refresh() {
-            self.ares_update_factory_queues(id, rules, effects);
+            ares_update_factory_queues(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
     }
+}
 
-    /// BuildingExt::UpdateFactoryQueues `10013250`: a building's owner runs
-    /// `HouseClass::Update_FactoriesQueues @ 0x00509140` for the building's
-    /// `Factory=` type and `Naval=`, BuildCat DontCare; a building with no
-    /// `Factory=` or no longer stored does nothing. Callers: the temporal
-    /// refresh above, and Ares Activate `1004CCB0` / Deactivate `1004CDC0`
-    /// on a Building's transition (`Simulation::techno_reactivate`,
-    /// `Simulation::techno_deactivate`).
-    pub(crate) fn ares_update_factory_queues(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if entity.category() != EntityCategory::Structure {
-            return;
-        }
-        let owner = entity.owner();
-        if let Some(category) = self
-            .object_type(entity.type_ref(), rules)
-            .and_then(crate::sim::production::factory_category_for_building)
-        {
-            crate::sim::production::update_factory_queue(self, rules, owner, category, effects);
-        }
+/// BuildingExt::UpdateFactoryQueues `10013250`: a building's owner runs
+/// `HouseClass::Update_FactoriesQueues @ 0x00509140` for the building's
+/// `Factory=` type and `Naval=`, BuildCat DontCare; a building with no
+/// `Factory=` or no longer stored does nothing. Callers: the temporal
+/// refresh above, and Ares Activate `1004CCB0` / Deactivate `1004CDC0`
+/// on a Building's transition (`Simulation::techno_reactivate`,
+/// `Simulation::techno_deactivate`). The refresh is left for the world
+/// caller ([`CallFollowUp::FactoryQueues`](crate::sim::world::CallFollowUp::FactoryQueues)).
+pub(crate) fn ares_update_factory_queues(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if entity.category() != EntityCategory::Structure {
+        return;
+    }
+    let owner = entity.owner();
+    if let Some(category) = interner
+        .object_type(entity.type_ref(), rules)
+        .and_then(crate::sim::production::factory_category_for_building)
+    {
+        call_follow_ups.push(crate::sim::world::CallFollowUp::FactoryQueues { owner, category });
     }
 }
 

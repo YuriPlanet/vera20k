@@ -106,6 +106,7 @@ fn tick(sim: &mut Simulation, rules: &RuleSet, frame: u32) -> movement::Movement
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn every_bunker_selector_restores_before_first_point_midcurve_and_paid_sentinel() {
     let rules = rules(1);
     assert!(rules.object("MTNK").unwrap().move_sound.is_empty());

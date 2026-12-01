@@ -89,6 +89,7 @@ use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
 use crate::sim::vision::FogState;
@@ -580,19 +581,15 @@ impl Simulation {
             effects,
         );
     }
+}
 
-    /// A successful ExitUnit or PointerExpired release re-adds the owner to
-    /// its team to rejoin (`+0x434`, `Add_Member(owner, 0)` at `0x0062A759`
-    /// and `0x0062A3BC`), which asks `Can_Add`.
-    fn parasite_rejoin_team(
-        &mut self,
-        owner: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        if let Some(team) = self.team_script_vm.team_to_rejoin(owner) {
-            self.team_add_member(team, owner, false, rules, effects);
-        }
+/// A successful ExitUnit or PointerExpired release re-adds the owner to
+/// its team to rejoin (`+0x434`, `Add_Member(owner, 0)` at `0x0062A759`
+/// and `0x0062A3BC`), which asks `Can_Add`; the add is left for the world
+/// caller ([`CallFollowUp::TeamAdd`](crate::sim::world::CallFollowUp::TeamAdd)).
+fn parasite_rejoin_team(call_follow_ups: &mut CallFollowUps, teams: &TeamScriptVm, owner: u64) {
+    if let Some(team) = teams.team_to_rejoin(owner) {
+        call_follow_ups.push(crate::sim::world::CallFollowUp::TeamAdd { team, id: owner });
     }
 }
 
@@ -600,7 +597,7 @@ impl Simulation {
 /// (`0x0062A71C`, `0x0062A37F`) for a human player's house
 /// (`HouseClass::IsHumanPlayer @ 0x0050B6F0`), then Select (vt+0x14C,
 /// `0x0062A744`/`0x0062A3A7`) with the current voice latch, whose Tag
-/// event and tail the caller applies right after this returns.
+/// event and tail the caller applies when its call returns.
 fn parasite_reselect(
     entities: &mut EntityStore,
     call_follow_ups: &mut CallFollowUps,
@@ -978,7 +975,12 @@ impl Simulation {
                 effects,
             );
             self.apply_call_follow_ups(rules, effects);
-            self.parasite_rejoin_team(owner, rules, effects);
+            parasite_rejoin_team(
+                &mut self.substrate.call_follow_ups,
+                &self.team_script_vm,
+                owner,
+            );
+            self.apply_call_follow_ups(rules, effects);
             self.parasite_released_owner_orders(owner, true, rules, effects);
             if let Some(entity) = self.substrate.entities.get_mut(owner) {
                 entity.parasite.paralysis = CdTimer::started(frame as i32, rof.wrapping_mul(3));
@@ -1142,7 +1144,12 @@ impl Simulation {
                 effects,
             );
             self.apply_call_follow_ups(rules, effects);
-            self.parasite_rejoin_team(owner, rules, effects);
+            parasite_rejoin_team(
+                &mut self.substrate.call_follow_ups,
+                &self.team_script_vm,
+                owner,
+            );
+            self.apply_call_follow_ups(rules, effects);
             self.parasite_released_owner_orders(owner, true, rules, effects);
         } else {
             self.substrate
@@ -1724,8 +1731,8 @@ pub(crate) fn parasite_force_release(
         state.suppress(frame, suppression);
     }
     // ExitUnit is this release's last act: left for the world caller
-    // ([`CallFollowUp::ParasiteExit`]), which makes it right after this
-    // returns.
+    // ([`CallFollowUp::ParasiteExit`]), which makes it when its
+    // call returns.
     call_follow_ups.push(CallFollowUp::ParasiteExit { owner: eater });
 }
 

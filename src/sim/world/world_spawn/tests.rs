@@ -2130,6 +2130,7 @@ fn techno_constructor_wall_rejection_precedes_mutation_and_keeps_graph_draws_spe
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn techno_constructor_raw_entity_constructor_is_world_spawn_only() {
     fn collect_rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(dir).expect("read source directory") {
@@ -2809,6 +2810,7 @@ fn authored_retail_upgrade_scene(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn authored_retail_wall_tower_zero_capacity_upgrade_is_retained() {
     // ReadScenarioBuildings44FD50 -> Unlimbo4408DF -> PowerUp451400:
     // Rules.WallTower bypasses the ordinary equal-capacity rejection, so
@@ -2898,6 +2900,7 @@ fn authored_retail_wall_tower_zero_capacity_upgrade_is_retained() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn authored_retail_upgrade_lends_its_weapon_and_fire_offset() {
     let Some((mut sim, rules, target)) = authored_retail_upgrade_scene("", "", "HTNK") else {
         return;
@@ -3019,6 +3022,7 @@ fn authored_retail_upgrade_lends_its_weapon_and_fire_offset() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn authored_upgrade_attack_uses_fixed_slots_and_live_target() {
     //44B2C6/712130: shared records or a bursting Secondary admit the fixed
     //0->1 pair. A real level-two install leaves slot0 null and instead takes
@@ -3135,6 +3139,7 @@ fn authored_upgrade_attack_uses_fixed_slots_and_live_target() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn authored_upgrade_turret_waits_for_the_host_to_aim_before_firing() {
     use crate::sim::combat::{TargetKind, combat_weapon, fire_coord, fire_error::FireError};
 

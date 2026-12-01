@@ -18,6 +18,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::movement::jumpjet_movement::jumpjet_move_to;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::{FacingClass, ground_pose};
+use crate::sim::temporal::temporal_clear_linked_list;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::house_added_to_game;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
@@ -141,7 +142,8 @@ impl Simulation {
         };
         let old_locomotor = source.locomotor;
         if actor.temporal.is_warping_someone() {
-            self.temporal_clear_linked_list(id, rules, effects);
+            temporal_clear_linked_list(&mut self.substrate, id, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
         }
         if self
             .substrate

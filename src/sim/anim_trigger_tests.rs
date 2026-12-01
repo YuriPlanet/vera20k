@@ -264,6 +264,7 @@ fn assert_sound_calls(rules: &RuleSet, sim: &Simulation, calls: &Value, context:
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_trigger_anim_and_retained_no_effects_next_match_original_until_cleanup() {
     let Some((retail, art)) = retail_rules_and_art() else {
         return;
@@ -352,6 +353,7 @@ fn retail_trigger_anim_and_retained_no_effects_next_match_original_until_cleanup
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn constructor_zero_z_adjust_uses_type_and_nonzero_overrides_match_original() {
     let Some((retail, art)) = retail_rules_and_art() else {
         return;

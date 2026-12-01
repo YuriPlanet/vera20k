@@ -256,12 +256,15 @@ class CargoRunTests(unittest.TestCase):
         status, errors = run(none, none)
         self.assertEqual(status, 101)
         self.assertIn('no test matched', errors)
-        # One executable with a match is enough, and an ignored test is a match.
-        for matched in ('2 passed; 0 failed; 0 ignored; 0 measured; 9197 filtered out; finished in 0.10s',
-                        '0 passed; 0 failed; 1 ignored; 0 measured; 9198 filtered out; finished in 0.00s'):
+        # One executable with a match is enough, and an ignored test is a match,
+        # though the run then says that none ran.
+        for matched, ran in (
+                ('2 passed; 0 failed; 0 ignored; 0 measured; 9197 filtered out; finished in 0.10s', True),
+                ('0 passed; 0 failed; 1 ignored; 0 measured; 9198 filtered out; finished in 0.00s', False)):
             status, errors = run(none, matched)
             self.assertEqual(status, 0)
             self.assertNotIn('no test matched', errors)
+            self.assertEqual('so none ran' in errors, not ran)
 
     def test_a_failed_test_launch_reaps_the_children_already_started(self):
         record = self.root / 'tests.jsonl'

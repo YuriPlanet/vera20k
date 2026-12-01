@@ -658,6 +658,7 @@ fn check_build_limit_matches_the_original() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn double_owned_opens_a_foreign_factory_only_outside_campaign() {
     use crate::sim::scenario_session::ScenarioGameMode;
 

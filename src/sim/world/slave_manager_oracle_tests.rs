@@ -909,13 +909,7 @@ fn slave_miner_kick_matches_the_original_guard_and_area_guard() {
         let kicked = s
             .scene
             .sim
-            .slave_master_mission_kick(
-                s.master,
-                mission,
-                &s.scene.rules,
-                Some(registry()),
-                &mut crate::sim::world::FrameEffects::default(),
-            )
+            .slave_master_mission_kick(s.master, mission, &s.scene.rules, Some(registry()))
             .unwrap();
         assert_eq!(
             kicked.is_some(),

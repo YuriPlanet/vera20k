@@ -29,6 +29,7 @@ fn double(value: &Value) -> f64 {
 /// and carried to NAREFN's production Unload owner. The flat scene and pad/
 /// stage placement are explicit test boundaries, not a full map playthrough.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_riparius_and_vinifera_pay_on_separate_unload_gates() {
     use crate::rules::tiberium_type::TiberiumTypeId;
     use crate::sim::mission::{MissionId, MissionType};

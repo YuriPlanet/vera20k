@@ -192,6 +192,7 @@ fn useless_harvester_contact() -> Option<(Simulation, RuleSet, PathGrid, u64, u6
 /// A no-ore HARV contact sold by a repair depot is refunded to its current AI
 /// owner exactly once, then follows the shared Stun/Limbo/UnInit cleanup.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
     let Some((mut sim, rules, grid, harvester, depot, targeter)) = useless_harvester_contact()
     else {
@@ -376,6 +377,7 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
 /// The same explicit Repair contact is not sold while its current owner is
 /// human (`HouseClass::IsControlledByHuman @ 0x0050B730`).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_human_owned_useless_harvester_is_not_sold() {
     let Some((mut sim, rules, grid, harvester, _depot, _targeter)) = useless_harvester_contact()
     else {
@@ -438,6 +440,7 @@ fn a_human_owned_useless_harvester_is_not_sold() {
 /// its ore scan. A subsequent miss therefore reads a live NavCom and clears a
 /// stale useless latch at the native post-scan branch.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_archive_destination_clears_a_stale_useless_latch_after_a_scan_miss() {
     let Some((mut sim, rules, _grid, harvester, _depot, _targeter)) = useless_harvester_contact()
     else {
@@ -681,10 +684,7 @@ fn repair_mission_hello_queues_enter_without_commencing_or_setting_destination()
         MissionType::Repair,
     );
     let before_rng = sim.scenario_rng.logical_state();
-    assert_eq!(
-        sim.unit_mission_repair(tank, &rules, &mut FrameEffects::default()),
-        1
-    );
+    assert_eq!(mission_repair(&mut sim, tank, &rules), 1);
     let unit = sim.substrate.entities.get(tank).unwrap();
     assert_eq!(unit.mission.current().known(), Some(MissionType::Repair));
     assert_eq!(unit.mission.queued().known(), Some(MissionType::Enter));
@@ -708,7 +708,7 @@ fn repair_mission_without_a_bay_waits_at_its_unjittered_rate() {
     );
     let before_rng = sim.scenario_rng.logical_state();
     assert_eq!(
-        sim.unit_mission_repair(tank, &rules, &mut FrameEffects::default()),
+        mission_repair(&mut sim, tank, &rules),
         rules.mission_control.rate_frames(MissionType::Repair)
     );
     let unit = sim.substrate.entities.get(tank).unwrap();
@@ -755,7 +755,7 @@ fn repair_mission_keeps_waiting_for_an_occupied_retail_depot() {
         .radio_contacts
         .set_slot(0, depot);
     let before_rng = sim.scenario_rng.logical_state();
-    let delay = sim.unit_mission_repair(waiting, &rules, &mut FrameEffects::default());
+    let delay = mission_repair(&mut sim, waiting, &rules);
     assert_eq!(
         sim.substrate
             .entities
@@ -1143,4 +1143,24 @@ fn the_production_frame_sends_a_damaged_computer_tank_to_its_depot() {
         enter
     );
     assert!(heads_for(&sim, tank, depot));
+}
+
+/// Mission_Repair through the Foot mission dispatch (`MissionClass::AI`):
+/// the handler, the idle entry it may leave, then the delay its dispatch
+/// timer takes.
+fn mission_repair(sim: &mut Simulation, id: u64, rules: &RuleSet) -> i32 {
+    crate::sim::world::dispatch_foot_mission(
+        sim,
+        id,
+        rules,
+        &mut crate::sim::world::ObjectAiCtx::default(),
+    )
+    .unwrap();
+    sim.substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .mission
+        .dispatch_timer()
+        .delay()
 }

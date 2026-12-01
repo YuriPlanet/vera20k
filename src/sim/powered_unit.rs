@@ -67,6 +67,7 @@
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_power::ares_update_factory_queues;
 use crate::sim::entity_store::{DescendingIds, EntityStore};
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
@@ -369,6 +370,7 @@ impl Simulation {
         let foot = entity.category().is_foot();
         let was_offline = entity.deactivated.is_offline();
         self.reset_orders_to_guard(id, rules, effects);
+        self.apply_call_follow_ups(rules, effects);
         object_deselect(
             &mut self.substrate.entities,
             &mut self.lifecycle_outputs,
@@ -415,7 +417,14 @@ impl Simulation {
             );
             // Then a Building's factory queues (`10013250`): an offline
             // factory no longer serves its production.
-            self.ares_update_factory_queues(id, rules, effects);
+            ares_update_factory_queues(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
     }
 
@@ -527,8 +536,8 @@ pub(crate) fn update_ares_operator_operability(
     };
     // Deactivate and Reactivate are this update's last acts: left for
     // the world caller ([`CallFollowUp::Deactivate`],
-    // [`CallFollowUp::Reactivate`]), which makes them right after this
-    // returns.
+    // [`CallFollowUp::Reactivate`]), which makes them when its
+    // call returns.
     if !operated {
         if !offline {
             call_follow_ups.push(CallFollowUp::Deactivate { id });
@@ -591,7 +600,6 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_call_follow_ups(rules, effects);
         if let Err(cause) = answer {
             log::warn!("Deactivated unit {id} driver: {cause}");
         }
@@ -653,6 +661,7 @@ impl Simulation {
             .get(id)
             .is_some_and(|entity| entity.deactivated.is_offline());
         self.reset_orders_to_guard(id, rules, effects);
+        self.apply_call_follow_ups(rules, effects);
         if foot
             && let Some(locomotor) = self
                 .substrate
@@ -678,7 +687,14 @@ impl Simulation {
             self.construct_spotlight(id, rules);
             // Then a Building's factory queues (`10013250`): a factory back
             // online resumes a system hold.
-            self.ares_update_factory_queues(id, rules, effects);
+            ares_update_factory_queues(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
     }
 
@@ -752,7 +768,7 @@ pub(crate) fn powered_unit_arrival(
         return;
     }
     // Left for the world caller ([`CallFollowUp::Deactivate`]), which
-    // makes it right after this returns.
+    // makes it when its call returns.
     call_follow_ups.push(CallFollowUp::Deactivate { id });
 }
 

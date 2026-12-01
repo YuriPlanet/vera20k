@@ -586,7 +586,11 @@ mod sim_navigation_rebuild;
 mod sim_object_admission;
 mod sim_state_access;
 
+pub(crate) use aircraft_attack::aircraft_approach;
+pub(crate) use aircraft_attack::aircraft_approach_face;
 pub(crate) use aircraft_attack::aircraft_begin_attack;
+pub(crate) use aircraft_attack::aircraft_reengage;
+pub(crate) use aircraft_attack::aircraft_reengage_state;
 pub(crate) use aircraft_move::aircraft_nav_cell_free;
 pub(crate) use alpha_shape::AlphaShapes;
 pub(crate) use alpha_shape::delete_anim_alpha_shape;
@@ -617,7 +621,7 @@ pub(crate) use fly_orders::fly_stop_moving;
 pub(crate) use follow_ups::has_world_follow_ups;
 pub(crate) use follow_ups::{
     CallFollowUp, CallFollowUps, DamageNote, DiscoveryFollowUp, DiscoveryFollowUps,
-    SelfDestructTail,
+    SelfDestructTail, Teardown,
 };
 pub(crate) use gap_generator::building_operational_state;
 pub(crate) use gap_generator::building_power_outage;
@@ -738,6 +742,7 @@ pub(crate) use sim_house_ownership::house_by_country_index;
 pub(crate) use sim_house_ownership::house_by_trigger_selector;
 pub(crate) use sim_house_ownership::owner_is_human;
 pub(crate) use sim_map_services::cell_grid;
+pub(crate) use sim_map_services::commit_smudge_request_inline;
 pub(crate) use sim_map_services::map_cell_in_bounds;
 pub(crate) use sim_map_services::map_rect;
 pub(crate) use sim_map_services::map_size_diamond;
@@ -880,6 +885,7 @@ pub(crate) use world_commands::encode_scatter_record;
 pub(crate) use world_commands::encode_selected_production_record;
 #[cfg(test)]
 pub(crate) use world_commands::encode_stop_record;
+pub(crate) use world_commands::house_cheer;
 pub(crate) use world_commands::house_record_command;
 pub(crate) use world_commands::object_deselect;
 #[cfg(test)]

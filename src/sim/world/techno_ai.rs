@@ -1633,7 +1633,21 @@ fn techno_ai_shell(
             // Ares BuildingClass_Update_SensorArray10016E30 (hook43FE69),
             // after Update's IsAlive test.
             if rules.ares() && ai_alive(&sim.substrate, id) {
-                sim.update_ares_sensor_array(id, rules, ctx.overlay_registry);
+                update_ares_sensor_array(
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_outputs,
+                    &sim.houses,
+                    &sim.power_states,
+                    id,
+                    rules,
+                    ctx.overlay_registry,
+                );
+                sim.apply_call_follow_ups(rules, &mut ctx.effects);
             }
             building_missions::gattling_idle(
                 &sim.interner,
@@ -1724,14 +1738,31 @@ fn techno_ai_shell(
                         ctx.overlay_registry,
                         id,
                         |sim, (cell_rx, cell_ry)| {
-                            sim.commit_smudge_request_inline(
+                            super::commit_smudge_request_inline(
+                                sim.object_placement_scope_depth(),
+                                &mut sim.substrate.next_stable_object_id,
+                                &sim.substrate.occupancy,
+                                &sim.substrate.raw_cell_occupation,
+                                &sim.substrate.entities,
+                                &mut sim.substrate.call_follow_ups,
+                                &sim.terrain_objects,
+                                &sim.ore_growth_config,
+                                &mut sim.ore_growth_state,
+                                &mut sim.scenario_rng,
+                                &mut sim.native_unique_ids,
+                                &mut sim.resolved_terrain,
+                                &mut sim.overlay_grid,
+                                &mut sim.smudge_grid,
+                                &mut sim.dirty_cells,
+                                sim.session.binary_frame(),
                                 rules,
                                 ctx.overlay_registry,
                                 crate::sim::combat::SmudgeSpawnRequest::BuildingSurvivor {
                                     cell_rx,
                                     cell_ry,
                                 },
-                            )
+                            );
+                            sim.apply_call_follow_ups(rules, &mut super::FrameEffects::default());
                         },
                         context.effects(),
                     );
@@ -1978,6 +2009,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::powered_unit::deactivated_unit_sparks;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::sensor_lifecycle::update_ares_sensor_array;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;

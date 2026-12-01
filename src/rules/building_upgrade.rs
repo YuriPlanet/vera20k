@@ -402,6 +402,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_power_plants_declare_capacity_without_upgrade_types() {
         let Some((rules, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
             return;

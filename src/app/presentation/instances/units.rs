@@ -3776,6 +3776,7 @@ mod tests {
     /// native intensity, palette rows and low16 caller/Iron/Berserk OR word.
     /// Native formats0/1 remain outside the active RGB565 renderer's scope.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn the_curtain_arm_matches_native() {
         let oracle: serde_json::Value =
             serde_json::from_str(crate::test_fixture::text("tools/superweapon_oracle.json"))

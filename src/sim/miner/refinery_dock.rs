@@ -250,7 +250,37 @@ pub(crate) fn mission_unload(
     }
     match entity.mission.handler_state() {
         UNLOAD_DUMPING => unload_dumping(sim, rules, id),
-        UNLOAD_FINISHING => unload_finishing(sim, rules, id, effects),
+        UNLOAD_FINISHING => {
+            let delay = unload_finishing(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                &sim.ares_tunnels,
+                &sim.trigger_runtime,
+                rules,
+                id,
+            );
+            sim.apply_call_follow_ups(rules, effects);
+            delay
+        }
         _ => epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id),
     }
 }
@@ -434,72 +464,95 @@ fn unload_dumping(sim: &mut Simulation, rules: &RuleSet, id: u64) -> i32 {
 /// F 0x0073E17F: wait out the refinery's ProductionAnim, drop the latch and
 /// hand back to Harvest (or to the new order).
 fn unload_finishing(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
     rules: &RuleSet,
     id: u64,
-    effects: &mut FrameEffects<'_>,
 ) -> i32 {
-    let now = sim.session.binary_frame();
+    let now = session.binary_frame();
     if let Some(building) = unload_building(
-        &sim.substrate.occupancy,
-        &sim.substrate.entities,
-        sim.resolved_terrain.as_ref(),
+        &substrate.occupancy,
+        &substrate.entities,
+        resolved_terrain.as_ref(),
         id,
-    ) && let Some(building) = sim.substrate.entities.get(building)
-        && sim
+    ) && let Some(building) = substrate.entities.get(building)
+        && interner
             .object_type(building.type_ref(), rules)
             .is_some_and(|object| object.refinery)
         && building.building_art.anim_slots()[8].is_some()
     {
         return 1;
     }
-    set_unload_latch(&mut sim.interner, &mut sim.substrate, rules, id, false);
-    if new_order_pending(&sim.substrate.entities, id) {
+    set_unload_latch(&mut *interner, &mut *substrate, rules, id, false);
+    if new_order_pending(&substrate.entities, id) {
         stop_if_moving(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &mut sim.scenario_rng,
-            &sim.fog,
-            &sim.house_alliances,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &sim.team_script_vm,
-            &sim.houses,
-            sim.zone_grid.as_ref(),
-            &sim.path_grid,
-            &sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
-            &sim.ares_firestorm,
-            &sim.trigger_runtime,
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            &mut *substrate,
+            &mut *interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            &mut *rng,
+            fog,
+            alliances,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            teams,
+            houses,
+            zone_grid,
+            path_grid_slot,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlays,
+            ares_firestorm,
+            triggers,
             rules,
             id,
         );
-        sim.apply_call_follow_ups(rules, effects);
+        // Sim-scale deviation (notes wait for the world caller): the stop's
+        // notes (a Fly, Jumpjet or Tunnel stop's, mods only) apply after the
+        // Commence below (F 0x0073E17F).
         commence_if_ready(
-            &sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &sim.interner,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
+            &substrate.occupancy,
+            &mut substrate.entities,
+            &*interner,
+            houses,
+            resolved_terrain.as_ref(),
+            session.binary_frame(),
             rules,
             id,
         );
     } else {
         let _ = mission_queue_exact(
-            &sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &sim.interner,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
+            &substrate.occupancy,
+            &mut substrate.entities,
+            &*interner,
+            houses,
+            resolved_terrain.as_ref(),
+            session.binary_frame(),
             id,
             MissionId::from_known(MissionType::Harvest),
             0,
@@ -512,33 +565,33 @@ fn unload_finishing(
         // Teleport (the Unit setter's Teleporter arm) and warps, and the
         // warp's Per_Cell release drops the contact. Native reading; no row.
         if mission_ready_to_commence(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
+            &substrate.occupancy,
+            &substrate.entities,
+            &*interner,
+            houses,
+            resolved_terrain.as_ref(),
+            session.binary_frame(),
             id,
             rules,
         ) {
             crate::sim::radio::transmit_object_message_to_contact(
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.house_alliances,
-                &sim.houses,
-                &sim.ares_tunnels,
-                &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
-                sim.session.binary_frame(),
-                &mut sim.lifecycle_test_events,
+                &mut *substrate,
+                &*interner,
+                alliances,
+                houses,
+                ares_tunnels,
+                terrain_objects,
+                resolved_terrain.as_ref(),
+                session.binary_frame(),
+                &mut *lifecycle_test_events,
                 id,
                 crate::sim::radio::RadioMessage::Break,
                 rules,
             );
-            let _ = sim.substrate.mission_commence_exact(id, now);
+            let _ = substrate.mission_commence_exact(id, now);
         }
     }
-    epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id)
+    epilogue(&mut *rng, &*substrate, rules, id)
 }
 
 /// Unit `Per_Cell_Process(2)` after Ready/Commence (`0x0073ACD7..0x0073AD48`)

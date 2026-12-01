@@ -243,7 +243,7 @@ pub enum SpawnManagerMode {
 }
 
 /// Per-parent spawn pool state (native `SpawnManagerClass`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SpawnManagerState {
     /// Interned `Spawns=` child type name.
     spawn_type: InternedId,
@@ -267,6 +267,24 @@ pub struct SpawnManagerState {
     mode: SpawnManagerMode,
 }
 
+// `clone_from` keeps the target's slot buffer: an AI pass restarts the update
+// timer, so the entity cache copy (`SpawnManagerStore::update`,
+// `ObjectSubstrate::sync_spawn_manager_cache`) runs every 10 frames per pool.
+impl Clone for SpawnManagerState {
+    fn clone(&self) -> Self {
+        Self {
+            slots: self.slots.clone(),
+            ..*self
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        let mut slots = std::mem::take(&mut self.slots);
+        slots.clone_from(&source.slots);
+        *self = Self { slots, ..*source };
+    }
+}
+
 /// World-owned parent spawn pools. The entity's manager box is a derived
 /// read/save cache; this table is the only gameplay writer.
 #[derive(Debug, Clone, Default)]
@@ -279,6 +297,11 @@ impl SpawnManagerStore {
         self.records.get(&owner)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn insert_for_test(&mut self, owner: u64, manager: SpawnManagerState) {
+        self.records.insert(owner, manager);
+    }
+
     pub(crate) fn update<T>(
         &mut self,
         entities: &mut crate::sim::entity_store::EntityStore,
@@ -287,9 +310,20 @@ impl SpawnManagerStore {
     ) -> Option<T> {
         let record = self.records.get_mut(&owner)?;
         let result = update(record);
-        let snapshot = record.clone();
-        if let Some(entity) = entities.get_mut(owner) {
-            entity.install_spawn_manager(Box::new(snapshot));
+        if entities
+            .get(owner)
+            .and_then(|entity| entity.spawn_manager())
+            == Some(&*record)
+        {
+            return Some(result);
+        }
+        if let Some(cached) = entities
+            .get_mut(owner)
+            .and_then(|entity| entity.spawn_manager_mut())
+        {
+            cached.clone_from(record);
+        } else if let Some(entity) = entities.get_mut(owner) {
+            entity.install_spawn_manager(Box::new(record.clone()));
         }
         Some(result)
     }
@@ -358,19 +392,25 @@ impl ObjectSubstrate {
     }
 
     pub(crate) fn sync_spawn_manager_cache(&mut self, owner: u64) {
-        let Some(manager) = self.spawn_managers.get(owner).cloned() else {
+        let Some(manager) = self.spawn_managers.get(owner) else {
             return;
         };
         if self
             .entities
             .get(owner)
             .and_then(|entity| entity.spawn_manager())
-            == Some(&manager)
+            == Some(manager)
         {
             return;
         }
-        if let Some(entity) = self.entities.get_mut(owner) {
-            entity.install_spawn_manager(Box::new(manager));
+        if let Some(cached) = self
+            .entities
+            .get_mut(owner)
+            .and_then(|entity| entity.spawn_manager_mut())
+        {
+            cached.clone_from(manager);
+        } else if let Some(entity) = self.entities.get_mut(owner) {
+            entity.install_spawn_manager(Box::new(manager.clone()));
         }
     }
 

@@ -27,45 +27,29 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::track_path::complete_pending_order;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::world::FrameEffects;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::Simulation;
 
 impl Simulation {
     /// 0x4B0583..0x4B063B / 0x69FC93..0x69FCDA after Process_Track(0)
     /// returned false. True: Process_Movement(&out, 1, 0) follows in this
     /// Process.
+    #[cfg(test)]
     pub(crate) fn begin_track_end_continuation(
         &mut self,
         id: u64,
         family: TrackFamily,
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return Ok(false);
-        };
-        // 4B0583..4B058C: a dead owner returns the Process.
-        if !entity.lifecycle.object_alive() {
-            return Ok(false);
-        }
-        // 4B0592: a selector still set keeps its track (common tail 4B078C).
-        let selector = entity
-            .locomotor
-            .as_ref()
-            .and_then(|loco| loco.track_progress(family))
-            .map(|p| p.turn_index());
-        if selector.is_some_and(|selector| selector != -1) {
-            return Ok(false);
-        }
-        // Rust bookkeeping: a class setter Rust deferred during this Process
-        // (a mission restore's `Assign_Destination(saved, 1)` from a
-        // callback) ran natively before these gates, so +34 and the path
-        // head already follow NavCom when they read them.
-        complete_pending_order(
+        begin_track_end_continuation(
             &mut self.substrate.entities,
             &mut self.substrate.call_follow_ups,
             &self.substrate.voxel_anims,
@@ -77,42 +61,100 @@ impl Simulation {
             self.resolved_terrain.as_ref(),
             self.overlay_grid.as_ref(),
             id,
+            family,
             rules,
-        );
-        self.apply_call_follow_ups(rules, frame_effects);
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return Ok(false);
-        };
-        // 4B059B..4B05AE: Is_Moving (4AFB80 / 69F290) or a Foot+5E0 head.
-        if !super::motion_query::is_moving(entity).unwrap_or(false)
-            && entity
-                .navigation
-                .path_replay()
-                .remaining_directions()
-                .is_empty()
-        {
-            return Ok(false);
-        }
-        // 4B05B4..4B05CA: a Unit's +6D1 unload-active latch.
-        if entity.category() == EntityCategory::Unit
-            && entity.miner().is_some_and(|miner| miner.unload_active())
-        {
-            return Ok(false);
-        }
-        if family == TrackFamily::Drive {
-            reaim_drive_infantry_navcom(
-                &mut self.substrate.entities,
-                &self.substrate.voxel_anims,
-                &self.interner,
-                &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                id,
-                rules,
-            )?;
-        }
-        Ok(true)
+        )
     }
+}
+
+/// 0x4B0583..0x4B063B / 0x69FC93..0x69FCDA after Process_Track(0)
+/// returned false. True: Process_Movement(&out, 1, 0) follows in this
+/// Process.
+pub(crate) fn begin_track_end_continuation(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    family: TrackFamily,
+    rules: &RuleSet,
+) -> Result<bool, String> {
+    let Some(entity) = entities.get(id) else {
+        return Ok(false);
+    };
+    // 4B0583..4B058C: a dead owner returns the Process.
+    if !entity.lifecycle.object_alive() {
+        return Ok(false);
+    }
+    // 4B0592: a selector still set keeps its track (common tail 4B078C).
+    let selector = entity
+        .locomotor
+        .as_ref()
+        .and_then(|loco| loco.track_progress(family))
+        .map(|p| p.turn_index());
+    if selector.is_some_and(|selector| selector != -1) {
+        return Ok(false);
+    }
+    // Rust bookkeeping: a class setter Rust deferred during this Process
+    // (a mission restore's `Assign_Destination(saved, 1)` from a
+    // callback) ran natively before these gates, so +34 and the path
+    // head already follow NavCom when they read them.
+    complete_pending_order(
+        &mut *entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
+        id,
+        rules,
+    );
+    // Sim-scale deviation (notes wait for the world caller): an owed
+    // setter the restore left (0x004D8F99) applies after Is_Moving and the
+    // head are read below, so the unit can wait one Process before it moves
+    // on.
+    let Some(entity) = entities.get(id) else {
+        return Ok(false);
+    };
+    // 4B059B..4B05AE: Is_Moving (4AFB80 / 69F290) or a Foot+5E0 head.
+    if !super::motion_query::is_moving(entity).unwrap_or(false)
+        && entity
+            .navigation
+            .path_replay()
+            .remaining_directions()
+            .is_empty()
+    {
+        return Ok(false);
+    }
+    // 4B05B4..4B05CA: a Unit's +6D1 unload-active latch.
+    if entity.category() == EntityCategory::Unit
+        && entity.miner().is_some_and(|miner| miner.unload_active())
+    {
+        return Ok(false);
+    }
+    if family == TrackFamily::Drive {
+        reaim_drive_infantry_navcom(
+            &mut *entities,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            terrain,
+            session.binary_frame(),
+            id,
+            rules,
+        )?;
+    }
+    Ok(true)
 }
 
 /// Drive 0x4B05D0..0x4B063B (no Ship twin): a Unit whose NavCom is an

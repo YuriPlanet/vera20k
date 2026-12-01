@@ -827,6 +827,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn campaign_post_map_skips_random_secret_lab_assignment_on_retail_missions() {
         use crate::map::map_file::MapFile;
         use crate::rules::process_owner::NativeScenarioRulesPrefix;

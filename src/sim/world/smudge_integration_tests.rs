@@ -15,6 +15,7 @@ use super::Simulation;
 use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::smudge_grid::{SmudgeCell, SmudgeGrid};
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::sim_map_services::commit_smudge_request_inline;
 use crate::sim::world::sim_map_services::install_playfield_from_map_header;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
@@ -23,6 +24,7 @@ use crate::sim::world::time_warp::trigger_clear_all_smudges;
 /// SmudgeRead6B56D0 retains signed dimensions; CanPlace6B5F80 and Place6B6080
 /// skip empty loops while the ordinary constructor/UnInit still run.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn signed_empty_smudge_footprints_still_construct_on_an_occupied_cell() {
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
     use crate::sim::combat::SmudgeSpawnRequest;
@@ -59,7 +61,23 @@ fn signed_empty_smudge_footprints_still_construct_on_an_occupied_cell() {
         let dummy =
             effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy)
                 .snapshot();
-        sim.commit_smudge_request_inline(
+        commit_smudge_request_inline(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate.next_stable_object_id,
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.resolved_terrain,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            sim.session.binary_frame(),
             &rules,
             Some(rules.overlay_registry()),
             SmudgeSpawnRequest::AnimMiddle {
@@ -77,6 +95,7 @@ fn signed_empty_smudge_footprints_still_construct_on_an_occupied_cell() {
                 },
             },
         );
+        sim.apply_call_follow_ups_for_test(&rules);
         let marks = sim.smudge_grid.as_ref().unwrap();
         let objects: Vec<_> = marks.objects().collect();
         assert_eq!(

@@ -830,9 +830,10 @@ pub(crate) struct TagEventInput {
 }
 
 /// A Tag raise a callee makes as its last act, which the world caller makes
-/// right after the call returns ([`crate::sim::world::CallFollowUp::Tag`]).
-/// gamemd raises it before the call returns, so nothing runs between; the
-/// raise then runs as a direct one: Register, Spring and the actions, nested
+/// when its call returns ([`crate::sim::world::CallFollowUp::Tag`]).
+/// gamemd raises it before the callee returns, so the rest of any caller
+/// between the two runs first (the notes' sim-scale deviation); the raise
+/// then runs as a direct one: Register, Spring and the actions, nested
 /// in it as they are natively ([`Simulation::raise_tag_note`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TagNote {

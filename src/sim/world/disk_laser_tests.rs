@@ -800,6 +800,7 @@ fn retail_disk_attack_delivers_without_ordinary_bullet_fire() {
 /// `[AudioVisual] DiskLaserAnimEnabled=yes` also plays DiskWH's damage
 /// animation (90 damage selects XGRYMED1).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_disk_hit_flashes_and_plays_the_enabled_damage_anim() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     for enabled in [false, true] {

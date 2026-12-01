@@ -41,6 +41,7 @@ use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{ScanMission, TargetKind};
 use crate::sim::mission::MissionType;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::world::{ObjectAiCtx, Simulation};
 
 #[cfg(all(test, tests_sim_a_b))]
@@ -204,7 +205,11 @@ impl HuntHost for WorldHunt<'_> {
     }
 
     fn queue(&mut self, mission: MissionType) {
-        super::queue_mission(&mut self.sim.substrate, self.id, mission);
+        crate::sim::mission::authority::queue_mission(
+            &mut self.sim.substrate.entities,
+            self.id,
+            mission,
+        );
     }
 
     fn enter_idle_mode(&mut self) {
@@ -212,8 +217,19 @@ impl HuntHost for WorldHunt<'_> {
     }
 
     fn leave_team(&mut self) {
+        leave_team(
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate.entities,
+            &mut self.sim.substrate.call_follow_ups,
+            &self.sim.session,
+            &mut self.sim.team_script_vm,
+            &self.sim.houses,
+            &mut self.sim.trigger_runtime,
+            self.id,
+            false,
+        );
         self.sim
-            .leave_team(self.id, false, self.rules, &mut self.ctx.effects);
+            .apply_call_follow_ups(self.rules, &mut self.ctx.effects);
     }
 
     fn epilogue(&mut self) -> i32 {

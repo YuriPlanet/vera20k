@@ -22,6 +22,7 @@ use crate::sim::movement::assign_null_destination;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::radio::RadioMessage;
 use crate::sim::slave_manager::reset_slave_manager;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
@@ -96,7 +97,18 @@ impl Simulation {
         // Native4C735D..4C7380: Foot membership removal without an idle
         // order, except Unload. The existing Team owner checks membership.
         if foot && mission != MissionType::Unload {
-            self.leave_team(id, true, rules, frame_effects);
+            leave_team(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                id,
+                true,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         foot_assign_target_command(
             &mut self.substrate,
@@ -117,7 +129,8 @@ impl Simulation {
     /// cleared (`0x0070F871`), then `Assign_Mission(Guard)` (`0x0070F87B`).
     /// Callers include the capture reset (`0x00471EA5`), the slave manager
     /// (the deploy hand-off `0x006B0D10` and the release `0x006B0BC5`) and
-    /// SetInOpenTransport (`0x00710484`, [`Self::enter_open_topped`]).
+    /// SetInOpenTransport (`0x00710484`, which leaves it as
+    /// [`CallFollowUp::GuardOrders`](crate::sim::world::CallFollowUp::GuardOrders)).
     pub(crate) fn reset_orders_to_guard(
         &mut self,
         id: u64,
@@ -152,7 +165,10 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
+        // Sim-scale deviation (notes wait for the world caller): the null
+        // setter's notes (a Fly stop's re-target, a Wasm deploy) apply after the
+        // Target and ArchiveTarget clears and Guard (0x0070F865..0x0070F87B),
+        // where gamemd makes them first.
         let _ = self.assign_target_represented(id, None, rules, frame_effects);
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.set_archive_target(None);

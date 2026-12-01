@@ -273,6 +273,7 @@ fn the_land_row_refuses_after_the_wall_arm() {
 /// wall bytes or forced damage rolls. This is production integration coverage;
 /// native480CB0/480630/480510 comparisons have their own independent inputs.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_authored_fence_fire_publishes_damage_removal_and_cell_target_expiry() {
     assert_retail_wall_fire_profile(
         "tools/map_observation.authored-fence.example.json",
@@ -286,6 +287,7 @@ fn retail_authored_fence_fire_publishes_damage_removal_and_cell_target_expiry() 
 /// for inline damage200; the original component corpus separately pins the
 /// recursive requests, results and RNG order, not this World's frame numbers.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_paid_concrete_wall_fire_publishes_chain_and_target_expiry() {
     assert_retail_wall_fire_profile(
         "tools/map_observation.concrete-wall.example.json",
@@ -617,6 +619,7 @@ fn assert_retail_wall_fire_profile(
 /// marked-location owner; the separate normal Move capture reaches this same
 /// authored fence without relocating the actor.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_unit_per_cell_removes_authored_fence_before_returning() {
     use crate::sim::world::FrameEffects;
 
@@ -787,6 +790,7 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
 /// Normal map loading must produce the native wall/122/terrain priors first;
 /// no wall state is supplied. This is separate from the ordinary shot witness.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_authored_fence_area_damage_matches_original_histories() {
     assert_retail_wall_history(
         "tools/spatial_oracle/anytown_damage/authored_fence.json",
@@ -799,6 +803,7 @@ fn retail_authored_fence_area_damage_matches_original_histories() {
 /// original forced controls retain the same physical map priors as the AP
 /// controls and exercise real lifecycle/navigation/cleanup rather than stubs.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_authored_fence_forced_removal_matches_original_histories() {
     assert_retail_wall_history(
         "tools/spatial_oracle/anytown_damage/fence_driveover.json",
@@ -811,6 +816,7 @@ fn retail_authored_fence_forced_removal_matches_original_histories() {
 /// removal use the same runtime host as ordinary AP. Original construction
 /// is a declared Overlay seam; paid production is exercised separately above.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_concrete_wall_area_damage_matches_original_histories() {
     assert_retail_wall_history(
         "tools/spatial_oracle/anytown_damage/concrete_wall.json",
@@ -1302,6 +1308,7 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
 /// and authored fences. Crossing a physical cell is distinct from PerCell;
 /// no expected native frame number is inferred from this Rust observation.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_mtnk_move_crushes_fences_through_per_cell_with_body_rocking() {
     use crate::sim::command::{Command, CommandEnvelope};
     use crate::sim::world::{FrameEffects, TickLane};

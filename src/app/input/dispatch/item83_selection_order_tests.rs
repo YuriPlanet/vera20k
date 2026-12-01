@@ -498,6 +498,7 @@ fn a_later_member_select_drains_another_houses_planning_partner() {
 /// selected enemy is current-objects `[0]`, so the first Select runs
 /// Unselect_All (`0x005F45F8`), whose Deselect also releases Follow.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn undeployable_building_band_commits_and_tracks_bunker_occupancy() {
     use super::resolve_selection_mutation;
     use crate::app::input::entity_pick::compute_box_selection_snapshot;

@@ -42,6 +42,7 @@ use crate::sim::world::AlphaShapes;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::cell_objects;
 use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::lifecycle::logic_objects::retire_particle;
 use crate::sim::world::particle_rng;
 use crate::sim::world::{Simulation, UninitContext};
 use crate::util::native_x87::{
@@ -313,7 +314,12 @@ pub(super) fn tick_system_with(
             .get_mut(system)
             .and_then(|sys| sys.remove_expired_child(id));
         if let Some(particle) = particle {
-            sim.retire_particle(particle, rules);
+            retire_particle(
+                &mut sim.substrate.call_follow_ups,
+                &mut sim.substrate.particle_systems,
+                particle,
+            );
+            sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         }
     }
     sim.substrate.particle_systems.return_walk(marked);

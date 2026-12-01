@@ -1018,6 +1018,7 @@ fn barracks_flags_keep_live_defaults_across_rules_layers() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_barracks_flags_match_whole_original_gapile_reader() {
     // Whole original BuildingType ctor/reader for the stock GAPILE and
     // GAPOWR in the sealed native input contract: all defaults false,
@@ -1613,6 +1614,7 @@ fn retail_crate_beneath_reads() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_cloaked_naval_and_vehicle_shadow_type_inputs() {
     use crate::rules::art_data::ArtRegistry;
     use crate::rules::locomotor_type::LocomotorKind;
@@ -1724,6 +1726,7 @@ fn retail_rules_ini() -> Option<IniFile> {
 /// refinery (the one retail `Trainable=yes` building) and ordinary units
 /// do.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_trainable_defaults_by_category() {
     let Some(ini) = retail_rules_ini() else {
         return;
@@ -1922,6 +1925,7 @@ fn techno_category_retains_stock_battle_values() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn techno_category_uses_native_names_and_current_default_per_pass() {
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
     use crate::rules::ruleset::RuleSet;

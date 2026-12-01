@@ -595,7 +595,6 @@ impl Simulation {
         id: u64,
         force: bool,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
     ) -> Result<Option<bool>, String> {
         if !self.module_allows_deploy(rules, id) {
             return Ok(None);
@@ -628,7 +627,6 @@ impl Simulation {
             force,
             rules,
         );
-        self.apply_call_follow_ups(rules, effects);
         answer.map(Some)
     }
 
@@ -806,7 +804,11 @@ impl Simulation {
             true,
             rules,
         );
-        self.apply_call_follow_ups(rules, effects);
+        // Sim-scale deviation (notes wait for the world caller): what the
+        // receiver leaves (a zero-health re-entry's notes, a Wasm
+        // `DeployAllowed` deploy) applies after this body, where gamemd runs it
+        // before 0x00520B3B: the crush flag, the scan timer and the `Deployed`
+        // event come first.
         answer?;
         //520B3B/520B9A re-read the type AFTER the concrete action receiver.
         let actor = self
@@ -902,7 +904,10 @@ impl Simulation {
                     true,
                     rules,
                 );
-                self.apply_call_follow_ups(rules, effects);
+                // Sim-scale deviation (notes wait for the world caller):
+                // what Do_Action leaves (a zero-health re-entry's notes, a Wasm
+                // `DeployAllowed` deploy) applies when Mission_Unload (0x0051F6E0) has
+                // returned, after the Ares arm below; the deploy arm's request too.
                 undeploy?;
             }
             // Ares 3.0 InfantryClass_Mi_Unload_Undeploy (1005CD20, hook
@@ -911,10 +916,7 @@ impl Simulation {
             if rules.ares() {
                 delay = 1;
             }
-        } else if self
-            .infantry_request_deploy(id, true, rules, effects)?
-            .is_some()
-        {
+        } else if self.infantry_request_deploy(id, true, rules)?.is_some() {
             //70E120 uses the SprayAttack selector70DD70, not GetCurrentWeapon
             //70E1A0. The shared owner forwards it through GetWeapon70E140.
             let actor = self.substrate.entities.get(id).expect("same Unload actor");

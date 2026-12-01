@@ -234,7 +234,9 @@ impl Simulation {
                 rules,
                 registry,
             );
-            self.apply_call_follow_ups(rules, effects);
+            // Sim-scale deviation (notes wait for the world caller): a crate
+            // at the forced spot is picked up after the Teleport is armed below (the
+            // crate deviation of `foot_force_immediate_destination`).
             forced?;
         }
         let terrain = self
@@ -270,7 +272,9 @@ impl Simulation {
                 rules,
                 registry,
             );
-            self.apply_call_follow_ups(rules, effects);
+            // Sim-scale deviation (notes wait for the world caller): Force_Track's
+            // crate pickup (0x004B0D1B) comes after the raw REMOVE and the setters
+            // below.
             Self::object_raw_receiver_at(
                 &mut self.substrate,
                 &self.path_grid,

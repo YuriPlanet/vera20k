@@ -19,6 +19,7 @@ use crate::sim::team_script_vm::{
     TeamScriptAction, TeamScriptDefinition, TeamScriptVm, TeamTaskForceDefinition,
     TeamTaskForceEntry, TeamTypeDefinition, member_type_identity,
 };
+use crate::sim::tesla_charging::acquire_adjacent_tesla_coil;
 use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::answer_batched_direct_scans;
 use crate::sim::world::batch_target_scans;
@@ -138,6 +139,7 @@ fn terrain_attack_scene() -> Option<(SimRuntime, u64, u64, u64)> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn script1_tree_identity_survives_reload_then_expiry_advances_the_script() {
     use crate::sim::snapshot::GameSnapshot;
     let Some((mut runtime, team, member, tree)) = terrain_attack_scene() else {
@@ -208,17 +210,30 @@ fn script1_tree_identity_survives_reload_then_expiry_advances_the_script() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn coordinate_attack_resolves_a_cell_focus_to_its_terrain_object() {
     let Some((mut runtime, team, member, tree)) = terrain_attack_scene() else {
         return;
     };
     let sim = &mut runtime.simulation;
     let rules = &runtime.resources.rules;
-    sim.team_assign_mission_target(
+    team_assign_mission_target(
+        sim.playfield_bounds(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
         team,
         Some(TeamTarget::Cell { x: 25, y: 20 }),
         &rules,
-        &mut FrameEffects::default(),
     );
     let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     sim.team_coordinate_attack(team, &rules, &mut FrameEffects::default());
@@ -272,7 +287,24 @@ fn wall_sale_detach_clears_only_matching_team_target_fields() {
         let team = sim
             .team_script_vm
             .create_team(receiver, script, vec![id], 0);
-        sim.team_assign_mission_target(team, target, &rules, &mut FrameEffects::default());
+        team_assign_mission_target(
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            team,
+            target,
+            &rules,
+        );
         let state = sim.team_script_vm.teams.get_mut(&team).unwrap();
         state.focus = focus;
         state.zone = sold;
@@ -357,7 +389,23 @@ fn tesla_charger_team_recalls_an_automatic_target_but_keeps_an_explicit_attack()
         let source = sim
             .spawn_object("SHK", "Americans", 11, 12, 0, &rules)
             .unwrap();
-        assert!(sim.acquire_adjacent_tesla_coil(source, &rules, &mut FrameEffects::default()));
+        assert!(acquire_adjacent_tesla_coil(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            source,
+            &rules
+        ));
+        sim.apply_call_follow_ups_for_test(&rules);
         if !automatic {
             sim.assign_target_represented(
                 source,
@@ -564,11 +612,23 @@ fn patrol_clears_a_lost_target_then_returns_to_the_waypoint_on_the_next_visit() 
         state.cursor = 0;
         state.advance_pending = false;
     }
-    sim.team_assign_mission_target(
+    team_assign_mission_target(
+        sim.playfield_bounds(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
         team,
         Some(TeamTarget::Object(old)),
         &rules,
-        &mut FrameEffects::default(),
     );
     for &member in &members {
         team_member_assign_target(
@@ -708,7 +768,24 @@ fn batched_scans_spread_the_patrol_scans_over_the_period() {
             let mut effects = FrameEffects::default();
             for &team in &teams {
                 let waypoint = Some(TeamTarget::Cell { x: 30, y: 20 });
-                sim.team_assign_mission_target(team, waypoint, &rules, &mut effects);
+                team_assign_mission_target(
+                    sim.playfield_bounds(),
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.house_alliances,
+                    &mut sim.team_script_vm,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    team,
+                    waypoint,
+                    &rules,
+                );
             }
             sim.run_team_ai_pass(&rules, None, &mut effects);
             for (scanned, &team) in scans.iter_mut().zip(&teams) {
@@ -973,6 +1050,7 @@ fn patrol_reuses_the_native_leadership_rating_member_selection() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_all01_patrol_scripts_and_rules_use_the_production_readers() {
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
     let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
@@ -1065,21 +1143,9 @@ fn a_member_leaving_inside_a_placement_scope_skips_idle_mode() {
         entity.mission.set_current_for_test(hunt, 0);
     }
     sim.with_object_placement_scope(|sim| {
-        sim.team_remove_member(
-            team,
-            members[0],
-            false,
-            &rules,
-            &mut FrameEffects::default(),
-        );
+        sim.team_remove_member_for_test(team, members[0], false, &rules);
     });
-    sim.team_remove_member(
-        team,
-        members[1],
-        false,
-        &rules,
-        &mut FrameEffects::default(),
-    );
+    sim.team_remove_member_for_test(team, members[1], false, &rules);
     let queued = |id| sim.substrate.entities.get(id).unwrap().mission.queued();
     assert_eq!(queued(members[0]), MissionId::NONE, "inside the scope");
     assert_ne!(queued(members[1]), MissionId::NONE, "outside the scope");
@@ -1177,6 +1243,7 @@ fn script17_replacement_and_next_visit_match_original_controls() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_sov01_script17_uses_the_production_script_registry() {
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
     let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
@@ -1583,15 +1650,27 @@ fn script59_building_gate_and_retained_ammo_route_match_original_controls() {
         }
         if input["count"] == 0 {
             for &member in &members {
-                sim.team_remove_member(team, member, false, &rules, &mut FrameEffects::default());
+                sim.team_remove_member_for_test(team, member, false, &rules);
             }
         }
         if !first {
-            sim.team_assign_mission_target(
+            team_assign_mission_target(
+                sim.playfield_bounds(),
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &mut sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
                 team,
                 Some(TeamTarget::Object(buildings[0])),
                 &rules,
-                &mut FrameEffects::default(),
             );
             // Changed waypoint now contains no building. A repeated visit
             // must retain the old target without running the first query.
@@ -1649,6 +1728,7 @@ fn script59_building_gate_and_retained_ammo_route_match_original_controls() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_all01_script59_inputs_fit_the_existing_ammunition_owner() {
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
     let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
@@ -2410,6 +2490,7 @@ fn deploy_refused_for_a_computer_owner_clears_the_site() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn script_action_51_plays_an_animation_and_finishes_the_step() {
     // TeamClass action 51 (`0x006EF610`): a team that reaches it must not be
     // refused; without the port the whole script froze on an unported action.
@@ -2455,6 +2536,7 @@ fn script_action_51_plays_an_animation_and_finishes_the_step() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn script_action_52_shows_a_talk_bubble_over_the_first_member_and_finishes_the_step() {
     // TeamClass action 52 (`0x006E9D42..0x006E9D5B`): TalkBubble
     // SetObjectAndFrame (`0x0070F120`) over the first member, then the step
@@ -2495,6 +2577,7 @@ fn script_action_52_shows_a_talk_bubble_over_the_first_member_and_finishes_the_s
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn script_action_51_binds_the_art_of_an_anim_only_a_script_names() {
     // Loading roots the AnimType action 51 (`0x006EF610`) indexes with its
     // argument's low 16 bits. No other root reaches PARABOMB: unbound, it
@@ -2523,6 +2606,7 @@ fn script_action_51_binds_the_art_of_an_anim_only_a_script_names() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn script_action_51_plays_art_whose_loop_passes_its_frames() {
     // Retail GAWEAP_3's LoopEnd=9 passes its 4 frames. Native stores it as
     // written (`0x0042801C`) and action 51 (`0x006EF610`) builds the Anim on

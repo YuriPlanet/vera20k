@@ -325,6 +325,7 @@ fn infantry_shp_material_matches_original_gi_draws() {
 /// after a Move ends exposure. Native evidence for the word is the GI corpus;
 /// this arena is a Rust integration regression, not a native world replay.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ordinary_stock_gas_refresh_and_expiry_reach_the_infantry_shp_material() {
     use crate::sim::command::{Command, CommandEnvelope};
     use crate::sim::house_state::HouseState;

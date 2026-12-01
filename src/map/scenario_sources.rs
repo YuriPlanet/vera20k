@@ -634,6 +634,7 @@ mod tests {
     use crate::map::source::test_support::{TestDirectory, make_new_format_mix_bytes};
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn arctic_ice_passages_lists_and_loads_from_the_maps_folder() {
         use crate::map::installed::ARCTIC_MAP;
         assert!(crate::map::source::bundled_map_bytes(ARCTIC_MAP).is_none());

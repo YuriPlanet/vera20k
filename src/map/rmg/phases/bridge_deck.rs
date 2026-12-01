@@ -1258,6 +1258,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn production_placer_exhausts_exactly_200_attempts_at_span_15() {
         let (mut grid, mut scratch) = harness();
         for y in 49..=51 {

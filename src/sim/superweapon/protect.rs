@@ -117,13 +117,14 @@ pub(super) fn launch(
         }
         let category = entity.category();
         super::iron_curtain::curtain_object(
-            sim,
+            &mut sim.substrate,
+            &mut sim.interner,
+            sim.session.binary_frame(),
             rules,
             id,
             category,
             Some(owner),
             duration,
-            frame_effects,
         );
         sim.apply_call_follow_ups(rules, frame_effects);
     }

@@ -24,6 +24,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
+use crate::sim::team_script_vm::team_assign_mission_target;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::aircraft_fire_location::aircraft_cell_free_for_landing;
@@ -561,8 +562,26 @@ impl crate::sim::aircraft::carryall::CarryallMoveHost for WorldMove<'_> {
             let target = self
                 .nav()
                 .map(|nav| crate::sim::combat::TargetKind::from(nav).into());
+            team_assign_mission_target(
+                self.sim.playfield_bounds(),
+                &self.sim.substrate.occupancy,
+                &mut self.sim.substrate.entities,
+                &mut self.sim.substrate.call_follow_ups,
+                &self.sim.substrate.voxel_anims,
+                &self.sim.interner,
+                &self.sim.terrain_objects,
+                &self.sim.session,
+                &self.sim.house_alliances,
+                &mut self.sim.team_script_vm,
+                &self.sim.houses,
+                self.sim.resolved_terrain.as_ref(),
+                self.sim.overlay_grid.as_ref(),
+                team,
+                target,
+                self.rules,
+            );
             self.sim
-                .team_assign_mission_target(team, target, self.rules, &mut self.effects);
+                .apply_call_follow_ups(self.rules, &mut self.effects);
         }
     }
 

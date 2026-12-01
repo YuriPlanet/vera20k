@@ -304,6 +304,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn native_foot_counter_history_slices() {
         let rows: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/spatial_oracle/foot_neighbors.json",

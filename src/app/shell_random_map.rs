@@ -2308,6 +2308,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn network_generated_seed_keeps_a_complete_admissible_start_table() {
         let Some((retail_dir, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
@@ -2318,13 +2319,12 @@ mod tests {
         )
         .unwrap();
         let audio = crate::rules::audio_sources::AudioDefinitions::select(&assets);
-        let (_, _, rules) = crate::rules::retail_sources::load_startup_rules(
+        let rules = crate::rules::retail_sources::load_startup_rules(
             &assets,
             std::sync::Arc::clone(audio.sounds()),
             std::sync::Arc::clone(audio.eva()),
         )
-        .unwrap()
-        .into_parts();
+        .unwrap();
         let options = crate::map::rmg::RmgOptions {
             seed: 26702,
             num_players: 2,
@@ -2372,6 +2372,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn generated_raised_clear_preview_matches_original_tmp_level_colors() {
         let Some((retail_dir, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
@@ -2384,13 +2385,12 @@ mod tests {
         )
         .expect("retail preview assets");
         let audio = crate::rules::audio_sources::AudioDefinitions::select(&assets);
-        let (_, _, mut rules) = crate::rules::retail_sources::load_startup_rules(
+        let mut rules = crate::rules::retail_sources::load_startup_rules(
             &assets,
             std::sync::Arc::clone(audio.sounds()),
             std::sync::Arc::clone(audio.eva()),
         )
-        .expect("retail preview Rules")
-        .into_parts();
+        .expect("retail preview Rules");
         // The existing .SED lifecycle recipe, not a claim about Generate's
         // preceding parameter-reroll RNG. No cell height or color is supplied.
         let options = crate::map::rmg::RmgOptions {
@@ -2749,6 +2749,7 @@ mod tests {
     /// VERA: a Colossal map's preview, too large to send whole, is written
     /// halved so a room can send it; one that fits is written whole.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_preview_too_large_to_send_is_written_halved() {
         let dir = crate::map::source::test_support::TestDirectory::new("colossal-preview");
         let (width, height) = (1008u32, 512u32);
@@ -3484,13 +3485,12 @@ mod tests {
         )
         .unwrap();
         let audio = crate::rules::audio_sources::AudioDefinitions::select(&assets);
-        let (_, _, rules) = crate::rules::retail_sources::load_startup_rules(
+        let rules = crate::rules::retail_sources::load_startup_rules(
             &assets,
             std::sync::Arc::clone(audio.sounds()),
             std::sync::Arc::clone(audio.eva()),
         )
-        .unwrap()
-        .into_parts();
+        .unwrap();
         let options = crate::map::rmg::RmgOptions {
             seed: 4242,
             num_players: 2,

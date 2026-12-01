@@ -534,6 +534,7 @@ fn storm_start_matches_native_rows() {
 /// bolt image's half height (0x006D2120), the type draw, the row and both
 /// lists.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn storm_cloud_matches_native_rows() {
     let oracle = oracle();
     let rows = rows(&oracle, "storm_cloud");
@@ -685,6 +686,7 @@ fn strike_cells(spec: &Value) -> (StrikeCell, StrikeCell) {
 /// flat here, so the row whose stub answers 150 is checked on x and y), the
 /// cue, the explosion's row, the flash, the debris and the Scenario stream.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn storm_strike_matches_native_rows() {
     let oracle = oracle();
     let rows = rows(&oracle, "storm_strike");
@@ -768,6 +770,7 @@ fn storm_strike_matches_native_rows() {
 /// clouds leaving at their last frame; and the end once no cloud is
 /// present. BoltsPresent is not kept (module doc).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn storm_process_matches_native_rows() {
     let oracle = oracle();
     let rows = rows(&oracle, "storm_process");

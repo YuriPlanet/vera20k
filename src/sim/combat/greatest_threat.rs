@@ -3594,6 +3594,7 @@ mod tests {
 
     /// A map-authored gun and guard radius reach a tank beyond ring 256.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_guarding_tank_acquires_an_enemy_290_cells_away() {
         let map = IniFile::from_str(
             "[Map]\nTheater=TEMPERATE\nSize=0,0,160,160\nLocalSize=0,0,160,160\n\

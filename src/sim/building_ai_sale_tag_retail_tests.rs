@@ -60,6 +60,7 @@ fn frame(scene: &mut HeadlessScenario, building: u64) -> (SimFrameOutput, Option
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn authored_tag_keeps_a_hostile_damaged_low_credit_building_from_auto_sale() {
     let Some((root, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;

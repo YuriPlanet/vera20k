@@ -596,6 +596,7 @@ fn ready_product(fixture: &Fixture, name: &str) -> u64 {
 /// and a cameo click ends without an abandon or EVA (`10025170`, hook
 /// `0x006AB312`). Without Ares all three keep the Yard.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_ready_buildings_wait_for_a_powered_construction_yard() {
     let ready = |fixture: &Fixture| {
         let power_plant = fixture.sim.interner().get("GAPOWR").unwrap();
@@ -800,6 +801,7 @@ fn submitted_building_is_not_reoffered_by_tab_before_place_receipt() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn loaded_ready_tabs_wait_for_the_saved_factory_changed_edge() {
     for already_published in [false, true] {
         let Some(mut fixture) = paid_ready_fixture() else {
@@ -920,6 +922,7 @@ fn building_and_defense_tab_history_outlives_the_single_saved_retry() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn pending_produce_right_click_suspends_on_arrival_without_duplicate_orders() {
     let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
         "tools/sidebar_oracle/draw_availability.json",
@@ -1061,6 +1064,7 @@ fn pending_produce_right_click_suspends_on_arrival_without_duplicate_orders() {
 // Ares (FactoryClass flag fixes 1005CBD0/1005CB30/1005CBF0, hooks
 // 0x5005CC/0x50067C/0x5007BE).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn pending_alternating_clicks_retain_native_hold_request_and_resume_on_arrival() {
     let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
         "tools/sidebar_oracle/draw_availability.json",
@@ -1268,6 +1272,7 @@ fn start_mixed_infantry_queue(fixture: &mut Fixture) -> (u64, u64) {
 /// Native control/data: tools/spy_infiltration_oracle; this test exercises the
 /// connected production route, not native movement or Factory timing goldens.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_spy_stolen_soviet_tech_admits_and_delivers_chrono_ivan() {
     use crate::sim::spy_infiltration::InfiltrationEffect;
 
@@ -3041,6 +3046,7 @@ fn retry_then_linked_abandon_preserves_current_until_product_expiry_in_the_same_
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn unlinked_abandon_clears_current_before_product_expiry() {
     for ares_way in [false, true] {
         let _ares = crate::rules::ares_switch::read_ares_way(ares_way);

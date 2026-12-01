@@ -359,6 +359,7 @@ fn a_ferry_carries_a_unit_across_the_river_and_comes_back() {
 /// come back to load. A tank stands on the drop spot, so each heads for a
 /// free cell beside it.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_flak_track_and_a_nighthawk_ferry_too() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;

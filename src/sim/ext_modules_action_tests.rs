@@ -91,6 +91,7 @@ fn actions_module(calls: &[String]) -> String {
 
 /// `SetProperty` writes Health through `set`; `Heal` adds to it.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn set_property_and_heal_write_health_through_its_owner() {
     let Some(mut scene) = scenario() else { return };
     let (unit, _) = ground_object(&scene);
@@ -110,6 +111,7 @@ fn set_property_and_heal_write_health_through_its_owner() {
 
 /// `SetMission` orders Move to a cell as a player's order does.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn set_mission_orders_a_move_to_a_cell() {
     let Some(mut scene) = scenario() else { return };
     let (unit, (x, y)) = ground_object(&scene);
@@ -144,6 +146,7 @@ fn set_mission_orders_a_move_to_a_cell() {
 
 /// `DetonateWeapon` at an object's cell hurts it through the area owner.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn detonate_weapon_at_a_cell_damages_what_stands_there() {
     let Some(mut scene) = scenario() else { return };
     let (unit, (x, y)) = ground_object(&scene);
@@ -193,6 +196,7 @@ fn detonate_weapon_at_a_cell_damages_what_stands_there() {
 /// A trigger's `Log` action logs the text `trigger_create` copied, after
 /// the module overwrote its own copy.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_trigger_log_action_logs_its_copied_text() {
     let Some(mut scene) = scenario() else { return };
     let i32s = |values: &[i32]| {
@@ -306,6 +310,7 @@ fn modify_wat(target: u64, prop: i32, op: i32, value: i64, frames: i64, status_a
 /// `DisableWeapons` makes GetFireError answer Rearm; the always-in-range
 /// sentinel stays.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn range_and_disable_weapons_modifiers_reach_their_owners() {
     use crate::sim::attach_effect::range_with_attach_effects;
     use crate::sim::combat::TargetKind;
@@ -363,6 +368,7 @@ fn range_and_disable_weapons_modifiers_reach_their_owners() {
 /// `ModifierExpire` on the bound object after a one-frame modifier
 /// expires, carrying the handle and the property.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_expiring_modifier_raises_modifier_expire() {
     let Some(mut scene) = scenario() else { return };
     let (unit, _) = ground_object(&scene);
@@ -425,6 +431,7 @@ fn an_expiring_modifier_raises_modifier_expire() {
 /// `AllowType` 0 forbids a type to one house through CanBuild; another
 /// house still builds it.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn allow_type_forbids_a_type_to_one_house() {
     use crate::rules::object_type::ObjectType;
     use crate::rules::ruleset::RuleSet;
@@ -476,6 +483,7 @@ fn allow_type_forbids_a_type_to_one_house() {
 /// A timed `Convert` turns a vehicle into another of its kind and back
 /// once the frames are up.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_timed_convert_reverts() {
     let Some(mut scene) = scenario() else { return };
     let rules = &scene.runtime.resources.rules;

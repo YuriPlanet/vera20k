@@ -394,6 +394,7 @@ fn stock_bio_reactor_temporal_erase_does_not_book_absorbed_infantry_as_a_loss() 
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn pending_reactor_warp_restores_cargo_and_scalar_disposes_without_child_kill_tags() {
     let map = MapFile::from_bytes(b"[Map]\nTheater=TEMPERATE\nSize=0,0,16,16\nLocalSize=0,0,16,16\n\
         [Basic]\nNewINIFormat=4\n\

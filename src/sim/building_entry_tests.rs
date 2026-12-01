@@ -246,7 +246,24 @@ fn seek_team(sim: &mut Simulation, action_id: i32, members: Vec<u64>) -> u64 {
 }
 
 fn garrison_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
-    sim.foot_enter_battle_bunker(id, rules, &mut FrameEffects::default())
+    let found = foot_enter_battle_bunker(
+        sim.playfield_bounds(),
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        id,
+        rules,
+    );
+    sim.apply_call_follow_ups_for_test(rules);
+    found
 }
 
 fn whole_map_garrison_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
@@ -2221,7 +2238,6 @@ fn an_ejected_human_occupant_drops_its_seek() {
         let out = crate::sim::passenger::garrison_eject::sell_building_occupants(
             &mut sim,
             &rules,
-            None,
             bunker,
             crate::sim::passenger::garrison_eject::GarrisonEjectMode::Release,
             &mut FrameEffects::default(),
@@ -2989,6 +3005,7 @@ fn guard_and_area_guard_retry_script64_without_a_scenario_draw() {
 /// RULESMD/LANGRULE, optional ALL01UMD.INI, then the map through the existing
 /// production reader, and fixed ART for the actual infantry admission.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_all01_script64_conscript_admits_a_map_civilian_garrison() {
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
     let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {

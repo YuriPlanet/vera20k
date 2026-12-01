@@ -1567,6 +1567,7 @@ mod tests {
     /// WEEDGUY is the retail infantry without an ARTMD image section, so it
     /// keeps the InfantryTypeClass constructor's Crawls (`0x00523788`).
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_weedguy_keeps_the_constructor_crawls() {
         let Some(rules) = retail_e1_rules() else {
             return;
@@ -1581,6 +1582,7 @@ mod tests {
     /// admit it. Sequence advancement and loader/producer equivalence are
     /// not inferred from these class-receiver comparisons.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn native_retail_e1_fear_inputs_and_receiver_match_ordinary_controls() {
         let Some(rules) = retail_e1_rules() else {
             return;
@@ -1725,6 +1727,7 @@ mod tests {
     /// and the civilian heads for a nearby cell at once. A human's
     /// civilian takes neither arm.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_frightened_computer_civilian_scatters_on_its_idle_turn() {
         use crate::sim::components::NavTargetRef;
         use crate::sim::movement::infantry_action::DO_READY;
@@ -1793,6 +1796,7 @@ mod tests {
     /// `RandomRanged(0, 2)` and on 0 plays the first comment; a computer's man
     /// draws nothing.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn second_fidget_draws_main_for_a_human_players_voice_comment() {
         use crate::rules::sound_ini::SoundRegistry;
         use crate::sim::movement::infantry_action::DO_READY;
@@ -1864,6 +1868,7 @@ mod tests {
     /// Compares the observed signed Stage and timer start/duration/rate.
     /// Native stack auxiliary words and unobserved FC/increment are excluded.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn native_e1_idle_receiver_matches_timer_action_facing_and_full_rng() {
         use crate::sim::combat::TargetKind;
         use crate::sim::components::{DriveCoord, NavTargetRef};

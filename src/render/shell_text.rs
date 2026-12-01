@@ -371,6 +371,7 @@ mod tests {
     /// shipped language and the pseudo-language, in both font options (the
     /// Original one from retail GAME.FNT), so none loses its end.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn every_status_help_fits_the_status_line_in_every_language() {
         use crate::render::bit_font::tests::{make_original_test_font, make_vector_test_font};
         let mut fonts = vec![("Modern", make_vector_test_font())];

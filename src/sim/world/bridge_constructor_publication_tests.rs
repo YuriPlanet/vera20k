@@ -82,6 +82,7 @@ fn dummy(sim: &Simulation) -> Value {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn live_bridge_constructor_matches_original_and_drains_at_admitted_tick() {
     let corpus: Value = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/bridge_constructor.json",

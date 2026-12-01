@@ -367,6 +367,7 @@ fn damaged_computer_miner_heads_for_its_refinery() {
 /// ammo-pip corpus supplies these changed outcomes; the old Storage>0
 /// approximation refused a loaded zero-storage miner.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn damaged_miner_retreat_consumes_original_signed_storage_fill() {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch;

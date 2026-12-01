@@ -27,6 +27,7 @@ use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::infantry_action::apply_infantry_do_action;
 use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::movement::track_path::assign_null_destination;
+use crate::sim::movement::walk_admission::walk_failed_path_receiver;
 use crate::sim::movement::walk_admission::walk_short_path_receiver;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
@@ -501,7 +502,20 @@ impl Simulation {
             //75AFEE..75B083: +4F4 precedes a fresh read of physical+48 and
             //the live destination. CloseEnough is independent from code6's
             //radio/height/land guards; this arm tests Techno+418 tether only.
-            self.walk_failed_path_receiver(id, rules, frame_effects)?;
+            walk_failed_path_receiver(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                id,
+                rules,
+            )?;
             self.apply_call_follow_ups(rules, frame_effects);
             let actor = self
                 .substrate
@@ -559,8 +573,9 @@ impl Simulation {
                     .path_runtime_mut()
                     .decrement_retries_left();
             } else {
-                self.finish_exhausted_walk_retry(id, rules, frame_effects)?;
+                let retry = self.finish_exhausted_walk_retry(id, rules, frame_effects);
                 self.apply_call_follow_ups(rules, frame_effects);
+                retry?;
             }
         }
         let actor = self
@@ -677,8 +692,10 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_call_follow_ups(rules, frame_effects);
         }
+        // Sim-scale deviation (notes wait for the world caller): the null
+        // setter's notes apply after the target checks below (0x0075B18A..); in
+        // retail only a Wasm `DeployAllowed` deploy is among them.
         //75B18A asks a nonnull target's+4C even when3D5 will then be false.
         let target = self
             .substrate

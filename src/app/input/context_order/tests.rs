@@ -4,6 +4,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::world::Simulation;
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ordinary_attack_click_honors_techno_legal_target_but_ctrl_bypasses_it() {
     let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
@@ -897,6 +898,7 @@ fn an_unarmed_receiver_selects_another_houses_object() {
 /// type is NoMove (`0x00417F4A..0x00417F63`), which the click refuses
 /// (`0x00417C12`).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_harrier_moves_to_an_object_it_may_not_attack() {
     use crate::app::types::CursorFeedbackKind;
     let patch = crate::rules::ini_parser::IniFile::from_str("[MTNK]\nImmune=yes\n");
@@ -1537,6 +1539,7 @@ fn a_self_click_in_a_larger_selection_dispatches_no_move() {
 /// `0x00417BD0` -> Foot `0x004D74E0`). The allied Rocketeer over such a
 /// wall answers Attack too. Over the player's own wall it stays Move.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_harrier_over_a_flier_above_an_enemy_wall_answers_attack() {
     use crate::app::types::CursorFeedbackKind;
     let patch = crate::rules::ini_parser::IniFile::from_str("[DISK]\nImmune=yes\n");
@@ -1686,6 +1689,7 @@ fn a_harrier_over_a_flier_above_an_enemy_wall_answers_attack() {
 /// (`0x0051EB24..0x0051EB7E`) arms return before its Immune tail, so
 /// Tanya still sabotages the hut and an Ivan still bombs it.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_tank_and_a_gi_refuse_to_attack_an_immune_object() {
     use crate::app::types::CursorFeedbackKind;
     let patch = crate::rules::ini_parser::IniFile::from_str("[MTNK]\nImmune=yes\n");

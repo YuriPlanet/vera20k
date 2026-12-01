@@ -916,6 +916,7 @@ fn repair_pointer_expiry_keeps_sensor_and_occupier_exceptions_and_current_nav_ga
 /// Native75ADA0/75ACB0 retain the head even after its cell was entered;
 ///75AEC0 consumes that head before consulting the replacement destination.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn walk_stop_and_retarget_finish_a_same_cell_committed_head() {
     use crate::sim::movement::ground_pose;
     use crate::sim::snapshot::GameSnapshot;

@@ -519,6 +519,7 @@ fn physical_fv_candidate_and_fallback_costs_match_four_native_bridge_states() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn structural_bridge_cost_exits_match_original_six_probe_order() {
     let native: Value = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/fv_cell_attack/zone_exits.json",

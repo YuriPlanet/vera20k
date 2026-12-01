@@ -60,6 +60,7 @@ use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::visceroid::ares_visceroid_merge;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::DamageNote;
@@ -517,7 +518,18 @@ impl Simulation {
         if reason == PerCellReason::Arrival {
             // Ares 3.0 1004C530 (hook 0x739F21): a small visceroid arriving
             // on the one it seeks merges into it and ends here.
-            if ares && self.ares_visceroid_merge(id, rules, effects) {
+            if ares
+                && ares_visceroid_merge(
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.house_alliances,
+                    &mut self.houses,
+                    self.resolved_terrain.as_ref(),
+                    id,
+                    rules,
+                )
+            {
+                self.apply_call_follow_ups(rules, effects);
                 return;
             }
             // 0x00739F21..0x00739F59 come first: a `PoweredUnit=` type whose
@@ -956,7 +968,7 @@ fn unit_per_cell_overlay_crush(
 impl Simulation {
     /// Unit739EC0's tethered arrival chapter73A7D2..73ABD0, before its
     /// Ready/Commence checkpoint. A computer House's unit from a war factory
-    /// takes its post ([`Self::unit_factory_post`]); the other continuation
+    /// takes its post ([`unit_factory_post`]); the other continuation
     /// calls the existing archive destination, FootStop4DF0D0 and
     /// UnitScatter743A50 owners. Every arm ends in the building Scatter tail
     /// ([`Self::unit_per_cell_building_scatter`]).
@@ -1150,7 +1162,28 @@ impl Simulation {
                 return;
             };
             if !human && contact.is_some_and(|contact| self.is_weapons_factory(contact, rules)) {
-                self.unit_factory_post(id, unit.owner(), rules, effects);
+                let owner = unit.owner();
+                unit_factory_post(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &mut self.scenario_rng,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    self.path_grid.as_deref(),
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    self.session.binary_frame(),
+                    id,
+                    owner,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
             } else if let Some(archive) = unit.archive_target().filter(|archive| {
                 Some(*archive) != nav_com.map(crate::sim::combat::TargetKind::from)
             }) {
@@ -1197,7 +1230,7 @@ impl Simulation {
 /// (NULL, 1, 0), so this call, with no-kidding set, only retries when that
 /// one set no NavCom. The Scatter is the clearance's last act: left for
 /// its caller ([`crate::sim::world::CallFollowUp::Scatter`]), which makes
-/// it right after this returns.
+/// it when its call returns.
 fn unit_per_cell_building_scatter(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
@@ -1224,92 +1257,107 @@ fn unit_per_cell_building_scatter(
     }
 }
 
-impl Simulation {
-    /// `0x0073AA0D..0x0073AA9C`: a computer House's unit cleared by its war
-    /// factory takes a post near its base, House500200 (`0x0073AA19`,
-    /// [`Self::house_return_cell`], two Scenario draws). The post queues Move
-    /// (`0x0073AA48`), becomes the destination (vt+0x480, `0x0073AA65`), the
-    /// mission Commences (vt+0x1EC, `0x0073AA70`), the post is archived
-    /// (`0x0070C610`, `0x0073AA88`) and AreaGuard is queued (`0x0073AA96`).
-    /// With no post (the packed zero Cell at `0x00B1CFB8`, which only the
-    /// static initializer `0x00735320` writes) the archive clears
-    /// (`0x0073AB43`).
-    ///
-    /// A product reaches this on the factory's Move with nothing queued, so
-    /// the Queue and Commence of Move change nothing. The Ready/Commence that
-    /// follows (`0x0073ACC2`, `0x0073ACD1`) then commences AreaGuard at once:
-    /// Drive emptied HeadTo before this arrival call (`0x004B21ED..
-    /// 0x004B2204`) and Move_To writes only the destination, so the unit is
-    /// not moving (native trace: `spatial_oracle/anytown_damage/
-    /// unit_unlimbo.json`, `factory_unload_rows[0]`, Ready 1 at `0x0073ACC2`).
-    /// Whether a Hover or Jumpjet product is moving at its arrival call is
-    /// not established; if it is, Is_Ready_To_Commence's moving defer
-    /// (`0x007442C2..0x00744327`) holds the AreaGuard until it stops.
-    fn unit_factory_post(
-        &mut self,
-        id: u64,
-        owner: crate::sim::intern::InternedId,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(post) = house_return_cell(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.terrain_objects,
-            &mut self.scenario_rng,
-            &self.houses,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            self.session.binary_frame(),
-            owner,
-            id,
-        ) else {
-            if let Some(unit) = self.substrate.entities.get_mut(id) {
-                unit.set_archive_target(None);
-            }
-            return;
-        };
-        let now = self.session.binary_frame();
-        let readiness = LiveReadyInputProvider { rules };
-        let _ = mission_queue_exact(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.interner,
-            &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            id,
-            MissionId::from_known(MissionType::Move),
-            0,
-            now,
-            &readiness,
-        );
-        let _ =
-            self.set_unit_destination(id, NavTargetRef::cell(post.0, post.1), rules, true, effects);
-        let _ = self.substrate.mission_commence_exact(id, now);
-        if let Some(unit) = self.substrate.entities.get_mut(id) {
-            unit.set_archive_target(Some(crate::sim::combat::TargetKind::Cell(post.0, post.1)));
+/// `0x0073AA0D..0x0073AA9C`: a computer House's unit cleared by its war
+/// factory takes a post near its base, House500200 (`0x0073AA19`,
+/// [`house_return_cell`], two Scenario draws). The post queues Move
+/// (`0x0073AA48`), becomes the destination (vt+0x480, `0x0073AA65`), the
+/// mission Commences (vt+0x1EC, `0x0073AA70`), the post is archived
+/// (`0x0070C610`, `0x0073AA88`) and AreaGuard is queued (`0x0073AA96`).
+/// With no post (the packed zero Cell at `0x00B1CFB8`, which only the
+/// static initializer `0x00735320` writes) the archive clears
+/// (`0x0073AB43`). The destination, Commence, archive and AreaGuard
+/// queue are left for the caller in that order
+/// ([`crate::sim::world::CallFollowUp::UnitDestination`],
+/// [`crate::sim::world::CallFollowUp::Commence`],
+/// [`crate::sim::world::CallFollowUp::ArchiveTarget`],
+/// [`crate::sim::world::CallFollowUp::QueueMission`]), which makes them
+/// when its call returns.
+///
+/// A product reaches this on the factory's Move with nothing queued, so
+/// the Queue and Commence of Move change nothing. The Ready/Commence that
+/// follows (`0x0073ACC2`, `0x0073ACD1`) then commences AreaGuard at once:
+/// Drive emptied HeadTo before this arrival call (`0x004B21ED..
+/// 0x004B2204`) and Move_To writes only the destination, so the unit is
+/// not moving (native trace: `spatial_oracle/anytown_damage/
+/// unit_unlimbo.json`, `factory_unload_rows[0]`, Ready 1 at `0x0073ACC2`).
+/// Whether a Hover or Jumpjet product is moving at its arrival call is
+/// not established; if it is, Is_Ready_To_Commence's moving defer
+/// (`0x007442C2..0x00744327`) holds the AreaGuard until it stops.
+fn unit_factory_post(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    rng: &mut SimRng,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    owner: crate::sim::intern::InternedId,
+    rules: &RuleSet,
+) {
+    let Some(post) = house_return_cell(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        &*entities,
+        terrain_objects,
+        &mut *rng,
+        houses,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        binary_frame,
+        owner,
+        id,
+    ) else {
+        if let Some(unit) = entities.get_mut(id) {
+            unit.set_archive_target(None);
         }
-        let _ = mission_queue_exact(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.interner,
-            &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            id,
-            MissionId::from_known(MissionType::AreaGuard),
-            0,
-            now,
-            &readiness,
-        );
-    }
+        return;
+    };
+    let now = binary_frame;
+    let readiness = LiveReadyInputProvider { rules };
+    let _ = mission_queue_exact(
+        occupancy,
+        &mut *entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
+        id,
+        MissionId::from_known(MissionType::Move),
+        0,
+        now,
+        &readiness,
+    );
+    call_follow_ups.push(crate::sim::world::CallFollowUp::UnitDestination {
+        id,
+        target: NavTargetRef::cell(post.0, post.1),
+        clear_queue: true,
+    });
+    call_follow_ups.push(crate::sim::world::CallFollowUp::Commence { id });
+    call_follow_ups.push(crate::sim::world::CallFollowUp::ArchiveTarget {
+        id,
+        target: Some(crate::sim::combat::TargetKind::Cell(post.0, post.1)),
+    });
+    call_follow_ups.push(crate::sim::world::CallFollowUp::QueueMission {
+        id,
+        mission: MissionType::AreaGuard,
+        commence: false,
+    });
+}
 
+impl Simulation {
     /// `InfantryClass::Per_Cell_Process @ 0x00519630`: for reason 2 its
     /// occupier arm (`0x00519675..0x00519739`,
     /// [`Self::infantry_per_cell_occupy`]), building receiver (an Engineer's,
@@ -1319,7 +1367,7 @@ impl Simulation {
     /// arm (`0x0051A667..0x0051A7F2`), tethered
     /// radio8 release and full-cell scatter (`0x0051A7F8..0x0051A886`), the
     /// idle entry and Commence (`0x0051A88B..0x0051A8C5`,
-    /// [`Self::infantry_per_cell_idle_commence`]), then the Foot body for a
+    /// [`infantry_per_cell_idle_commence`]), then the Foot body for a
     /// live owner (`0x0051A9EB` tests only IsAlive, `+0x90`). Each arm asks
     /// for its own missions, so their order among themselves is native.
     ///
@@ -1499,7 +1547,13 @@ impl Simulation {
                 }
             }
             if reason == PerCellReason::Arrival {
-                self.infantry_per_cell_idle_commence(id, rules, registry, effects);
+                infantry_per_cell_idle_commence(
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    self.session.binary_frame(),
+                    id,
+                );
+                self.apply_call_follow_ups(rules, effects);
             }
             // 0x0051A8CB..0x0051A925: ReReveal, UpdateReveal and the
             // current-XYZ/cached-radius+3 Map567DA0 border, before the water
@@ -1574,7 +1628,7 @@ impl Simulation {
 /// is tethered until its first arrival, so the third man reaching a door
 /// cell clears it. Each admitted infantryman takes his own Scenario draw
 /// in Scatter's null arm. The Scatters are left for the caller, which
-/// makes them right after this returns.
+/// makes them when its call returns.
 fn infantry_full_cell_scatter(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
@@ -1621,34 +1675,35 @@ fn infantry_full_cell_scatter(
     );
 }
 
-impl Simulation {
-    /// `0x0051A88B..0x0051A8C5`, for every arrival that reaches it: with no
-    /// queued mission (`+0xB4`), NavCom, Target or radio contact
-    /// (`RadioClass::In_Radio_Contact @ 0x0065AE30`), `Enter_Idle_Mode(0, 1)`
-    /// ([`Self::infantry_enter_idle_mode`], whose second argument only gates
-    /// the Formation arm); then `MissionClass::Commence @ 0x005B3570`
-    /// (vt+0x1EC) with no Ready_To_Commence, so whatever is queued becomes
-    /// current at the arrival, before the next AI's Ready check
-    /// (`0x0051BC51`).
-    fn infantry_per_cell_idle_commence(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let idle = entity.mission.queued() == MissionId::NONE
-            && entity.navigation.nav_com().is_none()
-            && entity.attack_target.target().is_none()
-            && entity.seldom.radio_contacts.is_empty();
-        if idle {
-            self.infantry_enter_idle_mode(id, rules, registry, effects);
-        }
-        let now = self.session.binary_frame();
-        let _ = self.substrate.mission_commence_exact(id, now);
+/// `0x0051A88B..0x0051A8C5`, for every arrival that reaches it: with no
+/// queued mission (`+0xB4`), NavCom, Target or radio contact
+/// (`RadioClass::In_Radio_Contact @ 0x0065AE30`), `Enter_Idle_Mode(0, 1)`
+/// ([`Simulation::infantry_enter_idle_mode`], whose second argument only
+/// gates the Formation arm); then `MissionClass::Commence @ 0x005B3570`
+/// (vt+0x1EC) with no Ready_To_Commence, so whatever is queued becomes
+/// current at the arrival, before the next AI's Ready check
+/// (`0x0051BC51`). An idle entry is left for the caller with the Commence
+/// behind it ([`crate::sim::world::CallFollowUp::Idle`],
+/// [`crate::sim::world::CallFollowUp::Commence`]), which makes them when its
+/// call returns; without one, the Commence is made here.
+fn infantry_per_cell_idle_commence(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    binary_frame: u32,
+    id: u64,
+) {
+    let Some(entity) = entities.get_mut(id) else {
+        return;
+    };
+    let idle = entity.mission.queued() == MissionId::NONE
+        && entity.navigation.nav_com().is_none()
+        && entity.attack_target.target().is_none()
+        && entity.seldom.radio_contacts.is_empty();
+    if idle {
+        call_follow_ups.idle(id);
+        call_follow_ups.push(crate::sim::world::CallFollowUp::Commence { id });
+    } else {
+        let _ = crate::sim::mission::authority::commence_entity_mission(entity, binary_frame);
     }
 }
 
@@ -2492,8 +2547,16 @@ impl Simulation {
         //Deselect arm is live, its cloak-field arm dormant without a
         //CloakGenerator field.
         crate::sim::world::techno_ai_cloak::sensor_reevaluate_stock_cloak(
-            self, id, rules, registry,
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_outputs,
+            &self.houses,
+            id,
+            registry,
         );
+        self.apply_call_follow_ups(rules, effects);
         //6F5100..6F5115: attached Tag, actor=this, zero cell/source. This
         //follows earlier cell/line callbacks and precedes playfield promotion.
         self.dispatch_object_tag_event(

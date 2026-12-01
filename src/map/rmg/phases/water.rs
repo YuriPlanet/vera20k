@@ -672,6 +672,7 @@ mod tests {
         assert!(wx.to_f64() > 1.2 && wy.to_f64() == 1.0);
     }
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn shorelines_are_grassed() {
         let (grid, identity) = run_water(1, 77);
         let (_, _, green, shore) = census(&grid, &identity);
@@ -782,6 +783,7 @@ mod tests {
     /// still carve land back out. Without this, skipping the prefill for 3 and 4
     /// could be over-applied and go unnoticed.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn sea_shaped_types_are_still_flooded_and_carved() {
         for map_type in [0, 1, 2] {
             let (grid, identity) = run_water_with(map_type, 4242, 50);
@@ -893,6 +895,7 @@ mod tests {
     /// The other direction, so the guard above cannot be satisfied by a stage
     /// that stopped drawing for everyone.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn sea_shaped_types_still_consume_draws() {
         for map_type in [0, 1, 2] {
             let mut used = water_stage_rng_after(map_type, 4242, 50);

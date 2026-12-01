@@ -1674,6 +1674,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn rejected_radar_frame_preserves_the_last_picture_and_motion_reference() {
         let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;

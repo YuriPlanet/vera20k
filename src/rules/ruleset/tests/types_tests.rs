@@ -864,6 +864,7 @@ fn merge_art_propagates_add_remove_occupy() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_discharge_retail_gi_binding_retains_independent_zero_defaults() {
     let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/infantry_discharge_rules.json",

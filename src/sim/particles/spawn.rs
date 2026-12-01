@@ -18,6 +18,7 @@ use crate::rules::particle_system_type::{ParticleSystemBehavesLike, ParticleSyst
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::EffectAnims;
 use crate::sim::anim_class::effect_anims_presented;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::NativeUniqueIdCursor;
@@ -29,6 +30,7 @@ use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::display_layers::DisplayLayers;
@@ -1195,27 +1197,28 @@ pub(crate) fn construct_natural_particle_system(
     }
 }
 
-impl Simulation {
-    /// UpdateCloak's fade-out end (`0x00454E7F..0x00454E9E`): a set `+0x30C`
-    /// system is deleted at once through its vt+0x20 with 1, and the link is
-    /// cleared.
-    pub(crate) fn delete_natural_particle_system(
-        &mut self,
-        building_id: u64,
-        context: crate::sim::world::UninitContext<'_>,
-    ) {
-        let Some(system) = self
-            .substrate
-            .entities
-            .get(building_id)
-            .and_then(|entity| entity.building.natural_particle_system.system())
-        else {
-            return;
-        };
-        self.delete_particle_system_now(system, context);
-        if let Some(entity) = self.substrate.entities.get_mut(building_id) {
-            entity.building.natural_particle_system.forget();
-        }
+/// UpdateCloak's fade-out end (`0x00454E7F..0x00454E9E`): a set `+0x30C`
+/// system is deleted at once through its vt+0x20 with 1, and the link is
+/// cleared. The delete is left for the world caller
+/// ([`Teardown::DeleteParticleSystem`](crate::sim::world::Teardown::DeleteParticleSystem)),
+/// which applies it when the cloak step returns; nothing in between reads
+/// the system.
+pub(crate) fn delete_natural_particle_system(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    building_id: u64,
+) {
+    let Some(system) = entities
+        .get(building_id)
+        .and_then(|entity| entity.building.natural_particle_system.system())
+    else {
+        return;
+    };
+    call_follow_ups.push(crate::sim::world::CallFollowUp::Teardown(
+        crate::sim::world::Teardown::DeleteParticleSystem { id: system },
+    ));
+    if let Some(entity) = entities.get_mut(building_id) {
+        entity.building.natural_particle_system.forget();
     }
 }
 

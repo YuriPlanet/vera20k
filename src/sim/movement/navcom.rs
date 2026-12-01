@@ -1082,8 +1082,8 @@ impl crate::sim::world::Simulation {
 /// admitted one lets go of any object it holds aloft (`0x004D9509`,
 /// [`crate::sim::world::Simulation::release_locomotor`]) before NavCom is
 /// written: this leaves the release as its last act
-/// ([`CallFollowUp::ReleaseLift`]), which the world caller makes right after
-/// this returns. Class
+/// ([`CallFollowUp::ReleaseLift`]), which the world caller makes when its
+/// call returns. Class
 /// preprocessing precedes this call; publication, locomotor dispatch and
 /// accepted timers follow it. Retained-particle cleanup still requires
 /// its missing native owner and is not implied here.
@@ -1106,8 +1106,8 @@ pub(crate) fn begin_foot_destination(
         return false;
     }
     // The release is the admission's last act: left for the world caller
-    // ([`CallFollowUp::ReleaseLift`]), which makes it right after this
-    // returns, before it writes NavCom.
+    // ([`CallFollowUp::ReleaseLift`]), which makes it when its
+    // call returns, before it writes NavCom.
     if nonnull && holds {
         call_follow_ups.push(CallFollowUp::ReleaseLift { id });
     }

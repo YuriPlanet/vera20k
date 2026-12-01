@@ -291,6 +291,7 @@ fn growth_refreezes_ice_water_each_time_its_timer_runs_out() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ice_lake_grizzly_cracks_the_crossing_and_rhino_sinks() {
     use crate::headless_scenario::{battle_session, load_session};
     use crate::sim::command::Command;

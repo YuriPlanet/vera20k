@@ -466,6 +466,7 @@ fn a_type_ambient_sound_plays_every_visit_and_limbo_hard_stops_it() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
     use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
     use crate::rules::retail_ini_fixture::retail_ini;

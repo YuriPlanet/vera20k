@@ -462,7 +462,7 @@ impl Simulation {
 ///   building flashes for half of [`RuleSet::c4_delay_frames`] (integer
 ///   halving, vt+0x148) and its C4Timer starts for the whole, then its
 ///   Tag hears event 1 with the infantryman as actor, left for the
-///   caller to raise right after this returns. Answers true: the caller
+///   caller to raise when its call returns. Answers true: the caller
 ///   consumes the infantryman (`0x0051A010`).
 ///
 /// Answering false, it has rearmed ([`Self::rearm_c4_planter`]) and the

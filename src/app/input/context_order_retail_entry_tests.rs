@@ -135,6 +135,7 @@ fn eaten(entity_id: u64, grinder: u64) -> Command {
 /// Enter row, and the click sends each mission Eaten; both walk in and are
 /// ground for a refund.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_players_vehicle_and_rifleman_grind_at_their_own_grinder() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
@@ -452,6 +453,7 @@ fn a_crazy_ivan_bombs_the_players_grinder_rather_than_entering() {
 /// up, Shift's cancel aside, and the click sends him in as mission Eaten;
 /// he is ground there. With the key down he bombs it, as in stock.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_ares_crazy_ivan_walks_into_an_allied_grinder_unless_ctrl_is_held() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
@@ -551,10 +553,14 @@ pub(super) fn retail() -> Option<(
     crate::rules::overlay_types::OverlayTypeRegistry,
 )> {
     let retail = crate::rules::retail_ini_fixture::retail_battle_rules()?;
-    let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(
-        &retail.processed_rules,
-        Some(&retail.fixed_art),
-    );
+    // Hills' processed Rules and fixed art are the same for every caller, so
+    // the registry read from them is built once per test process.
+    let registry = crate::test_fixture::once_per_process("Hills overlay types", || {
+        Some(crate::rules::overlay_types::OverlayTypeRegistry::from_ini(
+            &retail.processed_rules,
+            Some(&retail.fixed_art),
+        ))
+    })?;
     Some((retail, registry))
 }
 
@@ -702,6 +708,7 @@ fn a_full_health_tank_is_sent_to_the_depot_and_turned_away() {
 /// A damaged Grizzly's click over the player's depot sends the same Enter,
 /// and the depot's production docking and Repair mission mend it.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_damaged_tank_sent_to_the_depot_is_repaired() {
     let Some((retail, registry)) = retail() else {
         return;
@@ -750,6 +757,7 @@ fn a_damaged_tank_sent_to_the_depot_is_repaired() {
 /// Issue2235's actual pointer overlap, through normal retail flight, shared
 /// picking, cursor/action dispatch and the production bunker install loop.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn screen_overlap_with_hovering_rocketeer_keeps_bunker_enter_action() {
     let Some((retail, registry)) = retail() else {
         return;
@@ -853,6 +861,7 @@ fn screen_overlap_with_hovering_rocketeer_keeps_bunker_enter_action() {
 /// asks every receiver. Once one is installed, the bunker's CAN_LOAD
 /// (`0x0043C506..0x0043C541`) refuses the other: no Enter row, no order.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn every_tank_is_sent_into_an_empty_bunker_until_one_is_installed() {
     let Some((retail, registry)) = retail() else {
         return;

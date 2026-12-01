@@ -536,8 +536,8 @@ impl Simulation {
     /// ObjectClass::Select and the tag event ([`Self::object_select`]),
     /// left for the world caller with the rest of the Select after it
     /// ([`crate::sim::world::CallFollowUp::SelectTail`]), which reads what the
-    /// event's actions changed: so the caller applies both right after this
-    /// returns. The rest is, for a human player's
+    /// event's actions changed: so the caller applies both when its
+    /// call returns. The rest is, for a human player's
     /// or passive house's object while the selection-voice latch
     /// `0x00822CF2` is set (`0x006FBFE9..0x006FC018`), VoiceSelect (vt+0x360)
     /// through [`Self::selection_voice_request`]; last, the planning-node add
@@ -572,8 +572,8 @@ impl Simulation {
 /// ObjectClass::Select and the tag event ([`Self::object_select`]),
 /// left for the world caller with the rest of the Select after it
 /// ([`crate::sim::world::CallFollowUp::SelectTail`]), which reads what the
-/// event's actions changed: so the caller applies both right after this
-/// returns. The rest is, for a human player's
+/// event's actions changed: so the caller applies both when its
+/// call returns. The rest is, for a human player's
 /// or passive house's object while the selection-voice latch
 /// `0x00822CF2` is set (`0x006FBFE9..0x006FC018`), VoiceSelect (vt+0x360)
 /// through [`Self::selection_voice_request`]; last, the planning-node add

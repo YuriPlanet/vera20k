@@ -31,6 +31,7 @@ use crate::sim::world::AlphaShapes;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::cell_objects;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::logic_objects::retire_particle;
 use crate::sim::world::particle_rng;
 use crate::sim::world::{Simulation, UninitContext};
 use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF32Bits, adjust_for_z_standard};
@@ -175,7 +176,16 @@ pub(super) fn tick_system(
             }
             // A web's hits run in this system's frame, as Gas's do.
             ParticleBehavesLike::Web => {
-                super::web::tick_particle(&mut p, sim, rules, context.reborrow());
+                super::web::tick_particle(
+                    &mut p,
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &mut sim.interner,
+                    &sim.terrain_objects,
+                    rules,
+                );
+                sim.apply_call_follow_ups(rules, context.effects());
                 super::system_ai::finish_lifetime(&mut p);
             }
             _ => super::system_ai::tick_particle(&mut p, sim, rules, owner_house, owner_entity),
@@ -234,7 +244,12 @@ pub(super) fn tick_system(
             .get_mut(system)
             .and_then(|sys| sys.remove_expired_child(p.stable_id()));
         if let Some(parent) = parent {
-            sim.retire_particle(parent, rules);
+            retire_particle(
+                &mut sim.substrate.call_follow_ups,
+                &mut sim.substrate.particle_systems,
+                parent,
+            );
+            sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         }
     }
 }

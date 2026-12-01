@@ -227,7 +227,7 @@ impl SlaveNode {
 /// `SlaveManagerClass`, held by its master (Techno+0x2D8). Its owner (`+0x24`)
 /// is the entity holding it; FreeSlaves takes it off the master, which stands
 /// for the owner's release (`0x006B0C67`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SlaveManager {
     /// `+0x28`: the `Enslaves=` type.
     slave_type: InternedId,
@@ -243,6 +243,24 @@ pub struct SlaveManager {
     state: ManagerState,
     /// `+0x60`: the frame stamp the unit-owner states keep.
     frame: i32,
+}
+
+// `clone_from` keeps the target's node buffer: an AI pass restarts the AI
+// timer and steps every node, and the entity cache copy
+// (`ObjectSubstrate::update_slave_manager`) follows each of those writes.
+impl Clone for SlaveManager {
+    fn clone(&self) -> Self {
+        Self {
+            nodes: self.nodes.clone(),
+            ..*self
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        let mut nodes = std::mem::take(&mut self.nodes);
+        nodes.clone_from(&source.nodes);
+        *self = Self { nodes, ..*source };
+    }
 }
 
 impl SlaveManager {
@@ -720,6 +738,7 @@ impl Simulation {
                     return Ok(());
                 };
                 self.slave_returning_step(master, slave, node, rules, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             SlaveState::Reloading => {
                 if !node.timer.expired(now) {
@@ -746,6 +765,7 @@ impl Simulation {
             SlaveState::Dead => {
                 if node.timer.expired(now) {
                     self.regrow_slave(master, node, rules, frame_effects);
+                    self.apply_call_follow_ups(rules, frame_effects);
                 }
             }
         }
@@ -809,8 +829,10 @@ impl Simulation {
                 master,
                 rules,
             );
+            // Sim-scale deviation (notes wait for the world caller): the
+            // Limbo (0x006AFBCC on) applies after the node's Reloading state
+            // and timer, which only the manager reads.
             limbo_slave(&mut self.substrate.call_follow_ups, slave);
-            self.apply_call_follow_ups(rules, frame_effects);
             let reload = self
                 .substrate
                 .slave_manager(master)
@@ -1000,7 +1022,8 @@ impl Simulation {
                 // 0x006B020F..0x006B022A: a Slave Miner recalls its idle
                 // slaves and hunts.
                 if unit {
-                    self.reset_live_slaves(master, rules, frame_effects);
+                    reset_live_slaves(&mut self.substrate, master);
+                    self.apply_call_follow_ups(rules, frame_effects);
                     self.substrate
                         .set_manager_state(master, ManagerState::Scanning, i32::MAX);
                 }
@@ -1171,34 +1194,34 @@ impl Simulation {
         self.substrate
             .queue_slave_mission(master, MissionType::Move);
     }
+}
 
-    /// Every live node's slave (not state 6, not empty), last first, reset
-    /// to Guard (`vt+0x3D0`, `TechnoClass::ResetOrdersToGuard`): the loop
-    /// 0x006B0490, 0x006B0C80, 0x006B0CC0, 0x006B0D10 and
-    /// HandleReturnedSlaves each run.
-    pub(crate) fn reset_live_slaves(
-        &mut self,
-        master: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let slaves: Vec<u64> =
-            self.substrate
-                .slave_manager(master)
-                .map_or_else(Vec::new, |manager| {
-                    manager
-                        .nodes
-                        .iter()
-                        .rev()
-                        .filter(|node| node.state != SlaveState::Dead)
-                        .filter_map(|node| node.slave)
-                        .collect()
-                });
-        for slave in slaves {
-            self.reset_orders_to_guard(slave, rules, frame_effects);
-        }
+/// Every live node's slave (not state 6, not empty), last first, reset
+/// to Guard (`vt+0x3D0`, `TechnoClass::ResetOrdersToGuard`): the loop
+/// 0x006B0490, 0x006B0C80, 0x006B0CC0, 0x006B0D10 and
+/// HandleReturnedSlaves each run. Each reset is a Guard note for the
+/// world caller ([`CallFollowUp::GuardOrders`]), in the loop's order: the
+/// slaves are listed before the first reset, and nothing follows the last.
+pub(crate) fn reset_live_slaves(substrate: &mut ObjectSubstrate, master: u64) {
+    let slaves: Vec<u64> = substrate
+        .slave_manager(master)
+        .map_or_else(Vec::new, |manager| {
+            manager
+                .nodes
+                .iter()
+                .rev()
+                .filter(|node| node.state != SlaveState::Dead)
+                .filter_map(|node| node.slave)
+                .collect()
+        });
+    for slave in slaves {
+        substrate
+            .call_follow_ups
+            .push(CallFollowUp::GuardOrders { id: slave });
     }
+}
 
+impl Simulation {
     /// `SlaveManagerClass::ShouldRecallSlaves @ 0x006B1020`: an idle manager
     /// (state 0) sends its owner out when the owner's house is not human
     /// (`House+0x1EC`), when the owner stands on Tiberium land (its cell's
@@ -1279,8 +1302,8 @@ pub(crate) fn begin_slave_hunt(substrate: &mut ObjectSubstrate, master: u64) {
     }
     substrate.set_manager_state(master, ManagerState::Scanning, i32::MAX);
     // The reset is this state change's last act: left for the world
-    // caller ([`CallFollowUp::ResetSlaves`]), which makes it right after
-    // this returns.
+    // caller ([`CallFollowUp::ResetSlaves`]), which makes it when its
+    // call returns.
     substrate
         .call_follow_ups
         .push(CallFollowUp::ResetSlaves { master });
@@ -1397,7 +1420,8 @@ impl Simulation {
                     self.substrate
                         .set_manager_state(master, ManagerState::Travelling, i32::MAX);
                 }
-                self.reset_live_slaves(master, rules, frame_effects);
+                reset_live_slaves(&mut self.substrate, master);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
         }
     }
@@ -1500,12 +1524,13 @@ impl Simulation {
         mission: MissionType,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<Option<i32>, TiberiumImageError> {
         let Some(entity) = self.substrate.entities.get(id) else {
             return Ok(None);
         };
-        if self.substrate.slave_manager(id).is_none() {
+        // The entity's cache mirrors the manager's record; asking the
+        // record would look a manager-less Unit up again on every Guard.
+        if entity.slave_manager().is_none() {
             return Ok(None);
         }
         let started = entity.mission.mission_start_frame() as i32;
@@ -1528,7 +1553,10 @@ impl Simulation {
             return Ok(None);
         }
         begin_slave_hunt(&mut self.substrate, id);
-        self.apply_call_follow_ups(rules, frame_effects);
+        // Sim-scale deviation (notes wait for the world caller): the slaves'
+        // Guard resets apply after the master's epilogue draw; a slave whose null
+        // destination draws (a Jumpjet stop's failed search, mods only) takes its
+        // draw after the master's.
         Ok(Some(Self::mission_rate_epilogue_for(
             &mut self.scenario_rng,
             &self.substrate,
@@ -1754,7 +1782,7 @@ impl Simulation {
 
 /// The slave's Limbo (`vt+0xD4`, `InfantryClass::Limbo @ 0x0051DF10`).
 /// Left for the world caller ([`CallFollowUp::Limbo`]), which makes it
-/// right after this returns.
+/// when its call returns.
 fn limbo_slave(call_follow_ups: &mut CallFollowUps, slave: u64) {
     call_follow_ups.push(CallFollowUp::Limbo { id: slave });
 }
@@ -1801,8 +1829,10 @@ impl Simulation {
         let Some(slave) = slave else {
             return;
         };
+        // Sim-scale deviation (notes wait for the world caller): the new
+        // slave's Limbo (0x006AF650) applies after its SlaveOwner and the
+        // node's state are written.
         limbo_slave(&mut self.substrate.call_follow_ups, slave);
-        self.apply_call_follow_ups(rules, frame_effects);
         if let Some(entity) = self.substrate.entities.get_mut(slave) {
             entity.seldom.slave.owner = Some(master);
         }
@@ -2172,6 +2202,7 @@ impl Simulation {
             };
             self.change_owner_with_rules(slave, new_house, rules, registry, frame_effects);
             self.reset_orders_to_guard(slave, rules, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
             infantry_cheer(
                 self.playfield_bounds(),
                 self.playfield_size_height(),
@@ -2367,9 +2398,23 @@ impl crate::sim::world::ObjectSubstrate {
             self.import_slave_manager_cache(master);
         }
         update(self.slave_managers.records.get_mut(&master)?);
-        let manager = self.slave_managers.records.get(&master)?.clone();
-        if let Some(entity) = self.entities.get_mut(master) {
-            entity.install_slave_manager(Box::new(manager));
+        let manager = self.slave_managers.records.get(&master)?;
+        if self
+            .entities
+            .get(master)
+            .and_then(|entity| entity.slave_manager())
+            == Some(manager)
+        {
+            return Some(());
+        }
+        if let Some(cached) = self
+            .entities
+            .get_mut(master)
+            .and_then(|entity| entity.slave_manager_mut())
+        {
+            cached.clone_from(manager);
+        } else if let Some(entity) = self.entities.get_mut(master) {
+            entity.install_slave_manager(Box::new(manager.clone()));
         }
         Some(())
     }
@@ -2652,6 +2697,60 @@ mod tests {
                 .get(master)
                 .and_then(|entity| entity.slave_manager())
                 .is_none()
+        );
+    }
+
+    /// An AI pass restarts the AI timer and steps every node, and the entity
+    /// cache copy follows each of those writes; it writes into the cached
+    /// node buffer.
+    #[test]
+    fn a_manager_write_copies_into_the_cached_node_buffer() {
+        let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
+        let master = sim
+            .construct_object_limbo_at_height(
+                "ENGINEER",
+                "Americans",
+                15,
+                15,
+                0,
+                0,
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .unwrap();
+        let slave_type = sim.interner.intern("ENGINEER");
+        sim.substrate.install_slave_manager_record(
+            master,
+            SlaveManager::new(slave_type, [None, None], 10, 20, 30),
+        );
+        let cached_nodes = |sim: &crate::sim::world::Simulation| {
+            sim.substrate
+                .entities
+                .get(master)
+                .and_then(|entity| entity.slave_manager())
+                .expect("derived cache")
+                .nodes
+                .as_ptr()
+        };
+        let before = cached_nodes(&sim);
+
+        sim.substrate
+            .update_slave_manager(master, |manager| manager.ai_timer.start(40, 10));
+
+        let cached = sim
+            .substrate
+            .entities
+            .get(master)
+            .and_then(|entity| entity.slave_manager());
+        assert_eq!(
+            cached.map(|manager| manager.ai_timer),
+            Some(CdTimer::started(40, 10))
+        );
+        assert_eq!(sim.substrate.slave_manager(master), cached);
+        assert_eq!(
+            cached_nodes(&sim),
+            before,
+            "the copy reuses the node buffer"
         );
     }
 }

@@ -55,6 +55,7 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
@@ -62,6 +63,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::logic_objects::destroy_unfired_projectile;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::lifecycle::unmark_entity_remove;
 use crate::sim::world::sim_map_services::map_cell_in_bounds;
@@ -694,7 +696,14 @@ impl Simulation {
                 );
                 // Release7462E2/74637A destroys this Bullet before the next
                 // constructor, including its common pointer-expiry broadcast.
-                self.destroy_unfired_projectile(bullet_id, rules, effects);
+                destroy_unfired_projectile(
+                    &self.substrate.display,
+                    &mut self.substrate.call_follow_ups,
+                    &mut self.substrate.pending_delete,
+                    &self.projectiles,
+                    bullet_id,
+                );
+                self.apply_call_follow_ups(rules, effects);
             }
         }
         if self.substrate.entities.contains(id) {
@@ -1009,7 +1018,18 @@ impl Simulation {
             };
             // `0x00707CE0`: `TeamClass::Remove_Member` (in limbo, so no idle
             // order).
-            self.leave_team(passenger, false, context.rules(), context.effects());
+            leave_team(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                passenger,
+                false,
+            );
+            self.apply_call_follow_ups(context.rules(), context.effects());
             if let Some(entity) = self.substrate.entities.get_mut(passenger)
                 && entity.passenger_role().inside_transport_id() == Some(transport)
             {

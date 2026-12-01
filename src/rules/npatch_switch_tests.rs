@@ -194,6 +194,7 @@ fn a_save_restores_the_launch_setting() {
 /// A retail skirmish map holds no key that only an NPatch reader reads, so the
 /// switch stays off where Ares stays off.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_data_keeps_npatch_off() {
     use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
     use crate::rules::retail_ini_fixture::{retail_assets, retail_rules_owner};

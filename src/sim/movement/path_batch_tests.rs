@@ -7,6 +7,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::components::NavTargetRef;
 use crate::sim::movement::FacingClass;
 use crate::sim::movement::foot_path::astar_code2_chain;
+use crate::sim::movement::foot_path::find_path_goal_for_answer;
 use crate::sim::movement::foot_path::find_path_redirect;
 use crate::sim::movement::foot_path::find_path_target_answer;
 use crate::sim::movement::foot_path::foot_core_search;
@@ -434,6 +435,7 @@ fn a_left_out_code2_repath_keeps_its_urgency() {
 /// it waits, and once the pass answers it, its own ladder (Drive's, then
 /// Walk's) takes the answer, searched at the urgency 1 it first asked at.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_ladder_left_out_past_its_blockage_timer_takes_its_first_urgency() {
     let rules = rules();
     let delay = rules.general.blockage_path_delay_ticks;
@@ -645,13 +647,30 @@ fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
     // An earlier miss left the Dummy at another cell.
     let dummy = sim.resolved_terrain.as_ref().unwrap().shared_cell_dummy();
     dummy.stamp_coord(5, 6);
-    let goal = sim.find_path_goal_for_answer(
+    let goal = find_path_goal_for_answer(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
         tank,
         request.destination,
         7,
         &rules,
-        &mut FrameEffects::default(),
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     let moving_to = sim
         .substrate
         .entities
@@ -850,6 +869,7 @@ fn a_waiting_no_queue_request_routes_as_find_path_would() {
 /// timer run out, so it asks again the next frame, and its code-2 ladder
 /// (Drive's, then Walk's) waits and uses the answer.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_waiting_ladder_uses_its_answer_the_next_frame() {
     let rules = rules();
     for follower in ["TANK", "E1"] {
@@ -1796,6 +1816,7 @@ fn a_repath_past_the_budget_stops_or_does_not_start() {
 /// expansions than the limit, is answered with that route. In a turn of one
 /// more, the limit stops the first ones, which fill the urgency-2 budget.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn only_a_turn_of_several_urgent_repaths_stops_at_the_limit() {
     let fill = REPATH_STEPS_PER_PASS[0] / URGENT_SEARCH_STEPS;
     assert_eq!(fill * URGENT_SEARCH_STEPS, REPATH_STEPS_PER_PASS[0]);
@@ -1823,6 +1844,7 @@ fn only_a_turn_of_several_urgent_repaths_stops_at_the_limit() {
 /// ladder asks urgency 1 for BlockagePathDelay frames, then urgency 2 again.
 /// The re-paths the budget left out keep their Foots' timers.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_stopped_urgent_repath_starts_its_blockage_timer_again() {
     let rules = rules();
     let delay = rules.general.blockage_path_delay_ticks;

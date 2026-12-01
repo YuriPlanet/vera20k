@@ -2166,7 +2166,7 @@ pub(super) fn deactivate_ares_handler(
 /// trigger event 77 (fired near a waypoint, source the Super and its target
 /// Cell), then 75 (activated, source the Super), each on every House Tag of
 /// the owner. They end Activate: left for the caller, which raises them
-/// right after this returns.
+/// when its call returns.
 pub(super) fn raise_ares_activation_events(
     call_follow_ups: &mut CallFollowUps,
     owner: InternedId,
@@ -2940,6 +2940,37 @@ fn provider_supers(
         }
     }
     providers
+}
+
+/// Building43BE47..43BEF0 rechecks existing grants when one of its actual
+/// providers departs. The destructor checks only the base type, not upgrades.
+pub(crate) fn recheck_owned_supers_on_building_destruction(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    building: u64,
+    effects: &mut FrameEffects<'_>,
+    game_active: bool,
+) {
+    if !game_active {
+        return;
+    }
+    let Some(owner) = sim.substrate.entities.get(building).and_then(|entity| {
+        provided_supers(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &sim.super_weapons,
+            rules,
+            entity,
+            false,
+        )
+        .next()
+        .map(|_| entity.owner())
+    }) else {
+        return;
+    };
+    update_owned_supers(sim, rules, owner, effects);
 }
 
 /// House50AF10 holds, releases or revokes an owned Super after a power change,

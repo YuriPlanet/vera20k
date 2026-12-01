@@ -32,6 +32,7 @@ fn retail_snow_seal_uses_the_retained_arctic_image() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_alternate_theater_art_needs_the_theaters_art_section() {
     let virus_on = |theater: &str| {
         let patch = IniFile::from_str(&format!(

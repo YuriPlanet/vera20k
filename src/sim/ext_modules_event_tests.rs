@@ -156,6 +156,7 @@ fn ticks(scene: &mut HeadlessScenario, count: usize) {
 /// predicate and fires once (one-time) within eight frames, the record
 /// carrying the house. `has_kind` lists it and not `RandomDelay` (51).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_stock_credits_event_fires_from_the_house_poll() {
     let Some(scene) = scenario() else { return };
     let rules = &scene.runtime.resources.rules;
@@ -181,6 +182,7 @@ fn a_stock_credits_event_fires_from_the_house_poll() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn nuclear_launch_callbacks_follow_the_effect_that_fired() {
     use vera20k_wasm_ext::triggers::EVENT_SUPER_WEAPON_LAUNCHED;
     for fallback in [false, true] {
@@ -319,6 +321,7 @@ fn nuclear_launch_callbacks_follow_the_effect_that_fired() {
 /// `HouseTransferred` on a bound object after ChangeOwner, carrying the
 /// old house; `value` 0, as this is no mind control.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_house_transfer_raises_house_transferred() {
     let Some(scene) = scenario() else { return };
     let victim = sturdy_object(&scene);
@@ -360,6 +363,7 @@ fn a_house_transfer_raises_house_transferred() {
 /// object: it fires when a hit makes it true, with the reading, and not
 /// again while it stays true.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_property_poll_fires_on_the_transition_only() {
     let Some(scene) = scenario() else { return };
     let victim = sturdy_object(&scene);
@@ -391,6 +395,7 @@ fn a_property_poll_fires_on_the_transition_only() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn modifier_count_poll_reads_only_its_origin_and_counts_zero_additions() {
     use super::modifiers::{Modifier, ModifierOp, Stat};
 
@@ -450,6 +455,7 @@ fn modifier_count_poll_reads_only_its_origin_and_counts_zero_additions() {
 /// would have fired 20 frames after creation does not, and the one 20
 /// frames after the change does.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_variable_change_restarts_its_variable_poll() {
     const WAVE: i32 = 1000;
     // vera.vars: format 1, one variable "Wave", global scope, private, 0.
@@ -488,6 +494,7 @@ fn a_variable_change_restarts_its_variable_poll() {
 /// A `Fire` trigger bound to the GI's weapon, not to any object or type,
 /// fires for a shooter using it.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_weapon_binding_raises_fire_for_its_shooter() {
     let Some((mut scene, attacker, target)) = super::tests::gi_duel() else {
         return;
@@ -531,6 +538,7 @@ fn a_weapon_binding_raises_fire_for_its_shooter() {
 /// the next firing waits for the module phase, and there it starts a new
 /// chain of the same depth. No recursion without end, the module runs on.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_self_damaging_trigger_chain_stops_at_its_depth_cap() {
     use super::chains::MAX_CHAIN_DEPTH;
     let Some(scene) = scenario() else { return };
@@ -573,6 +581,7 @@ fn a_self_damaging_trigger_chain_stops_at_its_depth_cap() {
 /// A mind control's ChangeOwner (CaptureManager's) raises `HouseTransferred`
 /// with `value` 1.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_mind_control_transfer_reports_its_cause() {
     let Some(scene) = scenario() else { return };
     let victim = sturdy_object(&scene);
@@ -609,6 +618,7 @@ fn a_mind_control_transfer_reports_its_cause() {
 /// 40 cells away does not. `has_kind` lists the poll, and not Ares' events
 /// without Ares.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_distance_poll_compares_with_its_id() {
     let Some(scene) = scenario() else { return };
     let rules = &scene.runtime.resources.rules;
@@ -649,6 +659,7 @@ fn a_distance_poll_compares_with_its_id() {
 /// `FatalDamage` on a bound object whose hit leaves no Strength, with the
 /// damage written.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_lethal_hit_raises_fatal_damage() {
     let Some(scene) = scenario() else { return };
     let victim = sturdy_object(&scene);
@@ -699,6 +710,7 @@ fn a_timer_with_an_object_event_latches_on_the_bound_object() {
 /// A `Fire` trigger bound to the GI weapon's projectile type fires for a
 /// shooter using it; `lookup(Projectile)` answers that ID.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_projectile_binding_raises_fire_for_its_shooter() {
     use vera20k_wasm_ext::{NAME_PROJECTILE, TABLE_NAME_KIND};
     let Some((mut scene, attacker, target)) = super::tests::gi_duel() else {

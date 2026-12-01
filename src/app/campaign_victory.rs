@@ -683,6 +683,7 @@ Scenario=ALL03umd.MAP
     /// The retail campaign maps continue through MapSelect until each
     /// campaign's seventh mission, which ends it after its PostScore movie.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_campaign_maps_continue_until_their_last_mission() {
         let Some((root, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;

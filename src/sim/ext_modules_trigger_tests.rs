@@ -161,6 +161,7 @@ pub(super) fn hit(scene: &mut HeadlessScenario, victim: u64, damage: i32) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_hit_fires_the_bound_trigger_and_on_events_gets_its_record() {
     let Some((mut scene, victim)) = bound_scene(&trigger_def(&[])) else {
         return;
@@ -211,6 +212,7 @@ fn a_hit_fires_the_bound_trigger_and_on_events_gets_its_record() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn on_frame_has_a_whole_budget_after_events_spend_from_it() {
     let line = "Frame work ".repeat(64);
     let on_frame = format!(
@@ -246,6 +248,7 @@ fn on_frame_has_a_whole_budget_after_events_spend_from_it() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_spent_frame_budget_still_delivers_one_batch() {
     let Some((mut scene, victim)) = bound_scene(&trigger_def(&[])) else {
         return;
@@ -262,6 +265,7 @@ fn a_spent_frame_budget_still_delivers_one_batch() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_filter_clause_holds_back_a_hit_it_rejects() {
     let Some((mut scene, victim)) = bound_scene(&trigger_def(&[health_below_30_percent()])) else {
         return;
@@ -329,6 +333,7 @@ fn a_queued_record_is_hashed_and_survives_a_save() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_trigger_removed_before_the_module_phase_delivers_nothing() {
     let Some((mut scene, victim)) = bound_scene(&trigger_def(&[])) else {
         return;
@@ -362,6 +367,7 @@ fn a_trigger_removed_before_the_module_phase_delivers_nothing() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn trigger_creation_refuses_a_full_module_until_a_trigger_is_removed() {
     use vera20k_wasm_ext::{Status, triggers::TriggerDef};
 
@@ -398,6 +404,7 @@ fn trigger_creation_refuses_a_full_module_until_a_trigger_is_removed() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_overfilled_event_queue_stops_its_module_without_growing() {
     use crate::sim::trigger_runtime::MAX_QUEUED_RECORDS;
 
@@ -438,6 +445,7 @@ fn an_overfilled_event_queue_stops_its_module_without_growing() {
 /// `Where Var(Subject, Panicked) = 0` and `SetVar(Subject, Panicked, 1)`, so
 /// only the first hit on the object delivers a record.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_declared_variable_clause_and_set_var_let_one_hit_through() {
     const PANICKED: i32 = 1000;
     // vera.vars: format 1, one variable "Panicked", object scope, private, 0.

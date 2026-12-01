@@ -37,13 +37,7 @@ fn native_automatic_guard_admission_stop_order_and_signed_caller_returns() {
                 .known()
                 .unwrap();
             assert_eq!(
-                infantry_automatic_guard_delay(
-                    &mut sim,
-                    id,
-                    &rules,
-                    mission,
-                    &mut crate::sim::world::FrameEffects::default()
-                ),
+                infantry_automatic_guard_delay(&mut sim, id, &rules, mission),
                 expected
             );
         } else {
@@ -151,6 +145,7 @@ fn pending_deploy_survives_snapshot_and_paid_head_completion() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
     use crate::map::resolved_terrain::test_flat_ground_grid;
     use crate::rules::art_data::ArtRegistry;

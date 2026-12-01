@@ -7,6 +7,7 @@ use super::*;
 /// Real authenticated UDP transport and production frames, with the relay's
 /// clock independent of either client's frame/UI service.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn sequenced_udp_paused_client_catches_up_without_stalling_healthy_commands() {
     use crate::sim::command::{Command, IDLE_OPCODE, MEGAMISSION_OPCODE};
     use std::collections::BTreeMap;
@@ -631,6 +632,7 @@ fn sequenced_agreement_mismatch_names_itself_in_the_match_report() {
 /// Report the tick cost through the same boundary as the app. The slow
 /// client has plenty of time to simulate each tick, but it gets fewer wakes.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn continuous_pacing_slows_both_clients_to_a_whole_rate() {
     use crate::net::live_commands::MatchSpeedChange;
     use crate::net::udp::CertificatePacing;
@@ -699,6 +701,7 @@ fn continuous_pacing_slows_both_clients_to_a_whole_rate() {
 /// it and get one line naming the slow player, the slow one catches up, and
 /// the simulation keeps the certificate's rate.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_client_that_cannot_keep_up_slows_both_clients_until_it_catches_up() {
     use crate::net::live_commands::MatchSpeedChange;
 
@@ -1010,6 +1013,7 @@ fn authored_narrative_hold_stops_the_ordered_relay_clock() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn sequenced_pause_stops_at_one_boundary_and_recovers_a_lost_resume() {
     use crate::net::live_commands::MatchPauseChange;
     use crate::sim::command::{Command, MEGAMISSION_OPCODE};

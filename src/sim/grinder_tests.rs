@@ -131,7 +131,7 @@ fn grinder_seek_keeps_the_last_registered_building_on_distance_ties() {
     let first = spawn(&mut sim, &rules, "GRINDER", "Russians", 10, 10);
     let last = spawn(&mut sim, &rules, "GRINDER", "Russians", 20, 10);
     let civ = spawn(&mut sim, &rules, "CIV", "Russians", 15, 10);
-    assert!(sim.foot_enter_grinder(civ, &rules, &mut FrameEffects::default()));
+    assert!(grinder_seek(&mut sim, &rules, civ));
     assert_eq!(
         sim.substrate
             .entities
@@ -142,7 +142,7 @@ fn grinder_seek_keeps_the_last_registered_building_on_distance_ties() {
         Some(NavTargetRef::object(last))
     );
     sim.uninit_with_context(last, crate::sim::world::UninitContext::new(&rules));
-    assert!(sim.foot_enter_grinder(civ, &rules, &mut FrameEffects::default()));
+    assert!(grinder_seek(&mut sim, &rules, civ));
     assert_eq!(
         sim.substrate
             .entities
@@ -161,7 +161,7 @@ fn vehicle_eaten_walk_reaches_the_grinder_and_refunds_once() {
     let grinder = spawn(&mut sim, &rules, "GRINDER", "Russians", 18, 10);
     let tank = spawn(&mut sim, &rules, "TANK", "Russians", 10, 10);
     let credits = sim.houses[&owner].economy().credits();
-    assert!(sim.foot_enter_grinder(tank, &rules, &mut FrameEffects::default()));
+    assert!(grinder_seek(&mut sim, &rules, tank));
     for _ in 0..500 {
         sim.advance_tick(&[], Some(&rules), None, None, 67);
         if sim.entities().get(tank).is_none() {
@@ -315,6 +315,7 @@ fn eaten_arrival_uses_effective_mission_and_attack_or_navigation_identity() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn script60_walks_to_the_grinder_refunds_once_and_resumes_after_save() {
     let (mut sim, rules) = fixture();
     sim.hash_state_every(std::num::NonZeroU64::MIN);
@@ -368,6 +369,7 @@ fn script60_walks_to_the_grinder_refunds_once_and_resumes_after_save() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn sov03_authored_trigger80_teams_walk_and_recycle_all_four_civilian_types() {
     use crate::map::map_file::MapFile;
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
@@ -740,7 +742,7 @@ fn eaten_idles_when_its_grinder_expires_without_falling_back_to_hunt() {
     let (mut sim, rules) = fixture();
     let grinder = spawn(&mut sim, &rules, "GRINDER", "Russians", 18, 10);
     let civ = spawn(&mut sim, &rules, "CIV", "Russians", 10, 10);
-    assert!(sim.foot_enter_grinder(civ, &rules, &mut FrameEffects::default()));
+    assert!(grinder_seek(&mut sim, &rules, civ));
     mission(&mut sim, civ, MissionType::Eaten, MissionId::NONE);
     sim.uninit_with_context(grinder, crate::sim::world::UninitContext::new(&rules));
     assert_eq!(
@@ -1203,4 +1205,24 @@ fn ra2_cloning_vat_refuses_a_vehicle_while_a_grinder_eats_it() {
         crate::sim::radio::RadioResponse::Roger,
         "YR Grinding building keeps eating tanks"
     );
+}
+
+/// PutInGrinder as its callers run it: the seek, then the notes it left.
+fn grinder_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
+    let found = foot_enter_grinder(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        id,
+        rules,
+    );
+    sim.apply_call_follow_ups_for_test(rules);
+    found
 }

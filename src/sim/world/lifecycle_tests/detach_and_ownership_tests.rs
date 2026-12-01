@@ -509,6 +509,51 @@ fn unit_destructor_limbos_a_unit_still_on_the_map() {
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(3, 4), 0);
 }
 
+#[test]
+fn unit_destructor_scalar_disposes_cargo_in_head_order_without_uninit() {
+    let mut sim = Simulation::new();
+    insert_entity(&mut sim, 1, EntityCategory::Unit);
+    insert_entity(&mut sim, 2, EntityCategory::Infantry);
+    insert_entity(&mut sim, 3, EntityCategory::Infantry);
+    let mut cargo = PassengerCargo::new(5, 1.0);
+    cargo.board_forced_chain(&[(2, 1.0)]);
+    cargo.board_forced_chain(&[(3, 1.0)]);
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .set_passenger_role_for_test(PassengerRole::transport(cargo));
+    for passenger in [2, 3] {
+        sim.substrate
+            .entities
+            .get_mut(passenger)
+            .unwrap()
+            .set_passenger_role_for_test(PassengerRole::inside_for_test(1, false));
+    }
+    sim.lifecycle_test_events.clear();
+
+    sim.finalize_and_remove_common(1, super::UninitContext::default(), 1);
+
+    for id in [1, 2, 3] {
+        assert!(!sim.substrate.entities.contains(id));
+    }
+    let finalized = sim
+        .lifecycle_test_events
+        .iter()
+        .filter_map(|event| match event {
+            LifecycleTestEvent::FinalizedCommon { stable_id } => Some(*stable_id),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(finalized, vec![3, 2, 1]);
+    assert!(!sim.lifecycle_test_events.iter().any(|event| matches!(
+        event,
+        LifecycleTestEvent::RecordKillBookkeeping { stable_id: 2 | 3 }
+            | LifecycleTestEvent::UninitClassPre { stable_id: 2 | 3 }
+            | LifecycleTestEvent::PendingDeleteQueued { stable_id: 2 | 3 }
+    )));
+}
+
 /// `AircraftClass::~AircraftClass @ 0x00414080` kills its passengers
 /// (`KillPassengers(NULL)`, `0x004140E6`): none outlives a carrier destroyed
 /// without UnInit.

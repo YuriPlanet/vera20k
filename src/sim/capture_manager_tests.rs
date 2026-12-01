@@ -1750,6 +1750,8 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
                 )
             );
         }
+        // Spawn imported the record before the fixture wrote the cache.
+        world.substrate.import_capture_manager_cache(mind);
         *world.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             row["native_cursor_before"].as_u64().unwrap() as u32,
         ));
@@ -1869,6 +1871,58 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
     assert_eq!(
         signs.get(&7).unwrap(),
         &std::collections::BTreeSet::from([0, 1])
+    );
+}
+
+/// A Mastermind's update counts its overload check down every frame, so the
+/// entity cache copy runs every frame; it writes into the cached node buffer.
+#[test]
+fn a_mastermind_frame_copies_into_the_cached_node_buffer() {
+    let rules = rules();
+    let mut sim = sim(20);
+    let mind = spawn(&mut sim, &rules, "MIND", "YuriCountry", 10, 10);
+    let gi = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
+    assert!(sim.capture_unit(
+        mind,
+        gi,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    sim.substrate
+        .update_capture_manager(mind, |manager| manager.overload_countdown = 5);
+    let cached_nodes = |sim: &Simulation| {
+        sim.substrate
+            .entities
+            .get(mind)
+            .and_then(|entity| entity.capture_manager())
+            .expect("the derived cache remains installed")
+            .nodes
+            .as_ptr()
+    };
+    let before = cached_nodes(&sim);
+
+    sim.capture_manager_update(
+        mind,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+
+    let manager = sim.substrate.capture_manager(mind).expect("manager");
+    assert_eq!(manager.overload_countdown, 4);
+    assert_eq!(manager.victims().collect::<Vec<_>>(), [gi]);
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(mind)
+            .and_then(|entity| entity.capture_manager()),
+        Some(manager)
+    );
+    assert_eq!(
+        cached_nodes(&sim),
+        before,
+        "the copy reuses the node buffer"
     );
 }
 
@@ -2082,6 +2136,7 @@ fn an_attack_order_captures_without_damage() {
 /// Real startup/mode/map readers retain stock cues over bad map overrides;
 /// a type's unknown first override still falls back through live FreeUnit.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_rules_bind_the_stock_controllers() {
     let patch = IniFile::from_str(
         "[AudioVisual]\nYuriMindControlSound=Unknown\nMindClearedSound=Unknown\n\
@@ -2652,6 +2707,7 @@ fn a_killing_overload_frees_the_captives_before_the_sparks() {
 /// can emit another overload pulse. Stock rules, four actual capture shots and all
 /// intervening ordinary object/particle turns use their production owners.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
     use crate::sim::arena_fixture::mastermind::{MindScene, spark_ids};
 

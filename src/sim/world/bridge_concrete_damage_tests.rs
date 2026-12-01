@@ -32,6 +32,7 @@ fn export(scene: &HeadlessScenario, phase: &str) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_starting_mtnk_attack_publishes_concrete_damage_collapse_and_target_cleanup() {
     if crate::rules::retail_ini_fixture::retail_assets().is_none() {
         return;

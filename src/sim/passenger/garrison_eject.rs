@@ -15,6 +15,7 @@ use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_garrison::ares_eval_raid_status;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -28,14 +29,17 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::temporal::occupant_port_coord;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::infantry_can_enter;
 use crate::sim::world::unlimbo_class_entry;
 use crate::sim::world::{
-    FrameEffects, PlacementEvidence, RevealOutcome, RevealRequest, Simulation, UninitContext,
+    CallFollowUp, FrameEffects, PlacementEvidence, RevealOutcome, RevealRequest, Simulation,
+    Teardown, UninitContext,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,16 +162,21 @@ fn garrison_inside_foundation_fallback(rx: u16, ry: u16, width: u16, height: u16
 /// An occupant with no exit cell: `SellBuilding`'s closing
 /// `KillOccupants(NULL)` (`0x00458184`) UnInits each remaining occupant
 /// (vtable `+0xF8`, `0x004585F3`), last first, with no RecordKill and no
-/// Health store.
+/// Health store. The UnInit is left for the world caller
+/// ([`Teardown::UnInit`](crate::sim::world::Teardown::UnInit)), which
+/// applies it before the next occupant.
 pub(crate) fn uninit_garrison_passenger_without_exit(
-    sim: &mut Simulation,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
     passenger_id: u64,
-    context: UninitContext<'_>,
 ) {
-    if let Some(pax) = sim.substrate.entities.get_mut(passenger_id) {
+    if let Some(pax) = entities.get_mut(passenger_id) {
         pax.passenger_role_mut().clear_carrier_relation();
     }
-    sim.uninit_with_context(passenger_id, context);
+    call_follow_ups.push(CallFollowUp::Teardown(Teardown::UnInit {
+        id: passenger_id,
+        effects: true,
+    }));
 }
 
 /// `SellBuilding @ 0x00457DE0` hands each ejected occupant to its own
@@ -307,7 +316,18 @@ fn place_garrison_passenger_at_cell(
     if mode == GarrisonEjectMode::Hunt {
         // 45811B..45813E: Scatter completes first, then Remove(-1,0)
         // and QueueMission(Hunt,0). Do not replace Scatter with Hunt.
-        sim.leave_team(passenger_id, false, rules, context.effects());
+        leave_team(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.session,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            &mut sim.trigger_runtime,
+            passenger_id,
+            false,
+        );
+        sim.apply_call_follow_ups(rules, context.effects());
         sim.mission_queue_exact(
             passenger_id,
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Hunt),
@@ -443,7 +463,12 @@ fn eject_garrison_passengers_at_edges(
                     index as i32,
                 );
                 //458193..458197: failed Unlimbo is followed by UnInit.
-                uninit_garrison_passenger_without_exit(sim, pax_id, uninit_context.reborrow());
+                uninit_garrison_passenger_without_exit(
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    pax_id,
+                );
+                sim.apply_call_follow_ups(rules, uninit_context.effects());
             }
         }
     });
@@ -522,12 +547,13 @@ pub(crate) fn kill_building_occupants(
                 // Ares 3.0 100136C0 (hook 0x4586CA): evalRaidStatus; the
                 // vector still holds every occupant here, so it returns
                 // nothing yet.
-                sim.ares_eval_raid_status(
+                ares_eval_raid_status(
+                    &sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.houses,
                     building_id,
-                    context.rules(),
-                    context.registry(),
-                    context.effects(),
                 );
+                sim.apply_call_follow_ups(context.rules(), context.effects());
                 // Ares 3.0 1005C510 (hook 0x4586D6) books the occupant as
                 // killed by the assaulter, as it is UnInit next.
                 sim.record_the_kill(
@@ -556,19 +582,25 @@ pub(crate) fn kill_building_occupants(
             id,
             index as i32,
         );
-        uninit_garrison_passenger_without_exit(sim, id, context.reborrow());
+        uninit_garrison_passenger_without_exit(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            id,
+        );
+        sim.apply_call_follow_ups(context.rules(), context.effects());
     }
     if let Some(building) = sim.substrate.entities.get_mut(building_id) {
         building.passenger_role_mut().occupants.clear();
     }
     // Ares 3.0 100136C0 (hook 0x458729): an emptied raided building goes back.
     if ares {
-        sim.ares_eval_raid_status(
+        ares_eval_raid_status(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.houses,
             building_id,
-            context.rules(),
-            context.registry(),
-            context.effects(),
         );
+        sim.apply_call_follow_ups(context.rules(), context.effects());
     }
     refresh_spatial_threat(
         &mut sim.substrate,
@@ -591,7 +623,6 @@ pub(crate) fn kill_building_occupants(
 pub(crate) fn sell_building_occupants(
     sim: &mut Simulation,
     rules: &RuleSet,
-    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     building_id: u64,
     mode: GarrisonEjectMode,
     frame_effects: &mut FrameEffects<'_>,
@@ -638,7 +669,13 @@ pub(crate) fn sell_building_occupants(
     }
     // Ares 3.0 100136C0 (hook 0x4581CD): an emptied raided building goes back.
     if rules.ares_form() {
-        sim.ares_eval_raid_status(building_id, rules, registry, frame_effects);
+        ares_eval_raid_status(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.houses,
+            building_id,
+        );
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
 
     //SellBuilding4581D6 refreshes after its complete occupant ejection.
@@ -1055,14 +1092,7 @@ pub(crate) mod tests {
             // later movement, using the existing placement/facing owner.
             sim.substrate.entities.get_mut(21).unwrap().body_facing = FacingClass::new(0x4000, 0);
             assert_eq!(
-                sell_building_occupants(
-                    &mut sim,
-                    &rules,
-                    None,
-                    20,
-                    mode,
-                    &mut FrameEffects::default()
-                ),
+                sell_building_occupants(&mut sim, &rules, 20, mode, &mut FrameEffects::default()),
                 1
             );
             assert_eq!(
@@ -1141,7 +1171,6 @@ pub(crate) mod tests {
                     sell_building_occupants(
                         &mut sim,
                         &rules,
-                        None,
                         20,
                         mode,
                         &mut FrameEffects::default()
@@ -1235,7 +1264,6 @@ pub(crate) mod tests {
             sell_building_occupants(
                 &mut sim,
                 &rules,
-                None,
                 20,
                 GarrisonEjectMode::Release,
                 &mut FrameEffects::default(),
@@ -1289,7 +1317,6 @@ pub(crate) mod tests {
             sell_building_occupants(
                 &mut sim,
                 &rules,
-                None,
                 20,
                 GarrisonEjectMode::Hunt,
                 &mut FrameEffects::default()
@@ -1510,7 +1537,6 @@ pub(crate) mod tests {
             sell_building_occupants(
                 &mut sim,
                 &rules,
-                None,
                 building_id,
                 GarrisonEjectMode::Release,
                 &mut FrameEffects::default(),
@@ -1602,7 +1628,6 @@ pub(crate) mod tests {
             sell_building_occupants(
                 &mut sim,
                 &rules,
-                None,
                 building_id,
                 GarrisonEjectMode::Release,
                 &mut FrameEffects::default(),
@@ -1766,7 +1791,6 @@ pub(crate) mod tests {
             sell_building_occupants(
                 &mut sim,
                 &rules,
-                None,
                 building_id,
                 GarrisonEjectMode::Release,
                 &mut FrameEffects::default(),
@@ -1813,7 +1837,6 @@ pub(crate) mod tests {
             sell_building_occupants(
                 &mut sim,
                 &rules,
-                None,
                 building_id,
                 GarrisonEjectMode::PlayerSell,
                 &mut crate::sim::world::FrameEffects::default()
@@ -1867,7 +1890,6 @@ pub(crate) mod tests {
             sell_building_occupants(
                 &mut sim,
                 &rules,
-                None,
                 building_id,
                 GarrisonEjectMode::Release,
                 &mut FrameEffects::default(),
@@ -1917,7 +1939,6 @@ pub(crate) mod tests {
             sell_building_occupants(
                 &mut sim,
                 &rules,
-                None,
                 building_id,
                 GarrisonEjectMode::Release,
                 &mut FrameEffects::default(),

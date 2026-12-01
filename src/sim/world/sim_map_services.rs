@@ -25,7 +25,6 @@ use super::Simulation;
 use super::UninitContext;
 use super::building_working_sound;
 use super::dispatch_smudge_inline;
-use super::lifecycle;
 use super::turret_rotate_sound;
 use crate::sim::anim_class::AnimStore;
 use crate::sim::anim_class::anim_absolute_coord;
@@ -48,6 +47,7 @@ use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::vision::RevealViewers;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::DiscoveryFollowUps;
 use crate::sim::world::FrameContinuation;
 use crate::sim::world::StableIdCursor;
@@ -77,43 +77,62 @@ impl Simulation {
             dirty_cells.mark_cell(cell);
         }
     }
+}
 
-    /// Commit an AnimClass smudge at its producer boundary, using the live
-    /// world map, resource, occupation and dirty-state authorities.
-    pub(crate) fn commit_smudge_request_inline(
-        &mut self,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        request: crate::sim::combat::SmudgeSpawnRequest,
+/// Commit an AnimClass smudge at its producer boundary, using the live
+/// world map, resource, occupation and dirty-state authorities.
+pub(crate) fn commit_smudge_request_inline(
+    object_placement_scope_depth: u32,
+    next_stable_object_id: &mut StableIdCursor,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    terrain_objects: &TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    binary_frame: u32,
+    rules: &RuleSet,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    request: crate::sim::combat::SmudgeSpawnRequest,
+) {
+    if let Some(id) = place_smudge_request(
+        object_placement_scope_depth,
+        &mut *next_stable_object_id,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        ore_growth_config,
+        &mut *ore_growth_state,
+        &mut *rng,
+        &mut *native_unique_ids_slot,
+        &mut *resolved_terrain,
+        &mut *overlay_grid,
+        &mut *smudge_grid_slot,
+        &mut *dirty_cells,
+        binary_frame,
+        rules,
+        overlay_registry,
+        request,
     ) {
-        if let Some(id) = place_smudge_request(
-            self.object_placement_scope_depth(),
-            &mut self.substrate.next_stable_object_id,
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.terrain_objects,
-            &self.ore_growth_config,
-            &mut self.ore_growth_state,
-            &mut self.scenario_rng,
-            &mut self.native_unique_ids,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
-            &mut self.dirty_cells,
-            self.session.binary_frame(),
-            rules,
-            overlay_registry,
-            request,
-        ) {
-            // Full SmudgeCtor6B4A50 retires after its Mark/Place, before the
-            // producer can make another RNG draw or construct the next object.
-            self.uninit_with_context(id, lifecycle::UninitContext::new(rules));
-        }
+        // Full SmudgeCtor6B4A50 retires after its Mark/Place, before the
+        // producer can make another RNG draw or construct the next object:
+        // its world caller applies the UnInit when this returns.
+        call_follow_ups.push(super::CallFollowUp::Teardown(super::Teardown::UnInit {
+            id,
+            effects: false,
+        }));
     }
 }
 
-/// The Mark and Place of [`Self::commit_smudge_request_inline`], and the
+/// The Mark and Place of [`commit_smudge_request_inline`], and the
 /// smudge object it constructed, for its producer to retire.
 pub(crate) fn place_smudge_request(
     object_placement_scope_depth: u32,

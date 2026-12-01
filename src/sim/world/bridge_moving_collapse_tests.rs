@@ -45,6 +45,7 @@ fn spawn_mtnk(scene: &mut crate::headless_scenario::HeadlessScenario, p: (u16, u
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_hills_ordinary_move_reserves_a_collapsing_deck_cell() {
     let Some(mut scene) = hills_battle() else {
         return;
@@ -203,6 +204,7 @@ fn retail_hills_ordinary_move_reserves_a_collapsing_deck_cell() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_hills_empty_claim_nonmatching_head_and_stale_pending_controls() {
     let Some(mut scene) = hills_battle() else {
         return;
@@ -350,6 +352,7 @@ fn retail_hills_empty_claim_nonmatching_head_and_stale_pending_controls() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
     let Some(mut scene) = hills_battle() else {
         return;

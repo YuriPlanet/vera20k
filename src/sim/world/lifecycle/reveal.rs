@@ -27,6 +27,7 @@ use crate::sim::house_threat::spatial_threat_after_unlimbo;
 use crate::sim::house_tracking::phobos_tracking_before_unlimbo;
 use crate::sim::light_sources::light_building;
 use crate::sim::particles::spawn::construct_natural_particle_system;
+use crate::sim::sensor_lifecycle::add_unit_sensors_at_current;
 use crate::sim::world::alpha_shape::unlimbo_alpha_shape;
 use crate::sim::world::fog_objects::freeze_building_in_fog;
 use crate::sim::world::house_base::recalculate_house_base_geometry;
@@ -710,7 +711,20 @@ impl Simulation {
         // arm (`0x004DE8DE..0x004DE909`), which sets byte +0x80 on a
         // building not owned by the local player in each stamped cell, has
         // no port; the field is not identified.
-        self.add_unit_sensors_at_current(stable_id, context.rules(), context.registry());
+        add_unit_sensors_at_current(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &mut self.lifecycle_outputs,
+            &self.houses,
+            stable_id,
+            context.rules(),
+            context.registry(),
+        );
+        self.apply_call_follow_ups(context.rules(), context.effects());
         // Unit737BBE..737BD2 / Aircraft414403..414417 snap Secondary after
         // Foot success, including dead-Techno success. The Techno body snap
         // above has its own alive gate and precedes idle. Diagnostic callers

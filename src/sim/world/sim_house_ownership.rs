@@ -23,6 +23,7 @@ use super::enter_idle_mode;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::ares_tiberium_storage::ares_storage_added_to_game;
 use crate::sim::ares_tiberium_storage::ares_storage_removed_from_game;
+use crate::sim::ares_transports::ares_kick_out_hospital_armory;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_veterancy::update_ares_academy_membership;
 #[cfg(feature = "phobos")]
@@ -44,6 +45,10 @@ use crate::sim::production::production_spawn::is_weapons_factory;
 use crate::sim::radar_jammer::clear_registered_jammers;
 use crate::sim::radar_jammer::unjam_all;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::sensor_lifecycle::add_unit_sensors_at_current;
+use crate::sim::sensor_lifecycle::ares_sensor_array_dispatch;
+use crate::sim::sensor_lifecycle::remove_unit_sensors_at_current;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::gap_generator::reapply_building_gap_after_owner_change;
 use crate::sim::world::gated::LifecycleTestEvents;
@@ -279,6 +284,29 @@ impl Simulation {
         if houses.contains_key(&owner) {
             power_states.house_mut(owner).invalidate(radar);
         }
+    }
+
+    /// Building43BEF5..43BF11 compares live Health with the retained AI sample
+    /// after its slot/fire destructors and dirties power without publishing it.
+    pub(in crate::sim) fn invalidate_unsampled_building_power(
+        substrate: &ObjectSubstrate,
+        houses: &Houses,
+        power_states: &mut PowerStates,
+        id: u64,
+        game_active: bool,
+    ) {
+        if !game_active {
+            return;
+        }
+        let Some(owner) = substrate.entities.get(id).and_then(|entity| {
+            entity
+                .building_power_health_sample()
+                .filter(|sample| *sample != entity.health.current())
+                .map(|_| entity.owner())
+        }) else {
+            return;
+        };
+        Self::invalidate_house_power(houses, power_states, owner, false);
     }
 
     /// BuildingAI440042..44006C samples live health before the common Techno
@@ -752,11 +780,37 @@ impl Simulation {
         );
         // FootChangeOwner4DBEFB removes at the current cell before its
         // Techno delegate, including the same-owner refusal at7014A0.
-        self.remove_unit_sensors_at_current(stable_id, rules, registry);
+        remove_unit_sensors_at_current(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &mut self.lifecycle_outputs,
+            &self.houses,
+            stable_id,
+            rules,
+            registry,
+        );
+        self.apply_call_follow_ups(rules, effects);
         if old_owner == new_owner {
             // Foot4DBFB7 restores the current owner's circle on failure;
             // it does not replace LastMapCoords in this arm.
-            self.add_unit_sensors_at_current(stable_id, rules, registry);
+            add_unit_sensors_at_current(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                stable_id,
+                rules,
+                registry,
+            );
+            self.apply_call_follow_ups(rules, effects);
             return;
         }
         // `BuildingClass::ChangeOwner` first (`0x00448277..0x0044828E`): a
@@ -766,7 +820,14 @@ impl Simulation {
         // Armory's first passenger (BuildingExt::KickOutHospitalArmory
         // 10012920), with the old owner still in place.
         if rules.ares() && category == EntityCategory::Structure {
-            self.ares_kick_out_hospital_armory(stable_id, rules, registry, effects);
+            ares_kick_out_hospital_armory(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                stable_id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
         // It then takes the building out of its Prism network unless it is
         // a `ToAllies` supporter whose network stays allied, and then
@@ -805,7 +866,22 @@ impl Simulation {
         // Ares ChangeOwnership_SensorArrayA10016CA0 (hook448B70) removes an
         // active sensor array for the old owner before the gap removal.
         if rules.ares() && category == EntityCategory::Structure {
-            self.ares_sensor_array_dispatch(stable_id, false, rules, registry);
+            ares_sensor_array_dispatch(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                &self.power_states,
+                stable_id,
+                false,
+                rules,
+                registry,
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
         if category == EntityCategory::Structure {
             //448260: gap removal precedes ordinary sight release and owner
@@ -894,7 +970,12 @@ impl Simulation {
         // `0x004486DF..0x00448701`: the building's own factory is abandoned
         // for its old owner.
         if category == EntityCategory::Structure {
-            crate::sim::production::detach_building_factory(self, rules, stable_id, effects);
+            crate::sim::production::detach_building_factory(
+                &mut self.substrate.call_follow_ups,
+                &self.production,
+                stable_id,
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
         // gamemd-derived: `BuildingClass::ChangeOwner @ 0x00448260` removes
         // this pointer from the old House BuildConst vector before delegating
@@ -1409,7 +1490,22 @@ impl Simulation {
             // Ares ChangeOwnership_SensorArrayB10016CD0 (hook448C3E) adds the
             // array for the new owner before448C69's primary factory.
             if rules.ares() {
-                self.ares_sensor_array_dispatch(stable_id, true, rules, registry);
+                ares_sensor_array_dispatch(
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &mut self.lifecycle_outputs,
+                    &self.houses,
+                    &self.power_states,
+                    stable_id,
+                    true,
+                    rules,
+                    registry,
+                );
+                self.apply_call_follow_ups(rules, effects);
             }
             crate::sim::production::initialize_factory_primary(
                 self.playfield_bounds(),
@@ -1439,7 +1535,18 @@ impl Simulation {
                 .get(&new_owner)
                 .is_some_and(|house| house.is_human())
         {
-            self.leave_team(stable_id, false, rules, effects);
+            leave_team(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                stable_id,
+                false,
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
         foot_neighbors_after_owner_change(
             &mut self.substrate,
@@ -1450,7 +1557,20 @@ impl Simulation {
         );
         // Foot4DBF81 samples the live type, new owner and current cell only
         // after Techno/leave-team/history callbacks. High flight keeps +55C.
-        self.add_unit_sensors_at_current(stable_id, rules, registry);
+        add_unit_sensors_at_current(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &mut self.lifecycle_outputs,
+            &self.houses,
+            stable_id,
+            rules,
+            registry,
+        );
+        self.apply_call_follow_ups(rules, effects);
         reapply_building_gap_after_owner_change(
             &mut self.substrate,
             &self.interner,

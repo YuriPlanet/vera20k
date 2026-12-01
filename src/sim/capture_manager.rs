@@ -88,6 +88,7 @@ use crate::sim::anim_class::destroy_anim;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::anim_class::{AnimId, AnimWorldCoord};
 use crate::sim::building_entry::foot_enter_bio_reactor;
+use crate::sim::building_entry::foot_enter_grinder;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
@@ -110,6 +111,7 @@ use crate::sim::projectile::{ProjectileDetonation, ProjectileTarget};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
@@ -145,7 +147,7 @@ pub struct ControlNode {
 
 /// Retained `CaptureManagerClass` fields; the owner (`+0x48`) is the entity
 /// storing this value.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CaptureManagerState {
     /// `+0x3C` weapon 0's signed `Damage=`: the link limit.
     max_control: i32,
@@ -162,6 +164,24 @@ pub struct CaptureManagerState {
     /// Constructors `0x00471832` / `0x004718EA` initialize it to zero.
     /// This is distinct from TechnoClass's hull-flash countdown.
     overload_pip_countdown: i32,
+}
+
+// `clone_from` keeps the target's node buffer: an infinite manager counts its
+// overload check down every frame, and the entity cache copy
+// (`CaptureManagerStore::update`) follows each count.
+impl Clone for CaptureManagerState {
+    fn clone(&self) -> Self {
+        Self {
+            nodes: self.nodes.clone(),
+            ..*self
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        let mut nodes = std::mem::take(&mut self.nodes);
+        nodes.clone_from(&source.nodes);
+        *self = Self { nodes, ..*source };
+    }
 }
 
 /// World-owned controller managers. The entity's manager box is a derived
@@ -186,14 +206,20 @@ impl CaptureManagerStore {
     ) -> Option<T> {
         let record = self.records.get_mut(&controller)?;
         let result = update(record);
-        let snapshot = record.clone();
+        if entities
+            .get(controller)
+            .and_then(|entity| entity.capture_manager())
+            == Some(&*record)
+        {
+            return Some(result);
+        }
         if let Some(cached) = entities
             .get_mut(controller)
             .and_then(|entity| entity.capture_manager_mut())
         {
-            *cached = snapshot;
+            cached.clone_from(record);
         } else if let Some(entity) = entities.get_mut(controller) {
-            entity.install_capture_manager(Box::new(snapshot));
+            entity.install_capture_manager(Box::new(record.clone()));
         }
         Some(result)
     }
@@ -1983,7 +2009,7 @@ fn reset_captured_orders(
         return;
     }
     // Left for the world caller ([`CallFollowUp::GuardOrders`]), which
-    // makes it right after this returns.
+    // makes it when its call returns.
     call_follow_ups.push(CallFollowUp::GuardOrders { id: target_id });
 }
 
@@ -2299,7 +2325,18 @@ impl Simulation {
         };
         let unit_is_foot = unit.category() != EntityCategory::Structure;
         if unit_is_foot {
-            self.leave_team(unit_id, false, rules, frame_effects);
+            leave_team(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                unit_id,
+                false,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         // 0x004723E4..0x004723F3: a unit holding a Temporal target lets go.
         Self::temporal_release_if_warping(
@@ -2408,8 +2445,25 @@ impl Simulation {
         }
         // 47260E..47261D ->4725E5: preserve PutInGrinder's Eaten and
         // destination on success; only a failed seek falls through to Hunt.
-        if choice == 2 && unit_is_foot && self.foot_enter_grinder(unit_id, rules, frame_effects) {
-            return;
+        if choice == 2 && unit_is_foot {
+            let found = foot_enter_grinder(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                unit_id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
+            if found {
+                return;
+            }
         }
         // `0x0047261F..0x0047262E` -> `0x004725E5`: 3 "Put in Bio Reactor"
         // keeps the seek's orders when it found one (a building's vt+0x340

@@ -2,7 +2,7 @@
 //! application of it: the anims' follow-ups
 //! ([`crate::sim::anim_class::AnimFollowUp`], held by the `AnimStore`), the
 //! discoveries' ([`DiscoveryFollowUp`], held by [`DiscoveryFollowUps`]) and
-//! what a call leaves for the world caller that made it: the locomotors'
+//! what a call leaves for the first world caller up its chain: the locomotors'
 //! stops, head commits' crate pickups, damage, Tag raises and the other
 //! class calls a callee makes as its last act ([`CallFollowUp`], held by
 //! [`CallFollowUps`]).
@@ -16,11 +16,15 @@ use crate::sim::intern::InternedId;
 
 use super::{FrameEffects, Simulation};
 use crate::sim::anim_class::AnimStore;
+use crate::sim::building_art::set_building_stuff_enabled;
 use crate::sim::combat::EntityDamageEvent;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::movement::DestinationTiming;
 use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::slave_manager::reset_live_slaves;
+use crate::sim::team_script_vm::team_remove_member;
+use crate::sim::world::lifecycle::logic_objects::register_open_topped_passenger;
 use crate::sim::world::sim_combat_commit::receive_own_health_c4;
 use crate::sim::world::techno_ai::building_hit_retaliation;
 use crate::sim::world::world_commands::techno_select_voice;
@@ -169,7 +173,7 @@ impl Simulation {
     }
 }
 
-/// What a call leaves for the world caller that made it
+/// What a call leaves for the first world caller up its chain
 /// ([`CallFollowUps`]): where gamemd's `Stop_Moving` (ILocomotion `+0x48`)
 /// reaches damage or the aircraft setter, the Fly, Jumpjet and Tunnel stops'
 /// self-destruct and Fly's re-target, and the tails that follow a stop in
@@ -183,12 +187,27 @@ impl Simulation {
 /// read-only preflight answers at the call ([`CallFollowUp::Target`],
 /// [`CallFollowUp::Destination`]); and the other class calls a callee
 /// makes as its last act without reading their answer: a scatter, an idle
-/// entry, a destination, a Stun, a Limbo, a slave reset, a (de)activation,
-/// a bullet's Fire, a parasite's exit, a captive's Guard, a building's
-/// stuff and a lifted object's release. Every function holding the world applies them
-/// right after its call into such a chain returns
-/// ([`Simulation::apply_call_follow_ups`]), before it reads the owner
-/// again: a unit its stop destroys is dead when the caller looks.
+/// entry, a destination, a queued, assigned or commenced mission, a mission
+/// state or timer, an archived target, a Stun, a Limbo, a slave reset, a
+/// (de)activation, a house's tech recheck or factory refresh, a factory's
+/// abandoned object and its delete, an owner change and a raid's end, a
+/// hospital's or armory's exit, a team removal or rejoin and the rest of a
+/// removal, a bullet's Fire, a parasite's exit, a Guard reset, an
+/// open-topped rider's logic entry, a building's stuff, a lifted object's
+/// release, a Tesla charge, a Track zone drop's stop and a navigation
+/// queue's shift.
+/// A callee that leaves two keeps their native order. A function that
+/// takes the owners it uses leaves what its callees left for its own
+/// caller; the first caller holding the world applies them when its call
+/// into such a chain returns ([`Simulation::apply_call_follow_ups`]),
+/// before it reads the owners again: a unit its stop destroys is dead when
+/// that caller looks.
+/// Sim-scale deviation (the notes wait for the first world caller): where
+/// gamemd makes the call inside a callee's body, the rest of that body runs
+/// before it; the notes still apply in the order they were left. A unit a
+/// note kills is dead at once for the notes after it: the applier skips
+/// the dead unit's own later notes and those that target it
+/// ([`CallFollowUps`]'s dead rule), though its removal waits as before.
 /// Sim-scale deviation (the stops): gamemd runs each inside its stop; here what the
 /// chain does after the stop on its way out runs first. Foot's null
 /// destination and Fly's Power_Off leave their own tails behind the stop's
@@ -225,12 +244,29 @@ pub(crate) enum CallFollowUp {
     /// defenses ([`Simulation::receive_own_health_c4`]), then the stop's
     /// write on the owner's locomotor, if it still has one.
     SelfDestruct { id: u64, then: SelfDestructTail },
-    /// Fly's re-target (`0x004CD0F7`, `0x004CD124`) through the aircraft's
-    /// class setter (vt+0x480, [`Simulation::assign_aircraft_destination`]),
-    /// for an owner still stored.
+    /// The aircraft's class setter (vt+0x480,
+    /// [`Simulation::assign_aircraft_destination`]) its callee made on `id`
+    /// as its last act, for an owner still stored: Fly's re-target
+    /// (`0x004CD0F7`, `0x004CD124`), Paradrop's Approach.
     AircraftDestination {
         id: u64,
         target: Option<NavTargetRef>,
+    },
+    /// `Queue_Mission(mission, commence)` (vt+0x1E8,
+    /// [`Simulation::mission_queue_exact`]) of `id`, which its callee made
+    /// after the call its note before this one makes, as its last act; with
+    /// `commence` the mission commences at once when it is ready. Paradrop's
+    /// Approach queues Retreat after `Assign_Destination(NULL)`
+    /// (`0x004158ED..0x00415901`), a computer Unit's crush charge Move after
+    /// its SetDestination (`0x00738535..0x0073866E`), the Armory Guard after
+    /// its trainee's exit, and a seek or step that queues after its setter:
+    /// a grinder's Eaten, a bunker's or vehicle's Capture (commenced), a
+    /// calmed berserker's Guard or Hunt, a parked Move, a Tesla charge's
+    /// Attack.
+    QueueMission {
+        id: u64,
+        mission: crate::sim::mission::MissionType,
+        commence: bool,
     },
     /// The rest of Foot's null destination after its stop
     /// ([`crate::sim::movement::navcom::foot_null_destination`]): NavCom cleared again
@@ -263,9 +299,10 @@ pub(crate) enum CallFollowUp {
     /// when the host's world caller returns, in the same frame.
     PickupCrate { id: u64, cell: (i16, i16) },
     /// A `ReceiveDamage` or `Apply_area_damage` its callee made as its last
-    /// act ([`DamageNote`]). The world caller commits it right after the call
-    /// returns, as gamemd commits it before the call returns, so nothing runs
-    /// between.
+    /// act ([`DamageNote`]). The world caller commits it when its call
+    /// returns; gamemd commits it before the callee returns, so the rest of
+    /// any caller between the two runs first (the sim-scale deviation
+    /// above).
     Damage(DamageNote),
     /// A presentation light request (`0x0048A620`) its callee made after a
     /// damage call it left, so it keeps its place among the lights that
@@ -273,8 +310,9 @@ pub(crate) enum CallFollowUp {
     Light(crate::sim::combat::CombatLightRequest),
     /// A Tag raise its callee made as its last act
     /// ([`crate::sim::trigger_runtime::TagNote`]). The world caller raises
-    /// it right after the call returns, as gamemd raises it before the call
-    /// returns, so nothing runs between.
+    /// it when its call returns; gamemd raises it before the callee returns,
+    /// so the rest of any caller between the two runs first (the sim-scale
+    /// deviation above).
     Tag(crate::sim::trigger_runtime::TagNote),
     /// The rest of `TechnoClass::Select @ 0x006FBFA0` after its Tag event 33
     /// (`0x006FBFD0..0x006FBFE4`), for the object `id` it selected: VoiceSelect
@@ -292,8 +330,8 @@ pub(crate) enum CallFollowUp {
     /// [`Simulation::scatter`]) its callee asked of `id` as its last act, or
     /// in a walk of a list it selected first. Hover's found path
     /// (`hover_found_path`) still reloads its own retry count after its
-    /// ally-cell scatter; the scatter reads none of it. The world caller makes it right
-    /// after the call returns; a bridge change the Infantry's immediate
+    /// ally-cell scatter; the scatter reads none of it. The world caller makes it when its
+    /// call returns; a bridge change the Infantry's immediate
     /// Process answers reaches the frame's navigation requests, as the
     /// callers' bridge answers did. A receiver error (malformed live state)
     /// is logged and leaves that receiver in place; the frame goes on.
@@ -304,8 +342,12 @@ pub(crate) enum CallFollowUp {
     },
     /// `Enter_Idle_Mode` (vtable `+0x484`,
     /// [`crate::sim::world::enter_idle_mode`]) its callee made on `id` as its
-    /// last act, whose answer it did not read.
+    /// last act or before the notes after it, whose answer it did not read.
     Idle { id: u64 },
+    /// The mission handler's state (`Mission+0xBC`) its callee set on `id`
+    /// after the note before this one, as its last act: Patrol's idle exit
+    /// sets 3 after Enter_Idle_Mode, which can Commence a new mission.
+    MissionState { id: u64, state: u32 },
     /// `Assign_Destination(NULL)` (vtable `+0x480`,
     /// [`assign_null_destination`]) its callee made on `id` as its last act.
     NullDestination { id: u64 },
@@ -313,7 +355,7 @@ pub(crate) enum CallFollowUp {
     /// sinking start made on `id` as its last act.
     Stun { id: u64 },
     /// `SlaveManagerClass`'s reset of every live slave to Guard
-    /// (`Simulation::reset_live_slaves`), which a manager state change
+    /// ([`reset_live_slaves`]), which a manager state change
     /// (`0x006B0C80`, `0x006B0CC0`, `0x006B0D10`) made on `master`'s manager
     /// as its last act.
     ResetSlaves { master: u64 },
@@ -325,11 +367,122 @@ pub(crate) enum CallFollowUp {
     /// callee made on `id` as its last act.
     Deactivate { id: u64 },
     /// `TechnoClass::Reactivate` ([`Simulation::techno_reactivate`]) its
-    /// callee made on `id` as its last act.
+    /// callee made on `id` as its last act, or before the tech recheck it
+    /// then requests ([`CallFollowUp::TechRecheck`]).
     Reactivate { id: u64 },
+    /// The tech-tree recheck (House `+0x1FC`,
+    /// [`HouseState::request_tech_recheck`](crate::sim::house_state::HouseState::request_tech_recheck))
+    /// Ares's EMP recovery (`1004B528..575`) requests from `house` after
+    /// its Reactivate, as its last act.
+    TechRecheck { house: InternedId },
+    /// `ChangeOwner(owner)` ([`Simulation::change_owner_with_rules`]) its
+    /// callee made on `id` after any announcement of its own, as its last
+    /// act or before the raid's end it then makes ([`CallFollowUp::RaidOver`]):
+    /// Ares's SetOwningHouse when an occupier raids a garrisoned building
+    /// (`10017240`) and when the emptied building goes back (`100136C0`).
+    ChangeOwner { id: u64, owner: InternedId },
+    /// The raid's end ([`crate::sim::ares_garrison::end_raid`], OwnerBeforeRaid
+    /// cleared) that Ares's evalRaidStatus (`100136C0`) makes on `building`
+    /// after the owner change its note before this one makes, if any, as
+    /// its last act.
+    RaidOver { building: u64 },
+    /// Cargo's head popped and kicked out through ExitObject (vt+0x100,
+    /// `0x00443C60`) at the empty cell, its answer ignored
+    /// ([`crate::sim::passenger::depart_cargo_head`] with the Hospital
+    /// route) on `building`, as its callee's last act or before the Guard it
+    /// then queues ([`CallFollowUp::QueueMission`]): Ares's
+    /// KickOutHospitalArmory (`10012920`) and the Armory's promotion, whose
+    /// trainee turns elite first (`promote`).
+    HospitalExit { building: u64, promote: bool },
+    /// `TeamClass::Remove_Member` (`0x006EA870`, idle entry allowed,
+    /// [`crate::sim::team_script_vm::team_remove_member`]) of `id` from `team` that its
+    /// callee made as its last act: Drop_Payload's landed passenger
+    /// (`0x00415DF6..0x00415EAA`).
+    TeamRemove { team: u64, id: u64 },
+    /// `TeamClass::Add_Member(id, 0)` ([`Simulation::team_add_member`], which
+    /// asks Can_Add) of `id` to `team` that its callee made as its last act:
+    /// a released parasite's owner rejoining its team (`0x0062A759`,
+    /// `0x0062A3BC`).
+    TeamAdd { team: u64, id: u64 },
+    /// The rest of `TeamClass::Remove_Member` (`0x006EAA5A..0x006EAA7B`,
+    /// [`crate::sim::team_script_vm::TeamScriptVm::finish_member_removal`])
+    /// after the idle entry its note before this one makes, if any, as its
+    /// last act: with no other member initiated (`+0x689`) when the removal
+    /// began, the head is and `team` loses its centre (`+0x34`); the team is
+    /// marked altered.
+    TeamRemoveTail { team: u64, other_initiated: bool },
+    /// `Assign_Mission(mission)` (vt+0x1F0, `0x005B2FD0`,
+    /// [`ObjectSubstrate::mission_assign_exact`]) of `id`, which its callee
+    /// made after the destination its note before this one sets, as its last
+    /// act: Infantry's computer capture arm (`0x0051F456..0x0051F4D2`).
+    AssignMission {
+        id: u64,
+        mission: crate::sim::mission::MissionType,
+    },
+    /// The mission timer (`+0xC8`) its callee restarted on `id` as
+    /// `{start, -, delay}` after the destination its note before this one
+    /// sets, as its last act: MOVE_HERE's `{Frame, -, 0}`
+    /// (`0x004D91F1..0x004D920D`).
+    MissionTimer { id: u64, start: i32, delay: i32 },
+    /// `MissionClass::Commence` (vt+0x1EC, `0x005B3570`,
+    /// [`ObjectSubstrate::mission_commence_exact`]) of `id` with no
+    /// Ready_To_Commence, which its callee made after the call its note
+    /// before this one makes, if any, as its last act or before the notes
+    /// after it: Infantry's arrival (`0x0051A88B..0x0051A8C5`), after its
+    /// idle entry; a computer Unit's factory post (`0x0073AA70`), after its
+    /// destination.
+    Commence { id: u64 },
+    /// `TechnoClass::Set_ArchiveTarget @ 0x0070C610` of `id`, which its
+    /// callee made after the Commence its note before this one makes and
+    /// before the AreaGuard it then queues ([`CallFollowUp::QueueMission`]):
+    /// a computer Unit's factory post (`0x0073AA88`).
+    ArchiveTarget {
+        id: u64,
+        target: Option<crate::sim::combat::TargetKind>,
+    },
+    /// The charge latch (Foot `+0x68E`,
+    /// [`crate::sim::tesla_charging::TeslaCharger`]) its callee set on `id`
+    /// after the Target its note before this one sets, which an Infantry
+    /// setter clears (`0x0051B310`), and before the Attack it then queues
+    /// ([`CallFollowUp::QueueMission`]): the adjacency scan's coil.
+    TeslaCharge { id: u64 },
+    /// `HouseClass::Update_FactoriesQueues` (`0x00509140`,
+    /// [`crate::sim::production::update_factory_queue`]) of `owner`'s
+    /// `category` that its callee made as its last act: Ares's
+    /// BuildingExt::UpdateFactoryQueues (`10013250`).
+    FactoryQueues {
+        owner: InternedId,
+        category: crate::sim::production::ProductionCategory,
+    },
+    /// The rest of `FactoryClass::AbandonProduction @ 0x004C9FF0` for the
+    /// object `holder`'s factory let go
+    /// ([`crate::sim::production::settle_abandoned`]): its refund, the
+    /// choice a computer `owner` forgets and the held object's destruction,
+    /// which its callee left before the delete it then makes
+    /// ([`CallFollowUp::DeleteFactory`]).
+    SettleAbandoned {
+        owner: InternedId,
+        holder: crate::sim::production::FactoryHolder,
+        abandoned: crate::sim::production::AbandonedObject,
+    },
+    /// The delete (`vt+0x20`,
+    /// [`crate::sim::production::ProductionState::delete_factory`]) of
+    /// `holder`'s factory, which its callee made after the abandon its note
+    /// before this one settles, if any, as its last act.
+    DeleteFactory {
+        holder: crate::sim::production::FactoryHolder,
+    },
+    /// The shared stop/waypoint pair
+    /// ([`Simulation::stop_or_take_next_waypoint`]) its callee made on `id`
+    /// as its last act, whose answer it did not read: the outer Process zone
+    /// drop (`0x004B09EC..0x004B0A68`, `0x006A00B5..0x006A0131`).
+    WaypointStop { id: u64 },
     /// Unit's destination setter (vt+0x480, `0x00741970`,
     /// [`Simulation::set_unit_destination`]) a Unit scatter made on `id` as
-    /// its last act, whose answer it did not read.
+    /// its last act, a computer Unit's crush charge before the Move it
+    /// queues ([`CallFollowUp::QueueMission`]), or a computer Unit's factory
+    /// post before its Commence ([`CallFollowUp::Commence`]), whose answer
+    /// it did not read.
     UnitDestination {
         id: u64,
         target: NavTargetRef,
@@ -347,21 +500,31 @@ pub(crate) enum CallFollowUp {
     /// `ParasiteClass::ExitUnit` ([`Simulation::parasite_exit_unit`]) a
     /// forced release made on `owner`'s parasite as its last act.
     ParasiteExit { owner: u64 },
-    /// The captive's orders reset to Guard (vt+0x3D0,
-    /// [`Simulation::reset_orders_to_guard`]) a capture made as its last act.
+    /// Orders reset to Guard (vt+0x3D0, [`Simulation::reset_orders_to_guard`])
+    /// its callee made on `id` as its last act: a capture's captive, a slave
+    /// manager's slaves ([`reset_live_slaves`]), an open-topped rider before
+    /// it joins the logic order ([`CallFollowUp::OpenToppedLogic`]).
     GuardOrders { id: u64 },
+    /// `LogicClass::AddObject(rider, false)` (`0x0055BAA0`,
+    /// [`register_open_topped_passenger`]) that SetInOpenTransport
+    /// (`0x00710470`) makes at `0x00710492` on the open-topped rider `id`
+    /// after its Guard reset, as its last act: the rider's AI stays in the
+    /// logic order.
+    OpenToppedLogic { id: u64 },
     /// A building's stuff switched on or off
-    /// ([`Simulation::set_building_stuff_enabled`]) as its callee's last act:
-    /// off for a returned tech building (`DisableStuff @ 0x00452480`, Ares
-    /// `10024150`), on after an owner change (`0x004484AF`, `0x004484C6`).
+    /// ([`crate::sim::building_art_admission::set_building_stuff_enabled`])
+    /// as its callee's last act: off for a returned tech building
+    /// (`DisableStuff @ 0x00452480`, Ares `10024150`), on after an owner
+    /// change (`0x004484AF`, `0x004484C6`).
     BuildingStuff { id: u64, enabled: bool },
     /// The lifted object's release (`0x004D9509`,
     /// [`Simulation::release_locomotor`]) Foot's destination admission made
     /// on `id`, which still holds its target, as its last act.
     ReleaseLift { id: u64 },
     /// The Target setter (vt+0x3C8, [`Simulation::assign_target_represented`])
-    /// its callee made on `id` as its last act, after the setter's read-only
-    /// preflight answered the callee ([`Simulation::leave_target_represented`]).
+    /// its callee made on `id` as its last act or before the notes after it,
+    /// after the setter's read-only preflight answered the callee
+    /// ([`crate::sim::mission::authority::leave_target_represented`]).
     /// `discard_effects`: the callee gave the setter fresh frame effects, so
     /// its presentation and module records go nowhere, as they went before.
     Target {
@@ -369,14 +532,76 @@ pub(crate) enum CallFollowUp {
         target: Option<crate::sim::combat::TargetKind>,
         discard_effects: bool,
     },
-    /// The destination setter (vt+0x480 with mode 1,
-    /// [`Simulation::assign_destination_represented`]) its callee made on
-    /// `id` as its last act, after the setter's read-only preflight answered
-    /// the callee ([`Simulation::leave_destination_represented`]).
+    /// The destination setter (vt+0x480) its callee made on `id` as its last
+    /// act or before the notes after it, after the setter's read-only
+    /// preflight answered the callee
+    /// ([`crate::sim::mission::authority::leave_destination_represented`]):
+    /// with mode 1 ([`Simulation::assign_destination_represented`]), or with
+    /// `keep_queue` mode 0, which keeps NavQueue
+    /// ([`Simulation::assign_destination_keeping_queue`]).
     Destination {
         id: u64,
         target: Option<NavTargetRef>,
+        keep_queue: bool,
     },
+    /// The shift that deletes `id`'s first NavQueue entry after the mode-0
+    /// setter its note before this one makes took it, as its callee's last
+    /// act: Mission_Enter's waypoint (`0x004D93A0..0x004D93D1`), which reads
+    /// the count (`+0x598`) again, since the UnitRepair arm's NULL
+    /// (`0x007423CA`) may have emptied the queue.
+    NavQueuePop { id: u64 },
+    /// The rest of a failed `Find_Path` (from `0x4D4134`,
+    /// [`Simulation::find_path_failure_tail`]): for an actor that
+    /// `left_team`, it follows the idle and team tail its Remove_Member
+    /// (`0x6EA870`) left, as in gamemd.
+    FindPathFailureTail { id: u64, left_team: bool },
+    /// A call that ends an object's life, which its callee made as its last
+    /// act ([`Teardown`]).
+    Teardown(Teardown),
+    /// The cloak-field entry arm of the sensor callback (`0x006F4F3A..
+    /// 0x006F5085`, [`cloak_field_entry`](super::techno_ai_cloak)) for `id`,
+    /// which a sensor walk found in its owner's cloak field; `registry` is
+    /// whether the walk read the match's overlay types.
+    CloakFieldEntry { id: u64, registry: bool },
+}
+
+/// A call that ends an object's life, which a callee leaves for its world
+/// caller ([`CallFollowUp::Teardown`]) as its last act.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Teardown {
+    /// `ObjectClass::UnInit` (`0x005F65F0`, vtable `+0xF8`,
+    /// [`Simulation::uninit_with_context`]) on `id`. `effects` is whether the
+    /// call passed the frame's effects (a particle's or a smudge's retirement
+    /// passes none).
+    UnInit { id: u64, effects: bool },
+    /// The scalar destructor of a never-Fired Bullet (`Release 0x0046AFF0`
+    /// to `0x0046B5C0`, [`Simulation::finalize_and_remove_common`]).
+    DestroyBullet { id: u64 },
+    /// The retirement of a done and empty particle system at the end of its
+    /// AI (`0x0062FDC7..0x0062FDE7`, [`Simulation::retire_particle_system`]).
+    RetireParticleSystem { id: u64 },
+    /// The deletion of a Building's natural particle system at UpdateCloak's
+    /// fade-out end (`0x00454E7F..0x00454E9E`, vtable `+0x20`,
+    /// [`Simulation::delete_particle_system_now`]).
+    DeleteParticleSystem { id: u64 },
+    /// A retreating Fly object's exit off the playfield (`0x004CD580..
+    /// 0x004CD5E8`, [`Simulation::fly_retreat_teardown`]): its passengers'
+    /// and its own teardown.
+    FlyRetreat { id: u64 },
+}
+
+impl Teardown {
+    /// What the dead rule weighs ([`CallFollowUp::acted_on`]): an UnInit or a
+    /// Fly object's retreat acts on its object; the destruction of a Bullet
+    /// or a particle system keeps its books whoever lives.
+    fn acted_on(self) -> Option<(u64, Option<u64>)> {
+        match self {
+            Self::UnInit { id, .. } | Self::FlyRetreat { id } => Some((id, None)),
+            Self::DestroyBullet { .. }
+            | Self::RetireParticleSystem { .. }
+            | Self::DeleteParticleSystem { .. } => None,
+        }
+    }
 }
 
 /// One damage call a callee leaves for its world caller
@@ -433,15 +658,128 @@ impl SelfDestructTail {
 }
 
 /// What calls left for their world callers ([`CallFollowUp`]), in the
-/// order they were left. Never saved, compared or hashed: the caller that
-/// called into a chain that leaves them applies them before it goes on.
+/// order they were left. Never saved, compared or hashed: the first caller
+/// holding the world applies them when the call into a chain that leaves
+/// them returns, before it goes on.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct CallFollowUps(Vec<CallFollowUp>);
+pub(crate) struct CallFollowUps {
+    notes: Vec<CallFollowUp>,
+    /// The emptied buffer of the last drain, for the next to fill.
+    applying: VecDeque<(CallFollowUp, LeftAlive)>,
+}
+
+/// Whether a note's object and target lived when the note reached the
+/// applier ([`CallFollowUp::acted_on`]). A note first in its batch needs no
+/// mark: nothing runs before it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct LeftAlive {
+    object: bool,
+    target: bool,
+}
+
+impl LeftAlive {
+    fn of(note: &CallFollowUp, entities: &EntityStore) -> Self {
+        let Some((object, target)) = note.acted_on() else {
+            return Self::default();
+        };
+        Self {
+            object: lives(entities, object),
+            target: target.is_some_and(|target| lives(entities, target)),
+        }
+    }
+
+    /// The dead rule: whether `note`'s object or target, alive when it was
+    /// left, died before its turn.
+    fn died(self, note: &CallFollowUp, entities: &EntityStore) -> bool {
+        if self == Self::default() {
+            return false;
+        }
+        let Some((object, target)) = note.acted_on() else {
+            return false;
+        };
+        (self.object && !lives(entities, object))
+            || (self.target && target.is_some_and(|target| !lives(entities, target)))
+    }
+}
+
+/// IsAlive as the per-object AI reads it ([`crate::sim::game_entity::GameEntity::is_ai_alive`]).
+fn lives(entities: &EntityStore, id: u64) -> bool {
+    entities
+        .get(id)
+        .is_some_and(crate::sim::game_entity::GameEntity::is_ai_alive)
+}
+
+impl CallFollowUp {
+    /// What the dead rule weighs: the object a note acts for or on, and the
+    /// object it targets. `None` for a note that keeps books whoever lives
+    /// (damage, light, a Tag, a refund, tech, a raid's end, a team's
+    /// removals and factory books) and for a bullet already fired; a Limbo,
+    /// owner change or team join acts on its object, and a [`Teardown`] as
+    /// its own rule says.
+    fn acted_on(&self) -> Option<(u64, Option<u64>)> {
+        match *self {
+            Self::SelfDestruct { id, .. }
+            | Self::QueueMission { id, .. }
+            | Self::FootNullTail { id }
+            | Self::PowerOffTail { id }
+            | Self::PendingDeploy { id }
+            | Self::PickupCrate { id, .. }
+            | Self::SelectTail { id }
+            | Self::Scatter { id, .. }
+            | Self::Idle { id }
+            | Self::MissionState { id, .. }
+            | Self::NullDestination { id }
+            | Self::Stun { id }
+            | Self::ResetSlaves { master: id }
+            | Self::Deactivate { id }
+            | Self::Reactivate { id }
+            | Self::HospitalExit { building: id, .. }
+            | Self::AssignMission { id, .. }
+            | Self::MissionTimer { id, .. }
+            | Self::Commence { id }
+            | Self::TeslaCharge { id }
+            | Self::WaypointStop { id }
+            | Self::ParasiteExit { owner: id }
+            | Self::GuardOrders { id }
+            | Self::OpenToppedLogic { id }
+            | Self::BuildingStuff { id, .. }
+            | Self::ReleaseLift { id }
+            | Self::NavQueuePop { id }
+            | Self::FindPathFailureTail { id, .. }
+            | Self::Limbo { id }
+            | Self::ChangeOwner { id, .. }
+            | Self::TeamAdd { id, .. }
+            | Self::CloakFieldEntry { id, .. } => Some((id, None)),
+            Self::Teardown(note) => note.acted_on(),
+            Self::BuildingHitTail { id, source } => Some((id, Some(source))),
+            Self::AircraftDestination { id, target } | Self::Destination { id, target, .. } => {
+                Some((id, target.and_then(NavTargetRef::object_id)))
+            }
+            Self::UnitDestination { id, target, .. } => Some((id, target.object_id())),
+            Self::ArchiveTarget { id, target } | Self::Target { id, target, .. } => Some((
+                id,
+                target.and_then(crate::sim::combat::TargetKind::object_id),
+            )),
+            Self::Damage(_)
+            | Self::Light(_)
+            | Self::Tag(_)
+            | Self::HijackerRefund { .. }
+            | Self::TechRecheck { .. }
+            | Self::RaidOver { .. }
+            | Self::TeamRemove { .. }
+            | Self::TeamRemoveTail { .. }
+            | Self::FactoryQueues { .. }
+            | Self::SettleAbandoned { .. }
+            | Self::DeleteFactory { .. }
+            | Self::AdmitBullet { .. } => None,
+        }
+    }
+}
 
 impl CallFollowUps {
     /// Leave `follow_up` for the world.
     pub(crate) fn push(&mut self, follow_up: CallFollowUp) {
-        self.0.push(follow_up);
+        self.notes.push(follow_up);
     }
 
     /// Leave a damage call for the world caller ([`CallFollowUp::Damage`]).
@@ -483,17 +821,22 @@ impl CallFollowUps {
         target: Option<crate::sim::combat::TargetKind>,
         discard_effects: bool,
     ) {
-        self.push_alone(CallFollowUp::Target {
+        self.push(CallFollowUp::Target {
             id,
             target,
             discard_effects,
         });
     }
 
-    /// Leave `id`'s represented destination setter for the world caller
+    /// Leave `id`'s represented destination setter, with `keep_queue` the
+    /// mode-0 one that keeps NavQueue, for the world caller
     /// ([`CallFollowUp::Destination`]).
-    pub(crate) fn destination(&mut self, id: u64, target: Option<NavTargetRef>) {
-        self.push_alone(CallFollowUp::Destination { id, target });
+    pub(crate) fn destination(&mut self, id: u64, target: Option<NavTargetRef>, keep_queue: bool) {
+        self.push(CallFollowUp::Destination {
+            id,
+            target,
+            keep_queue,
+        });
     }
 
     /// Leave `bullet`'s Fire with `weapon` for the world caller
@@ -506,65 +849,75 @@ impl CallFollowUps {
         bullet: crate::sim::combat::FiredBullet,
     ) {
         let weapon = interner.intern(&weapon.id);
-        self.push_alone(CallFollowUp::AdmitBullet {
+        self.push(CallFollowUp::AdmitBullet {
             weapon,
             bullet_id,
             bullet,
         });
     }
 
-    /// Leave `follow_up` as its callee's last act. Nothing waits before
-    /// it: every world caller applies what a call left before it goes on,
-    /// so the world caller applies this one next, with what it passes.
-    fn push_alone(&mut self, follow_up: CallFollowUp) {
-        debug_assert!(
-            self.0.is_empty(),
-            "a note its world caller did not apply: {:?}",
-            self.0
-        );
-        self.push(follow_up);
-    }
-
     /// How many wait: compared around a call, whether it left any.
     #[inline]
     pub(crate) fn len(&self) -> usize {
-        self.0.len()
+        self.notes.len()
     }
 
     /// Whether any waits.
     #[inline]
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.notes.is_empty()
     }
 
-    fn take(&mut self) -> Vec<CallFollowUp> {
-        std::mem::take(&mut self.0)
+    /// Start a drain: what waits, in the order it was left, each note with
+    /// whether its object and target live now.
+    fn begin_applying(&mut self, entities: &EntityStore) -> VecDeque<(CallFollowUp, LeftAlive)> {
+        let mut pending = std::mem::take(&mut self.applying);
+        debug_assert!(pending.is_empty());
+        for (index, note) in self.notes.drain(..).enumerate() {
+            let alive = if index == 0 {
+                LeftAlive::default()
+            } else {
+                LeftAlive::of(&note, entities)
+            };
+            pending.push_back((note, alive));
+        }
+        pending
     }
 
     /// Put what applying one note left at the front of `pending`, in the
     /// order it was left, keeping this queue's allocation.
-    fn move_to_front_of(&mut self, pending: &mut VecDeque<CallFollowUp>) {
-        for nested in self.0.drain(..).rev() {
-            pending.push_front(nested);
+    fn move_to_front_of(
+        &mut self,
+        entities: &EntityStore,
+        pending: &mut VecDeque<(CallFollowUp, LeftAlive)>,
+    ) {
+        for (index, nested) in self.notes.drain(..).enumerate().rev() {
+            let alive = if index == 0 {
+                LeftAlive::default()
+            } else {
+                LeftAlive::of(&nested, entities)
+            };
+            pending.push_front((nested, alive));
         }
     }
 
-    /// Take back an applied queue's emptied buffer, so the notes left after
-    /// it reuse its allocation instead of allocating per drain.
-    fn reuse(&mut self, buffer: VecDeque<CallFollowUp>) {
-        debug_assert!(buffer.is_empty());
-        if self.0.is_empty() && buffer.capacity() > self.0.capacity() {
-            self.0 = Vec::from(buffer);
+    /// Keep a drain's emptied buffer, so the next reuses its allocation
+    /// instead of allocating per drain.
+    fn finish_applying(&mut self, pending: VecDeque<(CallFollowUp, LeftAlive)>) {
+        debug_assert!(pending.is_empty());
+        if pending.capacity() > self.applying.capacity() {
+            self.applying = pending;
         }
     }
 }
 
 impl Simulation {
     /// Apply what calls left for the world ([`CallFollowUp`]), in
-    /// order: every function holding the world calls this right after each
-    /// call into a chain that leaves them. What applying one leaves applies
-    /// right after it and before the next, as gamemd nests it in that one's
-    /// call.
+    /// order: the first function holding the world calls this right after
+    /// each call into a chain that leaves them. What applying one leaves
+    /// applies right after it and before the next, as gamemd nests it in
+    /// that one's call. A note whose unit or target an earlier note killed
+    /// is skipped (the dead rule).
     #[inline]
     pub(crate) fn apply_call_follow_ups(
         &mut self,
@@ -590,8 +943,17 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        let mut pending = VecDeque::from(self.substrate.call_follow_ups.take());
-        while let Some(follow_up) = pending.pop_front() {
+        let mut pending = self
+            .substrate
+            .call_follow_ups
+            .begin_applying(&self.substrate.entities);
+        while let Some((follow_up, left_alive)) = pending.pop_front() {
+            // The dead rule: an object killed by a note before this one in
+            // the drain is dead at once. Its own later notes are skipped, and
+            // nothing acts on it or targets it.
+            if left_alive.died(&follow_up, &self.substrate.entities) {
+                continue;
+            }
             match follow_up {
                 CallFollowUp::SelfDestruct { id, then } => {
                     receive_own_health_c4(
@@ -617,6 +979,28 @@ impl Simulation {
                         self.assign_aircraft_destination(id, target, rules, frame_effects);
                     }
                 }
+                CallFollowUp::QueueMission {
+                    id,
+                    mission,
+                    commence,
+                } => {
+                    if commence {
+                        let now = self.session.binary_frame();
+                        let _ = self.mission_queue_exact(
+                            id,
+                            crate::sim::mission::MissionId::from_known(mission),
+                            1,
+                            now,
+                            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
+                        );
+                    } else {
+                        crate::sim::mission::authority::queue_mission(
+                            &mut self.substrate.entities,
+                            id,
+                            mission,
+                        );
+                    }
+                }
                 CallFollowUp::FootNullTail { id } => {
                     let timing = DestinationTiming::from_rules(self.session.binary_frame(), rules);
                     if let Some(entity) = self.substrate.entities.get_mut(id) {
@@ -640,8 +1024,7 @@ impl Simulation {
                 }
                 CallFollowUp::PendingDeploy { id } => {
                     if self.substrate.entities.contains(id)
-                        && let Err(cause) =
-                            self.infantry_request_deploy(id, false, rules, frame_effects)
+                        && let Err(cause) = self.infantry_request_deploy(id, false, rules)
                     {
                         log::debug!("infantry {id} pending deploy: {cause}");
                     }
@@ -731,6 +1114,11 @@ impl Simulation {
                         frame_effects,
                     );
                 }
+                CallFollowUp::MissionState { id, state } => {
+                    if let Some(entity) = self.substrate.entities.get_mut(id) {
+                        entity.mission.set_handler_state(state);
+                    }
+                }
                 CallFollowUp::NullDestination { id } => {
                     assign_null_destination(
                         self.playfield_bounds(),
@@ -767,7 +1155,7 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::ResetSlaves { master } => {
-                    self.reset_live_slaves(master, rules, frame_effects);
+                    reset_live_slaves(&mut self.substrate, master);
                 }
                 CallFollowUp::Limbo { id } => {
                     let _ = self.techno_limbo_with_context(
@@ -777,6 +1165,129 @@ impl Simulation {
                 }
                 CallFollowUp::Deactivate { id } => self.techno_deactivate(id, rules, frame_effects),
                 CallFollowUp::Reactivate { id } => self.techno_reactivate(id, rules, frame_effects),
+                CallFollowUp::TechRecheck { house } => {
+                    if let Some(house) = self.houses.get_mut(&house) {
+                        house.request_tech_recheck();
+                    }
+                }
+                CallFollowUp::ChangeOwner { id, owner } => {
+                    self.change_owner_with_rules(
+                        id,
+                        owner,
+                        rules,
+                        Some(rules.overlay_registry()),
+                        frame_effects,
+                    );
+                }
+                CallFollowUp::RaidOver { building } => {
+                    crate::sim::ares_garrison::end_raid(&mut self.substrate.entities, building);
+                }
+                CallFollowUp::HospitalExit { building, promote } => {
+                    let registry = Some(rules.overlay_registry());
+                    let _ = crate::sim::passenger::depart_cargo_head(
+                        self,
+                        rules,
+                        building,
+                        crate::sim::passenger::DepartureRoute::Hospital,
+                        |sim, patient, effects| {
+                            if promote && let Some(entity) = sim.substrate.entities.get_mut(patient)
+                            {
+                                entity.veterancy.set_elite();
+                            }
+                            let _ = crate::sim::production::exit_produced_object(
+                                sim,
+                                rules,
+                                building,
+                                patient,
+                                (0, 0),
+                                registry,
+                                effects,
+                            );
+                            Ok(())
+                        },
+                        frame_effects,
+                    );
+                }
+                CallFollowUp::TeamRemove { team, id } => {
+                    team_remove_member(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.session,
+                        &mut self.team_script_vm,
+                        &self.houses,
+                        &mut self.trigger_runtime,
+                        team,
+                        id,
+                        false,
+                    );
+                }
+                CallFollowUp::TeamAdd { team, id } => {
+                    let _ = self.team_add_member(team, id, false, rules, frame_effects);
+                }
+                CallFollowUp::TeamRemoveTail {
+                    team,
+                    other_initiated,
+                } => {
+                    self.team_script_vm
+                        .finish_member_removal(team, other_initiated);
+                }
+                CallFollowUp::AssignMission { id, mission } => {
+                    let now = self.session.binary_frame();
+                    let _ = self.substrate.mission_assign_exact(
+                        id,
+                        crate::sim::mission::MissionId::from_known(mission),
+                        now,
+                    );
+                }
+                CallFollowUp::MissionTimer { id, start, delay } => {
+                    if let Some(entity) = self.substrate.entities.get_mut(id) {
+                        entity.mission.write_dispatch_epilogue(start, delay);
+                    }
+                }
+                CallFollowUp::Commence { id } => {
+                    let now = self.session.binary_frame();
+                    let _ = self.substrate.mission_commence_exact(id, now);
+                }
+                CallFollowUp::ArchiveTarget { id, target } => {
+                    if let Some(entity) = self.substrate.entities.get_mut(id) {
+                        entity.set_archive_target(target);
+                    }
+                }
+                CallFollowUp::TeslaCharge { id } => {
+                    if let Some(entity) = self.substrate.entities.get_mut(id) {
+                        entity.seldom.tesla_charger.engage();
+                    }
+                }
+                CallFollowUp::FactoryQueues { owner, category } => {
+                    crate::sim::production::update_factory_queue(
+                        self,
+                        rules,
+                        owner,
+                        category,
+                        frame_effects,
+                    );
+                }
+                CallFollowUp::SettleAbandoned {
+                    owner,
+                    holder,
+                    abandoned,
+                } => {
+                    crate::sim::production::settle_abandoned(
+                        self,
+                        rules,
+                        owner,
+                        holder,
+                        abandoned,
+                        frame_effects,
+                    );
+                }
+                CallFollowUp::DeleteFactory { holder } => {
+                    self.production.delete_factory(holder);
+                }
+                CallFollowUp::WaypointStop { id } => {
+                    let _ = self.stop_or_take_next_waypoint(id, rules, frame_effects);
+                }
                 CallFollowUp::UnitDestination {
                     id,
                     target,
@@ -803,8 +1314,33 @@ impl Simulation {
                 CallFollowUp::GuardOrders { id } => {
                     self.reset_orders_to_guard(id, rules, frame_effects);
                 }
+                CallFollowUp::OpenToppedLogic { id } => {
+                    register_open_topped_passenger(
+                        &mut self.substrate,
+                        &mut self.terrain_objects,
+                        &mut self.lifecycle_test_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        self.smudge_grid.as_ref(),
+                        id,
+                    );
+                }
                 CallFollowUp::BuildingStuff { id, enabled } => {
-                    self.set_building_stuff_enabled(id, enabled, rules);
+                    set_building_stuff_enabled(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.session,
+                        &mut self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_outputs,
+                        &mut self.lighting_sources,
+                        &self.houses,
+                        &self.resolved_terrain,
+                        &self.power_states,
+                        id,
+                        enabled,
+                        rules,
+                    );
                 }
                 CallFollowUp::ReleaseLift { id } => {
                     self.release_locomotor(
@@ -815,8 +1351,8 @@ impl Simulation {
                         frame_effects,
                     );
                 }
-                // The preflight answered at the callee and nothing ran since,
-                // so the setter's own preflight answers the same.
+                // The preflight answered at the callee; the setter's own
+                // preflight asks again after what ran since.
                 CallFollowUp::Target {
                     id,
                     target,
@@ -836,19 +1372,82 @@ impl Simulation {
                         log::warn!("left Target setter for {id}: {error}");
                     }
                 }
-                CallFollowUp::Destination { id, target } => {
-                    if let Err(error) =
+                CallFollowUp::Destination {
+                    id,
+                    target,
+                    keep_queue,
+                } => {
+                    let set = if keep_queue {
+                        self.assign_destination_keeping_queue(id, target, rules, frame_effects)
+                    } else {
                         self.assign_destination_represented(id, target, rules, frame_effects)
-                    {
+                    };
+                    if let Err(error) = set {
                         log::warn!("left destination setter for {id}: {error}");
                     }
+                }
+                CallFollowUp::NavQueuePop { id } => {
+                    if let Some(entity) = self.substrate.entities.get_mut(id)
+                        && !entity.navigation.nav_queue().is_empty()
+                    {
+                        entity.navigation.pop_nav_queue_front();
+                    }
+                }
+                CallFollowUp::FindPathFailureTail { id, left_team } => {
+                    if let Err(cause) =
+                        self.find_path_failure_tail(id, left_team, rules, frame_effects)
+                    {
+                        log::debug!("{id} Find_Path failure tail: {cause}");
+                    }
+                }
+                CallFollowUp::Teardown(note) => self.apply_teardown(note, rules, frame_effects),
+                CallFollowUp::CloakFieldEntry { id, registry } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    let _ = super::techno_ai_cloak::cloak_field_entry(self, id, rules, registry);
                 }
             }
             self.substrate
                 .call_follow_ups
-                .move_to_front_of(&mut pending);
+                .move_to_front_of(&self.substrate.entities, &mut pending);
         }
-        self.substrate.call_follow_ups.reuse(pending);
+        self.substrate.call_follow_ups.finish_applying(pending);
+    }
+
+    /// Apply one [`Teardown`] a callee left, outside
+    /// [`Self::apply_left_call_follow_ups`]: a Tag's spring chain nests that
+    /// applier once per level, so the contexts these calls build stay out of
+    /// its frame.
+    #[inline(never)]
+    fn apply_teardown(
+        &mut self,
+        note: Teardown,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        match note {
+            Teardown::UnInit { id, effects } => {
+                let context = super::UninitContext::new(rules);
+                if effects {
+                    self.uninit_with_context(id, context.with_effects(frame_effects));
+                } else {
+                    self.uninit_with_context(id, context);
+                }
+            }
+            Teardown::DestroyBullet { id } => self.finalize_and_remove_common(
+                id,
+                super::UninitContext::new(rules).with_effects(frame_effects),
+                1,
+            ),
+            Teardown::RetireParticleSystem { id } => self.retire_particle_system(
+                id,
+                super::UninitContext::new(rules).with_effects(frame_effects),
+            ),
+            Teardown::DeleteParticleSystem { id } => self.delete_particle_system_now(
+                id,
+                super::UninitContext::new(rules).with_effects(frame_effects),
+            ),
+            Teardown::FlyRetreat { id } => self.fly_retreat_teardown(id, rules, frame_effects),
+        }
     }
 
     /// Commit one damage call a callee left ([`DamageNote`]). Its frame
@@ -889,3 +1488,7 @@ impl Simulation {
         }
     }
 }
+
+#[cfg(all(test, tests_sim_world_c_o))]
+#[path = "follow_ups_tests.rs"]
+mod tests;

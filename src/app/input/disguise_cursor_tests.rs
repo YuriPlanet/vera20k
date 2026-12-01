@@ -195,6 +195,7 @@ fn attack_cursor_disguise_rule_and_firing_blink_reach_click_admission() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn attack_cursor_disguise_keeps_permanent_and_terrain_weapon_exceptions() {
     let Some((rules, overlays, mut sim, actor, mirage)) = scene("[MGTK]\nPermaDisguise=yes\n")
     else {

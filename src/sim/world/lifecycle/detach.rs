@@ -13,6 +13,7 @@ use super::{LifecycleOutput, UninitContext};
 use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::infantry_stop_driver;
 use crate::sim::movement::navcom::locomotor_stop_moving;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::object_placement_scope_active;
@@ -153,7 +154,18 @@ impl Simulation {
                 // object-placement scope is open (`[0x00A8E7AC]`,
                 // `0x004D9736..0x004D9744`).
                 if all && !object_placement_scope_active(*self.object_placement_scope_depth) {
-                    self.leave_team(stable_id, false, context.rules(), context.effects());
+                    leave_team(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.session,
+                        &mut self.team_script_vm,
+                        &self.houses,
+                        &mut self.trigger_runtime,
+                        stable_id,
+                        false,
+                    );
+                    self.apply_call_follow_ups(context.rules(), context.effects());
                 }
                 if let Some(contact) = self
                     .substrate

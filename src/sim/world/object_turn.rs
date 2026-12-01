@@ -10,6 +10,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::carryall_carry_cargo;
 use crate::sim::aircraft::emit_aircraft_trailer;
+use crate::sim::aircraft::remove_aircraft_off_map;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::ares_tiberium::ares_foot_tiberium_heal;
 use crate::sim::cloak_disguise::update_unit_disguise;
@@ -20,6 +21,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::limpet::wrap_drone_stage;
 use crate::sim::movement::assign_null_destination;
+use crate::sim::movement::begin_track_end_continuation;
 use crate::sim::movement::complete_pending_order;
 use crate::sim::movement::foot_idle_scatter;
 use crate::sim::movement::foot_mark::foot_mark_put;
@@ -205,8 +207,8 @@ fn frozen_for_movement(
 /// construction/no-rally and planning-header controls (gamemd).
 ///
 /// The Scatter ends the check: left for the caller
-/// ([`super::CallFollowUp::Scatter`]), which makes it right after this
-/// returns.
+/// ([`super::CallFollowUp::Scatter`]), which makes it when its
+/// call returns.
 fn scatter_idle_infantry_from_building(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
@@ -1184,15 +1186,23 @@ impl Simulation {
             if retry || !invocation.active_gate {
                 break;
             }
-            if !sim
-                .begin_track_end_continuation(
-                    invocation.entity_id,
-                    invocation.family,
-                    rules,
-                    effects,
-                )
-                .map_err(|cause| frame_error(sim, cause))?
-            {
+            let continued = begin_track_end_continuation(
+                &mut sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                invocation.entity_id,
+                invocation.family,
+                rules,
+            );
+            sim.apply_call_follow_ups(rules, effects);
+            if !continued.map_err(|cause| frame_error(sim, cause))? {
                 break;
             }
             pending_movement.reenter_mover(
@@ -1374,6 +1384,7 @@ impl Simulation {
             .is_some_and(|entity| !entity.is_warping_in() && entity.pending_entry().is_some())
         {
             crate::sim::docking::building_dock::try_pending_entry(sim, rules, stable_id, effects);
+            sim.apply_call_follow_ups(rules, effects);
         }
         // FootClass::AI tail 0x004DAEE1..0x004DAEF3, after the piggyback swap:
         // an infected Foot runs its eater's ParasiteClass AI in its own turn.
@@ -2201,7 +2212,20 @@ impl Simulation {
         // AircraftClass::AI after FootClass::AI: past the map's edge the
         // aircraft may be removed (`0x00414F47..0x00414FDE`), ending its AI.
         if category == Some(EntityCategory::Aircraft) {
-            if sim.remove_aircraft_off_map(stable_id, rules, &mut object_ctx.effects) {
+            if remove_aircraft_off_map(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.team_script_vm,
+                sim.resolved_terrain.as_ref(),
+                stable_id,
+                rules,
+            ) {
+                sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
                 return Ok(outcome);
             }
             // Aircraft414FDF..415046 follows removal, before its Ready/Commence.
