@@ -536,6 +536,7 @@ fn native_world(input: &serde_json::Value, rules: &RuleSet) -> NativeWorld {
         if technos[slot]["visible"].as_u64() == Some(1) {
             bomb.seen_by = house_bit(&sim.houses.order(), local);
         }
+        sim.bombs.records.insert(ids[slot], bomb.clone());
         sim.substrate
             .entities
             .get_mut(ids[slot])
@@ -841,6 +842,49 @@ fn native_update_all_corpus() {
     assert_eq!(compared, 22);
 }
 
+#[test]
+fn bomb_list_owns_records_and_keeps_the_entity_cache_in_sync() {
+    let rules = rules();
+    let (mut sim, _grid) = arena(21, &rules);
+    let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
+    let other = spawn(&mut sim, &rules, "HTNK", "Americans", 14, 10);
+    let ivan = spawn(&mut sim, &rules, "IVAN", "Russians", 11, 10);
+    sim.bomb_attach_for_test(ivan, Some(tank), &rules);
+
+    let record = sim.bombs.records.get(&tank).cloned().expect("owned record");
+    assert_eq!(bomb(&sim, tank), Some(&record));
+    assert!(sim.bomb_carriers().contains(&tank));
+
+    sim.bomb_list_update_for_test(&rules);
+    let refreshed = sim.bombs.records.get(&tank).cloned().expect("owned record");
+    assert_eq!(bomb(&sim, tank), Some(&refreshed));
+
+    sim.bomb_defuse_for_test(tank);
+    assert!(sim.bombs.records.get(&tank).is_none());
+    assert!(bomb(&sim, tank).is_none());
+    assert!(!sim.bomb_carriers().contains(&tank));
+
+    sim.bomb_attach_for_test(ivan, Some(tank), &rules);
+    transfer_ivan_bomb(
+        &mut sim.substrate.entities,
+        &mut sim.sound_events,
+        &mut sim.bombs,
+        tank,
+        other,
+    );
+    assert!(sim.bombs.records.get(&tank).is_none());
+    assert!(bomb(&sim, tank).is_none());
+    let moved = sim
+        .bombs
+        .records
+        .get(&other)
+        .cloned()
+        .expect("moved record");
+    assert_eq!(bomb(&sim, other), Some(&moved));
+    assert!(sim.bomb_carriers().contains(&other));
+    assert!(!sim.bomb_carriers().contains(&tank));
+}
+
 /// A Crazy Ivan's shot plants a bomb and deals nothing; the bomb goes off in
 /// the tank's own AI turn IvanTimedDelay + 1 frames after the attach, for
 /// IvanDamage with IvanWarhead.
@@ -1088,7 +1132,7 @@ fn an_expiry_hands_out_only_the_carriers_of_the_bombs_its_object_planted() {
     assert_eq!(bomb_carriers(&sim.bombs).len(), 2);
 
     let handed_out = sim.substrate.entities.hand_outs();
-    Simulation::bomb_planter_expired(&mut sim.substrate, &sim.bombs, ivan);
+    Simulation::bomb_planter_expired(&mut sim.substrate, &mut sim.bombs, ivan);
     assert_eq!(sim.substrate.entities.hand_outs() - handed_out, 1);
     assert_eq!(bomb(&sim, tank).unwrap().planter, None);
     assert_eq!(bomb(&sim, other).unwrap().planter, Some(second));
@@ -1656,13 +1700,16 @@ fn who_sees_a_bomb_follows_the_native_refresh() {
     // The refresh writes no hashed state.
     let before = sim.state_hash();
     sim.bombs.visibility_countdown = 0;
-    if let Some(bomb) = sim
+    if let Some(bomb) = sim.bombs.records.get_mut(&tank) {
+        bomb.seen_by = 0;
+    }
+    if let Some(cached) = sim
         .substrate
         .entities
         .get_mut(tank)
         .and_then(|entity| entity.bomb_mut())
     {
-        bomb.seen_by = 0;
+        cached.seen_by = 0;
     }
     crate::sim::world::Simulation::bomb_list_update(
         &sim.interner,

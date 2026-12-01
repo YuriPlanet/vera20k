@@ -81,7 +81,7 @@
 //!   campaign house. Effect: its clock stays hidden. Frequency: rare.
 
 use crate::sim::world::FrameEffects;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 
 use serde::{Deserialize, Serialize};
@@ -113,16 +113,18 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::control_projection;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
-/// `BombListClass` (`0x0087F5D8`): the carriers of the live bombs and the
-/// BombVisible countdown. Nothing here is saved: the records live on their
-/// carriers, and a load starts from `Default` (`BombListClass::Clear`) and
-/// rebuilds the carriers ([`Simulation::rebuild_bomb_carriers`]).
+/// `BombListClass` (`0x0087F5D8`): the authoritative BombClass records and the
+/// BombVisible countdown. Each carrier's `GameEntity::bomb` is a derived
+/// read/save cache kept in step by this module. A load starts from `Default`
+/// (`BombListClass::Clear`) and rebuilds both from the saved entity caches
+/// ([`Simulation::rebuild_bomb_carriers`]).
 #[derive(Debug, Clone)]
 pub(crate) struct BombList {
-    /// An index of the objects whose `GameEntity::bomb` is set, which is the
-    /// source of truth. This module's writers (attach, defuse, blast) change
-    /// both together; debug builds check the two agree at every BombVisible
-    /// refresh.
+    /// The authoritative BombClass records, keyed by carrier stable id.
+    records: BTreeMap<u64, Bomb>,
+    /// An index of the objects whose `GameEntity::bomb` cache is set. This
+    /// module's writers (attach, defuse, blast) change both together; debug
+    /// builds check the two agree at every BombVisible refresh.
     carriers: BTreeSet<u64>,
     /// `+0x30`: UpdateAll calls left before the next BombVisible refresh.
     /// `BombListClass::Clear @ 0x00439110` sets 45 when a scenario starts and
@@ -136,8 +138,26 @@ const CLEARED_VISIBILITY_COUNTDOWN: i32 = 45;
 impl Default for BombList {
     fn default() -> Self {
         Self {
+            records: BTreeMap::new(),
             carriers: BTreeSet::new(),
             visibility_countdown: CLEARED_VISIBILITY_COUNTDOWN,
+        }
+    }
+}
+
+impl BombList {
+    #[cfg(debug_assertions)]
+    fn debug_assert_consistent(&self, substrate: &ObjectSubstrate) {
+        debug_assert!(
+            self.records.keys().eq(self.carriers.iter()),
+            "the authoritative bomb records disagree with the carrier index"
+        );
+        for (id, entity) in substrate.entities.iter_sorted() {
+            debug_assert_eq!(
+                entity.bomb(),
+                self.records.get(&id),
+                "the derived entity cache disagrees with the authoritative bomb record"
+            );
         }
     }
 }
@@ -345,23 +365,22 @@ impl Simulation {
 /// Each independent collection stops at `limit`; callers request one more
 /// than their budget and reject excess instead of publishing truncation.
 pub(crate) fn bomb_observation(
-    entities: &EntityStore,
+    _entities: &EntityStore,
     interner: &StringInterner,
     bombs: &crate::sim::bomb::BombList,
     limit: usize,
 ) -> BombObservation {
     BombObservation {
         carriers: bombs.carriers.iter().copied().take(limit).collect(),
-        records: entities
-            .iter_sorted()
-            .filter_map(|(carrier_id, entity)| {
-                entity.bomb.as_ref().map(|bomb| BombRecordObservation {
-                    carrier_id,
-                    planter_id: bomb.planter,
-                    planter_house: interner.resolve(bomb.planter_house).to_owned(),
-                    start_frame: bomb.start_frame,
-                    end_frame: bomb.end_frame,
-                })
+        records: bombs
+            .records
+            .iter()
+            .map(|(&carrier_id, bomb)| BombRecordObservation {
+                carrier_id,
+                planter_id: bomb.planter,
+                planter_house: interner.resolve(bomb.planter_house).to_owned(),
+                start_frame: bomb.start_frame,
+                end_frame: bomb.end_frame,
             })
             .take(limit)
             .collect(),
@@ -381,18 +400,15 @@ pub(crate) fn bomb_carriers(bombs: &crate::sim::bomb::BombList) -> &BTreeSet<u64
 }
 
 impl Simulation {
-    /// The objects carrying a bomb, by stable id.
-    fn carried_bombs(substrate: &ObjectSubstrate) -> impl Iterator<Item = u64> + '_ {
-        substrate
+    /// Rebuild the authoritative records and carrier index from the derived
+    /// entity caches after a load.
+    pub(crate) fn rebuild_bomb_carriers(substrate: &ObjectSubstrate, bombs: &mut BombList) {
+        bombs.records = substrate
             .entities
             .iter_sorted()
-            .filter(|(_, entity)| entity.bomb.is_some())
-            .map(|(id, _)| id)
-    }
-
-    /// Rebuild the carrier index from the carried records after a load.
-    pub(crate) fn rebuild_bomb_carriers(substrate: &ObjectSubstrate, bombs: &mut BombList) {
-        bombs.carriers = Self::carried_bombs(substrate).collect();
+            .filter_map(|(id, entity)| entity.bomb().cloned().map(|bomb| (id, bomb)))
+            .collect();
+        bombs.carriers = bombs.records.keys().copied().collect();
     }
 
     /// Whether the player owning `house` sees the carrier's bomb: its
@@ -491,10 +507,8 @@ impl Simulation {
             return;
         }
         bombs.visibility_countdown = CLEARED_VISIBILITY_COUNTDOWN;
-        debug_assert!(
-            Self::carried_bombs(substrate).eq(bombs.carriers.iter().copied()),
-            "the carrier index disagrees with the carried bombs"
-        );
+        #[cfg(debug_assertions)]
+        bombs.debug_assert_consistent(substrate);
         if bombs.carriers.is_empty() {
             return;
         }
@@ -523,7 +537,7 @@ impl Simulation {
             let Some(entity) = substrate.entities.get(carrier) else {
                 continue;
             };
-            let Some(bomb) = entity.bomb.as_ref() else {
+            let Some(bomb) = bombs.records.get(&carrier) else {
                 continue;
             };
             let center = object_get_coords(entity, resolved_terrain.as_ref());
@@ -536,10 +550,7 @@ impl Simulation {
             refreshed.push((carrier, seen_by));
         }
         for (carrier, seen_by) in refreshed {
-            if let Some(bomb) = substrate
-                .entities
-                .get_mut(carrier)
-                .and_then(|entity| entity.bomb.as_mut())
+            if let Some(bomb) = bombs.records.get_mut(&carrier)
                 && bomb.seen_by != seen_by
             {
                 log::info!(
@@ -548,6 +559,11 @@ impl Simulation {
                     bomb.seen_by
                 );
                 bomb.seen_by = seen_by;
+                if let Some(entity) = substrate.entities.get_mut(carrier)
+                    && let Some(cached) = entity.bomb_mut()
+                {
+                    cached.seen_by = seen_by;
+                }
             }
         }
     }
@@ -604,7 +620,7 @@ pub(crate) fn bomb_attach(
     let Some(carrier) = live(target) else {
         return;
     };
-    if carrier.bomb.is_some() {
+    if bombs.records.contains_key(&target) {
         return;
     }
     let position = carrier.position;
@@ -664,8 +680,9 @@ pub(crate) fn bomb_attach(
     sounds.emit(SimSoundEvent::ObjectSoundDetached {
         owner: ticking_sound_owner(target),
     });
+    bombs.records.insert(target, bomb.clone());
     if let Some(carrier) = object_substrate.entities.get_mut(target) {
-        carrier.bomb = Some(Box::new(bomb));
+        carrier.attach_bomb(bomb);
     }
     bombs.carriers.insert(target);
     // 0x00438FCA: the carrier is seen from the second UpdateAll on.
@@ -965,18 +982,22 @@ pub(crate) fn transfer_ivan_bomb(
     from: u64,
     to: u64,
 ) {
-    if entities.get(to).is_none_or(|entity| entity.bomb.is_some()) {
+    if entities.get(to).is_none() || bombs.records.contains_key(&to) {
         return;
     }
-    let Some(bomb) = entities.get_mut(from).and_then(|entity| entity.bomb.take()) else {
+    let Some(bomb) = bombs.records.remove(&from) else {
         return;
     };
     bombs.carriers.remove(&from);
+    if let Some(entity) = entities.get_mut(from) {
+        entity.clear_bomb();
+    }
     sounds.emit(SimSoundEvent::ObjectSoundDetached {
         owner: ticking_sound_owner(from),
     });
     if let Some(entity) = entities.get_mut(to) {
-        entity.bomb = Some(bomb);
+        bombs.records.insert(to, bomb.clone());
+        entity.attach_bomb(bomb);
     }
     bombs.carriers.insert(to);
     log::info!("BOMB moved from {from} to {to}");
@@ -993,13 +1014,14 @@ impl Simulation {
         sound_events: &mut FrameChannel<SimSoundEvent>,
         carrier: u64,
     ) {
-        if bombs.carriers.remove(&carrier)
-            && let Some(entity) = substrate.entities.get_mut(carrier)
-        {
-            entity.bomb = None;
-            sound_events.emit(SimSoundEvent::ObjectSoundDetached {
-                owner: ticking_sound_owner(carrier),
-            });
+        if bombs.records.remove(&carrier).is_some() {
+            bombs.carriers.remove(&carrier);
+            if let Some(entity) = substrate.entities.get_mut(carrier) {
+                entity.clear_bomb();
+                sound_events.emit(SimSoundEvent::ObjectSoundDetached {
+                    owner: ticking_sound_owner(carrier),
+                });
+            }
         }
     }
 
@@ -1007,24 +1029,20 @@ impl Simulation {
     /// expired object lose their source.
     pub(crate) fn bomb_planter_expired(
         substrate: &mut ObjectSubstrate,
-        bombs: &BombList,
+        bombs: &mut BombList,
         expired: u64,
     ) {
-        for &carrier in &bombs.carriers {
+        for (&carrier, bomb) in bombs.records.iter_mut() {
             // Every object's expiry comes here, so a carrier whose bomb
             // another object planted is only read: a hand-out would wake it
             // and enter the store's touch logs.
-            if let Some(bomb) = substrate
-                .entities
-                .get_mut_if(carrier, |entity| {
-                    entity
-                        .bomb
-                        .as_ref()
-                        .is_some_and(|bomb| bomb.planter == Some(expired))
-                })
-                .and_then(|entity| entity.bomb.as_mut())
-            {
+            if bomb.planter == Some(expired) {
                 bomb.planter = None;
+                if let Some(entity) = substrate.entities.get_mut(carrier)
+                    && let Some(cached) = entity.bomb_mut()
+                {
+                    cached.planter = None;
+                }
             }
         }
     }
@@ -1042,9 +1060,11 @@ impl Simulation {
         carrier: u64,
         rules: &RuleSet,
     ) -> Option<BombBlast> {
-        let entity = substrate.entities.get_mut(carrier)?;
-        let bomb = entity.bomb.take()?;
+        let bomb = bombs.records.remove(&carrier)?;
         bombs.carriers.remove(&carrier);
+        if let Some(entity) = substrate.entities.get_mut(carrier) {
+            entity.clear_bomb();
+        }
         let entity = substrate.entities.get(carrier)?;
         if entity.lifecycle.in_limbo() {
             log::info!("BOMB {carrier} went off in limbo, silently");

@@ -440,10 +440,11 @@ pub struct GameEntity {
     /// before publishing an object; all live objects hold Some(false/true).
     #[serde(default)]
     being_warped_out: Option<bool>,
-    /// The Crazy Ivan bomb it carries (`ObjectClass+0x38` and its
-    /// `BombClass`), written only by `bomb`.
+    /// Derived read/save cache for the Crazy Ivan bomb. `sim::bomb::BombList`
+    /// owns the authoritative record; this cache preserves the existing save
+    /// wire layout and is rebuilt into the list on load.
     #[serde(default)]
-    pub bomb: Option<Box<crate::sim::bomb::Bomb>>,
+    pub(crate) bomb: Option<Box<crate::sim::bomb::Bomb>>,
     /// Psychedelic/chaos runtime, separate from reversible mind control: a
     /// [`BerserkState`] that `combat::receiver_health` owns.
     ///
@@ -2160,11 +2161,6 @@ impl GameEntity {
     pub(crate) fn bomb_mut(&mut self) -> Option<&mut crate::sim::bomb::Bomb> {
         let _ = self.note_names();
         self.bomb.as_deref_mut()
-    }
-
-    pub(crate) fn take_bomb(&mut self) -> Option<crate::sim::bomb::Bomb> {
-        let _ = self.note_names();
-        self.bomb.take().map(|bomb| *bomb)
     }
 
     pub(crate) fn attach_bomb(&mut self, bomb: crate::sim::bomb::Bomb) {

@@ -1272,9 +1272,9 @@ pub struct Simulation {
     /// from their cell.
     #[serde(default)]
     pub(crate) radiation: Forked<crate::sim::radiation::RadiationState>,
-    /// `BombListClass`: the carriers of live Crazy Ivan bombs (each record
-    /// sits on its carrier) and the BombVisible countdown, owned by `bomb`.
-    /// Not saved: a load clears it and rebuilds the carriers.
+    /// `BombListClass`: authoritative carrier→BombClass records and the
+    /// BombVisible countdown, owned by `bomb`. Entity bomb boxes are derived
+    /// read/save caches; a load rebuilds this table from them.
     #[serde(skip)]
     pub(crate) bombs: Forked<crate::sim::bomb::BombList>,
     /// The kamikaze tracker (`0x00ABC5F8`): missiles out of their launcher's
