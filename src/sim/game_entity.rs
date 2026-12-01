@@ -388,16 +388,19 @@ pub struct GameEntity {
     pub(crate) on_bridge: crate::sim::movement::movement_bridge::OnBridge,
     /// Infantry sprite animation state (sequence + frame + timing).
     pub animation: Option<Animation>,
-    /// The harvester's hold, unload and harvest latches: the derived
-    /// read/save cache of the record `sim::miner::MinerStore` owns.
-    /// Construction seeds it for a harvester type; the owner keeps it in step.
+    /// The harvester's hold, unload and harvest latches: the derived read
+    /// cache of the record `sim::miner::MinerStore` owns. Construction seeds
+    /// it for a harvester type; the owner keeps it in step. A current save
+    /// omits it, and an old save's value moves into the store on conversion.
     #[serde(
         default,
         skip_serializing_if = "legacy_manager_cache::absent",
         deserialize_with = "legacy_manager_cache::deserialize"
     )]
     miner: Option<Box<Miner>>,
-    /// `SlaveManagerClass` of an `Enslaves=` master (`TechnoClass+0x2D8`).
+    /// `SlaveManagerClass` of an `Enslaves=` master (`TechnoClass+0x2D8`),
+    /// a read/save cache of the record `ObjectSubstrate::slave_managers`
+    /// owns. A current save omits it; conversion reads an old save's value.
     #[serde(
         default,
         skip_serializing_if = "legacy_manager_cache::absent",
@@ -406,7 +409,8 @@ pub struct GameEntity {
     slave_manager: Option<Box<crate::sim::slave_manager::SlaveManager>>,
     /// The cloak state, progress and timers, a [`CloakRuntime`] that
     /// `sim::cloak_disguise` owns; the cloak AI installs it for a cloakable
-    /// object.
+    /// object. A current save omits the entity cache; conversion reads an
+    /// old save's value into the store.
     #[serde(
         default,
         skip_serializing_if = "legacy_manager_cache::absent",
@@ -421,9 +425,10 @@ pub struct GameEntity {
     /// `movement::tube_movement` owns the payload.
     #[serde(default)]
     pub low_bridge_tube_state: Option<LowBridgeTubeMovementState>,
-    /// Derived read/save cache for the reversible mind-control manager.
-    /// `ObjectSubstrate::capture_managers` owns the authoritative record; this
-    /// cache preserves the existing save wire layout and is rebuilt on load.
+    /// Derived read cache for the reversible mind-control manager.
+    /// `ObjectSubstrate::capture_managers` owns the authoritative record.
+    /// A current save omits this cache; conversion reads an old save's value
+    /// into the store.
     #[serde(
         default,
         skip_serializing_if = "legacy_manager_cache::absent",
@@ -433,6 +438,8 @@ pub struct GameEntity {
     /// Spawn-manager pool carried by a `Spawns=` parent (V3 Launcher,
     /// Dreadnought, Boomer, Aircraft Carrier, Destroyer). Mirrors the native
     /// `TechnoClass+0x2D0` manager pointer: present iff `Spawns=` resolved.
+    /// `ObjectSubstrate::spawn_managers` owns the current record; a current
+    /// save omits this cache, and conversion reads an old save's value.
     #[serde(
         default,
         skip_serializing_if = "legacy_manager_cache::absent",
@@ -463,9 +470,9 @@ pub struct GameEntity {
     /// before publishing an object; all live objects hold Some(false/true).
     #[serde(default)]
     being_warped_out: Option<bool>,
-    /// Derived read/save cache for the Crazy Ivan bomb. `sim::bomb::BombList`
-    /// owns the authoritative record; this cache preserves the existing save
-    /// wire layout and is rebuilt into the list on load.
+    /// Derived read cache for the Crazy Ivan bomb. `sim::bomb::BombList`
+    /// owns the authoritative record. A current save omits this cache;
+    /// conversion reads an old save's value into the list.
     #[serde(
         default,
         skip_serializing_if = "legacy_manager_cache::absent",
