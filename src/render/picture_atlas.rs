@@ -450,7 +450,7 @@ impl GamePictureFrames {
     /// Frame `frame`'s drawn rectangle on the canvas, origin and size, as a
     /// stored SHP frame's; None for a frame past the end or with nothing
     /// drawn.
-    fn drawn_rect(&self, frame: usize) -> Option<([u32; 2], [u32; 2])> {
+    pub(crate) fn drawn_rect(&self, frame: usize) -> Option<([u32; 2], [u32; 2])> {
         let source = self.frames.get(frame)?;
         let width = self.canvas[0];
         let drawn = |x: u32, y: u32| source.rgba[((y * width + x) * 4 + 3) as usize] != 0;

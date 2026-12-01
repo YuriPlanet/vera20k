@@ -52,6 +52,7 @@ pub(crate) mod hd_art;
 pub(crate) mod hd_loader;
 pub(crate) mod hd_switch;
 pub(crate) mod hd_terrain;
+pub(crate) mod hd_voxel;
 pub(crate) mod hud_paint;
 pub(crate) mod interface_picture;
 pub(crate) mod laser;
