@@ -53,7 +53,7 @@ const OVERFLY_FRAMES: i32 = 5;
 ///   0x00415950`).
 ///
 /// The destination, and the Retreat after it, are left for the world caller
-/// ([`CallFollowUp::AircraftDestination`], [`CallFollowUp::AircraftMission`]).
+/// ([`CallFollowUp::AircraftDestination`], [`CallFollowUp::QueueMission`]).
 pub(super) fn approach(
     substrate: &mut ObjectSubstrate,
     terrain_objects: &TerrainObjectStore,
@@ -69,7 +69,7 @@ pub(super) fn approach(
         None => {
             let notes = &mut substrate.call_follow_ups;
             notes.push(CallFollowUp::AircraftDestination { id, target: None });
-            notes.push(CallFollowUp::AircraftMission {
+            notes.push(CallFollowUp::QueueMission {
                 id,
                 mission: MissionType::Retreat,
             });

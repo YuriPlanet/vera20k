@@ -35,7 +35,7 @@ use crate::sim::movement::bump_crush::{CrushTarget, object_is_crushable_by};
 use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
 use crate::sim::vision::FogState;
 use crate::sim::world::owner_is_human;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::world::{CallFollowUp, Simulation};
 use crate::util::native_x87::{MaskedX87Ordering, sqrt_approx_length};
 
 /// What `UnitClass::Should_Crush_It @ 0x007438F0` asks about a computer's
@@ -191,16 +191,12 @@ impl Simulation {
     ///   a bay not already among its contacts (`0x0065AD50`) that answers its
     ///   HELLO (vt+0x278) with ROGER gets it `Queue_Mission(Enter, 0)`.
     ///
-    /// A source no longer represented is a null source.
+    /// A source no longer represented is a null source. The charge's setter
+    /// and its Move are left for the world caller, in that order
+    /// ([`CallFollowUp::UnitDestination`], [`CallFollowUp::QueueMission`]).
     ///
     /// [`find_docking_bay_of_type`]: crate::sim::miner::miner_system::find_docking_bay_of_type
-    pub(crate) fn unit_damage_response(
-        &mut self,
-        id: u64,
-        source: Option<u64>,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    pub(crate) fn unit_damage_response(&mut self, id: u64, source: Option<u64>, rules: &RuleSet) {
         let Some(unit) = self.substrate.entities.get(id) else {
             return;
         };
@@ -237,20 +233,16 @@ impl Simulation {
             source,
             rules,
         ) {
-            self.set_unit_destination(id, NavTargetRef::object(source), rules, true, effects);
-            let _ = mission_queue_exact(
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &self.interner,
-                &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
+            let notes = &mut self.substrate.call_follow_ups;
+            notes.push(CallFollowUp::UnitDestination {
                 id,
-                MissionId::from_known(MissionType::Move),
-                0,
-                now,
-                &LiveReadyInputProvider { rules },
-            );
+                target: NavTargetRef::object(source),
+                clear_queue: true,
+            });
+            notes.push(CallFollowUp::QueueMission {
+                id,
+                mission: MissionType::Move,
+            });
             return;
         }
         let Some(unit) = self.substrate.entities.get(id) else {

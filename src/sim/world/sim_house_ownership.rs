@@ -766,7 +766,8 @@ impl Simulation {
         // Armory's first passenger (BuildingExt::KickOutHospitalArmory
         // 10012920), with the old owner still in place.
         if rules.ares() && category == EntityCategory::Structure {
-            self.ares_kick_out_hospital_armory(stable_id, rules, registry, effects);
+            self.ares_kick_out_hospital_armory(stable_id, rules);
+            self.apply_call_follow_ups(rules, effects);
         }
         // It then takes the building out of its Prism network unless it is
         // a `ToAllies` supporter whose network stays allied, and then

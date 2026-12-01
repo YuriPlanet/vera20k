@@ -542,7 +542,6 @@ pub(crate) fn all_to_hunt(
             crate::sim::passenger::garrison_eject::sell_building_occupants(
                 sim,
                 rules,
-                registry,
                 id,
                 crate::sim::passenger::garrison_eject::GarrisonEjectMode::Hunt,
                 frame_effects,

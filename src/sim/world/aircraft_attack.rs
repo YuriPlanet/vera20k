@@ -4,7 +4,7 @@
 //! (`aircraft::attack_mission::exit_visit`). State 1 consumes Scenario RNG;
 //! state 3 returns a one-tick delay. States 4..9 run through the receiver
 //! (`combat::aircraft_release`), in the same dispatch.
-use super::{FrameEffects, Simulation};
+use super::{CallFollowUp, FrameEffects, Simulation};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::attack_mission;
 use crate::sim::combat::TargetKind;
@@ -19,6 +19,7 @@ use crate::sim::world::edge_cell::Edge;
 use crate::sim::world::fly_orders::aircraft_edge_cell;
 use crate::sim::world::fly_orders::aircraft_house_waypoint_edge;
 use crate::sim::world::sim_house_ownership::owner_is_human;
+use std::ops::ControlFlow;
 
 ///418006..418030: raw Target presence chooses1/10, preserving pending ammo.
 /// The caller already cleared readiness. Search belongs to the next visit.
@@ -42,15 +43,13 @@ pub(crate) fn aircraft_begin_attack(
 
 impl Simulation {
     ///418031..41809C, after enter_attack_state consumes pending ammo/clears
-    /// readiness. A refused void destination setter can retain the OLD NavCom;
-    /// neither FindFireLocation's result nor Fly MoveTo's adapter bool decides
+    /// readiness, up to its destination setter, which is left for the world
+    /// caller ([`CallFollowUp::AircraftDestination`]): whether it was.
+    /// [`Self::aircraft_reengage_state`] is the rest. A refused void
+    /// destination setter can retain the OLD NavCom; neither
+    /// FindFireLocation's result nor Fly MoveTo's adapter bool decides
     /// whether state3 is entered. Executable corpus: aircraft_reengagement.*.
-    pub(crate) fn aircraft_reengage(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> (u8, i32) {
+    pub(crate) fn aircraft_reengage(&mut self, id: u64, rules: &RuleSet) -> bool {
         let entity = self.substrate.entities.get(id).expect("aircraft dispatch");
         let target = entity
             .attack_target
@@ -64,36 +63,53 @@ impl Simulation {
             })
             .map(NavTargetRef::from);
         let ammo = entity.ammo().map_or(-1, |a| a.current());
-        let state = if target.is_some() && ammo != 0 {
-            let destination = aircraft_find_fire_location(
-                self.playfield_bounds(),
-                &self.substrate.occupancy,
-                &self.substrate.entities,
-                &self.substrate.voxel_anims,
-                &self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &mut self.scenario_rng,
-                &self.fog,
-                self.resolved_terrain.as_ref(),
+        if target.is_none() || ammo == 0 {
+            return false;
+        }
+        let destination = aircraft_find_fire_location(
+            self.playfield_bounds(),
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &mut self.scenario_rng,
+            &self.fog,
+            self.resolved_terrain.as_ref(),
+            id,
+            target,
+            rules,
+        );
+        self.substrate
+            .call_follow_ups
+            .push(CallFollowUp::AircraftDestination {
                 id,
-                target,
-                rules,
-            );
-            self.assign_aircraft_destination(id, destination, rules, effects);
-            if self
+                target: destination,
+            });
+        true
+    }
+
+    /// The rest of the re-engagement after its destination setter
+    /// ([`Self::aircraft_reengage`] answers whether it ran): state 3 while a
+    /// NavCom stands, else 10, and the visit's epilogue.
+    pub(crate) fn aircraft_reengage_state(
+        &mut self,
+        id: u64,
+        set: bool,
+        rules: &RuleSet,
+    ) -> (u8, i32) {
+        let state = if set
+            && self
                 .substrate
                 .entities
                 .get(id)
-                .unwrap()
+                .expect("aircraft dispatch")
                 .navigation
                 .nav_com()
                 .is_some()
-            {
-                3
-            } else {
-                10
-            }
+        {
+            3
         } else {
             10
         };
@@ -109,24 +125,18 @@ impl Simulation {
         )
     }
 
-    ///4180A1..4182A2 after the shared entry prefix. Strafe classification wins
-    /// over Fighter. Other aircraft approach their retained firing position,
-    /// not a freshly substituted target cell. Corpus: aircraft_approach.*.
+    ///4180A1..4182A2 after the shared entry prefix, up to the strafe
+    /// re-target, which is left for the world caller
+    /// ([`CallFollowUp::AircraftDestination`]): the visit's state, or the
+    /// Target [`Self::aircraft_approach_face`] faces after it. Strafe
+    /// classification wins over Fighter. Other aircraft approach their
+    /// retained firing position, not a freshly substituted target cell.
+    /// Corpus: aircraft_approach.*.
     pub(crate) fn aircraft_approach(
         &mut self,
         id: u64,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> (u8, i32) {
-        (self.advance_aircraft_approach(id, rules, effects), 1)
-    }
-
-    fn advance_aircraft_approach(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> u8 {
+    ) -> ControlFlow<u8, TargetKind> {
         let entity = self
             .substrate
             .entities
@@ -139,10 +149,10 @@ impl Simulation {
                 &self.terrain_objects,
             )
         }) else {
-            return 10;
+            return ControlFlow::Break(10);
         };
         if entity.ammo().is_some_and(|a| a.current() == 0) {
-            return 10;
+            return ControlFlow::Break(10);
         }
         let object = self
             .interner
@@ -162,9 +172,14 @@ impl Simulation {
             )
             .expect("live aircraft Target");
             if distance < weapon.range_leptons {
-                return 4;
+                return ControlFlow::Break(4);
             }
-            self.assign_aircraft_destination(id, Some(target.into()), rules, effects);
+            self.substrate
+                .call_follow_ups
+                .push(CallFollowUp::AircraftDestination {
+                    id,
+                    target: Some(target.into()),
+                });
         } else if object.fighter
             || !crate::sim::movement::motion_query::is_moving_now(
                 entity,
@@ -174,9 +189,27 @@ impl Simulation {
         {
             // The locomotor's Is_Moving_Now: Fly `0x004CCAC0` reads the speed
             // at +48, not the +34 request.
-            return 4;
+            return ControlFlow::Break(4);
         }
-        let entity = self.substrate.entities.get(id).unwrap();
+        ControlFlow::Continue(target)
+    }
+
+    /// The rest of the approach after its strafe re-target
+    /// ([`Self::aircraft_approach`]): the barrel turns toward `target`, or
+    /// toward the NavCom from the muzzle beyond 512 leptons, and within 16
+    /// leptons of the NavCom the destination is cleared, which is left for
+    /// the world caller ([`CallFollowUp::AircraftDestination`]).
+    pub(crate) fn aircraft_approach_face(
+        &mut self,
+        id: u64,
+        target: TargetKind,
+        rules: &RuleSet,
+    ) -> u8 {
+        let entity = self
+            .substrate
+            .entities
+            .get(id)
+            .expect("aircraft approach owner");
         let Some(nav) = entity.navigation.nav_com() else {
             return 1;
         };
@@ -238,7 +271,9 @@ impl Simulation {
             .unwrap()
             .set(facing, self.session.binary_frame());
         if distance < 16 {
-            self.assign_aircraft_destination(id, None, rules, effects);
+            self.substrate
+                .call_follow_ups
+                .push(CallFollowUp::AircraftDestination { id, target: None });
             4
         } else {
             3

@@ -1929,13 +1929,9 @@ pub(crate) fn mission_repair(
     // The Armory shares MissionRepairAndProduce's dispatch with Hospital and
     // the depots, but promotes its trainee instead of healing or refuelling.
     if object.armory() {
-        return Some(super::armory::mission_repair(
-            sim,
-            rules,
-            depot,
-            registry,
-            frame_effects,
-        ));
+        let delay = super::armory::mission_repair(sim, rules, depot);
+        sim.apply_call_follow_ups(rules, frame_effects);
+        return Some(delay);
     }
     if !object.unit_repair {
         // The ConstructionYard, Hospital and Armory arms come first.
@@ -4246,7 +4242,10 @@ mod tests {
         assert!(writes >= 1, "at least the first HELLO dispatch");
         let e = sim.substrate.entities.get(MINER).unwrap();
         assert_eq!(e.health.current(), 600);
-        assert!(e.miner().is_some(), "miner component survives the depot stay");
+        assert!(
+            e.miner().is_some(),
+            "miner component survives the depot stay"
+        );
         assert!(!linked(&sim.substrate.entities, MINER));
         assert_eq!(e.mission.queued().known(), Some(MissionType::Move));
         assert_eq!(

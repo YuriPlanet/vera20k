@@ -18,11 +18,10 @@
 
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectCategory;
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::house_threat::refresh_spatial_threat;
 use crate::sim::world::entity_object_type;
-use crate::sim::world::{FrameEffects, Simulation, UninitContext};
+use crate::sim::world::{CallFollowUp, FrameEffects, Simulation, UninitContext};
 
 /// TechnoExt `PayloadCreated` (`+0x9E`, false from the constructor
 /// 10042CA0): this object's InitialPayload has been made, or it never gets
@@ -262,14 +261,9 @@ impl Simulation {
     /// ExitObject (vt+0x100, `0x00443C60`) at the empty cell, ignoring the
     /// answer, as the Hospital's own release does (`docking::hospital`).
     /// Mission_Unload (hook `0x0044D8A1`), Sell_Back (`0x00447113`) and
-    /// ChangeOwner (`0x00448277`) call it.
-    pub(crate) fn ares_kick_out_hospital_armory(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    /// ChangeOwner (`0x00448277`) call it. The exit is left for the world
+    /// caller ([`CallFollowUp::HospitalExit`]).
+    pub(crate) fn ares_kick_out_hospital_armory(&mut self, id: u64, rules: &RuleSet) {
         if !self
             .substrate
             .entities
@@ -279,25 +273,12 @@ impl Simulation {
         {
             return;
         }
-        let _ = crate::sim::passenger::depart_cargo_head(
-            self,
-            rules,
-            id,
-            crate::sim::passenger::DepartureRoute::Hospital,
-            |sim, patient, effects| {
-                let _ = crate::sim::production::exit_produced_object(
-                    sim,
-                    rules,
-                    id,
-                    patient,
-                    (0, 0),
-                    registry,
-                    effects,
-                );
-                Ok(())
-            },
-            effects,
-        );
+        self.substrate
+            .call_follow_ups
+            .push(CallFollowUp::HospitalExit {
+                building: id,
+                promote: false,
+            });
     }
 }
 

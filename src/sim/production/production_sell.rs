@@ -511,7 +511,8 @@ pub(crate) fn sell_back(
     // (BuildingExt::KickOutHospitalArmory 10012920), then takes the
     // building out of its Prism network, on every order.
     if rules.ares_form() {
-        sim.ares_kick_out_hospital_armory(id, rules, registry, frame_effects);
+        sim.ares_kick_out_hospital_armory(id, rules);
+        sim.apply_call_follow_ups(rules, frame_effects);
         sim.substrate.ares_prism_remove_from_network(id, true);
     }
     if !buildup {
@@ -1095,7 +1096,6 @@ fn sale_survivors(
     let garrison = crate::sim::passenger::garrison_eject::sell_building_occupants(
         sim,
         rules,
-        registry,
         id,
         crate::sim::passenger::garrison_eject::GarrisonEjectMode::PlayerSell,
         frame_effects,

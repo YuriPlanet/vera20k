@@ -1709,7 +1709,8 @@ pub fn add_garrison_occupant(
     // Ares 3.0 10017240 (hook 0x52297F): an occupier of another house
     // raids the building (sim::ares_garrison).
     if rules.ares_form() {
-        sim.ares_occupier_entered(building_id, owner, rules, registry, effects);
+        sim.ares_occupier_entered(building_id, owner, rules);
+        sim.apply_call_follow_ups(rules, effects);
     }
     refresh_spatial_threat(
         &mut sim.substrate,
@@ -2130,7 +2131,6 @@ pub(crate) fn reconcile_civilian_garrison_owner_for_building(
         garrison_eject::sell_building_occupants(
             sim,
             rules,
-            registry,
             building_id,
             garrison_eject::GarrisonEjectMode::Release,
             effects,

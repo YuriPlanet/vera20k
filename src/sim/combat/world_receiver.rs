@@ -2414,8 +2414,8 @@ fn commit_entity(
                 target_id,
                 (attacker_id != RAD_NO_ATTACKER).then_some(attacker_id),
                 rules,
-                run.effects(),
             );
+            world.apply_call_follow_ups(rules, run.effects());
         }
         if receive_state != damage::DamageState::AlreadyDead
             && world
@@ -3417,7 +3417,8 @@ fn ares_damage_occupants(
             .occupants_mut()
             .repair_fire_index();
     }
-    world.ares_eval_raid_status(building_id, rules, overlay_registry, run.effects());
+    world.ares_eval_raid_status(building_id);
+    world.apply_call_follow_ups(rules, run.effects());
     true
 }
 

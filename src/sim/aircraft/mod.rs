@@ -56,6 +56,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::aircraft_begin_attack;
 use crate::sim::world::damage_consequences::DamageCommitReceipt;
 use crate::sim::world::{FrameEffects, ObjectAiCtx, Simulation};
+use std::ops::ControlFlow;
 pub(crate) use airfield::aircraft_find_docking_bay;
 pub(crate) use airfield::aircraft_nearest_friendly_airfield_cell;
 pub(crate) use leave_map::aircraft_may_leave_map;
@@ -414,8 +415,23 @@ fn attack_visit(
     }
     Some(match state {
         0 => aircraft_begin_attack(&sim.substrate.entities, &sim.terrain_objects, id),
-        1 => sim.aircraft_reengage(id, rules, frame_effects),
-        3 => sim.aircraft_approach(id, rules, frame_effects),
+        1 => {
+            let set = sim.aircraft_reengage(id, rules);
+            sim.apply_call_follow_ups(rules, frame_effects);
+            sim.aircraft_reengage_state(id, set, rules)
+        }
+        3 => {
+            let state = match sim.aircraft_approach(id, rules) {
+                ControlFlow::Break(state) => state,
+                ControlFlow::Continue(target) => {
+                    sim.apply_call_follow_ups(rules, frame_effects);
+                    let state = sim.aircraft_approach_face(id, target, rules);
+                    sim.apply_call_follow_ups(rules, frame_effects);
+                    state
+                }
+            };
+            (state, 1)
+        }
         // Each strike state opens with its own Target and Ammo test
         // (`attack_mission::strike_leaves`).
         4..=9 => return None,

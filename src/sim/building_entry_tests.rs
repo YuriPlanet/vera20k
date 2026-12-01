@@ -2221,7 +2221,6 @@ fn an_ejected_human_occupant_drops_its_seek() {
         let out = crate::sim::passenger::garrison_eject::sell_building_occupants(
             &mut sim,
             &rules,
-            None,
             bunker,
             crate::sim::passenger::garrison_eject::GarrisonEjectMode::Release,
             &mut FrameEffects::default(),

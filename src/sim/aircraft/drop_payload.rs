@@ -87,6 +87,7 @@ use crate::sim::movement::{ground_pose, walk_head};
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::passenger::PassengerRole;
 use crate::sim::passenger::{DepartureFailure, DepartureRoute, depart_cargo_head};
+use crate::sim::world::CallFollowUp;
 #[cfg(all(test, tests_sim_a_b))]
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -184,7 +185,9 @@ pub(crate) fn drop_payload(
             head = Some(passenger);
             let ammo = add_ammo(&mut sim.substrate, id, -1);
             let landing = drop_passenger(sim, rules, id, passenger, ammo, effects)?;
-            land_tail(sim, rules, id, passenger, landing, effects);
+            land_tail(sim, rules, id, passenger, landing);
+            sim.apply_call_follow_ups(rules, effects);
+            restore_plane_passes(sim, id);
             Ok(())
         },
         effects,
@@ -583,14 +586,16 @@ fn paradrop(
     Ok(())
 }
 
-/// Drop_Payload's success tail (`0x00415DF6..0x00415EAA`).
+/// Drop_Payload's success tail (`0x00415DF6..0x00415EAA`) up to the
+/// passenger's removal from the plane's team, which is left for the world
+/// caller ([`CallFollowUp::TeamRemove`]); [`restore_plane_passes`] is the
+/// rest.
 fn land_tail(
     sim: &mut Simulation,
     rules: &RuleSet,
     plane: u64,
     passenger: u64,
     landing: DriveCoord,
-    effects: &mut FrameEffects<'_>,
 ) {
     // Ares 3.0 AircraftClass_Paradrop_Carryall (10048B80, hook 0x415DF6):
     // the paradropped passenger's Transporter (`+0x11C`) and IsOnCarryall
@@ -623,8 +628,18 @@ fn land_tail(
     if let Some(team) = sim.team_script_vm.team_of(plane) {
         #[cfg(any(test, feature = "test-support"))]
         observe(Observed::RemoveMember(passenger));
-        sim.team_remove_member(team, passenger, false, rules, effects);
+        sim.substrate
+            .call_follow_ups
+            .push(CallFollowUp::TeamRemove {
+                team,
+                id: passenger,
+            });
     }
+}
+
+/// The rest of Drop_Payload's success tail after the team removal: the
+/// plane's paradrop passes are restored and its rearm timer starts.
+fn restore_plane_passes(sim: &mut Simulation, plane: u64) {
     let frame = sim.session.binary_frame() as i32;
     if let Some(plane_entity) = sim.substrate.entities.get_mut(plane) {
         plane_entity.mission_leaf.restore_paradrop_passes();
