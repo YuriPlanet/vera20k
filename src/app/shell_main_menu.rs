@@ -1116,13 +1116,24 @@ impl App {
         language
     }
 
-    /// Android: BACK on the launcher Options page, which is its Back button. The
-    /// dialog answers one parent result a frame and slides out first
-    /// (`0x0055FD06`), so the press takes the same path the button does.
+    /// Android: BACK on the launcher Options page. A page other than the one
+    /// Options opens on returns to that one first (the Enhancements, Experimental
+    /// and Extensions pages sit beside it); the opening page itself leaves, as
+    /// its Back button does.
     pub(crate) fn back_from_launcher_options(state: &mut AppState) {
+        use crate::ui::main_menu_dialogs::options::Category;
         let Some(mut dialog) = state.frontend.options_dialog.take() else {
             return;
         };
+        if dialog.category() != Category::ALL[0] {
+            dialog.select_category(Category::ALL[0]);
+            crate::app::frontend::shell_transition::invalidate_main_menu_dialog_instance(
+                &mut state.frontend,
+            );
+            state.frontend.options_dialog = Some(dialog);
+            state.platform.window.request_redraw();
+            return;
+        }
         dialog.request_result(LauncherParentResult::Back);
         Self::dispatch_launcher_options_output(state, dialog);
     }
