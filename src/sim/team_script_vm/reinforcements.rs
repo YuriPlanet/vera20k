@@ -1146,7 +1146,8 @@ impl Simulation {
                     _ => {}
                 }
                 let bracket = self.object_placement_scope.open();
-                self.team_add_member(team, member, false, rules, effects);
+                self.team_add_member(team, member, false, rules);
+                self.apply_call_follow_ups(rules, effects);
                 self.object_placement_scope.close(bracket);
                 //65DEE4 explicitly initiates each new member, even when it
                 //was not the first one AddMember prepended.
@@ -1179,7 +1180,8 @@ impl Simulation {
             }
         }
         if members.is_empty() && transports.is_empty() {
-            self.destroy_team(team, rules, effects);
+            self.destroy_team(team, rules);
+            self.apply_call_follow_ups(rules, effects);
             return None;
         }
         //65DF63..65E004: both +30 temporary chains prepend on construction.

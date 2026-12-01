@@ -765,7 +765,8 @@ fn eject_head_passenger(
             // passenger into it (`Add_Member(passenger, 0)`); boarding's
             // Conceal had removed it from its own.
             if let Some(team) = sim.team_script_vm.team_of(transport_id) {
-                sim.team_add_member(team, pax_id, false, rules, effects);
+                sim.team_add_member(team, pax_id, false, rules);
+                sim.apply_call_follow_ups(rules, effects);
             }
 
             // `0x0073DC35..0x0073DC67` (PlayAtCoord `0x00750E20`, flags 0):
@@ -1722,7 +1723,8 @@ pub(crate) fn mission_unload(
                     && sim.team_script_vm.team_of(pax_id).is_some()
                     && let Some(team) = sim.team_script_vm.team_of(id)
                 {
-                    sim.team_add_member(team, pax_id, false, rules, effects);
+                    sim.team_add_member(team, pax_id, false, rules);
+                    sim.apply_call_follow_ups(rules, effects);
                 }
                 let hold_empty = sim
                     .substrate

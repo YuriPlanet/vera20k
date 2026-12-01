@@ -265,7 +265,10 @@ impl crate::sim::world::Simulation {
         if lost {
             let _ = self.assign_target_represented(id, None, rules, effects);
         }
-        self.ares_hunter_seeker_reacquire(id, rules, effects);
+        if self.ares_hunter_seeker_reacquire(id, rules) {
+            self.apply_call_follow_ups(rules, effects);
+            self.ares_hunter_seeker_resume(id, rules);
+        }
         true
     }
 }

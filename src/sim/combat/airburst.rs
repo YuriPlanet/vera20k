@@ -27,6 +27,8 @@ use crate::sim::world::Simulation;
 pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDetonation) {
     if rules.ares() {
         ares_emit(world, rules, detonation);
+        // The children's Fires, which `ares_emit` leaves.
+        world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
     } else {
         stock_emit(world, rules, detonation);
     }
@@ -320,8 +322,11 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
                 target,
                 location,
             );
-            // The child's Fire, before the next child's draws.
-            world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
+            // Sim-scale deviation (notes wait for the world caller): the
+            // child's Fire applies when `emit`'s call returns, after every
+            // child's target draws, not before the next child's (1001A090).
+            // A pick reads only the target list, built before the loop, and
+            // its Scenario draws.
         }
     }
 }

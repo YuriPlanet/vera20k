@@ -1195,12 +1195,11 @@ fn a_busy_factory_exit_pushes_its_neighbours_away_from_the_head() {
             z: 0,
         };
         assert!(super::clear_factory_exit_bib(
-            &mut sim,
-            producer,
-            track,
-            &rules,
-            &mut ObjectAiCtx::default(),
+            &mut sim, producer, track, &rules,
         ));
+        // The world caller's drain: the head's Scatters, then the
+        // neighbours' pass.
+        sim.apply_call_follow_ups_for_test(&rules);
         let cell = |id: u64| match sim.substrate.entities.get(id).unwrap().navigation.nav_com() {
             Some(NavTargetRef::Cell { rx, ry }) => (rx, ry),
             other => panic!("seed {seed}: tank {id} took no cell: {other:?}"),

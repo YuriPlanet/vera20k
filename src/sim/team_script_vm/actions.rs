@@ -275,7 +275,8 @@ impl Simulation {
                 }
             }
             if (cursor as u32) >= count {
-                self.destroy_team(team_id, rules, frame_effects);
+                self.destroy_team(team_id, rules);
+                self.apply_call_follow_ups(rules, frame_effects);
                 return;
             }
             team_assign_mission_target(
@@ -1508,9 +1509,11 @@ impl Simulation {
                 // The owner refused to unlink it; native cannot reach this.
                 break;
             }
-            self.team_add_member(new_team, member, false, rules, frame_effects);
+            self.team_add_member(new_team, member, false, rules);
+            self.apply_call_follow_ups(rules, frame_effects);
         }
-        self.destroy_team(team_id, rules, frame_effects);
+        self.destroy_team(team_id, rules);
+        self.apply_call_follow_ups(rules, frame_effects);
     }
 }
 

@@ -1047,7 +1047,8 @@ fn a_harrier_powered_off_while_moving_spins_until_power_returns() {
         assert_eq!(facing(&sim), before.wrapping_add((turned << 8) as u16));
         assert_eq!(spin(&sim), Some(turned - turned.signum()));
     }
-    sim.techno_reactivate(plane, &rules, &mut FrameEffects::default());
+    sim.techno_reactivate(plane, &rules);
+    sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
     step(&mut sim);
     assert_eq!(spin(&sim), None);
 }

@@ -839,7 +839,8 @@ impl Simulation {
                 &crate::sim::mission::authority::LiveReadyInputProvider { rules },
             );
             if let Some(team) = self.team_script_vm.team_of(cargo) {
-                self.team_add_member(team, cargo, false, rules, effects);
+                self.team_add_member(team, cargo, false, rules);
+                self.apply_call_follow_ups(rules, effects);
             }
         }
         let destination = nearby

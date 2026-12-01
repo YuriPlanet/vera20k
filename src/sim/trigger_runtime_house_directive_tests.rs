@@ -675,7 +675,8 @@ fn house_directive_target_kind_reaches_first_own_team_threat_scan_and_real_super
         .get_mut(&houses[0])
         .unwrap()
         .clear_preferred_super_weapon_target();
-    sim.destroy_team(team, &rules, &mut FrameEffects::default());
+    sim.destroy_team(team, &rules);
+    sim.apply_call_follow_ups_for_test(&rules);
     sim.sound_events.clear_for_test();
     crate::sim::superweapon::chronosphere_tests::charge_super(&mut sim, houses[0], "REVEAL");
     let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);

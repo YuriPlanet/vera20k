@@ -187,7 +187,8 @@ impl Simulation {
             .building_powered_center
             .counted = operational;
         if operational {
-            self.house_gained_powered_center(owner, powers_unit, rules, effects);
+            self.house_gained_powered_center(owner, powers_unit, rules);
+            self.apply_call_follow_ups(rules, effects);
         } else {
             self.house_lost_powered_center(owner, Some(powers_unit), rules, effects);
         }
@@ -226,13 +227,12 @@ impl Simulation {
 
     /// `HouseClass::RobotTanksBackOnline @ 0x0050E010`: the first powered
     /// center Reactivates the house's `unit_type` objects.
-    fn house_gained_powered_center(
-        &mut self,
-        owner: InternedId,
-        unit_type: &str,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    ///
+    /// Sim-scale deviation (notes wait for the world caller): every object
+    /// Reactivates, and the EVA line is queued, before the first object's
+    /// notes apply; each object's notes act on that object, and the next
+    /// Reactivate reads only its own.
+    fn house_gained_powered_center(&mut self, owner: InternedId, unit_type: &str, rules: &RuleSet) {
         let Some(house) = self.houses.get_mut(&owner) else {
             return;
         };
@@ -242,7 +242,7 @@ impl Simulation {
         let mut units = PoweredUnits::new(owner, unit_type);
         let mut matched = false;
         while let Some(id) = units.next(&self.substrate.entities, &self.interner) {
-            self.techno_reactivate(id, rules, effects);
+            self.techno_reactivate(id, rules);
             matched = true;
         }
         if matched {
@@ -636,12 +636,14 @@ impl Simulation {
     /// return `0x70FC85`): its vetoes below, then the same steps, no sound
     /// under the IKnowWhatImDoing mutex, and on the transition the light
     /// and a Building's factory queue refresh (`10013250`).
-    pub(crate) fn techno_reactivate(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    ///
+    /// Sim-scale deviation (notes wait for the world caller): the notes
+    /// ResetOrdersToGuard leaves (the null destination setter's, then the
+    /// Target clear) and the factory queue refresh's apply when the world
+    /// caller's call returns, after Power_On, the ActivateSound and the latch
+    /// clear (`0x0070FC00..0x0070FC7A`) and Ares's light; none of them reads
+    /// the latch or the locomotor's power.
+    pub(crate) fn techno_reactivate(&mut self, id: u64, rules: &RuleSet) {
         let ares = rules.ares_form();
         let Some(foot) = self
             .substrate
@@ -704,7 +706,6 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_call_follow_ups(rules, effects);
         if foot
             && let Some(locomotor) = self
                 .substrate
@@ -737,7 +738,6 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_call_follow_ups(rules, effects);
         }
     }
 

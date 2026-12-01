@@ -428,7 +428,9 @@ pub(super) fn dispatch(
     }
     let delay = match current {
         Some(MissionType::Guard | MissionType::Sticky | MissionType::AreaGuard) => {
-            mission_guard(sim, id, rules, ctx)
+            let delay = mission_guard(sim, id, rules, ctx);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
+            delay
         }
         Some(MissionType::Attack) => mission_attack(sim, id, rules, ctx, bridge_state_changed),
         Some(MissionType::Construction) => mission_construction(sim, id, rules, ctx),
@@ -776,7 +778,9 @@ fn mission_factory_unload(
             //Draw-dirty and activation sound remain presentation dependencies.
         }
         1 => {
-            if !clear_factory_exit_bib(sim, id, track, rules, ctx) {
+            let busy = clear_factory_exit_bib(sim, id, track, rules);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
+            if !busy {
                 //44DE3C: no synchronous early fallthrough into state2.
                 sim.substrate
                     .entities
@@ -925,34 +929,28 @@ fn mission_factory_unload(
 ///away from the head's centre (`0x0044962F..0x0044968F`), and the handler
 ///remains at state1. The empty-head path executes no Scatter and advances on
 ///its next dispatch.
+///
+///The head's Scatters are left for the world caller, and the neighbours'
+///pass behind them ([`CallFollowUp::ExitBibNeighbours`]): it reads the
+///neighbours after those Scatters, as gamemd does, since a Teleport man's
+///immediate Process (`0x0051D478`) can carry him into one.
+///
+///[`CallFollowUp::ExitBibNeighbours`]: crate::sim::world::CallFollowUp::ExitBibNeighbours
 fn clear_factory_exit_bib(
     sim: &mut Simulation,
     producer: u64,
     track: crate::sim::components::DriveCoord,
     rules: &RuleSet,
-    ctx: &mut ObjectAiCtx<'_>,
 ) -> bool {
-    use crate::sim::movement::locomotor::MovementLayer;
     let head = ((track.x / 256) as i16, (track.y / 256) as i16);
-    let busy = |sim: &Simulation, (x, y): (i16, i16)| {
-        // A negative word misses the map: the shared dummy holds no object.
-        let cell = (u16::try_from(x).ok()?, u16::try_from(y).ok()?);
-        nearest_cell_object(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            cell,
-            MovementLayer::Ground,
-            Some(producer),
-        )
-        .map(|_| cell)
-    };
-    let Some(cell) = busy(sim, head) else {
+    let Some(cell) = exit_bib_busy(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        producer,
+        head,
+    ) else {
         return false;
     };
-    let flags = crate::sim::movement::ScatterFlags::new(true, true);
-    // The neighbours' source: the head Cell's centre at Z 0
-    // (`0x004495AD..0x004495D6`), not the track coordinate.
-    let centre = crate::sim::components::DriveCoord::cell(cell.0, cell.1, 0);
     scatter_cell_objects(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
@@ -960,37 +958,82 @@ fn clear_factory_exit_bib(
         &sim.interner,
         &sim.houses,
         cell,
-        MovementLayer::Ground,
+        crate::sim::movement::locomotor::MovementLayer::Ground,
         None,
-        flags,
+        crate::sim::movement::ScatterFlags::new(true, true),
         rules,
     );
-    sim.apply_call_follow_ups(rules, &mut ctx.effects);
-    for (dx, dy) in crate::util::direction::DIRECTION_DELTAS {
-        let Some(neighbour) = busy(
-            sim,
-            (
-                head.0.wrapping_add(dx as i16),
-                head.1.wrapping_add(dy as i16),
-            ),
-        ) else {
-            continue;
-        };
-        scatter_cell_objects(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            &sim.interner,
-            &sim.houses,
-            neighbour,
-            MovementLayer::Ground,
-            Some(centre),
-            flags,
-            rules,
-        );
-        sim.apply_call_follow_ups(rules, &mut ctx.effects);
-    }
+    sim.substrate
+        .call_follow_ups
+        .push(crate::sim::world::CallFollowUp::ExitBibNeighbours { producer, cell });
     true
+}
+
+/// The bib clear's test of one Cell (`0x0044956B`, `0x0044963A`): its
+/// nearest ground object other than `producer`, by Find_Nearest_Object
+/// (`0x0047C3D0`). A negative word misses the map: the shared dummy holds
+/// no object.
+fn exit_bib_busy(
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
+    entities: &crate::sim::entity_store::EntityStore,
+    producer: u64,
+    (x, y): (i16, i16),
+) -> Option<(u16, u16)> {
+    let cell = (u16::try_from(x).ok()?, u16::try_from(y).ok()?);
+    nearest_cell_object(
+        occupancy,
+        entities,
+        cell,
+        crate::sim::movement::locomotor::MovementLayer::Ground,
+        Some(producer),
+    )
+    .map(|_| cell)
+}
+
+impl Simulation {
+    /// The bib clear's neighbours ([`clear_factory_exit_bib`],
+    /// `0x0044962F..0x0044968F`), after the busy head `cell`'s Scatters:
+    /// each of its eight neighbours (`Adjacent_Cell` `0x00481810` from
+    /// North) holding an object other than `producer` scatters away from
+    /// the head's centre at Z 0 (`0x004495AD..0x004495D6`), its Scatters
+    /// made before the next neighbour is read.
+    #[inline(never)]
+    pub(crate) fn scatter_exit_bib_neighbours(
+        &mut self,
+        producer: u64,
+        cell: (u16, u16),
+        rules: &RuleSet,
+        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) {
+        let head = (cell.0 as i16, cell.1 as i16);
+        let centre = crate::sim::components::DriveCoord::cell(cell.0, cell.1, 0);
+        for (dx, dy) in crate::util::direction::DIRECTION_DELTAS {
+            let Some(neighbour) = exit_bib_busy(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                producer,
+                (
+                    head.0.wrapping_add(dx as i16),
+                    head.1.wrapping_add(dy as i16),
+                ),
+            ) else {
+                continue;
+            };
+            scatter_cell_objects(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.houses,
+                neighbour,
+                crate::sim::movement::locomotor::MovementLayer::Ground,
+                Some(centre),
+                crate::sim::movement::ScatterFlags::new(true, true),
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
+        }
+    }
 }
 
 /// `Queue_Mission(mission, false)` then Commence, as both handlers switch
@@ -1178,7 +1221,13 @@ fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut Objec
     {
         let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
         let track = crate::sim::movement::factory_exit_track_coordinate(location, object);
-        clear_factory_exit_bib(sim, id, track, rules, ctx);
+        // Sim-scale deviation (notes wait for the world caller): the bib's
+        // Scatters, and its neighbours' pass, apply when the dispatch's call
+        // returns, after the reload query and the Rate draw
+        // (`0x00449970..0x00449A36`); a weapons factory is no UnitReload
+        // depot in retail rules, and the Scatters' Scenario draws follow the
+        // Rate's.
+        clear_factory_exit_bib(sim, id, track, rules);
     }
     // `0x00449970..0x004499B5`, reached from every status: a UnitReload
     // type in radio contact (`0x0065AE30`, any slot filled) asks its first

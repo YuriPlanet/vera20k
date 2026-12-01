@@ -3207,9 +3207,7 @@ fn team_member_tag_admission_and_removal_match_original_controls() {
         *sim.mapgen_rng =
             SimRng::from_native_state_hex_for_test(rng_before["mapgen"].as_str().unwrap());
         let (added, add_draws) = crate::sim::rng::trace_draws(|| {
-            sim.with_object_placement_scope(|sim| {
-                sim.team_add_member(team, member, false, &rules, &mut FrameEffects::default())
-            })
+            sim.with_object_placement_scope(|sim| sim.team_add_member(team, member, false, &rules))
         });
         assert_eq!(i32::from(added), integer(&control["added_al"]), "{input}");
         let after_add = state(&sim);

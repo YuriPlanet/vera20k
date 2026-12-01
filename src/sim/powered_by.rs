@@ -612,7 +612,8 @@ impl Simulation {
                 .expect("same object")
                 .archive_target()
         });
-        self.techno_reactivate(id, rules, effects);
+        self.techno_reactivate(id, rules);
+        self.apply_call_follow_ups(rules, effects);
         if let Some(focus) = focus
             && let Some(entity) = self.substrate.entities.get_mut(id)
         {

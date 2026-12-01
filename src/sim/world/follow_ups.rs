@@ -341,6 +341,12 @@ pub(crate) enum CallFollowUp {
         source: Option<crate::sim::components::DriveCoord>,
         flags: crate::sim::movement::ScatterFlags,
     },
+    /// The rest of `BuildingClass::Clear_Factory_Bib @ 0x00449540` after
+    /// the busy head Cell `cell`'s Scatters (`0x0044962F..0x0044968F`,
+    /// [`Simulation::scatter_exit_bib_neighbours`]): left behind those
+    /// Scatters, so the eight neighbours are read after them, as gamemd
+    /// reads them. It runs whoever lives; it excludes `producer` only.
+    ExitBibNeighbours { producer: u64, cell: (u16, u16) },
     /// `Enter_Idle_Mode` (vtable `+0x484`,
     /// [`crate::sim::world::enter_idle_mode`]) its callee made on `id` as its
     /// last act or before the notes after it, whose answer it did not read.
@@ -405,13 +411,17 @@ pub(crate) enum CallFollowUp {
     /// a released parasite's owner rejoining its team (`0x0062A759`,
     /// `0x0062A3BC`).
     TeamAdd { team: u64, id: u64 },
-    /// The rest of `TeamClass::Remove_Member` (`0x006EAA5A..0x006EAA7B`,
-    /// [`crate::sim::team_script_vm::TeamScriptVm::finish_member_removal`])
-    /// after the idle entry its note before this one makes, if any, as its
-    /// last act: with no other member initiated (`+0x689`) when the removal
-    /// began, the head is and `team` loses its centre (`+0x34`); the team is
-    /// marked altered.
-    TeamRemoveTail { team: u64, other_initiated: bool },
+    /// The rest of `TeamClass::Add_Member @ 0x006EA500` after the old team's
+    /// Remove_Member (`0x006EA53D..0x006EA603`,
+    /// [`Simulation::team_join_member`]): `id` joins `team` for the TaskForce
+    /// entry `slot` Can_Add chose, after the idle entry the removal left
+    /// ([`CallFollowUp::Idle`]), which reads whether it is in a team.
+    TeamJoin {
+        team: u64,
+        id: u64,
+        constrained: bool,
+        slot: usize,
+    },
     /// `Assign_Mission(mission)` (vt+0x1F0, `0x005B2FD0`,
     /// [`ObjectSubstrate::mission_assign_exact`]) of `id`, which its callee
     /// made after the destination its note before this one sets, as its last
@@ -766,6 +776,7 @@ impl CallFollowUp {
             | Self::Limbo { id }
             | Self::ChangeOwner { id, .. }
             | Self::TeamAdd { id, .. }
+            | Self::TeamJoin { id, .. }
             | Self::CloakFieldEntry { id, .. } => Some((id, None)),
             Self::Teardown(note) => note.acted_on(),
             Self::BuildingHitTail { id, source } => Some((id, Some(source))),
@@ -784,8 +795,8 @@ impl CallFollowUp {
             | Self::TechRecheck { .. }
             | Self::RaidOver { .. }
             | Self::TeamRemove { .. }
-            | Self::TeamRemoveTail { .. }
             | Self::FactoryQueues { .. }
+            | Self::ExitBibNeighbours { .. }
             | Self::SettleAbandoned { .. }
             | Self::DeleteFactory { .. }
             | Self::AdmitBullet { .. } => None,
@@ -1122,6 +1133,9 @@ impl Simulation {
                         Err(cause) => log::warn!("{id} did not scatter: {cause}"),
                     }
                 }
+                CallFollowUp::ExitBibNeighbours { producer, cell } => {
+                    self.scatter_exit_bib_neighbours(producer, cell, rules, frame_effects);
+                }
                 CallFollowUp::Idle { id } => {
                     super::enter_idle_mode(
                         self,
@@ -1181,7 +1195,7 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::Deactivate { id } => self.techno_deactivate(id, rules, frame_effects),
-                CallFollowUp::Reactivate { id } => self.techno_reactivate(id, rules, frame_effects),
+                CallFollowUp::Reactivate { id } => self.techno_reactivate(id, rules),
                 CallFollowUp::TechRecheck { house } => {
                     if let Some(house) = self.houses.get_mut(&house) {
                         house.request_tech_recheck();
@@ -1240,14 +1254,15 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::TeamAdd { team, id } => {
-                    let _ = self.team_add_member(team, id, false, rules, frame_effects);
+                    let _ = self.team_add_member(team, id, false, rules);
                 }
-                CallFollowUp::TeamRemoveTail {
+                CallFollowUp::TeamJoin {
                     team,
-                    other_initiated,
+                    id,
+                    constrained,
+                    slot,
                 } => {
-                    self.team_script_vm
-                        .finish_member_removal(team, other_initiated);
+                    let _ = self.team_join_member(team, id, constrained, slot, rules);
                 }
                 CallFollowUp::AssignMission { id, mission } => {
                     let now = self.session.binary_frame();

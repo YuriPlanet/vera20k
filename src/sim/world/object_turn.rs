@@ -1090,7 +1090,9 @@ impl Simulation {
         )? {
             movement::track_turn::TrackProcessEntry::Movement => {}
             movement::track_turn::TrackProcessEntry::Tail => {
-                sim.track_process_rest_tail(stable_id, rules, effects);
+                sim.track_process_rest_tail(stable_id, rules);
+                sim.apply_call_follow_ups(rules, effects);
+                movement::track_turn::track_rest_speed_tail(&mut sim.substrate.entities, stable_id);
                 return Ok(outcome);
             }
             movement::track_turn::TrackProcessEntry::Return => return Ok(outcome),
@@ -1282,7 +1284,9 @@ impl Simulation {
                 pending_movement,
             ));
         if process_tail {
-            sim.track_process_rest_tail(stable_id, rules, effects);
+            sim.track_process_rest_tail(stable_id, rules);
+            sim.apply_call_follow_ups(rules, effects);
+            movement::track_turn::track_rest_speed_tail(&mut sim.substrate.entities, stable_id);
         }
         Ok(outcome)
     }

@@ -2445,8 +2445,9 @@ impl Simulation {
             && !changed_house
             && unit_is_foot
             && let Some(team_id) = controller_team
-            && self.team_add_member(team_id, unit_id, true, rules, frame_effects)
+            && self.team_add_member(team_id, unit_id, true, rules)
         {
+            self.apply_call_follow_ups(rules, frame_effects);
             return;
         }
         // 47260E..47261D ->4725E5: preserve PutInGrinder's Eaten and

@@ -134,13 +134,7 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
             })
             .unwrap();
         assert!(sim.with_object_placement_scope(|sim| {
-            sim.team_add_member(
-                team,
-                member,
-                false,
-                &rules,
-                &mut super::FrameEffects::default(),
-            )
+            sim.team_add_member(team, member, false, &rules)
         }));
         let actor = sim.entities().get(member).unwrap();
         assert!(actor.lifecycle.object_alive() && actor.lifecycle.in_limbo());

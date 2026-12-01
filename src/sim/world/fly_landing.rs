@@ -82,6 +82,14 @@ impl Simulation {
     }
 }
 
+/// Whether the hunter `id` holds a Target (`+0x2B4`), which its landing
+/// and Process block test before and after the search (1004D8A0).
+fn hunter_has_target(entities: &EntityStore, id: u64) -> bool {
+    entities
+        .get(id)
+        .is_some_and(|entity| entity.attack_target.target().is_some())
+}
+
 pub(super) fn fly_building_at(
     occupancy: &OccupancyGrid,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
@@ -104,21 +112,13 @@ impl Simulation {
     /// level (vt+0xBC into +0x38), the hunter sends NotifyUnlink to its first
     /// contact (vt+0x274(3)), queues Attack (vt+0x1E8(1, 0)) and commences
     /// it (vt+0x1EC). Process (1004D7A0, hook 0x4CCB84) runs the same block.
-    pub(crate) fn ares_hunter_seeker_reacquire(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        use crate::sim::mission::{MissionId, MissionType};
-        let has_target = |sim: &Self| {
-            sim.substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.attack_target.target().is_some())
-        };
-        if has_target(self) {
-            return;
+    ///
+    /// Answers whether it asked. What the search leaves is left for the
+    /// caller, which applies it and then calls
+    /// [`Self::ares_hunter_seeker_resume`] for the rest of the block.
+    pub(crate) fn ares_hunter_seeker_reacquire(&mut self, id: u64, rules: &RuleSet) -> bool {
+        if hunter_has_target(&self.substrate.entities, id) {
+            return false;
         }
         acquire_hunter_seeker_target(
             &self.substrate.entities,
@@ -135,8 +135,16 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
-        if !has_target(self) {
+        true
+    }
+
+    /// The rest of [`Self::ares_hunter_seeker_reacquire`]'s block once what
+    /// the search left is applied: with a Target now, the Fly stops landing
+    /// and takes the flight level, the hunter sends NotifyUnlink to its
+    /// first contact, and queues and commences Attack (1004D8A0).
+    pub(crate) fn ares_hunter_seeker_resume(&mut self, id: u64, rules: &RuleSet) {
+        use crate::sim::mission::{MissionId, MissionType};
+        if !hunter_has_target(&self.substrate.entities, id) {
             return;
         }
         let flight_level = self.substrate.entities.get(id).map_or(0, |entity| {
@@ -231,7 +239,10 @@ impl Simulation {
                 .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
                 .is_some_and(|object| object.hunter_seeker)
         {
-            self.ares_hunter_seeker_reacquire(id, rules, frame_effects);
+            if self.ares_hunter_seeker_reacquire(id, rules) {
+                self.apply_call_follow_ups(rules, frame_effects);
+                self.ares_hunter_seeker_resume(id, rules);
+            }
             return;
         }
         let entity = self

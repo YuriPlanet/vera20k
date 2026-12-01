@@ -451,7 +451,9 @@ fn a_callback_destination_is_published_before_the_drive_rest_decision() {
         .navigation
         .set_nav_com_for_test(Some(NavTargetRef::cell(11, 10)));
     entity.navigation.owe_destination_setter();
-    sim.track_process_rest_tail(id, &rules, &mut FrameEffects::default());
+    sim.track_process_rest_tail(id, &rules);
+    sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
+    crate::sim::movement::track_turn::track_rest_speed_tail(&mut sim.substrate.entities, id);
     let entity = sim.substrate.entities.get(id).unwrap();
     assert!(
         entity

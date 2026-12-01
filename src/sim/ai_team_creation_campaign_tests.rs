@@ -9,7 +9,6 @@ use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::team_script_vm::create_team;
 use crate::sim::trigger_runtime::install_team_ai_registry;
-use crate::sim::world::FrameEffects;
 use crate::sim::world::house_by_country_index;
 use crate::sim::world::intern_rule_type_ids;
 
@@ -240,7 +239,7 @@ fn campaign_recruitment_fallback_checks_autocreate_flags_and_team_identity() {
         &rules,
     )
     .unwrap();
-    assert!(sim.team_add_member(team, member, false, &rules, &mut FrameEffects::default()));
+    assert!(sim.team_add_member(team, member, false, &rules));
     assert!(
         !admitted(&sim),
         "an existing team of the same type is no source"

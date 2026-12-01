@@ -252,17 +252,10 @@ impl Simulation {
     }
 
     /// Drive4B0828..4B0880 / Ship69FEF0..69FF47, reached only through the
-    /// common Process tail. Stop4AFE00 / Stop69F510 leave Foot+578 alone.
-    /// Neither NavCom nor the selector decides this write: both class
-    /// coordinates and Foot's queue must be empty, and only a positive
-    /// applied speed calls SetSpeedFraction(0).
-    /// Original whole-Process controls: track_order_path --rest.
-    pub(crate) fn track_process_rest_tail(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    /// common Process tail, up to its speed write: the owed class setter is
+    /// published and left for the caller, which applies it and then makes
+    /// the write ([`track_rest_speed_tail`]).
+    pub(crate) fn track_process_rest_tail(&mut self, id: u64, rules: &RuleSet) {
         if !self.substrate.entities.get(id).is_some_and(|entity| {
             entity.lifecycle.object_alive()
                 && entity
@@ -289,28 +282,36 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_call_follow_ups(rules, effects);
-        if let Some(entity) = self.substrate.entities.get_mut_if(id, |entity| {
-            entity.locomotor.as_ref().is_some_and(|loco| {
-                // The speed first: a unit at rest is let go without its
-                // path being read (VERA-only order; every test only reads).
-                TrackFamily::from_kind(loco.active_kind()).is_some_and(|family| {
-                    entity.foot_speed.speed_fraction_is_positive()
-                        && entity.lifecycle.object_alive()
-                        && loco.track_destination(family).is_none()
-                        && loco.track_head(family).is_none()
-                        && entity
-                            .navigation
-                            .path_replay()
-                            .remaining_directions()
-                            .is_empty()
-                })
+    }
+}
+
+/// The rest of the common Process tail after [`Simulation::track_process_rest_tail`]
+/// and its notes. Stop4AFE00 / Stop69F510 leave Foot+578 alone. Neither
+/// NavCom nor the selector decides this write: both class coordinates and
+/// Foot's queue must be empty, and only a positive applied speed calls
+/// SetSpeedFraction(0). Original whole-Process controls: track_order_path
+/// --rest.
+pub(crate) fn track_rest_speed_tail(entities: &mut EntityStore, id: u64) {
+    if let Some(entity) = entities.get_mut_if(id, |entity| {
+        entity.locomotor.as_ref().is_some_and(|loco| {
+            // The speed first: a unit at rest is let go without its
+            // path being read (VERA-only order; every test only reads).
+            TrackFamily::from_kind(loco.active_kind()).is_some_and(|family| {
+                entity.foot_speed.speed_fraction_is_positive()
+                    && entity.lifecycle.object_alive()
+                    && loco.track_destination(family).is_none()
+                    && loco.track_head(family).is_none()
+                    && entity
+                        .navigation
+                        .path_replay()
+                        .remaining_directions()
+                        .is_empty()
             })
-        }) {
-            entity
-                .foot_speed
-                .set_speed_fraction(crate::util::fixed_math::SIM_ZERO);
-        }
+        })
+    }) {
+        entity
+            .foot_speed
+            .set_speed_fraction(crate::util::fixed_math::SIM_ZERO);
     }
 }
 

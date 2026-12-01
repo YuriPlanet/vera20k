@@ -1089,7 +1089,8 @@ mod receiver {
                         .unwrap()
                         .archive_target()
                 });
-                self.techno_reactivate(target, rules, effects);
+                self.techno_reactivate(target, rules);
+                self.apply_call_follow_ups(rules, effects);
                 if let Some(focus) = focus {
                     self.substrate
                         .entities

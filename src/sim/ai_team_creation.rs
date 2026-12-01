@@ -295,7 +295,8 @@ pub(crate) fn select_team_types_with(
         } else if let Some(oldest) = oldest_defense_team(&sim.team_script_vm, owner) {
             teams -= 1;
             defense_full = true;
-            sim.destroy_team(oldest, rules, frame_effects);
+            sim.destroy_team(oldest, rules);
+            sim.apply_call_follow_ups(rules, frame_effects);
         }
         if teams < team_cap {
             picked = draw_ai_trigger(sim, rules, owner, enemy, defense_full, eligible, draw);

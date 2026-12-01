@@ -521,9 +521,10 @@ pub(crate) fn respond_to_base_attack(
         victim_owner,
         rules.general.suspend_priority,
         response_delay_frames(rules.general.suspend_delay_minutes),
-        rules,
-        frame_effects,
     );
+    // The released members' idle entries, before the responder scan reads
+    // their missions and orders some of them (`0x007081A9`).
+    world.apply_call_follow_ups(rules, frame_effects);
     // A nonpositive budget still reaches the shared cooldown exit through
     // `dispatch`; each class loop below stops first (`0x007081BF`, `0x007083F5`).
     let mut selection = ResponseSelection::new(budget);

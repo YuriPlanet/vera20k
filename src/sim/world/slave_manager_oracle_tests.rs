@@ -751,13 +751,9 @@ fn slave_mission_harvest_matches_the_original_dig() {
         let (delay, guard) = s
             .scene
             .sim
-            .infantry_mission_harvest(
-                slave,
-                &s.scene.rules,
-                Some(registry()),
-                &mut crate::sim::world::FrameEffects::default(),
-            )
+            .infantry_mission_harvest(slave, &s.scene.rules, Some(registry()))
             .unwrap();
+        s.scene.sim.apply_call_follow_ups_for_test(&s.scene.rules);
         if guard {
             let frame = s.scene.sim.session.binary_frame();
             mission_queue_exact(

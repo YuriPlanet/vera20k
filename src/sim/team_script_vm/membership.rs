@@ -348,13 +348,19 @@ impl Simulation {
     /// (`Calc_Center`), marks the team altered (`+0x7D`/`+0x7E`) and takes
     /// the TeamType's `AreTeamMembersRecruitable=` as its team recruit byte
     /// (`+0x422`, which leaving does not restore).
+    ///
+    /// The old team's Remove_Member leaves the object's idle entry for the
+    /// world caller; the join, which gamemd makes after it, is then left
+    /// after it too ([`crate::sim::world::CallFollowUp::TeamJoin`]): the idle
+    /// pick reads whether the object is in a team (`+0x5D4`, Infantry
+    /// `0x0051CBA0`, Unit `0x00738970`). Its world caller applies both when
+    /// its call returns. The answer is Can_Add's.
     pub(crate) fn team_add_member(
         &mut self,
         team_id: u64,
         entity_id: u64,
         constrained: bool,
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(slot) = team_can_add(
             self.object_placement_scope_depth(),
@@ -369,6 +375,7 @@ impl Simulation {
             return false;
         };
         if let Some(old_team) = self.team_script_vm.member_team.get(&entity_id).copied() {
+            let left = self.substrate.call_follow_ups.len();
             team_remove_member(
                 self.object_placement_scope_depth(),
                 &mut self.substrate.entities,
@@ -381,8 +388,34 @@ impl Simulation {
                 entity_id,
                 false,
             );
-            self.apply_call_follow_ups(rules, frame_effects);
+            if self.substrate.call_follow_ups.len() > left {
+                self.substrate
+                    .call_follow_ups
+                    .push(crate::sim::world::CallFollowUp::TeamJoin {
+                        team: team_id,
+                        id: entity_id,
+                        constrained,
+                        slot,
+                    });
+                return true;
+            }
         }
+        self.team_join_member(team_id, entity_id, constrained, slot, rules)
+    }
+
+    /// The rest of `TeamClass::Add_Member @ 0x006EA500` after the old team's
+    /// Remove_Member (`0x006EA53D..0x006EA603`), for TaskForce entry `slot`,
+    /// which Can_Add chose: the object counts against it (not when
+    /// `constrained`), joins the head of the list and takes the team's
+    /// group, Tag, centre and recruit byte. False only when the team is gone.
+    pub(crate) fn team_join_member(
+        &mut self,
+        team_id: u64,
+        entity_id: u64,
+        constrained: bool,
+        slot: usize,
+        rules: &RuleSet,
+    ) -> bool {
         let vm = &mut self.team_script_vm;
         let (recruitable, on_trans_only) = vm
             .teams
@@ -482,11 +515,15 @@ impl Simulation {
 /// unless `no_idle`, enters its idle mode (`vt+0x484(0, 1)`), which an
 /// object-placement scope skips: `0x006EAA1E` tests `[0x00A8E7AC]` first.
 /// If no member left is initiated, the head is, and the team loses its
-/// centre. The team is marked altered. The idle entry and the rest after
-/// it are the removal's last acts: left for the caller
-/// ([`crate::sim::world::CallFollowUp::Idle`],
-/// [`crate::sim::world::CallFollowUp::TeamRemoveTail`]), which makes them
-/// when its call returns.
+/// centre. The team is marked altered. The idle entry is left for the
+/// caller ([`crate::sim::world::CallFollowUp::Idle`]), which makes it when
+/// its call returns.
+///
+/// Sim-scale deviation: the rest after the idle entry
+/// (`0x006EAA5A..0x006EAA7B`, [`TeamScriptVm::finish_member_removal`])
+/// applies at once, before it. It writes only the team (its head's
+/// initiated byte, its centre and the altered bytes), and the idle entry
+/// reads only the member's own team (`+0x5D4`), which the unlink cleared.
 pub(crate) fn team_remove_member(
     object_placement_scope_depth: u32,
     entities: &mut EntityStore,
@@ -541,10 +578,7 @@ pub(crate) fn team_remove_member(
     if idles && !no_idle && !scoped {
         call_follow_ups.idle(entity_id);
     }
-    call_follow_ups.push(crate::sim::world::CallFollowUp::TeamRemoveTail {
-        team: team_id,
-        other_initiated,
-    });
+    teams.finish_member_removal(team_id, other_initiated);
 }
 
 impl Simulation {
@@ -622,13 +656,15 @@ pub(crate) fn leave_team(
 impl Simulation {
     /// Remove every member of team `team_id`, head first, as the destructor
     /// and the base-defense suspension do (`while (Member)
-    /// Remove_Member(Member, -1, 0)`).
-    fn team_remove_all_members(
-        &mut self,
-        team_id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    /// Remove_Member(Member, -1, 0)`). The members' idle entries are left
+    /// for the world caller, which applies them when its call returns.
+    ///
+    /// Sim-scale deviation (notes wait for the world caller): every member
+    /// leaves before the first one's idle entry (`0x006EAA1E`) applies, not
+    /// between the removals. An idle entry reads its own object and whether
+    /// it is in a team, which the unlinks have already cleared, and a removal
+    /// reads only the team's list.
+    fn team_remove_all_members(&mut self, team_id: u64) {
         while let Some(head) = self
             .team_script_vm
             .teams
@@ -648,7 +684,6 @@ impl Simulation {
                 head,
                 false,
             );
-            self.apply_call_follow_ups(rules, frame_effects);
             // The member index and the lists change together, so the head
             // left; a stale head would otherwise stop this loop.
             let vm = &mut self.team_script_vm;
@@ -848,7 +883,8 @@ impl Simulation {
             rules,
         );
         self.apply_call_follow_ups(rules, frame_effects);
-        self.team_add_member(team_id, winner, false, rules, frame_effects);
+        self.team_add_member(team_id, winner, false, rules);
+        self.apply_call_follow_ups(rules, frame_effects);
         true
     }
 
@@ -856,17 +892,18 @@ impl Simulation {
     /// deleting destructor (`vt+0x20`): the team's AI triggers record its
     /// outcome, then every member leaves, head first, and the team is gone.
     /// The house's and TeamType's live-team counts (`+0x566C`, `+0xDC`) are
-    /// counted from the team list.
-    pub(crate) fn destroy_team(
-        &mut self,
-        team_id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    /// counted from the team list. The members' idle entries are left for
+    /// the world caller, which applies them when its call returns.
+    ///
+    /// Sim-scale deviation (notes wait for the world caller): they apply
+    /// after the team's Tag is cleared and the team is gone, not inside
+    /// `0x006E8DE0`; an idle entry reads only its own object's team, already
+    /// cleared.
+    pub(crate) fn destroy_team(&mut self, team_id: u64, rules: &RuleSet) {
         let feedback_rules = AiTriggerFeedbackRules::new(&rules.general);
         self.team_script_vm
             .record_trigger_outcome(team_id, &feedback_rules);
-        self.team_remove_all_members(team_id, rules, frame_effects);
+        self.team_remove_all_members(team_id);
         Self::clear_team_trigger_tag(&mut self.substrate, &mut self.trigger_runtime, team_id);
         self.team_script_vm.teams.remove(&team_id);
         self.team_script_vm.forget_team_to_rejoin(team_id);
@@ -880,7 +917,6 @@ impl Simulation {
         &mut self,
         team_type: crate::sim::intern::InternedId,
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) {
         let mut index = 0;
         loop {
@@ -893,7 +929,7 @@ impl Simulation {
                 break;
             };
             if type_id == Some(team_type) {
-                self.destroy_team(id, rules, frame_effects);
+                self.destroy_team(id, rules);
             } else {
                 index += 1;
             }
@@ -904,14 +940,13 @@ impl Simulation {
     /// 0x007081A9`: every team of `owner`, in team order, whose TeamType's
     /// `Priority=` is below `priority` (signed) loses all its members, is
     /// marked altered and is suspended (`+0x83`) for `duration` frames from
-    /// now (`+0x64`/`+0x6C`).
+    /// now (`+0x64`/`+0x6C`). The members' idle entries are left for the
+    /// world caller, which applies them before its responder scan.
     pub(crate) fn suspend_teams_for_base_defense(
         &mut self,
         owner: crate::sim::intern::InternedId,
         priority: i32,
         duration: i32,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) {
         let current_frame = self.session.binary_frame() as i32;
         let vm = &self.team_script_vm;
@@ -928,7 +963,7 @@ impl Simulation {
             .map(|team| team.id)
             .collect();
         for team_id in suspended {
-            self.team_remove_all_members(team_id, rules, frame_effects);
+            self.team_remove_all_members(team_id);
             if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
                 team.just_altered = true;
                 team.altered = true;

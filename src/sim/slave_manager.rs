@@ -1934,13 +1934,13 @@ impl Simulation {
     /// (Do_Action(0x26) unless already), take one level through
     /// Reduce_Tiberium into its Storage, and wait `HarvestRate` frames.
     /// Anywhere else: Do_Action(0) and Guard, one frame. Answers the delay
-    /// and whether Guard is queued.
+    /// and whether Guard is queued. What Do_Action leaves is left for the
+    /// world caller, which applies it when this call returns.
     pub(crate) fn infantry_mission_harvest(
         &mut self,
         slave: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(i32, bool), TiberiumImageError> {
         let Some(entity) = self.substrate.entities.get(slave) else {
             return Ok((1, false));
@@ -1989,7 +1989,10 @@ impl Simulation {
                     DO_SHOVEL,
                     rules,
                 );
-                self.apply_call_follow_ups(rules, frame_effects);
+                // Sim-scale deviation (notes wait for the world caller): what
+                // Do_Action leaves (its Stop_Driver at Health exactly 0,
+                // `0x0051DA96`) applies after the level is taken
+                // (`Reduce_Tiberium`), not before it.
             }
             // ftol(min(1.0, Storage - total)): one level while not full.
             if let Some(bale) = crate::sim::miner::extract_bale(
@@ -2038,7 +2041,6 @@ impl Simulation {
             DO_READY,
             rules,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
         Ok((1, true))
     }
 }

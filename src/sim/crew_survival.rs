@@ -1166,7 +1166,8 @@ impl Simulation {
             if !owner_is_human(&self.session, &self.houses, passenger_owner) {
                 match self.team_script_vm.team_of(unit_id) {
                     Some(team_id) => {
-                        self.team_add_member(team_id, passenger, false, rules, effects);
+                        self.team_add_member(team_id, passenger, false, rules);
+                        self.apply_call_follow_ups(rules, effects);
                     }
                     None => self
                         .substrate

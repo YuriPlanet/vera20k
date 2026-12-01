@@ -941,7 +941,8 @@ impl Simulation {
     /// has its circle where VERA recorded it, which
     /// [`Self::refresh_airborne_sensor_at_cell_change`] moves in flight: VERA
     /// removes it there and leaves one already in the current cell alone, so
-    /// it is not credited twice.
+    /// it is not credited twice. What the two walks leave is left for the
+    /// world caller, which applies it when this call returns.
     pub fn refresh_unit_sensor_at_per_cell(
         &mut self,
         stable_id: u64,
@@ -974,7 +975,6 @@ impl Simulation {
             rules,
             registry,
         );
-        self.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         add_unit_sensors_at_current(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
@@ -988,7 +988,6 @@ impl Simulation {
             rules,
             registry,
         );
-        self.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
     }
 }
 
@@ -1075,6 +1074,7 @@ mod tests {
         );
         move_to(&mut sim, 26);
         sim.refresh_unit_sensor_at_per_cell(ship, &rules, None);
+        sim.apply_call_follow_ups_for_test(&rules);
         // (30,40) lies in the circles around x 23 and 26, not around +55C's 20.
         let index = 40 * usize::from(sim.fog.width()) + 30;
         assert_eq!(sim.fog.sensors_by_house()[&soviet][index], 2);
@@ -1096,6 +1096,7 @@ mod tests {
         entity.position.set_rx_for_test(23);
         let owner = entity.owner();
         sim.refresh_unit_sensor_at_per_cell(ship, &rules, None);
+        sim.apply_call_follow_ups_for_test(&rules);
         // (20,40) lies in the circles around x 20 and 23: the remove around
         // 23 takes back the Unlimbo's add there before the PerCell add.
         let index = 40 * usize::from(sim.fog.width()) + 20;

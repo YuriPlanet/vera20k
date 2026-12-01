@@ -149,13 +149,7 @@ fn live_avoid_threats_membership_reads_admitted_house_grid_through_search_and_sn
         &rules,
     )
     .unwrap();
-    assert!(sim.team_add_member(
-        team,
-        mover,
-        false,
-        &rules,
-        &mut crate::sim::world::FrameEffects::default(),
-    ));
+    assert!(sim.team_add_member(team, mover, false, &rules));
     assert!(sim.team_script_vm.member_avoids_threats(mover));
     assert_eq!(
         sim.substrate

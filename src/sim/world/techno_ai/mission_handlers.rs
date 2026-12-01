@@ -1012,7 +1012,9 @@ pub(crate) fn dispatch_foot_mission(
         // `InfantryClass::Mission_Harvest @ 0x00522E70` (Infantry `vt+0x224`),
         // the slave's dig (`sim::slave_manager`).
         (EntityCategory::Infantry, Some(MissionType::Harvest)) => {
-            match sim.infantry_mission_harvest(id, rules, ctx.overlay_registry, &mut ctx.effects)? {
+            let harvest = sim.infantry_mission_harvest(id, rules, ctx.overlay_registry);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
+            match harvest? {
                 (delay, true) => MissionHandlerEvaluation::queue(delay, MissionType::Guard),
                 (delay, false) => MissionHandlerEvaluation::cadence(delay),
             }
@@ -2675,8 +2677,14 @@ pub(super) fn evaluate_foot_area_guard(
         );
         return MissionHandlerEvaluation::cadence(1);
     }
-    if let Some(head) = foot_building_entry_head(sim, rules, id, MissionType::AreaGuard, ctx) {
-        return head;
+    if foot_building_entry_head(sim, rules, id) {
+        sim.apply_call_follow_ups(rules, &mut ctx.effects);
+        return foot_building_entry_cadence(
+            &sim.substrate.entities,
+            rules,
+            id,
+            MissionType::AreaGuard,
+        );
     }
     area_guard_navigation_head(
         &sim.substrate.entities,
@@ -2926,14 +2934,15 @@ pub(super) fn evaluate_foot_area_guard(
 /// once a garrison seek has commenced it. `+0x691` (vt+0x34C) follows,
 /// seeking across the entire Building registry for script64's civilian
 /// garrison teams (`sim::building_entry`).
-fn foot_building_entry_head(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    id: u64,
-    mission: MissionType,
-    ctx: &mut super::ObjectAiCtx<'_>,
-) -> Option<MissionHandlerEvaluation> {
-    let latches = sim.substrate.entities.get(id)?.seldom.building_entry;
+///
+/// Answers whether a seek ran. Its notes are left for the caller, which
+/// applies them and then answers [`foot_building_entry_cadence`], as the
+/// seek's own calls finish before gamemd reads the mission.
+fn foot_building_entry_head(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
+    let Some(entity) = sim.substrate.entities.get(id) else {
+        return false;
+    };
+    let latches = entity.seldom.building_entry;
     if latches.should_enter_absorber() {
         let _ = foot_enter_bio_reactor(
             &mut sim.substrate,
@@ -2949,7 +2958,6 @@ fn foot_building_entry_head(
             id,
             rules,
         );
-        sim.apply_call_follow_ups(rules, &mut ctx.effects);
     } else if latches.should_enter_occupiable() {
         let _ = foot_enter_battle_bunker(
             sim.playfield_bounds(),
@@ -2967,7 +2975,6 @@ fn foot_building_entry_head(
             id,
             rules,
         );
-        sim.apply_call_follow_ups(rules, &mut ctx.effects);
     } else if latches.should_enter_nearest_occupiable() {
         let _ = foot_enter_nearest_occupiable(
             sim.playfield_bounds(),
@@ -2984,19 +2991,26 @@ fn foot_building_entry_head(
             id,
             rules,
         );
-        sim.apply_call_follow_ups(rules, &mut ctx.effects);
     } else {
-        return None;
+        return false;
     }
-    let current = sim
-        .substrate
-        .entities
+    true
+}
+
+/// The building-entry head's answer once its seek's notes are applied: the
+/// then-current mission's `ftol(Rate × 900)` (`0x005B3A00`), `mission`'s
+/// when the object has none.
+fn foot_building_entry_cadence(
+    entities: &crate::sim::entity_store::EntityStore,
+    rules: &RuleSet,
+    id: u64,
+    mission: MissionType,
+) -> MissionHandlerEvaluation {
+    let current = entities
         .get(id)
         .and_then(|entity| entity.mission.current().known())
         .unwrap_or(mission);
-    Some(MissionHandlerEvaluation::cadence(mission_cadence(
-        rules, current,
-    )))
+    MissionHandlerEvaluation::cadence(mission_cadence(rules, current))
 }
 
 /// `FootClass::Mission_Guard` 0x004D5070, the body Guard(5) and Sticky(6) share.
@@ -3050,8 +3064,9 @@ pub(super) fn evaluate_foot_guard_cadence(
     mission: MissionType,
     ctx: &mut super::ObjectAiCtx<'_>,
 ) -> MissionHandlerEvaluation {
-    if let Some(head) = foot_building_entry_head(sim, rules, id, mission, ctx) {
-        return head;
+    if foot_building_entry_head(sim, rules, id) {
+        sim.apply_call_follow_ups(rules, &mut ctx.effects);
+        return foot_building_entry_cadence(&sim.substrate.entities, rules, id, mission);
     }
     // FootGuard4D50DB: a held Target takes the HoverAttack arm (4D51E0);
     // none, the adjacency scan and idle action. Both precede the rearm-timer
