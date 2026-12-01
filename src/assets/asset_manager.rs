@@ -389,6 +389,12 @@ pub struct AssetManager {
     /// original RA2 resources win first-match while the MD members stay
     /// available as fallback for shell art the YR install only ships there.
     deferred_md_archives: Vec<String>,
+    /// Shell-only movie archives this manager closed while a match runs. A
+    /// retail install keeps ~631 MiB of `.bik` in the heap for the shell's
+    /// movie player, a feature a match never touches, so the client closes
+    /// them once the tactical screen is up and reopens them when a movie
+    /// starts.
+    released_shell_movies: Vec<String>,
     /// Parsed, named nested MIX archives that retail has not registered yet.
     archive_catalog: Vec<NamedArchive>,
     /// Precomputed first-match lookup across all archives.
@@ -448,6 +454,7 @@ impl Clone for AssetManager {
         Self {
             archives: self.archives.clone(),
             deferred_md_archives: self.deferred_md_archives.clone(),
+            released_shell_movies: self.released_shell_movies.clone(),
             archive_catalog: self.archive_catalog.clone(),
             lookup_index: self.lookup_index.clone(),
             mix_file_cache: Mutex::new(
@@ -810,6 +817,7 @@ impl AssetManager {
         Ok(Self {
             archives: Vec::new(),
             deferred_md_archives: Vec::new(),
+            released_shell_movies: Vec::new(),
             archive_catalog: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
@@ -2516,6 +2524,54 @@ impl AssetManager {
         self.loose_asset(name).map(|asset| asset.path.as_path())
     }
 
+    /// True while a match has the shell's movie archives closed.
+    pub fn shell_movies_released(&self) -> bool {
+        !self.released_shell_movies.is_empty()
+    }
+
+    /// Close the shell's movie archives, which a match never opens: a retail
+    /// install keeps ~631 MiB of `.bik` resident for the shell's movie player,
+    /// and that much of the heap is the difference between an atlas growth
+    /// fitting and not.
+    pub fn release_shell_movies(&mut self) -> usize {
+        let mut released = Vec::new();
+        let mut kept = Vec::with_capacity(self.archives.len());
+        for named in std::mem::take(&mut self.archives) {
+            if is_shell_movie_archive(&named.name) {
+                released.push(named.name);
+            } else {
+                kept.push(named);
+            }
+        }
+        self.archives = kept;
+        if released.is_empty() {
+            return 0;
+        }
+        let count = released.len();
+        self.released_shell_movies.extend(released);
+        self.rebuild_indexes();
+        log::info!("Closed {count} shell movie archive(s) for the match");
+        count
+    }
+
+    /// Reopen what [`Self::release_shell_movies`] closed, in the order it was
+    /// closed, so first-match resolution stays what startup mounted.
+    pub fn reopen_shell_movies(&mut self) -> usize {
+        let names = std::mem::take(&mut self.released_shell_movies);
+        let mut opened = 0;
+        for name in names {
+            match self.mount_named_archive(&name, false) {
+                Ok(true) => opened += 1,
+                Ok(false) => log::warn!("Shell movie archive {name} is no longer on disk"),
+                Err(error) => log::warn!("Could not reopen the shell movie archive {name}: {error}"),
+            }
+        }
+        if opened > 0 {
+            log::info!("Reopened {opened} shell movie archive(s)");
+        }
+        opened
+    }
+
     fn rebuild_indexes(&mut self) {
         self.lookup_index.clear();
 
@@ -2539,6 +2595,18 @@ fn index_first_matches(
             entry_id: entry.id,
         });
     }
+}
+
+/// The MIX files that hold nothing but the shell's `.bik` movies: MOVIES01..N
+/// in an original RA2 install, MOVMD03.. in Yuri's Revenge.
+fn is_shell_movie_archive(name: &str) -> bool {
+    let file = name.rsplit(" -> ").next().unwrap_or(name);
+    let stem = file
+        .strip_suffix(".mix")
+        .or_else(|| file.strip_suffix(".MIX"))
+        .unwrap_or(file)
+        .to_ascii_lowercase();
+    stem.starts_with("movies") || stem.starts_with("movmd")
 }
 
 fn archive_name_matches(stored_name: &str, requested_name: &str) -> bool {
@@ -3497,6 +3565,7 @@ mod tests {
                 },
             ],
             deferred_md_archives: Vec::new(),
+            released_shell_movies: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
             loose_files: HashMap::new(),
@@ -3587,6 +3656,7 @@ mod tests {
                 },
             ],
             deferred_md_archives: Vec::new(),
+            released_shell_movies: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
             loose_files: HashMap::new(),
@@ -3667,6 +3737,7 @@ mod tests {
             }],
             archive_catalog: Vec::new(),
             deferred_md_archives: Vec::new(),
+            released_shell_movies: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
             loose_files: HashMap::new(),
@@ -3715,6 +3786,7 @@ mod tests {
             ],
             archive_catalog: Vec::new(),
             deferred_md_archives: Vec::new(),
+            released_shell_movies: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
             loose_files: HashMap::new(),
@@ -3761,6 +3833,7 @@ mod tests {
                 },
             ],
             deferred_md_archives: Vec::new(),
+            released_shell_movies: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
             loose_files: HashMap::new(),
@@ -3808,6 +3881,7 @@ mod tests {
                 archive: make_new_format_mix("base-only.shp", b"base"),
             }],
             deferred_md_archives: Vec::new(),
+            released_shell_movies: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
             loose_files: HashMap::new(),
@@ -3843,6 +3917,7 @@ mod tests {
             }],
             archive_catalog: Vec::new(),
             deferred_md_archives: Vec::new(),
+            released_shell_movies: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
             loose_files: HashMap::from([(
@@ -3915,6 +3990,7 @@ mod tests {
                 },
             ],
             deferred_md_archives: Vec::new(),
+            released_shell_movies: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
             loose_files: HashMap::new(),
