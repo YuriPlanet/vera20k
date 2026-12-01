@@ -27,6 +27,7 @@ use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
@@ -56,6 +57,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 use crate::sim::world::building_operational_state;
 use crate::sim::world::gated::LifecycleTestEvents;
 
@@ -1082,8 +1084,33 @@ pub(crate) fn clear_drain_links_on_expiry(
 ///    set and the target's house allied with this object's
 ///    (`HouseClass::Is_Ally_ByObject @ 0x004F9A90`, asked by the target's
 ///    house at `0x006FA1CF`), stop the drain inline.
-pub(crate) fn drain_common_step(sim: &mut Simulation, stable_id: u64, rules: &RuleSet) {
-    let Some(entity) = sim.substrate.entities.get(stable_id) else {
+pub(crate) fn drain_common_step(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut Houses,
+    expiry_listeners: &mut ExpiryListeners,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    stable_id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(stable_id) else {
         return;
     };
     let owner = entity.owner();
@@ -1092,8 +1119,7 @@ pub(crate) fn drain_common_step(sim: &mut Simulation, stable_id: u64, rules: &Ru
     let type_ref = entity.type_ref();
 
     if let Some(drainer_id) = draining_me
-        && sim
-            .interner
+        && interner
             .object_type(type_ref, rules)
             .is_some_and(|obj| obj.resource_destination)
     {
@@ -1101,58 +1127,54 @@ pub(crate) fn drain_common_step(sim: &mut Simulation, stable_id: u64, rules: &Ru
         // Safety deviation: native IDIV faults on zero and i32::MIN / -1.
         // Keep invalid overrides non-fatal with a zero skip and wrapping remainder.
         if delay != 0
-            && (sim.session.binary_frame() as i32).wrapping_rem(delay) == 0
-            && let Some(drainer_owner) = sim
-                .substrate
+            && (session.binary_frame() as i32).wrapping_rem(delay) == 0
+            && let Some(drainer_owner) = substrate
                 .entities
                 .get(drainer_id)
                 .map(|drainer| drainer.owner())
         {
             let mut amount = rules.general.drain_money_amount;
-            let available = available_money(&sim.houses, owner);
+            let available = available_money(&*houses, owner);
             if available < amount {
                 amount = available;
             }
-            spend_money(&mut sim.houses, owner, amount);
-            add_credits(&mut sim.houses, drainer_owner, amount);
+            spend_money(&mut *houses, owner, amount);
+            add_credits(&mut *houses, drainer_owner, amount);
         }
     }
 
     if let Some(victim_id) = drain_target
-        && let Some(target_owner) = sim
-            .substrate
+        && let Some(target_owner) = substrate
             .entities
             .get(victim_id)
             .map(|victim| victim.owner())
-        && sim
-            .house_alliances
-            .is_allied(&sim.interner, target_owner, owner)
+        && alliances.is_allied(&*interner, target_owner, owner)
     {
         stop_drain(
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &sim.building_upgrade_art_names,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.fog,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &sim.houses,
-            &mut sim.expiry_listeners,
-            &mut sim.map.resolved_terrain,
-            &sim.map.shared_cell_dummy,
-            &mut sim.map.overlay_grid,
-            &mut sim.map.smudge_grid,
-            &mut sim.dirty_cells,
-            &mut sim.power_states,
-            &mut sim.alpha_shapes,
+            object_placement_scope_depth,
+            &mut *substrate,
+            &mut *interner,
+            building_upgrade_art_names,
+            &mut *terrain_objects,
+            ore_growth_config,
+            &mut *ore_growth_state,
+            session,
+            &mut *rng,
+            &mut *native_unique_ids_slot,
+            &mut *fog,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &*houses,
+            &mut *expiry_listeners,
+            &mut map.resolved_terrain,
+            &map.shared_cell_dummy,
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            &mut *dirty_cells,
+            &mut *power_states,
+            &mut *alpha_shapes,
             stable_id,
             rules,
         );
@@ -1907,7 +1929,32 @@ mod tests {
                 asker.to_ascii_uppercase(),
                 [other.to_ascii_uppercase()].into(),
             )]);
-            drain_common_step(&mut sim, disk, &rules);
+            drain_common_step(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.houses,
+                &mut sim.expiry_listeners,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &mut sim.alpha_shapes,
+                disk,
+                &rules,
+            );
             sim.substrate.entities.get(disk).unwrap().drain.target == Some(plant)
         };
         assert!(linked("YuriCountry", "Americans"));

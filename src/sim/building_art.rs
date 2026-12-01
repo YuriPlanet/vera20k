@@ -78,6 +78,8 @@ pub(crate) use admission::update_depot_raise_anim;
 pub(crate) use power::update_building_anim_power;
 pub(crate) use storage::BuildingStorage;
 pub(crate) use storage::update_building_storage_anims;
+pub(crate) use super_anim::open_super_weapon_anims;
+pub(crate) use super_anim::update_super_weapon_anims;
 
 /// A Building's animation art, owned by this module: its 21 AnimClass slots
 /// (Building+55C), their effect-replay marks (+5B0), the damaged-art flag
@@ -642,7 +644,34 @@ impl Simulation {
             house.add_airport_docks(object.number_of_docks);
         }
         if first_opening {
-            self.open_super_weapon_anims(id, damaged, garrisoned, rules);
+            open_super_weapon_anims(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &self.houses,
+                &mut self.expiry_listeners,
+                &mut self.map,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &self.super_weapons,
+                &mut self.alpha_shapes,
+                id,
+                damaged,
+                garrisoned,
+                rules,
+            );
         }
         // 0x00446580..0x004466D5: the turret animation in slot 9.
         if first_opening {

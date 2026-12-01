@@ -183,7 +183,32 @@ fn selling_destroying_or_capturing_a_storage_building_moves_its_share() {
     assert_eq!(stored(&sim, spare), 20);
     assert_eq!(house_stored(&sim, owner), 30);
 
-    sim.ares_destroy_refinery_storage(refinery, &rules);
+    ares_destroy_refinery_storage(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &sim.debug_tools,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.load_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.lighting_sources,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.houses,
+        &mut sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        refinery,
+        &rules,
+    );
     assert_eq!(stored(&sim, refinery), 0);
     assert_eq!(house_stored(&sim, owner), 20);
 

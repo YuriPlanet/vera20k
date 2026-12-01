@@ -1040,7 +1040,34 @@ impl Simulation {
                 .get(bunker)
                 .is_some_and(|building| building.category() == EntityCategory::Structure)
         {
-            crate::sim::docking::bunker_link::clear_bunker(self, bunker, context.rules());
+            crate::sim::docking::bunker_link::clear_bunker(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.bunker_wall_events,
+                &self.houses,
+                &mut self.expiry_listeners,
+                &mut self.map,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &self.ares_tunnels,
+                &mut self.alpha_shapes,
+                bunker,
+                context.rules(),
+            );
         }
         // Ares 3.0 BuildingClass_Remove_FirestormWall (10014A70, hook
         // 0x445DF4) after the base Limbo disconnects a firestorm wall

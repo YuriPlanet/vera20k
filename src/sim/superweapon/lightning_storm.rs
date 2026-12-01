@@ -533,7 +533,34 @@ pub(super) fn process(
     if rules.ares_form()
         && let Some(storm) = ares::current(&sim.interner, &sim.lightning_storm, rules)
     {
-        ares::process(sim, rules, storm);
+        ares::process(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &mut sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &mut sim.lightning_storm,
+            &sim.psychic_dominator,
+            &mut sim.alpha_shapes,
+            rules,
+            storm,
+        );
         return bridge_changed;
     }
 

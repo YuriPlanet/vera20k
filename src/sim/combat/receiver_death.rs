@@ -4,6 +4,8 @@
 //! `0x00737C90` and `0x00442230`).
 
 use super::*;
+use crate::sim::ares_tiberium::ares_spill_tiberium;
+use crate::sim::ares_tiberium::ares_tiberium_remains;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::world::begin_ship_sinking;
 
@@ -162,7 +164,32 @@ pub(crate) fn handle_death(
                 // Ares 3.0 1004AEC0 (hook 0x702200), between the death sounds
                 // and the Stun: TiberiumSpill.
                 if rules.ares() && callbacks_enabled(&world.receiver_fixture) {
-                    world.ares_spill_tiberium(dead_id, rules);
+                    ares_spill_tiberium(
+                        world.playfield_bounds(),
+                        world.playfield_size_height(),
+                        world.object_placement_scope_depth(),
+                        &mut world.substrate,
+                        &mut world.interner,
+                        &mut world.terrain_objects,
+                        &world.ore_growth_config,
+                        &mut world.ore_growth_state,
+                        &world.session,
+                        &world.debug_tools,
+                        &mut world.scenario_rng,
+                        &mut world.native_unique_ids,
+                        &mut world.load_objects,
+                        &mut world.lifecycle_test_events,
+                        &mut world.sound_events,
+                        &mut world.lighting_sources,
+                        &mut world.projectiles,
+                        &mut world.waves,
+                        &world.houses,
+                        &mut world.map,
+                        &mut world.dirty_cells,
+                        &mut world.alpha_shapes,
+                        dead_id,
+                        rules,
+                    );
                 }
                 // 0x00702206..0x00702210: RADIO OVER_OUT to every contact and
                 // the Stun, between the death sounds and the debris.
@@ -174,7 +201,32 @@ pub(crate) fn handle_death(
                 }
                 // Ares 3.0 1004B050 (hook 0x702216): the plan's TiberiumRemains.
                 if plan.tiberium_remains && callbacks_enabled(&world.receiver_fixture) {
-                    world.ares_tiberium_remains(dead_id, rules);
+                    ares_tiberium_remains(
+                        world.playfield_bounds(),
+                        world.playfield_size_height(),
+                        world.object_placement_scope_depth(),
+                        &mut world.substrate,
+                        &mut world.interner,
+                        &mut world.terrain_objects,
+                        &world.ore_growth_config,
+                        &mut world.ore_growth_state,
+                        &world.session,
+                        &world.debug_tools,
+                        &mut world.scenario_rng,
+                        &mut world.native_unique_ids,
+                        &mut world.load_objects,
+                        &mut world.lifecycle_test_events,
+                        &mut world.sound_events,
+                        &mut world.lighting_sources,
+                        &mut world.projectiles,
+                        &mut world.waves,
+                        &world.houses,
+                        &mut world.map,
+                        &mut world.dirty_cells,
+                        &mut world.alpha_shapes,
+                        dead_id,
+                        rules,
+                    );
                 }
                 // 0x00702216..0x00702228: then the Fire system link is released.
                 if let Some(dead) = world.substrate.entities.get_mut(dead_id) {

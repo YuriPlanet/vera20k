@@ -42,6 +42,7 @@ use crate::sim::world::sim_frame_upkeep::refresh_fog;
 use crate::sim::world::sim_frame_upkeep::spawn_wakes_for_frame;
 use crate::sim::world::sim_map_services::natural_outcome_exit_ready;
 use crate::sim::world::sim_map_services::termination_frame_requested;
+use crate::sim::world::sim_map_services::tick_ore_growth_rungs;
 use crate::sim::world::sim_map_services::tick_scenario_lighting_transition;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_map_services::trace_house_ai_activation_order;
@@ -513,7 +514,32 @@ impl Simulation {
                 rules,
                 overlay_registry,
             ),
-            FrameStep::OreGrowth => self.tick_ore_growth_rungs(rules, overlay_registry)?,
+            FrameStep::OreGrowth => tick_ore_growth_rungs(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.load_objects,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.lighting_sources,
+                &mut self.projectiles,
+                &mut self.waves,
+                &self.houses,
+                &mut self.map,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                overlay_registry,
+            )?,
             FrameStep::IceSolidify => solidify_ice(
                 self.playfield_bounds(),
                 &self.substrate.entities,

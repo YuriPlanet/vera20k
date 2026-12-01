@@ -271,7 +271,35 @@ fn tick_terrain_animation(
     let mut placed_cells = Vec::new();
     let mut result = Ok(());
     for _ in 0..cells.max(0) {
-        match spread_tiberium(sim, rules, registry, cell, true, spread_context) {
+        match spread_tiberium(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.load_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            rules,
+            registry,
+            cell,
+            true,
+            spread_context,
+        ) {
             Ok(Some(emitted)) => placed_cells.push(emitted.cell()),
             Ok(None) => break,
             Err(error) => {

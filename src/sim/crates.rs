@@ -58,20 +58,36 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
 use crate::sim::cell_rect::cell_is_in_playfield_height_aware;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::light_sources::LightingSources;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
 pub use crate::sim::overlay_mark_host::RuntimeOverlayError;
 use crate::sim::overlay_mark_host::{OverlayRecalc, SimulationMarkHost};
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_post_map::refresh_bridge_runtime_after_crate_mark;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::LoadObjectLifecycle;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 use crate::sim::world::cell_grid;
 use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::map_rect;
 
 /// Retry budget inside one placer call. Every attempt spends its two draws
@@ -516,7 +532,28 @@ fn validate_and_stamp_candidate_inner(
             return Ok(AcceptedCellResult::Ghost);
         }
         construct_runtime_overlay(
-            sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.load_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
             rules,
             full_rules,
             overlay_registry,
@@ -534,7 +571,28 @@ fn validate_and_stamp_candidate_inner(
 /// LoadObjectLifecycle keeps the transient Overlay's registries and identity.
 /// Visible when Mark left a new identity on the cell.
 pub(crate) fn construct_runtime_overlay(
-    sim: &mut Simulation,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &CrateRules,
     full_rules: &RuleSet,
     overlay_registry: &OverlayTypeRegistry,
@@ -550,32 +608,31 @@ pub(crate) fn construct_runtime_overlay(
     // an ordinary crate spends an ID even though Mark immediately UnInit's
     // this transient object. Evidence: trigger_crate money.lifecycle and the
     // shared bridge_constructor corpus. Allocate before a nested CellAnim.
-    let stable_id = sim.substrate.allocate_stable_id();
-    let handle = sim.load_objects.construct_overlay(stable_id, cell, || {
+    let stable_id = substrate.allocate_stable_id();
+    let handle = load_objects.construct_overlay(stable_id, cell, || {
         crate::sim::native_identity::NativeUniqueIdCursor::assign_runtime(
-            &mut sim.native_unique_ids,
+            &mut *native_unique_ids_slot,
         )
     })?;
     // `OverlayClass::OverlayClass @ 0x005FC380` performs the TerrainClass scan
     // before calling Unlimbo. A hit skips Unlimbo, so Mark never runs.
-    if sim.terrain_objects.cell_index().contains_key(&cell) {
-        sim.load_objects.finish_unrevealed_survivor(handle)?;
+    if terrain_objects.cell_index().contains_key(&cell) {
+        load_objects.finish_unrevealed_survivor(handle)?;
         return Ok(AcceptedCellResult::Ghost);
     }
-    if sim
-        .map
+    if map
         .resolved_terrain
         .as_ref()
         .and_then(|terrain| terrain.cell(cell.0, cell.1))
         .is_none()
     {
-        sim.load_objects.finish_unrevealed_survivor(handle)?;
+        load_objects.finish_unrevealed_survivor(handle)?;
         return Ok(AcceptedCellResult::Ghost);
     }
-    let dirty_cell = sim.load_objects.begin_mark(handle, None)?;
-    sim.dirty_cells.mark_tactical(dirty_cell);
+    let dirty_cell = load_objects.begin_mark(handle, None)?;
+    dirty_cells.mark_tactical(dirty_cell);
 
-    let identity_before = crate_cell_identity(sim.map.overlay_grid.as_ref(), cell);
+    let identity_before = crate_cell_identity(map.overlay_grid.as_ref(), cell);
     let request = OverlayMarkRequest {
         overlay_id: selected_id,
         flags: selected_flags,
@@ -590,24 +647,48 @@ pub(crate) fn construct_runtime_overlay(
         crate_images: MarkCrateImages::resolve(rules, overlay_registry),
     };
     let outcome = mark_overlay(
-        &mut SimulationMarkHost::new(sim, full_rules, overlay_registry, recalc),
+        &mut SimulationMarkHost::new(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            debug_tools,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            lighting_sources,
+            projectiles,
+            waves,
+            houses,
+            map,
+            dirty_cells,
+            alpha_shapes,
+            full_rules,
+            overlay_registry,
+            recalc,
+        ),
         &request,
     )?;
     match outcome {
         OverlayMarkOutcome::SlopeRefused => {
-            sim.load_objects.finish_slope_survivor(handle)?;
+            load_objects.finish_slope_survivor(handle)?;
             return Ok(AcceptedCellResult::Ghost);
         }
         OverlayMarkOutcome::WallRefused => {
-            sim.load_objects
-                .finish_wall_reject(handle, &mut sim.substrate.pending_delete)?;
+            load_objects.finish_wall_reject(handle, &mut substrate.pending_delete)?;
             return Ok(AcceptedCellResult::Ghost);
         }
-        OverlayMarkOutcome::Marked => sim
-            .load_objects
-            .finish_common(handle, &mut sim.substrate.pending_delete)?,
+        OverlayMarkOutcome::Marked => {
+            load_objects.finish_common(handle, &mut substrate.pending_delete)?
+        }
     }
-    let identity_after = crate_cell_identity(sim.map.overlay_grid.as_ref(), cell);
+    let identity_after = crate_cell_identity(map.overlay_grid.as_ref(), cell);
     if identity_after.is_some() && identity_after != identity_before {
         Ok(AcceptedCellResult::Visible)
     } else {
@@ -854,7 +935,28 @@ pub(crate) mod tests {
             .expect("valid crate fixture")
     }
     fn construct_runtime_overlay(
-        sim: &mut Simulation,
+        playfield_bounds: Option<PlayfieldBounds>,
+        playfield_size_height: Option<i32>,
+        object_placement_scope_depth: u32,
+        substrate: &mut ObjectSubstrate,
+        interner: &mut StringInterner,
+        terrain_objects: &mut TerrainObjectStore,
+        ore_growth_config: &OreGrowthConfig,
+        ore_growth_state: &mut OreGrowthState,
+        session: &ScenarioSession,
+        debug_tools: &DebugTools,
+        rng: &mut crate::sim::rng::SimRng,
+        native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+        load_objects: &mut LoadObjectLifecycle,
+        lifecycle_test_events: &mut LifecycleTestEvents,
+        sounds: &mut FrameChannel<SimSoundEvent>,
+        lighting_sources: &mut LightingSources,
+        projectiles: &mut ProjectileStore,
+        waves: &mut WaveStore,
+        houses: &Houses,
+        map: &mut WorldMap,
+        dirty_cells: &mut DirtyCells,
+        alpha_shapes: &mut AlphaShapes,
         crate_rules: &CrateRules,
         rules: &RuleSet,
         registry: &OverlayTypeRegistry,
@@ -862,7 +964,28 @@ pub(crate) mod tests {
         selected: u8,
     ) -> AcceptedCellResult {
         super::construct_runtime_overlay(
-            sim,
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            debug_tools,
+            rng,
+            native_unique_ids_slot,
+            load_objects,
+            lifecycle_test_events,
+            sounds,
+            lighting_sources,
+            projectiles,
+            waves,
+            houses,
+            map,
+            dirty_cells,
+            alpha_shapes,
             crate_rules,
             rules,
             registry,
@@ -1452,7 +1575,28 @@ pub(crate) mod tests {
                 .mark_ground(cell.0, cell.1, bit);
             let before = sim.scenario_rng.native_state_hex();
             let result = construct_runtime_overlay(
-                &mut sim,
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.load_objects,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.lighting_sources,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &sim.houses,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
                 &rules.crate_rules,
                 &rules,
                 &registry,
@@ -1494,7 +1638,28 @@ pub(crate) mod tests {
             let result = if initial_scope {
                 sim.with_object_placement_scope(|sim| {
                     construct_runtime_overlay(
-                        sim,
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        sim.object_placement_scope_depth(),
+                        &mut sim.substrate,
+                        &mut sim.interner,
+                        &mut sim.terrain_objects,
+                        &sim.ore_growth_config,
+                        &mut sim.ore_growth_state,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &mut sim.scenario_rng,
+                        &mut sim.native_unique_ids,
+                        &mut sim.load_objects,
+                        &mut sim.lifecycle_test_events,
+                        &mut sim.sound_events,
+                        &mut sim.lighting_sources,
+                        &mut sim.projectiles,
+                        &mut sim.waves,
+                        &sim.houses,
+                        &mut sim.map,
+                        &mut sim.dirty_cells,
+                        &mut sim.alpha_shapes,
                         &rules.crate_rules,
                         &rules,
                         &registry,
@@ -1504,7 +1669,28 @@ pub(crate) mod tests {
                 })
             } else {
                 construct_runtime_overlay(
-                    &mut sim,
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.load_objects,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.lighting_sources,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &sim.houses,
+                    &mut sim.map,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
                     &rules.crate_rules,
                     &rules,
                     &registry,
@@ -2788,7 +2974,28 @@ pub(crate) mod tests {
             let mut sim = sim_with_grid(0x14090013);
             assert_eq!(
                 super::construct_runtime_overlay(
-                    &mut sim,
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.load_objects,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.lighting_sources,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &sim.houses,
+                    &mut sim.map,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
                     &CrateRules::default(),
                     crate::rules::ruleset::RuleSet::empty_for_test(),
                     &registry,

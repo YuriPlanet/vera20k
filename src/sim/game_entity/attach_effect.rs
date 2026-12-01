@@ -29,6 +29,7 @@ use crate::sim::world::SimSoundEvent;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::native_x87::NativeF64Bits;
 pub(crate) use receiver::apply_ares_attach_effect_detonation;
+pub(crate) use receiver::destroy_ares_attach_effects;
 pub(crate) use receiver::limbo_ares_attach_effects;
 pub(crate) use receiver::reset_self_attach_effect_for_type_change;
 pub(crate) use receiver::update_ares_attach_effects;
@@ -1829,6 +1830,7 @@ mod receiver {
 
     impl Simulation {
         /// [`destroy_ares_attach_effects`] on the world's owners, for callers that hold the world.
+        #[cfg(test)]
         pub(crate) fn destroy_ares_attach_effects(&mut self, target: u64, rules: &RuleSet) {
             destroy_ares_attach_effects(
                 self.object_placement_scope_depth(),

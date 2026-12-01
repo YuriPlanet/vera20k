@@ -126,17 +126,35 @@ use crate::sim::rng::SimRng;
 use crate::sim::world::{FrameEffects, Simulation};
 
 mod triggers;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::held::maintain_ext_module_anims;
 use crate::sim::ext_modules::modifiers::refresh_module_house_rates;
 use crate::sim::ext_modules::modifiers::refresh_rates_after_removal;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::production::ProductionState;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::superweapon::lightning_storm::LightningStorm;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::stock_definition;
 use crate::sim::trigger_runtime::stock_team_type_name;
+use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::FrameChannel;
+use crate::sim::world::TypeTechLevels;
+use crate::sim::world::WorldMap;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::gated::DebugTools;
 #[cfg(test)]
 pub(crate) use claims::claim_for_test;
 pub(crate) use claims::module_claims;
@@ -1004,7 +1022,30 @@ impl Host<'_, '_> {
     /// go through: the simulation, read-only, with no client gate.
     fn reader(&self) -> Reader<'_> {
         Reader {
-            sim: &*self.sim,
+            playfield_bounds: self.sim.playfield_bounds(),
+            object_placement_scope_depth: self.sim.object_placement_scope_depth(),
+            occupancy: &self.sim.substrate.occupancy,
+            raw_occupation: &self.sim.substrate.raw_cell_occupation,
+            entities: &self.sim.substrate.entities,
+            voxel_anims: &self.sim.substrate.voxel_anims,
+            interner: &self.sim.interner,
+            type_tech_levels: &self.sim.type_tech_levels,
+            production: &self.sim.production,
+            terrain_objects: &self.sim.terrain_objects,
+            session: &self.sim.session,
+            debug_tools: &self.sim.debug_tools,
+            fog: &self.sim.fog,
+            alliances: &self.sim.house_alliances,
+            projectiles: &self.sim.projectiles,
+            active_wave_links: &self.sim.active_wave_links,
+            teams: &self.sim.team_script_vm,
+            houses: &self.sim.houses,
+            map: &self.sim.map,
+            power_states: &self.sim.power_states,
+            super_weapons: &self.sim.super_weapons,
+            lightning_storm: &self.sim.lightning_storm,
+            triggers: &self.sim.trigger_runtime,
+            ext_modules: &self.sim.ext_modules,
             rules: self.rules,
             overlay_registry: self.overlay_registry,
             gate: None,
@@ -1019,7 +1060,30 @@ impl Host<'_, '_> {
 /// on whatever runtime the app reads (possibly the presentation copy).
 #[derive(Clone, Copy)]
 pub(crate) struct Reader<'a> {
-    pub(crate) sim: &'a Simulation,
+    pub(crate) playfield_bounds: Option<PlayfieldBounds>,
+    pub(crate) object_placement_scope_depth: u32,
+    pub(crate) occupancy: &'a OccupancyGrid,
+    pub(crate) raw_occupation: &'a RawCellOccupationGrid,
+    pub(crate) entities: &'a EntityStore,
+    pub(crate) voxel_anims: &'a VoxelAnimStore,
+    pub(crate) interner: &'a StringInterner,
+    pub(crate) type_tech_levels: &'a TypeTechLevels,
+    pub(crate) production: &'a ProductionState,
+    pub(crate) terrain_objects: &'a TerrainObjectStore,
+    pub(crate) session: &'a ScenarioSession,
+    pub(crate) debug_tools: &'a DebugTools,
+    pub(crate) fog: &'a FogState,
+    pub(crate) alliances: &'a HouseAlliances,
+    pub(crate) projectiles: &'a ProjectileStore,
+    pub(crate) active_wave_links: &'a ActiveWaveLinks,
+    pub(crate) teams: &'a TeamScriptVm,
+    pub(crate) houses: &'a Houses,
+    pub(crate) map: &'a WorldMap,
+    pub(crate) power_states: &'a PowerStates,
+    pub(crate) super_weapons: &'a SuperWeapons,
+    pub(crate) lightning_storm: &'a LightningStorm,
+    pub(crate) triggers: &'a TriggerRuntime,
+    pub(crate) ext_modules: &'a crate::sim::ext_modules::ExtModules,
     pub(crate) rules: &'a RuleSet,
     /// For `Placeable` (the placement owner's overlay test).
     pub(crate) overlay_registry: Option<&'a OverlayTypeRegistry>,
@@ -1837,7 +1901,7 @@ impl Reader<'_> {
             return Err(Invalid(format!("{reference:#x} is not a house reference")));
         }
         let index = (reference & !HOUSE_REF_BIT) as usize;
-        Ok(self.sim.houses.order().get(index).copied())
+        Ok(self.houses.order().get(index).copied())
     }
 
     /// A property, as `get` reads it: without a viewpoint.
@@ -1866,7 +1930,6 @@ impl Reader<'_> {
             return Ok(match text {
                 Ok(text) if text.is_empty() => (0, Status::Ok),
                 Ok(text) => self
-                    .sim
                     .ext_modules
                     .ini
                     .string_id(&text)
@@ -1875,25 +1938,23 @@ impl Reader<'_> {
             });
         }
         Ok(match reference {
-            Ref::Object(id) => match self.sim.entities().get(id) {
+            Ref::Object(id) => match self.entities.get(id) {
                 Some(entity) => match name {
                     "Relation" => self.relation(entity.owner(), view),
                     "Visible" => self.visible(entity, view),
                     "Engage" => self.engage(id, view),
                     _ => self.object_property(entity, name),
                 },
-                None if self.sim.projectiles.get(id).is_some() => {
-                    self.projectile_property(id, name)
-                }
-                None => match self.sim.ext_modules.modifiers.get(id) {
+                None if self.projectiles.get(id).is_some() => self.projectile_property(id, name),
+                None => match self.ext_modules.modifiers.get(id) {
                     Some(modifier) => modifier
-                        .property(name, self.sim.session.binary_frame())
+                        .property(name, self.session.binary_frame())
                         .map_or((0, Status::Unsupported), |value| (value, Status::Ok)),
                     None => (0, Status::Gone),
                 },
             },
             Ref::House(index) if name == "Relation" => {
-                match self.sim.houses.order().get(index).copied() {
+                match self.houses.order().get(index).copied() {
                     Some(house) => self.relation(house, view),
                     None => (0, Status::Gone),
                 }
@@ -1921,17 +1982,12 @@ impl Reader<'_> {
     /// A variable, as `var_get` reads it.
     pub(crate) fn read_var(&self, scope: i64, var: i32) -> Result<(i64, Status), Invalid> {
         if var >= FIRST_DECLARED_VAR {
-            let holder = module_var_holder(
-                &self.sim.substrate.entities,
-                &self.sim.houses,
-                &self.sim.ext_modules,
-                scope,
-                var,
-            )?;
-            return Ok(self.sim.ext_modules.vars.read(var, holder));
+            let holder =
+                module_var_holder(self.entities, self.houses, self.ext_modules, scope, var)?;
+            return Ok(self.ext_modules.vars.read(var, holder));
         }
         let (global, index) = stock_variable(scope, var)?;
-        let runtime = &self.sim.trigger_runtime;
+        let runtime = self.triggers;
         let set = if global {
             runtime.global_variable_is_set(index)
         } else {
@@ -1947,13 +2003,13 @@ impl Reader<'_> {
 
     /// An object's property (appendix 7.1).
     fn object_property(&self, entity: &GameEntity, name: &str) -> (i64, Status) {
-        let object = || entity_object_type(&self.sim.interner, entity, self.rules);
+        let object = || entity_object_type(self.interner, entity, self.rules);
         let value = match name {
             "Type" => match object().and_then(|o| self.rules.type_handle(&o.id)) {
                 Some(handle) => type_ref(NAME_TECHNO_TYPE, handle.0),
                 None => return (0, Status::NotFound),
             },
-            "Owner" => match self.sim.houses.index_of(entity.owner()) {
+            "Owner" => match self.houses.index_of(entity.owner()) {
                 Some(index) => house_ref(index),
                 None => return (0, Status::Gone),
             },
@@ -1977,7 +2033,7 @@ impl Reader<'_> {
             }
             "Z" => i64::from(crate::sim::movement::ground_pose::object_world_z_leptons(
                 entity,
-                self.sim.resolved_terrain(),
+                self.map.resolved_terrain.as_ref(),
             )),
             "Cell" => cell_ref(entity.position.rx(), entity.position.ry()),
             "Rank" => match entity.veterancy.rank_kind() {
@@ -2012,13 +2068,13 @@ impl Reader<'_> {
 
     /// A house's property (appendix 7.5).
     fn house_property(&self, index: usize, name: &str) -> (i64, Status) {
-        let Some(id) = self.sim.houses.order().get(index).copied() else {
+        let Some(id) = self.houses.order().get(index).copied() else {
             return (0, Status::Gone);
         };
-        let Some(house) = self.sim.houses.get(&id) else {
+        let Some(house) = self.houses.get(&id) else {
             return (0, Status::Gone);
         };
-        let power = self.sim.power_states.get(&id);
+        let power = self.power_states.get(&id);
         let (output, drain) = power.map_or((0, 0), |p| p.effective_totals());
         let value = match name {
             "Index" => index as i64,
@@ -2029,28 +2085,16 @@ impl Reader<'_> {
             "IsDefeated" => i64::from(house.is_defeated()),
             "IsHuman" => i64::from(house.is_human()),
             "TechLevel" => i64::from(house.tech_level()),
-            "ControlDomains" => self.sim.ext_modules.claims.mask(index),
-            "IgnorePrerequisites" => i64::from(u32::try_from(index).is_ok_and(|i| {
-                self.sim
-                    .ext_modules
-                    .held
-                    .house_controls(i)
-                    .ignore_prerequisites
-            })),
+            "ControlDomains" => self.ext_modules.claims.mask(index),
+            "IgnorePrerequisites" => i64::from(
+                u32::try_from(index)
+                    .is_ok_and(|i| self.ext_modules.held.house_controls(i).ignore_prerequisites),
+            ),
             "InstantProduction" => u32::try_from(index).map_or(0, |i| {
-                i64::from(
-                    self.sim
-                        .ext_modules
-                        .held
-                        .house_controls(i)
-                        .instant_production,
-                )
+                i64::from(self.ext_modules.held.house_controls(i).instant_production)
             }),
-            "BuildTimeMultiplier" => {
-                modifiers::ModifierStore::house_build_time(&self.sim.houses, index)
-            }
+            "BuildTimeMultiplier" => modifiers::ModifierStore::house_build_time(self.houses, index),
             "Country" => match self
-                .sim
                 .interner
                 .try_resolve(house.house_type_id())
                 .and_then(|name| self.rules.country_index(name))
@@ -2134,7 +2178,7 @@ impl Reader<'_> {
             },
         };
         let after = u64::try_from(query.after).unwrap_or(0);
-        let store = self.sim.entities();
+        let store = &*self.entities;
         let mut owned: [&[u64]; 4] = [&[]; 4];
         if let Some(owner) = owner {
             let categories = [
@@ -2177,8 +2221,7 @@ impl Reader<'_> {
             }
             if centre.is_some_and(|(cx, cy)| !in_area(entity, query.area, cx, cy))
                 || wanted.is_some_and(|(wanted, _)| {
-                    self.sim
-                        .interner
+                    self.interner
                         .type_handle(entity.type_ref(), self.rules)
                         .is_none_or(|handle| handle.0 != wanted)
                 })
@@ -2204,7 +2247,7 @@ impl Reader<'_> {
         }
         let mut page = FindPage::default();
         let after = u64::try_from(query.after).unwrap_or(0);
-        for handle in self.sim.ext_modules.modifiers.handles_from(after) {
+        for handle in self.ext_modules.modifiers.handles_from(after) {
             if page.found.len() == cap || !page.examine(handle as i64, query) {
                 break;
             }
@@ -2373,7 +2416,7 @@ impl Reader<'_> {
         }
         let mut page = FindPage::default();
         let start = usize::try_from(query.after).unwrap_or(usize::MAX);
-        for index in start..self.sim.houses.order().len() {
+        for index in start..self.houses.order().len() {
             if page.found.len() == cap || !page.examine(index as i64, query) {
                 break;
             }

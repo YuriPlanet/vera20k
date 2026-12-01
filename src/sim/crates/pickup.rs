@@ -909,9 +909,34 @@ pub(crate) fn pickup_crate(
                 sim.apply_call_follow_ups(rules, frame_effects);
             }
             POWERUP_TIBERIUM => {
-                if let Err(error) =
-                    effects::apply_tiberium_crate(sim, rules, registry, cell, center)
-                {
+                if let Err(error) = effects::apply_tiberium_crate(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.load_objects,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.lighting_sources,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &sim.houses,
+                    &mut sim.map,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
+                    rules,
+                    registry,
+                    cell,
+                    center,
+                ) {
                     // Native-invalid Image: stop this pickup arm after its
                     // preceding writes, with no later placement/animation draw.
                     log::error!("Tiberium crate failed: {error}");

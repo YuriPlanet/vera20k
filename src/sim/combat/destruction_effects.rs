@@ -81,6 +81,7 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::EffectAnims;
 use crate::sim::anim_class::clear_building_damage_fire_slots;
 use crate::sim::anim_class::spawn_anim_at_world_with_constructor;
+use crate::sim::ares_tiberium_storage::ares_destroy_refinery_storage;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
@@ -1190,7 +1191,32 @@ impl Simulation {
         // (`RuleSet::ares_form`), as everything that fills the store. The
         // stock spill has no store to read without it.
         if rules.ares_form() {
-            self.ares_destroy_refinery_storage(building_id, rules);
+            ares_destroy_refinery_storage(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.load_objects,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.lighting_sources,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.houses,
+                &mut self.map,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                building_id,
+                rules,
+            );
         }
 
         // 12. `0x00441C3D..0x00441CA9`: the fuse (`+0x528`) restarts at the

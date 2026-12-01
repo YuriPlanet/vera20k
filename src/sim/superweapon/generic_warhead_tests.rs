@@ -6,6 +6,8 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 use crate::rules::superweapon_targeting::AiTargetingMode;
 use crate::rules::superweapon_type::SuperWeaponKind;
+use crate::sim::building_art::open_super_weapon_anims;
+use crate::sim::building_art::update_super_weapon_anims;
 use crate::sim::command::Command;
 use crate::sim::superweapon::SuperWeaponInstance;
 use crate::sim::superweapon::targeting::super_weapon_target_check;
@@ -1088,7 +1090,34 @@ fn successful_ares_launch_history_limits_commands_survives_save_and_keeps_fallba
     rules.bind_anim_frame_count_for_test("RESTING", 1);
     intern_rule_type_ids(&mut restored.interner, &rules);
     let building = restored.houses[&owner].base_projection().buildings()[0];
-    restored.open_super_weapon_anims(building, false, false, &rules);
+    open_super_weapon_anims(
+        restored.object_placement_scope_depth(),
+        &mut restored.substrate,
+        &mut restored.interner,
+        &restored.building_upgrade_art_names,
+        &mut restored.terrain_objects,
+        &restored.ore_growth_config,
+        &mut restored.ore_growth_state,
+        &restored.session,
+        &mut restored.scenario_rng,
+        &mut restored.native_unique_ids,
+        &mut restored.fog,
+        &mut restored.lifecycle_test_events,
+        &mut restored.sound_events,
+        &mut restored.projectiles,
+        &mut restored.waves,
+        &restored.houses,
+        &mut restored.expiry_listeners,
+        &mut restored.map,
+        &mut restored.dirty_cells,
+        &restored.power_states,
+        &restored.super_weapons,
+        &mut restored.alpha_shapes,
+        building,
+        false,
+        false,
+        &rules,
+    );
     let id = restored
         .entities()
         .get(building)
@@ -1102,7 +1131,32 @@ fn successful_ares_launch_history_limits_commands_survives_save_and_keeps_fallba
             .resolve(restored.anim(id).unwrap().type_id()),
         "RESTING"
     );
-    restored.update_super_weapon_anims(building, &rules);
+    update_super_weapon_anims(
+        restored.object_placement_scope_depth(),
+        &mut restored.substrate,
+        &mut restored.interner,
+        &restored.building_upgrade_art_names,
+        &mut restored.terrain_objects,
+        &restored.ore_growth_config,
+        &mut restored.ore_growth_state,
+        &restored.session,
+        &mut restored.scenario_rng,
+        &mut restored.native_unique_ids,
+        &mut restored.fog,
+        &mut restored.lifecycle_test_events,
+        &mut restored.sound_events,
+        &mut restored.projectiles,
+        &mut restored.waves,
+        &restored.houses,
+        &mut restored.expiry_listeners,
+        &mut restored.map,
+        &mut restored.dirty_cells,
+        &restored.power_states,
+        &restored.super_weapons,
+        &mut restored.alpha_shapes,
+        building,
+        &rules,
+    );
     assert_eq!(
         restored
             .entities()

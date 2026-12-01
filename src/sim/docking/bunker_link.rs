@@ -44,6 +44,7 @@ use crate::sim::world::AlphaShapes;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 #[cfg(test)]
 use crate::sim::world::gated::BunkerWallEvents;
 use crate::sim::world::gated::LifecycleTestEvents;
@@ -738,104 +739,130 @@ pub(super) fn queue_guard(
 /// 12 and 13 (their damaged variants at or below ConditionYellow), BREAK to
 /// radio slot 0 (vt+0x274(3), `0x0065ACB0`), both links cleared, the bunker
 /// state reset and Guard queued. The occupant is not moved.
-pub(crate) fn clear_bunker(sim: &mut Simulation, building_id: u64, rules: &RuleSet) {
-    let occupant = sim
-        .substrate
+pub(crate) fn clear_bunker(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    bunker_wall_events: &mut crate::sim::world::gated::BunkerWallEvents,
+    houses: &Houses,
+    expiry_listeners: &mut ExpiryListeners,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    ares_tunnels: &AresTunnels,
+    alpha_shapes: &mut AlphaShapes,
+    building_id: u64,
+    rules: &RuleSet,
+) {
+    let occupant = substrate
         .entities
         .get(building_id)
         .and_then(|b| b.bunker.occupant());
     let Some(unit_id) = occupant else {
         clear_building_anim_slot(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.fog,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.expiry_listeners,
-            sim.map.smudge_grid.as_ref(),
-            &mut sim.alpha_shapes,
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *fog,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            map.smudge_grid.as_ref(),
+            &mut *alpha_shapes,
             building_id,
             10,
         );
         clear_building_anim_slot(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.fog,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.expiry_listeners,
-            sim.map.smudge_grid.as_ref(),
-            &mut sim.alpha_shapes,
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *fog,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            map.smudge_grid.as_ref(),
+            &mut *alpha_shapes,
             building_id,
             11,
         );
         return;
     };
     emit_bunker_wall_anim(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &sim.building_upgrade_art_names,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.bunker_wall_events,
-        &mut sim.expiry_listeners,
-        &mut sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        &mut sim.map.overlay_grid,
-        &mut sim.map.smudge_grid,
-        &mut sim.dirty_cells,
-        &sim.power_states,
-        &mut sim.alpha_shapes,
+        object_placement_scope_depth,
+        &mut *substrate,
+        &mut *interner,
+        building_upgrade_art_names,
+        &mut *terrain_objects,
+        ore_growth_config,
+        &mut *ore_growth_state,
+        session,
+        &mut *rng,
+        &mut *native_unique_ids_slot,
+        &mut *fog,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        &mut *projectiles,
+        &mut *waves,
+        &mut *bunker_wall_events,
+        &mut *expiry_listeners,
+        &mut map.resolved_terrain,
+        &map.shared_cell_dummy,
+        &mut map.overlay_grid,
+        &mut map.smudge_grid,
+        &mut *dirty_cells,
+        power_states,
+        &mut *alpha_shapes,
         building_id,
         false,
         rules,
     );
     emit_bunker_wall_sound(
-        &sim.substrate,
-        sim.map.resolved_terrain.as_ref(),
-        &mut sim.sound_events,
+        &*substrate,
+        map.resolved_terrain.as_ref(),
+        &mut *sounds,
         building_id,
         false,
     );
     break_first_contact(
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.house_alliances,
-        &mut sim.lifecycle_test_events,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        &sim.ares_tunnels,
-        sim.session.binary_frame(),
+        &mut *substrate,
+        &*interner,
+        &*terrain_objects,
+        alliances,
+        &mut *lifecycle_test_events,
+        houses,
+        map.resolved_terrain.as_ref(),
+        ares_tunnels,
+        session.binary_frame(),
         building_id,
         rules,
     );
-    if let Some(u) = sim.substrate.entities.get_mut(unit_id) {
+    if let Some(u) = substrate.entities.get_mut(unit_id) {
         u.bunker.link = BunkerLink::None;
     }
-    if let Some(b) = sim.substrate.entities.get_mut(building_id) {
+    if let Some(b) = substrate.entities.get_mut(building_id) {
         b.bunker.occupant = None;
     }
-    reset_bunker_idle(&mut sim.substrate, building_id);
+    reset_bunker_idle(&mut *substrate, building_id);
     queue_guard(
-        &sim.substrate.occupancy,
-        &mut sim.substrate.entities,
-        &sim.interner,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        sim.session.binary_frame(),
+        &substrate.occupancy,
+        &mut substrate.entities,
+        &*interner,
+        houses,
+        map.resolved_terrain.as_ref(),
+        session.binary_frame(),
         building_id,
         rules,
     );
@@ -2206,7 +2233,34 @@ mod tests {
     #[test]
     fn clear_bunker_plays_down_sound_but_does_not_reposition() {
         let mut sim = installed_sim();
-        clear_bunker(&mut sim, 2, &rules());
+        clear_bunker(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.bunker_wall_events,
+            &sim.houses,
+            &mut sim.expiry_listeners,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &sim.ares_tunnels,
+            &mut sim.alpha_shapes,
+            2,
+            &rules(),
+        );
         let unit = sim.substrate.entities.get(1).unwrap();
         assert_eq!(unit.bunker.link(), BunkerLink::None);
         assert!(
@@ -2289,7 +2343,34 @@ mod tests {
     fn clear_bunker_emits_one_walls_down_anim_event() {
         let mut sim = installed_sim();
         sim.bunker_wall_events.clear();
-        clear_bunker(&mut sim, 2, &rules());
+        clear_bunker(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.bunker_wall_events,
+            &sim.houses,
+            &mut sim.expiry_listeners,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &sim.ares_tunnels,
+            &mut sim.alpha_shapes,
+            2,
+            &rules(),
+        );
         assert_eq!(
             down_anim_events(&sim.bunker_wall_events),
             1,

@@ -567,7 +567,34 @@ fn arm_chrono_warp(
             .get(bunker)
             .is_some_and(|building| building.category() == EntityCategory::Structure)
     {
-        crate::sim::docking::bunker_link::clear_bunker(sim, bunker, rules);
+        crate::sim::docking::bunker_link::clear_bunker(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.bunker_wall_events,
+            &sim.houses,
+            &mut sim.expiry_listeners,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &sim.ares_tunnels,
+            &mut sim.alpha_shapes,
+            bunker,
+            rules,
+        );
     }
     let (cx, cy) = warp.destination_cell;
     let [x, y, z] = deck_coords(sim.map.resolved_terrain.as_ref(), (cx as u16, cy as u16));
@@ -1137,7 +1164,34 @@ fn ares_chronoport(
             .get(bunker)
             .is_some_and(|building| building.category() == EntityCategory::Structure)
     {
-        crate::sim::docking::bunker_link::clear_bunker(sim, bunker, rules);
+        crate::sim::docking::bunker_link::clear_bunker(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.bunker_wall_events,
+            &sim.houses,
+            &mut sim.expiry_listeners,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &sim.ares_tunnels,
+            &mut sim.alpha_shapes,
+            bunker,
+            rules,
+        );
     } else if category == EntityCategory::Structure
         && sim
             .substrate

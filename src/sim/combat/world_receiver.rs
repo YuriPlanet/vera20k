@@ -93,6 +93,7 @@ use crate::sim::world::emit_debris_voxel;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::house_is_human_player;
+use crate::sim::world::roll_terrain_deformation;
 use crate::sim::world::submit_under_attack_warning;
 pub(crate) use receiver_death::handle_death;
 #[cfg(feature = "phobos")]
@@ -2109,7 +2110,34 @@ fn commit_entity(
                     .get(bunker)
                     .is_some_and(|building| building.category() == EntityCategory::Structure)
             {
-                crate::sim::docking::bunker_link::clear_bunker(world, bunker, rules);
+                crate::sim::docking::bunker_link::clear_bunker(
+                    world.object_placement_scope_depth(),
+                    &mut world.substrate,
+                    &mut world.interner,
+                    &world.building_upgrade_art_names,
+                    &mut world.terrain_objects,
+                    &world.ore_growth_config,
+                    &mut world.ore_growth_state,
+                    &world.session,
+                    &mut world.scenario_rng,
+                    &mut world.native_unique_ids,
+                    &mut world.fog,
+                    &world.house_alliances,
+                    &mut world.lifecycle_test_events,
+                    &mut world.sound_events,
+                    &mut world.projectiles,
+                    &mut world.waves,
+                    &mut world.bunker_wall_events,
+                    &world.houses,
+                    &mut world.expiry_listeners,
+                    &mut world.map,
+                    &mut world.dirty_cells,
+                    &world.power_states,
+                    &world.ares_tunnels,
+                    &mut world.alpha_shapes,
+                    bunker,
+                    rules,
+                );
             }
             let mut nested = handle_death(
                 world,
@@ -3191,7 +3219,24 @@ fn continue_area_damage(
     }
     // VERA terrain deformation: Firestorm rolled its dent after the Explodes
     // branch (Firestorm 2.0 0x46006B).
-    world.roll_terrain_deformation(
+    roll_terrain_deformation(
+        world.playfield_bounds(),
+        world.playfield_size_height(),
+        world.object_placement_scope_depth(),
+        &mut world.substrate,
+        &world.interner,
+        &world.building_upgrade_art_names,
+        &world.terrain_objects,
+        &world.session,
+        &mut world.scenario_rng,
+        &world.fog,
+        &mut world.lifecycle_test_events,
+        &mut world.lighting_sources,
+        &mut world.houses,
+        &mut world.map,
+        &mut world.dirty_cells,
+        &mut world.power_states,
+        &world.trigger_runtime,
         rules,
         context.warhead,
         context.impact,

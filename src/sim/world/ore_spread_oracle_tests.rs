@@ -7,6 +7,7 @@ use crate::sim::ore_growth::queue_oracle_tests::{
     prepare_native_dummy, supplied_fixture,
 };
 use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_map_services::tick_ore_growth_rungs;
 use serde_json::{Value, json};
 
 fn world(
@@ -80,7 +81,33 @@ fn ore_rung_publishes_native_cell_attributes_before_live_object_turns() {
     let name = row["input"]["name"].as_str().unwrap();
     sim.session
         .set_binary_frame_for_test(row["input"]["frame"].as_i64().unwrap() as u32);
-    sim.tick_ore_growth_rungs(&rules, Some(&registry)).unwrap();
+    tick_ore_growth_rungs(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &sim.debug_tools,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.load_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.lighting_sources,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        Some(&registry),
+    )
+    .unwrap();
     compare_overlay_state(&sim, &row["steps"][0]["state"], name);
     compare_dummy(
         sim.map.resolved_terrain.as_ref().unwrap(),
@@ -311,7 +338,33 @@ fn ore_rung_spreads_no_ore_under_a_landed_aircraft() {
                 "the aircraft stands landed on the cell"
             );
         }
-        sim.tick_ore_growth_rungs(&rules, Some(&registry)).unwrap();
+        tick_ore_growth_rungs(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.load_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            Some(&registry),
+        )
+        .unwrap();
         sim.map
             .overlay_grid
             .as_ref()

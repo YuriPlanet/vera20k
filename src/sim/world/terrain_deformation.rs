@@ -36,6 +36,7 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::{TerrainObjectState, TerrainObjectStore};
@@ -44,6 +45,7 @@ use crate::sim::vision::FogState;
 #[cfg(all(test, tests_sim_world_t_z))]
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::sim::world::sim_navigation_rebuild::publish_recalculated_cells;
@@ -224,214 +226,342 @@ fn corner_heights(rules: &RuleSet) -> (i32, i32) {
     )
 }
 
-impl Simulation {
-    /// Firestorm's crater roll, from its explosion damage after the
-    /// explosive-overlay branch (Firestorm 2.0 0x46006B..0x46011F in
-    /// 0x45EE20): damage above `DeformThreshhold=` spends one Scenario
-    /// `Random_Pick(0, 99)` draw and dents the hit cell when the draw is below
-    /// `trunc(damage * 0.01 * Deform * 100.0)`. After the draw a blast at or
-    /// above a high bridge's deck leaves the ground: the cell's bridge flag
-    /// (`+0xA4 & 0x1000`, gamemd's `0x100`) and the ground under the impact
-    /// (0x51E0A0) plus the deck height.
-    ///
-    /// Firestorm's Wide_Area_Damage (Firestorm 2.0 0x460440) rolls once more
-    /// for its centre before its per-cell explosion damage. gamemd keeps that
-    /// function (`0x0048A700`) without the roll and with no caller. Of the
-    /// Firestorm blasts that called it, a dying `Explodes=` object fires its
-    /// death weapon (Fire_Death_Weapon `0x0070D690`) and the nuke's ground
-    /// zero (`0x004251F0`, reached in both games only when the detonation's
-    /// anim cannot be allocated) is one Apply_area_damage, each rolling here
-    /// once; a dying unit's tiberium (`UnitClass::Death_Explosion`
-    /// `0x00738749`) is only summed.
-    pub(crate) fn roll_terrain_deformation(
-        &mut self,
-        rules: &RuleSet,
-        warhead: &WarheadType,
-        impact: ProjectileCoord,
-        cell: (u16, u16),
-        damage: i32,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        if !rules.combat_damage.terrain_deformation || damage <= warhead.deform_threshold {
-            return;
-        }
-        // IEEE double arithmetic, as TS's percent; `as` truncates like ftol.
-        let chance = (f64::from(damage) * 0.01 * warhead.deform_f64 * 100.0) as i32;
-        if (self.scenario_rng.next_range_u32_inclusive(0, 99) as i32) >= chance {
-            return;
-        }
-        let on_deck = self
-            .map
-            .resolved_terrain
-            .as_ref()
-            .and_then(|terrain| terrain.cell(cell.0, cell.1))
-            .is_some_and(|ground| {
-                ground.bridge_facts.raw_flags & BRIDGE_FLAG_STRUCTURAL != 0
-                    && crate::util::lepton::ground_height_leptons(
-                        ground.level,
-                        ground.slope_type,
-                        impact.x,
-                        impact.y,
-                    )
-                    .is_ok_and(|z| impact.z >= z + BRIDGE_DECK_HEIGHT_LEPTONS)
-            });
-        if !on_deck {
-            self.dent_terrain(
-                (cell.0 as i16, cell.1 as i16),
-                rules,
-                Some(warhead),
-                effects,
-            );
-        }
+/// Firestorm's crater roll, from its explosion damage after the
+/// explosive-overlay branch (Firestorm 2.0 0x46006B..0x46011F in
+/// 0x45EE20): damage above `DeformThreshhold=` spends one Scenario
+/// `Random_Pick(0, 99)` draw and dents the hit cell when the draw is below
+/// `trunc(damage * 0.01 * Deform * 100.0)`. After the draw a blast at or
+/// above a high bridge's deck leaves the ground: the cell's bridge flag
+/// (`+0xA4 & 0x1000`, gamemd's `0x100`) and the ground under the impact
+/// (0x51E0A0) plus the deck height.
+///
+/// Firestorm's Wide_Area_Damage (Firestorm 2.0 0x460440) rolls once more
+/// for its centre before its per-cell explosion damage. gamemd keeps that
+/// function (`0x0048A700`) without the roll and with no caller. Of the
+/// Firestorm blasts that called it, a dying `Explodes=` object fires its
+/// death weapon (Fire_Death_Weapon `0x0070D690`) and the nuke's ground
+/// zero (`0x004251F0`, reached in both games only when the detonation's
+/// anim cannot be allocated) is one Apply_area_damage, each rolling here
+/// once; a dying unit's tiberium (`UnitClass::Death_Explosion`
+/// `0x00738749`) is only summed.
+pub(crate) fn roll_terrain_deformation(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    lighting_sources: &mut LightingSources,
+    houses: &mut Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    rules: &RuleSet,
+    warhead: &WarheadType,
+    impact: ProjectileCoord,
+    cell: (u16, u16),
+    damage: i32,
+    effects: &mut FrameEffects<'_>,
+) {
+    if !rules.combat_damage.terrain_deformation || damage <= warhead.deform_threshold {
+        return;
     }
+    // IEEE double arithmetic, as TS's percent; `as` truncates like ftol.
+    let chance = (f64::from(damage) * 0.01 * warhead.deform_f64 * 100.0) as i32;
+    if (rng.next_range_u32_inclusive(0, 99) as i32) >= chance {
+        return;
+    }
+    let on_deck = map
+        .resolved_terrain
+        .as_ref()
+        .and_then(|terrain| terrain.cell(cell.0, cell.1))
+        .is_some_and(|ground| {
+            ground.bridge_facts.raw_flags & BRIDGE_FLAG_STRUCTURAL != 0
+                && crate::util::lepton::ground_height_leptons(
+                    ground.level,
+                    ground.slope_type,
+                    impact.x,
+                    impact.y,
+                )
+                .is_ok_and(|z| impact.z >= z + BRIDGE_DECK_HEIGHT_LEPTONS)
+        });
+    if !on_deck {
+        dent_terrain(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            session,
+            rng,
+            fog,
+            lifecycle_test_events,
+            lighting_sources,
+            houses,
+            map,
+            dirty_cells,
+            power_states,
+            triggers,
+            (cell.0 as i16, cell.1 as i16),
+            rules,
+            Some(warhead),
+            effects,
+        );
+    }
+}
 
-    /// Firestorm's meteor craters, after a landing's children and only away
-    /// from a bridge deck (Firestorm 2.0 0x4151B1..0x41530C for an SHP anim,
-    /// 0x65E58D..0x65E6D4 for a voxel one): with `[General] CraterLevel=` not
-    /// 0 a dent at the landing cell; above 1 also at its diagonal neighbours,
-    /// above 2 at all eight, in compass order from north; above 3 the landing
-    /// cell again. Each dent takes the one pending slot, so only the last
-    /// dent's second step still comes. Only while `TerrainDeformation=` is on.
-    pub(crate) fn dig_meteor_craters(
-        &mut self,
-        landing: glam::IVec3,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let level = rules.general.crater_level;
-        if !rules.combat_damage.terrain_deformation || level == 0 {
-            return;
-        }
-        // Each axis divided by 256 toward zero, as a signed cell word.
-        let centre = ((landing.x / 256) as i16, (landing.y / 256) as i16);
-        self.dent_terrain(centre, rules, None, effects);
-        if level > 1 {
-            for (direction, &(dx, dy)) in DIRECTION_DELTAS.iter().enumerate() {
-                if direction % 2 == 1 || level > 2 {
-                    let cell = (
-                        centre.0.wrapping_add(dx as i16),
-                        centre.1.wrapping_add(dy as i16),
-                    );
-                    self.dent_terrain(cell, rules, None, effects);
-                }
+/// Firestorm's meteor craters, after a landing's children and only away
+/// from a bridge deck (Firestorm 2.0 0x4151B1..0x41530C for an SHP anim,
+/// 0x65E58D..0x65E6D4 for a voxel one): with `[General] CraterLevel=` not
+/// 0 a dent at the landing cell; above 1 also at its diagonal neighbours,
+/// above 2 at all eight, in compass order from north; above 3 the landing
+/// cell again. Each dent takes the one pending slot, so only the last
+/// dent's second step still comes. Only while `TerrainDeformation=` is on.
+pub(crate) fn dig_meteor_craters(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    lighting_sources: &mut LightingSources,
+    houses: &mut Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    landing: glam::IVec3,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    let level = rules.general.crater_level;
+    if !rules.combat_damage.terrain_deformation || level == 0 {
+        return;
+    }
+    // Each axis divided by 256 toward zero, as a signed cell word.
+    let centre = ((landing.x / 256) as i16, (landing.y / 256) as i16);
+    dent_terrain(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        session,
+        rng,
+        fog,
+        lifecycle_test_events,
+        lighting_sources,
+        houses,
+        map,
+        dirty_cells,
+        power_states,
+        triggers,
+        centre,
+        rules,
+        None,
+        effects,
+    );
+    if level > 1 {
+        for (direction, &(dx, dy)) in DIRECTION_DELTAS.iter().enumerate() {
+            if direction % 2 == 1 || level > 2 {
+                let cell = (
+                    centre.0.wrapping_add(dx as i16),
+                    centre.1.wrapping_add(dy as i16),
+                );
+                dent_terrain(
+                    playfield_bounds,
+                    playfield_size_height,
+                    object_placement_scope_depth,
+                    substrate,
+                    interner,
+                    building_upgrade_art_names,
+                    terrain_objects,
+                    session,
+                    rng,
+                    fog,
+                    lifecycle_test_events,
+                    lighting_sources,
+                    houses,
+                    map,
+                    dirty_cells,
+                    power_states,
+                    triggers,
+                    cell,
+                    rules,
+                    None,
+                    effects,
+                );
             }
         }
-        if level > 3 {
-            self.dent_terrain(centre, rules, None, effects);
-        }
     }
+    if level > 3 {
+        dent_terrain(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            session,
+            rng,
+            fog,
+            lifecycle_test_events,
+            lighting_sources,
+            houses,
+            map,
+            dirty_cells,
+            power_states,
+            triggers,
+            centre,
+            rules,
+            None,
+            effects,
+        );
+    }
+}
 
-    /// Firestorm's dent (Firestorm 2.0 0x51E950, force 0). With all eight
-    /// neighbours of `cell` in bounds, one Scenario `Random_Pick(0, 3)` draw
-    /// picks a corner of the cell, which sinks a level at once; the other
-    /// three sink five frames later ([`finish_terrain_dent`]). A
-    /// `warhead` with VERA's `DeformRadius=` or `DeformDepth=` digs its
-    /// crater instead ([`dig_crater`]). Returns whether the dent took,
-    /// which rewrites cells even where a corner stayed at its floor.
-    pub(crate) fn dent_terrain(
-        &mut self,
-        cell: (i16, i16),
-        rules: &RuleSet,
-        warhead: Option<&WarheadType>,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let (cx, cy) = (i32::from(cell.0), i32::from(cell.1));
-        let admitted = live_corner_cells(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.terrain_objects,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            false,
+/// Firestorm's dent (Firestorm 2.0 0x51E950, force 0). With all eight
+/// neighbours of `cell` in bounds, one Scenario `Random_Pick(0, 3)` draw
+/// picks a corner of the cell, which sinks a level at once; the other
+/// three sink five frames later ([`finish_terrain_dent`]). A
+/// `warhead` with VERA's `DeformRadius=` or `DeformDepth=` digs its
+/// crater instead ([`dig_crater`]). Returns whether the dent took,
+/// which rewrites cells even where a corner stayed at its floor.
+pub(crate) fn dent_terrain(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    lighting_sources: &mut LightingSources,
+    houses: &mut Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    cell: (i16, i16),
+    rules: &RuleSet,
+    warhead: Option<&WarheadType>,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let (cx, cy) = (i32::from(cell.0), i32::from(cell.1));
+    let admitted = live_corner_cells(
+        playfield_bounds,
+        playfield_size_height,
+        &substrate.occupancy,
+        &substrate.entities,
+        terrain_objects,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        false,
+    )
+    .is_some_and(|(cells, _)| {
+        DIRECTION_DELTAS
+            .iter()
+            .all(|&(dx, dy)| cells.in_bounds(cx + dx, cy + dy))
+    });
+    if !admitted {
+        return false;
+    }
+    let mask = 1 << rng.next_range_u32_inclusive(0, 3);
+    let (radius, depth) = warhead.map_or((0, 1), |warhead| {
+        (
+            warhead.deform_radius.clamp(0, MAX_CRATER_RADIUS),
+            warhead.deform_depth.clamp(1, CRATER_WINDOW),
         )
-        .is_some_and(|(cells, _)| {
-            DIRECTION_DELTAS
-                .iter()
-                .all(|&(dx, dy)| cells.in_bounds(cx + dx, cy + dy))
-        });
-        if !admitted {
-            return false;
-        }
-        let mask = 1 << self.scenario_rng.next_range_u32_inclusive(0, 3);
-        let (radius, depth) = warhead.map_or((0, 1), |warhead| {
-            (
-                warhead.deform_radius.clamp(0, MAX_CRATER_RADIUS),
-                warhead.deform_depth.clamp(1, CRATER_WINDOW),
-            )
-        });
-        if radius > 0 || depth > 1 {
-            return dig_crater(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &self.interner,
-                &self.building_upgrade_art_names,
-                &self.terrain_objects,
-                &self.session,
-                &self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.lighting_sources,
-                &mut self.houses,
-                &mut self.map.zone_grid,
-                &mut self.map.path_grid,
-                &mut self.map.structure_navigation_cells,
-                &mut self.map.resolved_terrain,
-                &mut self.map.dynamic_terrain_cells,
-                self.map.bridge_state.as_ref(),
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                cell,
-                mask,
-                radius,
-                depth,
-                rules,
-                effects,
-            );
-        }
-        if !lower_terrain_corners(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.building_upgrade_art_names,
-            &self.terrain_objects,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.lighting_sources,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &mut self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.dynamic_terrain_cells,
-            self.map.bridge_state.as_ref(),
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            &mut self.dirty_cells,
-            &mut self.power_states,
-            &self.trigger_runtime,
+    });
+    if radius > 0 || depth > 1 {
+        return dig_crater(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            &mut *substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            session,
+            fog,
+            &mut *lifecycle_test_events,
+            &mut *lighting_sources,
+            &mut *houses,
+            &mut map.zone_grid,
+            &mut map.path_grid,
+            &mut map.structure_navigation_cells,
+            &mut map.resolved_terrain,
+            &mut map.dynamic_terrain_cells,
+            map.bridge_state.as_ref(),
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            &mut *dirty_cells,
+            &mut *power_states,
+            triggers,
             cell,
             mask,
+            radius,
+            depth,
             rules,
             effects,
-        ) {
-            return false;
-        }
-        *self.map.terrain_dent = Some(PendingTerrainDent {
-            cell,
-            mask: (mask ^ 0xF) as u8,
-            frame: self.session.binary_frame().wrapping_add(SECOND_STEP_FRAMES),
-        });
-        true
+        );
     }
+    if !lower_terrain_corners(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        &mut *substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        session,
+        fog,
+        &mut *lifecycle_test_events,
+        &mut *lighting_sources,
+        &mut *houses,
+        &mut map.zone_grid,
+        &mut map.path_grid,
+        &mut map.structure_navigation_cells,
+        &mut map.resolved_terrain,
+        &mut map.dynamic_terrain_cells,
+        map.bridge_state.as_ref(),
+        &mut map.overlay_grid,
+        &mut map.smudge_grid,
+        &mut *dirty_cells,
+        &mut *power_states,
+        triggers,
+        cell,
+        mask,
+        rules,
+        effects,
+    ) {
+        return false;
+    }
+    *map.terrain_dent = Some(PendingTerrainDent {
+        cell,
+        mask: (mask ^ 0xF) as u8,
+        frame: session.binary_frame().wrapping_add(SECOND_STEP_FRAMES),
+    });
+    true
 }
 
 /// Firestorm 2.0 0x51EA50, each frame from `LogicClass::AI` (0x507060),
@@ -943,9 +1073,51 @@ mod tests {
         (cell.level as i8, cell.slope_type)
     }
 
-    fn crater(sim: &mut Simulation, rules: &RuleSet, cell: (i16, i16)) -> bool {
+    fn crater(
+        playfield_bounds: Option<PlayfieldBounds>,
+        playfield_size_height: Option<i32>,
+        object_placement_scope_depth: u32,
+        substrate: &mut crate::sim::world::ObjectSubstrate,
+        interner: &StringInterner,
+        building_upgrade_art_names: &BuildingUpgradeArtNames,
+        terrain_objects: &TerrainObjectStore,
+        session: &ScenarioSession,
+        rng: &mut SimRng,
+        fog: &FogState,
+        lifecycle_test_events: &mut LifecycleTestEvents,
+        lighting_sources: &mut LightingSources,
+        houses: &mut Houses,
+        map: &mut WorldMap,
+        dirty_cells: &mut DirtyCells,
+        power_states: &mut PowerStates,
+        triggers: &TriggerRuntime,
+        rules: &RuleSet,
+        cell: (i16, i16),
+    ) -> bool {
         let warhead = rules.warhead("CRATERWH").expect("crater warhead");
-        sim.dent_terrain(cell, rules, Some(warhead), &mut FrameEffects::default())
+        dent_terrain(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            session,
+            rng,
+            fog,
+            lifecycle_test_events,
+            lighting_sources,
+            houses,
+            map,
+            dirty_cells,
+            power_states,
+            triggers,
+            cell,
+            rules,
+            Some(warhead),
+            &mut FrameEffects::default(),
+        )
     }
 
     fn place(substrate: &mut ObjectSubstrate, (x, y): (u16, u16), category: EntityCategory) -> u64 {
@@ -971,7 +1143,29 @@ mod tests {
         let mut expected = sim.scenario_rng.clone();
         let corner = expected.next_range_u32_inclusive(0, 3);
         let effects = &mut FrameEffects::default();
-        assert!(sim.dent_terrain((5, 5), &rules, None, effects));
+        assert!(dent_terrain(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.lighting_sources,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            (5, 5),
+            &rules,
+            None,
+            effects
+        ));
         assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
         // One corner a level down: slopes 9..=12 hold NW..SW low.
         assert_eq!(
@@ -1087,7 +1281,24 @@ mod tests {
                 let _ = expected.next_range_u32_inclusive(0, if draw == 0 { 99 } else { 3 });
             }
             let impact = ProjectileCoord::new(5 * 256 + 128, 5 * 256 + 128, GROUND_Z + height);
-            sim.roll_terrain_deformation(
+            roll_terrain_deformation(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.building_upgrade_art_names,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.lighting_sources,
+                &mut sim.houses,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
                 &rules,
                 warhead,
                 impact,
@@ -1122,7 +1333,28 @@ mod tests {
             for _ in 0..dents {
                 let _ = expected.next_range_u32_inclusive(0, 3);
             }
-            sim.dig_meteor_craters(landing, &rules, &mut FrameEffects::default());
+            dig_meteor_craters(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.building_upgrade_art_names,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.lighting_sources,
+                &mut sim.houses,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                landing,
+                &rules,
+                &mut FrameEffects::default(),
+            );
             assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
             // The north-west dent is the last: its second step is to come.
             assert_eq!(
@@ -1161,7 +1393,29 @@ mod tests {
         place(&mut sim.substrate, (2, 5), EntityCategory::Structure);
         let effects = &mut FrameEffects::default();
         sim.session.set_binary_frame_for_test(0);
-        assert!(sim.dent_terrain((5, 5), &rules, None, effects));
+        assert!(dent_terrain(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.lighting_sources,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            (5, 5),
+            &rules,
+            None,
+            effects
+        ));
         sim.session.set_binary_frame_for_test(SECOND_STEP_FRAMES);
         finish_terrain_dent(
             sim.playfield_bounds(),
@@ -1199,8 +1453,52 @@ mod tests {
         assert_eq!(position.exact_z_leptons(), Some(GROUND_Z - 104));
         assert_eq!(position.z(), GROUND - 1);
         // The building's cell and the plain clear tile keep their ground.
-        assert!(!sim.dent_terrain((2, 5), &rules, None, effects));
-        assert!(!sim.dent_terrain((8, 5), &rules, None, effects));
+        assert!(!dent_terrain(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.lighting_sources,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            (2, 5),
+            &rules,
+            None,
+            effects
+        ));
+        assert!(!dent_terrain(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.lighting_sources,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            (8, 5),
+            &rules,
+            None,
+            effects
+        ));
         assert_eq!(
             level_slope(sim.map.resolved_terrain.as_ref(), 2, 5),
             (GROUND as i8, 0)
@@ -1225,7 +1523,29 @@ mod tests {
         overlays.place_overlay(overlay.0, overlay.1, 0, 0);
         let effects = &mut FrameEffects::default();
         sim.session.set_binary_frame_for_test(0);
-        assert!(sim.dent_terrain((5, 5), &rules, None, effects));
+        assert!(dent_terrain(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.lighting_sources,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            (5, 5),
+            &rules,
+            None,
+            effects
+        ));
         assert_eq!(
             level_slope(sim.map.resolved_terrain.as_ref(), 5, 5),
             (-1, 9 + corner as u8)
@@ -1286,7 +1606,27 @@ mod tests {
         }
         place(&mut sim.substrate, (2, 5), EntityCategory::Structure);
         let rules = rules(true, "DeformRadius=3\n");
-        assert!(crater(&mut sim, &rules, (5, 5)));
+        assert!(crater(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.lighting_sources,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+            (5, 5)
+        ));
         assert_eq!(
             level_slope(sim.map.resolved_terrain.as_ref(), 5, 5),
             (GROUND as i8 - 1, 0)
@@ -1324,7 +1664,27 @@ mod tests {
             (0, 0),
         );
         let rules = rules(true, "DeformRadius=3\n");
-        assert!(crater(&mut sim, &rules, (5, 5)));
+        assert!(crater(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.lighting_sources,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+            (5, 5)
+        ));
         assert_eq!(
             level_slope(sim.map.resolved_terrain.as_ref(), 5, 5),
             (GROUND as i8 - 1, 0)
@@ -1346,7 +1706,27 @@ mod tests {
         // Open ground: the hit cell sinks three levels and each ring around
         // it ramps up a level, so the fourth ring keeps its ground.
         let mut sim = flat_sim((0, 0));
-        assert!(crater(&mut sim, &rules, (5, 5)));
+        assert!(crater(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.lighting_sources,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+            (5, 5)
+        ));
         assert_eq!(level_slope(sim.map.resolved_terrain.as_ref(), 5, 5), (1, 0));
         assert_eq!(level_slope(sim.map.resolved_terrain.as_ref(), 5, 4), (1, 4));
         assert_eq!(level_slope(sim.map.resolved_terrain.as_ref(), 5, 2), (3, 4));
@@ -1355,7 +1735,27 @@ mod tests {
         // The third level would pull down the corners of the overlay cell
         // three cells east, so the crater stops two levels deep.
         let mut sim = flat_sim((8, 5));
-        assert!(crater(&mut sim, &rules, (5, 5)));
+        assert!(crater(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.lighting_sources,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+            (5, 5)
+        ));
         assert_eq!(level_slope(sim.map.resolved_terrain.as_ref(), 5, 5), (2, 0));
     }
 
@@ -1365,7 +1765,27 @@ mod tests {
         // Open ground: the middle 3x3 sinks two levels, the rest of the
         // radius one, and a ring of ramps climbs back to the ground.
         let mut sim = flat_sim((0, 0));
-        assert!(crater(&mut sim, &rules, (5, 5)));
+        assert!(crater(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.lighting_sources,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+            (5, 5)
+        ));
         assert_eq!(level_slope(sim.map.resolved_terrain.as_ref(), 5, 5), (2, 0));
         assert_eq!(level_slope(sim.map.resolved_terrain.as_ref(), 5, 3), (2, 4));
         assert_eq!(level_slope(sim.map.resolved_terrain.as_ref(), 5, 2), (3, 0));
@@ -1377,7 +1797,27 @@ mod tests {
         // An overlay on the hit cell keeps its ground, and the crater forms
         // around it.
         let mut sim = flat_sim((5, 5));
-        assert!(crater(&mut sim, &rules, (5, 5)));
+        assert!(crater(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.lighting_sources,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+            (5, 5)
+        ));
         assert_eq!(level_slope(sim.map.resolved_terrain.as_ref(), 5, 5), (4, 0));
         assert_eq!(level_slope(sim.map.resolved_terrain.as_ref(), 5, 3), (3, 0));
         assert_eq!(level_slope(sim.map.resolved_terrain.as_ref(), 5, 2), (3, 0));
@@ -1387,7 +1827,27 @@ mod tests {
     fn a_crater_radius_reaches_the_widest_cell_spread_and_no_further() {
         let rules = rules(true, "DeformRadius=12\n");
         let mut sim = sim_of(30, ground, (0, 0));
-        assert!(crater(&mut sim, &rules, (15, 15)));
+        assert!(crater(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.lighting_sources,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+            (15, 15)
+        ));
         // Radius 11: the cell 11 east sinks, 12 east ramps back up, 13 east
         // keeps its ground.
         assert_eq!(
@@ -1410,7 +1870,29 @@ mod tests {
         pristine.set_terrain_deformation(false);
         // Scenario start's capture, which a load checks against the grid.
         *sim.map.real_cell_bridge_flags_0x1180 = pristine.capture_real_cell_bridge_flags_0x1180();
-        assert!(sim.dent_terrain((5, 5), &rules, None, &mut FrameEffects::default()));
+        assert!(dent_terrain(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.lighting_sources,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            (5, 5),
+            &rules,
+            None,
+            &mut FrameEffects::default()
+        ));
 
         let bytes = GameSnapshot::save(&sim, 0, 0, "crater", 0);
         let mut restored = GameSnapshot::load(&bytes).expect("load").sim;

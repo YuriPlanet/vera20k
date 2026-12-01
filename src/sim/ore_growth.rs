@@ -24,15 +24,30 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::{OverlayTypeRegistry, TiberiumImageError};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::tiberium_type::{TiberiumTypeId, TiberiumTypeRegistry};
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::houses::Houses;
+use crate::sim::light_sources::LightingSources;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::overlay_mark_host::RuntimeOverlayError;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::tiberium::{
     ADJACENT_OFFSETS, NativeCellObjectView, NewTiberiumAdmission, TiberiumPlacementObjectContext,
     admit_new_tiberium_target, can_spread_tiberium, place_tiberium, spread_tiberium,
 };
 use crate::sim::timer::CdTimer;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::LoadObjectLifecycle;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::native_heap::NativeHeap;
 use crate::util::native_x87::{NativeF64Bits, X87Chop53, X87Ordering};
 
@@ -1163,494 +1178,811 @@ fn growth_queue_priority_delay(raw: u32) -> i32 {
 /// remain private to OreGrowthState in this module. No field is extracted from
 /// Simulation while an Anim/Mark callback can re-enter that owner.
 impl Simulation {
+    #[cfg(test)]
     pub(crate) fn tick_native_growth_driver(
         &mut self,
         rules: &RuleSet,
         overlay_registry: &OverlayTypeRegistry,
     ) -> Result<NativeGrowthProcessStats, RuntimeOverlayError> {
-        let tiberium_types = &rules.tiberium_types;
-        let current_frame = self.session.binary_frame();
-        let growth_enabled = self.ore_growth_config.grows();
-        let tiberium_grows_flag = self.ore_growth_config.tiberium_grows_flag();
-
-        // `0x00722C48`: `ScenarioClass+0x34A6` gates the whole driver.
-        if !growth_enabled {
-            return Ok(NativeGrowthProcessStats::default());
-        }
-        let due_ids: Vec<TiberiumTypeId> = self
-            .ore_growth_state
-            .native_tiberium
-            .classes
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, class)| {
-                class
-                    .growth_timer
-                    .expired(current_frame as i32)
-                    .then(|| u8::try_from(idx).ok().map(TiberiumTypeId))
-                    .flatten()
-            })
-            .collect();
-        let mut stats = NativeGrowthProcessStats::default();
-        for type_id in due_ids {
-            stats.add(self.process_native_growth_for_type_with_placement(
-                type_id,
-                rules,
-                overlay_registry,
-            )?);
-            if let (Some(class), Some(ty)) = (
-                self.ore_growth_state
-                    .native_tiberium
-                    .classes
-                    .get_mut(type_id.0 as usize),
-                tiberium_types.get(type_id),
-            ) {
-                // `0x00722C9E..0x00722CE3`: see `native_growth_timer_reload`.
-                class.growth_timer = CdTimer::started(
-                    current_frame as i32,
-                    native_growth_timer_reload(ty.growth, tiberium_grows_flag),
-                );
-            }
-        }
-        Ok(stats)
+        tick_native_growth_driver(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.load_objects,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.lighting_sources,
+            &mut self.projectiles,
+            &mut self.waves,
+            &self.houses,
+            &mut self.map,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
+            rules,
+            overlay_registry,
+        )
     }
+}
 
+pub(crate) fn tick_native_growth_driver(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &crate::sim::ore_growth::OreGrowthConfig,
+    ore_growth_state: &mut crate::sim::ore_growth::OreGrowthState,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    overlay_registry: &OverlayTypeRegistry,
+) -> Result<NativeGrowthProcessStats, RuntimeOverlayError> {
+    let tiberium_types = &rules.tiberium_types;
+    let current_frame = session.binary_frame();
+    let growth_enabled = ore_growth_config.grows();
+    let tiberium_grows_flag = ore_growth_config.tiberium_grows_flag();
+
+    // `0x00722C48`: `ScenarioClass+0x34A6` gates the whole driver.
+    if !growth_enabled {
+        return Ok(NativeGrowthProcessStats::default());
+    }
+    let due_ids: Vec<TiberiumTypeId> = ore_growth_state
+        .native_tiberium
+        .classes
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, class)| {
+            class
+                .growth_timer
+                .expired(current_frame as i32)
+                .then(|| u8::try_from(idx).ok().map(TiberiumTypeId))
+                .flatten()
+        })
+        .collect();
+    let mut stats = NativeGrowthProcessStats::default();
+    for type_id in due_ids {
+        stats.add(process_native_growth_for_type_with_placement(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            debug_tools,
+            rng,
+            native_unique_ids_slot,
+            load_objects,
+            lifecycle_test_events,
+            sounds,
+            lighting_sources,
+            projectiles,
+            waves,
+            houses,
+            map,
+            dirty_cells,
+            alpha_shapes,
+            type_id,
+            rules,
+            overlay_registry,
+        )?);
+        if let (Some(class), Some(ty)) = (
+            ore_growth_state
+                .native_tiberium
+                .classes
+                .get_mut(type_id.0 as usize),
+            tiberium_types.get(type_id),
+        ) {
+            // `0x00722C9E..0x00722CE3`: see `native_growth_timer_reload`.
+            class.growth_timer = CdTimer::started(
+                current_frame as i32,
+                native_growth_timer_reload(ty.growth, tiberium_grows_flag),
+            );
+        }
+    }
+    Ok(stats)
+}
+
+/// The scheduling control flow borrows the world so a placement can execute
+/// Mark's existing synchronous callbacks. Queue storage and pure rebuild logic
+/// remain private to OreGrowthState in this module. No field is extracted from
+/// Simulation while an Anim/Mark callback can re-enter that owner.
+impl Simulation {
+    #[cfg(test)]
     pub(crate) fn process_native_growth_for_type_with_placement(
         &mut self,
         type_id: TiberiumTypeId,
         rules: &RuleSet,
         overlay_registry: &OverlayTypeRegistry,
     ) -> Result<NativeGrowthProcessStats, RuntimeOverlayError> {
-        let tiberium_types = &rules.tiberium_types;
-        let current_frame = self.session.binary_frame();
-        let growth_enabled = self.ore_growth_config.grows();
-        let spread_enabled = self.ore_growth_config.spreads();
+        process_native_growth_for_type_with_placement(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.load_objects,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.lighting_sources,
+            &mut self.projectiles,
+            &mut self.waves,
+            &self.houses,
+            &mut self.map,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
+            type_id,
+            rules,
+            overlay_registry,
+        )
+    }
+}
 
-        let Some(ty) = tiberium_types.get(type_id) else {
-            return Ok(NativeGrowthProcessStats::default());
-        };
-        let class_idx = type_id.0 as usize;
-        let Some(class) = self.ore_growth_state.native_tiberium.classes.get(class_idx) else {
-            return Ok(NativeGrowthProcessStats::default());
-        };
-        // `GrowthProcessor @ 0x00722F00` entry gate (`0x00722F09..0x00722F36`):
-        // no heap, empty heap, or `GrowthPercentage <= 1e-05` returns.
-        if class.growth.is_empty() || !native_percentage_drives(ty.growth_percentage_bits) {
-            return Ok(NativeGrowthProcessStats::default());
+pub(crate) fn process_native_growth_for_type_with_placement(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &crate::sim::ore_growth::OreGrowthConfig,
+    ore_growth_state: &mut crate::sim::ore_growth::OreGrowthState,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    type_id: TiberiumTypeId,
+    rules: &RuleSet,
+    overlay_registry: &OverlayTypeRegistry,
+) -> Result<NativeGrowthProcessStats, RuntimeOverlayError> {
+    let tiberium_types = &rules.tiberium_types;
+    let current_frame = session.binary_frame();
+    let growth_enabled = ore_growth_config.grows();
+    let spread_enabled = ore_growth_config.spreads();
+
+    let Some(ty) = tiberium_types.get(type_id) else {
+        return Ok(NativeGrowthProcessStats::default());
+    };
+    let class_idx = type_id.0 as usize;
+    let Some(class) = ore_growth_state.native_tiberium.classes.get(class_idx) else {
+        return Ok(NativeGrowthProcessStats::default());
+    };
+    // `GrowthProcessor @ 0x00722F00` entry gate (`0x00722F09..0x00722F36`):
+    // no heap, empty heap, or `GrowthPercentage <= 1e-05` returns.
+    if class.growth.is_empty() || !native_percentage_drives(ty.growth_percentage_bits) {
+        return Ok(NativeGrowthProcessStats::default());
+    }
+
+    let batch = native_processor_batch(
+        class.growth.len(),
+        ty.growth_percentage_bits,
+        GROWTH_BATCH_MIN,
+        GROWTH_BATCH_MAX,
+    );
+    let actual_attempts = signed_abs_mod_plus_one(rng.next_u32(), batch);
+    let mut stats = NativeGrowthProcessStats {
+        processor_calls: 1,
+        attempt_rng_draws: 1,
+        requested_attempts: actual_attempts.max(0) as u32,
+        ..NativeGrowthProcessStats::default()
+    };
+    // `0x00722F85..0x00722F9C`: `heap count > capacity - 2 * attempts`
+    // rebuilds this type's growth queue before the first pop.
+    {
+        let class = &ore_growth_state.native_tiberium.classes[class_idx];
+        let heap_count = class.growth.len() as i64;
+        let threshold = i64::from(class.growth.capacity())
+            - GROWTH_PROCESSOR_REBUILD_BATCH_FACTOR * i64::from(actual_attempts);
+        if threshold < heap_count {
+            let cells = native_rebuild_cells(
+                ore_growth_state.native_rect,
+                map.overlay_grid
+                    .as_ref()
+                    .expect("ore driver has a live grid"),
+            );
+            ore_growth_state.rebuild_growth_queue_for_type(
+                type_id,
+                map.overlay_grid
+                    .as_ref()
+                    .expect("ore driver has a live grid"),
+                overlay_registry,
+                tiberium_types,
+                map.resolved_terrain.as_ref(),
+                growth_enabled,
+                &cells,
+            )?;
         }
+    }
 
-        let batch = native_processor_batch(
-            class.growth.len(),
-            ty.growth_percentage_bits,
-            GROWTH_BATCH_MIN,
-            GROWTH_BATCH_MAX,
-        );
-        let actual_attempts = signed_abs_mod_plus_one(self.scenario_rng.next_u32(), batch);
-        let mut stats = NativeGrowthProcessStats {
-            processor_calls: 1,
-            attempt_rng_draws: 1,
-            requested_attempts: actual_attempts.max(0) as u32,
-            ..NativeGrowthProcessStats::default()
-        };
-        // `0x00722F85..0x00722F9C`: `heap count > capacity - 2 * attempts`
-        // rebuilds this type's growth queue before the first pop.
-        {
-            let class = &self.ore_growth_state.native_tiberium.classes[class_idx];
-            let heap_count = class.growth.len() as i64;
-            let threshold = i64::from(class.growth.capacity())
-                - GROWTH_PROCESSOR_REBUILD_BATCH_FACTOR * i64::from(actual_attempts);
-            if threshold < heap_count {
-                let cells = native_rebuild_cells(
-                    self.ore_growth_state.native_rect,
-                    self.map
-                        .overlay_grid
-                        .as_ref()
-                        .expect("ore driver has a live grid"),
-                );
-                self.ore_growth_state.rebuild_growth_queue_for_type(
+    // `0x00722F9C..0x00722FEA`: the first root is popped before the
+    // attempts test, so a non-positive attempts word (`0x80000000` only)
+    // drops one entry and returns.
+    let mut pending = ore_growth_state.native_tiberium.classes[class_idx]
+        .growth
+        .pop_root();
+    if pending.is_some() {
+        stats.popped_entries += 1;
+    }
+    if actual_attempts < 1 {
+        return Ok(stats);
+    }
+    let mut processed: i32 = 0;
+    while let Some(entry) = pending.take() {
+        let current_type = current_tiberium_type(
+            map.overlay_grid
+                .as_ref()
+                .expect("ore driver has a live grid"),
+            overlay_registry,
+            tiberium_types,
+            entry.rx,
+            entry.ry,
+        )?;
+        if current_type == Some(type_id) {
+            let spread_was_queued = ore_growth_state.native_tiberium.classes[class_idx]
+                .spread_bitmap
+                .contains(&(entry.rx, entry.ry));
+            let placed = place_tiberium(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                debug_tools,
+                rng,
+                native_unique_ids_slot,
+                load_objects,
+                lifecycle_test_events,
+                sounds,
+                lighting_sources,
+                projectiles,
+                waves,
+                houses,
+                map,
+                dirty_cells,
+                alpha_shapes,
+                rules,
+                overlay_registry,
+                (entry.rx, entry.ry),
+                type_id,
+                1,
+            )?
+            .is_some();
+            if placed {
+                stats.grown_entries += 1;
+                stats.spread_feed_calls += 1;
+                if !spread_was_queued
+                    && ore_growth_state.native_tiberium.classes[class_idx]
+                        .spread_bitmap
+                        .contains(&(entry.rx, entry.ry))
+                {
+                    stats.spread_enqueued_entries += 1;
+                }
+            }
+
+            // `0x00723030..0x007230D8`: the literal `< 0x0B` reinsert
+            // test, one Scenario draw for the new priority
+            // (`abs(raw % 50)`), heap insert, flag set, then
+            // `AddToSpreadQueue` (a no-op when the `PlaceTiberium` feed
+            // already set the spread flag).
+            let post_data = map
+                .overlay_grid
+                .as_ref()
+                .expect("ore driver has a live grid")
+                .cell(entry.rx, entry.ry)
+                .overlay_data;
+            if post_data < GROWTH_QUEUE_DENSITY_LIMIT {
+                let replacement = NativeTiberiumQueueEntry {
+                    rx: entry.rx,
+                    ry: entry.ry,
+                    priority_bits: processor_reinsert_priority(current_frame, rng.next_u32())
+                        .to_bits(),
+                };
+                let class = &mut ore_growth_state.native_tiberium.classes[class_idx];
+                class.growth.push(replacement);
+                class.growth_bitmap.insert((entry.rx, entry.ry));
+                stats.reinserted_entries += 1;
+                ore_growth_state.add_native_spread_queue_cell(
                     type_id,
-                    self.map
-                        .overlay_grid
+                    map.overlay_grid
                         .as_ref()
                         .expect("ore driver has a live grid"),
                     overlay_registry,
                     tiberium_types,
-                    self.map.resolved_terrain.as_ref(),
-                    growth_enabled,
-                    &cells,
+                    map.resolved_terrain.as_ref(),
+                    terrain_objects.spawning_cells(),
+                    Some(NativeCellObjectView::new(
+                        &substrate.occupancy,
+                        terrain_objects.cell_index(),
+                    )),
+                    entry.rx,
+                    entry.ry,
+                    current_frame,
+                    spread_enabled,
+                    &mut *rng,
                 )?;
+            } else {
+                ore_growth_state.native_tiberium.classes[class_idx]
+                    .growth_bitmap
+                    .remove(&(entry.rx, entry.ry));
+                stats.full_clears += 1;
             }
+        } else {
+            // A type mismatch drops the entry without touching the flag.
+            stats.stale_entries += 1;
         }
-
-        // `0x00722F9C..0x00722FEA`: the first root is popped before the
-        // attempts test, so a non-positive attempts word (`0x80000000` only)
-        // drops one entry and returns.
-        let mut pending = self.ore_growth_state.native_tiberium.classes[class_idx]
+        // `0x0072312B..0x0072313E`: every popped entry counts as one
+        // attempt; the next root is popped only while attempts remain.
+        processed += 1;
+        if actual_attempts <= processed {
+            break;
+        }
+        pending = ore_growth_state.native_tiberium.classes[class_idx]
             .growth
             .pop_root();
         if pending.is_some() {
             stats.popped_entries += 1;
         }
-        if actual_attempts < 1 {
-            return Ok(stats);
-        }
-        let mut processed: i32 = 0;
-        while let Some(entry) = pending.take() {
-            let current_type = current_tiberium_type(
-                self.map
-                    .overlay_grid
-                    .as_ref()
-                    .expect("ore driver has a live grid"),
-                overlay_registry,
-                tiberium_types,
-                entry.rx,
-                entry.ry,
-            )?;
-            if current_type == Some(type_id) {
-                let spread_was_queued = self.ore_growth_state.native_tiberium.classes[class_idx]
-                    .spread_bitmap
-                    .contains(&(entry.rx, entry.ry));
-                let placed = place_tiberium(
-                    self,
-                    rules,
-                    overlay_registry,
-                    (entry.rx, entry.ry),
-                    type_id,
-                    1,
-                )?
-                .is_some();
-                if placed {
-                    stats.grown_entries += 1;
-                    stats.spread_feed_calls += 1;
-                    if !spread_was_queued
-                        && self.ore_growth_state.native_tiberium.classes[class_idx]
-                            .spread_bitmap
-                            .contains(&(entry.rx, entry.ry))
-                    {
-                        stats.spread_enqueued_entries += 1;
-                    }
-                }
-
-                // `0x00723030..0x007230D8`: the literal `< 0x0B` reinsert
-                // test, one Scenario draw for the new priority
-                // (`abs(raw % 50)`), heap insert, flag set, then
-                // `AddToSpreadQueue` (a no-op when the `PlaceTiberium` feed
-                // already set the spread flag).
-                let post_data = self
-                    .map
-                    .overlay_grid
-                    .as_ref()
-                    .expect("ore driver has a live grid")
-                    .cell(entry.rx, entry.ry)
-                    .overlay_data;
-                if post_data < GROWTH_QUEUE_DENSITY_LIMIT {
-                    let replacement = NativeTiberiumQueueEntry {
-                        rx: entry.rx,
-                        ry: entry.ry,
-                        priority_bits: processor_reinsert_priority(
-                            current_frame,
-                            self.scenario_rng.next_u32(),
-                        )
-                        .to_bits(),
-                    };
-                    let class = &mut self.ore_growth_state.native_tiberium.classes[class_idx];
-                    class.growth.push(replacement);
-                    class.growth_bitmap.insert((entry.rx, entry.ry));
-                    stats.reinserted_entries += 1;
-                    self.ore_growth_state.add_native_spread_queue_cell(
-                        type_id,
-                        self.map
-                            .overlay_grid
-                            .as_ref()
-                            .expect("ore driver has a live grid"),
-                        overlay_registry,
-                        tiberium_types,
-                        self.map.resolved_terrain.as_ref(),
-                        self.terrain_objects.spawning_cells(),
-                        Some(NativeCellObjectView::new(
-                            &self.substrate.occupancy,
-                            self.terrain_objects.cell_index(),
-                        )),
-                        entry.rx,
-                        entry.ry,
-                        current_frame,
-                        spread_enabled,
-                        &mut self.scenario_rng,
-                    )?;
-                } else {
-                    self.ore_growth_state.native_tiberium.classes[class_idx]
-                        .growth_bitmap
-                        .remove(&(entry.rx, entry.ry));
-                    stats.full_clears += 1;
-                }
-            } else {
-                // A type mismatch drops the entry without touching the flag.
-                stats.stale_entries += 1;
-            }
-            // `0x0072312B..0x0072313E`: every popped entry counts as one
-            // attempt; the next root is popped only while attempts remain.
-            processed += 1;
-            if actual_attempts <= processed {
-                break;
-            }
-            pending = self.ore_growth_state.native_tiberium.classes[class_idx]
-                .growth
-                .pop_root();
-            if pending.is_some() {
-                stats.popped_entries += 1;
-            }
-        }
-
-        Ok(stats)
     }
 
+    Ok(stats)
+}
+
+/// The scheduling control flow borrows the world so a placement can execute
+/// Mark's existing synchronous callbacks. Queue storage and pure rebuild logic
+/// remain private to OreGrowthState in this module. No field is extracted from
+/// Simulation while an Anim/Mark callback can re-enter that owner.
+impl Simulation {
+    #[cfg(test)]
     pub(crate) fn tick_native_spread_driver(
         &mut self,
         rules: &RuleSet,
         overlay_registry: &OverlayTypeRegistry,
     ) -> Result<NativeSpreadProcessStats, RuntimeOverlayError> {
-        let tiberium_types = &rules.tiberium_types;
-        let current_frame = self.session.binary_frame();
-        let growth_enabled = self.ore_growth_config.grows();
-
-        // `SpreadDriver_AllTypes @ 0x007221B0` tests only Basic growth
-        // (`0x007221B8`, Scenario+0x34A6). The spread bit gates sources inside
-        // the processor; due queues still consume budget RNG and reload while
-        // it is off. Executed histories: tools/spatial_oracle/ore_queue.md.
-        if !growth_enabled {
-            return Ok(NativeSpreadProcessStats::default());
-        }
-        let due_ids: Vec<TiberiumTypeId> = self
-            .ore_growth_state
-            .native_tiberium
-            .classes
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, class)| {
-                class
-                    .spread_timer
-                    .expired(current_frame as i32)
-                    .then(|| u8::try_from(idx).ok().map(TiberiumTypeId))
-                    .flatten()
-            })
-            .collect();
-        let mut stats = NativeSpreadProcessStats::default();
-        for type_id in due_ids {
-            stats.add(self.process_native_spread_for_type_with_placement(
-                type_id,
-                rules,
-                overlay_registry,
-            )?);
-            if let (Some(class), Some(ty)) = (
-                self.ore_growth_state
-                    .native_tiberium
-                    .classes
-                    .get_mut(type_id.0 as usize),
-                tiberium_types.get(type_id),
-            ) {
-                // `SpreadDriver_AllTypes @ 0x00722205..0x00722227`: the raw
-                // `Spread=` int (`TiberiumClass+0x9C`) reloads the timer; no
-                // multiplier and no flag test on this driver.
-                class.spread_timer = CdTimer::started(current_frame as i32, ty.spread);
-            }
-        }
-        Ok(stats)
+        tick_native_spread_driver(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.load_objects,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.lighting_sources,
+            &mut self.projectiles,
+            &mut self.waves,
+            &self.houses,
+            &mut self.map,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
+            rules,
+            overlay_registry,
+        )
     }
+}
 
+pub(crate) fn tick_native_spread_driver(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &crate::sim::ore_growth::OreGrowthConfig,
+    ore_growth_state: &mut crate::sim::ore_growth::OreGrowthState,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    overlay_registry: &OverlayTypeRegistry,
+) -> Result<NativeSpreadProcessStats, RuntimeOverlayError> {
+    let tiberium_types = &rules.tiberium_types;
+    let current_frame = session.binary_frame();
+    let growth_enabled = ore_growth_config.grows();
+
+    // `SpreadDriver_AllTypes @ 0x007221B0` tests only Basic growth
+    // (`0x007221B8`, Scenario+0x34A6). The spread bit gates sources inside
+    // the processor; due queues still consume budget RNG and reload while
+    // it is off. Executed histories: tools/spatial_oracle/ore_queue.md.
+    if !growth_enabled {
+        return Ok(NativeSpreadProcessStats::default());
+    }
+    let due_ids: Vec<TiberiumTypeId> = ore_growth_state
+        .native_tiberium
+        .classes
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, class)| {
+            class
+                .spread_timer
+                .expired(current_frame as i32)
+                .then(|| u8::try_from(idx).ok().map(TiberiumTypeId))
+                .flatten()
+        })
+        .collect();
+    let mut stats = NativeSpreadProcessStats::default();
+    for type_id in due_ids {
+        stats.add(process_native_spread_for_type_with_placement(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            debug_tools,
+            rng,
+            native_unique_ids_slot,
+            load_objects,
+            lifecycle_test_events,
+            sounds,
+            lighting_sources,
+            projectiles,
+            waves,
+            houses,
+            map,
+            dirty_cells,
+            alpha_shapes,
+            type_id,
+            rules,
+            overlay_registry,
+        )?);
+        if let (Some(class), Some(ty)) = (
+            ore_growth_state
+                .native_tiberium
+                .classes
+                .get_mut(type_id.0 as usize),
+            tiberium_types.get(type_id),
+        ) {
+            // `SpreadDriver_AllTypes @ 0x00722205..0x00722227`: the raw
+            // `Spread=` int (`TiberiumClass+0x9C`) reloads the timer; no
+            // multiplier and no flag test on this driver.
+            class.spread_timer = CdTimer::started(current_frame as i32, ty.spread);
+        }
+    }
+    Ok(stats)
+}
+
+/// The scheduling control flow borrows the world so a placement can execute
+/// Mark's existing synchronous callbacks. Queue storage and pure rebuild logic
+/// remain private to OreGrowthState in this module. No field is extracted from
+/// Simulation while an Anim/Mark callback can re-enter that owner.
+impl Simulation {
+    #[cfg(test)]
     pub(crate) fn process_native_spread_for_type_with_placement(
         &mut self,
         type_id: TiberiumTypeId,
         rules: &RuleSet,
         overlay_registry: &OverlayTypeRegistry,
     ) -> Result<NativeSpreadProcessStats, RuntimeOverlayError> {
-        let tiberium_types = &rules.tiberium_types;
-        let spread_enabled = self.ore_growth_config.spreads();
+        process_native_spread_for_type_with_placement(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.load_objects,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.lighting_sources,
+            &mut self.projectiles,
+            &mut self.waves,
+            &self.houses,
+            &mut self.map,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
+            type_id,
+            rules,
+            overlay_registry,
+        )
+    }
+}
 
-        let Some(ty) = tiberium_types.get(type_id) else {
-            return Ok(NativeSpreadProcessStats::default());
-        };
-        let class_idx = type_id.0 as usize;
-        if self
-            .ore_growth_state
-            .native_tiberium
-            .classes
-            .get(class_idx)
-            .is_none()
-        {
-            return Ok(NativeSpreadProcessStats::default());
-        };
-        // `SpreadProcessor @ 0x00722440` entry gate: empty heap or
-        // `SpreadPercentage <= 1e-05` returns.
-        if self.ore_growth_state.native_tiberium.classes[class_idx]
-            .spread
-            .is_empty()
-            || !native_percentage_drives(ty.spread_percentage_bits)
-        {
-            return Ok(NativeSpreadProcessStats::default());
-        }
+pub(crate) fn process_native_spread_for_type_with_placement(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &crate::sim::ore_growth::OreGrowthConfig,
+    ore_growth_state: &mut crate::sim::ore_growth::OreGrowthState,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    type_id: TiberiumTypeId,
+    rules: &RuleSet,
+    overlay_registry: &OverlayTypeRegistry,
+) -> Result<NativeSpreadProcessStats, RuntimeOverlayError> {
+    let tiberium_types = &rules.tiberium_types;
+    let spread_enabled = ore_growth_config.spreads();
 
-        let batch = native_processor_batch(
-            self.ore_growth_state.native_tiberium.classes[class_idx]
-                .spread
-                .len(),
-            ty.spread_percentage_bits,
-            SPREAD_BATCH_MIN,
-            SPREAD_BATCH_MAX,
-        );
-        let budget = signed_abs_mod_plus_one(self.scenario_rng.next_u32(), batch);
-        let mut stats = NativeSpreadProcessStats {
-            processor_calls: 1,
-            budget_rng_draws: 1,
-            requested_budget: budget.max(0) as u32,
-            ..NativeSpreadProcessStats::default()
-        };
-        // `0x007224C9..0x007224E3`: `heap count > capacity - 0x14` rebuilds
-        // this type's spread queue before the first pop.
-        {
-            let class = &self.ore_growth_state.native_tiberium.classes[class_idx];
-            let heap_count = class.spread.len() as i64;
-            if i64::from(class.spread.capacity()) - SPREAD_PROCESSOR_REBUILD_SLACK < heap_count {
-                let cells = native_rebuild_cells(
-                    self.ore_growth_state.native_rect,
-                    self.map
-                        .overlay_grid
-                        .as_ref()
-                        .expect("ore driver has a live grid"),
-                );
-                let occupied_cells = native_occupied_cells(
-                    self.terrain_objects.spawning_cells(),
-                    self.map
-                        .resolved_terrain
-                        .as_ref()
-                        .map(|terrain| {
-                            NewTiberiumAdmission::runtime(
-                                terrain,
-                                TiberiumPlacementObjectContext::new(
-                                    &self.substrate.entities,
-                                    &self.substrate.occupancy,
-                                    &self.substrate.raw_cell_occupation,
-                                    rules,
-                                    &self.interner,
-                                    self.terrain_objects.cell_index(),
-                                ),
-                            )
-                        })
-                        .map(|admission| admission.live_objects().object_view()),
-                );
-                self.ore_growth_state.rebuild_spread_queue_for_type(
-                    type_id,
-                    self.map
-                        .overlay_grid
-                        .as_ref()
-                        .expect("ore driver has a live grid"),
-                    overlay_registry,
-                    tiberium_types,
-                    self.map.resolved_terrain.as_ref(),
-                    &occupied_cells,
-                    spread_enabled,
-                    &cells,
-                )?;
-            }
-        }
-        // `0x007224E8..0x0072252E`: the first root is popped before the budget
-        // test (a non-positive budget word drops it and returns).
-        let mut pending = self.ore_growth_state.native_tiberium.classes[class_idx]
+    let Some(ty) = tiberium_types.get(type_id) else {
+        return Ok(NativeSpreadProcessStats::default());
+    };
+    let class_idx = type_id.0 as usize;
+    if ore_growth_state
+        .native_tiberium
+        .classes
+        .get(class_idx)
+        .is_none()
+    {
+        return Ok(NativeSpreadProcessStats::default());
+    };
+    // `SpreadProcessor @ 0x00722440` entry gate: empty heap or
+    // `SpreadPercentage <= 1e-05` returns.
+    if ore_growth_state.native_tiberium.classes[class_idx]
+        .spread
+        .is_empty()
+        || !native_percentage_drives(ty.spread_percentage_bits)
+    {
+        return Ok(NativeSpreadProcessStats::default());
+    }
+
+    let batch = native_processor_batch(
+        ore_growth_state.native_tiberium.classes[class_idx]
             .spread
-            .pop_root();
-        if pending.is_some() {
-            stats.popped_entries += 1;
-        }
-        if budget < 1 {
-            return Ok(stats);
-        }
-        let mut processed_sources: i32 = 0;
-        while let Some(entry) = pending.take() {
-            let valid_targets = count_native_spread_targets(
-                self.map
-                    .overlay_grid
+            .len(),
+        ty.spread_percentage_bits,
+        SPREAD_BATCH_MIN,
+        SPREAD_BATCH_MAX,
+    );
+    let budget = signed_abs_mod_plus_one(rng.next_u32(), batch);
+    let mut stats = NativeSpreadProcessStats {
+        processor_calls: 1,
+        budget_rng_draws: 1,
+        requested_budget: budget.max(0) as u32,
+        ..NativeSpreadProcessStats::default()
+    };
+    // `0x007224C9..0x007224E3`: `heap count > capacity - 0x14` rebuilds
+    // this type's spread queue before the first pop.
+    {
+        let class = &ore_growth_state.native_tiberium.classes[class_idx];
+        let heap_count = class.spread.len() as i64;
+        if i64::from(class.spread.capacity()) - SPREAD_PROCESSOR_REBUILD_SLACK < heap_count {
+            let cells = native_rebuild_cells(
+                ore_growth_state.native_rect,
+                map.overlay_grid
                     .as_ref()
                     .expect("ore driver has a live grid"),
-                self.terrain_objects.spawning_cells(),
-                self.map.resolved_terrain.as_ref().map(|terrain| {
-                    NewTiberiumAdmission::runtime(
-                        terrain,
-                        TiberiumPlacementObjectContext::new(
-                            &self.substrate.entities,
-                            &self.substrate.occupancy,
-                            &self.substrate.raw_cell_occupation,
-                            rules,
-                            &self.interner,
-                            self.terrain_objects.cell_index(),
-                        ),
-                    )
-                }),
-                entry.rx,
-                entry.ry,
             );
-            if valid_targets == 0 {
-                self.ore_growth_state.native_tiberium.classes[class_idx]
-                    .spread_bitmap
-                    .remove(&(entry.rx, entry.ry));
-                stats.zero_target_entries += 1;
-                stats.bitmap_clears += 1;
-                // Zero targets spend no budget; the loop pops the next root.
-                pending = self.ore_growth_state.native_tiberium.classes[class_idx]
-                    .spread
-                    .pop_root();
-                if pending.is_some() {
-                    stats.popped_entries += 1;
-                }
-                continue;
-            }
-
-            stats.spread_calls += 1;
-            processed_sources += 1;
-            // `CellClass::SpreadTiberium @ 0x00483780` spreads the cell's
-            // CURRENT TiberiumClass (a stale entry of another class still
-            // spreads whatever now sits there; an empty cell fails its own
-            // `CanSpreadTiberium` re-check without a draw).
-            if spread_tiberium(
-                self,
-                rules,
+            let occupied_cells = native_occupied_cells(
+                terrain_objects.spawning_cells(),
+                map.resolved_terrain
+                    .as_ref()
+                    .map(|terrain| {
+                        NewTiberiumAdmission::runtime(
+                            terrain,
+                            TiberiumPlacementObjectContext::new(
+                                &substrate.entities,
+                                &substrate.occupancy,
+                                &substrate.raw_cell_occupation,
+                                rules,
+                                &*interner,
+                                terrain_objects.cell_index(),
+                            ),
+                        )
+                    })
+                    .map(|admission| admission.live_objects().object_view()),
+            );
+            ore_growth_state.rebuild_spread_queue_for_type(
+                type_id,
+                map.overlay_grid
+                    .as_ref()
+                    .expect("ore driver has a live grid"),
                 overlay_registry,
-                (entry.rx, entry.ry),
-                false,
-                None,
-            )?
-            .is_some()
-            {
-                stats.placed_entries += 1;
-            }
-
-            // `0x0072259A..0x00722614`: more than one valid target reinserts
-            // the source at priority 0 without an RNG draw.
-            if valid_targets > 1 {
-                let class = &mut self.ore_growth_state.native_tiberium.classes[class_idx];
-                class.spread.push(NativeTiberiumQueueEntry {
-                    rx: entry.rx,
-                    ry: entry.ry,
-                    priority_bits: 0.0f32.to_bits(),
-                });
-                class.spread_bitmap.insert((entry.rx, entry.ry));
-                stats.reinserted_entries += 1;
-            }
-            // `0x00722619..0x00722630`: the budget is checked after each
-            // processed source; the next root is popped only while it remains.
-            if budget <= processed_sources {
-                break;
-            }
-            pending = self.ore_growth_state.native_tiberium.classes[class_idx]
+                tiberium_types,
+                map.resolved_terrain.as_ref(),
+                &occupied_cells,
+                spread_enabled,
+                &cells,
+            )?;
+        }
+    }
+    // `0x007224E8..0x0072252E`: the first root is popped before the budget
+    // test (a non-positive budget word drops it and returns).
+    let mut pending = ore_growth_state.native_tiberium.classes[class_idx]
+        .spread
+        .pop_root();
+    if pending.is_some() {
+        stats.popped_entries += 1;
+    }
+    if budget < 1 {
+        return Ok(stats);
+    }
+    let mut processed_sources: i32 = 0;
+    while let Some(entry) = pending.take() {
+        let valid_targets = count_native_spread_targets(
+            map.overlay_grid
+                .as_ref()
+                .expect("ore driver has a live grid"),
+            terrain_objects.spawning_cells(),
+            map.resolved_terrain.as_ref().map(|terrain| {
+                NewTiberiumAdmission::runtime(
+                    terrain,
+                    TiberiumPlacementObjectContext::new(
+                        &substrate.entities,
+                        &substrate.occupancy,
+                        &substrate.raw_cell_occupation,
+                        rules,
+                        &*interner,
+                        terrain_objects.cell_index(),
+                    ),
+                )
+            }),
+            entry.rx,
+            entry.ry,
+        );
+        if valid_targets == 0 {
+            ore_growth_state.native_tiberium.classes[class_idx]
+                .spread_bitmap
+                .remove(&(entry.rx, entry.ry));
+            stats.zero_target_entries += 1;
+            stats.bitmap_clears += 1;
+            // Zero targets spend no budget; the loop pops the next root.
+            pending = ore_growth_state.native_tiberium.classes[class_idx]
                 .spread
                 .pop_root();
             if pending.is_some() {
                 stats.popped_entries += 1;
             }
+            continue;
         }
 
-        Ok(stats)
+        stats.spread_calls += 1;
+        processed_sources += 1;
+        // `CellClass::SpreadTiberium @ 0x00483780` spreads the cell's
+        // CURRENT TiberiumClass (a stale entry of another class still
+        // spreads whatever now sits there; an empty cell fails its own
+        // `CanSpreadTiberium` re-check without a draw).
+        if spread_tiberium(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            debug_tools,
+            rng,
+            native_unique_ids_slot,
+            load_objects,
+            lifecycle_test_events,
+            sounds,
+            lighting_sources,
+            projectiles,
+            waves,
+            houses,
+            map,
+            dirty_cells,
+            alpha_shapes,
+            rules,
+            overlay_registry,
+            (entry.rx, entry.ry),
+            false,
+            None,
+        )?
+        .is_some()
+        {
+            stats.placed_entries += 1;
+        }
+
+        // `0x0072259A..0x00722614`: more than one valid target reinserts
+        // the source at priority 0 without an RNG draw.
+        if valid_targets > 1 {
+            let class = &mut ore_growth_state.native_tiberium.classes[class_idx];
+            class.spread.push(NativeTiberiumQueueEntry {
+                rx: entry.rx,
+                ry: entry.ry,
+                priority_bits: 0.0f32.to_bits(),
+            });
+            class.spread_bitmap.insert((entry.rx, entry.ry));
+            stats.reinserted_entries += 1;
+        }
+        // `0x00722619..0x00722630`: the budget is checked after each
+        // processed source; the next root is popped only while it remains.
+        if budget <= processed_sources {
+            break;
+        }
+        pending = ore_growth_state.native_tiberium.classes[class_idx]
+            .spread
+            .pop_root();
+        if pending.is_some() {
+            stats.popped_entries += 1;
+        }
     }
+
+    Ok(stats)
 }
 
+/// The scheduling control flow borrows the world so a placement can execute
+/// Mark's existing synchronous callbacks. Queue storage and pure rebuild logic
+/// remain private to OreGrowthState in this module. No field is extracted from
+/// Simulation while an Anim/Mark callback can re-enter that owner.
 // Fixture adapters only; production drivers borrow their resident Simulation.
 impl OreGrowthState {
     #[cfg(any(test, feature = "test-support"))]
@@ -1689,7 +2021,33 @@ impl OreGrowthState {
         crate::sim::tiberium::test_support::with_placement_fixture(
             &mut context,
             |sim, rules, registry| {
-                sim.process_native_growth_for_type_with_placement(type_id, rules, registry)
+                process_native_growth_for_type_with_placement(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.load_objects,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.lighting_sources,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &sim.houses,
+                    &mut sim.map,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
+                    type_id,
+                    rules,
+                    registry,
+                )
             },
         )
         .expect("valid queue fixture")
@@ -1732,7 +2090,32 @@ impl OreGrowthState {
             |sim, rules, registry| {
                 *sim.ore_growth_config =
                     OreGrowthConfig::for_test(growth_enabled, spread_enabled, tiberium_grows_flag);
-                sim.tick_native_growth_driver(rules, registry)
+                tick_native_growth_driver(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.load_objects,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.lighting_sources,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &sim.houses,
+                    &mut sim.map,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
+                    rules,
+                    registry,
+                )
             },
         )
         .expect("valid queue fixture")
@@ -1769,7 +2152,33 @@ impl OreGrowthState {
             &mut context,
             |sim, rules, registry| {
                 *sim.ore_growth_config = OreGrowthConfig::for_test(true, spread_enabled, false);
-                sim.process_native_growth_for_type_with_placement(type_id, rules, registry)
+                process_native_growth_for_type_with_placement(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.load_objects,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.lighting_sources,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &sim.houses,
+                    &mut sim.map,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
+                    type_id,
+                    rules,
+                    registry,
+                )
             },
         )
         .expect("valid queue fixture")
@@ -1811,7 +2220,32 @@ impl OreGrowthState {
             |sim, rules, registry| {
                 *sim.ore_growth_config =
                     OreGrowthConfig::for_test(growth_enabled, spread_enabled, false);
-                sim.tick_native_spread_driver(rules, registry)
+                tick_native_spread_driver(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.load_objects,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.lighting_sources,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &sim.houses,
+                    &mut sim.map,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
+                    rules,
+                    registry,
+                )
             },
         )
         .expect("valid queue fixture")
@@ -1851,7 +2285,33 @@ impl OreGrowthState {
             &mut context,
             |sim, rules, registry| {
                 *sim.ore_growth_config = OreGrowthConfig::for_test(true, spread_enabled, false);
-                sim.process_native_spread_for_type_with_placement(type_id, rules, registry)
+                process_native_spread_for_type_with_placement(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.load_objects,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.lighting_sources,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &sim.houses,
+                    &mut sim.map,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
+                    type_id,
+                    rules,
+                    registry,
+                )
             },
         )
         .expect("valid queue fixture")

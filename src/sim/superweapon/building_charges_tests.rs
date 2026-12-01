@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::building_art::open_super_weapon_anims;
+use crate::sim::building_art::update_super_weapon_anims;
 use crate::sim::house_state::HouseState;
 use crate::sim::world::intern_rule_type_ids;
 
@@ -249,13 +251,90 @@ fn each_silo_closes_and_opens_on_its_own_charge() {
             Some(10),
             "own charge for {id}"
         );
-        sim.open_super_weapon_anims(id, false, false, &rules);
+        open_super_weapon_anims(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.expiry_listeners,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &sim.super_weapons,
+            &mut sim.alpha_shapes,
+            id,
+            false,
+            false,
+            &rules,
+        );
         assert_eq!(anim_slots(&sim, id), (false, true), "opened {id}");
     }
     // The first silo fires and starts over; the second keeps its charge.
     super_of_mut(&mut sim, REVEAL).set_building_charge_left_for_test(first, 900, 0);
-    sim.update_super_weapon_anims(first, &rules);
-    sim.update_super_weapon_anims(second, &rules);
+    update_super_weapon_anims(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.expiry_listeners,
+        &mut sim.map,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &sim.super_weapons,
+        &mut sim.alpha_shapes,
+        first,
+        &rules,
+    );
+    update_super_weapon_anims(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.expiry_listeners,
+        &mut sim.map,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &sim.super_weapons,
+        &mut sim.alpha_shapes,
+        second,
+        &rules,
+    );
     assert_eq!(
         anim_slots(&sim, first),
         (false, false),

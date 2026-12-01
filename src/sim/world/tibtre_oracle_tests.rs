@@ -348,8 +348,36 @@ fn forced_spread_matches_original_admission_placement_queues_and_rng() {
             case["input"]["spreads"] != false,
             s.sim.ore_growth_config.tiberium_grows_flag(),
         );
-        let result =
-            spread_tiberium(&mut s.sim, &s.rules, registry(), coords[0], true, None).unwrap();
+        let result = spread_tiberium(
+            s.sim.playfield_bounds(),
+            s.sim.playfield_size_height(),
+            s.sim.object_placement_scope_depth(),
+            &mut s.sim.substrate,
+            &mut s.sim.interner,
+            &mut s.sim.terrain_objects,
+            &s.sim.ore_growth_config,
+            &mut s.sim.ore_growth_state,
+            &s.sim.session,
+            &s.sim.debug_tools,
+            &mut s.sim.scenario_rng,
+            &mut s.sim.native_unique_ids,
+            &mut s.sim.load_objects,
+            &mut s.sim.lifecycle_test_events,
+            &mut s.sim.sound_events,
+            &mut s.sim.lighting_sources,
+            &mut s.sim.projectiles,
+            &mut s.sim.waves,
+            &s.sim.houses,
+            &mut s.sim.map,
+            &mut s.sim.dirty_cells,
+            &mut s.sim.alpha_shapes,
+            &s.rules,
+            registry(),
+            coords[0],
+            true,
+            None,
+        )
+        .unwrap();
         let succeeded = result.is_some();
         assert_eq!(
             json!(u8::from(succeeded)),

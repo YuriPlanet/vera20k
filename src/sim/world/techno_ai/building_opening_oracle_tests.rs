@@ -500,7 +500,32 @@ fn stock_opening_matches_original_building_and_same_pass_anim_visits() {
                             None,
                             &mut crate::sim::world::FrameEffects::default(),
                         );
-                        update_animation(sim, stable_id, rules);
+                        update_animation(
+                            sim.object_placement_scope_depth(),
+                            &mut sim.substrate,
+                            &mut sim.interner,
+                            &sim.building_upgrade_art_names,
+                            &mut sim.terrain_objects,
+                            &sim.ore_growth_config,
+                            &mut sim.ore_growth_state,
+                            &sim.session,
+                            &mut sim.scenario_rng,
+                            &mut sim.native_unique_ids,
+                            &mut sim.fog,
+                            &mut sim.lifecycle_test_events,
+                            &mut sim.sound_events,
+                            &mut sim.projectiles,
+                            &mut sim.waves,
+                            &sim.houses,
+                            &mut sim.expiry_listeners,
+                            &mut sim.map,
+                            &mut sim.dirty_cells,
+                            &sim.power_states,
+                            &sim.super_weapons,
+                            &mut sim.alpha_shapes,
+                            stable_id,
+                            rules,
+                        );
                         ready_commence(&sim.session, &mut sim.substrate, stable_id, true);
                         dispatch(
                             sim,
