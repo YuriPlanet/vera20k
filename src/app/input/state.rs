@@ -229,6 +229,10 @@ pub(crate) struct MatchInputState {
     pub(crate) zoom_level: f32,
     /// Target zoom level — mouse wheel sets this; `zoom_level` eases toward it.
     pub(crate) zoom_target: f32,
+    /// Lower zoom floor for a whole-map video. Only `--features video` sets
+    /// it; the game's wheel range keeps its native 0.5 floor.
+    #[cfg(feature = "video")]
+    pub(crate) zoom_floor_override: Option<f32>,
     /// World-space anchor point for zoom animation. The camera adjusts each frame
     /// so this world point stays at `zoom_anchor_screen` during the zoom ease.
     pub(crate) zoom_anchor_world: [f32; 2],
@@ -719,6 +723,8 @@ impl MatchInputState {
             pending_camera_scroll: Default::default(),
             zoom_level: 1.0,
             zoom_target: 1.0,
+            #[cfg(feature = "video")]
+            zoom_floor_override: None,
             zoom_anchor_world: [0.0, 0.0],
             zoom_anchor_screen: [0.0, 0.0],
             edge_scroll: crate::app::input::camera::EdgeScrollState::default(),

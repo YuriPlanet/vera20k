@@ -511,6 +511,8 @@ pub(crate) fn render_game(
     // VERA-only, experimental: the page declared models draw on this frame,
     // at the camera's scale.
     crate::app::presentation::instances::begin_model_frame(state, world_camera.zoom);
+    // HD art's pictures of voxel units.
+    crate::app::presentation::instances::load_hd_voxels(state, world_camera.zoom, hd_art_on);
     let presentation = &mut state.match_state.match_presentation;
     let (device, batch) = (&state.renderer.gpu.device, &state.renderer.batch_renderer);
     // VERA's HD art (`render::hd_switch`) is sampled inside the ordinary

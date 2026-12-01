@@ -2636,16 +2636,23 @@ fn constrain_zoom_to_texture(
     // VERA-only zoom: the complete logical view must fit the one A source.
     // A truncated texture would make its missing edge appear fully revealed.
     // Native1x is unaffected: the render target itself already fits this limit.
-    let minimum_zoom = minimum_view_zoom(
+    let texture_floor = extent_zoom_floor(
         [sw, sh],
         renderer.gpu.device.limits().max_texture_dimension_2d,
     );
+    #[cfg(feature = "video")]
+    let minimum_zoom = input
+        .zoom_floor_override
+        .unwrap_or(MIN_ZOOM)
+        .max(texture_floor);
+    #[cfg(not(feature = "video"))]
+    let minimum_zoom = MIN_ZOOM.max(texture_floor);
     input.zoom_level = input.zoom_level.clamp(minimum_zoom, MAX_ZOOM);
     input.zoom_target = input.zoom_target.clamp(minimum_zoom, MAX_ZOOM);
 }
 
-fn minimum_view_zoom(extent: [f32; 2], texture_limit: u32) -> f32 {
-    MIN_ZOOM.max(extent[0].max(extent[1]) / texture_limit as f32)
+fn extent_zoom_floor(extent: [f32; 2], texture_limit: u32) -> f32 {
+    extent[0].max(extent[1]) / texture_limit as f32
 }
 
 /// The current normalized MapClass LocalSize and its revision, read from the
@@ -2778,6 +2785,56 @@ pub(crate) fn tactical_view_area(sim_runtime: &SimHost) -> Option<(f32, f32, f32
     let runtime = sim_runtime.runtime()?;
     let bounds = runtime.view().playfield_authority().0?;
     Some(shown_world_rect(tactical_scroll_rect(bounds)))
+}
+
+/// Video-only: fit the entire playable map into one frame and pin the camera
+/// to its centre. The zoom may fall below the game's 0.5 wheel floor; the
+/// GPU texture floor still applies in `clamp_camera_to_playable_area`.
+#[cfg(feature = "video")]
+pub(crate) fn frame_whole_tactical_view(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    match_state: &mut MatchState,
+    persistence: &PersistenceState,
+) -> anyhow::Result<()> {
+    use anyhow::{Context as _, ensure};
+
+    let (x, y, world_w, world_h) = tactical_view_area(&match_state.sim_runtime)
+        .context("the loaded map has no visible area for a whole-map video")?;
+    ensure!(
+        world_w > 0.0 && world_h > 0.0,
+        "the map's visible area is empty"
+    );
+    let (view_w, view_h) = tactical_centring_size(
+        platform,
+        renderer,
+        screen,
+        &match_state.match_presentation,
+        persistence,
+    );
+    ensure!(view_w > 0 && view_h > 0, "the tactical viewport is empty");
+    let zoom = (view_w as f32 / world_w).min(view_h as f32 / world_h);
+    ensure!(
+        zoom.is_finite() && zoom > 0.0,
+        "the whole-map zoom is not usable"
+    );
+    let (cx, cy) = tactical_camera_top_left(
+        (x + world_w / 2.0, y + world_h / 2.0),
+        view_w as f32,
+        view_h as f32,
+        zoom,
+    );
+    match_state.input.zoom_level = zoom;
+    match_state.input.zoom_target = zoom;
+    match_state.input.zoom_floor_override = Some(zoom);
+    set_camera_position(&mut match_state.input, (cx, cy));
+    let (sw, sh) = (
+        renderer.render_width(screen) as f32,
+        renderer.render_height(screen) as f32,
+    );
+    clamp_camera_to_playable_area(platform, renderer, match_state, persistence, sw, sh);
+    Ok(())
 }
 
 fn clamp_camera_point_to_rect(

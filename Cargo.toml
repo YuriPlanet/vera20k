@@ -95,6 +95,10 @@ ui-fonts = []
 # pathgrid, foot path, fog), the debug pause and quicksave/quickload. Captures
 # rely on it (literal Ctrl+Shift+M/N quicksave/quickload).
 dev-overlays = ["vera20k-core/dev-overlays"]
+# Hidden replay-to-video renderer and its CLI. A tool, not a game switch: the
+# default and shipping builds carry none of the encoder, ffmpeg or watermark
+# code. Build it with `cargo build --features video`.
+video = []
 # Optional read-only local browser dashboard, absent from default/shipping builds.
 telemetry-dashboard = ["vera20k-core/telemetry", "dep:sha1"]
 # Explicit offline trainer and per-unit event hooks. Never enabled by the

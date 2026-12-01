@@ -515,6 +515,11 @@ impl KeyboardExit {
 pub(crate) fn prepare_terminal_exit(state: &mut AppState) {
     close(state, KeyboardExit::PumpTerminated);
 }
+
+/// BACK on Android: the dialog answers as its Cancel, like the box's button.
+pub(crate) fn cancel(state: &mut AppState) {
+    close(state, KeyboardExit::Cancel);
+}
 /// Back or Cancel. The front-end page slides out first (`0x005FBEF0`
 /// tears A3 down through `0x00622720`); the in-game page closes at once.
 fn close(state: &mut AppState, exit: KeyboardExit) {

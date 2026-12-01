@@ -30,7 +30,9 @@ use crate::render::draw_state::{DrawState, FX_SHADOW};
 use crate::render::native_z::{
     SHP_DRAW_Z_ADJUST_PX, ZGradient, pack_voxel_z_gradient, pack_z_gradient,
 };
-use crate::render::sprite_atlas::{HARVEST_OVERLAY_IMAGE, ShpPaletteContext, ShpSpriteKey};
+use crate::render::sprite_atlas::{
+    HARVEST_OVERLAY_IMAGE, ShpPaletteContext, ShpSpriteEntry, ShpSpriteKey,
+};
 use crate::render::tactical_draw_plan::RenderZPolicy;
 use crate::render::unit_atlas::PoseTilt;
 use crate::render::unit_atlas::{
@@ -40,7 +42,8 @@ use crate::render::unit_pose_cache::VxlPoseFrameCache;
 use crate::rules::house_colors::{self, HouseColorIndex};
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::voxel_frame_catalog::{
-    NO_SPAWN_ALT_SUFFIX, object_draws_turret_parts, object_voxel_turret_index,
+    NO_SPAWN_ALT_SUFFIX, object_draws_turret_parts, object_indexed_turret_count,
+    object_voxel_turret_index,
 };
 #[cfg(test)]
 use crate::sim::movement::slope_transition::SLOPE_TRANSITION_FRAMES;
@@ -722,6 +725,12 @@ pub(crate) fn unit_visitor<'a>(
     // type declares a model, else None and no draw looks for one.
     let model_art = crate::app::state::active_rules(frontend, match_state)
         .filter(|rules| rules.declares_models());
+    // VERA-only: HD art's pictures of voxel units, when the pack has any.
+    let hd_voxels = match_state
+        .match_presentation
+        .sprite_atlas
+        .as_ref()
+        .and_then(|sprites| sprites.hd_voxels());
     let terrain = sim.resolved_terrain();
     // The draw's own query of the live map: lighting and Hover's Is_Powered
     // height read through it, and a miss stamps its dummy, not the simulation's.
@@ -750,7 +759,7 @@ pub(crate) fn unit_visitor<'a>(
         crate::sim::intern::InternedId,
         VoxelDrawer,
     > = Default::default();
-    let mut models: crate::util::lookup_hash::LookupMap<smol_str::SmolStr, ModelFacts> =
+    let mut models: crate::util::lookup_hash::LookupMap<(smol_str::SmolStr, i32), ModelFacts> =
         Default::default();
     // One object's pieces and its cargo's, built here before the object is
     // planned: the pieces' builders read the object's own pieces so far, and
@@ -1032,12 +1041,30 @@ pub(crate) fn unit_visitor<'a>(
                 let turret_index =
                     object_voxel_turret_index(model_object, entity.current_turret_index());
                 let model = *models
-                    .entry(smol_str::SmolStr::new(type_str))
-                    .or_insert_with(|| ModelFacts {
-                        body_frames: body_frame_count(type_str, &atlas.frame_counts),
-                        turret_offset: art_reg
+                    .entry((smol_str::SmolStr::new(type_str), turret_index))
+                    .or_insert_with(|| {
+                        let turret_offset = art_reg
                             .and_then(|art| art.get(type_str))
-                            .map_or(0, |entry| entry.turret_offset),
+                            .map_or(0, |entry| entry.turret_offset);
+                        let voxel = hd_voxels.and_then(|_| {
+                            crate::app::state::active_rules(frontend, match_state)?
+                                .loaded_voxel_model(type_str)
+                        });
+                        ModelFacts {
+                            body_frames: body_frame_count(type_str, &atlas.frame_counts),
+                            turret_offset,
+                            body_pictures: hd_voxels
+                                .zip(voxel)
+                                .and_then(|(hd, voxel)| super::hd_units::body_pictures(hd, voxel)),
+                            gun_pictures: hd_voxels.zip(voxel).and_then(|(hd, voxel)| {
+                                let guns = object_draws_turret_parts(model_object, turret_index);
+                                let indexed = object_indexed_turret_count(model_object) > 0;
+                                let index = indexed.then_some(turret_index);
+                                guns.then(|| {
+                                    super::hd_units::gun_pictures(hd, voxel, index, turret_offset)
+                                })?
+                            }),
+                        }
                     });
                 let (anim_frame, turret_frame) = animation_frames_of(
                     entity,
@@ -1093,6 +1120,17 @@ pub(crate) fn unit_visitor<'a>(
                     ground_pose.body_facing =
                         crate::render::vxl_raster::voxel_facing_step_u16(render_pose.body) * 8;
                 }
+                // VERA-only: HD art's pictures of a level unit (`hd_units`).
+                let level =
+                    ground_pose.is_none() && matches!(slope_state, UnitRenderSlopeState::Stable(0));
+                let picture = |pictures: Option<usize>, step| {
+                    let (hd, pictures) = hd_voxels.zip(pictures).filter(|_| level)?;
+                    hd.entry(pictures, step, hc)
+                };
+                let body_picture = picture(
+                    model.body_pictures,
+                    crate::render::vxl_raster::voxel_facing_step(body_facing),
+                );
                 if let Some(declared) = declared_model {
                     let (turret_facing, barrel_elevation) = match body {
                         BodyDraw::Turret { .. } => (render_pose.turret, render_pose.barrel),
@@ -1216,7 +1254,10 @@ pub(crate) fn unit_visitor<'a>(
                         _ => (render_pose.body, render_pose.barrel),
                     };
                     // Turret unit: emit body, turret, and barrel as separate sprites.
+                    let gun_step = crate::render::vxl_raster::voxel_facing_step_u16(turret_facing);
+                    let pictures = body_picture.zip(picture(model.gun_pictures, gun_step));
                     emit_turret_unit_sprites(
+                        pictures,
                         no_shadow,
                         &geometry,
                         atlas,
@@ -1378,7 +1419,14 @@ pub(crate) fn unit_visitor<'a>(
                             zshape_origin: composite_rect,
                             ..Default::default()
                         };
-                        push_unit_sprite(texture_source, sprite, pieces);
+                        // VERA-only: HD art's picture of a level body draws in
+                        // the voxel image's place.
+                        match body_picture {
+                            Some(picture) => {
+                                super::hd_units::push_picture(picture, sprite, body_center, pieces)
+                            }
+                            None => push_unit_sprite(texture_source, sprite, pieces),
+                        }
                         if native_shadow {
                             emit_unit_shadow_sprite(
                                 &match_state.match_presentation,
@@ -1629,6 +1677,10 @@ struct DrawnBody {
 struct ModelFacts {
     body_frames: u32,
     turret_offset: i32,
+    /// HD art's pictures of its body, and of its turret and barrel
+    /// (`hd_units`).
+    body_pictures: Option<usize>,
+    gun_pictures: Option<usize>,
 }
 
 /// How an object's body is drawn this frame.
@@ -3161,7 +3213,11 @@ fn composite_draw_state(
 /// Body is drawn at body facing. Turret + barrel are drawn at turret facing,
 /// shifted by the art.ini TurretOffset (rotated by body facing) so the turret
 /// sits on its correct pivot point on the hull.
+///
+/// VERA-only: `pictures`, HD art's of the body and of the turret and barrel
+/// (`hd_units`), draw in place of the voxel images.
 fn emit_turret_unit_sprites(
+    pictures: Option<(ShpSpriteEntry, ShpSpriteEntry)>,
     no_shadow: bool,
     geometry: &VehicleGeometry,
     atlas: &crate::render::unit_atlas::UnitAtlas,
@@ -3407,45 +3463,36 @@ fn emit_turret_unit_sprites(
         draw_state,
         bounds,
     );
-    if let Some((entry, texture_source)) = body_entry_opt {
-        let sprite = SpriteInstance {
-            position: [center_x + entry.offset_x, center_y + entry.offset_y],
-            size: entry.pixel_size,
-            uv_origin: entry.uv_origin,
-            uv_size: entry.uv_size,
-            source_palette: 0,
-            depth: entity_depth,
-            tint,
-            palette_light,
-            alpha,
-            draw_state: body_draw_state,
-            z_adjust: voxel_adjust,
-            z_gradient: pack_voxel_z_gradient(ZGradient::Vertical, split),
-            zshape_origin: composite_rect,
-        };
-        push_unit_sprite(texture_source, sprite, pieces);
-    }
-
-    for (entry, texture_source, [ox, oy]) in turret_layers() {
-        let sprite = SpriteInstance {
-            position: [
-                center_x + entry.offset_x + ox,
-                center_y + entry.offset_y + oy,
-            ],
-            size: entry.pixel_size,
-            uv_origin: entry.uv_origin,
-            uv_size: entry.uv_size,
-            source_palette: 0,
-            depth: entity_depth,
-            tint,
-            palette_light,
-            alpha,
-            draw_state: body_draw_state,
-            z_adjust: voxel_adjust,
-            z_gradient: pack_voxel_z_gradient(ZGradient::Vertical, split),
-            zshape_origin: composite_rect,
-        };
-        push_unit_sprite(texture_source, sprite, pieces);
+    let part = SpriteInstance {
+        depth: entity_depth,
+        tint,
+        palette_light,
+        alpha,
+        draw_state: body_draw_state,
+        z_adjust: voxel_adjust,
+        z_gradient: pack_voxel_z_gradient(ZGradient::Vertical, split),
+        zshape_origin: composite_rect,
+        ..Default::default()
+    };
+    if let Some((body, gun)) = pictures {
+        let turret_center = [center_x + tur_ox, center_y + tur_oy];
+        super::hd_units::push_picture(body, part, [center_x, center_y], pieces);
+        super::hd_units::push_picture(gun, part, turret_center, pieces);
+    } else {
+        let body = body_entry_opt.map(|(entry, source)| (entry, source, [0.0, 0.0]));
+        for (entry, texture_source, [ox, oy]) in body.into_iter().chain(turret_layers()) {
+            let sprite = SpriteInstance {
+                position: [
+                    center_x + entry.offset_x + ox,
+                    center_y + entry.offset_y + oy,
+                ],
+                size: entry.pixel_size,
+                uv_origin: entry.uv_origin,
+                uv_size: entry.uv_size,
+                ..part
+            };
+            push_unit_sprite(texture_source, sprite, pieces);
+        }
     }
     if native_shadow {
         emit_unit_shadow_sprite(

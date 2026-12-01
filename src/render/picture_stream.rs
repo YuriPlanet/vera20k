@@ -97,6 +97,8 @@ pub(crate) struct PictureStream {
     /// Hooks so far: the clock of the pages' last use.
     frame: u64,
     pool: PagePool,
+    /// The mip levels an HD page has at most.
+    max_levels: u32,
     /// The GPU side of each of `pool`'s pages.
     gpu: Vec<PictureHdPage>,
     worker: Option<Worker>,
@@ -112,6 +114,11 @@ struct StreamFile {
     busy: bool,
     /// Its frames too large for a page were logged.
     told_too_large: bool,
+    /// One of its frames wanted wants them all
+    /// ([`PictureStream::add_whole_file`]).
+    whole: bool,
+    /// Its frames' slots.
+    slots: Vec<u32>,
 }
 
 /// One frame of a file above 1x art as the atlas draws it.
@@ -140,6 +147,14 @@ impl Default for PictureStream {
             .ok()
             .and_then(|value| value.trim().parse::<u64>().ok())
             .unwrap_or(DEFAULT_BUDGET_MB);
+        Self::with_limits(budget.saturating_mul(1 << 20), u32::MAX)
+    }
+}
+
+impl PictureStream {
+    /// A stream whose HD pages take at most `budget` bytes and have at most
+    /// `max_levels` mip levels.
+    pub(crate) fn with_limits(budget: u64, max_levels: u32) -> Self {
         Self {
             files: Vec::new(),
             file_index: HashMap::new(),
@@ -152,15 +167,19 @@ impl Default for PictureStream {
             jobs: HashMap::new(),
             active: false,
             frame: 0,
-            pool: PagePool::new(budget.saturating_mul(1 << 20), PAGE_SIDE),
+            pool: PagePool::new(budget, PAGE_SIDE),
+            max_levels,
             gpu: Vec::new(),
             worker: None,
             no_worker: false,
         }
     }
-}
 
-impl PictureStream {
+    /// The mip levels of an HD page of `scale` texels per game pixel.
+    pub(crate) fn levels(&self, scale: u32) -> u32 {
+        page_levels(scale).min(self.max_levels)
+    }
+
     /// Take `file`'s frames as streamable from `source` (once per file), on
     /// a device whose textures are at most `max_side` texels a side.
     pub(crate) fn add_file(&mut self, file: PictureFile, source: HdSource, max_side: u32) {
@@ -174,7 +193,19 @@ impl PictureStream {
             source: Arc::new(source),
             busy: false,
             told_too_large: false,
+            whole: false,
+            slots: Vec::new(),
         });
+    }
+
+    /// [`Self::add_file`] for a file whose frames are drawn one after
+    /// another (a turning body's headings, `render::hd_voxel`): the first
+    /// one wanted has them all decoded in one job.
+    pub(crate) fn add_whole_file(&mut self, file: PictureFile, source: HdSource, max_side: u32) {
+        self.add_file(file.clone(), source, max_side);
+        if let Some(&index) = self.file_index.get(&file) {
+            self.files[index].whole = true;
+        }
     }
 
     /// Take frame `id`, drawn in `origin`, `size` (game pixels) on the
@@ -204,6 +235,7 @@ impl PictureStream {
             return;
         };
         self.slot_index.insert(id.clone(), slot);
+        self.files[file].slots.push(slot);
         self.slots.push(Slot {
             file,
             frame: id.frame,
@@ -302,7 +334,7 @@ impl PictureStream {
             self.summary();
             return;
         }
-        self.wanted.extend(demand);
+        self.want(demand);
         self.dispatch();
         // A capture (`hd_switch::capture_zoom`) shows few frames: it waits
         // for everything its frame drew.
@@ -335,6 +367,26 @@ impl PictureStream {
             }
         }
         self.summary();
+    }
+
+    /// Want the slots the draws asked for, and with a whole file's slot
+    /// every other idle one of that file.
+    fn want(&mut self, demand: Vec<u32>) {
+        for &slot in &demand {
+            let file = &self.files[self.slots[slot as usize].file];
+            if !file.whole {
+                continue;
+            }
+            let slots = &self.slots;
+            self.wanted
+                .extend(file.slots.iter().copied().filter(|&other| {
+                    slots[other as usize]
+                        .state
+                        .compare_exchange(IDLE, WANTED, Ordering::Relaxed, Ordering::Relaxed)
+                        .is_ok()
+                }));
+        }
+        self.wanted.extend(demand);
     }
 
     /// Hand the wanted slots of every file with no running job to the
@@ -495,7 +547,7 @@ impl PictureStream {
         match fresh {
             Fresh::Kept => {}
             Fresh::Created => {
-                let hd = PictureHdPage::empty(device, side, page_levels(scale));
+                let hd = PictureHdPage::empty(device, side, self.levels(scale));
                 self.pool.pages[page].atlas_page = pages.len();
                 picture_pages.insert(pages.len());
                 pages.push(SpriteAtlasPage {
@@ -508,7 +560,7 @@ impl PictureStream {
             }
             Fresh::Replaced(slots) => {
                 self.revert(&slots);
-                let hd = PictureHdPage::empty(device, side, page_levels(scale));
+                let hd = PictureHdPage::empty(device, side, self.levels(scale));
                 pages[self.pool.pages[page].atlas_page].texture = hd.texture(device, batch);
                 self.gpu[page] = hd;
             }
@@ -517,7 +569,7 @@ impl PictureStream {
             queue,
             at.map(|side| side * scale),
             tile.extent.map(|side| side * scale),
-            tile.levels,
+            tile.levels.min(self.levels(scale)),
             &tile.color,
             &tile.house,
             &tile.indices,
