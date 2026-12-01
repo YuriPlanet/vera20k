@@ -18,7 +18,7 @@ SelectionFlashDuration=15      ; flash length in frames, 0 = off
 ShowFlashOnSelecting=yes       ; client switch, default no
 ```
 
-当两个设置都允许时，选择会闪烁：客户端开关必须是`yes`且持续时间大于0，并且所选对象必须由当前玩家（`GetOwningHouse()->IsControlledByCurrentPlayer()`）控制。计算机拥有的单位从不闪烁。
+当两个设置都允许时，选择会闪烁：客户端开关必须是`yes`且持续时间大于0，并且所选对象必须由当前玩家（`GetOwningHouse()->IsControlledByCurrentPlayer()`）控制。电脑拥有的单位从不闪烁。
 
 ## VERA20K 拥有它的地方
 

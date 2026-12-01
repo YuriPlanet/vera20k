@@ -22,7 +22,7 @@ lang: zh-CN
 
 - FootClass::CanBeSold (`0x004D9E70`) 是 `production::foot_can_be_sold`：一个单位或飞机，其第一个无线电联系是带有 `UnitSell.Get(UnitRepair)` 的建筑物，并且其类型缺少 `Unsellable.Get([General] UnitsUnsellable)` (钩子 `0x4D9EBD`, `10048FD0`)，在该建筑物的停靠坐标的 0x80 轻子内 (钩子 `0x4D9EE1`, `1005CA30`)。
 - 这样一个自己的对象上的销售模式显示 SellUnit（钩子 `0x6929FC`、`10057E70`、`app/input/cursor.rs`），并且单击将 SELL 事件排队（`app/input/commands.rs`、BandBox_LeftUp 的操作 0xD 分支）。
-- 当建筑物位于单位单元格中时，SELL 事件的单位分支（`0x004C6F5A..0x004C6F96`、`world_commands`）调用 On_Sold（`0x004D9F70`、`production::foot_on_sold`，与仓库的计算机销售共享）：`EVA_UnitSold` 和 `SellSound` 用于所有者的玩家、退款、Stun、Limbo、UnInit。
+- 当建筑物位于单位单元格中时，SELL 事件的单位分支（`0x004C6F5A..0x004C6F96`、`world_commands`）调用 On_Sold（`0x004D9F70`、`production::foot_on_sold`，与仓库的电脑销售共享）：`EVA_UnitSold` 和 `SellSound` 用于所有者的玩家、退款、Stun、Limbo、UnInit。
 
 ## 产生现金
 

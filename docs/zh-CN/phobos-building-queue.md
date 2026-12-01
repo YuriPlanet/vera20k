@@ -35,7 +35,7 @@ BuildingProductionQueue=no ; boolean
 
 ## 残差
 
-- 计算机的基本规划器仍然一次请求一栋建筑；交换机不会添加新的 AI 规划或队列深度。
+- 电脑的基本规划器仍然一次请求一栋建筑；交换机不会添加新的 AI 规划或队列深度。
 - 排队建筑图标使用现有的通用队列计数。徽章的工厂查找仅在 Phobos 的 `StripClass_DrawStrip_FindFactoryDehardCode @ 0x006A9C54` 下解析结构的工厂，这是无条件的，因此 `shows_queue_badge` 在 `phobos` 功能下或每当规则开关打开时打开建筑/防御类别。
 - 重写位于共享的 `House::Abandon_Production` 主体中，但对于其他 `cancel_production_for_owner` 调用者，只有工厂建筑物的分离（`0x0044EE9E..0x0044EEC3`：`all = false` 与保留类型的索引）在 Phobos 构建中发生更改：如果存在保留类型的排队副本，它现在会删除该副本并保留保留的产品。移动交付和 `refund_failed_delivery` 呼叫者没有 BuildCat 并且已经占据了这个分支，并且 `abandon_after_placement` 在 `complete_placement` 清除了持有的产品之后运行，因此 Phobos 自己的空持有跳跃将香草保留在那里。这里只测试侧边栏右键路径。
 - 结构取消命令来自`0x004FAAC4..0x004FAB2F`的静态解码。 `factory::tests` 现在执行结构 ABANDON_ALL 先漏后放弃序列（`cancel_all_structures_drain_the_queue_then_the_held_product` 和 `building_queue_option_drains_copies_in_a_default_build`），因此它不再仅受指令支持。

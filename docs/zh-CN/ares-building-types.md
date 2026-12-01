@@ -101,7 +101,7 @@ TogglePower=-1                          ; the IQ a computer needs to balance
 - `sim/world/house_defeat.rs`：Blowup_All 将一栋最初由被动式阵营拥有的建筑物归还给它（`10024150`，钩`0x4FC731`），杀死其中的居住者，在未经通知的情况下将其归还，将其重置为守卫并禁用`NeedsEngineer=` 的建筑物。
 - `sim/world/world_orders.rs` 和应用程序的 `sound_dispatch`、`eva_producers` 和 `input::messages`：为玩家捕获的科技建筑的 `LostEvaEvent` 及其 `Message.Lost`/`Message.Capture` 线路（`10013E40`、钩子 `0x44840B`）。
 - `sim/ares_degrade.rs`：每个`DamageDelay`（`100247A0`，钩`0x4F8B08`）上的低功耗降级；计时器的到期时间源自帧（House 构造函数在第 0 帧处启动它，并且钩子在每次到期时重新启动它）。
-- `sim/ares_toggle_power.rs`：通过`GoOffline` 和`GoOnline` 进行计算机功率平衡（`UpdateTogglePower 100228A0`、钩`0x4F8440`）。
+- `sim/ares_toggle_power.rs`：通过`GoOffline` 和`GoOnline` 进行电脑功率平衡（`UpdateTogglePower 100228A0`、钩`0x4F8440`）。
 - `sim/base_plan_generation.rs`：`AIBuildCounts`/`AIExtraCounts`复制到AI构建列表中（`10023940`，钩`0x505C95`）。
 - `ObjectType::base_reservation_writer_eligible`：`AIBaseNormal`决定AI基地预留是否计入建筑物（`IsBaseNormal 10011810`，钩子`0x440C08`，`0x445A72`，`0x456370`）。
 - `sim/radio/receive.rs`和`sim/miner/refinery_dock.rs`：`DockUnloadCell`处的码头垫（`10014540`，挂钩`0x43CA80`）以及面向单位的对接和卸载（`GetDockUnloadFacing 10044C00`，挂钩`0x7376D9`，`0x73DF66`）；然后，Mission_Unload 会精确比较正面，并让中间摆动的炮塔通过。

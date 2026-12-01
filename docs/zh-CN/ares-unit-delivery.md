@@ -58,4 +58,4 @@ Deliver.BaseNormal=yes
 
 3.0 不读取`Deliver.Buildups`（SW+0x4A8，默认 true）：建筑物在其 Put 之前排队构建并构建，被其所有者发现并已设置其就绪字节（`+0x6DD`）。未供电的有效负载 (IsPowered `100454F0`) 或需要缺席操作员 (IsOperated `10045440`) 的有效负载将被停用，并且建筑物的阵营会重新检查其科技树。
 
-常见的[money](ares-superweapon-money.md) 和[targeting/presentation](ares-generic-warhead.md) 所有者也提供UnitDelivery 服务。它的默认自动模式仍然是 ParaDrop。 Foot 负载执行的任务在其 Put 之后排队（对于人类来说是 AreaGuard，对于计算机来说是 Hunt），而 Ares 在其之前排队 Guard 或 Hunt。实现和综合回归场景不与任何一个 Ares mod 或可执行的 Ares parity 建立兼容性。
+常见的[money](ares-superweapon-money.md) 和[targeting/presentation](ares-generic-warhead.md) 所有者也提供UnitDelivery 服务。它的默认自动模式仍然是 ParaDrop。 Foot 负载执行的任务在其 Put 之后排队（对于人类来说是 AreaGuard，对于电脑来说是 Hunt），而 Ares 在其之前排队 Guard 或 Hunt。实现和综合回归场景不与任何一个 Ares mod 或可执行的 Ares parity 建立兼容性。

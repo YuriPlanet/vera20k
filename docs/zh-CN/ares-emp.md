@@ -14,7 +14,7 @@ lang: zh-CN
 
 IsTypeEMPProne（内联在 isEMPImmune10062D90 中）使 BuildingType 在使用正漏极、雷达、SuperWeapon/SuperWeapon2（已解析索引）、UndeploysInto、PowersUnit、传感器、LaserFencePost 或 GapGenerator 供电时容易出现问题； InvisibleInGame 从来都不是。明确的 `ImmuneToEMP=no` 使得任何其他类型都容易发生（战争工厂、克隆缸）。除了雷达/间谍卫星和 LaserFencePost 之外，交付或效果机构中没有任何内容测试建筑物的类型：每种结果都是 gamemd 的共享所有者对停用、禁用、不可操作的建筑物所做的事情，其阵营重新检查其技术树和电源。 VERA 到达这些业主：
 
-- 工厂和建造场：Ares Deactivate1004CDC0 和 Activate1004CCB0（挂钩 70FC90/70FBE0）在转换时刷新建筑物的工厂队列（UpdateFactoryQueues10013250 -> Update_FactoriesQueues509140）。 Ares FindFactory10020D40 将已停用的工厂视为离线，因此当工厂处于 EMP 状态时，生产会暂停，而当工厂重新激活时，系统会保持解除状态。 UpdateConstructionOptions 的 hook4456E5 在阵营技术遍历中掉落了 EMPed 工厂的图标；放置和 Ares CanBuild 保留自己的答案（AtLimit，而不是 No）。当 IKnowWhatImDoing（A8E7AC，VERA 的对象放置范围）被提升时，两个钩子也会跳过激活声音。计算机工厂自己的产品（Factory_AI4500F0）读取没有停用并继续构建，就像在gamemd中一样。
+- 工厂和建造场：Ares Deactivate1004CDC0 和 Activate1004CCB0（挂钩 70FC90/70FBE0）在转换时刷新建筑物的工厂队列（UpdateFactoryQueues10013250 -> Update_FactoriesQueues509140）。 Ares FindFactory10020D40 将已停用的工厂视为离线，因此当工厂处于 EMP 状态时，生产会暂停，而当工厂重新激活时，系统会保持解除状态。 UpdateConstructionOptions 的 hook4456E5 在阵营技术遍历中掉落了 EMPed 工厂的图标；放置和 Ares CanBuild 保留自己的答案（AtLimit，而不是 No）。当 IKnowWhatImDoing（A8E7AC，VERA 的对象放置范围）被提升时，两个钩子也会跳过激活声音。电脑工厂自己的产品（Factory_AI4500F0）读取没有停用并继续构建，就像在gamemd中一样。
 - 间隙生成器：DisableStuff452480 消除命中时的间隙；下一个操作样本（43FB20 -> 4549B0）在到期后恢复它。
 - 超级武器：Ares 用 GetSuperWeaponStatuses10038F10 取代了 House Super 遍历（钩子 50AF10、10039450；授予 10039580），其提供者仅由 HasPower 供电，没有 EMP 和操作员（10062F50），并且仅在未扭曲且既不是当前也不是排队的建造/销售时才充电。 IsPowered 类型在没有供电提供商（或低功率）的情况下保持，任何其他类型在没有充电提供商的情况下保持。原版通证永远不会持有非 IsPowered 的类型。
 - PowersUnit：运行边缘失去阵营的动力中心（LostPoweredCenter50E0E0）并且机器人离线；到期后的边缘将他们带回来（50E010），并且Ares PoweredUnit100454F0拒绝EMP下的中心。
@@ -47,11 +47,11 @@ Delivery10062320 负责第一个激活以启用EMPEffect10062B40。一架GetHeig
 
 ## 每个搬运工、矿工、坠落和受控制的受害者
 
-Delivery10062320 没有测试移动器，因此 Rust 入场也没有测试。每个承认的移动者仅到达共享所有者：Deactivate的Power_Off（Hover的override516BF0将其旋转并解决；Fly的4CFD20旋转移动的着陆飞机），TechnoClass_Update1004B320的Ares停用单位停止，Teleport的停用MoveTo refusal1005D3E0，以及飞行的飞机，V3或Dreadnought火箭其中包括enableEMPEffect10062B40的崩溃。下落的物体不断下落，因为ObjectAI5F3F11测试没有失活，并且离线着陆；它的座舱盖使其免受阈值空中分支的影响。受精神控制的受害者会保留其控制者；它的所有者是控制者的阵营，因此计算机控制者的受害者可以通过亨特恢复。隧道移动器保留基本 Power_Off 和不测试电源的进程 (0x728E30)。 Deactivate 的 ResetOrdersToGuard (0x70F850) 清除其目的地（vt+0x480，值为 null，单位设置器 0x741970），到达其 Stop_Moving (0x728C00)：一次挖掘变为 DugOut，一次下沉变为 PreDigOut，因此它结束了表面上的挖掘。单元格下方的一个不在单元格列表中（标记向上）且低于高度 0，因此两个聚集通道均未到达它。
+Delivery10062320 没有测试移动器，因此 Rust 入场也没有测试。每个承认的移动者仅到达共享所有者：Deactivate的Power_Off（Hover的override516BF0将其旋转并解决；Fly的4CFD20旋转移动的着陆飞机），TechnoClass_Update1004B320的Ares停用单位停止，Teleport的停用MoveTo refusal1005D3E0，以及飞行的飞机，V3或Dreadnought火箭其中包括enableEMPEffect10062B40的崩溃。下落的物体不断下落，因为ObjectAI5F3F11测试没有失活，并且离线着陆；它的座舱盖使其免受阈值空中分支的影响。受精神控制的受害者会保留其控制者；它的所有者是控制者的阵营，因此电脑控制者的受害者可以通过亨特恢复。隧道移动器保留基本 Power_Off 和不测试电源的进程 (0x728E30)。 Deactivate 的 ResetOrdersToGuard (0x70F850) 清除其目的地（vt+0x480，值为 null，单位设置器 0x741970），到达其 Stop_Moving (0x728C00)：一次挖掘变为 DugOut，一次下沉变为 PreDigOut，因此它结束了表面上的挖掘。单元格下方的一个不在单元格列表中（标记向上）且低于高度 0，因此两个聚集通道均未到达它。
 
 EMP 下的收割机不抽取矿石收集叠加层：UnitClass_Draw_OreGatherAnim（Ares.dll `10053E50`，钩 `0x0073D219`）将 IsUnderEMP (vt+0x37C) 添加到叠加抽取之前的原版拒绝（`app::presentation::instances::units` 中的 `harvest_overlay`）。
 
-DisableEMPEffect100627F0 的 Foot tail (100628B2..10062972) 是一个所有者 `recover_ares_emp_foot_mission`，PoweredBy 的 DisableEMPEffect2 10062650 用 Hunt 调用它：无人驾驶的 Foot 排队并启动 Harmless；单位收割机（类型+E0E）或资源收集者（+5EC），人或计算机，排队并启动其保存的TechnoExt+14 LastMission，输入保存的守卫（100628DF..10062911）；任何其他没有人类控制的阵营的脚下都会排队恢复任务未开始。战争矿工、时空矿工和奴隶矿工占据矿工分支；在此之前，奴隶矿工拿走了计算机狩猎。
+DisableEMPEffect100627F0 的 Foot tail (100628B2..10062972) 是一个所有者 `recover_ares_emp_foot_mission`，PoweredBy 的 DisableEMPEffect2 10062650 用 Hunt 调用它：无人驾驶的 Foot 排队并启动 Harmless；单位收割机（类型+E0E）或资源收集者（+5EC），人或电脑，排队并启动其保存的TechnoExt+14 LastMission，输入保存的守卫（100628DF..10062911）；任何其他没有人类控制的阵营的脚下都会排队恢复任务未开始。战争矿工、时空矿工和奴隶矿工占据矿工分支；在此之前，奴隶矿工拿走了电脑狩猎。
 
 雷达或 SpySat 提供商遵循独立构建路径。对于雷达 (+16A4) 或 SpySat (+16A5) 类型，两个效应体都脏了 RecheckRadar (House+5779)，启用 at10062B73..10062B91 并禁用 at10062840..1006285E，无论功率如何，House 雷达和 SpySat 扫描（Ares10024550/10024620，挂钩 508EBC/508F91）跳过 EMP 提供者。雷达类型无需耗电即可使用（IsTypeEMPProne 内联于 10062D90）。
 
@@ -103,7 +103,7 @@ Delivery10062320 应用源导向联盟/可空所有者过滤、主动铁幕、�
 
 Ledger：EMP 交付/到期区块不绘制 RNG，也不调用 DetachAll；重用的 Hunt 处理程序保留其现有的节奏绘制，并且 Anim 构造函数可以针对创作的 RandomRate/bounce 设置进行绘制。计数器写入是每次实际 AI 访问的交付/上限和一次减量；停用/重新激活保留其现有的任务/目的地计时器写入。动画到期写入loop_remaining=0。建筑类型不添加自己的绘图或 DetachAll；它们的所有者保留自己的：悬停机器人坦克的停用绘制两次（Power_Off），移动的着陆飞机的停用绘制两次（Fly的Power_Off，其Stop_Moving可能会在Find_Attack_Cell中再次绘制），以及工厂队列的暂停/恢复和超级的保持/释放暂停并恢复其计时器。取消部署的副本仅写入该单位的计数器。
 
-原版山规则的真实火力回归，在地图上分层放置 EMP 枪，在 [`emp_victim_tests.rs`](../../src/sim/game_entity/emp_victim_tests.rs) 中：一名行走的计算机步兵、三名矿工、一辆尤里控制的坦克、一名坠落的伞兵、一辆悬停 APC 和一辆海蝎、一枚在发射器上倾斜的 V3 火箭、一个间谍卫星上行链路，以及玩家的矿工和基地警告。 [`emp_building_tests.rs`](../../src/sim/game_entity/emp_building_tests.rs)按照相同的规则添加了建筑类型：坦克掩体中的坦克、建造场的保留生产、重新包装时的建造场撞击、间隙发生器、心灵传感器的揭示、机器人控制中心、棱镜支援中间充电、带有驻防建筑和克隆缸的特斯拉线圈以及没有电源的激光栅栏柱。
+原版山规则的真实火力回归，在地图上分层放置 EMP 枪，在 [`emp_victim_tests.rs`](../../src/sim/game_entity/emp_victim_tests.rs) 中：一名行走的电脑步兵、三名矿工、一辆尤里控制的坦克、一名坠落的伞兵、一辆悬停 APC 和一辆海蝎、一枚在发射器上倾斜的 V3 火箭、一个间谍卫星上行链路，以及玩家的矿工和基地警告。 [`emp_building_tests.rs`](../../src/sim/game_entity/emp_building_tests.rs)按照相同的规则添加了建筑类型：坦克掩体中的坦克、建造场的保留生产、重新包装时的建造场撞击、间隙发生器、心灵传感器的揭示、机器人控制中心、棱镜支援中间充电、带有驻防建筑和克隆缸的特斯拉线圈以及没有电源的激光栅栏柱。
 
 Delivery 的掩体测试 (10062357..10062376) 可以保护 BunkerLinkedItem 为建筑物、坦克掩体中的坦克的受害者，除非弹头穿透掩体；地堡本身就是一个普通建筑的受害者。
 

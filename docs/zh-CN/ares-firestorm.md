@@ -47,7 +47,7 @@ DamageToFirestormDamageCoefficient=0.0 ; drain frames lost per point of damage
 - 供电部分不会受到损坏：`F2I(damage * DamageToFirestormDamageCoefficient)` 帧会从该品牌第一款 Firestorm Super 的充电计时器中脱落。
 - 步兵和车辆不能进入动力部分并穿过非动力部分；动力部分无法出售且不显示生命值。
 - 每个更改以 `Update_Pathfinding_1`（RebuildZoneConnectivity `0x0056C510`，来自保留类）和 `Update_Pathfinding_2` (`0x00586990`) 结束于各个部分的单元格，其 Recalc 到达 RecalcZoneType 的建筑分支：火风暴爆发的阵营的一部分使其单元格无法通过（`0x00483D9E`、Ares `10014B70`、钩 `0x483D94`），因此区域层次结构不再通过供电墙连接；放下它可以使单位恢复其地形类别。恢复后的游戏在导航重建之前再次为供电部分的单位提供了类。
-- 放置一个区域（由玩家或计算机）可以填补与同一阵营或联盟区域之间的空白，在每个直线方向上最多`GuardRange`单元格，并建立新的区域；放置光标标记了人类阵营的一部分的这些单元格。
+- 放置一个区域（由玩家或电脑）可以填补与同一阵营或联盟区域之间的空白，在每个直线方向上最多`GuardRange`单元格，并建立新的区域；放置光标标记了人类阵营的一部分的这些单元格。
 
 ## VERA20K 拥有它的地方
 
