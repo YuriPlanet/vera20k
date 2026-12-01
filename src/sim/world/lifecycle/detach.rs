@@ -153,7 +153,7 @@ impl Simulation {
                 // The Foot prelude leaves the object's team first, unless an
                 // object-placement scope is open (`[0x00A8E7AC]`,
                 // `0x004D9736..0x004D9744`).
-                if all && !object_placement_scope_active(*self.object_placement_scope_depth) {
+                if all && !object_placement_scope_active(self.object_placement_scope.depth()) {
                     leave_team(
                         self.object_placement_scope_depth(),
                         &mut self.substrate.entities,

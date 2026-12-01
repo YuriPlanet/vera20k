@@ -170,7 +170,7 @@ impl Simulation {
             })
             .expect("wall Overlay constructor joins its existing registries");
         if self.terrain_objects.cell_index().contains_key(&(rx, ry))
-            || (!object_placement_scope_active(*self.object_placement_scope_depth)
+            || (!object_placement_scope_active(self.object_placement_scope.depth())
                 && !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
                     (i32::from(rx), i32::from(ry)),
                     *self.playfield_bounds,

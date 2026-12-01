@@ -483,7 +483,7 @@ fn compare_factory_radio_call(
             )
         };
         assert_eq!(
-            object_placement_scope_active(*sim.object_placement_scope_depth),
+            object_placement_scope_active(sim.object_placement_scope.depth()),
             scope != 0,
             "{name}: radio preserves the enclosing placement scope"
         );
@@ -499,7 +499,7 @@ fn compare_factory_radio_call(
         native["after"]["scope_counter"]
     );
     assert!(!object_placement_scope_active(
-        *sim.object_placement_scope_depth
+        sim.object_placement_scope.depth()
     ));
     assert_radio_pair(sim, ids, &native["after"], name);
     assert_radio_transmits(native, ids, name);
@@ -574,7 +574,7 @@ fn retail_unit_unlimbo_matches_original_admission_and_caller_pose() {
             "{name}: original Unit return"
         );
         assert!(
-            !object_placement_scope_active(*sim.object_placement_scope_depth),
+            !object_placement_scope_active(sim.object_placement_scope.depth()),
             "{name}: restored placement scope"
         );
         let native = &row["after_unlimbo"];
@@ -660,7 +660,7 @@ fn retail_authored_unit_high_matches_original_pose_scope_and_lists() {
                     Some(&registry),
                 );
                 assert!(
-                    object_placement_scope_active(*sim.object_placement_scope_depth),
+                    object_placement_scope_active(sim.object_placement_scope.depth()),
                     "{name}: retain the outer scope"
                 );
                 count
@@ -715,7 +715,7 @@ fn retail_authored_unit_high_matches_original_pose_scope_and_lists() {
             id
         };
         assert!(
-            !object_placement_scope_active(*sim.object_placement_scope_depth),
+            !object_placement_scope_active(sim.object_placement_scope.depth()),
             "{name}: restore all caller scopes"
         );
         assert_actor(&sim, id, &row["after"], name);
@@ -1043,7 +1043,7 @@ fn retail_land_factory_delivery_matches_original_unit_unlimbo_suffix() {
                 &mut crate::sim::world::FrameEffects::default(),
             );
             assert_eq!(
-                object_placement_scope_active(*sim.object_placement_scope_depth),
+                object_placement_scope_active(sim.object_placement_scope.depth()),
                 scope_start != 0,
                 "{name}: delivery restores the enclosing scope"
             );
@@ -1065,7 +1065,7 @@ fn retail_land_factory_delivery_matches_original_unit_unlimbo_suffix() {
             "{name}: native caller scope restored"
         );
         assert!(
-            !object_placement_scope_active(*sim.object_placement_scope_depth),
+            !object_placement_scope_active(sim.object_placement_scope.depth()),
             "{name}: fixture outer scopes restored"
         );
         assert_actor(&sim, id, &row["after"], name);
@@ -1406,7 +1406,7 @@ fn unit_entry_scope_and_actual_game_mode_match_independent_original_controls() {
         );
         assert_eq!(json!(result), row["result"], "{name}");
         assert!(
-            !object_placement_scope_active(*sim.object_placement_scope_depth),
+            !object_placement_scope_active(sim.object_placement_scope.depth()),
             "{name}: restored caller scope"
         );
         assert_eq!(
@@ -1425,7 +1425,7 @@ fn nested_placement_scope_restores_the_caller_after_failed_reveal() {
     let before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     sim.with_object_placement_scope(|sim| {
         assert!(object_placement_scope_active(
-            *sim.object_placement_scope_depth
+            sim.object_placement_scope.depth()
         ));
         let result = in_scopes(sim, 3, &mut |sim| {
             sim.reveal_constructed_object_at_height(
@@ -1441,12 +1441,12 @@ fn nested_placement_scope_restores_the_caller_after_failed_reveal() {
         });
         assert!(result.is_none());
         assert!(
-            object_placement_scope_active(*sim.object_placement_scope_depth),
+            object_placement_scope_active(sim.object_placement_scope.depth()),
             "retain the enclosing caller scope"
         );
     });
     assert!(!object_placement_scope_active(
-        *sim.object_placement_scope_depth
+        sim.object_placement_scope.depth()
     ));
     assert_eq!(
         rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),

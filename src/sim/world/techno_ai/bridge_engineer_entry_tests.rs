@@ -233,7 +233,7 @@ fn retail_hills_engineer_cliff_start_is_rejected() {
         .unwrap()
     });
     assert!(!object_placement_scope_active(
-        *runtime.simulation.object_placement_scope_depth
+        runtime.simulation.object_placement_scope.depth()
     ));
     let bytes = GameSnapshot::save_validated(
         &runtime.simulation,

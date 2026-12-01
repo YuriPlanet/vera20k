@@ -409,20 +409,22 @@ impl Simulation {
             {
                 return false;
             }
-            self.without_object_placement_scope(|sim| {
-                let house = sim.houses.get_mut(&owner).expect("retained owner");
+            let suspended = self.object_placement_scope.suspend();
+            {
+                let house = self.houses.get_mut(&owner).expect("retained owner");
                 crate::sim::base_plan_generation::recalc_base_plan(
                     house.base_plan_mut(),
                     rules,
-                    &sim.type_tech_levels,
+                    &self.type_tech_levels,
                     &country,
                     side,
                     difficulty,
                     tech_level,
-                    sim.session.game_options().super_weapons,
-                    &mut sim.scenario_rng,
+                    self.session.game_options().super_weapons,
+                    &mut self.scenario_rng,
                 );
-            });
+            }
+            self.object_placement_scope.resume(suspended);
         }
         let house = self.houses.get_mut(&owner).expect("retained owner");
         house

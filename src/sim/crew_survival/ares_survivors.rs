@@ -339,10 +339,12 @@ impl Simulation {
                                 .get(unit_id)
                                 .and_then(|unit| unit.seldom.mind_control.controller())
                             {
-                                self.with_object_placement_scope(|sim| {
-                                    sim.free_unit(controller, unit_id, rules, registry, effects);
-                                    sim.capture_unit(controller, id, rules, registry, effects);
-                                });
+                                let bracket = self.object_placement_scope.open();
+                                {
+                                    self.free_unit(controller, unit_id, rules, registry, effects);
+                                    self.capture_unit(controller, id, rules, registry, effects);
+                                }
+                                self.object_placement_scope.close(bracket);
                                 self.substrate
                                     .queue_crew_mission(id, super::MissionType::Guard);
                             }

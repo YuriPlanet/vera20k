@@ -80,15 +80,18 @@ use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::LoadObjectLifecycle;
+use crate::sim::world::ObjectPlacementScope;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
 use crate::sim::world::cell_grid;
+use crate::sim::world::crate_slot_updates;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::map_rect;
+use crate::sim::world::rebuild_dynamic_navigation;
 
 /// Retry budget inside one placer call. Every attempt spends its two draws
 /// whether or not the cell works out; after this many failures the call gives up
@@ -190,7 +193,28 @@ pub fn place_scenario_start_crates(
     player_count: i32,
 ) -> Result<CratePlacement, RuntimeOverlayError> {
     place_scenario_start_crates_with_failure(
-        sim,
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &sim.debug_tools,
+        &mut sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.load_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.lighting_sources,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
         rules,
         overlay_registry,
         player_count,
@@ -199,13 +223,34 @@ pub fn place_scenario_start_crates(
 }
 
 fn place_scenario_start_crates_with_failure(
-    sim: &mut Simulation,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &mut ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     overlay_registry: &OverlayTypeRegistry,
     player_count: i32,
     forced_failure: ForcedPostPrecheckFailure,
 ) -> Result<CratePlacement, RuntimeOverlayError> {
-    if !sim.session.game_options().crates {
+    if !session.game_options().crates {
         return Ok(CratePlacement {
             requested: 0,
             accepted: 0,
@@ -224,7 +269,33 @@ fn place_scenario_start_crates_with_failure(
     let mut accepted = 0u32;
     let mut visible = 0u32;
     for _ in 0..requested {
-        match place_one_random_crate(sim, rules, overlay_registry, forced_failure)? {
+        match place_one_random_crate(
+            playfield_bounds,
+            playfield_size_height,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            debug_tools,
+            object_placement_scope,
+            rng,
+            native_unique_ids_slot,
+            load_objects,
+            lifecycle_test_events,
+            sounds,
+            lighting_sources,
+            projectiles,
+            waves,
+            houses,
+            map,
+            dirty_cells,
+            alpha_shapes,
+            rules,
+            overlay_registry,
+            forced_failure,
+        )? {
             OneCrateResult::HardRejected => {}
             OneCrateResult::AcceptedGhost => accepted = accepted.wrapping_add(1),
             OneCrateResult::AcceptedVisible => {
@@ -239,12 +310,23 @@ fn place_scenario_start_crates_with_failure(
         // refresh Rust's derived bridge and path projections once after the
         // ordered crate batch, without introducing another RNG boundary.
         refresh_bridge_runtime_after_crate_mark(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            sim.map.resolved_terrain.as_ref(),
-            &mut sim.map.bridge_state,
+            playfield_bounds,
+            playfield_size_height,
+            map.resolved_terrain.as_ref(),
+            &mut map.bridge_state,
         );
-        let _ = sim.rebuild_dynamic_navigation(rules);
+        let _ = rebuild_dynamic_navigation(
+            playfield_bounds,
+            &substrate.entities,
+            &*interner,
+            &mut map.zone_grid,
+            &mut map.path_grid,
+            &mut map.structure_navigation_cells,
+            map.resolved_terrain.as_ref(),
+            map.bridge_state.as_ref(),
+            map.overlay_grid.as_ref(),
+            rules,
+        );
     }
     log::info!(
         "Scenario-start crates: requested {requested}, accepted {accepted}, visible {visible}"
@@ -266,51 +348,92 @@ enum CrateSurface {
 
 /// One `MapClass__PlaceCrateAtRandomCell @ 0x0056BD40` call.
 fn place_one_random_crate(
-    sim: &mut Simulation,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &mut ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     overlay_registry: &OverlayTypeRegistry,
     forced_failure: ForcedPostPrecheckFailure,
 ) -> Result<OneCrateResult, RuntimeOverlayError> {
-    let Some(slot_index) = sim.crate_authority().first_empty_index() else {
+    let Some(slot_index) = map.crate_authority.first_empty_index() else {
         // The native full-table return precedes every random draw.
         return Ok(OneCrateResult::HardRejected);
     };
-    let Some(frame) = crate_random_frame(sim.playfield_bounds(), sim.playfield_size_height())
-    else {
+    let Some(frame) = crate_random_frame(playfield_bounds, playfield_size_height) else {
         return Ok(OneCrateResult::HardRejected);
     };
     for _ in 0..MAX_PLACEMENT_ATTEMPTS {
-        let drawn = draw_crate_candidate(&mut sim.scenario_rng, frame);
+        let drawn = draw_crate_candidate(&mut *rng, frame);
 
         // The drawn cell's own land type selects the snap, before any snapping
         // happens. A draw outside the grid takes the land branch, matching the
         // native fallback cell.
         let movement_surface = crate_surface_at_packed(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            sim.map.resolved_terrain.as_ref(),
+            playfield_bounds,
+            playfield_size_height,
+            map.resolved_terrain.as_ref(),
             drawn,
         );
 
         let Some(cell) = snap_to_passable(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
-            &sim.terrain_objects,
-            sim.map.zone_grid.as_ref(),
-            sim.map.path_grid.as_deref(),
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            sim.session.binary_frame(),
+            playfield_bounds,
+            playfield_size_height,
+            &substrate.occupancy,
+            &substrate.raw_cell_occupation,
+            &substrate.entities,
+            &*terrain_objects,
+            map.zone_grid.as_ref(),
+            map.path_grid.as_deref(),
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            session.binary_frame(),
             drawn,
             movement_surface,
         ) else {
             continue;
         };
         if let Some(accepted) = place_overlay_and_init_timer(
-            sim,
+            playfield_bounds,
+            playfield_size_height,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            debug_tools,
+            object_placement_scope,
+            rng,
+            native_unique_ids_slot,
+            load_objects,
+            lifecycle_test_events,
+            sounds,
+            lighting_sources,
+            projectiles,
+            waves,
+            houses,
+            map,
+            dirty_cells,
+            alpha_shapes,
             rules,
             overlay_registry,
             slot_index,
@@ -333,7 +456,28 @@ fn place_one_random_crate(
 /// draw. Shared by the random placer (`0x0056BD40`) and `MapClass::Place_Crate
 /// @ 0x0056BEC0`.
 fn place_overlay_and_init_timer(
-    sim: &mut Simulation,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &mut ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     overlay_registry: &OverlayTypeRegistry,
     slot_index: usize,
@@ -343,16 +487,15 @@ fn place_overlay_and_init_timer(
     if cell == (0, 0)
         || !cell_is_in_playfield_height_aware(
             (i32::from(cell.0), i32::from(cell.1)),
-            sim.playfield_bounds(),
-            sim.map.resolved_terrain.as_ref(),
+            playfield_bounds,
+            map.resolved_terrain.as_ref(),
         )
     {
         return Ok(None);
     }
     // A cell that already carries ore, a wall, a bridge piece or another
     // crate cannot take one.
-    if sim
-        .map
+    if map
         .overlay_grid
         .as_ref()
         .is_some_and(|grid| grid.cell(cell.0, cell.1).overlay_id.is_some())
@@ -360,15 +503,36 @@ fn place_overlay_and_init_timer(
         return Ok(None);
     }
     let accepted = validate_and_stamp_candidate_with_rules(
-        sim,
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        debug_tools,
+        object_placement_scope,
+        rng,
+        native_unique_ids_slot,
+        load_objects,
+        lifecycle_test_events,
+        sounds,
+        lighting_sources,
+        projectiles,
+        waves,
+        houses,
+        map,
+        dirty_cells,
+        alpha_shapes,
         rules,
         overlay_registry,
         cell,
         forced_failure,
     )?;
 
-    let current_frame = sim.session.binary_frame() as i32;
-    sim.crate_slot_updates().accept_placement(
+    let current_frame = session.binary_frame() as i32;
+    crate_slot_updates(&mut *rng, &mut map.crate_authority).accept_placement(
         slot_index,
         cell,
         rules.crate_rules.regen,
@@ -387,7 +551,28 @@ fn place_overlay_and_init_timer(
 /// byte (`0x0056BFC2..0x0056BFF9`), which the pickup reads as its stored
 /// selection. No retry and no draw before the commit.
 pub(crate) fn place_crate(
-    sim: &mut Simulation,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &mut ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     overlay_registry: &OverlayTypeRegistry,
     cell: (i16, i16),
@@ -395,33 +580,54 @@ pub(crate) fn place_crate(
 ) -> Result<bool, RuntimeOverlayError> {
     let requested = (i32::from(cell.0), i32::from(cell.1));
     let surface = crate_surface_at_packed(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        sim.map.resolved_terrain.as_ref(),
+        playfield_bounds,
+        playfield_size_height,
+        map.resolved_terrain.as_ref(),
         requested,
     );
     let Some(snapped) = snap_to_passable(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.terrain_objects,
-        sim.map.zone_grid.as_ref(),
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        sim.session.binary_frame(),
+        playfield_bounds,
+        playfield_size_height,
+        &substrate.occupancy,
+        &substrate.raw_cell_occupation,
+        &substrate.entities,
+        &*terrain_objects,
+        map.zone_grid.as_ref(),
+        map.path_grid.as_deref(),
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        session.binary_frame(),
         requested,
         surface,
     ) else {
         return Ok(false);
     };
-    let Some(slot_index) = sim.crate_authority().first_empty_index() else {
+    let Some(slot_index) = map.crate_authority.first_empty_index() else {
         return Ok(false);
     };
     if place_overlay_and_init_timer(
-        sim,
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        debug_tools,
+        object_placement_scope,
+        rng,
+        native_unique_ids_slot,
+        load_objects,
+        lifecycle_test_events,
+        sounds,
+        lighting_sources,
+        projectiles,
+        waves,
+        houses,
+        map,
+        dirty_cells,
+        alpha_shapes,
         rules,
         overlay_registry,
         slot_index,
@@ -434,11 +640,11 @@ pub(crate) fn place_crate(
     }
     if let Some(powerup) = powerup {
         write_crate_mark_raw_data(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            sim.map.resolved_terrain.as_ref(),
-            &sim.map.shared_cell_dummy,
-            &mut sim.map.overlay_grid,
+            playfield_bounds,
+            playfield_size_height,
+            map.resolved_terrain.as_ref(),
+            &map.shared_cell_dummy,
+            &mut map.overlay_grid,
             (snapped.0 as i16, snapped.1 as i16),
             powerup,
         );
@@ -475,14 +681,56 @@ fn draw_crate_candidate(rng: &mut crate::sim::rng::SimRng, frame: CrateRandomFra
 }
 
 fn validate_and_stamp_candidate_with_rules(
-    sim: &mut Simulation,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &mut ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     overlay_registry: &OverlayTypeRegistry,
     cell: (u16, u16),
     forced_failure: ForcedPostPrecheckFailure,
 ) -> Result<AcceptedCellResult, RuntimeOverlayError> {
     validate_and_stamp_candidate_inner(
-        sim,
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        debug_tools,
+        object_placement_scope,
+        rng,
+        native_unique_ids_slot,
+        load_objects,
+        lifecycle_test_events,
+        sounds,
+        lighting_sources,
+        projectiles,
+        waves,
+        houses,
+        map,
+        dirty_cells,
+        alpha_shapes,
         &rules.crate_rules,
         rules,
         overlay_registry,
@@ -492,7 +740,28 @@ fn validate_and_stamp_candidate_with_rules(
 }
 
 fn validate_and_stamp_candidate_inner(
-    sim: &mut Simulation,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &mut ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &CrateRules,
     full_rules: &RuleSet,
     overlay_registry: &OverlayTypeRegistry,
@@ -501,41 +770,42 @@ fn validate_and_stamp_candidate_inner(
 ) -> Result<AcceptedCellResult, RuntimeOverlayError> {
     // CrateValidate4A18F0 clears A8E7AC at4A190B, then restores it on
     // both returns. The constructor/Mark below also serves non-crate callers.
-    sim.without_object_placement_scope(|sim| {
-        let selected = match crate_surface_at(sim.map.resolved_terrain.as_ref(), cell) {
+    let suspended = object_placement_scope.suspend();
+    let result = 'placement: {
+        let selected = match crate_surface_at(map.resolved_terrain.as_ref(), cell) {
             CrateSurface::Water => rules.water_crate_img.as_deref(),
             CrateSurface::Land => rules.wood_crate_img.as_deref(),
         }
         .and_then(|name| overlay_registry.id_for_name(name));
         let Some(selected_id) = selected else {
-            return Ok(AcceptedCellResult::Ghost);
+            break 'placement Ok(AcceptedCellResult::Ghost);
         };
         if forced_failure != ForcedPostPrecheckFailure::None {
-            return Ok(AcceptedCellResult::Ghost);
+            break 'placement Ok(AcceptedCellResult::Ghost);
         }
         construct_runtime_overlay(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &sim.debug_tools,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.load_objects,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.lighting_sources,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &sim.houses,
-            &mut sim.map,
-            &mut sim.dirty_cells,
-            &mut sim.alpha_shapes,
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope.depth(),
+            &mut *substrate,
+            &mut *interner,
+            &mut *terrain_objects,
+            ore_growth_config,
+            &mut *ore_growth_state,
+            session,
+            debug_tools,
+            &mut *rng,
+            &mut *native_unique_ids_slot,
+            &mut *load_objects,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            &mut *lighting_sources,
+            &mut *projectiles,
+            &mut *waves,
+            houses,
+            &mut *map,
+            &mut *dirty_cells,
+            &mut *alpha_shapes,
             rules,
             full_rules,
             overlay_registry,
@@ -543,7 +813,9 @@ fn validate_and_stamp_candidate_inner(
             selected_id,
             OverlayRecalc::Immediate,
         )
-    })
+    };
+    object_placement_scope.resume(suspended);
+    result
 }
 
 /// Runtime `OverlayClass::OverlayClass @ 0x005FC380` with constructor
@@ -873,8 +1145,35 @@ pub(crate) mod tests {
         count: i32,
         failure: ForcedPostPrecheckFailure,
     ) -> CratePlacement {
-        super::place_scenario_start_crates_with_failure(sim, rules, registry, count, failure)
-            .expect("valid crate fixture")
+        super::place_scenario_start_crates_with_failure(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.load_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            rules,
+            registry,
+            count,
+            failure,
+        )
+        .expect("valid crate fixture")
     }
     fn place_overlay_and_init_timer(
         sim: &mut Simulation,
@@ -884,17 +1183,73 @@ pub(crate) mod tests {
         cell: (u16, u16),
         failure: ForcedPostPrecheckFailure,
     ) -> Option<AcceptedCellResult> {
-        super::place_overlay_and_init_timer(sim, rules, registry, index, cell, failure)
-            .expect("valid crate fixture")
+        super::place_overlay_and_init_timer(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.load_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            rules,
+            registry,
+            index,
+            cell,
+            failure,
+        )
+        .expect("valid crate fixture")
     }
-    fn place_crate(
+    pub(crate) fn place_crate(
         sim: &mut Simulation,
         rules: &RuleSet,
         registry: &OverlayTypeRegistry,
         cell: (i16, i16),
         powerup: Option<u8>,
     ) -> bool {
-        super::place_crate(sim, rules, registry, cell, powerup).expect("valid crate fixture")
+        super::place_crate(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.load_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            rules,
+            registry,
+            cell,
+            powerup,
+        )
+        .expect("valid crate fixture")
     }
     fn validate_and_stamp_candidate_with_rules(
         sim: &mut Simulation,
@@ -903,8 +1258,35 @@ pub(crate) mod tests {
         cell: (u16, u16),
         failure: ForcedPostPrecheckFailure,
     ) -> AcceptedCellResult {
-        super::validate_and_stamp_candidate_with_rules(sim, rules, registry, cell, failure)
-            .expect("valid crate fixture")
+        super::validate_and_stamp_candidate_with_rules(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.load_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            rules,
+            registry,
+            cell,
+            failure,
+        )
+        .expect("valid crate fixture")
     }
     fn construct_runtime_overlay(
         playfield_bounds: Option<PlayfieldBounds>,

@@ -559,9 +559,33 @@ pub(crate) fn pickup_crate(
         cell,
     );
     if policy.uses_match_crates() && sim.session.game_options().crates {
-        if let Err(error) =
-            place_one_random_crate(sim, rules, registry, ForcedPostPrecheckFailure::None)
-        {
+        if let Err(error) = place_one_random_crate(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.load_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            rules,
+            registry,
+            ForcedPostPrecheckFailure::None,
+        ) {
             // The bool pickup receiver has no fallible continuation. Native
             // would fault in the replacement's invalid Image/Mark chain;
             // refuse the remaining pickup effect while keeping prior writes.

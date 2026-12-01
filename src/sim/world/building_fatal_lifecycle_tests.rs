@@ -844,7 +844,7 @@ impl Fixture {
             "{boundary}: pending retirement"
         );
         assert!(
-            !object_placement_scope_active(*self.sim.object_placement_scope_depth),
+            !object_placement_scope_active(self.sim.object_placement_scope.depth()),
             "{boundary}: escape bracket cleared"
         );
         assert_eq!(

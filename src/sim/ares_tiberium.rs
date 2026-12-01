@@ -321,8 +321,9 @@ impl Simulation {
         else {
             return false;
         };
-        let placed = self.with_object_placement_scope(|sim| {
-            sim.reveal_constructed_object_at_coord_with_overlay_context(
+        let bracket = self.object_placement_scope.open();
+        let placed = self
+            .reveal_constructed_object_at_coord_with_overlay_context(
                 created,
                 coord,
                 0,
@@ -331,8 +332,8 @@ impl Simulation {
                 registry,
                 effects,
             )
-            .is_some()
-        });
+            .is_some();
+        self.object_placement_scope.close(bracket);
         if !placed {
             self.discard_constructed_limbo(created, rules, effects);
         }

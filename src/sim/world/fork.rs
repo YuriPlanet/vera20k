@@ -109,7 +109,7 @@ fork_helpers! {
     debug_tools,
     frame_profiling,
     frame_profile,
-    object_placement_scope_depth,
+    object_placement_scope,
     buildup_bypass,
     reflected_warhead,
     ares_made_up_rules,

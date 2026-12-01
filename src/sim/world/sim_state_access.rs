@@ -485,10 +485,6 @@ impl Simulation {
     pub fn crate_authority(&self) -> &crate::sim::crates::CrateAuthority {
         &self.map.crate_authority
     }
-
-    pub(crate) fn crate_slot_updates(&mut self) -> crate::sim::crates::CrateSlotUpdates<'_> {
-        crate_slot_updates(&mut self.scenario_rng, &mut self.map.crate_authority)
-    }
 }
 
 pub(crate) fn crate_slot_updates<'w>(

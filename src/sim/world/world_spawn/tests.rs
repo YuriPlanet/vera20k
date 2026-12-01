@@ -56,7 +56,7 @@ fn infantry_unlimbo_placement_matches_original_coordinate_and_rng_controls() {
                 &sim.substrate.raw_cell_occupation,
                 &sim.substrate.entities,
                 &sim.interner,
-                *sim.object_placement_scope_depth,
+                sim.object_placement_scope.depth(),
                 &mut sim.scenario_rng,
                 sim.map.path_grid.as_deref(),
                 sim.map.resolved_terrain.as_ref(),
@@ -71,7 +71,7 @@ fn infantry_unlimbo_placement_matches_original_coordinate_and_rng_controls() {
                     &sim.substrate.raw_cell_occupation,
                     &sim.substrate.entities,
                     &sim.interner,
-                    *sim.object_placement_scope_depth,
+                    sim.object_placement_scope.depth(),
                     &mut sim.scenario_rng,
                     sim.map.path_grid.as_deref(),
                     sim.map.resolved_terrain.as_ref(),
@@ -106,7 +106,7 @@ fn infantry_unlimbo_placement_matches_original_coordinate_and_rng_controls() {
             "{input}"
         );
         assert!(
-            !object_placement_scope_active(*sim.object_placement_scope_depth),
+            !object_placement_scope_active(sim.object_placement_scope.depth()),
             "{input}: priority restored"
         );
     }
@@ -266,7 +266,7 @@ fn infantry_unlimbo_matches_native_gate_incoming_membership_and_signed_xy() {
                 &sim.substrate.raw_cell_occupation,
                 &sim.substrate.entities,
                 &sim.interner,
-                *sim.object_placement_scope_depth,
+                sim.object_placement_scope.depth(),
                 &mut sim.scenario_rng,
                 sim.map.path_grid.as_deref(),
                 sim.map.resolved_terrain.as_ref(),
@@ -281,7 +281,7 @@ fn infantry_unlimbo_matches_native_gate_incoming_membership_and_signed_xy() {
                     &sim.substrate.raw_cell_occupation,
                     &sim.substrate.entities,
                     &sim.interner,
-                    *sim.object_placement_scope_depth,
+                    sim.object_placement_scope.depth(),
                     &mut sim.scenario_rng,
                     sim.map.path_grid.as_deref(),
                     sim.map.resolved_terrain.as_ref(),
@@ -311,7 +311,7 @@ fn infantry_unlimbo_matches_native_gate_incoming_membership_and_signed_xy() {
             );
         }
         assert!(
-            !object_placement_scope_active(*sim.object_placement_scope_depth),
+            !object_placement_scope_active(sim.object_placement_scope.depth()),
             "{name}: scope restored"
         );
         compared += 1;
@@ -881,7 +881,7 @@ fn discovery_owner_entry_and_lifetime_match_original_history_blocks() {
             &mut sim.substrate,
             &mut sim.interner,
             &sim.session,
-            *sim.object_placement_scope_depth,
+            sim.object_placement_scope.depth(),
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
             &sim.houses,
@@ -1044,7 +1044,7 @@ fn exact_sight_zero_survives_save_and_rules_less_reentry() {
             &mut sim.substrate,
             &mut sim.interner,
             &sim.session,
-            *sim.object_placement_scope_depth,
+            sim.object_placement_scope.depth(),
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
             &sim.houses,
@@ -1253,7 +1253,7 @@ fn signed_constructor_and_authored_health_consume_original_corpus() {
             &mut sim.substrate,
             &mut sim.interner,
             &sim.session,
-            *sim.object_placement_scope_depth,
+            sim.object_placement_scope.depth(),
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
             &sim.houses,
@@ -1321,7 +1321,7 @@ fn aircraft_spawn_initializes_both_facings_without_a_turret_flag() {
                 &mut sim.substrate,
                 &mut sim.interner,
                 &sim.session,
-                *sim.object_placement_scope_depth,
+                sim.object_placement_scope.depth(),
                 &mut sim.scenario_rng,
                 &mut sim.native_unique_ids,
                 &sim.houses,
@@ -1377,7 +1377,7 @@ fn aircraft_ammo_initialization_matches_native_for_authored_and_runtime_objects(
             &mut sim.substrate,
             &mut sim.interner,
             &sim.session,
-            *sim.object_placement_scope_depth,
+            sim.object_placement_scope.depth(),
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
             &sim.houses,

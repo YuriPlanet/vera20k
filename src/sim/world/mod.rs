@@ -632,6 +632,7 @@ pub(crate) use house_defeat::request_player_outcome;
 #[cfg(test)]
 pub(crate) use house_defeat::techno_original_owner;
 pub(crate) use infantry_death::leave_dead_body;
+pub(crate) use lifecycle::ObjectPlacementScope;
 pub(crate) use lifecycle::base_reservation_house_index;
 pub(crate) use lifecycle::classify_object;
 pub(crate) use lifecycle::conceal_anim;
@@ -975,11 +976,11 @@ pub struct Simulation {
     frame_profiling: Forked<bool>,
     #[serde(skip)]
     frame_profile: Forked<crate::sim::frame_profile::FrameProfile>,
-    /// Native A8E7AC is a synchronous, wrapping placement/destruction scope,
-    /// independent of GameMode. Balanced at frame boundaries; not saved/hash
-    /// state. Only lifecycle's nested scope API mutates it.
+    /// Native `0xA8E7AC`, the placement/destruction scope
+    /// ([`ObjectPlacementScope`]): balanced at frame boundaries, not saved
+    /// or hashed, changed only through its brackets.
     #[serde(skip, default)]
-    object_placement_scope_depth: Forked<u32>,
+    pub(crate) object_placement_scope: Forked<ObjectPlacementScope>,
     /// VERA's analog of native `0xA8ED6B`, which sends an initial building
     /// Unlimbo to Enter_Idle_Mode's Idle arm. Raised only by lifecycle's
     /// bypass API; balanced at frame boundaries; not saved/hash state.

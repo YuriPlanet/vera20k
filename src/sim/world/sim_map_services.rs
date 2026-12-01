@@ -658,7 +658,7 @@ impl Simulation {
             self.playfield_bounds(),
             &self.substrate.entities,
             &self.interner,
-            *self.object_placement_scope_depth,
+            self.object_placement_scope.depth(),
             &mut self.map.zone_grid,
             &mut self.map.path_grid,
             &mut self.map.structure_navigation_cells,
