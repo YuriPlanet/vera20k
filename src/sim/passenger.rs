@@ -1818,6 +1818,20 @@ fn receive_gunner(
     }
 }
 
+/// `CargoClass::RemoveFirstPassenger @ 0x00473430` on `transport_id`'s Cargo:
+/// the head's id, or `None` once it carries none. A raw pop: no gunner reset,
+/// sound or kill. Each caller finishes with one head before it pops the next.
+pub(crate) fn pop_cargo_head(
+    entities: &mut crate::sim::entity_store::EntityStore,
+    transport_id: u64,
+) -> Option<u64> {
+    entities
+        .get_mut(transport_id)
+        .and_then(|entity| entity.passenger_role_mut().cargo_mut())
+        .and_then(|cargo| cargo.unload_first())
+        .map(|(id, _)| id)
+}
+
 /// Gunner caller dispatch to UnitClass +4D8 (7464E0). RemoveGunner always
 /// selects mode0 after optional temporal return/LetGo, even with no gunner.
 /// FootClass::RemovePassenger4DE670: the named Cargo4734B0 removal,

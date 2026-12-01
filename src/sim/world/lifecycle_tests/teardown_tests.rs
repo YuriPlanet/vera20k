@@ -11,6 +11,32 @@ use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 #[test]
+fn building_destructor_power_owner_uses_unsampled_health_and_game_state_gate() {
+    use crate::sim::power_system::PowerState;
+
+    for (game_state, expected_dirty) in [(1, true), (0, false)] {
+        let mut sim = Simulation::new();
+        let owner = sim.interner.intern("Americans");
+        sim.houses
+            .register(HouseState::new(owner, 0, None, true, 0, 10));
+        insert_entity(&mut sim, 1, EntityCategory::Structure);
+        let entity = sim.substrate.entities.get_mut(1).unwrap();
+        entity.health.set_for_test(100);
+        assert!(entity.sample_building_health_for_power());
+        entity.health.set_for_test(40);
+        sim.power_states
+            .map_mut_for_test()
+            .insert(owner, PowerState::settled_for_test());
+
+        sim.finalize_and_remove_common(1, super::UninitContext::default(), game_state);
+
+        let power = &sim.power_states[&owner];
+        assert_eq!(power.power_recheck_for_test(), expected_dirty);
+        assert!(!power.radar_recheck_for_test());
+    }
+}
+
+#[test]
 fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::team_ai_ini::TeamAiIniRegistry;

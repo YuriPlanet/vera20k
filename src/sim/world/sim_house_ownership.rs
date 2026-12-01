@@ -282,6 +282,29 @@ impl Simulation {
         }
     }
 
+    /// Building43BEF5..43BF11 compares live Health with the retained AI sample
+    /// after its slot/fire destructors and dirties power without publishing it.
+    pub(in crate::sim) fn invalidate_unsampled_building_power(
+        substrate: &ObjectSubstrate,
+        houses: &Houses,
+        power_states: &mut PowerStates,
+        id: u64,
+        game_active: bool,
+    ) {
+        if !game_active {
+            return;
+        }
+        let Some(owner) = substrate.entities.get(id).and_then(|entity| {
+            entity
+                .building_power_health_sample()
+                .filter(|sample| *sample != entity.health.current())
+                .map(|_| entity.owner())
+        }) else {
+            return;
+        };
+        Self::invalidate_house_power(houses, power_states, owner, false);
+    }
+
     /// BuildingAI440042..44006C samples live health before the common Techno
     /// tail. Repair701410 itself leaves both House dirty bytes untouched.
     pub(in crate::sim) fn sample_building_health_for_house_update(
