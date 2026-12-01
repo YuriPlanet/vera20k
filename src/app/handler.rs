@@ -1108,7 +1108,16 @@ impl App {
                 })
             }
             ScreenPage::LoadSavedGame => {
-                Self::handle_load_saved_game_key(state, Some(KeyCode::Escape), None)
+                // A name prompt takes BACK as its Escape; otherwise the page
+                // leaves as its Back button does (result 2, state 1).
+                let prompt_open = state.frontend.load_saved_game.as_ref().is_some_and(|browser| {
+                    browser.prompt.is_some() || browser.is_naming_conversion()
+                });
+                if prompt_open {
+                    Self::handle_load_saved_game_key(state, Some(KeyCode::Escape), None);
+                } else {
+                    Self::close_saved_game_browser(state);
+                }
             }
             ScreenPage::Skirmish => {
                 let step = Self::handle_skirmish_back(&mut state.frontend);

@@ -1132,12 +1132,26 @@ impl App {
             // plate retracts, then extends), not a bare category swap.
             Self::dispatch_launcher_options_output(state, dialog);
             Self::leave_shell_dialog(state, ShellSlideKind::Options, |state| {
-                if let Some(dialog) = state.frontend.options_dialog.as_mut() {
+                let layout = crate::app::frontend::shell_layout::launcher_options_layout(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend.screen,
+                    &state.persistence.options_profile,
+                    Category::LauncherMain,
+                );
+                {
+                    let Some(dialog) = state.frontend.options_dialog.as_mut() else {
+                        return;
+                    };
                     dialog.select_category(Category::LauncherMain);
-                    crate::app::frontend::shell_transition::invalidate_main_menu_dialog_instance(
-                        &mut state.frontend,
-                    );
+                    // The pointer still reads as hovering the old page's
+                    // category button, whose help line would stay: clear it.
+                    dialog.shell_mouse_move(-1, -1, &layout);
                 }
+                crate::app::frontend::shell_transition::invalidate_main_menu_dialog_instance(
+                    &mut state.frontend,
+                );
+                state.frontend.shell_status_line.reset();
             });
             return;
         }
