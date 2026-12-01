@@ -353,6 +353,7 @@ fn recorded_fire_error(fixture: &SuppliedFootFixture, case: &Value, rules: &Rule
     FireSubject {
         occupancy: &fixture.sim.substrate.occupancy,
         entities: &fixture.sim.substrate.entities,
+        bombs: &fixture.sim.bombs,
         voxel_anims: &fixture.sim.substrate.voxel_anims,
         interner: &fixture.sim.interner,
         terrain_objects: &fixture.sim.terrain_objects,

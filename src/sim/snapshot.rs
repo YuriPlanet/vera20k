@@ -1155,6 +1155,7 @@ impl GameSnapshot {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn load_unchecked(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
         let _ = Self::read_header(bytes)?;
+        crate::sim::game_entity::clear_legacy_bomb_decode();
         let mut snapshot: GameSnapshot = save_codec::deserialize(bytes)?;
         snapshot.install_manager_stores();
         Ok(snapshot)
@@ -1269,6 +1270,7 @@ impl GameSnapshot {
     }
 
     fn deserialize_admitted(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
+        crate::sim::game_entity::clear_legacy_bomb_decode();
         let mut snapshot: GameSnapshot = save_codec::deserialize(bytes)?;
         Self::validate_admitted(&mut snapshot)?;
         snapshot.install_manager_stores();

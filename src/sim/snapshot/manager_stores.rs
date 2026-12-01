@@ -76,13 +76,18 @@ impl ManagerStores {
     /// Build the tables from the entity caches an old save carries. Used by
     /// the layout converter before it writes the current block.
     pub(super) fn from_entity_caches(sim: &Simulation) -> Self {
-        let mut stores = Self::default();
+        let mut stores = Self {
+            // A live store already owns current bombs; an old layout decoded
+            // them off the entity wire slot into the compatibility map.
+            bombs: sim.bombs.records().clone(),
+            ..Self::default()
+        };
+        stores
+            .bombs
+            .extend(crate::sim::game_entity::take_legacy_bombs());
         for (id, entity) in sim.substrate.entities.iter_sorted() {
             if let Some(record) = entity.miner() {
                 stores.miners.insert(id, record.clone());
-            }
-            if let Some(record) = entity.bomb() {
-                stores.bombs.insert(id, record.clone());
             }
             if let Some(record) = entity.capture_manager() {
                 stores.capture_managers.insert(id, record.clone());
@@ -124,10 +129,9 @@ impl ManagerStores {
             .replace_records(only_entities(self.bombs.clone(), &ids));
     }
 
-    /// Replace the six entity caches with the authoritative table records.
+    /// Replace the five entity caches with the authoritative table records.
     pub(super) fn mirror_caches(sim: &mut Simulation) {
         sim.substrate.mirror_manager_caches();
-        sim.bombs.mirror_entity_caches(&mut sim.substrate);
     }
 }
 

@@ -235,6 +235,13 @@ impl SpawnSlot {
     pub fn set_state_for_test(&mut self, state: SpawnSlotState) {
         self.state = state;
     }
+
+    /// Install a fixture's child.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_spawn_for_test(&mut self, spawn: Option<u64>) {
+        crate::sim::game_entity::NameNote::fixture();
+        self.spawn = spawn;
+    }
 }
 
 /// Manager-level machine (native `ManagerMode` at +0x70).
@@ -610,6 +617,12 @@ impl SpawnManagerState {
     pub(crate) fn set_queued_target_for_test(&mut self, queued_target: Option<TargetKind>) {
         crate::sim::game_entity::NameNote::fixture();
         self.queued_target = queued_target;
+    }
+
+    /// Install a fixture's mode.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_mode_for_test(&mut self, mode: SpawnManagerMode) {
+        self.mode = mode;
     }
 
     /// A fixture's slots.

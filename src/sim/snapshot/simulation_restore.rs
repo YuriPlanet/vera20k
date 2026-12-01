@@ -490,7 +490,6 @@ impl Simulation {
         );
         self.substrate.rebuild_building_anim_slot_indices();
         self.substrate.mirror_manager_caches();
-        self.bombs.mirror_entity_caches(&mut self.substrate);
         if !retain_continuation {
             // The kamikaze tracker's Load (`0x0054E7B0`) follows its Clear.
             self.kamikaze.restart_after_load(frame);

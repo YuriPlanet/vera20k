@@ -373,6 +373,7 @@ fn admit_attacker_fire<'r>(
             answer(&fire_error_world::FireSubject {
                 occupancy: &world.substrate.occupancy,
                 entities: &world.substrate.entities,
+                bombs: &world.bombs,
                 voxel_anims: &world.substrate.voxel_anims,
                 interner: &world.interner,
                 terrain_objects: &world.terrain_objects,
@@ -765,6 +766,7 @@ fn admit_attacker_fire<'r>(
         let code = fire_error_world::FireSubject {
             occupancy: &world.substrate.occupancy,
             entities: &world.substrate.entities,
+            bombs: &world.bombs,
             voxel_anims: &world.substrate.voxel_anims,
             interner: &world.interner,
             terrain_objects: &world.terrain_objects,
@@ -1196,6 +1198,7 @@ pub(super) fn object_get_coords(
 pub(super) fn retaliation_reaches(
     occupancy: &OccupancyGrid,
     entity_store: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &crate::sim::intern::StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -1226,6 +1229,7 @@ pub(super) fn retaliation_reaches(
     let in_range = super::fire_error_world::FireSubject {
         occupancy,
         entities: entity_store,
+        bombs,
         voxel_anims,
         interner,
         terrain_objects,
@@ -3001,6 +3005,7 @@ pub(super) fn emit_admitted_fire(
         if weapon.is_sonic && callbacks_enabled(&world.receiver_fixture) {
             commit_fired_wave(
                 &mut world.substrate,
+                &world.bombs,
                 &world.interner,
                 &mut world.terrain_objects,
                 &world.session,
@@ -3097,6 +3102,7 @@ pub(super) fn emit_admitted_fire(
     {
         commit_fired_wave(
             &mut world.substrate,
+            &world.bombs,
             &world.interner,
             &mut world.terrain_objects,
             &world.session,
@@ -3130,6 +3136,7 @@ pub(super) fn emit_admitted_fire(
     {
         commit_fired_wave(
             &mut world.substrate,
+            &world.bombs,
             &world.interner,
             &mut world.terrain_objects,
             &world.session,

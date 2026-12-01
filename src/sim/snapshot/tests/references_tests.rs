@@ -518,6 +518,14 @@ fn terrain_projectile_target_cell_repair_survives_pending_delete_roundtrip() {
         .unwrap();
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Gsi1703Ids {
+    parent: u64,
+    child: u64,
+    target: u64,
+    projectile: u64,
+}
+
 fn gsi_17_03_reference_fixture() -> (Simulation, Gsi1703Ids) {
     use crate::sim::combat::TargetKind;
     use crate::sim::game_entity::GameEntity;

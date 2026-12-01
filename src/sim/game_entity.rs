@@ -184,6 +184,10 @@ pub struct GameEntity {
     // only the owner-change path below moves the owner.
     /// Deterministic stable ID — primary key, used for cross-entity references,
     /// replay logs, state hashing, and networking. Never reused.
+    #[serde(
+        serialize_with = "legacy_bomb_wire::serialize_stable_id",
+        deserialize_with = "legacy_bomb_wire::deserialize_stable_id"
+    )]
     stable_id: u64,
     /// Techno+504 and Ares held sparkle. One private counter owner; stock
     /// constructor remains zero and only the Ares EMP producer writes it.
@@ -470,15 +474,18 @@ pub struct GameEntity {
     /// before publishing an object; all live objects hold Some(false/true).
     #[serde(default)]
     being_warped_out: Option<bool>,
-    /// Derived read cache for the Crazy Ivan bomb. `sim::bomb::BombList`
-    /// owns the authoritative record. A current save omits this cache;
-    /// conversion reads an old save's value into the list.
+    /// Historical `0xE033_4F41` wire slot. An old save's bomb cache decodes
+    /// through this zero-sized placeholder into the compatibility map that
+    /// [`crate::sim::snapshot::manager_stores`] installs; no entity holds it.
+    /// A current save omits it.
     #[serde(
+        rename = "bomb",
         default,
-        skip_serializing_if = "legacy_manager_cache::absent",
-        deserialize_with = "legacy_manager_cache::deserialize"
+        skip_serializing_if = "legacy_bomb_wire::absent",
+        serialize_with = "legacy_bomb_wire::serialize",
+        deserialize_with = "legacy_bomb_wire::deserialize"
     )]
-    bomb: Option<Box<crate::sim::bomb::Bomb>>,
+    legacy_bomb_wire: legacy_bomb_wire::Slot,
     /// Psychedelic/chaos runtime, separate from reversible mind control: a
     /// [`BerserkState`] that `combat::receiver_health` owns.
     ///
@@ -1304,6 +1311,16 @@ fn a_stock_game_rejects_saved_delivery_base_override_and_keeps_base_space() {
         entity.validate_ares_compatibility(false),
         Err("delivery base overrides require a game Ares plays in")
     );
+}
+
+/// Old layout bombs decoded off the entity records, keyed by carrier.
+pub(crate) fn take_legacy_bombs() -> std::collections::BTreeMap<u64, crate::sim::bomb::Bomb> {
+    legacy_bomb_wire::take_decoded()
+}
+
+/// Clear any old-layout bomb records before a new snapshot decode.
+pub(crate) fn clear_legacy_bomb_decode() {
+    legacy_bomb_wire::clear_decoded();
 }
 
 impl GameEntity {
@@ -2187,29 +2204,11 @@ impl GameEntity {
         &mut self.passenger_role
     }
 
-    /// The armed bomb carried by this object, if any.
-    pub fn bomb(&self) -> Option<&crate::sim::bomb::Bomb> {
-        self.bomb.as_deref()
-    }
-
-    pub(crate) fn bomb_mut(&mut self) -> Option<&mut crate::sim::bomb::Bomb> {
-        let _ = self.note_names();
-        self.bomb.as_deref_mut()
-    }
-
-    pub(crate) fn attach_bomb(&mut self, bomb: crate::sim::bomb::Bomb) {
-        let _ = self.note_names();
-        self.bomb = Some(Box::new(bomb));
-    }
-
-    pub(crate) fn clear_bomb(&mut self) {
-        let _ = self.note_names();
-        self.bomb = None;
-    }
-
+    /// Fixtures install an old-layout bomb into the compatibility map the
+    /// historical writer emits; the live world never calls this.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_bomb_for_test(&mut self, bomb: crate::sim::bomb::Bomb) {
-        self.attach_bomb(bomb);
+    pub(crate) fn seed_legacy_bomb_for_test(&self, bomb: crate::sim::bomb::Bomb) {
+        legacy_bomb_wire::seed(self.stable_id, bomb);
     }
 
     /// The slave manager owned by this master, if any.
@@ -2814,7 +2813,7 @@ impl GameEntity {
             airstrike_tint: Default::default(),
             temporal: Default::default(),
             being_warped_out: Some(false), // Techno constructor 0x006F2DB4
-            bomb: None,
+            legacy_bomb_wire: legacy_bomb_wire::Slot,
             berserk: Default::default(),
             pending_entry: Default::default(),
             mover_facts: Default::default(),
@@ -3788,6 +3787,113 @@ impl GameEntity {
         {
             false
         }
+    }
+}
+
+/// The bomb an old `0xE033_4F41` save wrote in each entity's cache reaches
+/// the converter through this map, not through a field on [`GameEntity`].
+/// Decoding sets the entity id from the preceding `stable_id`, so the
+/// zero-sized wire slot can hand the record to the snapshot's store owner.
+mod legacy_bomb_wire {
+    use std::cell::{Cell, RefCell};
+    use std::collections::BTreeMap;
+
+    use serde::de::Deserializer;
+    use serde::de::{self, Visitor};
+    use serde::ser::Serializer;
+    use serde::{Deserialize, Serialize};
+
+    use crate::sim::bomb::Bomb;
+    use crate::util::save_codec;
+
+    const NO_ENTITY: u64 = u64::MAX;
+
+    /// Zero-sized old-layout field; it stores nothing on the entity.
+    #[derive(Debug, Clone, Default)]
+    pub(super) struct Slot;
+
+    /// Reads no bytes in a current save, matching the skipped writer.
+    struct AbsentSlot;
+
+    impl<'de> Visitor<'de> for AbsentSlot {
+        type Value = Slot;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("no bomb cache in this layout")
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<Slot, E> {
+            Ok(Slot)
+        }
+    }
+
+    thread_local! {
+        static CURRENT: Cell<u64> = const { Cell::new(NO_ENTITY) };
+        /// Bombs a fixture seeds before [`save_codec::serialize_previous`].
+        static WRITE: RefCell<BTreeMap<u64, Bomb>> = const { RefCell::new(BTreeMap::new()) };
+        /// Bombs an old layout decoded, keyed by the entity that carried them.
+        static DECODED: RefCell<BTreeMap<u64, Bomb>> = const { RefCell::new(BTreeMap::new()) };
+    }
+
+    pub(super) fn absent(_slot: &Slot) -> bool {
+        !save_codec::historical_layout()
+    }
+
+    pub(super) fn serialize_stable_id<S: Serializer>(
+        id: &u64,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        CURRENT.with(|current| current.set(*id));
+        serializer.serialize_u64(*id)
+    }
+
+    pub(super) fn deserialize_stable_id<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<u64, D::Error> {
+        let id = u64::deserialize(deserializer)?;
+        CURRENT.with(|current| current.set(id));
+        Ok(id)
+    }
+
+    pub(super) fn serialize<S: Serializer>(
+        _slot: &Slot,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let carrier = CURRENT.with(Cell::get);
+        let bomb = WRITE.with(|write| write.borrow().get(&carrier).cloned());
+        Option::<Box<Bomb>>::serialize(&bomb.map(Box::new), serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Slot, D::Error> {
+        if !save_codec::historical_layout() {
+            return deserializer.deserialize_unit_struct("ManagerCache", AbsentSlot);
+        }
+        let bomb = Option::<Box<Bomb>>::deserialize(deserializer)?;
+        if let Some(bomb) = bomb {
+            let carrier = CURRENT.with(Cell::get);
+            if carrier != NO_ENTITY {
+                DECODED.with(|decoded| decoded.borrow_mut().insert(carrier, *bomb));
+            }
+        }
+        Ok(Slot)
+    }
+
+    /// Fixtures install the record an old writer emits for `carrier`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn seed(carrier: u64, bomb: Bomb) {
+        WRITE.with(|write| write.borrow_mut().insert(carrier, bomb));
+    }
+
+    /// Take the old layout's decoded records, clearing them for the next load.
+    pub(super) fn take_decoded() -> BTreeMap<u64, Bomb> {
+        DECODED.with(|decoded| std::mem::take(&mut *decoded.borrow_mut()))
+    }
+
+    /// Drop records a failed or partial old-layout decode left behind.
+    pub(super) fn clear_decoded() {
+        DECODED.with(|decoded| decoded.borrow_mut().clear());
     }
 }
 

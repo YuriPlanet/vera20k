@@ -50,7 +50,6 @@ pub(crate) fn manager_state_fixture() -> (Simulation, u64) {
         &MinerConfig::default(),
         40,
     )));
-    entity.attach_bomb(Bomb::for_test(Some(id), house, 5, 50));
     entity.install_capture_manager(Box::new(CaptureManagerState::with_victims_for_test(
         3,
         false,
@@ -69,6 +68,8 @@ pub(crate) fn manager_state_fixture() -> (Simulation, u64) {
     )));
     entity.install_cloak(Some(Box::new(CloakRuntime::new(0))));
     sim.substrate.entities.insert(entity);
+    sim.bombs
+        .insert_for_test(id, Bomb::for_test(Some(id), house, 5, 50));
     super::adopt_manager_caches_for_test(&mut sim);
     (sim, id)
 }

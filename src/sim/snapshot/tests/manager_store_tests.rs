@@ -45,7 +45,6 @@ fn current_layout_roundtrips_every_manager_store_and_its_entity_cache() {
     assert_eq!(target.spawn_manager(), source.spawn_manager());
     assert_eq!(target.slave_manager(), source.slave_manager());
     assert_eq!(target.cloak(), source.cloak());
-    assert_eq!(target.bomb(), source.bomb());
 }
 
 #[test]
@@ -80,7 +79,9 @@ fn a_previous_layout_moves_every_cache_into_the_store_block() {
         &MinerConfig::default(),
         40,
     )));
-    entity.attach_bomb(Bomb::for_test(Some(id), house, 5, 50));
+    let bomb = Bomb::for_test(Some(id), house, 5, 50);
+    entity.seed_legacy_bomb_for_test(bomb.clone());
+    snapshot.sim.bombs.insert_for_test(id, bomb);
     entity.install_capture_manager(Box::new(CaptureManagerState::with_victims_for_test(
         3,
         false,
@@ -111,7 +112,11 @@ fn a_previous_layout_moves_every_cache_into_the_store_block() {
         "the old layout must carry the six entity caches"
     );
     let header = GameSnapshot::read_metadata(&old).expect("old header");
-    assert!(migration::supports(&header));
+    assert!(
+        migration::supports(&header),
+        "old writer header layout {:#010x}",
+        header.layout
+    );
     migration::migrate(&mut old).expect("convert the manager caches");
 
     let restored = GameSnapshot::load(&old).expect("converted snapshot").sim;
@@ -131,11 +136,13 @@ fn a_previous_layout_moves_every_cache_into_the_store_block() {
         source.slave_manager()
     );
     assert_eq!(restored.substrate.cloaks.records().get(&id), source.cloak());
-    assert_eq!(restored.bombs.records().get(&id), source.bomb());
+    assert_eq!(
+        restored.bombs.records().get(&id),
+        snapshot.sim.bombs.records().get(&id)
+    );
     assert_eq!(target.miner(), source.miner());
     assert_eq!(target.capture_manager(), source.capture_manager());
     assert_eq!(target.spawn_manager(), source.spawn_manager());
     assert_eq!(target.slave_manager(), source.slave_manager());
     assert_eq!(target.cloak(), source.cloak());
-    assert_eq!(target.bomb(), source.bomb());
 }
