@@ -40,70 +40,70 @@ Nichtziele: Fenster und Ereignisschleifen, Spielregeln und Simulation, Ressource
 ### 2.1 `Gui` und Host-Schleife
 
 ```rust
-pub struct Gui { /* 节点树, 对话框栈, 动画, 事件队列, 布局表。不持有 GPU 对象 */ }
+pub struct Gui { /* node tree, dialog stack, animations, event queue, layout table; holds no GPU objects */ }
 
 impl Gui {
     pub fn new(theme: Theme, assets: Box<dyn Assets>, text: Box<dyn TextSource>) -> Gui;
 
-    // 节点
+    // Nodes
     pub fn create(&mut self, kind: NodeKind, parent: Option<NodeId>, owner: Owner) -> Result<NodeId, Refused>;
     pub fn create_tree(&mut self, spec: &NodeSpec, parent: Option<NodeId>) -> Result<NodeHandle, Refused>;
-    pub fn remove(&mut self, id: NodeId) -> Result<(), Refused>;          // 级联删除
-    pub fn find(&self, name: &str) -> Option<NodeId>;                     // 布局中的 Name
+    pub fn remove(&mut self, id: NodeId) -> Result<(), Refused>;          // cascading removal
+    pub fn find(&self, name: &str) -> Option<NodeId>;                     // the Name in the layout
     pub fn parent(&self, id: NodeId) -> Option<NodeId>;
     pub fn children(&self, id: NodeId) -> &[NodeId];
 
-    // 属性（按 Prop 分派，§2.3）
+    // properties (dispatched by Prop, §2.3)
     pub fn set(&mut self, id: NodeId, prop: Prop, value: Value) -> Result<(), Refused>;
     pub fn get(&self, id: NodeId, prop: Prop) -> Result<Value, Refused>;
     pub fn set_anchor(&mut self, id: NodeId, anchor: Anchor) -> Result<(), Refused>;
     pub fn set_custom(&mut self, id: NodeId, draw: CustomDraw) -> Result<(), Refused>;  // §12.6
 
-    // 绑定：一个名字可以绑定到多个节点（§7.4）
+    // bindings: one name may bind to several nodes (§7.4)
     pub fn bind(&mut self, name: &str, value: BoundValue);
 
-    // 焦点（§8.4）
+    // focus (§8.4)
     pub fn set_focus(&mut self, id: NodeId) -> Result<(), Refused>;
     pub fn focus(&self) -> Option<NodeId>;
-    pub fn focus_rect(&self) -> Option<Rect>;                              // IME 区域
+    pub fn focus_rect(&self) -> Option<Rect>;                              // IME area
 
-    // 列表与聊天（§5.3, §5.4）
+    // Listen und Chat (§5.3, §5.4)
     pub fn row_rect(&self, id: NodeId, row: u32) -> Option<Rect>;
     pub fn chat_append(&mut self, id: NodeId, line: ChatLine) -> Result<(), Refused>;
     pub fn chat_clear(&mut self, id: NodeId) -> Result<(), Refused>;
 
-    // 对话框（§6）
+    // dialogs (§6)
     pub fn push_dialog(&mut self, spec: DialogSpec) -> Result<DialogHandle, Refused>;
     pub fn pop_dialog(&mut self, id: DialogId, result: ModalResult) -> Result<(), Refused>;
     pub fn dialog_root(&self, id: DialogId) -> Option<NodeId>;
 
-    // 动画（§9.2）
+    // animations (§9.2)
     pub fn animate(&mut self, id: NodeId, anim: Anim) -> Result<AnimId, Refused>;
-    pub fn cancel_anim(&mut self, anim: AnimId);                           // 不发出完成事件
+    pub fn cancel_anim(&mut self, anim: AnimId);                           // emits no completion event
 
-    // 输入（§8）
+    // input (§8)
     pub fn input(&mut self, event: InputEvent, ui_now: Instant) -> InputResult;
 
-    // 时间（§9.1）
+    // time (§9.1)
     pub fn update(&mut self, ui_now: Instant, game_now: GameTime);
 
-    // 事件（§10）
+    // events (§10)
     pub fn drain_events(&mut self) -> Vec<UiEvent>;
 
-    // 布局（§11）
+    // layout (§11)
     pub fn layout(&mut self, viewport: Viewport);
-    pub fn load_layout(&mut self, side: &SideId, mod_file: &LayoutFile, player: Option<&LayoutFile>) -> LayoutOutcome;  // 记录模组基线并合并玩家覆盖层（§11.6, §11.7）
-    pub fn begin_edit(&mut self, side: &SideId) -> Result<(), Refused>;    // 编辑模式（§11.6）
-    pub fn end_edit(&mut self, side: &SideId, save: bool) -> Result<(), Refused>;  // save = false 等同于 Esc（§11.6）
-    pub fn slide_in(&mut self, dialog: DialogId, from: Side, duration_ms: u32) -> Result<AnimId, Refused>;  // 从视口边缘滑入（§9.2）
-    pub fn preload(&mut self, names: &[&str], renderer: &mut Renderer);     // 提前上传命名图片（§12.2）
+    pub fn load_layout(&mut self, side: &SideId, mod_file: &LayoutFile, player: Option<&LayoutFile>) -> LayoutOutcome;  // zeichnet die Mod-Baseline auf und mischt die Spieler-Overlay (§11.6, §11.7)
+    pub fn begin_edit(&mut self, side: &SideId) -> Result<(), Refused>;    // edit mode (§11.6)
+    pub fn end_edit(&mut self, side: &SideId, save: bool) -> Result<(), Refused>;  // save = false is like Esc (§11.6)
+    pub fn slide_in(&mut self, dialog: DialogId, from: Side, duration_ms: u32) -> Result<AnimId, Refused>;  // slides in from the viewport edge (§9.2)
+    pub fn preload(&mut self, names: &[&str], renderer: &mut Renderer);     // uploads named pictures ahead of time (§12.2)
 
-    // 绘制（§12）：渲染器由宿主持有，每帧传入
+    // drawing (§12): the host owns the renderer and passes it in each frame
     pub fn draw(&mut self, frame: &mut FrameTarget, renderer: &mut Renderer);
 }
 
 pub struct InputResult { pub consumed: bool, pub cursor: Option<CursorShape> }
-// 现有代码：pub struct InputResult { pub consumed: bool, pub passthrough: Option<NodeId> }（§8.10）
+// current code: pub struct InputResult { pub consumed: bool, pub passthrough: Option<NodeId> } (§8.10)
 pub struct NodeHandle { pub root: NodeId, pub named: BTreeMap<String, NodeId> }
 pub struct DialogHandle { pub id: DialogId, pub root: NodeId, pub named: BTreeMap<String, NodeId> }
 pub struct Refused { pub reason: RefuseReason }      // NotFound, WrongOwner, WrongKind, Limit, Stale, Locked, NoSuchName
@@ -155,7 +155,7 @@ pub enum Value {
     Bool(bool), Int(i32), Float(f32), Text(String), Bytes(Vec<u8>),
     Node(Option<NodeId>), Rgba(Rgba), Rect(Rect), Hold(Hold), Anchor(Anchor),
     Items(Vec<Item>),            // Combo, CameoGrid
-    Rows(Vec<Row>),              // List, Row（List 的数据行）
+    Rows(Vec<Row>),              // List, Row (Datensatz einer List)
     Columns(Vec<Column>),        // List
     Segments(Vec<Segment>),      // Bar
     Picture(Picture),
@@ -166,10 +166,10 @@ pub enum Value {
     Time(GameTime),
     Result(ModalResult),
     Size(Size),                  // Width, Height（§7.3）
-    Fit(Fit),                    // Picture 显示方式（§12.2）
+    Fit(Fit),                    // Picture display mode (§12.2)
     ActivateOn(ActivateOn),      // Button（§8.2）
     FontRole(FontRole),          // Font（§12.4）
-    Align(Align),                // List 列对齐（§5.3）
+    Align(Align),                // List column alignment (§5.3)
 }
 ```
 
@@ -184,7 +184,7 @@ pub enum Value {
 | `Placeholder` | Text | Bearbeiten | Grauer Text wird angezeigt, wenn leerer Text |
 | `Wrap` | Bool | Text | Je nach Breite wickeln; Höhe nimmt mit Text zu |
 | `Picture` | Bild | Schaltfläche, Bild, Dekoration, Artikel, Zelle | Bildname oder Textur (§12.2) |
-| `Fit` | Passform | Bild, Extern, Bildanzeige | `Native`（默认）, `Contain`, `Cover`, `Stretch` |
+| `Fit` | Passform | Bild, Extern, Bildanzeige | `Native` (Standard), `Contain`, `Cover`, `Stretch` |
 | `Command` | Text | Knopf | Der Befehlsname, der bei Aktivierung in `Activated` zurückgegeben wird (§5.5) |
 | `Target` | Knoten | Knopf | Befehlsobjekt `Scroll:±n` (§5.5) |
 | `Result` | Ergebnis | Knopf | Das Ergebnis des Schließens des Dialogfelds bei Aktivierung (§6.2) |
@@ -213,7 +213,7 @@ pub enum Value {
 | `MaxHeight` | Int | Dialog | Die maximale Höhe des Meldungsfelds (Bildschirmpixel, 80 % der Standardbildschirmhöhe) |
 | `Password` | Bool | Bearbeiten | Als Sternchen anzeigen |
 | `MaxLen` | Int | Edit |  |
-| `MaxBytes` | Int | Bearbeiten | 文本在宿主代码页中的字节上限（`Gui::set_byte_len`） |
+| `MaxBytes` | Int | Bearbeiten | Byte-Obergrenze des Textes in der Host-Codepage (`Gui::set_byte_len`) |
 | `SelectOnFocus`, `AllSelected` | Bool | Bearbeiten | Wählen Sie bei jedem Drücken alles aus. Geben Sie die Eingabetaste ein, um den vollständigen Text zu ersetzen, wenn Sie „Alles“ auswählen. Rücktaste/Löschen zum Löschen, Bewegen des Cursors zum Abbrechen |
 | `History`, `FadeMs`, `MaxRows` | Int | ChatLog | Obergrenze des Verlaufs (Standard 200), Ausblenddauer (Standard 800 Millisekunden), Anzahl gleichzeitig sichtbarer Zeilen (Standard 8) (§5.4) |
 | `Title` | Text | Dialog | Dialogtitel (gemeinsam mit Titelleiste, Meldungsfeld und Seite) |
@@ -242,7 +242,7 @@ pub enum Value {
 let cb = gui.create(NodeKind::Checkbox, Some(page), Owner::Mod)?;
 gui.set(cb, Prop::Label, Value::Text("CSF:Option_Shadows".into()))?;
 gui.set(cb, Prop::Checked, Value::Bool(settings.shadows))?;
-// 用户切换后，drain_events() 返回 UiEvent::Changed { node: cb, value: Value::Bool(true), final_: true }
+// after the user toggles, drain_events() returns UiEvent::Changed { node: cb, value: Value::Bool(true), final_: true }
 ```
 
 ## 3. Ereignis
@@ -251,29 +251,29 @@ gui.set(cb, Prop::Checked, Value::Bool(settings.shadows))?;
 
 ```rust
 pub enum UiEvent {
-    Activated { node: NodeId, command: Option<Box<str>> },   // Button；command 来自 Prop::Command
+    Activated { node: NodeId, command: Option<Box<str>> },   // Button; command comes from Prop::Command
     Hovered { node: NodeId, entered: bool },
     PointerLeave { node: NodeId },
     Changed { node: NodeId, value: Value, final_: bool },    // Checkbox, Trackbar, Combo, ScrollBar
-    TextChanged { node: NodeId, text: String },              // Edit，每次文字变化
+    TextChanged { node: NodeId, text: String },              // Edit, on every text change
     Submitted { node: NodeId, text: String },                // Edit：Enter（§8.5）
     Cancelled { node: NodeId },                              // Edit：Escape（§8.5）
-    ListSelected { node: NodeId, row: u32 },                 // 仅用户操作（§8.3）
-    ListDoubleClicked { node: NodeId, row: u32 },            // 双击，或在行上按 Enter
+    ListSelected { node: NodeId, row: u32 },                 // user action only (§8.3)
+    ListDoubleClicked { node: NodeId, row: u32 },            // double click, or Enter on a row
     ListColumnClicked { node: NodeId, column: u32 },
-    GridClicked { node: NodeId, index: u32, button: MouseButton },  // 按下时发出
+    GridClicked { node: NodeId, index: u32, button: MouseButton },  // emitted on press
     GridHovered { node: NodeId, index: Option<u32> },
-    GridWheel { node: NodeId, lines: i32 },                  // 库已滚动 Scroll
-    Scrolled { node: NodeId, position: i32 },                // 用户滚动
-    Dragged { node: NodeId, dx: i32, dy: i32, phase: DragPhase },  // 仅编辑模式的 Movable 节点；库已处理，宿主可忽略
-    ExternalPointer { node: NodeId, local: Vec2, button: MouseButton, phase: PointerPhase }, // 仅 External
-    Dismissed { node: NodeId },                              // Dismissable 节点，或 Popup 的外部按下
+    GridWheel { node: NodeId, lines: i32 },                  // the library already applied the Scroll
+    Scrolled { node: NodeId, position: i32 },                // user scroll
+    Dragged { node: NodeId, dx: i32, dy: i32, phase: DragPhase },  // Movable nodes in edit mode only; the library handles it, the host may ignore it
+    ExternalPointer { node: NodeId, local: Vec2, button: MouseButton, phase: PointerPhase }, // External only
+    Dismissed { node: NodeId },                              // a Dismissable node, or a press outside a Popup
     DialogClosed { dialog: DialogId, result: ModalResult, values: Vec<(String, Value)> },  // §6.3
     AnimationFinished { node: NodeId, anim: AnimId },
     Removed { node: NodeId },
-    LayoutEdited { side: SideId, changes: Vec<OverrideChange> },  // 保存（§11.6）
-    LayoutReset { side: SideId, changes: Vec<OverrideChange> },   // 重置
-    LayoutCancelled { side: SideId },                             // Esc 放弃
+    LayoutEdited { side: SideId, changes: Vec<OverrideChange> },  // save (§11.6)
+    LayoutReset { side: SideId, changes: Vec<OverrideChange> },   // reset
+    LayoutCancelled { side: SideId },                             // Esc discards
 }
 
 pub enum DragPhase { Start, Move, End, Cancel }
@@ -313,11 +313,11 @@ pub struct Theme {
     pub text_warn: Rgba,
     pub text_error: Rgba,
     pub panel: Option<ArtName>,
-    pub button_frames: ButtonFrames,   // 默认, 悬停, 按下（SDBTNANM 2/3/4）
+    pub button_frames: ButtonFrames,   // normal, Hover, gedrückt (SDBTNANM 2/3/4)
     pub tooltip_delay_ms: u32,
-    pub double_click_ms: u32,          // 400，列表双击的间隔（§5.3）
+    pub double_click_ms: u32,          // 400, the list double-click interval (§5.3)
     pub hover_flash_hz: f32,           // 1.0
-    pub base_size: (u32, u32),         // 800×600（DLU 画布）
+    pub base_size: (u32, u32),         // 800×600 (DLU canvas)
 }
 ```
 
@@ -330,7 +330,7 @@ Die Engine stellt das Retail-Thema bereit. Mod-Themen liegen außerhalb des Gelt
 ### 4.3 Farbe des Fortschrittsbalkens
 
 ```rust
-pub struct Segment { pub from: u8, pub to: u8, pub color: Rgba, pub blink: bool }  // 按 Fill 0..100 映射
+pub struct Segment { pub from: u8, pub to: u8, pub color: Rgba, pub blink: bool }  // mapped over Fill 0..100
 ```
 
 Die grünen, gelben und roten Segmente der Energieleiste in der Seitenleiste sind drei `Segment`. Das Segment von `blink = true` blinkt unter `Anim::Flash` (§9.2). Die Anzahl der Segmente entspricht der Länge von `Segments`; Durchgehende Balken verwenden ein Segment, das 0..100 abdeckt.
@@ -365,7 +365,7 @@ pub struct Item { pub label: String, pub enabled: bool, pub swatch: Option<Rgba>
 ### 5.3 `List`
 
 ```rust
-pub struct Column { pub title: Option<String>, pub width: Size, pub align: Align }   // Size 只能是 Px 或 Rest
+pub struct Column { pub title: Option<String>, pub width: Size, pub align: Align }   // Size is Px or Rest only
 pub struct Row { pub cells: Vec<Cell> }
 pub enum Align { Left, Center, Right }
 pub struct Cell { pub text: String, pub color: Option<Rgba>, pub picture: Option<Picture> }
@@ -400,7 +400,7 @@ pub struct Expiry { pub ms: u32, pub clock: Clock }
 
 | Eigenschaften | Beschreibung |
 |---|---|
-| `Tab` | `Building`, `Defense`, `Infantry`, `Vehicle`。由游戏侧的造物列表填充 `Items` |
+| `Tab` | `Building`, `Defense`, `Infantry`, `Vehicle`。`Items` wird von der game-seitigen Gebäudeliste gefüllt |
 | `Items` | Vom Gastgeber festgelegt; Spieler können es nicht über die Schnittstelle ändern (§7.1) |
 | `Columns`（Int）, `GridRows` | Anzahl Spalten 1..8, Anzahl Zeilen 1..60 |
 | `CellSize` (Int) | Seitenlänge des Symbols (Quadrat). INIs `CellWidth`, `CellHeight` werden bereits vom Layout-Reader (`Cameos` in der Seitenleiste unterstützt), die API für diesen Entwurf ist immer noch nur `CellSize` |
@@ -439,33 +439,33 @@ pub struct Expiry { pub ms: u32, pub clock: Clock }
 
 ```rust
 pub struct NodeSpec {
-    pub local: String,                  // 本地名字：在本树中唯一
+    pub local: String,                  // local name, unique in this tree
     pub kind: NodeKind,
     pub props: Vec<(Prop, Value)>,
-    pub children: Vec<NodeSpec>,        // 只有容器种类允许非空
+    pub children: Vec<NodeSpec>,        // only container kinds may be non-empty
     pub owner: Owner,
 }
 
 pub struct DialogSpec {
-    pub root: NodeSpec,                 // root.kind 必须是 Dialog
+    pub root: NodeSpec,                 // root.kind must be Dialog
     pub kind: DialogKind,               // Page | Modal | Popup
     pub backdrop: Backdrop,             // None | Dim(u8)
-    pub default_button: Option<String>, // 本地名字；推送后解析为 NodeId
+    pub default_button: Option<String>, // local name; resolved to a NodeId after push
     pub cancel_button: Option<String>,
     pub initial_focus: Option<String>,
     pub escape: EscapePolicy,           // Cancel | Ignore | Dismiss
-    pub auto_close: bool,               // 即 Dialog 的 AutoClose 属性，默认 true
+    pub auto_close: bool,               // the Dialog AutoClose property, true by default
     pub anchor: DialogAnchor,
     pub name: Option<String>,
-    pub title: Option<String>,          // 即 Dialog 的 Title 属性（§2.3）
+    pub title: Option<String>,          // the Dialog Title property (§2.3)
 }
 pub enum DialogKind { Page, Modal, Popup }
 pub enum EscapePolicy { Cancel, Ignore, Dismiss }
 pub enum DialogAnchor {
-    Center,                                                // 相对视口居中
-    Fixed(Rect),                                           // 绝对位置，夹紧到视口
-    Beside { rect: Rect, side: Side, offset: i32 },        // 紧挨矩形（如列表行的 row_rect）
-    Near { target: NodeId, side: Side, offset: i32 },      // 紧挨节点
+    Center,                                                // centred in the viewport
+    Fixed(Rect),                                           // absolute position, clamped to the viewport
+    Beside { rect: Rect, side: Side, offset: i32 },        // next to a rect (e.g. a list row's row_rect)
+    Near { target: NodeId, side: Side, offset: i32 },      // next to a node
 }
 pub enum Side { Left, Right, Above, Below }
 ```
@@ -523,7 +523,7 @@ pub enum MsgKind { Info, Warning, Error, Question }
 ### 7.1 Datenfluss
 
 ```
-宿主游戏状态 ──set / bind──► 节点树 ──layout──► 矩形 ──draw──► 渲染器
+host game state ──set / bind──► node tree ──layout──► rect ──draw──► renderer
      ▲                           │
      └──── drain_events ◄────────┘
 ```
@@ -545,8 +545,8 @@ Die Position jedes Knotens wird durch einen der folgenden Faktoren bestimmt, mit
 ```rust
 pub enum Anchor {
     Space { space: Space, hold: Hold, x: i32, y: i32 },
-    Near { target: NodeId, side: Side, offset: i32 },     // 仅用于节点的内部定位（如 Tooltip）
-    Stack,                                                // Row/Column 中的顺序
+    Near { target: NodeId, side: Side, offset: i32 },     // node-internal placement only (e.g. a Tooltip)
+    Stack,                                                // order within a Row/Column
 }
 pub enum Space { Dlu, Logical, Screen }
 ```
@@ -592,7 +592,7 @@ pub enum InputEvent {
     PointerDown { pos: Vec2, button: MouseButton },
     PointerUp { pos: Vec2, button: MouseButton },
     PointerMove { pos: Vec2 },
-    Wheel { lines: f32 },           // 宿主已换算（§8.8）；现有代码为 Wheel { lines: i32, x: i32, y: i32 }
+    Wheel { lines: f32 },           // the host converts it (§8.8); current code is Wheel { lines: i32, x: i32, y: i32 }
     Key { key: Key, repeat: bool, mods: Mods },
     Text(String),
     Ime(ImeEvent),
@@ -674,11 +674,11 @@ Die eigenen residenten Steuerelemente des Hosts (Schaltflächen in der Seitenlei
 
 ```rust
 impl Gui {
-    /// 把已有的 Dialog 节点压为 chrome 层（插在栈底）；同时只能有一个，已有时 Refused::Denied。
-    /// 面积大于 hover_seed_area（像素²）的节点不参与悬停。
+    /// Pushes an existing Dialog node down to the chrome layer (at the bottom of the stack); only one may exist, otherwise Refused::Denied.
+    /// Nodes larger than hover_seed_area (px²) take no part in hovering.
     pub fn push_chrome(&mut self, root: NodeId, hover_seed_area: i64) -> Result<DialogId, Refused>;
     pub fn chrome(&self) -> Option<DialogId>;
-    /// chrome 层在 (x, y) 会悬停的节点：覆盖该点的最小的可用节点，不超过 hover_seed_area。
+    /// The node the chrome layer hovers at (x, y): the smallest usable node covering that point, within hover_seed_area.
     pub fn chrome_hit(&self, x: i32, y: i32) -> Option<NodeId>;
 }
 
@@ -721,9 +721,9 @@ Die Drückreihenfolge der Seitenleiste und der Befehlsleiste wird vom Host beibe
 ```rust
 pub enum Anim {
     Slide { axis: SlideAxis, from: i32, to: i32, duration_ms: u32, curve: Curve, clock: Clock },
-    Flash { period_ms: u32, clock: Clock },                    // 闪烁：Bar 的 blink 段, 非按钮节点
-    Reveal { step_ms: u32, step_chars: u32, clock: Clock },    // 逐字显示
-    Fill { to: i32, duration_ms: u32, clock: Clock },          // 仅用于未绑定的 Bar（§5.6）
+    Flash { period_ms: u32, clock: Clock },                    // Blinken: Blink-Segment einer Bar, Nicht-Button-Knoten
+    Reveal { step_ms: u32, step_chars: u32, clock: Clock },    // reveal one character at a time
+    Fill { to: i32, duration_ms: u32, clock: Clock },          // unbound Bars only (§5.6)
 }
 pub enum SlideAxis { X, Y }
 pub enum Curve { Linear, Wave(RetailWave) }
@@ -774,8 +774,8 @@ Hold=Left
 - Nicht aufgeführte Seiten und ohne `Default=`: verwenden Sie `RetailLayout` (§11.8).
 - Kein `[Layouts]`-Segment: Alle Seiten verwenden `RetailLayout`, kein Problem protokolliert.
 - Dateikodierung: UTF-8, BOM erlaubt. Wenn es sich nicht um UTF-8 handelt, wird die gesamte Datei ungültig gemacht, ein `LayoutProblem` wird aufgezeichnet und auf allen Seiten wird `RetailLayout` verwendet.
-- Layoutsegment `[名字]`: `Version`, `Parts`.
-- Teilesegment `[名字.部件]`: Schlüssel ist derselbe wie `interface-layout.md`.
+- Layoutsegment `[Name]`: `Version`, `Parts`.
+- Teilesegment `[Name.Teil]`: Schlüssel ist derselbe wie `interface-layout.md`.
 
 Zulässige Werte für INI `Type` (vollständige Tabelle):
 
@@ -786,7 +786,7 @@ Zulässige Werte für INI `Type` (vollständige Tabelle):
 | `PowerBar` | `Bar` | Alias  |
 | `Panel` | `Panel` | Sie können nur den Wert ändern, nicht den Typ |
 | `Radar` | `External` (Minikarte, §12.5) | ändern |
-| `Tabs` | `Row`, enthält vier `Button` (`Command = Tab:<名>`, `ActivateOn = Press`) | überein |
+| `Tabs` | `Row`, enthält vier `Button` (`Command = Tab:<Name>`, `ActivateOn = Press`) | überein |
 | Andere | — | `LayoutProblem`, überspringen |
 
 Korrespondenz zwischen INI-Schlüsseln und Attributen: `Art` → `Picture` (Button, Bild, Dekoration); `Rows` → `GridRows` im Raster, nicht anwendbar in der Liste; `Columns` → `Columns` (Anzahl der Spalten im Raster); `Movable=yes|no` → `Movable` (Standard: Seitenleiste `Credits`, `Top`, `Radar`, `Middle`, `Cameos`, `Power` und Battlefield `Messages`, `Timers`, `Banner`, Liste bearbeiten von `interface-layout.md`).
@@ -825,17 +825,17 @@ Die Bibliothek ist für die gesamte Bearbeitungsoberfläche verantwortlich:
 
 ```rust
 pub fn parse_layout(bytes: &[u8], ctx: &LayoutContext) -> LayoutOutcome;
-pub fn merge_layout(base: &LayoutFile, overlay: &LayoutFile) -> LayoutFile;   // 按键合并，overlay 优先
+pub fn merge_layout(base: &LayoutFile, overlay: &LayoutFile) -> LayoutFile;   // merge by key, overlay wins
 pub fn build_layout(layout: &NamedLayout, retail: &RetailLayout) -> NodeSpec;
 
 pub struct LayoutContext<'a> {
     pub known_commands: &'a dyn Fn(&str) -> bool,
     pub tab_items: &'a dyn Fn(&str) -> Vec<Item>,
-    pub supported_version: i32,               // 库当前为 1
+    pub supported_version: i32,               // currently 1 in the library
 }
 
 pub struct LayoutOutcome {
-    pub file: LayoutFile,                      // 总是返回：可用的部分照常加载
+    pub file: LayoutFile,                      // always returned: the usable parts load as usual
     pub problems: Vec<LayoutProblem>,
 }
 pub struct LayoutFile { pub sides: BTreeMap<SideId, NamedLayout>, pub default: Option<NamedLayout> }
@@ -861,10 +861,10 @@ pub struct LayoutProblem { pub line: u32, pub section: String, pub key: String, 
 ### 12.1 Renderer
 
 ```rust
-pub struct Renderer { /* wgpu 管线, 字形图集, 纹理表。由宿主持有 */ }
+pub struct Renderer { /* wgpu-Pipelines, Glyphenatlas, Texturtabelle; vom Host gehalten */ }
 
 impl Renderer {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Renderer;   // 格式在创建时固定
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Renderer;   // the format is fixed at creation
     pub fn set_smooth(&mut self, on: bool);
     pub fn register_texture(&mut self, w: u32, h: u32, rgba: &[u8]) -> TextureId;
     pub fn update_texture(&mut self, id: TextureId, rgba: &[u8]);
@@ -874,7 +874,7 @@ impl Renderer {
 
 pub struct FrameTarget<'a> {
     pub encoder: &'a mut wgpu::CommandEncoder,
-    pub view: &'a wgpu::TextureView,         // 呈现前的 sRGB 目标
+    pub view: &'a wgpu::TextureView,         // the sRGB target before presentation
     pub size: (u32, u32),
     pub pre_pass: &'a mut dyn FnMut(&mut wgpu::CommandEncoder),
 }
@@ -927,8 +927,8 @@ pub enum FontRole { Body, Title, Small, Bitmap }
 ### 12.6 `Custom` Knoten
 
 ```rust
-pub type CustomDraw = Box<dyn FnMut(&mut CustomCanvas, Rect, Option<Rect>)>;  // 节点矩形，宿主每帧数据（Prop::Rect）
-pub struct CustomCanvas { /* fill(rect, rgba), outline(rect, rgba, width), picture(Picture, rect)；无文字，无 GPU */ }
+pub type CustomDraw = Box<dyn FnMut(&mut CustomCanvas, Rect, Option<Rect>)>;  // node rect, host data each frame (Prop::Rect)
+pub struct CustomCanvas { /* fill(rect, rgba), outline(rect, rgba, width), picture(Picture, rect); kein Text, keine GPU */ }
 ```
 
 - Der Rückruf wird im Schnittstellenkanal ausgeführt und kann nur die Methode `CustomCanvas` verwenden.
@@ -946,7 +946,7 @@ Die Bibliothek zeichnet den Cursor nicht. `InputResult.cursor` Gibt die Form zur
 | Regeln | Entscheidungen |
 |---|---|
 | `Type` Aliase | `PowerBar` ist `Bar`, `Battlefield` ist `Field` (vollständige Tabelle in §11.1) |
-| `Text` 的 `Label` und `Value` | gleichzeitig erscheinen: `LayoutProblem`, verwenden Sie `Value` |
+| `Label` und `Value` von `Text` | gleichzeitig erscheinen: `LayoutProblem`, verwenden Sie `Value` |
 | `CellX`, `CellY` | Die Position des ersten Symbols (Originalschlüssel, reserviert) |
 | `CellWidth`, `CellHeight` | Der Layout-Reader unterstützt bereits (`Cameos`); die API für diesen Entwurf verwendet `CellSize` |
 | `ActivateOn=Press` | Noch nicht in INI unterstützt (§16) |
@@ -954,7 +954,7 @@ Die Bibliothek zeichnet den Cursor nicht. `InputResult.cursor` Gibt die Form zur
 | Zeilen- und Spaltenschachtelung | API erlaubt; INI nicht erlaubt (`LayoutProblem`) |
 | Timer-Tag | API: `Row { Label, Bind }`; INI nur numerischer Wert (bekannter Unterschied) |
 | Radar | Die Komponente `Radar` von INI entspricht `External`; `MapX` usw. entsprechen `Mapping` |
-| Seitenleistenkante | INI 的 `Hold` 在布局加载时决定；运行时改变用 `set(Prop::Hold)`（§7.2） |
+| Seitenleistenkante | `Hold` aus der INI wird beim Laden des Layouts festgelegt; zur Laufzeit ändern mit `set(Prop::Hold)` (§7.2) |
 
 ### 13.2 Laufzeitform des Radars
 
@@ -997,7 +997,7 @@ Die Bibliothek ist nicht von winit abhängig. Der Host-Adapter ist verantwortlic
 | `client_node_find(name)` | `find` |
 | `client_node_create(kind, parent)` | `create(kind, parent, owner)` |
 | `client_node_remove(id)` | `remove` |
-| `client_set`, `client_set_bytes` | `set`（字节值转为 `Value::Bytes` 或 `Value::Text`） |
+| `client_set`, `client_set_bytes` | `set` (Byte-Werte werden zu `Value::Bytes` oder `Value::Text`) |
 | `client_get` | `get` |
 
 ### 15.2 Ereignisskorrespondenz
@@ -1060,11 +1060,11 @@ Wie v2 §14 und in Schritt 0 hinzugefügt: Schreiben Sie zuerst die Testvorricht
 | Klicken Sie auf den Pfad der Karte | `External` deckt nur die Minikarte ab; der Kartenklick erfolgt auf dem Host (§13.3) |
 | Fehlende Attribute `Target` und `Result` | §2.3 hinzugefügt |
 | Gleiten und Dauer | `duration_ms` bestimmt die Dauer, `Wave` bestimmt nur die Abtastung (§9.2) |
-| Dem Wert fehlen Size, Fit, ActivateOn, FontRole, Align | 加入 `Value` 变体（§2.3）；`Width` 接受 `Value::Int`（§7.3） |
+| Dem Wert fehlen Size, Fit, ActivateOn, FontRole, Align | `Value`-Variante hinzufügen (§2.3); `Width` akzeptiert `Value::Int` (§7.3) |
 | `History`, `FadeMs`, `MaxRows` sind nicht in der Attributtabelle | Zur Attributtabelle hinzufügen (§2.3) |
 | `Theme` fehlt `double_click_ms`; das Dialogfeld hat keinen Titel | `Theme.double_click_ms` (§4.1); `Title` Attribute sind die gleichen wie `DialogSpec.title` (§2.3, §6.1) |
-| `Count` 与三个 `Segments` 重复 | wiederholt `Count` löschen; die Anzahl der Segmente entspricht der Länge von `Segments` (§4.3, §5.6) |
-| 电量条绑定与 `Anim::Fill` 冲突 | `Smooth` 属性：库内部平滑；绑定的 Bar 拒绝 `Anim::Fill`（§5.6） |
+| `Count` ist mit den drei `Segments` redundant | das wiederholte `Count` löschen; die Segmentanzahl entspricht der Länge von `Segments` (§4.3, §5.6) |
+| Eine gebundene Leistungsanzeige kollidiert mit `Anim::Fill` | `Smooth`-Eigenschaft: die Bibliothek glättet intern; eine gebundene Bar lehnt `Anim::Fill` ab (§5.6) |
 | Die Gleiteinheit und der Startpunkt sind undefiniert | Logische Canvas-Pixel; `slide_in` Vom Rand des Ansichtsfensters hineingleiten (§9.2) |
 | Animation blockiert den Eingabebereich | `Slide` blockiert das gesamte Dialogfeld; `Reveal` blockiert nicht (§9.2) |
 | Buchstabentasten dringen ein, wenn die Modalbox geöffnet wird | `Modal` verbraucht alle Schlüssel und Texte; `Page` verbraucht nur Navigationstasten (§8.6) |
@@ -1072,7 +1072,7 @@ Wie v2 §14 und in Schritt 0 hinzugefügt: Schreiben Sie zuerst die Testvorricht
 | `DialogClosed` Werte-Snapshot-Bereich | Alle benannten Knoten im Dialogbaum, einschließlich ausgeblendeter und deaktivierter Knoten, einschließlich `List.Selected` (§6.3) |
 | Der Besetztstatus und `EscapePolicy` können nach Drücken von | nicht geändert werden Busy-Box-Modus; beim Pushen behoben, Änderungen müssen erneut gepusht werden (§6.2) |
 | `Gui` Thread | Wird nur im UI-Thread verwendet; simuliert Thread über Host-Kanal (§2.1) |
-| `Edit.Text` 由代码设置是否发 `TextChanged` | gesendet werden soll Nicht gesendet; es werden nur Benutzereingaben gesendet (§8.3) |
+| `Edit.Text` legt fest, ob Code `TextChanged` auslöst | Nicht gesendet; nur Benutzereingaben werden gesendet (§8.3) |
 | Position des Eingabeaufforderungsfelds am Cursor | Zeiger unten rechts 12×16, umdrehen und festklemmen (§4.4) |
 | Dem Layout fehlen die Endbearbeitungsoberfläche und die Grundlinie | `end_edit(side, save)`; `load_layout` Modulbasislinie aufzeichnen (§2.1, §11.6) |
 | `Tabs`, `Radar`, `Panel` Zuordnung | `Panel`→`Panel`; `Radar`→`External`; `Tabs`→`Row` Vier Schaltflächen hinzufügen (§11.1) |
@@ -1080,7 +1080,7 @@ Wie v2 §14 und in Schritt 0 hinzugefügt: Schreiben Sie zuerst die Testvorricht
 | Anordnung der oberen und unteren Kanten der Seitenleiste | Links und rechts vertikal, oben und unten horizontal (§11.2) |
 | Zeitpunkt des Bild-Uploads | `preload(names, renderer)`; Standardmäßig wird beim ersten Zeichnen hochgeladen (§12.2) |
 | Mittleres Texturformat | Identisch mit Rendering-Format (§12.3) |
-| Alle Frame-Daten des Radar-Viewport-Frames | `Prop::Rect` 传给 `CustomDraw`（§12.6） |
+| Alle Frame-Daten des Radar-Viewport-Frames | `Prop::Rect` wird an `CustomDraw` übergeben (§12.6) |
 | `ExternalPointer.local` Koordinatenraum | Texturpixelkoordinaten (§12.5) |
 | `OverrideChange.section` Format | Vollständiger Abschnittsname `Mine.Side` (§11.7) |
 | Die Definitionsorte von `ActivateOn`, `FontRole`, `Fit` | definiert in §8.2, §12.4 bzw. §12.2 |

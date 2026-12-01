@@ -13,7 +13,7 @@ lang: zh-CN
 启动处理程序遵循已安装的 Ares `SW_HunterSeeker::Activate` (`0x10072850`) 及其构建回调 (`0x10072190`)。配置保留在排序的规则处理器中；生成的单位使用现有的建造、放置、任务、目标和清理所有者。
 
 - `HunterSeeker.Type` 命名现有的 VehicleType。未设置/空值使用触发端的 `HunterSeeker` 指针。未知的标量名称保留较早的值；读者不会分配缺失的类型。
-- `HunterSeeker.Buildings` 命名现有的 BuildingType。空列表使用`[SpecialWeapons] HSBuilding`。建筑物按照房屋保留的建筑顺序进行参观。 `SW.MaxCount` 默认为 1，并计算成功的展示位置；负值会消除该计数限制。失败的构造函数将被丢弃。
+- `HunterSeeker.Buildings` 命名现有的 BuildingType。空列表使用`[SpecialWeapons] HSBuilding`。建筑物按照阵营保留的建筑顺序进行参观。 `SW.MaxCount` 默认为 1，并计算成功的展示位置；负值会消除该计数限制。失败的构造函数将被丢弃。
 - `Action` 被强制设置为“无”。直接点击立即启动，无需目标光标。常见的自动瞄准模式是HunterSeeker；手动/自动策略、充电和演示使用共享的超级武器所有者。
 - 每个生成的单位都保留其发射室和超级武器身份，以用于目标捕获和保存。飞行机使用共享目标设置器和场景 RNG 获取初始合格目标；其他Locomotor的获取方法仍然是空操作。收割机接收区域警卫，其他人接收攻击。
 - `HunterSeeker.RandomOnly`，公共效果蒙版和`HunterSeeker.Ignore`控制初始目标池。忽略在有序读取中保留并参与模拟配置哈希。
@@ -28,7 +28,7 @@ lang: zh-CN
 其余航班（`Ext/Techno/Hooks.HunterSeeker.cpp`、`sim::hunter_seeker`）：
 
 - 进程（1004D7A0，钩子0x4CCB84，在排队任务检查之前）：猎人放下一个离开游戏场、被铁幕或正在扭曲的技术目标（Assign_Target（NULL）），并且在没有目标的情况下运行着陆回调的重新获取块。
-- 目标更新（1004DA90，钩子 0x4CD9C8，在 UpdateFlightMotion 中）：苍蝇的目的地跟随目标的 GetCoords 上升到单元地板，并且机身和炮塔面向它。未表示隧道中目标的管坐标。
+- 目标更新（1004DA90，钩子 0x4CD9C8，在 UpdateFlightMotion 中）：苍蝇的目的地跟随目标的 GetCoords 上升到单位地板，并且机身和炮塔面向它。未表示隧道中目标的管坐标。
 - 水平步骤（1004DC30，挂钩0x4CF3D0）：在其目的地的`HunterSeeker.DetonateProximity`（否则`[General]`）内，带有技术目标的猎人引爆：目标，然后是猎人，获得武器0的伤害和弹头（ReceiveDamage，IgnoreDefenses），然后C4闪光并在猎人处Apply_area_damage，步骤返回0。 `.DescendProximity` FlightLevel 从类型的飞行高度混合到目标的 Z（至少 10）；再往远处看，它会沿着它的正面向前看 10 个格，然后爬回到更高地面上的飞行高度。面向角度使用引擎的面向坐标内核（`facing16_between`），它可能与 YRpp 的 DirStruct 转换存在一个二进制角度单位的差异。
 - 离开地图（1004E050，钩子 0x4D8D95，PerCellProcess 的退出）：猎人在 UnInit 之前用武器 0 击中其技术目标。
 

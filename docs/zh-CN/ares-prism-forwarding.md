@@ -30,7 +30,7 @@ PrismForwarding.EliteSupportWeapon=     ; same, elite array
 
 ## Ares游戏中的行为
 
-- 发射塔在一次Mission_Attack访问中招募其整个网络，逐步进行，从最近的开始：射程内的每个塔（支持武器的`Range`/`MinimumRange`，其他主武器的`Range`加一个单元），在其ReloadTimer上重新武装，不攻击，建造，出售，耗尽，扭曲，未通电或未操作，属于所列类型和同一家族（或与`ToAllies`结盟）。
+- 发射塔在一次Mission_Attack访问中招募其整个网络，逐步进行，从最近的开始：射程内的每个塔（支持武器的`Range`/`MinimumRange`，其他主武器的`Range`加一个单位），在其ReloadTimer上重新武装，不攻击，建造，出售，耗尽，扭曲，未通电或未操作，属于所列类型和同一家族（或与`ToAllies`结盟）。
 - 链下游的塔首先开始充电，因此每束光束都在射击之前到达。每个光束将其修改器和`DamageAdd`添加到它所馈送的塔中，塔将总和传递下去；发射塔的子弹受到`((sum + 100) * 256) / 100` 和平坦伤害。
 - 支援光束通过支援武器的`ROF=`或`PrismSupportDelay=`重新启动支援者的ReloadTimer（Techno+1FC，弹药重装时钟）；它的武器重新武装计时器未受影响。
 - 被摧毁、出售、分离、断电、耗尽或扭曲的塔会立即离开其网络；被捕获的人会离开它，除非它是 `ToAllies` 支持者，并且其新所有者与该链保持结盟。

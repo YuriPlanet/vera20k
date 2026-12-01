@@ -156,7 +156,7 @@ Ares=yes
 ```
 
 - `[Files]` benennt die INI-Roots und -Kataloge. Seine Präsenz beginnt bei Lagerausfällen; Ausgelassene Schlüssel behalten diese Standardwerte bei, anstatt benutzerdefinierte Hostdateinamen zu erben. Ohne den Abschnitt erbt der Mod die `[ini]` Einstellungen des Hosts.
-- `[Archives]` ersetzt Namen in vorhandenen Startup-Slots und behält deren Befehl und Fallback-Regeln bei. Ausgelassene Schlüssel behalten die Aktiennamen bei. Es wird nicht nach anderen Archiven gesucht.
+- `[Archives]` ersetzt Namen in vorhandenen Startup-Slots und behält deren Befehl und Fallback-Regeln bei. Ausgelassene Schlüssel behalten die Originalnamen bei. Es wird nicht nach anderen Archiven gesucht.
 - `[Extensions] Kratos=yes` lässt diesen Start Kratos spielen, als ob der Mod es geliefert hätte. Wenn der Spieler Kratos auf „Aus“ stellt, lehnt VERA20k den Mod ab und sagt, wie man Kratos wieder einschaltet.
 - `[Extensions] Ares=yes` erfordert, dass Ares vom Start aus liest. Wenn die Ares-Einstellung des Spielers auf „Auto“ eingestellt ist, wird dieser Messwert für diesen Start aktiviert, ohne dass die gespeicherte Einstellung geändert werden muss. Bei Aus lehnt VERA20k den Mod ab und sagt dem Spieler, wie er ihn aktivieren kann. `Ares=no`, die Standardeinstellung, deklariert keine Anforderung; es zwingt Ares nicht dazu, wegzugehen.
 
@@ -243,7 +243,7 @@ Sie sind in den `.mix`-Dateien des Spiels enthalten: `rulesmd.ini` befindet sich
 
 Kopieren Sie diejenigen, die Sie ändern möchten, in den Ordner Ihres Mods.
 
-[ModEnc](https://modenc.renegadeprojects.com/) erklärt, was die Tasten bewirken. Die Aktienauswahl lautet `rulesmd.ini` und `artmd.ini`; Andere Root-Namen benötigen eine Deklaration in `mod.ini`.
+[ModEnc](https://modenc.renegadeprojects.com/) erklärt, was die Tasten bewirken. Die Originalauswahl lautet `rulesmd.ini` und `artmd.ini`; Andere Root-Namen benötigen eine Deklaration in `mod.ini`.
 
 ### Ändern Sie eine Einheit
 

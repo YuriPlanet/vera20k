@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-Phobos 为每个 `[SuperWeaponTypes]` 条目添加了三个可用性键。他们决定一个房子是否可能拥有超级武器——侧边栏授予、冲锋、命令和人工智能自己的使用——而不是它一旦发射就会产生什么效果。
+Phobos 为每个 `[SuperWeaponTypes]` 条目添加了三个可用性键。他们决定一个阵营是否可能拥有超级武器——侧边栏授予、冲锋、命令和人工智能自己的使用——而不是它一旦发射就会产生什么效果。
 
 ```ini
 [SOMESW]                    ; SuperWeaponType
@@ -17,9 +17,9 @@ SW.AuxTechnos=              ; List of TechnoTypes
 SW.NegTechnos=              ; List of TechnoTypes
 ```
 
-- `SW.AuxTechnos` — 房子必须拥有至少一项列出的技术。空列表不添加门。
-- `SW.NegTechnos` — 房子不得拥有任何列出的技术。
-- `SW.TechLevel` — 房子的科技等级必须达到这个值。这是一个简单的最低限度； `-1`并不特别。使用 `SW.AllowPlayer`/`SW.AllowAI` 来限制 AI 玩家使用武器。
+- `SW.AuxTechnos` — 阵营必须拥有至少一项列出的技术。空列表不添加门。
+- `SW.NegTechnos` — 阵营不得拥有任何列出的技术。
+- `SW.TechLevel` — 阵营的科技等级必须达到这个值。这是一个简单的最低限度； `-1`并不特别。使用 `SW.AllowPlayer`/`SW.AllowAI` 来限制 AI 玩家使用武器。
 
 “拥有”是`HouseExt::CountOwnedPresentAndLimboed`：本地活跃计数加上Phobos的独立边缘计数。即使工厂产品已经有了所有者，但仅靠建造是不算数的。进入运输工具或要塞后，已放置的技术仍然有效。 Limbo 跟踪不包括 `Insignificant` 和 `DontScore`；活跃计数器保留自己的本地准入规则，因此当前的`Insignificant=yes`技术可以计数。计数器通过捕获、UnInit 和保存/加载保留签名事件历史记录。
 

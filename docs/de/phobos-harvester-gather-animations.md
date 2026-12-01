@@ -23,7 +23,7 @@ OreGathering.Tiberiums=0           ; integer list, [Tiberiums] indices
 
 `UnitClass_DrawIt_OreGath @ 0x73D223` ersetzt den Zeichenpunkt des Gather-Overlays innerhalb von `UnitClass::DrawIt @ 0x0073CEC0`. Das Overlay erscheint unter den gleichen Toren wie das Standardmodell – ein `Harvester=`-Typ, der Ernteriegel ist angehoben, sein Locomotor bewegt sich jetzt nicht und es gibt keine zeitliche Verzerrung im Flug. Dann:
 
-- die eigene Zelle des Harvesters antwortet `CellClass::GetContainedTiberiumIndex @ 0x00485010`; eine Zelle, die über keine Ressource verfügt, übernimmt die Aktienziehung.
+- die eigene Zelle des Harvesters antwortet `CellClass::GetContainedTiberiumIndex @ 0x00485010`; eine Zelle, die über keine Ressource verfügt, übernimmt die Originalziehung.
 - `OreGathering.Tiberiums=` wird nach diesem Index durchsucht und eine leere Liste bedeutet Slot 0 für jede Ressource;
 - Der Slot wählt das Animationsbild von `OreGathering.Anims=` und die Anzahl von `OreGathering.FramesPerDir=` aus. Der Standardwert ist `OREGATH.SHP` und 15, wenn die entsprechende Liste leer ist.
 - Der Rahmen ist `frames * facingRow + (Foot+0x538 + CurrentFrame) % frames`, die gleiche Zeile und der vorzeichenbehaftete Rest des Originals werden bei `0x0073D1E2..0x0073D273` mit `frames` anstelle des Literals 15 berechnet.
@@ -36,6 +36,6 @@ Die Sammelzeichnung verwendet `anim.pal` und den Sammelpunkt der Einheit ohne `X
 
 ## Residuals
 
-Ein fehlender Parallel-List-Slot oder eine nicht positive Frame-Anzahl behält den oben beschriebenen Stock-Fallback bei; ein erstelltes `CustomPalette=` behält stattdessen `anim.pal`. In diese Fälle gelangen nur benutzerdefinierte Daten.
+Ein fehlender Parallel-List-Slot oder eine nicht positive Frame-Anzahl behält den oben beschriebenen Original-Fallback bei; ein erstelltes `CustomPalette=` behält stattdessen `anim.pal`. In diese Fälle gelangen nur benutzerdefinierte Daten.
 
 Diese Funktion lädt keine Phobos-DLLs und stellt keine vollständige Mod-Kompatibilität her.

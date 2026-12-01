@@ -26,7 +26,7 @@ Die Listen werden nur durch Kommas getrennt (`VectorNames::Tokenize`): Leere Ein
 ## Was es bewirkt
 
 - Die Landschaftsformliste beginnt mit „Archipel“ und die Theaterliste erhält „Wüste nach Schnee“. VERA's Urban folgt ihnen.
-- Das Feld „Städtische Gebiete“ aktiviert städtische Gebiete. „Surprise Me“ wählt die Landschaftsform aus, dann setzt das Theater aus den aufgelisteten Einträgen das Kästchen auf den unteren Teil einer rohen Hauptziehung und zieht dann den Rest, wie es bei „Stock“ der Fall ist.
+- Das Feld „Städtische Gebiete“ aktiviert städtische Gebiete. „Surprise Me“ wählt die Landschaftsform aus, dann setzt das Theater aus den aufgelisteten Einträgen das Kästchen auf den unteren Teil einer rohen Hauptziehung und zieht dann den Rest, wie es bei „Original“ der Fall ist.
 - Wenn die Box eingestellt ist, erhält eine generierte Karte direkt nach dem Zurücksetzen der Region bis zu zehn Versuche in einem Stadtgebiet. Jeder baut einen gepflasterten Bezirk mit 100 bis 2000 Zellen auf, legt Ost-West-Straßen und dann Nord-Süd-Straßen mit Kreuzungen und Mittelstreifen an, platziert neutrale `[Urban] Structures` auf gepflastertem Boden, ein bis fünf neutrale `[Urban]` Infanterie- oder Fahrzeugeinheiten und gepflasterte Plätze.
 - Korrekturen, in jedem Spiel die Ares-Methode lesen, außer im letzten, das jedes Spiel benötigt:
   - Ein niedriges Brückendeck, das länger als breit ist, wird ohne `ValidateLowBridgeDeckArea` platziert.
@@ -64,7 +64,7 @@ Die Listen werden nur durch Kommas getrennt (`VectorNames::Tokenize`): Leere Ein
 
 ## Wo VERA20K es besitzt
 
-- `map/rmg/phases/urban_areas.rs` Ports GameMd's Urban Pass, der Stock Generate niemals aufruft: `0x005A5020` (Fahrer), `0x005A5360` (Flächenwachstum), `0x005A7640` (Grenzen), `0x005A5B50` (Straßen, mit `0x005A6D80`, `0x005A7070`, `0x005A76E0` und `Tile_Is_Median @ 0x00486730`), `0x005A6510` (Strukturen), `0x005A6920` (Fuß), `0x005A78D0` mit `0x005A7B40` (Plätze). Die Override-Bytes von `AreaIsPavedClear @ 0x005A7250` befinden sich in `phases/area.rs`.
+- `map/rmg/phases/urban_areas.rs` Ports GameMd's Urban Pass, der Original Generate niemals aufruft: `0x005A5020` (Fahrer), `0x005A5360` (Flächenwachstum), `0x005A7640` (Grenzen), `0x005A5B50` (Straßen, mit `0x005A6D80`, `0x005A7070`, `0x005A76E0` und `Tile_Is_Median @ 0x00486730`), `0x005A6510` (Strukturen), `0x005A6920` (Fuß), `0x005A78D0` mit `0x005A7B40` (Plätze). Die Override-Bytes von `AreaIsPavedClear @ 0x005A7250` befinden sich in `phases/area.rs`.
 - Der städtische Switch ist `RmgOptions::urban_areas` und wird als `UrbanAreas=` (ein VERA-Schlüssel) in den Seed geschrieben, sodass die Startregeneration und jeder Netzwerk-Peer dieselbe Karte generieren. Ein Seed ohne Schlüssel benötigt `GenerateUrbanAreas=`.
 - Städtische Gebäude, Infanterie und Fahrzeuge werden nach den Brückenhütten und Technikgebäuden als neutrale Einheiten ausgegeben; jeder Konstruktor ist eine `RmgConstructionPhase::UrbanAreas` Trace-Zeile, die als ein Szenario-Wort wiedergegeben wird. Sie folgen VERAs eigenen Städten (`phases/urban.rs`, `VeraUrban=`), einer separaten Erweiterung, die möglicherweise auf derselben Karte läuft.
 - `rules/native_processing.rs` `registers_urban_type` beantwortet die Typsuche; `rmg/tech_catalog.rs` `resolve_ares_urban` löst die Listen auf, mit Fußabdrücken von Kunstwerken `Foundation=` wie den Technikgebäuden.

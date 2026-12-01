@@ -38,13 +38,13 @@ ShowPowerPlantEnhancerRange=false
 
 - `rules/object_type.rs`：每个类型的密钥，用Phobos的阅读器读取（`Valueable<Leptons>`到`ReadDouble`，`Nullable<float>`用于`Factor`，其`<default>`和`none`将其重置为0）。
 - `rules/phobos_power_plant_enhancer.rs`：`[AudioVisual]` 开关。
-- `sim/power_system.rs`：众议院权力评估中的`enhanced_power`和`scaled_power_plant_output`； `util/native_x87.rs` 的`object_planar_distance` 是共享的`0x5F6440` 算术。
+- `sim/power_system.rs`：阵营权力评估中的`enhanced_power`和`scaled_power_plant_output`； `util/native_x87.rs` 的`object_planar_distance` 是共享的`0x5F6440` 算术。
 - `app/presentation/radial_indicators.rs`：放置环； `app/persistence/phobos_settings.rs` 读取客户端开关。
 
 ## 残差
 
-- 增强器适用于房屋的建筑顺序，而不是Phobos的列表顺序（脱离困境和捕获顺序）。只是不同增强剂类型的因子的浮动乘积可以不同地舍入。
+- 增强器适用于阵营的建筑顺序，而不是Phobos的列表顺序（脱离困境和捕获顺序）。只是不同增强剂类型的因子的浮动乘积可以不同地舍入。
 - Phobos 的 `BuildingClass_GetRadialIndicatorRange_Extras` (`0x45670D`) 为选定的增强器提供了自己的射程环，但未移植。
 - `[AudioVisual] ShowPowerPlantEnhancerRange=` 是从每个场景的规则中读取的。 Phobos 与其他 `RulesExt` 标量（`LoadBeforeTypeData`、`0x679A15`）一起读取它，这些标量比场景寿命更长，因此只有早期地图集才会携带该值。
-- 放置环是在增强器的 `GetCoords` 高度而不是单元底板高度 (`0x578080`) 处绘制的；两人同意在平坦的地基上建造一座建筑。
+- 放置环是在增强器的 `GetCoords` 高度而不是单位底板高度 (`0x578080`) 处绘制的；两人同意在平坦的地基上建造一座建筑。
 - 凭借`PowerPlant.DamageFactor=1`，VERA20K 保留了输出和健康状况的 x87 产品，这会砍掉。 Phobos 是用 `/arch:SSE2` 构建的，因此其产品四舍五入到最接近的值：在某些健康值下，受损植物提供的能量比 Phobos 少 1 个。 Phobos 通过二进制 32 产品传递的 2^24 及更多输出也没有建模。

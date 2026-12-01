@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Jeder Build führt diese Kette aus, wenn das Spiel Ares ([Ares](ares.md)) spielt. Andere Spiele verwenden keinen seiner Schlüssel und behalten das Stock-Grinding bei, das reine Gebäude-SELL-Event, Stock-ProduceCash und die Stock-Secret-Lab-Ziehung allein.
+Jeder Build führt diese Kette aus, wenn das Spiel Ares ([Ares](ares.md)) spielt. Andere Spiele verwenden keinen seiner Schlüssel und behalten das Original-Grinding bei, das reine Gebäude-SELL-Event, Original-ProduceCash und die Original-Secret-Lab-Ziehung allein.
 
 ## Reverse Engineering
 
@@ -40,7 +40,7 @@ Der Place-Hook (`0x445F80` / `100100B0`, am Eintrag von `Simulation::grand_openi
 - Die Optionen sind `SecretLab.PossibleBoons` (NullableVector, `1000EA30`, `<default>` setzt es zurück), wenn sie festgelegt sind, andernfalls `[General]` SecretInfantry, SecretUnits und SecretBuildings in dieser Befehl; AddToOptions (`10011340`) behält einen Typ bei, dessen `SecretLab.RequiredHouses` (Standard alle) und `SecretLab.ForbiddenHouses` (Standard keine) das Länderbit des Besitzers (ReadHouseTypesList `0x4750D0`) hat und dessen Anforderungen erfüllt (`10021FF0`, `production::requirements_met`, die Qualifikation, nach der `can_build` fragt) verboten oder unvollständig ist: ein Typ, dessen Anforderungen der Besitzer erfüllt (Vollständig; Voraussetzungen werden nicht abgefragt) oder ein rückentwickeltes, überschriebenes oder von einem Labor gewährtes (auch dieses) scheidet aus.
 - Ein Szenario `RandomRanged(0, n - 1)` wählt Gebäude+6F4 und setzt `+0x50` (keine Auslosung für eine Option; keine und das Labor bleibt für keine Option geöffnet).
 
-Die Stock-Startup-Ziehung (`68C050`, Post_Map_Init) ist nicht gebunden und überschreibt immer noch den Segen jedes Labors; Ares' Buf_General legt die benötigte Anzahl fest. Auf Retail-Karten würfeln daher die neutralen (passiven) Labore, wenn sie zum ersten Mal erobert werden, und zwar von den Typen, die der Entführer noch nicht bauen kann.
+Die Original-Startup-Ziehung (`68C050`, Post_Map_Init) ist nicht gebunden und überschreibt immer noch den Segen jedes Labors; Ares' Buf_General legt die benötigte Anzahl fest. Auf Retail-Karten würfeln daher die neutralen (passiven) Labore, wenn sie zum ersten Mal erobert werden, und zwar von den Typen, die der Entführer noch nicht bauen kann.
 
 ## Haken und Reste
 

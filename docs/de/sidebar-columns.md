@@ -15,15 +15,15 @@ Legen Sie es unter **Optionen → Benutzeroberfläche → Seitenleisten-Spalten*
 | Wert | Spalten |
 |---|---|
 | `2` (Standard) | Gamemds eigenes Layout: 60x48 Cameos, 63 Pixel voneinander entfernt (64 auf dem sowjetischen Tisch). |
-| `3` | 39x31 Cameo-Auftritte mit einem Abstand von 42 Pixeln. |
+| `3` | 39x31 Cameos mit einem Abstand von 42 Pixeln. |
 | `4` | 28x23 Cameos mit einem Abstand von 31,5 Pixeln. |
-| `5` | 22x18 Cameo-Auftritte im Abstand von 25 Pixeln. |
+| `5` | 22x18 Cameos im Abstand von 25 Pixeln. |
 
 Ein Wert, den dieser Build nicht kennt, lautet `2`, sodass eine handbearbeitete Datei die Liste niemals in einem Layout neu zeichnet, das der Build nicht messen kann.
 
 ## Wie die Zellen die Breite teilen
 
-Die beiden ursprünglichen Spalten behalten die Spanne, die sie einnehmen – `2 * ColumnWidth`, 126 Pixel in der zugehörigen Tabelle – und jede weitere Spalte nimmt den gleichen Anteil davon ein. Jeder Cameo-Auftritt und seine Reihe werden um den gleichen Faktor verkleinert, sodass das Raster die Proportionen des Originals beibehält und innerhalb der Breite der Seitenleiste bleibt. Die Seitenleiste, das Schlachtfeld, das Radar und der Befehlsleiste bewegen sich nicht.
+Die beiden ursprünglichen Spalten behalten die Spanne, die sie einnehmen – `2 * ColumnWidth`, 126 Pixel in der zugehörigen Tabelle – und jede weitere Spalte nimmt den gleichen Anteil davon ein. Jeder Cameo und seine Reihe werden um den gleichen Faktor verkleinert, sodass das Raster die Proportionen des Originals beibehält und innerhalb der Breite der Seitenleiste bleibt. Die Seitenleiste, das Schlachtfeld, das Radar und der Befehlsleiste bewegen sich nicht.
 
 Bei einer Höhe von 1080 Pixeln enthält der Streifen dann etwa 25, 35 und 45 Zeilen für drei, vier und fünf Spalten, sodass ein Bildschirm ungefähr 75, 140 und 225 Einträge anstelle der ursprünglichen 32 anzeigt. Die Bildlauftasten, die Kapazität und das Rad folgen dem neuen Raster, da sie bereits `rows * columns` zählen.
 

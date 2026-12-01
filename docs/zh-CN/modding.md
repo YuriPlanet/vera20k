@@ -22,7 +22,7 @@ VERA20k 是一个新的游戏引擎，可以读取与《红色警戒 2：尤里�
 | 玩家颜色 | 8 | 30，mod 可以[list its own](skirmish-colors.md) |
 | 在线玩 | 与原版游戏 | 仅限其他 VERA20k 玩家 |
 
-武器和守卫的范围可以覆盖整个地图。 VERA20k 限制单个规则条目可以一次创建的对象数量。 `Cluster`、`ShrapnelCount`（数量级）和碎片数量限制为 256，`SpawnsNumber` 限制为 128。游戏将 `CrateMinimum` 和 `CrateMaximum` 限制为 512，`[AI] AIBaseSpacing` 限制为 −16 到 16 个单元。
+武器和守卫的范围可以覆盖整个地图。 VERA20k 限制单个规则条目可以一次创建的对象数量。 `Cluster`、`ShrapnelCount`（数量级）和碎片数量限制为 256，`SpawnsNumber` 限制为 128。游戏将 `CrateMinimum` 和 `CrateMaximum` 限制为 512，`[AI] AIBaseSpacing` 限制为 −16 到 16 个单位。
 
 ## 你能做什么和不能做什么
 

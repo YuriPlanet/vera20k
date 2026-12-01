@@ -17,7 +17,7 @@ lang: zh-CN
 此贡献改编了作者早期的 ra2-mono 作品，并根据 VERA 的 GPLv3 提交，没有单独的许可声明。尤其：
 
 - `AIScriptActionWiring.cs::QueryTeamSuperweaponProgress`提供action-56建筑物特定分支：使用建筑物属性选择器，而不是一般的可见/武装采石场扫描，并保留确切的建筑物目标。
-- `TryResolveTeamSuperweaponSource` 提供所选成员的众议院权威和来源观察。 `GameLogicManager.TriggerTargetCells.cs` 提供目标之前的就绪状态和源/目标对边界。
+- `TryResolveTeamSuperweaponSource` 提供所选成员的阵营权威和来源观察。 `GameLogicManager.TriggerTargetCells.cs` 提供目标之前的就绪状态和源/目标对边界。
 - `GameLogicManagerTriggerSuperweaponTests.cs::AiTeamChronosphereBuildingsAction_UsesOriginalBuildingSelectorAndPrimaryHouseLedger` 提供团队所有者、领导者所有者和另一个敌人不同的回归，并且只应选择领导者的当前敌人。
 
 原始助手是`0x006EFE60` 处的`TeamClass` 行动56，在`0x006E9DAE` 处调度。它选择一个领导者，检查类型 3 和类型 4 的最后一个超级，检查准备情况/功率，调用 `Find_Best_Target_Building @ 0x006EEBD0`，通过 `HouseClass::Fire_SW @ 0x004FAE50` 启动两个阶段，指定确切的建筑物作为任务目标并完成。当源几乎准备就绪时，它会等待；没有合格的目标、缺少类型或尚未准备就绪的源在没有启动的情况下完成。
@@ -26,7 +26,7 @@ VERA 重用其现有的领导者查询、House-owned Supers、建筑选择器、
 
 ## 兼容边界
 
-- 共享建筑搜索保留了其房屋/敌人/联盟/被动规则、距离/威胁评分和施工顺序平局处理。它不会为动作 56 添加武器或雾门。
+- 共享建筑搜索保留了其阵营/敌人/联盟/被动规则、距离/威胁评分和施工顺序平局处理。它不会为动作 56 添加武器或雾门。
 - Fire_SW 的原生类型值/列表索引耦合和现有的超级就绪/超时空限制仍然适用。特别是，当前的货币所有者拒绝在两阶段超时空传送层类型上使用非零`Money.Amount`；此操作不会绕过该策略。
 - 失踪的团队中心在没有开火的情况下完成，而不是重现原始的空对象错误，如 VERA 现有的动作 57 中那样。
 - 编写的 Rust 回归练习生产读取器、VM 调度、目标选择、充电和 Fire_SW。它们不是原生执行的黄金游戏、原版活动游戏测试或Ares模组中的游戏测试。

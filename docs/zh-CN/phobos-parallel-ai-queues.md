@@ -23,7 +23,7 @@ ForbidParallelAIQueues.Building=no ; boolean
 ForbidParallelAIQueues=false       ; boolean
 ```
 
-除非 `AllowParallelAIQueues=no`，否则这些标签适用：Phobos 默认门为 yes，而 Ares 将 `no` 记录为停止 AI 克隆的开关。大门打开后，该类别的第一座工厂建筑占据了房屋的位置。当该类别的 `ForbidParallelAIQueues.<Category>` 设置时，或者当房屋当前对该类别的选择 (`Producing*TypeIndex`) 具有 `ForbidParallelAIQueues=yes` 时，同一类别的第二个建筑物不会启动自己的构建。离开工厂的部队、步兵或飞机，或放弃禁止的类别/类型，都会释放该插槽，拆除容纳该插槽的建筑物（出售、摧毁或取消部署、闲置或闲置）也是如此。放置的结构保留了建筑物槽位：建筑物出口的钩子（0x44531F）永远不会到达，因为出口在开始时将房屋的建筑物选择设置为-1（0x444F3F），然后在钩子（0x44531B）之前进行比较失败。
+除非 `AllowParallelAIQueues=no`，否则这些标签适用：Phobos 默认门为 yes，而 Ares 将 `no` 记录为停止 AI 克隆的开关。大门打开后，该类别的第一座工厂建筑占据了阵营的位置。当该类别的 `ForbidParallelAIQueues.<Category>` 设置时，或者当阵营当前对该类别的选择 (`Producing*TypeIndex`) 具有 `ForbidParallelAIQueues=yes` 时，同一类别的第二个建筑物不会启动自己的构建。离开工厂的部队、步兵或飞机，或放弃禁止的类别/类型，都会释放该插槽，拆除容纳该插槽的建筑物（出售、摧毁或取消部署、闲置或闲置）也是如此。放置的结构保留了建筑物槽位：建筑物出口的钩子（0x44531F）永远不会到达，因为出口在开始时将阵营的建筑物选择设置为-1（0x444F3F），然后在钩子（0x44531B）之前进行比较失败。
 
 源：`RulesExt` 读入 `src/Ext/Rules/Body.cpp`，TechnoType 读入 `src/Ext/TechnoType/Body.cpp`、`src/Ext/Building/Hooks.Production.cpp` (0x4401BB、0x4502F4、0x4CA07A、0x444119、0x444131、0x443CCA、0x44531F) 和 `HouseExt::OnDetach` `src/Ext/House/Body.cpp`，`AnnounceInvalidPointer` 钩子（0x7258D0，`src/Phobos.Ext.cpp`）到达已移除的建筑物。
 
@@ -33,7 +33,7 @@ ForbidParallelAIQueues=false       ; boolean
 - `rules/phobos_switch.rs` — Phobos是否演奏 (`RuleSet::phobos`)，`RuleSet::parallel_ai_queues_act` 会为下面的每个钩子添加到Ares的大门。
 - `rules/ruleset.rs` — 投影和配置哈希。
 - `rules/object_type.rs` — 每个类型`ForbidParallelAIQueues=`。
-- `sim/ai_base_building.rs` — 每个类别的每个房屋工厂槽位，`AllowParallelAIQueues=no` 下的 Ares 串行队列也使用它 ([ares-building-house-hooks.md](ares-building-house-hooks.md))；大门只允许两人中的一个参与游戏。
+- `sim/ai_base_building.rs` — 每个类别的每个阵营工厂槽位，`AllowParallelAIQueues=no` 下的 Ares 串行队列也使用它 ([ares-building-house-hooks.md](ares-building-house-hooks.md))；大门只允许两人中的一个参与游戏。
 - `sim/production/factory_ai.rs` — 起始门。
 - `sim/production/production_queue.rs` — 在 FreeRadio 和放置重试之前，单位/步兵/飞机退出前奏发布。
 - `sim/production/factory_lifecycle.rs` — 放弃版本。

@@ -118,7 +118,7 @@ asset ini-roots --ra2-dir <game directory> --mod-dir <mod directory>
 asset ini-get TEST Voxel --domain art --reader bool --default false --ra2-dir <game directory> --mod-dir <mod directory>
 ```
 
-`--mod-dir` 读取该文件夹的`mod.ini`，覆盖其文件并应用其扩展要求。它不使用桌面的选定模式。如果没有它，INI 命令将使用主机的`[ini]` 设置，除非`--ini-profile yr|auto|custom` 将它们作为一个单元替换。 CLI 自定义配置文件必须同时提供`--rules-ini`、`--art-ini` 和`--ai-ini`。
+`--mod-dir` 读取该文件夹的`mod.ini`，覆盖其文件并应用其扩展要求。它不使用桌面的选定模式。如果没有它，INI 命令将使用主机的`[ini]` 设置，除非`--ini-profile yr|auto|custom` 将它们作为一个单位替换。 CLI 自定义配置文件必须同时提供`--rules-ini`、`--art-ini` 和`--ai-ini`。
 
 `ini-roots --all-mixes` 仍然是一个明确的工具，仅更广泛的搜索，而不是游戏的安装策略。源名称和哈希描述了消耗的输入；它们不与整个模组建立兼容性。
 

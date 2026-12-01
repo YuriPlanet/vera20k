@@ -45,7 +45,7 @@ Text.Ready=TXT_RELEASE
 - `Money.DrainAmount` / `Money.DrainDelay` 在排水运行时进行交易，其计时器上剩余的每个 `DrainDelay` 帧；无法承受的金额结束了流失（`0x100358A0`）。人类 House 在每个客户上听到 `EVA.InsufficientFunds` 并看到 `Message.InsufficientFunds`。
 - `SW.Unstoppable` 拒绝侧边栏点击排水类型 (`0x10034DA0`)。
 - `SW.AlwaysGranted` 授予可用类型，无需提供者构建 (`0x10038F10`)；可用性门仍然适用。低权力下的拨款仅保留 `IsPowered=yes` 类型。
-- 众议院超级遍历是Ares的（钩`0x50AF10`，`0x10039450`）：供应商仅在线为其超级提供动力，而不是在EMP和操作下，并且仅在未变形且未建造或出售时对其收费（`0x10038F10`）。 `IsPowered=yes` 类型在没有供电或低功率的情况下持有，任何其他类型在没有充电的情况下持有，原版遍历永远不会持有。
+- 阵营超级遍历是Ares的（钩`0x50AF10`，`0x10039450`）：供应商仅在线为其超级提供动力，而不是在EMP和操作下，并且仅在未变形且未建造或出售时对其收费（`0x10038F10`）。 `IsPowered=yes` 类型在没有供电或低功率的情况下持有，任何其他类型在没有充电的情况下持有，原版遍历永远不会持有。
 - `SW.CreateRadarEvent` 将 13 型雷达事件添加到新型发射中 (`0x10032ED0`)。
 - `SW.Group` 选择 Ares 的脚本操作 55 触发的类型 (`0x10039EF0`)：其组等于参数的第一个 `SW.AITargeting=IronCurtain` 类型。
 - `EVA.Impatient` 在无法发射的图标压机上播放； `EVA.SelectTarget` 取代了原版目标线。
@@ -55,7 +55,7 @@ Text.Ready=TXT_RELEASE
 
 ## 电池、保护和 SonarPulse
 
-`Type=Battery` 是没有目标的充能消耗电源（`Action=None` 和`UseChargeDrain` 是强制的）。在排水时，其房屋将`Battery.Power`视为辅助电源，其`Battery.KeepOnline`建筑类型在没有电源的情况下工作，其`Battery.Overpower`类型被压倒；任何有源电池都可以使雷达建筑物以低功耗运行。点击关闭、排水管耗尽、暂停或丢失都会使其失效。
+`Type=Battery` 是没有目标的充能消耗电源（`Action=None` 和`UseChargeDrain` 是强制的）。在排水时，其阵营将`Battery.Power`视为辅助电源，其`Battery.KeepOnline`建筑类型在没有电源的情况下工作，其`Battery.Overpower`类型被压倒；任何有源电池都可以使雷达建筑物以低功耗运行。点击关闭、排水管耗尽、暂停或丢失都会使其失效。
 
 `Type=Protect` 是一个铁幕，有自己的持续时间、`SW.Range` 矩形或半径（默认 3x3）、`SW.AffectsHouse`/`SW.AffectsTarget` 滤镜、类型的 `StartSound=`、`SpecialSound=` 淡入淡出 (`Protect.PlayFadeSoundTime`) 以及可选的 `Protect.PowerOutage` 其所有者的遮光。
 

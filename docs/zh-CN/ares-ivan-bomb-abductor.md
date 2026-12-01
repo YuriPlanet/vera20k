@@ -47,7 +47,7 @@ Passengers.BySize=yes            ; the hold counts Size= (abduction only here)
 
 ## Ares游戏中的伊万炸弹
 
-`PlantBomb` (Ares.dll 10055AE0) 会记住其炸弹上放置的武器，并且每个炸弹钩都会读取该武器的密钥而不是规则的密钥。任何 Techno 植物 (0x438E86)，以及目标单元 `(int)CellSpread` 环内每个 Techno 上的 `CellSpread` 0.5 或更多植物的弹头，但种植者 (10056AF0) 除外。Ares还更改了每种炸弹的三个原版规则：建筑物在被捕获时保留其炸弹（0x448277 在拆除后恢复），部署 MCV 或取消部署建筑物将其炸弹交给它原来的样子（10045A80），隐形播种机保留其炸弹的信用（0x725961）。飞机在第十六帧检查（0x6FA4C6）上保留非法目标。
+`PlantBomb` (Ares.dll 10055AE0) 会记住其炸弹上放置的武器，并且每个炸弹钩都会读取该武器的密钥而不是规则的密钥。任何 Techno 植物 (0x438E86)，以及目标单位 `(int)CellSpread` 环内每个 Techno 上的 `CellSpread` 0.5 或更多植物的弹头，但种植者 (10056AF0) 除外。Ares还更改了每种炸弹的三个原版规则：建筑物在被捕获时保留其炸弹（0x448277 在拆除后恢复），部署 MCV 或取消部署建筑物将其炸弹交给它原来的样子（10045A80），隐形播种机保留其炸弹的信用（0x725961）。飞机在第十六帧检查（0x6FA4C6）上保留非法目标。
 
 玩家在其自身上方的单独选定载体上的引爆是 gamemd 的 ([dormant-stock-rules.md](dormant-stock-rules.md#detonating-a-bomb-on-a-click))； Ares 在 What_Action 的入口处询问它（IvanBombsA 10056D30，钩子 0x6FFEC0），所以狂暴或扭曲的载体也会回答它，跳过原版梯级（IvanBombsB 10056D70，钩子 0x6FFF9E），并且`TechnoExt::CanDetonateAttachedBomb`（100433A0）读取种植武器的`IvanBomb.CanDetonate*` 规则键。点击的狂暴和停用拒绝让它通过（0x51F1D8、0x7388EB、0x4D74EC）； VERA 的点击直接发送事件。
 

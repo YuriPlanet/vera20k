@@ -23,7 +23,7 @@ SW.NegTechnos=              ; List of TechnoTypes
 
 „Besessen“ ist `HouseExt::CountOwnedPresentAndLimboed`: die native aktive Anzahl plus die separate Limbo-Anzahl von Phobos. Der Bau allein zählt nicht, auch wenn das Fabrikprodukt bereits einen Eigentümer hat. Ein platzierter Techno zählt auch nach dem Betreten eines Transporters oder einer Garnison noch. Limbo-Tracking schließt `Insignificant` und `DontScore` aus; die aktiven Schalter behalten ihre eigenen lokalen Einlassregeln, so dass ein anwesender `Insignificant=yes` Techno zählen kann. Die Zähler behalten den signierten Ereignisverlauf durch Erfassung, UnInit und Speichern/Laden bei.
 
-## Einheimische Identität
+## Native Identität
 
 `SWTypeExt::IsAvailable` (`src/Ext/SWType/SWHelpers.cpp`) ist die gesamte Kette, in dieser Befehl:
 
@@ -38,7 +38,7 @@ Phobos installiert es über Ares' `SuperWeaponTypeClass::IsAvailable` (`src/Misc
 
 - `rules/native_processing.rs` liest die drei Schlüssel im gleichen geordneten Per-Pass-Körper wie die Ares-Schlüssel, sodass eine spätere INI-Ebene, die die Superwaffe erneut benennt, ihre Listen ersetzt und die Ebene beibehält, wenn der Schlüssel fehlt.
 - `rules/ruleset.rs` projiziert ein `PhobosSuperWeaponAvailability` pro registrierter Definition, gehasht unter `phobos-super-availability-v1` – die Projektion deckt Typen ab, deren Effektkörper VERA20K noch nicht implementiert.
-- `sim/superweapon/mod.rs::super_weapon_available` ist der einzelne Verbraucher. Es wendet zuerst den TechLevel-Test und zuletzt die Techno-Listen rund um die Aktien- (oder Ares-)Tore an, und sowohl der Grant Pass als auch die KI teilen ihn.
+- `sim/superweapon/mod.rs::super_weapon_available` ist der einzelne Verbraucher. Es wendet zuerst den TechLevel-Test und zuletzt die Techno-Listen rund um die Original- (oder Ares-)Tore an, und sowohl der Grant Pass als auch die KI teilen ihn.
 - `sim/house_tracking/phobos.rs` besitzt die Limbo-Zähler und den Platzierungsverlauf. Die Unlimbo-, Limbo-, Capture- und UnInit-Hooks des Lebenszyklus aktualisieren sie; Karte lädt Samen vorhandener Limbo-Fußobjekte nach den verfassten Lesern. Sowohl die Zähler als auch der Platzierungsverlauf werden gespeichert und gehasht.
 
 Ein Build ohne diese Funktion liest keinen der Schlüssel und behält das Standard-`AuxBuilding`-Gate bei.

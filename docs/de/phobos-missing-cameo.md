@@ -15,7 +15,7 @@ Erstellen Sie mit `--features phobos`, um den Platzhalter zu ersetzen, den die S
 MissingCameo=XXICON.SHP       ; filename, including the .shp or .pcx extension
 ```
 
-Der Standardwert ist der Bestand `XXICON.SHP`, den das Spiel für einen Typ lädt, dessen eigener Cameo-Auftritt nicht geladen wird. `none` oder `<none>` löscht den Namen, wodurch die Bestandsdatei verbleibt. Die beiden Haken von Phobos entscheiden dann anhand des kleingeschriebenen Namens:
+Der Standardwert ist der Bestand `XXICON.SHP`, den das Spiel für einen Typ lädt, dessen eigener Cameo nicht geladen wird. `none` oder `<none>` löscht den Namen, wodurch die Bestandsdatei verbleibt. Die beiden Haken von Phobos entscheiden dann anhand des kleingeschriebenen Namens:
 
 | Name | Pfad |
 | --- | --- |

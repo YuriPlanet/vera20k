@@ -24,7 +24,7 @@ Der Palettenspeicher wächst über die frühere feste 256-Zeilen-Zuordnung hinau
 
 Das wgpu27-Ressourcenmodell bindet konkrete Texturansichten über ein [BindGroup](https://docs.rs/wgpu/27.0.1/wgpu/struct.BindGroup.html). Durch das Ersetzen der Zeilentextur werden daher residente Seitenbindungen neu erstellt. Durch das Beibehalten der Zeilennummern allein kann eine alte Bindung nicht auf den neuen Speicher umgeleitet werden. Die ausgewählte Höhe wird durch das tatsächliche Gerät [`max_texture_dimension_2d`](https://docs.rs/wgpu-types/27.0.1/wgpu_types/struct.Limits.html#structfield.max_texture_dimension_2d) begrenzt, nicht durch eine vermutete Adaptergrenze.
 
-## Einheimische Beweise und Grenzen
+## Native Beweise und Grenzen
 
 Die ursprünglichen Befehlsidentitäten, aktiven Aufrufer und Reproduktionsbefehle werden im [binding reference](../../tools/rules_oracle/techno_palette_binding.md) dokumentiert. TechnoType71582B..715852 liest ART Palette mit der Kapazität 0x20 und ruft 717820 auf. Nicht leere Namen der Gruppe von bind6263D0, einschließlich null für eine fehlgeschlagene Datei; bei einem leeren Lesevorgang wird der Gruppenspeicher übersprungen. Palette Loader627590 erstellt kinospezifische Dateinamen. GetRemapColor705D70 liest die Gruppe des tatsächlichen Typs, während DrawSHP705EC7 TerrainPalette Vorrang einräumt.
 

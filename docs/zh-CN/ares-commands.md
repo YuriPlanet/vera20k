@@ -38,7 +38,7 @@ TogglePowerAllowed=yes   ; rulesmd.ini: lets the command arm power mode
 
 ## 不适用
 
-- AIControl 将玩家的房屋交给计算机。 Ares 仅在使用 `-AI-CONTROL` 启动时才注册它，开关 VERA 的启动器没有 ([ares-skipped-hooks.md](ares-skipped-hooks.md)) 的对应项。
+- AIControl 将玩家的阵营交给计算机。 Ares 仅在使用 `-AI-CONTROL` 启动时才注册它，开关 VERA 的启动器没有 ([ares-skipped-hooks.md](ares-skipped-hooks.md)) 的对应项。
 - DumpTypes 和 DumpAIBasePlan 将类型列表和计算机玩家的基本计划写入 Ares 的调试日志； DumpMemory 写入 Windows 小型转储。 VERA 既没有日志也没有转储。
 
 MapSnapshot 在[ares-remaining.md](ares-remaining.md) 中打开。

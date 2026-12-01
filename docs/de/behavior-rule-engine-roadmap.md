@@ -8,15 +8,15 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Dieses Dokument behandelt das Design, die INI-Syntax, die Phobos- und Stock-Trigger-Integration sowie den schrittweisen Implementierungsplan (`Phase 0 – Phase 6`, Schritte `B01–B20`) für die native Verhaltens- und Regel-Engine von VERA20k. Es löst zwei Probleme: Mods können zeitgesteuerte Effekte, Ereignisauslöser, Rekorder und Parameterüberschreibungen über INI-Regeln erstellen und Auslöser-Hosts über einzelne Objekte hinaus auf die Welt, Häuser, Kartenregionen und Objektgruppen erweitern.
+Dieses Dokument behandelt das Design, die INI-Syntax, die Phobos- und Original-Trigger-Integration sowie den schrittweisen Implementierungsplan (`Phase 0 – Phase 6`, Schritte `B01–B20`) für die native Verhaltens- und Regel-Engine von VERA20k. Es löst zwei Probleme: Mods können zeitgesteuerte Effekte, Ereignisauslöser, Rekorder und Parameterüberschreibungen über INI-Regeln erstellen und Auslöser-Hosts über einzelne Objekte hinaus auf die Welt, Häuser, Kartenregionen und Objektgruppen erweitern.
 
-Im aktuellen `main` befindet sich der zugehörige Code an zwei Stellen: Phobos `AttachEffect` befindet sich in den Zeilen [rules/attach_effect.rs](../../src/rules/attach_effect.rs) (`1,644`), in den Zeilen [sim/attach_effect.rs](../../src/sim/attach_effect.rs) (`6,087`) und in den Zeilen [game_entity/attach_effect.rs](../../src/sim/game_entity/attach_effect.rs) (`1,095`), referenziert durch `59`-Dateien in den Produktionsdateien von `src/` (`43`); Aktien- und Ares-Kartenauslöser leben in [trigger_runtime.rs](../../src/sim/trigger_runtime.rs) (`6,508` Zeilen). Regeln und Einschränkungen stammen von [AGENTS.md](../../AGENTS.md), [Networking.md](Networking.md), [wasm.md](wasm.md), [capabilities.md](capabilities.md) und [architecture_guards.rs](../../src/architecture_guards.rs).
+Im aktuellen `main` befindet sich der zugehörige Code an zwei Stellen: Phobos `AttachEffect` befindet sich in den Zeilen [rules/attach_effect.rs](../../src/rules/attach_effect.rs) (`1,644`), in den Zeilen [sim/attach_effect.rs](../../src/sim/attach_effect.rs) (`6,087`) und in den Zeilen [game_entity/attach_effect.rs](../../src/sim/game_entity/attach_effect.rs) (`1,095`), referenziert durch `59`-Dateien in den Produktionsdateien von `src/` (`43`); Original- und Ares-Kartenauslöser leben in [trigger_runtime.rs](../../src/sim/trigger_runtime.rs) (`6,508` Zeilen). Regeln und Einschränkungen stammen von [AGENTS.md](../../AGENTS.md), [Networking.md](Networking.md), [wasm.md](wasm.md), [capabilities.md](capabilities.md) und [architecture_guards.rs](../../src/architecture_guards.rs).
 
 ---
 
 ## 1. Umfang und Modulaufbau
 
-### 1.1 Beziehung zu Stock Play, Phobos und Map Triggers
+### 1.1 Beziehung zu Original Play, Phobos und Map Triggers
 
 1. **In jeden Build kompiliert, durch Daten aktiviert** Der gesamte Engine-Code befindet sich im Standard-Build (einschließlich Release und Wasm) ohne `cfg(feature = "...")` Gating. Während des Ladens von Regeln und Karten zeichnet `RuleSet::vera_behaviors()` auf, ob ein `[VeraBehaviors]`-, `[VeraRules]`- oder `Vera.*=`-Schlüssel vorhanden war (nach [phobos_switch.rs](../../src/rules/phobos_switch.rs) und [ares_switch.rs](../../src/rules/ares_switch.rs)) und berücksichtigt außerdem Regelpakete, die über `MatchSpec` / `RulePolicy` ([Mode Rework Plan](../zh-CN/mode-core-plan.md)) aktiviert wurden. Die drei Standardvoreinstellungen (`stock_campaign`, `stock_multiplayer`, `stock_cooperative`) und Retail-Karten ohne diese Tasten lassen den Schalter ausgeschaltet, Simulationsschleifen überspringen die Engine vollständig, der Speicheraufwand ist Null und `state_hash()` ändert sich nicht.
 2. **Eine Laufzeit für Einheitenverhalten und Phobos `[AttachEffectTypes]`** Ein Regelgrenzen-Compiler `rules::phobos_ae_compiler` übersetzt Phobos `[AttachEffectTypes]`, Einheit `AttachEffect.*` und Waffen-Gating-Schlüssel in die gleichen internen Definitionen. Sobald vorhandene Phobos AE-Tests mit den alten Ergebnissen auf der neuen Engine übereinstimmen, werden die doppelte Laufzeit der `6,087`-Zeile in [sim/attach_effect.rs](../../src/sim/attach_effect.rs) und das AE-`#[cfg(feature = "phobos")]`-Gate entfernt, sodass ein Eigentümer im Repo verbleibt.
@@ -211,7 +211,7 @@ Um zu vermeiden, dass in jedem Frame 20.000 Entitäten gescannt werden, abonnier
 
 ### 2.5 Variablen, Rekorder (`Recorder`) und Operatoren (`Operator`)
 
-* **Variablenspeicher mit fünf Bereichen (`VarScope`)**: adressiert durch `Campaign` (Indizes `0..50` Alias-Aktienszenario-Globals), `Match` (Indizes `0..100` Alias-Aktien-Locals), `House`, `Group` oder `Actor`. Werte (`VarValue`) sind streng typisiert: `Fixed(SimFixed)`, `Int(i64)`, `Bool(bool)`, `Entity(Option<EntityId>)`, `TypeId(InternedId)`, `TypeList(SmallVec<[InternedId; 8]>)` oder `EntityList(SmallVec<[EntityId; 8]>)`, mit festen Größenobergrenzen (z. B. `32` Elemente) und ohne Heap-zugewiesene beliebige Zeichenfolgen.
+* **Variablenspeicher mit fünf Bereichen (`VarScope`)**: adressiert durch `Campaign` (Indizes `0..50` Alias-Originalszenario-Globals), `Match` (Indizes `0..100` Alias-Original-Locals), `House`, `Group` oder `Actor`. Werte (`VarValue`) sind streng typisiert: `Fixed(SimFixed)`, `Int(i64)`, `Bool(bool)`, `Entity(Option<EntityId>)`, `TypeId(InternedId)`, `TypeList(SmallVec<[InternedId; 8]>)` oder `EntityList(SmallVec<[EntityId; 8]>)`, mit festen Größenobergrenzen (z. B. `32` Elemente) und ohne Heap-zugewiesene beliebige Zeichenfolgen.
 * **Bei Bedarf `Recorder`**: Inaktive Einheiten weisen keine Verlaufspuffer zu. Nur wenn eine Entität ein `Recorder` trägt oder historische `OnTakeDamage` Gesamtwerte abonniert, weist `RecorderStore` ein `EntityRecorderSlot` zu. Schadenskarten pro Quelle verwenden begrenztes `BTreeMap<EntityId, SimFixed>` (begrenzt auf `64` Quellen mit deterministischer Räumung). `FlushMode` unterstützt `OnExpire` (liest den Standardwert, bis er geleert wird), `Periodic(frames)` und `Immediate` und überträgt Aktualisierungen beim Schreiben an `RecorderCondition`-Abonnenten.
 * **Typisierte `Operator`-Pipeline**: Das Ändern von INI-Textzeilen zur Laufzeit ist bei Multiplayer-Clients langsam und brüchig. Stattdessen binden sich Operatoren beim Laden an eine stark typisierte Enumeration **`ParamSlot`** (z. B. `EffectParam::CreateUnitTypes`, `EffectParam::ModifyHealthAmount`, `EffectParam::LaunchWeaponRange`, `BehaviorParam::Duration`) mit zwei Richtungen: **`Inbound`** (ändert Effekte, die kurz vor der Landung auf dem Host stehen) und **`Outbound`** (ändert vom Host ausgegebene Effekte). Aktive Operatoren sortieren deterministisch nach `(priority, attach_seq)` und falten `Override | Add | Sub | Mul | ClampMin | ClampMax | AppendList`.
 
@@ -438,7 +438,7 @@ ModifyHealth.Amount=0              ; Base 0 damage; inbound operator adds MyTake
 Warhead=SSAOT
 ```
 
-#### Beispiel 3: Zerstöre zwei Brücken UND betrete eine Zone, um einen Stock-Trigger abzufeuern
+#### Beispiel 3: Zerstöre zwei Brücken UND betrete eine Zone, um einen Original-Trigger abzufeuern
 
 ```ini
 [VeraGroups]
@@ -512,7 +512,7 @@ Paintball.Intensity=0.4
 
 ---
 
-## 5. Phobos, Stock Trigger und Mode-Systemintegration
+## 5. Phobos, Original Trigger und Mode-Systemintegration
 
 ### 5.1 Phobos `[AttachEffectTypes]` in die Unified Runtime kompilieren
 
@@ -537,7 +537,7 @@ Paintball.Intensity=0.4
 
 1. **Gemeinsame Emission von Simulationsereignissen**: Schadens-, Tötungs-, Zelleneintritts-, Produktions-, Gefangennahme- und Superwaffen-Hooks werden einmal in ihrem eigenen Modul emittiert; Welche Engine auch immer aktiviert ist, abonniert sie.
 2. **Gemeinsam genutzte Szenariovariablen**: `VarScope::Campaign(0..50)` und `VarScope::Match(0..100)` werden direkt auf `globals_set` und `locals_set` in [trigger_runtime.rs](../../src/sim/trigger_runtime.rs) abgebildet, sodass neue Regeln die Überwachung von Bestandskennzeichenänderungen über `OnVarChanged` ermöglichen.
-3. **Gegenübereinstimmungen**: `BridgeLegacyTrigger` kann einen Aktienauslöser aktivieren, deaktivieren oder erzwingen, und erweiterte Skriptaktionen können neue Verhaltensweisen oder Effekte auf Entitäten, Häuser oder Regionen anwenden.
+3. **Gegenübereinstimmungen**: `BridgeLegacyTrigger` kann einen Originalauslöser aktivieren, deaktivieren oder erzwingen, und erweiterte Skriptaktionen können neue Verhaltensweisen oder Effekte auf Entitäten, Häuser oder Regionen anwenden.
 
 ### 5.3 Integration mit dem Mode Rework
 
@@ -572,7 +572,7 @@ flowchart LR
 | **Phase 3** | Fünf Hostbereiche, `AllOf` Latch, Variablen mit fünf Bereichen, `Recorder` und typisiert `Operator` | `B10–B12` | `Phase 2` | 1–2 | `World/House/Spatial/Group`, `AllOf+Latch`, bei Bedarf `RecorderStore`, eingegebene `Operator` Pipeline |
 | **Phase 4** | Schreibgeschützt `PresentationEffect`, UI-Projektionen und Tasten-Lockstep-Befehl | `B13–B15` | `Phase 3` | 1 | `Paintball/AttachAnimation/Info/ShowCSF/ShowButton`, `OnSelect` validation, `VERA_BEHAVIOR_BUTTON_OPCODE` |
 | **Phase 5** | Phobos AE-Compiler & doppelte Laufzeit löschen | `B16–B18` | `Phase 4` | 1–2 | `rules::phobos_ae_compiler` passing all Phobos AE tests, removing `sim/attach_effect.rs` and AE feature gates |
-| **Phase 6** | Stock-Trigger-Brücke, Modus-Anschluss und 20k-Verifizierung | `B19–B20` | `Phase 5` | 1 | Dreipunkt-`TriggerRuntime`-Brücke, `MatchSpec`/`RulePolicy`/`ScenarioDirector`-Integration, 20k x 30 `--release` Benchmark, Wasm- und Retail-Prüfungen |
+| **Phase 6** | Original-Trigger-Brücke, Modus-Anschluss und 20k-Verifizierung | `B19–B20` | `Phase 5` | 1 | Dreipunkt-`TriggerRuntime`-Brücke, `MatchSpec`/`RulePolicy`/`ScenarioDirector`-Integration, 20k x 30 `--release` Benchmark, Wasm- und Retail-Prüfungen |
 
 ### Stufenaufschlüsselung
 
@@ -596,7 +596,7 @@ flowchart LR
 | **B16** | Implement `rules::phobos_ae_compiler` covering all 18 `DiscardOn` flags, `ExpireWeapon`, `RevengeWeapon`, `ReflectDamage`, conditional `ArmorMultiplier` anims, and weapon gates. | `rules::phobos_ae_compiler` | `B15` | Behalten Sie die Phobos INI-Fallback-Parsing-Toleranzen bei. | Alle bestehenden Phobos AE-Tests laufen gleichermaßen über die einheitliche Engine. |
 | **B17** | Verweisen Sie alle Kampf- und Entity-Konsumenten auf `BehaviorWorld`; alte `src/sim/attach_effect.rs` (`6,087` Zeilen) löschen und Status in `game_entity/attach_effect.rs` duplizieren. | `sim::behavior_engine`, [world_receiver.rs](../../src/sim/combat/world_receiver.rs) | `B16` | Lassen Sie keine doppelten AE-Laufzeiten im Baum. | Alte Laufzeit gelöscht, [snapshot-layout.rs](../../src/bin/snapshot-layout.rs) besteht, alle AE-Regressionen bleiben grün. |
 | **B18** | `#[cfg(feature = "phobos")]` Gates aus AE-Pfaden entfernen, damit [phobos_switch.rs](../../src/rules/phobos_switch.rs) AE aus INI-Daten in Standard-Builds aktiviert; Update [phobos-attach-effect.md](phobos-attach-effect.md). | [ruleset.rs](../../src/rules/ruleset.rs), [phobos_switch.rs](../../src/rules/phobos_switch.rs) | `B17` | Die Retail-Regeln müssen Phobos AE fernhalten. | Der Standard-Build ohne `--features phobos` übergibt die vollständige AE-Suite; Retail-Tests bleiben davon unberührt. |
-| **B19** | Implementieren Sie die drei Brückenpunkte mit [trigger_runtime.rs](../../src/sim/trigger_runtime.rs) (Ereignisse, `globals_set`/`locals_set`, `BridgeLegacyTrigger`) und verbinden Sie `MatchSpec` / `RulePolicy` und das `ScenarioDirector` Backend. | `sim::behavior_engine::bridge`, [trigger_runtime.rs](../../src/sim/trigger_runtime.rs) | `B18` | Unterbrechen Sie keine bestehenden Retail-Kampagnen und lösen Sie keine Scharmützel aus, die eine Regression auslösen. | Hybrid-Map-Test (Stock Global Fireing New Rule, neue Regel, die Stock Trigger erzwingt) und `ScenarioDirector` Mode-Regeln bestanden. |
+| **B19** | Implementieren Sie die drei Brückenpunkte mit [trigger_runtime.rs](../../src/sim/trigger_runtime.rs) (Ereignisse, `globals_set`/`locals_set`, `BridgeLegacyTrigger`) und verbinden Sie `MatchSpec` / `RulePolicy` und das `ScenarioDirector` Backend. | `sim::behavior_engine::bridge`, [trigger_runtime.rs](../../src/sim/trigger_runtime.rs) | `B18` | Unterbrechen Sie keine bestehenden Retail-Kampagnen und lösen Sie keine Scharmützel aus, die eine Regression auslösen. | Hybrid-Map-Test (Original Global Fireing New Rule, neue Regel, die Original Trigger erzwingt) und `ScenarioDirector` Mode-Regeln bestanden. |
 | **B20** | Zyklus-/Diagnoseprüfungen zu [headless_scenario.rs](../../src/headless_scenario.rs) hinzufügen; Führen Sie 20k x 30 `--release` [sim-bench.rs](../../src/bin/sim-bench.rs), [wasm.yml](../../.github/workflows/wasm.yml) Build-Check und Retail-INI-Suite aus. | Vollständige Integration | `B19` | Keine `SKIPPED` Retail-Schecks oder verpassten Rahmenbudgets. | Alle Metriken und Einschränkungen von Abschnitt 7 sind erfüllt. |
 
 ---

@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-使用`--features phobos`进行构建，以选择`Airstrike=`弹头可以指定的类型，独立于`CanC4=`，并让飞机跟随非建筑目标而不是它所在的单元。
+使用`--features phobos`进行构建，以选择`Airstrike=`弹头可以指定的类型，独立于`CanC4=`，并让飞机跟随非建筑目标而不是它所在的单位。
 
 ```ini
 [SOMETECHNO]                  ; a TechnoType
@@ -39,8 +39,8 @@ AirstrikeTargets=buildings    ; none|infantry|units|buildings|aircraft|all
 - `rules/object_type.rs` — `AllowAirstrike=` 读取及其两个解析助手（光标和武器选择）。
 - `sim/combat/combat_weapon.rs` — 武器选择的手臂 I。
 - `sim/combat/fire_error.rs` — `CanFire` 门。
-- `sim/world/airstrike_aircraft.rs` — 对象与单元的目标。
+- `sim/world/airstrike_aircraft.rs` — 对象与单位的目标。
 - `sim/airstrike.rs` — 指定线的大楼大门。
 - `app/input/context_order.rs` — 光标答案。
 
-攻击本身已经确定了目标 ID；只有飞机自己的攻击目标必须不再是一个单元，并且指定线必须不再需要建筑物。
+攻击本身已经确定了目标 ID；只有飞机自己的攻击目标必须不再是一个单位，并且指定线必须不再需要建筑物。

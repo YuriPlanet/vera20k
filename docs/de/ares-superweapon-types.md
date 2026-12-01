@@ -53,7 +53,7 @@ Der Eiserne Vorhang und der Force Shield behalten ihre Lagerbestände. Die Parad
 
 ## Psychische Enthüllung
 
-Ein Ares `Type=PsychicReveal` verwendet `SW.Range` sowohl für seinen Zielcursor als auch für den Bereich, den er erkundet. Ein einzelner positiver Wert ergibt einen Kreis um das Ziel, und eine Breite und eine positive Höhe ergeben ein Rechteck. `SW.Range=-1` enthüllt die spielbare Karte direkt im Cameo-Auftritt. Ein fehlender Bereich oder `SW.Range=-1,-1` verwendet `[CombatDamage] PsychicRevealRadius`, begrenzt auf 10.
+Ein Ares `Type=PsychicReveal` verwendet `SW.Range` sowohl für seinen Zielcursor als auch für den Bereich, den er erkundet. Ein einzelner positiver Wert ergibt einen Kreis um das Ziel, und eine Breite und eine positive Höhe ergeben ein Rechteck. `SW.Range=-1` enthüllt die spielbare Karte direkt im Cameo. Ein fehlender Bereich oder `SW.Range=-1,-1` verwendet `[CombatDamage] PsychicRevealRadius`, begrenzt auf 10.
 
 ## Chronosphäre
 
@@ -77,7 +77,7 @@ Mit `Mutate.Explosion` (sonst `MutateExplosion=`) ein Flächentreffer von `SW.Da
 
 ## Nicht im Lieferumfang enthalten
 
-Die späteren Neuzündungen des Nuklearblitzes (CurrentNukeType) werden nicht angewendet. Die anderen Aktienumleitungen, `NoCursor`/`Cursor` und die Ares-Triggerereignisse bleiben außerhalb dieses Ports; Teil 2 unten listet auf, was es hinzufügt und was noch ausbleibt.
+Die späteren Neuzündungen des Nuklearblitzes (CurrentNukeType) werden nicht angewendet. Die anderen Originalumleitungen, `NoCursor`/`Cursor` und die Ares-Triggerereignisse bleiben außerhalb dieses Ports; Teil 2 unten listet auf, was es hinzufügt und was noch ausbleibt.
 
 ## Teil 2: Chronoshift bauen, Platz schaffen, Spionageflugzeug
 
@@ -141,14 +141,14 @@ LightningRod.Modifier=0.5
 
 `Type=LightningStorm` geht an den Ares-Handler: Seine Initialisierung setzt `Lightning.ScatterCount` 1, `.DebrisMin`/`.DebrisMax` 2/4, `.RadarOutageAffects` Feinde, die EVA-Linien (`EVA_LightningStormReady`, `EVA_LightningStormCreated`, `EVA_WeatherDeviceReady`) und die Nachrichten (`TXT_LIGHTNING_STORM_APPROACHING` für Start, `TXT_LIGHTNING_STORM` für Aktivieren, `Msg:LightningStormActive` für Abbrechen). Ein Sturm, der tobt oder herunterzählt, verweigert den Start und druckt `Message.Abort` für seinen Besitzer. Ein Start macht den Super zum aktuellen Sturm und startet ihn mit `Lightning.Duration` (sonst `LightningStormDuration=`) nach `SW.Deferment` (sonst `LightningDeferment=`); der gemeinsame Start spricht `EVA.Activated`, gibt aber keine Nachricht aus und löst kein Radarereignis aus.
 
-Während dieser Sturm aktuell ist, folgen Start, Process, CreateCloudBolt und GroundStrike des Aktiensturms den Schlüsseln des Typs, und jeder Zug ist `RandomRanged`:
+Während dieser Sturm aktuell ist, folgen Start, Process, CreateCloudBolt und GroundStrike des Originalsturms den Schlüsseln des Typs, und jeder Zug ist `RandomRanged`:
 
 - Der Countdown druckt `Message.Launch` alle 225 Frames unter `Lightning.PrintText` (sonst `LightningPrintText=`) ohne EVA-Zeile.
 - Der Start schwärzt das Radar aller `Lightning.RadarOutageAffects` Hausnamen, für `Lightning.RadarOutage` (sonst `LightningStormDuration=`) Frames, druckt `Message.Activate`, spielt `SW.ActivationSound` (sonst `StormSound=`) ab und löst unter `SW.CreateRadarEvent` ein Radarereignis aus. Sein `Light.*` färbt das Licht des Sturms.
 - Eine Wolke sammelt sich alle `Lightning.HitDelay` Frames über der Zelle und eine verstreute Wolke alle `Lightning.ScatterDelay` Frames, mit bis zu `Lightning.ScatterCount` Versuchen innerhalb von `SW.Range` (ansonsten ein Quadrat von `LightningCellSpread=`; eine Höhe über 0 begrenzt auch den Abstand). Ein Versuch an einer Zelle, deren Gebäude vom Typ `LightningRod=` ist, oder neben einem in derselben Zelle, trifft diesen Stab, es sei denn, `Lightning.IgnoreLightningRod`; ein Versuch innerhalb von `Lightning.Separation` Zellen einer Wolke schlägt fehl.
 - Wolken sind `Lightning.Clouds` bei `Lightning.CloudHeight` über der Zelle (eine negative Höhe entspricht der halben Bildhöhe des ersten Bolzens). Schläge erfordern `Lightning.Bolts`, `Lightning.Sounds`, `SW.Damage` (mal so viel wie `LightningRod.Modifier` einer getroffenen Rute) und `SW.Warhead`, explodieren mit `Lightning.BoltExplosion` (für diesen Sprengkopf, aus jeder Waffe, während der Sturm aktuell ist) und werfen `Lightning.DebrisMin`..`DebrisMax` Teile von `Lightning.Debris`. Unscharfe Listen greifen auf die `[General]`-Listen zurück.
 
-In einem Ares-Spiel trifft jeder Sturm, auch ein Auslöser, ab der Hälfte seiner Frames und in Listenreihenfolge auf eine Wolke; der Sturm eines Auslösers hält ansonsten die Aktienregeln ein. Ein Nuklearangriff mit einer Dauer unter -1 endet nie.
+In einem Ares-Spiel trifft jeder Sturm, auch ein Auslöser, ab der Hälfte seiner Frames und in Listenreihenfolge auf eine Wolke; der Sturm eines Auslösers hält ansonsten die Originalregeln ein. Ein Nuklearangriff mit einer Dauer unter -1 endet nie.
 
 ### Nach Teil 3 immer noch nicht enthalten
 

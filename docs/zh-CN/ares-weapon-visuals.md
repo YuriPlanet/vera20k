@@ -53,13 +53,13 @@ IsDetachedRailgun=yes            ; railgun line and system on every shot
 
 - 构造函数首先接收启动源，然后接收目标。
 - 当目标停留在射程内时，波会持续跟踪：磁控管向所有者的 InRange 询问发射它的插槽，其他波将武器的 `Range` 与所有者-目标 3D 距离除以 2 的平方根进行比较（原版规则是固定的 2172 个轻子）。光束从该槽的 FLH 引出。
-- 对于每种波类型，带有`AmbientDamage`的武器会在波更新之前损坏先前更新记录的单元；伤害使用发射的武器，而不是所有者当前的主要武器。没有它的武器毫无作用。
-- 每次射击都会产生激光波（`TechnoClass_Fire_OtherWaves 10056E60`，钩子`0x6FF5F5`），取代发射者的波链接。它的构造函数将两个端点推过对方 5%，并记录梁下的细胞一次；它永远不会再更新。每帧都会损坏这些细胞，然后其强度从 160 下降 6，最后降至 32 以下（22 帧）。它被绘制为声波多边形，通过强度或武器的 `Wave.Color`/`Wave.Intensity`（默认 64,0,96 和 0,0,0，原版混合）使红色和蓝色变亮，始终为细节级别 2。
+- 对于每种波类型，带有`AmbientDamage`的武器会在波更新之前损坏先前更新记录的单位；伤害使用发射的武器，而不是所有者当前的主要武器。没有它的武器毫无作用。
+- 每次射击都会产生激光波（`TechnoClass_Fire_OtherWaves 10056E60`，钩子`0x6FF5F5`），取代发射者的波链接。它的构造函数将两个端点推过对方 5%，并记录梁下的单元格一次；它永远不会再更新。每帧都会损坏这些单元格，然后其强度从 160 下降 6，最后降至 32 以下（22 帧）。它被绘制为声波多边形，通过强度或武器的 `Wave.Color`/`Wave.Intensity`（默认 64,0,96 和 0,0,0，原版混合）使红色和蓝色变亮，始终为细节级别 2。
 
 ## VERA20K 拥有它的地方
 
 - `rules/ares_weapon.rs`：按键（WeaponTypeExt构造函数`100548B0`、`LoadFromINIFile 10055520`）； `Bolt.ParticleSystem` 由`rules/native_processing.rs` 中的有序处理器找到。
-- `sim/combat/radiation_beam.rs`：SpawnRadBeam 的 Ares 钩子（`10056010`/`10056080`、gamemd `0x6FD64A`/`0x6FD79C`）；演示解决了房屋颜色（+0x56F9）。
+- `sim/combat/radiation_beam.rs`：SpawnRadBeam 的 Ares 钩子（`10056010`/`10056080`、gamemd `0x6FD64A`/`0x6FD79C`）；演示解决了阵营颜色（+0x56F9）。
 - `sim/combat/electric_bolt.rs`、`render/electric_bolt.rs`：CreateBolt 以及螺栓颜色和粒子挂钩（`10056350`、`100561F0`..`100562C0`）。
 - `sim/combat/world_fire.rs`：分离轨道炮（`1004D0C0`/`1004D0F0`）。
 - `sim/world/mod.rs`、`sim/world/techno_ai.rs`、`sim/wave.rs`：CreateWave (`10055160`)、WaveClass_Update (`100571A0`)、Update_Beam (`10057290`) 和 DamageCell (`10056FA0`)；拥有者的波槽是实体上的TechnoExt+8。

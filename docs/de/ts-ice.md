@@ -47,7 +47,7 @@ Das Installationsprogramm liefert `vera_ice.mix` und `vera_ice_tiles.ini` zusamm
 Im World-Altering Editor mit einem Yuri's Revenge-Profil:
 
 1. Verwenden Sie ein separates Editor-Datenverzeichnis mit Zugriff auf Ihre YR-Dateien. Kopieren Sie [vera_ice.mix](../../Terrain/vera_ice.mix) aus `FileManagerConfig.ini` des Profils in ein Suchverzeichnis. Fügen Sie unter `[MIXFiles]` `N=vera_ice.mix` hinzu und ersetzen Sie `N` durch die nächste nicht verwendete Nummer.
-2. Beginnen Sie mit einer redaktionellen Kopie des Bestands `SNOWMD.INI`. Ersetzen Sie die vier Ice-Einträge im vorhandenen Abschnitt `[General]` durch die Werte in [vera_ice_tiles.ini](../../Terrain/vera_ice_tiles.ini). Hängen Sie die fünf Abschnitte `[TileSet0083]` bis `[TileSet0087]` aus derselben Datei an. Für Stockschnee werden die Kacheln 0–963 verwendet. Der erste hinzugefügte Abschnitt reserviert die Lücke bis 4096.
+2. Beginnen Sie mit einer redaktionellen Kopie des Bestands `SNOWMD.INI`. Ersetzen Sie die vier Ice-Einträge im vorhandenen Abschnitt `[General]` durch die Werte in [vera_ice_tiles.ini](../../Terrain/vera_ice_tiles.ini). Hängen Sie die fünf Abschnitte `[TileSet0083]` bis `[TileSet0087]` aus derselben Datei an. Für Originalschnee werden die Kacheln 0–963 verwendet. Der erste hinzugefügte Abschnitt reserviert die Lücke bis 4096.
 3. Öffnen Sie den Editor erneut und laden Sie eine Schneekarte. Wählen Sie im Kachelbrowser **VERA Ice 1**, **VERA Ice 2**, **VERA Ice 3** oder **VERA Ice Shore** aus. Speichern Sie Ihre Karte mit den Tasten oben. Sie können den Aufbau überprüfen, indem Sie das Beispiel „Ice Lake“ öffnen: Die zentrale Kreuzung sollte Eis an beiden Ufern und offene Tümpel abseits der Mitte zeigen.
 4. Legen Sie die fertige Karte in VERAs Ordner `Maps` ab. Teilen Sie einfach die Kartendatei mit anderen Spielern. VERA liefert das Bildmaterial beim Laden der Karte. Das [game files notice](../../LEGAL.md#game-files) deckt das gebündelte Kachelbild ab.
 
@@ -55,7 +55,7 @@ Der Editor nummeriert Kacheln nach ihrer Befehl im Theater und unterstützt bena
 
 ## Benutze das Eistheater eines Mods
 
-Ein Mod kann seine eigenen Schnee-Eis-Grafiken bereitstellen. Die Theater-INI gibt den drei Eis-Sets jeweils 64 Plättchen und dem Eisufer-Set mindestens ein Plättchen. Retail `SNOWMD.INI` benennt alle vier Sets mit null Kacheln. Auf Aktienkarten gibt es daher keinen Eis-Timer oder zusätzliche Zufallsziehungen, und die Speicherungen enthalten leere Eisfelder.
+Ein Mod kann seine eigenen Schnee-Eis-Grafiken bereitstellen. Die Theater-INI gibt den drei Eis-Sets jeweils 64 Plättchen und dem Eisufer-Set mindestens ein Plättchen. Retail `SNOWMD.INI` benennt alle vier Sets mit null Kacheln. Auf Originalkarten gibt es daher keinen Eis-Timer oder zusätzliche Zufallsziehungen, und die Speicherungen enthalten leere Eisfelder.
 
 ```ini
 ; SNOWMD.INI (the theater), numbered as Tiberian Sun's SNOW.INI

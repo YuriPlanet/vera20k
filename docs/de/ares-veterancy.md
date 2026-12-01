@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Wenn in einem Spiel Ares ([Ares](ares.md)) gespielt wird, können die Typen bei jedem Build auswählen, wie sie Erfahrung sammeln, was eine Beförderung bewirkt, wie lange sie zum Erstellen brauchen und wo sie geklont werden. Andere Spiele behalten den Stock Kill Award (`0x00702E9D`), den Promotion-Detektor (`0x006FA054`), den Time_To_Build (`0x006F47A0`), den FactoryPlant-Faktor (`0x0050BEB0`) und die Cloning Vat-Schleife.
+Wenn in einem Spiel Ares ([Ares](ares.md)) gespielt wird, können die Typen bei jedem Build auswählen, wie sie Erfahrung sammeln, was eine Beförderung bewirkt, wie lange sie zum Erstellen brauchen und wo sie geklont werden. Andere Spiele behalten den Original Kill Award (`0x00702E9D`), den Promotion-Detektor (`0x006FA054`), den Time_To_Build (`0x006F47A0`), den FactoryPlant-Faktor (`0x0050BEB0`) und die Cloning Vat-Schleife.
 
 ```ini
 [AudioVisual]

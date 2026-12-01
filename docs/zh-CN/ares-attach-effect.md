@@ -14,11 +14,11 @@ lang: zh-CN
 
 保留的规则注册表拥有`AresWarheadRules`：EMP 和 AttachEffect 共享现有的 House 准入功能，而不是维护单独的副本。 WarheadExt 构造函数 `10051890` 提供默认值。读取器 `10058A50` 通过现有的 Ares 标量读取器和注册的 AnimType 查找按本机顺序读取 15 个 AttachEffect 键。丢失和无效的密钥保留实时值。 `AttachEffect.Damage`、`AttachEffect.DamageDelay` 和 `AttachEffect.Warhead`（`Misc/AttachEffect.cpp` 的残余损伤概念）在源代码中被注释掉，`10058A50` 中不存在；安装的 Ares 无法读取它们，因此随着时间的推移，附加效果不会造成任何伤害，并且 VERA 无法读取任何密钥。 `RuleSet` 项目配置；它的动画在模拟构建之前进入现有的资产闭合和物理框架绑定。
 
-`GameEntity::attach_effects` 拥有对应于 TechnoExt+20 的有序实例和隐藏动画标志。每个实例都保留其描述符标识（弹头或类别限定的技术类型）、动画、剩余持续时间和第一个源房屋。它被保存并散列。其他地方没有额外的计时器、效果列表或指针注册表。
+`GameEntity::attach_effects` 拥有对应于 TechnoExt+20 的有序实例和隐藏动画标志。每个实例都保留其描述符标识（弹头或类别限定的技术类型）、动画、剩余持续时间和第一个源阵营。它被保存并散列。其他地方没有额外的计时器、效果列表或指针注册表。
 
-安装的子弹钩 `46920B -> 100536E0` 在 EMP 回调之前捕获现场射击者的房屋，然后在 EMP 之后和普通伤害（包括零伤害命中）之前调用 AttachEffect `10052700`。两种效果均调用同一个收集器 `10076660` 端口（单元列表加上空中 FootClass 通道）。 House、健康、live/limbo、绝对诗句和原生铁幕计时器决定入场； EMP 免疫不会拒绝 AttachEffect。
+安装的子弹钩 `46920B -> 100536E0` 在 EMP 回调之前捕获现场射击者的阵营，然后在 EMP 之后和普通伤害（包括零伤害命中）之前调用 AttachEffect `10052700`。两种效果均调用同一个收集器 `10076660` 端口（单位列表加上空中 FootClass 通道）。 House、健康、live/limbo、绝对诗句和原生铁幕计时器决定入场； EMP 免疫不会拒绝 AttachEffect。
 
-附加`10058520`重置非累积持续时间而不替换其第一个源房屋。公共头 `1004B434 -> 10058E00` 在正持续时间递减之前、延迟 EMP 恢复 `1004B528` 之前处理动画可见性。 Limbo、传送器和超时空传送仪的 +27C 闩锁跳过整个访问。负持续时间不会减少。零使实例过期。
+附加`10058520`重置非累积持续时间而不替换其第一个源阵营。公共头 `1004B434 -> 10058E00` 在正持续时间递减之前、延迟 EMP 恢复 `1004B528` 之前处理动画可见性。 Limbo、传送器和超时空传送仪的 +27C 闩锁跳过整个访问。负持续时间不会减少。零使实例过期。
 
 动画创建`100586E0`使用现有的Anim构造函数、标志`600`、SetOwnerObject、循环byte255和保留的源House。动画指针到期接收器 `10046F20 -> 10058770` 仅清除所保留的引用。丢失的指针不会独立重生；隐藏到可见的转换可以。替换动画时，Create 在旧的 UnInit 之前发布新引用，然后设置owner/iterations/House。其早期的可见性门保留了旧的动画。 Reapply 不会在调用 Create 之前清除它。现有的到期索引源自附件所有者的引用。
 
@@ -44,7 +44,7 @@ lang: zh-CN
 
 接受的 crate 接收者会在其回调和下一个接收者之前立即重新计算，就像`1005F997..1005F99D` 所做的那样。 Ares Firepower1 在基准测试后绕过了原版 Is_Armed 排除；没有Ares的游戏会保留这种排除。刷新、指针过期、可见性和销毁保留现有的非聚合边界。过期和实际丢弃清除通过同一所有者所使用的速度重新计算一次。
 
-[Two native histories](../../tools/rules_oracle/ares_attach_firepower.json)，它们的[producer](../../tools/rules_oracle/ares_attach_firepower.py)和[metadata](../../tools/rules_oracle/ares_attach_firepower.meta.json)涵盖了非身份读取器、效果之前/期间的板条箱、重复拒绝、刷新、到期、有序累积因子、丢弃、房屋/排名阶段和负伤害旁路。原生 FireAt 伤害片段和完整估计器读取原生聚合写入的相同 actor+160；没有注入预期因子。本机覆盖范围不包括整个 FireAt、Bullet/health 提交和扫描调度程序。单独的 Rust 生产集成遵循真正的父项目符号，包括效果、下一次射击/HP、共享扫描借记和恢复。两项指定的火力测试均在支持 R25 Ares 的集成运行中通过。该批次在 7 项不相关的固定装置检查中退出 101；优化后的生产验收仍有待确定。
+[Two native histories](../../tools/rules_oracle/ares_attach_firepower.json)，它们的[producer](../../tools/rules_oracle/ares_attach_firepower.py)和[metadata](../../tools/rules_oracle/ares_attach_firepower.meta.json)涵盖了非身份读取器、效果之前/期间的板条箱、重复拒绝、刷新、到期、有序累积因子、丢弃、阵营/排名阶段和负伤害旁路。原生 FireAt 伤害片段和完整估计器读取原生聚合写入的相同 actor+160；没有注入预期因子。本机覆盖范围不包括整个 FireAt、Bullet/health 提交和扫描调度程序。单独的 Rust 生产集成遵循真正的父项目符号，包括效果、下一次射击/HP、共享扫描借记和恢复。两项指定的火力测试均在支持 R25 Ares 的集成运行中通过。该批次在 7 项不相关的固定装置检查中退出 101；优化后的生产验收仍有待确定。
 
 保存保留私有可选的派生火力值，并在恢复之前根据永久基准和规范有序条目对其进行验证。没有 Ares 的游戏会保留其哈希流；不同的有效值和基准值会添加仅限 Ares 的哈希记录。待删除参与者保留本机 DTOR 的不重新计算行为。
 

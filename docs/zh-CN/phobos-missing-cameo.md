@@ -20,7 +20,7 @@ MissingCameo=XXICON.SHP       ; filename, including the .shp or .pcx extension
 |名称 |路径|
 | --- | --- |
 | 不是`XXICON.SHP`，包含`.shp` | 当该文件加载时，配置的 SHP 会替换加载的 `XXICON.SHP` 句柄 (`Replace_XXICON_With_New`: `0x715A4D`, `0x716D13`, `0x6CEE31`, `0x6CE8AA`) |
-| 包含`.pcx` | 在原版 `XXICON.SHP` 上，`StripClass_Draw_DrawMissing` (`0x6A99F3`) 在 PCX 加载时将 PCX 位块传输到 60x48 单元中 |
+| 包含`.pcx` | 在原版 `XXICON.SHP` 上，`StripClass_Draw_DrawMissing` (`0x6A99F3`) 在 PCX 加载时将 PCX 位块传输到 60x48 单位中 |
 | 其他任何内容，或无法加载的文件 | 原版`XXICON.SHP` |
 
 PCX臂拉过原版手柄，因此需要`XXICON.SHP`来加载；没有它，该类型就不会绘制任何内容。带有两个扩展名的名称首先尝试`.shp` 臂，然后尝试`.pcx` 臂。

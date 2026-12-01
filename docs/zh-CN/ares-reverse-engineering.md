@@ -15,21 +15,21 @@ lang: zh-CN
 `ReverseEngineersVictims=yes` 建筑物 (BuildingExt::ExtData::ReverseEngineer `10012E00`) 上的受害者地面，其类型在研磨机所有者的 HouseExt `ReverseEngineered` 列表（`+0x34`、HouseExt::ExtData::ReverseEngineer `10022360`）中具有 `CanBeReversed=yes`（默认）记录 `ReversedAs=`（或其自己的类型）：`sim/reverse_engineering.rs`，在 `HouseState::ares_reverse_engineered` 中注明（保存，非空时散列）。当类型之前不可构建时（PrereqValidate `10021B00`、`production::can_build`），将设置 House+1FC。这两个钩子首先在 PerCellProcess Grinding 臂 (`building_entry::foot_per_cell_eaten`) 中运行：
 
 - `0x5198AD` / `100498D0`（步兵）和`0x73A1BC` / `1004C460`（车辆）：逆向工程；录制时，受害者所有者的玩家会听到`EVA_ReverseEngineeredInfantry`（或`...Vehicle`）和`EVA_NewTechnologyAcquired`，并且研磨机的标签引发事件80（来源受害者），然后是79。然后车辆臂将其劫持者（捕获者InfantryType，Techno `+0x338`）退还给研磨机的所有者（＃368）。
-- requirementsMet (`10021FF0`) 回答对于列出的类型被覆盖：该类型跳过其先决条件、技术水平和房屋列表，但仍然需要工厂和构建限制（`production::requirements_met`，`production::can_build` 询问）。
+- requirementsMet (`10021FF0`) 回答对于列出的类型被覆盖：该类型跳过其先决条件、技术水平和阵营列表，但仍然需要工厂和构建限制（`production::requirements_met`，`production::can_build` 询问）。
 - 触发事件78询问触发者之家的列表（`trigger_runtime_ares`）； `SpyEffect.UndoReverseEngineer` (`10012000`) 清空它并设置 House+1FC (`spy_infiltration`)。
 
 ## 仓库单位销售
 
 - FootClass::CanBeSold (`0x004D9E70`) 是 `production::foot_can_be_sold`：一个单位或飞机，其第一个无线电联系是带有 `UnitSell.Get(UnitRepair)` 的建筑物，并且其类型缺少 `Unsellable.Get([General] UnitsUnsellable)` (钩子 `0x4D9EBD`, `10048FD0`)，在该建筑物的停靠坐标的 0x80 轻子内 (钩子 `0x4D9EE1`, `1005CA30`)。
 - 这样一个自己的对象上的销售模式显示 SellUnit（钩子 `0x6929FC`、`10057E70`、`app/input/cursor.rs`），并且单击将 SELL 事件排队（`app/input/commands.rs`、BandBox_LeftUp 的操作 0xD 臂）。
-- 当建筑物位于单元单元格中时，SELL 事件的单元臂（`0x004C6F5A..0x004C6F96`、`world_commands`）调用 On_Sold（`0x004D9F70`、`production::foot_on_sold`，与仓库的计算机销售共享）：`EVA_UnitSold` 和 `SellSound` 用于所有者的玩家、退款、Stun、Limbo、UnInit。
+- 当建筑物位于单位单元格中时，SELL 事件的单位臂（`0x004C6F5A..0x004C6F96`、`world_commands`）调用 On_Sold（`0x004D9F70`、`production::foot_on_sold`，与仓库的计算机销售共享）：`EVA_UnitSold` 和 `SellSound` 用于所有者的玩家、退款、Stun、Limbo、UnInit。
 
 ## 产生现金
 
 两个 Stock ProduceCash 块均被替换 (`credit_income`)：
 
 - `0x43FD2C` / `100146E0`：类型 (`+0x6D0`) 和每个已安装的升级（BuildingExt 计时器 `+0x54/+0x60/+0x6C`，保存，启动后进行散列），并以正 `ProduceCashDelay` 重新启动计时器，并为 `delay + 1` 帧留下一帧或没有剩余帧，在剩下一帧时支付其 `ProduceCashAmount`。非零金额归运营建筑的非被动所有者所有。
-- `0x4482BD` / `10013D40`：从`MultiplayPassive`房屋捕获时，通过启动或数量添加和重新启动计时器的类型和升级；非零的总和归非被动的新所有者所有。
+- `0x4482BD` / `10013D40`：从`MultiplayPassive`阵营捕获时，通过启动或数量添加和重新启动计时器的类型和升级；非零的总和归非被动的新所有者所有。
 - `ProduceCashDisplay` (`100117C0`) 将每笔付款添加到建筑物的浮动货币显示 (`sim::bounty`) 中。
 
 ## 秘密实验室

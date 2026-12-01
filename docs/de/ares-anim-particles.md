@@ -50,4 +50,4 @@ Restbestände:
 - VERA behält kein `LaserFenceFrame` (`+0x618`), daher zählt ein Spark ein `LaserFence=yes` Gebäude als Online-Bereich; VERA baut noch keine Zaunelemente.
 - Native Divisionsfallen (eine Null-`SpawnFrames`-Periode, eine Null-StateAI-Periode) erzeugen oder treiben nichts in VERA voran; ein Funken- oder Rauchdatensatz, dessen Zelle VERA nicht auswerten kann (Steigungstyp über 20), stirbt.
 - Präsentation: Rauchaufzeichnungen werden durch ANIM.PAL gezogen, nicht durch Ares des Typs `Palette=`; ein Punkt, dessen Farbindex keinen nächsten Listeneintrag hat, wird übersprungen (Ares liest über die Liste hinaus); die Detailabfrage wird nach dem gesamten Display-Durchlauf und nicht zwischen den Ebenen „Air“ und „Top“ ausgeführt.
-- Ein Stock ParticleClass-Funke (ein Ares lässt ihn in Ruhe) antwortet immer noch mit der Stockliste und nicht mit Ares' `Wall=` Hook `0x480534` (`particles::spark`).
+- Ein Original ParticleClass-Funke (ein Ares lässt ihn in Ruhe) antwortet immer noch mit der Originalliste und nicht mit Ares' `Wall=` Hook `0x480534` (`particles::spark`).

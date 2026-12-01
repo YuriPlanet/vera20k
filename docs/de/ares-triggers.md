@@ -23,7 +23,7 @@ Die Ports folgen den neben dem Rust genannten installierten Ares 3.0-Körpern: T
 
 ## Ereignisse
 
-Ares beantwortet seine eigenen Fragen vor dem Aktienwechsel. Keiner schreibt das Persistenz-Flag oder die Latches: Der Bestand StateA (`0x71F950`) ist über 59 falsch, daher erreicht die Persistable-Antwort von Ares (Hook `0x71F9C0`) nie einen Latch.
+Ares beantwortet seine eigenen Fragen vor dem Originalwechsel. Keiner schreibt das Persistenz-Flag oder die Latches: Der Bestand StateA (`0x71F950`) ist über 59 falsch, daher erreicht die Persistable-Antwort von Ares (Hook `0x71F9C0`) nie einen Latch.
 
 | Freundlich | Erfüllt, als | Aufgezogen von |
 | --- | --- | --- |
@@ -57,7 +57,7 @@ HasOccureds Lookups des Ereigniswerts (Hooks `0x71ED01`, `0x71ED33`, `0x71F06C`,
 
 - 146: Die Hauswertnamen (der Standardhausselektor) erhalten die Hilfsenergie Wert2 (Token 8, Parametertyp 11).
 - 147: Jeder Foot, dessen Tag diesen Trigger hält, lebendig, außerhalb von Limbo platziert, mit einem Live-Driver, den CanKillDriver(1.0) zulässt, verliert seinen Driver an die Hauswertnamen, sonst an `Special`; wahr, wenn sich ein Fuß qualifiziert hat.
-- 148: Die Stimme des Ansagers erhält einen Wert (mindestens -1), wenn sie unter der Stimmenanzahl liegt (drei Stock-Tags plus `[EVATypes]`); der Client wendet es an.
+- 148: Die Stimme des Ansagers erhält einen Wert (mindestens -1), wenn sie unter der Stimmenanzahl liegt (drei Original-Tags plus `[EVATypes]`); der Client wendet es an.
 - 149: Das auslösende Objekt tritt, während es lebt, der Gruppe Value bei.
 - 92/93 (Feuersturm aktivieren/deaktivieren) Erhöhen oder senken Sie den auslösenden Feuersturm des Hauses ([ares-firestorm.md](ares-firestorm.md)).
 - 98 (einen Ton an einem zufälligen Wegpunkt abspielen) wählt zwischen allen definierten Wegpunkten, ohne die 400-Grenze, und zeichnet nichts, wenn keiner definiert ist (`0x10039B60`, Haken `0x6E1780`).

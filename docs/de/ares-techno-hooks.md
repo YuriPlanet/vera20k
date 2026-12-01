@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Jeder Build benötigt diese Hooks, wenn das Spiel Ares ([Ares](ares.md)) spielt; Andere Spiele behalten alle unten genannten Aktienpfade bei. Diese Seite behandelt die Hooks von `Ext/Techno/Hooks.cpp`, `Hooks.Deactivated.cpp`, `Hooks.Gap.cpp`, `Hooks.Mechanical.cpp`, `Hooks.Spotlights.cpp` und `Ext/TechnoType/Hooks.Weapons.cpp`; die Tabelle am Ende gibt die Disposition jedes Einzelnen wieder. Hooks, die `ares-techno-types.md`, `ares-cloak-power.md`, `ares-veterancy.md` und die anderen Seiten bereits beschreiben, werden als „früher portiert“ angezeigt.
+Jeder Build benötigt diese Hooks, wenn das Spiel Ares ([Ares](ares.md)) spielt; Andere Spiele behalten alle unten genannten Originalpfade bei. Diese Seite behandelt die Hooks von `Ext/Techno/Hooks.cpp`, `Hooks.Deactivated.cpp`, `Hooks.Gap.cpp`, `Hooks.Mechanical.cpp`, `Hooks.Spotlights.cpp` und `Ext/TechnoType/Hooks.Weapons.cpp`; die Tabelle am Ende gibt die Disposition jedes Einzelnen wieder. Hooks, die `ares-techno-types.md`, `ares-cloak-power.md`, `ares-veterancy.md` und die anderen Seiten bereits beschreiben, werden als „früher portiert“ angezeigt.
 
 ```ini
 [MyTank]                     ; TechnoType

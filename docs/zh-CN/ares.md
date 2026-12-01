@@ -76,7 +76,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 - [Superweapon building gates](ares-superweapon-building-gates.md)
 - [Superweapon money](ares-superweapon-money.md)
 - [UnitDelivery](ares-unit-delivery.md)
-- [Weapon beam, bolt and wave visuals](ares-weapon-visuals.md)：`Beam.*`、`Bolt.Color1..3`、`Bolt.ParticleSystem`、`Wave.Color`、`Wave.Intensity`、`Wave.IsHouseColor`、`Wave.ReverseAgainst*` 和 `IsDetachedRailgun`。波浪拥有自己的武器，用于射程和细胞伤害。 TS 激光波（`Wave.IsLaser`、`Wave.IsBigLaser`）保留在该链之外。
+- [Weapon beam, bolt and wave visuals](ares-weapon-visuals.md)：`Beam.*`、`Bolt.Color1..3`、`Bolt.ParticleSystem`、`Wave.Color`、`Wave.Intensity`、`Wave.IsHouseColor`、`Wave.ReverseAgainst*` 和 `IsDetachedRailgun`。波浪拥有自己的武器，用于射程和单元格伤害。 TS 激光波（`Wave.IsLaser`、`Wave.IsBigLaser`）保留在该链之外。
 - 弹头伤害修正和效果（[reader](../../src/rules/ares_warhead.rs)）：`RelativeDamage.*`、`Culling.*`、`AllowZeroDamage`、`Damage.Deployed`、`DamageAirThreshold`、`CellSpread.MaxAffect`、`PreventScatter`、`Malicious`、`BridgeAbsoluteDestroyer`、`DeathWeapon.Suppress*`、`UnitLost.Suppress`、 `DieSound.Override`、`VoiceDie.Override`、`Flash.Duration`、`IronCurtain.Flash`、`Temporal.HealthFactor`、`Temporal.WarpAway`、`IronCurtain.Duration`/`.Cap` 以及每个类型 `IronCurtain.Modifier` 和 `ForceShield.Modifier`、`MindControl.Permanent`、`DisableWeapons.Duration`、 `Sonar.Duration`、`InfDeathAnim` 和 `IonCannon.*`/`Ripple.Radius` 爆炸。这些影响的空中受害者和`EVA.Lost`大楼的公告仍然在这个链条之外。
 - [Building infiltration and sabotage](ares-infiltration.md)：`SpyEffect.*`、`Saboteur`、`ImmuneToSaboteurs` 和间谍老手。显示所有者的雷达瞄准器和自定义间谍光标仍然位于该链之外。
 - [Cloak, PoweredBy, radar jammers and sensor arrays](ares-cloak-power.md)
@@ -97,7 +97,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 - [Anim and particle extensions](ares-anim-particles.md)：`Damage.Delay`，动画`Weapon`，`SpawnsParticle.Range*`，气体`DamageRange`和ParticleSystemExt，Ares自己的烟雾，火花和轨道炮模拟及其后空气绘制。
 - [Remaining Techno hooks](ares-techno-hooks.md)和[Building, House, Infantry and SWType hooks](ares-building-house-hooks.md)：每个钩子的配置，包括治疗师、间隙和聚光灯钩子、等级免疫、AI基本计划和单位选择器修复、电源切换和EMP电源以及步兵死亡动物所有者。
 - `report/ini_coverage.tsv` 的最后一个 ExtData 键。 [RulesExt general keys](ares-techno-hooks.md#rulesext-general-keys) 和[presentation keys](ares-techno-types.md#presentation-keys) 列出了有线消费者（空袭声音、`EnemyUIName`、门和关门声音、子弹`AnimLength`、`InfantryElectrocuted`、`EnemyWrench`、`DiskLaserAnimEnabled`、`AIFriendlyDistance`、`StartInMultiplayerUnitCost`、`CameoPalette`）以及其机制仍然缺失的按键（请参阅[remaining work](ares-remaining.md)）。
-- [Combat and simulation hooks](ares-combat-sim-hooks.md)：Ares细胞扩散行走、EMP构造过滤器、`LaserThickness`和TS激光波（`Wave.IsLaser`、`Wave.IsBigLaser`）、时移验证、建筑物的自由单位、工厂交接、Droppod团队飞机、子弹`Splits`和空爆、`StartInMultiplayer.Types`和`.WithConst`、飞机`Dock=` 点击，HunterSeeker 飞行和地形火力。
+- [Combat and simulation hooks](ares-combat-sim-hooks.md)：Ares单元格扩散行走、EMP构造过滤器、`LaserThickness`和TS激光波（`Wave.IsLaser`、`Wave.IsBigLaser`）、时移验证、建筑物的自由单位、工厂交接、Droppod团队飞机、子弹`Splits`和空爆、`StartInMultiplayer.Types`和`.WithConst`、飞机`Dock=` 点击，HunterSeeker 飞行和地形火力。
 - [Building hooks](ares-building-hooks.md)：`Wall=`任意墙查询、墙上的门、沟渠线和沟渠穿越（事件0x60）、自定义基础管、Ares隧道（`[TunnelTypes]`、`Tunnel=`）、`Passengers.Allowed`和`Passengers.Disallowed`以及风暴区重建。
 - [Reverse engineering, unit selling and the Secret Lab](ares-reverse-engineering.md)：研磨机逆向工程及其触发事件和`SpyEffect.UndoReverseEngineer`、`UnitSell`/`Unsellable` 在仓库的销售、ProduceCash 返工`ProduceCashDisplay` 和`SecretLab.*`。
 - [Transports and payloads](ares-transports.md)：`InitialPayload.*`、`Convert.Deploy`、医院/军械库出售和捕获驱逐、Carryall 手提包（`Carryall.Allowed`、`Carryall.SizeLimit` 和 3.0 吊钩）、飞机运输上的 `Passengers.Allowed`/`.Disallowed` 以及原版攻击上的 `Assaulter.Level` ([dormant-stock-rules.md](dormant-stock-rules.md#assaulters))。
@@ -114,12 +114,12 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 
 Rust 移植是个人 VERA20K 的贡献； GitHub 用户名命名承载每个链的合并拉取请求：
 
-- **zzzzzzzh123** - 选择加入构建功能本身、EMP（及其动力防御臂）、水/陆类型转换和脚本 68、自定义装甲、补充字符串表、每种类型的建筑调色板、EVA 语音标签、国家/地区加载艺术和文本、通用生产先决条件、`FactoryOwners`、车辆驾驶员和 KillDriver、扩展 IFV 模式、类型选择组、NoManualFire、Ares AttachEffect 链（地面弹头效果、附加装甲/火力/速度/重装、自附加斗篷效果、强制隐形、动画弹头和资产、弹头房屋过滤）、猎手、房屋生存、零费用和初始/虚拟超级武器充电、扩展房屋盟友列表、步兵重装和每种武器弹药成本、每种类型的促销声音和击杀赏金。
+- **zzzzzzzh123** - 选择加入构建功能本身、EMP（及其动力防御臂）、水/陆类型转换和脚本 68、自定义装甲、补充字符串表、每种类型的建筑调色板、EVA 语音标签、国家/地区加载艺术和文本、通用生产先决条件、`FactoryOwners`、车辆驾驶员和 KillDriver、扩展 IFV 模式、类型选择组、NoManualFire、Ares AttachEffect 链（地面弹头效果、附加装甲/火力/速度/重装、自附加斗篷效果、强制隐形、动画弹头和资产、弹头阵营过滤）、猎手、阵营生存、零费用和初始/虚拟超级武器充电、扩展阵营盟友列表、步兵重装和每种武器弹药成本、每种类型的促销声音和击杀赏金。
 - **baixiong443** — GenericWarhead、超级武器建造门、单级和两级超级武器费用和奖励、UnitDelivery 和 INI 包含和继承（带有 ra2-mono 的 `IniFile` 改编）。
 - **1372704087** — 第四方通过 SideExt、国家/地区演示、国家/地区空降覆盖和国家/地区 AI 发电厂以及继承的 INI 扩展预算进行默认设置。
 - **hrusten** — Ares超级武器面具/AI 模式本机读者遍历、赏金标签的本机插槽以及在加载游戏后仍能保存的辐射衰变时钟修复。
 - **EncoreAlpha** — 保留的 `EMPulseWarhead` 规则状态。
-- **libi** - 武器光束、螺栓和波视觉效果、弹头伤害修改器和效果（窗帘持续时间、永久控制、武器锁定、离子炮）、建筑物渗透和破坏、斗篷、PoweredBy、雷达干扰器和传感器阵列、带有电池、保护和声纳脉冲的常见超级武器键、老练、学院、构建时间和克隆、伊万炸弹和绑架者、建筑和技术类型键，以及超时空传送仪、核武器、统治者、遗传变异者、间谍飞机和闪电风暴超级武器类型，具有建筑时移、棱镜转发、触发事件和动作、泰矿和收割机、火线、EMPulse、火风暴墙、鼠标光标、Misc/Bugfixes钩子、动画和粒子扩展、剩余的Techno、建筑、房屋和步兵钩子、最后的ExtData键以及战斗、建筑、隧道、DropPod、逆向工程、运输、炼油厂储存、秘密实验室、先决条件列表和侧栏链。
+- **libi** - 武器光束、螺栓和波视觉效果、弹头伤害修改器和效果（窗帘持续时间、永久控制、武器锁定、离子炮）、建筑物渗透和破坏、斗篷、PoweredBy、雷达干扰器和传感器阵列、带有电池、保护和声纳脉冲的常见超级武器键、老练、学院、构建时间和克隆、伊万炸弹和绑架者、建筑和技术类型键，以及超时空传送仪、核武器、统治者、遗传变异者、间谍飞机和闪电风暴超级武器类型，具有建筑时移、棱镜转发、触发事件和动作、泰矿和收割机、火线、EMPulse、火风暴墙、鼠标光标、Misc/Bugfixes钩子、动画和粒子扩展、剩余的Techno、建筑、阵营和步兵钩子、最后的ExtData键以及战斗、建筑、隧道、DropPod、逆向工程、运输、炼油厂储存、秘密实验室、先决条件列表和侧栏链。
 
 ## 原始项目和作者
 
@@ -131,7 +131,7 @@ Ares由**pd**于2007年创建，由[The Ares Contributors](https://ares-develope
 
 - 当前开发人员：**AlexB**。
 - 过去的开发人员：**pd**（创建者）、**DCoder**、**Renegade**、**Electro**、**Marshall** 和 **Graion Dilach**。
-- 贡献者：**Gluk-v48**（高级碎石扩展）、**Marshall**（棱镜转发、Launch Base 和 YR 非官方 1.002 迷你补丁）和 **A Mystery Guest**（新动力单元逻辑）。
+- 贡献者：**Gluk-v48**（高级碎石扩展）、**Marshall**（棱镜转发、Launch Base 和 YR 非官方 1.002 迷你补丁）和 **A Mystery Guest**（新动力单位逻辑）。
 - 合作者：**Nighthawk**（项目经理）、**Steel Mirage**（文档）、**Graion Dilach**（用户支持和大使）、**Speeder**（宣传材料）、**Starkku**（最终警报支持）、**Project z Zomboid**（中文翻译）和 **Kik0u**（法文翻译）。
 
 Ares 不会公布此处移植的功能的每个密钥的作者身份，因此此页面归功于该项目及其开发人员，而不是发明个人所有者。官方[Ares credits](https://ares-developers.github.io/Ares-docs/credits.html)列出了剩余的测试人员和社区成员。

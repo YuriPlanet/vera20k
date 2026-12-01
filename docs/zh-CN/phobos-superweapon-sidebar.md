@@ -70,7 +70,7 @@ SuperWeaponSidebar.RequiredSignificance=0 ; integer, default 0
 ## VERA20K 拥有它的地方
 
 - `rules/phobos_sw_sidebar.rs` — `uimd.ini`，全局开关和侧面图稿名称。
-- `rules/superweapon_type.rs` — 每个类型允许、房屋列表、重要性和`SW.ShowCameo`。
+- `rules/superweapon_type.rs` — 每个类型允许、阵营列表、重要性和`SW.ShowCameo`。
 - `ui/sw_sidebar.rs` — `AddColumn` 容量和 `SortButtons` 几何形状。
 - `app/presentation/sw_sidebar.rs` — 成员资格、排序、切换状态、每帧绘制状态和命中测试。
 - `app/presentation/sw_sidebar_build.rs` 和`render/sw_sidebar_art.rs` — PCX 图集和五个绘制层。
@@ -83,9 +83,9 @@ Phobos 的“独家超级武器侧栏”归功于 Phobos `CREDITS.md` 中的 **N
 ## 残差
 
 - Ares 约束拒绝会播放图标咔嗒声，但不显示 `Message.CannotFire` 线；仅保留发射。
-- 允许单击 `SW.UseAITargeting=yes` 类型时，可以在任一侧栏上选择它进行手动定位。 Phobos 的 `LaunchSuper` 和 Ares 的右侧栏点击钩 (10034EB7..10034EE4) 相反，会立即向细胞 Ares 的 AI 瞄准选择发射它。
+- 允许单击 `SW.UseAITargeting=yes` 类型时，可以在任一侧栏上选择它进行手动定位。 Phobos 的 `LaunchSuper` 和 Ares 的右侧栏点击钩 (10034EB7..10034EE4) 相反，会立即向单元格 Ares 的 AI 瞄准选择发射它。
 - Phobos用 `DARKEN.SHP` 和变暗闪光使图标变暗；左侧边栏将图标的颜色减半。
-- VERA 从未写入众议院的第二个防御单元 (+0x54F8)，因此 `defensive_cell_set` 总是拒绝，而 `defensive_cell_clear` 从不这样做。
+- VERA 从未写入阵营的第二个防御单位 (+0x54F8)，因此 `defensive_cell_set` 总是拒绝，而 `defensive_cell_clear` 从不这样做。
 - 在没有 Ares 的游戏中，Phobos 构建不会读取 Phobos 自己的 `SidebarPCX`、`Money.Amount` 和 `SW.UseAITargeting` 副本：左侧边栏绘制 SHP 图标，永远不会为了钱而变暗，并启动没有 Ares 的 Phobos 拒绝的 `SW.UseAITargeting` 类型。
 - Phobos 从 `RULESMD.INI` 读取两个 `[GlobalControls]` 开关一次； VERA 从每个场景的分层规则中读取它们。
 - 将鼠标悬停在左侧边栏中无美术图的图标上，仍会显示工具提示和轮廓，与没有美术图的原生按钮的存在相符。

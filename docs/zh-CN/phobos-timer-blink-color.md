@@ -36,4 +36,4 @@ TimerBlinkColorScheme=LightGrey ; a name from [Colors]
 - 在 VERA20K 中，只有超级武器计时器线会闪烁，因此场景计时器和停电线永远不会采用这种颜色。 Phobos 将按键描述为涵盖“超级武器、任务等”计时器，但未硬编码的挂钩取代了游戏已经闪烁的颜色。
 - `none` 存储方案 -1，然后 Phobos 将其读取为 `ColorScheme::Array[-1]`，即数组之前的内存。 VERA20K 打印本机第三个条目，就像打印第 256 个之后的条目一样。
 - 不具备此功能的构建将无条件保留本机第三个条目。
-- 颜色是条目的基本 H、S、V 到 `HSV_To_RGB`，与 `Fancy_Text_Print_Wide` 打印房屋的文本完全相同。双倍运行时间方案对共享一个 H、S、V，因此条目的任一半都会打印相同的颜色。
+- 颜色是条目的基本 H、S、V 到 `HSV_To_RGB`，与 `Fancy_Text_Print_Wide` 打印阵营的文本完全相同。双倍运行时间方案对共享一个 H、S、V，因此条目的任一半都会打印相同的颜色。

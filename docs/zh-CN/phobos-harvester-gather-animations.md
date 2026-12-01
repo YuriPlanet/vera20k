@@ -23,7 +23,7 @@ OreGathering.Tiberiums=0           ; integer list, [Tiberiums] indices
 
 `UnitClass_DrawIt_OreGath @ 0x73D223` 替换 `UnitClass::DrawIt @ 0x0073CEC0` 内的聚集叠加层绘制点。覆盖层出现在与原始门相同的门下——`Harvester=`类型，其收获闩锁升起，其Locomotor现在不移动，并且飞行中没有时间扭曲。然后：
 
-- 收割机自己的细胞回答`CellClass::GetContainedTiberiumIndex @ 0x00485010`；没有资源的单元接受原版抽取；
+- 收割机自己的单元格回答`CellClass::GetContainedTiberiumIndex @ 0x00485010`；没有资源的单位接受原版抽取；
 - `OreGathering.Tiberiums=` 搜索该索引，空列表意味着每个资源的槽位 0；
 - 该槽选择`OreGathering.Anims=`的动画图像和`OreGathering.FramesPerDir=`的计数，当相应列表为空时默认为`OREGATH.SHP`和15；
 - 帧是`frames * facingRow + (Foot+0x538 + CurrentFrame) % frames`，与`0x0073D1E2..0x0073D273`处的原始计算相同的行和有符号余数，用`frames`代替文字15。

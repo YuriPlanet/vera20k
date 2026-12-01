@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-搭载 `ares.mix` 的游戏会在每个版本中读取这些键 ([Ares](ares.md))。 Ares 将两个 paradrop 类型（`ParaDrop`、`AmerParaDrop`）传递给它的 SW_ParaDrop 处理程序，该处理程序读取每个超级武器自己的飞机，并回退到每个国家的 paradrop 块，位于 SideExt 值之前，因此设置这些键 paradrop 的房子会拥有自己的列表、飞机和天篷。
+搭载 `ares.mix` 的游戏会在每个版本中读取这些键 ([Ares](ares.md))。 Ares 将两个 paradrop 类型（`ParaDrop`、`AmerParaDrop`）传递给它的 SW_ParaDrop 处理程序，该处理程序读取每个超级武器自己的飞机，并回退到每个国家的 paradrop 块，位于 SideExt 值之前，因此设置这些键 paradrop 的阵营会拥有自己的列表、飞机和天篷。
 
 ## 国家键
 
@@ -32,7 +32,7 @@ SW_ParaDrop::LoadFromINI (`0x10073F70`) 在超级武器部分读取默认飞机 
 | `<base>[.PlaneN].Types=` | `ValueableVector<TechnoTypeClass*>`，查找，然后`remove_non_paradroppables`。 |
 | `<base>[.PlaneN].Num=` | 仅当 `.Types` 具有值时才读取；缺失的 `.Num` 或其他长度的一个会清空该平面的两个列表。 |
 
-每次传递都会解析存储的平面，因此未设置的键会保留较早的值。初始化（`0x10073DC0`）为`AmerParaDrop`提供`[General] AmerParaDropInf=`/`AmerParaDropNum=`的默认平面，因为规则在第一次读取时保存它们。 SendParadrop (`0x10074350`) 飞行的飞机数量与国家、地区和默认列表中最具体的飞机数量相同；飞机 i 从房子的后备（上面的国家/地区键）开始，然后从飞机 1 开始，然后按默认的飞机 i 的顺序列出侧面和国家/地区列表，以及具有这两者的任何飞机的列表以及命名其中之一的任何飞机的列表。每架飞机 (SendPDPlane `0x100741A0`) 都携带每个列出的 InfantryType 和 UnitType 计数次数。这些飞机位于超级武器的 `AresSuperWeaponLaunch` 中，超级武器元数据对其进行哈希处理。
+每次传递都会解析存储的平面，因此未设置的键会保留较早的值。初始化（`0x10073DC0`）为`AmerParaDrop`提供`[General] AmerParaDropInf=`/`AmerParaDropNum=`的默认平面，因为规则在第一次读取时保存它们。 SendParadrop (`0x10074350`) 飞行的飞机数量与国家、地区和默认列表中最具体的飞机数量相同；飞机 i 从阵营的后备（上面的国家/地区键）开始，然后从飞机 1 开始，然后按默认的飞机 i 的顺序列出侧面和国家/地区列表，以及具有这两者的任何飞机的列表以及命名其中之一的任何飞机的列表。每架飞机 (SendPDPlane `0x100741A0`) 都携带每个列出的 InfantryType 和 UnitType 计数次数。这些飞机位于超级武器的 `AresSuperWeaponLaunch` 中，超级武器元数据对其进行哈希处理。
 
 ## 消费者
 

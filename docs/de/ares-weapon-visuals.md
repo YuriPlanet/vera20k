@@ -45,7 +45,7 @@ AmbientDamage=10                 ; struck on the beam's cells each of its 22 fra
 IsDetachedRailgun=yes            ; railgun line and system on every shot
 ```
 
-Andere Spiele ignorieren alle oben genannten Tasten und behalten die Stock-Drawing- und Wave-Regeln bei.
+Andere Spiele ignorieren alle oben genannten Tasten und behalten die Original-Drawing- und Wave-Regeln bei.
 
 ## Wellenregeln in Ares-Spielen
 

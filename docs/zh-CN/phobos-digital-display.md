@@ -109,7 +109,7 @@ DigitalDisplay.Health.FakeAtDisguise= ; boolean; unset inherits [AudioVisual] (t
 - 当名称缺少 `.shp` 时，`Shape=` 会获得 `.shp`，正如 Phobos 的 SHP 阅读器所做的那样，但稍后命名无法加载的文件会替换较早的图像，而不是保留它。
 - `PassengerKill` 和 `AutoDeath` 在 VERA 中没有所有者；这些条目即使在创作时也从未绘制过。
 - Ares-only `SuperWeapons=` 名称仅在游戏中可用，以 Ares 方式读取 ([Ares](ares.md))。 `InfoIndex` 3+ 在任何其他游戏中都没有任何吸引力。
-- `FactoryProcess`显示了大楼自己的工厂。非主要人类建筑上的Phobos索引 0 读取房屋的主要工厂，索引 2 选择单独的防御主要； VERA 每个工厂类别都有一个主臂，因此这两个臂不会绘制任何内容，而不会绘制另一座建筑物的进度。
+- `FactoryProcess`显示了大楼自己的工厂。非主要人类建筑上的Phobos索引 0 读取阵营的主要工厂，索引 2 选择单独的防御主要； VERA 每个工厂类别都有一个主臂，因此这两个臂不会绘制任何内容，而不会绘制另一座建筑物的进度。
 - 泰矿数量是来自 VERA 的 `Storage` 所有者的全部存储包，而不是本地浮动信用槽。
 - 每个文本显示都会绘制自己的背景，然后按列表顺序绘制其字形。一位父级的所有 SHP 显示均在该父级的文本显示之后提交，无论它们在 `DigitalDisplayTypes=` 中的顺序如何。只有重叠的文本/SHP 对才能注意到。
 - 构造函数的`VisibleToHouses`默认为`All`。附带的 Phobos 文档在其示例中显示了`owner`，但这里源构造函数是权威的。

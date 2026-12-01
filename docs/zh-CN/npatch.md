@@ -22,13 +22,13 @@ cargo run --release --bin vera20k --features npatch
 
 每个类型`AIBuildLimit=`使用现有的跟踪和生产计数所有者（`Factory_AI`，`0xC335A0..0xC33726`）限制AI生产。积极的限制包括 Limbo 工厂对象；非正限制将大小与两个计数器进行比较，零阻止该类型。达到上限即可清除现有选择，而无需推进基本计划。因此，封顶的建筑物可能会阻碍施工。
 
-NPSE 的海军车辆选择使用现有的移动选择所有者。众议院更新按顺序询问陆地和海军渠道（`0xC33AB0`），共享收割机决策和团队选择。 Suggest_New_Object读取制作者频道(`0xC2F130`)；退出、放弃和构建限制拒绝清除相应的选择（`0xC33940`、`0xC33B50`、`0xC33570`）。这些路径需要 `npatch` 构建功能。
+NPSE 的海军车辆选择使用现有的移动选择所有者。阵营更新按顺序询问陆地和海军渠道（`0xC33AB0`），共享收割机决策和团队选择。 Suggest_New_Object读取制作者频道(`0xC2F130`)；退出、放弃和构建限制拒绝清除相应的选择（`0xC33940`、`0xC33B50`、`0xC33570`）。这些路径需要 `npatch` 构建功能。
 
 旧版`[General] EnableAIBuildLimitation=yes` 开关与`BuildLimit=`（NPExt ext173 读卡器`0xC2D132`、门`0xC2CF67`）进行相同的比较。它默认为否。这是与[older NPExt release](https://ppmforums.com/topic-29537/npatch-extended-finally-released/)的兼容性； NPSE #359 用 `AIBuildLimit=` 替换了全局开关。如果 VERA 规则集显式设置两者，则这两个约束在生产开始之前适用。清除选择不会跳过不满意的建筑规划节点或保证移动选择器选择无上限类型。
 
-`[General] DisableParallelAIQueues=` 默认为否，需要 `npatch`。 NPatch Extended (ext173) 拼写相同的全局开关`DisableAIParallelProduction=`（“我们是否应该阻止人工智能工厂‘克隆’单位”）。 ext173 的 `ReadGeneral` 钩子到达 `0xC2BDDA..0xC2BDE7` 处的读取器，它在 `Rules+0x641` 处的 `EnableAIBuildLimitation` 之前写入 `Rules+0x640`； `0xC2D482` 控制相同的五个计数器。 VERA 首先读取 NPSE 名称，当 ext173 名称不存在或无法解析时，会转至 ext173 名称。 [PR #2877](https://github.com/YuriPlanet/vera20k/pull/2877) 讨论的 2022 时代修订版设置了每种类型的名称；这里只咨询`[General]`，因此类型部分键保持未读状态，而不是驱动此全局开关。 NPSE 本机读取器保留当前字节 (`0xC30303..0xC3031A`)；规则构造函数将其归零 (`0x66569B`)。如果是，Factory_AI 在兼容性、分配和建造之前保留五个房屋生产计数器之一（`0xC2F07C`）：飞机、陆地车辆、海军车辆、步兵和建筑物。仅由 `Naval=` 分割的车辆。现有的 House AI 生产所有者保存并散列这些计数器。
+`[General] DisableParallelAIQueues=` 默认为否，需要 `npatch`。 NPatch Extended (ext173) 拼写相同的全局开关`DisableAIParallelProduction=`（“我们是否应该阻止人工智能工厂‘克隆’单位”）。 ext173 的 `ReadGeneral` 钩子到达 `0xC2BDDA..0xC2BDE7` 处的读取器，它在 `Rules+0x641` 处的 `EnableAIBuildLimitation` 之前写入 `Rules+0x640`； `0xC2D482` 控制相同的五个计数器。 VERA 首先读取 NPSE 名称，当 ext173 名称不存在或无法解析时，会转至 ext173 名称。 [PR #2877](https://github.com/YuriPlanet/vera20k/pull/2877) 讨论的 2022 时代修订版设置了每种类型的名称；这里只咨询`[General]`，因此类型部分键保持未读状态，而不是驱动此全局开关。 NPSE 本机读取器保留当前字节 (`0xC30303..0xC3031A`)；规则构造函数将其归零 (`0x66569B`)。如果是，Factory_AI 在兼容性、分配和建造之前保留五个阵营生产计数器之一（`0xC2F07C`）：飞机、陆地车辆、海军车辆、步兵和建筑物。仅由 `Naval=` 分割的车辆。现有的 House AI 生产所有者保存并散列这些计数器。
 
-移动设备在其本地班级入学前缀处退出释放，之后的安置可能会失败； Unlimbo 成功后释放建筑物（`0xC33940`、`0xC2F184`、`0xC2F1A3`）。放弃在退款前释放所持有对象的房屋（`0xC2EFB4`）。启动失败和 PointerExpired 保留其保留。释放独立于开关运行，并将带符号的负计数钳位为零，与原始挂钩相匹配。
+移动设备在其本地班级入学前缀处退出释放，之后的安置可能会失败； Unlimbo 成功后释放建筑物（`0xC33940`、`0xC2F184`、`0xC2F1A3`）。放弃在退款前释放所持有对象的阵营（`0xC2EFB4`）。启动失败和 PointerExpired 保留其保留。释放独立于开关运行，并将带符号的负计数钳位为零，与原始挂钩相匹配。
 
 ## 原始项目和作者
 

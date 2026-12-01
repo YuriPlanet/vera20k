@@ -12,7 +12,7 @@ Ares 3.0 纠正了 `Misc/Bugfixes.cpp`、`Misc/Bugfixes.Safeguards.cpp`、`Misc/
 
 Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列表：0x800 缓冲区、逗号标记和 **Find，而不是 FindOrAllocate**，因此不会删除注册表保存的列表名称，并且不会为其分配类型。 Retail 注册其列表名称，但 WCLBOLT2 除外（因此天气控制器显示两个螺栓），并且系统仅注册 DamageParticleSystems 名称 (SmallGreySmokeSys)。依赖分配的装置现在注册它们的名称，并且原始分配顺序的预言机测试在没有 Ares 的情况下运行。
 
-重点测试：`sim::ares_bugfixes_tests`，加上所有者测试中的Ares案例：`techno_ai`（空中目标）、`capture_manager_tests`（建筑物命运）、`unit_repair_seek_tests`（维修间）、`failed_yard_repack_tests`（强制MCV放置）、`transport_unload`（炮手）、`temporal_tests`（顶层）、`tesla_charging_tests`（单元充电器）、`lifecycle_tests` （波浪墙），`burst`（保留索引）。其行编码固定错误的原版预言机测试采用 Ares 期望或在 Ares 播放时跳过这些行：突发索引预言机、`deploy_tests`（卸载返回）、`recruit_oracle_tests`（平方距离溢出的行）、`genetic_converter_tests`（拒绝 MakeInfantry 行）和客户端的 `pending_production_tests`。
+重点测试：`sim::ares_bugfixes_tests`，加上所有者测试中的Ares案例：`techno_ai`（空中目标）、`capture_manager_tests`（建筑物命运）、`unit_repair_seek_tests`（维修间）、`failed_yard_repack_tests`（强制MCV放置）、`transport_unload`（炮手）、`temporal_tests`（顶层）、`tesla_charging_tests`（单位充电器）、`lifecycle_tests` （波浪墙），`burst`（保留索引）。其行编码固定错误的原版预言机测试采用 Ares 期望或在 Ares 播放时跳过这些行：突发索引预言机、`deploy_tests`（卸载返回）、`recruit_oracle_tests`（平方距离溢出的行）、`genetic_converter_tests`（拒绝 MakeInfantry 行）和客户端的 `pending_production_tests`。
 
 状态：**已移植**； **演示**（绘图、声音、UI 文本：除非另有说明，否则不会移植）； **不适用**（VERA 无法达到的状态的碰撞防护，或 DLL/CRT/内存/日志记录/保存管道）； **等效**（VERA 已经在每场游戏中表现得像Ares）； **剩余**（游戏性，但其主机未移植）； **超级武器**（交给超级武器链）。
 
@@ -20,7 +20,7 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | --- | --- | --- | --- |
 | `0x413FA3` | `1005C2D0` | 飞机的型号 `Cloakable=` 奠定了其隐身能力 | ported: `cloak_disguise::type_seeds_stealth`; stock no longer seeds aircraft/buildings |
 | `0x414D36` | `1005C190` | An aircraft keeps an airborne Target (AircraftClass::AI dropped it each frame) | 移植：`techno_ai`飞机访问 |
-| `0x418478`, `0x4186D7`, `0x418826`, `0x418935`, `0x418A44`, `0x418B40` | `1005C2F0`..`1005C390` | 当射击杀死目标时，Mission_Attack 会跳过目标单元分散（以及目标调用） | 等效：`aircraft_release` 分散和目标跳过丢失的目标（本机取消引用它） |
+| `0x418478`, `0x4186D7`, `0x418826`, `0x418935`, `0x418A44`, `0x418B40` | `1005C2F0`..`1005C390` | 当射击杀死目标时，Mission_Attack 会跳过目标单位分散（以及目标调用） | 等效：`aircraft_release` 分散和目标跳过丢失的目标（本机取消引用它） |
 | `0x41D887` | `1005C3B0` | 空袭`SovParaDropInf=` 列表 | 不适用：防撞保护（读取空列表的第 0 项） |
 | `0x4239F0` | `1005C410` | 带有 `DamageRadius<0` 的弹跳动画，没有弹头或伤害 0 不会造成任何损害 | ported: `anim_class::anim_bounce_contact` |
 | `0x424B23` | `1005C3E0` | 无法放置步兵的 MakeInfantry 动画会结束并 UnInits | ported: `anim_class::anim_make_infantry` |
@@ -70,8 +70,8 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x5F77F0` | `1005CE80` | 通过 `delete` 释放 Pip SHP | 不适用：内存 |
 | `0x621B80` | `1005C720` | FillRect 裁剪到表面 | 介绍 |
 | `0x62A2F8` | `1005CF20` | 受害者死亡两级的寄生虫会以炸弹形式从受害者身上掉落 | ported: `parasite::parasite_pointer_expired` (no test: parasite fixture) |
-| `0x62C2ED`, `0x62CDE8` | `1005CFE0`, `1005CFA0` | 气体和火粒子将其 Techno 所有者及其房屋命名为攻击者 | ported: `particles::gas`, `particles::fire` (no test: attribution only) |
-| `0x65D8FB`, `0x65EC4A` | `1005D170` | 援军（行动 7、80、107）需要一栋现有房屋，而不是多人游戏中被击败的 `Player@X` 房屋 | ported: `team_script_vm::reinforcements` (no test) |
+| `0x62C2ED`, `0x62CDE8` | `1005CFE0`, `1005CFA0` | 气体和火粒子将其 Techno 所有者及其阵营命名为攻击者 | ported: `particles::gas`, `particles::fire` (no test: attribution only) |
+| `0x65D8FB`, `0x65EC4A` | `1005D170` | 援军（行动 7、80、107）需要一栋现有阵营，而不是多人游戏中被击败的 `Player@X` 阵营 | ported: `team_script_vm::reinforcements` (no test) |
 | `0x671152` | `1005D040` | PrismSupportModifier | 棱镜支持修改器较早移植 (`ruleset`) |
 | `0x69281E` | `1005C790` | 电源切换光标操作 | ported: `app::input::power_mode::admits` ([ares-commands.md](ares-commands.md)) |
 | `0x699C1C` | `1005CA80` | 清除文件之间的 PKT INI | 不适用：装载机管道 |
@@ -116,12 +116,12 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x75D660`, `0x75DAE6` | `1005C080`, `1005C0E0` | WarheadType AnimList、DebrisMaximums、DebrisTypes 通过 ParseList at `0x75D660`；稍后的碎片读取被跳过 | ported: `process_warhead_family`, `WarheadType::debris_maximums` |
 | `0x772462` | `1005C0F0` | WeaponType `Anim=` 通过 ParseList | 移植：`process_weapon_family` |
 | `0x511D16` | `1005BE70` | 乡村老兵通过ParseList列出 | 较早移植 (`process_house_family`) |
-| `0x4750EC`, `0x475107` | `1005BED0`, `1005BEF0` | ReadHouseTypesList (Owner、RequiredHouses、ForbiddenHouses、SecretHouses) 读入 0x800 缓冲区 | 移植：`object_type`房屋列表；剩余：Phobos `SuperWeaponSidebar.*Houses`（同一读者）在游戏玩 Ares 时将 0x80 保留在 `phobos` 版本中 |
+| `0x4750EC`, `0x475107` | `1005BED0`, `1005BEF0` | ReadHouseTypesList (Owner、RequiredHouses、ForbiddenHouses、SecretHouses) 读入 0x800 缓冲区 | 移植：`object_type`阵营列表；剩余：Phobos `SuperWeaponSidebar.*Houses`（同一读者）在游戏玩 Ares 时将 0x80 保留在 `phobos` 版本中 |
 | `0x47527C`, `0x475297` | `1005BED0`, `1005BEF0` | GetAlliesBitfield 缓冲区 | 较早移植 (`read_houses_list`) |
 | `0x7274AF`, `0x7274C8`, `0x727529`, `0x727544` | `1005BED0`, `1005BEF0`, `1005C070` | 触发 `[Events]`/`[Actions]` 行读入 0x800 缓冲区 | 不适用：INI 加载程序 (`0x00525A60`) 保留一行的 511 字节，因此值永远不会填充原始 512 字节缓冲区 |
 | `0x6A9348` | `1005BF00` | 图标工具提示格式为 `_TRUNCATE` | 不适用：缓冲区保护； VERA 将工具提示构建为字符串 |
 | `0x70CAD8` | `1005BF80` | 与地面接触的轨道炮线不再在那里滚动可破坏的悬崖塌陷 | ported: `railgun::line_damage` |
-| `0x489562` | `1005BE20` | DamageArea 在空中接收器之后和展开行走之前滚动冲击单元的可破坏悬崖 (RandomRanged(0,99) < CollapseChance) | ported: `world_receiver::collect_area` |
+| `0x489562` | `1005BE20` | DamageArea 在空中接收器之后和展开行走之前滚动冲击单位的可破坏悬崖 (RandomRanged(0,99) < CollapseChance) | ported: `world_receiver::collect_area` |
 | `0x48A634`, `0x5FF86E`, `0x422FCC`, `0x550BCA`, `0x62CEC9`, `0x6D7847`, `0x420F40` | `1005E090`, `1005E190`, `1005E020`, `1005E0B0`, `1005E170`, `1005E1B0`, `1005E000` | Detail effects (warhead flash, spotlights, anims, lasers, particles, pixel sparkles, alpha shapes) stay on while the frame rate meets the game speed's target (`RulesExt::DetailsCurrentlyEnabled` `1002A6C0`: `fps >= 60/clamp(GameSpeed,1,6)` before the Rules hysteresis is asked) | presentation: not ported; `app::presentation::detail::DetailState` has no game-speed input |
 | `0x551A30` | `1005E0D0` | The Ground layer's single adjacent Y-sort pass becomes a full `std::sort` of one fifteenth of the layer per frame (`CurrentFrame % 15`, a quarter chunk overlap, the last window to the end) | n/a: VERA's simulation keeps Ground unordered and its picture sorts the whole layer every frame (`Simulation::ground_draw_order`), which this fix approaches |
 | `0x5F6612` | `1005E140` | UnInit 仅在 Limbo 失败时才宣布对象过期； Limbo 自己的 Destroy(1) 广播是唯一成功的 | 残余：VERA 保持广播及其围绕 Limbo 的步骤的顺序；差异仅表明听众以不同的方式对待重复或较早的广播（死建筑动画槽）；独立的生命周期机制 |

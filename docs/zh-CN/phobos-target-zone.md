@@ -19,9 +19,9 @@ TargetZoneScanType=same  ; same, any or inrange
 
 - `same`（默认值）：它会跳过它们，如原始版本所示。
 - `any`：它可能会选择它们。
-- `inrange`：当它要用来对付它的武器从最近的可通过单元到达它时，它可能会选择一个，就像它的`SpeedType`和`MovementZone`的一个单位一样。
+- `inrange`：当它要用来对付它的武器从最近的可通过单位到达它时，它可能会选择一个，就像它的`SpeedType`和`MovementZone`的一个单位一样。
 
-飞机和建筑物没有移动区域并且永远不受限制，并且守卫单元的环扫描也不会改变。一旦 Phobos 开始播放，`same` 就会在其左上角单元格中查找建筑物目标的区域，而不是像 Phobos 那样在其中心。
+飞机和建筑物没有移动区域并且永远不受限制，并且守卫单位的环扫描也不会改变。一旦 Phobos 开始播放，`same` 就会在其左上角单元格中查找建筑物目标的区域，而不是像 Phobos 那样在其中心。
 
 来源：`TechnoTypeExt`读取密钥（`src/Ext/TechnoType/Body.cpp`），`TechnoExt::AllowedTargetByZone`（`src/Ext/Techno/Body.cpp`）从`src/Ext/Techno/Hooks.TargetEvaluation.cpp`中的钩子`TechnoClass_GreatestThreat_MapZoneSetContext`（0x6F9C67）和`TechnoClass_EvaluateObject_MapZone`（0x6F7E47）进行测试，替换了原来在0x6F7E47..0x6F7EA1处的测试`TechnoClass::Evaluate_Candidate`。
 

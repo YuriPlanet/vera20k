@@ -19,7 +19,7 @@ lang: zh-CN
 
 ## 路过发现原版缺口
 
-没有 Ares 依赖性：当一个房屋没有候选起始单元时，Generate_Starting_Units (0x5D6D80) 会针对后面的每个房屋停止；维拉只跳过那所房子。
+没有 Ares 依赖性：当一个阵营没有候选起始单位时，Generate_Starting_Units (0x5D6D80) 会针对后面的每个阵营停止；维拉只跳过那所阵营。
 
 ## Ares机制部分移植
 
@@ -53,7 +53,7 @@ lang: zh-CN
 | 原版数据中处于休眠状态：`DeathAnims=` 所有者 Doggie、Mission_Guard 的超级武器大门、ICBM 箱的 Ares Nuke 型、Phobos外的子弹伤害动画的 MakeInfantryOwner | `0x51F628`, `0x518CB3`, `0x51ABD7`, `0x5200C1`, `0x51849A`, `0x449716`, `0x6CEEB0`, `0x469C4E` | [ares-building-house-hooks.md](ares-building-house-hooks.md) |
 | 超级武器钱：用`Money.Amount`激活充能消耗 | 无 | [ares-superweapon-money.md](ares-superweapon-money.md) |
 | AttachEffect：`TemporalHidesAnim`和空降半程集合 | 无 | [ares-attach-effect.md](ares-attach-effect.md) |
-| 乡村电厂：没有候选人的房子本身就是致命错误（`0x1001DEF6`）； VERA 不拼接任何东西 | 无 | [ares-country-powerplants.md](ares-country-powerplants.md) |
+| 乡村电厂：没有候选人的阵营本身就是致命错误（`0x1001DEF6`）； VERA 不拼接任何东西 | 无 | [ares-country-powerplants.md](ares-country-powerplants.md) |
 | Phobos 也是如此：Phobos `SuperWeaponSidebar.*Houses` 保留 0x80 缓冲区 | `0x4750EC`, `0x475107` | [ares-bugfixes.md](ares-bugfixes.md) |
 
 不需要在其链文档中保留端口的等效注释：INI `+` 编号和部分缓存 ([ares-ini-syntax.md](ares-ini-syntax.md))、随机地图的城市接收器和主要绘图 ([ares-rmg.md](ares-rmg.md))、国家选择和旗帜 ([ares-country-presentation.md](ares-country-presentation.md)) 以及侧面主题和对话缓存 ([ares-side-defaults.md](ares-side-defaults.md))。

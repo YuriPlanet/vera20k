@@ -509,7 +509,7 @@ Siehe [RFC 5](0001-wasm-extension-modules.md#5-execution-model), [RFC 6a](0001-w
 **Felder** listet ausgefüllte `EventRecord` Felder auf. **Binding** schränkt ein, welche Subjekte ein Ereignis auslösen. Unter „Objekt“ versteht man ein Objekt mit einem Trigger, der direkt, nach Typ oder Tag, gebunden ist. Typ bedeutet einen gebundenen Typ. Zelle bezeichnet eine Zelle mit einem CellTag oder einer Zellbindung. Global erfordert keine Bindung. **Ergebnisslot** beschreibt `result` (auch die Bedeutung von `native`). Jede Ereignisart hat eine feste Ergebnisbereichsgröße ([RFC 15.4](0001-wasm-extension-modules.md#154-preview-values)). Haus-Tag-Ereignisse werden alle 8 Frames abgefragt. Logik-Tag-Ereignisse fragen jeden Frame ab.
 
 <a id="41-stock-events-061"></a>
-### 4.1 Aktienereignisse 0..61
+### 4.1 Originalereignisse 0..61
 
 Die Klasse `R` wird geliefert, `H` fragt ein Haus-Tag ab und `L` fragt ein Logik-Tag ab. Die Felder `S`, `O` und `Hs` bezeichnen Betreff, Sonstiges und Haus. „Persistent“ bedeutet, dass das Ereignis einen dauerhaften Status schreibt. H und L sind global. R verwendet standardmäßig die Objektbindung, mit Ausnahmen in der Tabelle. Alle sind `v1` außer `later` Ereignisse 0, 2, 3, 24, 31, 33, 51, 53, 54 und 59 und haben keine Entscheidungsform.
 
@@ -668,7 +668,7 @@ Erfordern einen Trigger mit einem Entscheidungshandler. Diese Ereignisse haben k
 | --- | --- | --- | --- | --- | --- | --- |
 | 100031 | `ProductionAllowed` | `house`, `id` Typ | Einmal pro Rahmen für jedes Haus und jeden gebundenen Typ in einem festen Schritt. Seitenleiste und KI lesen das zwischengespeicherte Ergebnis. | Geben Sie | ein 1 erlauben, 0 nicht zulassen | Vorschau |
 | 100032 | `ProductionQueued` | `house`, `id` Typ, `subject` 0 | Wenn der Spieler oder die KI den Typ zur Produktionswarteschlange hinzufügt, ausgenommen fortgesetzte oder erzwungene erneute Warteschlangen. Bei der Ablehnung eines Computerhauses lässt die Engine es erneut wählen | Geben Sie | ein 1 erlauben, 0 ablehnen. Bei einer Ablehnung bleibt der Gegenstand aus der Warteschlange und es werden keine Credits ausgegeben. | v1 |
-| 100033 | `Defeat` | `house` | Wenn der Defeat-Check des Motors dabei ist, dieses Haus zu besiegen. `EndFor` und Aktiengewinn-/-verlustaktionen umgehen die Prüfung. | Global | 1 Niederlage, 0 Veto gegen diese Prüfung und erneute Frage bei der nächsten Prüfung | v1 |
+| 100033 | `Defeat` | `house` | Wenn der Defeat-Check des Motors dabei ist, dieses Haus zu besiegen. `EndFor` und Originalgewinn-/-verlustaktionen umgehen die Prüfung. | Global | 1 Niederlage, 0 Veto gegen diese Prüfung und erneute Frage bei der nächsten Prüfung | v1 |
 | 100034 | `CommandAllowed` | `subject`, `value` Befehl (`Command`), `other` Zielobjekt, `cell` Zielzelle | Bei der Simulation führt jeder Spieler- oder KI-Befehl einen gebundenen Gegenstand aus. Cursorvorschauen erhöhen es nicht. | Objekt | 1 erlauben, 0 ablehnen | Vorschau |
 | 100035 | `Launch` | `projectile`, `subject` Schütze, `other` Ziel, `cell` Zielzelle | Einmal, wenn jedes Projektil eines gebundenen Typs abgefeuert wird | Objekt + Waffe | Größe von `PathSpec` in Bytes (32 + 24 × Punktanzahl). Der Ergebnisbereich enthält ein `PathSpec`. | später |
 | 100036 | `ProjectileFrame` | `projectile`, `value` verstrichene Flugframes | Jedes Bild, während das Triebwerk die Projektile in der Befehl des Triebwerks vorantreibt, nach der Zielauflösung und der Bildverschmelzung, bevor die Kandidatenposition berechnet wird, einmal pro gebundenem Projektil, das dieses Bild bewegt | Projektiltyp | Unbenutzt. Der Ergebnisbereich enthält ein `ProjectileStep`. `handled` von 0 nutzt native Weiterentwicklung. | später |
@@ -701,10 +701,10 @@ enum ActionTarget { Subject = 0, Other = 1, TagHolder = 2, Projectile = 3, House
 
 - Bei Triggern ist das Ziel ein `ActionTarget`. Das Ereignis liefert `other` und die Engine ignoriert `ActionParams.other`. Direktaufrufe nehmen eine Zielreferenz an und verwenden `ActionParams.other` für das zweite Objekt (Quelle, Passagier, Team, Auslöser oder Tag).
 - In der Spalte „Ziel“ akzeptiert *object* `Subject`, `Other` oder einen Objektwert `TagHolder` (ein Objekthandle in direkten Aufrufen). *Cell* akzeptiert `Cell` oder die Zelle eines Objektziels, einschließlich `Projectile` (eine Zelle, einen Wegpunkt oder eine Objektreferenz in direkten Aufrufen). `House` wählt ein Haus aus. Ein Strich bedeutet kein Ziel. Nicht aufgeführte Zieltypen sind ungültige Argumente.
-- *live* markiert Aktienaktionen, die auf den Tag-Inhaber wirken. Ihr Standard-Triggerziel ist `TagHolder`.
-- Wenn Ares aktiviert ist, gelangen Aktienaktionen zuerst in den Ares-Zweig. Sofern nicht anders angegeben, sind diese Aktionen `v1` und verwenden `native` RNG, wenn native Logik ausgeführt wird.
+- *live* markiert Originalaktionen, die auf den Tag-Inhaber wirken. Ihr Standard-Triggerziel ist `TagHolder`.
+- Wenn Ares aktiviert ist, gelangen Originalaktionen zuerst in den Ares-Zweig. Sofern nicht anders angegeben, sind diese Aktionen `v1` und verwenden `native` RNG, wenn native Logik ausgeführt wird.
 
-### 5.2 Aktienaktionen 0..145
+### 5.2 Originalaktionen 0..145
 
 Parameter sind Felder von `ActionParams`. Wenn Bestandsaktionen einen Wegpunkt annehmen, akzeptiert die API eine Zell- oder Wegpunktreferenz in `cell`.
 
@@ -983,18 +983,18 @@ Aktionsnummern für Zeilen in `[ScriptTypes]`. Alle sind `v1` als Daten. Die ent
 | 22 | `GoToNearbyShroud` | Außerhalb des Einzelspielermodus abgelehnt | — |
 | 23 | `PlayerLoses` | — | `EndFor` |
 | 24 | `PlaySpeech` (konventioneller Name) | Geht nur zur nächsten Zeile vor | — |
-| 25 | `PlaySound` | SOUNDMD-Index | Aktienaktion 19 |
-| 26 | `PlayMovie` | Film | Aktienaktion 10 |
-| 27 | `PlayMusic` | Musikthema | Aktienaktion 20 |
-| 28 | `ReduceOre` | — | Aktienaktion 59 |
-| 29 | `BeginProduction` | — | Aktienaktion 3 |
-| 30 | `FireSale` | — | Aktienaktion 9 |
+| 25 | `PlaySound` | SOUNDMD-Index | Originalaktion 19 |
+| 26 | `PlayMovie` | Film | Originalaktion 10 |
+| 27 | `PlayMusic` | Musikthema | Originalaktion 20 |
+| 28 | `ReduceOre` | — | Originalaktion 59 |
+| 29 | `BeginProduction` | — | Originalaktion 3 |
+| 30 | `FireSale` | — | Originalaktion 9 |
 | 31 | `SelfDestruct` | — | `Kill` |
-| 32 | `IonStormStart` | Dauer | Aktienaktion 44 |
-| 33 | `IonStormEnd` | — | Aktienaktion 45 |
-| 34 | `CenterCamera` | Geschwindigkeit | Aktienaktion 48 |
-| 35 | `ReshroudMap` | — | Aktienaktion 51 |
-| 36 | `RevealMap` | — | Aktienaktion 16 |
+| 32 | `IonStormStart` | Dauer | Originalaktion 44 |
+| 33 | `IonStormEnd` | — | Originalaktion 45 |
+| 34 | `CenterCamera` | Geschwindigkeit | Originalaktion 48 |
+| 35 | `ReshroudMap` | — | Originalaktion 51 |
+| 36 | `RevealMap` | — | Originalaktion 16 |
 | 37 | `DeleteMembers` | — | `Remove` |
 | 38 | `ClearGlobal` | Index | `SetVar` (globale Variable) |
 | 39 | `SetLocal` | Index | `SetVar` (lokale Variable) |
@@ -1008,9 +1008,9 @@ Aktionsnummern für Zeilen in `[ScriptTypes]`. Alle sind `v1` als Daten. Die ent
 | 47 | `MoveToEnemyBuilding` | Wie oben | — |
 | 48 | `ScoutHouses` | — | — |
 | 49 | `RegisterSuccess` | Fördert und kennzeichnet das Team als erfolgreich | Team-Eigenschaft `Succeeded` (schreibgeschützt) |
-| 50 | `Flash` | Rahmen | Aktienaktion 104 |
+| 50 | `Flash` | Rahmen | Originalaktion 104 |
 | 51 | `PlayAnimation` | Niedrige 16 Bits sind die Animation, hohe 16 Bits die Schleifenanzahl | `SpawnAnim` |
-| 52 | `TalkBubble` | Rahmen | Aktienaktion 105 |
+| 52 | `TalkBubble` | Rahmen | Originalaktion 105 |
 | 53 | `GatherAtEnemyBase` | Ares: + `AISafeDistance` | — |
 | 54 | `RegroupAtBase` | Ares: + `AIFriendlyDistance` | — |
 | 55 | `IronCurtain` | Ares: `SW.Group` | `LaunchSuperWeapon` |
@@ -1069,7 +1069,7 @@ Eigenschaften eines `Techno`. Nur die letzte Zeile unterstützt Modifikatoren.
 | `Facing` | int 0..255 | R | besitzen | v1 | Körperausrichtung, in den gleichen Einheiten wie Karteneinheitenausrichtung und die `ForceFacing` Skriptaktion |
 | `TurretFacing` | int 0..255 | R | besitzen | v1 | Turmausrichtung in `Facing` Einheiten. `Unsupported` ohne Turm |
 | `Armor` | id (`Armor`) | R | own | later |  |
-| `Online` | bool | W | besitzen | v1 | Gebäude, äquivalent zu den Aktienaktionen 61 und 62 |
+| `Online` | bool | W | besitzen | v1 | Gebäude, äquivalent zu den Originalaktionen 61 und 62 |
 | `Selected` | bool | R | Nur Client | v1 (Phase 2) | Lokale Auswahl. `Unsupported` in der Simulation |
 | `Relation` | Aufzählung `Relation` | R (Standpunkt) | besitzen | v1 | Beziehung zum Aussichtspunkt Haus |
 | `NearbyEnemyCount` | int | R (abgeleitet, hoch) | besitzen | später | Anzahl der feindlichen Objekte in Sichtweite (`Sight`) |
@@ -1178,7 +1178,7 @@ Alle sind `later`.
 | `TechLevel` | int | R | own | v1 |  |
 | `IsDefeated`, `IsHuman`, `IsCivilian` | bool | R | all | v1 |  |
 | `Kills`, `Losses` | int | R | besitzen | später | Statistik |
-| `AiTriggersActive` | bool | W | sim | später | Wie die Aktienaktionen 74 und 75 |
+| `AiTriggersActive` | bool | W | sim | später | Wie die Originalaktionen 74 und 75 |
 | `Relation` | Aufzählung `Relation` | R (Standpunkt) | alle | v1 | Beziehung zum Betrachterhaus |
 | `PowerOutage` | bool | R | besitzen | später | Modifizierbar (7.2) |
 
@@ -1301,8 +1301,8 @@ Der Clientzugriff ist `sim` für Trigger, Tags und Teams und `own` für Superwaf
 | Superweapon | `Type` | ref | R | later |  |
 | Superweapon | `Owner` | ref | R | later |  |
 | Superweapon | `Ready` | bool | R | later |  |
-| Superwaffe | `ChargePercent` | int | W | später | Identisch mit Aktienaktion 129 |
-| Superwaffe | `RechargeTime` | Rahmen | W | später | Identisch mit Aktienaktion 132 |
+| Superwaffe | `ChargePercent` | int | W | später | Identisch mit Originalaktion 129 |
+| Superwaffe | `RechargeTime` | Rahmen | W | später | Identisch mit Originalaktion 132 |
 
 <a id="710-client-nodes"></a>
 ### 7.10 Client-Knoten
@@ -1489,7 +1489,7 @@ Tabellen mit einer Stufenspalte folgen dieser Spalte. In diesem Abschnitt wird d
 | --- | --- | --- |
 | Simulationsimporte | Alle 22 außer `send_notify` | `send_notify` mit Phase 2 |
 | Simulationsexporte | Alle außer `on_message` | `on_message` mit Phase 2 |
-| Stock- und Ares-Aktionen | 1, 2, 4, 5, 7, 8, 10..12, 14, 16..18, 20..35, 41..48, 51, 53..73, 76..80, 82..90, 92..97, 100..110, 112, 114..118, 125, 127..129, 131..145, 148, 149 | Der Rest |
+| Original- und Ares-Aktionen | 1, 2, 4, 5, 7, 8, 10..12, 14, 16..18, 20..35, 41..48, 51, 53..73, 76..80, 82..90, 92..97, 100..110, 112, 114..118, 125, 127..129, 131..145, 148, 149 | Der Rest |
 | TechnoType-Eigenschaften | `Category`, `Strength`, `Cost`, `Soylent`, `Speed`, `ROT`, `Crushable`, `Selfhealing`, `Explodes`, `Power`, `Sight`, `Ammo`, `InitialAmmo`, `Storage`, `Passengers`, `SizeLimit`, `TechLevel` | Der Rest |
 | Waffeneigenschaften | `Damage`, `ROF`, `Burst`, `MinimumRange`, `Range` | Der Rest |
 | Sprengkopfeigenschaften | `CellSpread`, `PercentAtMax`, `Wall`, `Wood`, `Sparky`, `Fire`, `Conventional`, `Rocker`, `InfDeath` | Der Rest |

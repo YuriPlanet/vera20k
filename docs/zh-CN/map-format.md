@@ -24,7 +24,7 @@ lang: zh-CN
 
 ## 用于雪图的捆绑冰块
 
-`[Map] Theater=SNOW` 和 `VeraIce=yes` 为此地图选择 VERA 的冰块。使用`[Basic] NewINIFormat=4`。使用字节偏移 4 处的 32 位小端瓦片编号、偏移量 8 处的子瓦片 0、偏移量 9 处的高度以及偏移量 10 处的每单元冰生长标志写入普通的 11 字节 `IsoMapPack5` 单元记录。瓦片 ID 4096、4160 和 4224 是固体冰。原始雪地砖 ID 保留其正常含义。请参阅[tile numbers and editor setup](ts-ice.md#use-the-bundled-ice-in-a-map)。
+`[Map] Theater=SNOW` 和 `VeraIce=yes` 为此地图选择 VERA 的冰块。使用`[Basic] NewINIFormat=4`。使用字节偏移 4 处的 32 位小端瓦片编号、偏移量 8 处的子瓦片 0、偏移量 9 处的高度以及偏移量 10 处的每单位冰生长标志写入普通的 11 字节 `IsoMapPack5` 单位记录。瓦片 ID 4096、4160 和 4224 是固体冰。原始雪地砖 ID 保留其正常含义。请参阅[tile numbers and editor setup](ts-ice.md#use-the-bundled-ice-in-a-map)。
 
 ## 地图尺寸
 
@@ -35,17 +35,17 @@ lang: zh-CN
 |宽度+高度|布局| `[OverlayPack]` 和 `[OverlayDataPack]`，解码后 |
 | --- | --- | --- |
 | 高达 512 | 原创 | 单元格 |
-| 513 至 1024 | 扩展 | 1024 × 1024 字节，单元位于 `ry * 1024 + rx` |
+| 513 至 1024 | 扩展 | 1024 × 1024 字节，单位位于 `ry * 1024 + rx` |
 
 仅根据尺寸选择布局，而不是根据覆盖层的位置。即使所有矿石都位于单元格 512 下方，300 × 300 的地图也会使用扩展布局。
 
-两个包每个单元都保留一个字节，与原始版本一样：`[OverlayPack]` 中的覆盖类型（无 255），`[OverlayDataPack]` 中的帧。编码不变（LCW 块、编号行上的 base64）。写`NewINIFormat=4`。 VERA20k 不读取双字节覆盖类型 (`NewINIFormat=5`)：这样的包是 VERA20k 预期大小的两倍并被丢弃，因此地图加载时没有覆盖。一张地图最多可以使用 255 种叠加类型。
+两个包每个单位都保留一个字节，与原始版本一样：`[OverlayPack]` 中的覆盖类型（无 255），`[OverlayDataPack]` 中的帧。编码不变（LCW 块、编号行上的 base64）。写`NewINIFormat=4`。 VERA20k 不读取双字节覆盖类型 (`NewINIFormat=5`)：这样的包是 VERA20k 预期大小的两倍并被丢弃，因此地图加载时没有覆盖。一张地图最多可以使用 255 种叠加类型。
 
-`[IsoMapPack5]` 不变：每个单元记录已经拥有自己的 16 位`rx` 和`ry`。对象列表（`[Structures]`、`[Units]`、`[Infantry]`、`[Aircraft]`）和`[Smudge]` 也未更改，因为它们将 X 和 Y 写为单独的数字。
+`[IsoMapPack5]` 不变：每个单位记录已经拥有自己的 16 位`rx` 和`ry`。对象列表（`[Structures]`、`[Units]`、`[Infantry]`、`[Aircraft]`）和`[Smudge]` 也未更改，因为它们将 X 和 Y 写为单独的数字。
 
-### `rx` 为 1000 或更多的细胞
+### `rx` 为 1000 或更多的单元格
 
-`[Waypoints]`、`[Terrain]` 和`[CellTags]` 用一个数字`ry * 1000 + rx` 命名一个单元格，如原始版本所示（`[Terrain]` 和`[CellTags]` 当`NewINIFormat` 低于 4 时使用`ry * 128 + rx`，这对于这些地图来说太小）。 `rx` 为 1000 或更大的单元格不能以这种方式写入：数字作为不同的单元格读回。 `ry`没有这样的限制。编辑者不应让航点、地形对象或单元标签出现在那里。这只对宽度加高度接近 1000 或更大的地图很重要，并且仅适用于沿其远边缘的单元格。
+`[Waypoints]`、`[Terrain]` 和`[CellTags]` 用一个数字`ry * 1000 + rx` 命名一个单元格，如原始版本所示（`[Terrain]` 和`[CellTags]` 当`NewINIFormat` 低于 4 时使用`ry * 128 + rx`，这对于这些地图来说太小）。 `rx` 为 1000 或更大的单元格不能以这种方式写入：数字作为不同的单元格读回。 `ry`没有这样的限制。编辑者不应让航点、地形对象或单位标签出现在那里。这只对宽度加高度接近 1000 或更大的地图很重要，并且仅适用于沿其远边缘的单元格。
 
 ## 超过八名玩家
 
@@ -61,9 +61,9 @@ VERA20k自己的随机地图用相同的数字写出两种拼写，`MinPlayer`/`
 
 地图无法将路径点放置在 `MaxPlayers` 下方除起点以外的任何位置。在新地图上，从 `MaxPlayers` 开始编号其他点。按键转到 701，699 是主小区，除非 `[Basic] HomeCell=` 指定了另一个小区。使用 8 个及以上航路点作为自己的点的旧地图需要对这些点重新编号，无论它们在哪里使用，然后才能容纳更多玩家。当触发器、团队或脚本使用更多玩家会变成起点的路径点时，编辑者应该发出警告。
 
-### 适合 9 至 120 名玩家的房屋
+### 适合 9 至 120 名玩家的阵营
 
-最初将其八个起始房屋命名为 `<Player @ A>` 至 `<Player @ H>`，编号为 4475 至 4482。VERA20k 延续至一百二十个：`<Player @ I>` 至 `<Player @ Z>`，然后 `<Player @ AA>` 至 `<Player @ AZ>`，`<Player @ BA>` 至 `<Player @ BZ>`，`<Player @ CA>` 至 `<Player @ CZ>`，以及`<Player @ DA>` 到 `<Player @ DP>`，编号为 4475 到 4594。团队类型的 `House=` 采用名称，而夺取房屋的触发事件或动作则采用编号。
+最初将其八个起始阵营命名为 `<Player @ A>` 至 `<Player @ H>`，编号为 4475 至 4482。VERA20k 延续至一百二十个：`<Player @ I>` 至 `<Player @ Z>`，然后 `<Player @ AA>` 至 `<Player @ AZ>`，`<Player @ BA>` 至 `<Player @ BZ>`，`<Player @ CA>` 至 `<Player @ CZ>`，以及`<Player @ DA>` 到 `<Player @ DP>`，编号为 4475 到 4594。团队类型的 `House=` 采用名称，而夺取阵营的触发事件或动作则采用编号。
 
 ### 地图列表中的起始标记
 
