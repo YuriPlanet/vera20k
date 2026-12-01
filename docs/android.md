@@ -461,9 +461,11 @@ match the activity keeps the system's edge gestures off the game surface
 (`nativeInMatch`), so a palm or a pen stroke along an edge cannot leave the
 match; menus keep the gesture.
 
-BACK a mouse, pen or touchpad produces is that device's own button, not
-navigation: `dispatchKeyEvent` answers that key like the gesture, and a mouse's
-right click stays a plain key for the game.
+In a match, BACK that a mouse, pen or touchpad produces is that device's own
+button, not navigation: Android raises one for a mouse's right click, and the
+pointer bridge has already handled the button, so `dispatchKeyEvent` drops it
+rather than open the pause menu. In a menu it is the page's Back like any
+other BACK, so a mouse's back button still leaves the page.
 
 ## Touch chat
 

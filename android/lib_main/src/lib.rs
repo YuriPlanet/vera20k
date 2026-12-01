@@ -428,9 +428,9 @@ pub extern "system" fn Java_org_vera20k_VeraActivity_nativePencilHold(
     }
 }
 
-/// The activity's BACK press, asked before it finishes the task: true when a
-/// match takes it as the Escape key (`app::input::android_back`), false when
-/// the system keeps it.
+/// The activity's BACK press, queued for the game's next frame
+/// (`app::input::android_back`). Always true: the activity never finishes the
+/// task on BACK.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_vera20k_VeraActivity_nativeBackPressed(
     _env: jni::JNIEnv,
@@ -443,8 +443,8 @@ pub extern "system" fn Java_org_vera20k_VeraActivity_nativeBackPressed(
     jni::sys::jboolean::from(taken)
 }
 
-/// Whether a match is up: the activity keeps the system's edge gestures off the
-/// game surface only then.
+/// Whether a match is up: only then does the activity keep the system's edge
+/// gestures off the game surface and drop a pointer's BACK.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_vera20k_VeraActivity_nativeInMatch(
     _env: jni::JNIEnv,

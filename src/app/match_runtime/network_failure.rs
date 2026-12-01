@@ -277,7 +277,8 @@ pub(crate) fn show(
     platform.window.request_redraw();
 }
 
-pub(crate) fn take_acknowledged(    frontend: &mut crate::app::frontend::state::FrontendState,
+pub(crate) fn take_acknowledged(
+    frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
 ) -> bool {

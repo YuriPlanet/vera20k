@@ -5,8 +5,8 @@
 //! which routes it (`App::android_back`): the Escape key in a match, the page's
 //! own Back elsewhere, and nothing on a screen with no Back (the press is
 //! dropped, not carried anywhere). Only the game's own Exit flow leaves the
-//! task. [`in_match`] tells the activity when the system's edge gestures must
-//! stay off the game surface.
+//! task. [`in_match`] tells the activity when the system's edge gestures and a
+//! pointer's BACK must stay off the game surface.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

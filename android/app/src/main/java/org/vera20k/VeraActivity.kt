@@ -24,6 +24,7 @@ import android.provider.Settings
 import android.text.InputType
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PointerIcon
@@ -531,23 +532,31 @@ class VeraActivity : GameActivity() {
     }
 
     /**
-     * In a match, BACK that a mouse, pen or touchpad produced is that device's
-     * own button, not navigation: the pointer bridge already handled it, and
-     * Android also raises one for a mouse's right click, which must not open the
-     * pause menu. A menu keeps such a key, so a mouse's back button or right
-     * click still leaves the page. The navigation bar's BACK is untouched.
+     * BACK as a key goes to the game, one press on release: some ROMs turn
+     * predictive back off and deliver the gesture as this key, and
+     * GameActivity's surface would consume it before the dispatcher in
+     * [onCreate] ran. In a match, BACK that a mouse, pen or touchpad produced is
+     * that device's own button, not navigation: the pointer bridge already
+     * handled it, and Android also raises one for a mouse's right click, which
+     * must not open the pause menu. A menu keeps such a key, so a mouse's back
+     * button or right click still leaves the page.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // BACK belongs to the game on every device. Some ROMs turn predictive
-        // back off and deliver the gesture as a BACK key, and GameActivity's
-        // surface would consume it before `onBackPressed` ran; taking the key
-        // here covers those and hardware pointers alike, while the dispatcher
-        // below still covers the predictive-back gesture.
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.isFromHardwarePointer() && nativeInMatch()) return true
             if (event.action == KeyEvent.ACTION_UP) nativeBackPressed()
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun KeyEvent.isFromHardwarePointer(): Boolean {
+        val pointerMask = InputDevice.SOURCE_MOUSE or
+            InputDevice.SOURCE_STYLUS or
+            InputDevice.SOURCE_TOUCHPAD
+        if (source and pointerMask != 0) return true
+        val device = InputDevice.getDevice(deviceId) ?: return false
+        return device.sources and pointerMask != 0
     }
 
     override fun onPause() {
