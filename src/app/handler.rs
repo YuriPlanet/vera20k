@@ -1195,6 +1195,17 @@ impl App {
                 crate::ui::multiplayer_setup::SetupAction::Back,
             ),
             ScreenPage::LanLobby => {
+                // The lobby's Create box and notice take BACK first, as their
+                // Cancel and OK do.
+                let boxed = state
+                    .frontend
+                    .lan
+                    .as_ref()
+                    .is_some_and(|lan| lan.creating || lan.modal.is_some());
+                if boxed {
+                    crate::app::shell_lan::key_press(state, Some(KeyCode::Escape), None);
+                    return;
+                }
                 let step = crate::app::shell_lan::dispatch(
                     &state.platform,
                     &state.renderer,
