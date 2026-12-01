@@ -19,16 +19,27 @@ use super::{
     RevealPosition, UninitContext, base_reservation_perimeter_rect, building_base_reservation_rect,
     building_base_reservation_repair_rect, packed_reservation_coord,
 };
+use crate::sim::anim_class::AnimStore;
 use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::building_art::reposition_building_anim_slots;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
+use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
+use crate::sim::occupancy::HiddenOccupationGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
 use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::gated::LifecycleTestEvents;
 #[cfg(any(test, feature = "test-support"))]
@@ -127,152 +138,381 @@ impl Simulation {
     }
 
     /// Mark(PUT) through the object's vt+0x124: `FootClass::Mark`
-    /// ([`Simulation::foot_mark_put`]) for Infantry, Unit and Aircraft, the
-    /// building transaction below for a Structure.
+    /// ([`crate::sim::movement::foot_mark::foot_mark_put`]) for Infantry, Unit and Aircraft, the
+    /// building transaction below for a Structure, whose CellPUT discovers it
+    /// for the player at once ([`Self::discover_by_player`]).
     pub(crate) fn mark_entity_put(
         &mut self,
         stable_id: u64,
         mut context: UninitContext<'_>,
     ) -> bool {
-        let Some(entity) = self.substrate.entities.get_mut(stable_id) else {
+        let Some(entity) = self.substrate.entities.get(stable_id) else {
             return false;
         };
         if entity.category() != EntityCategory::Structure {
-            return self.foot_mark_put(stable_id, context.rules, context.registry());
+            return foot_mark_put(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                stable_id,
+                context.rules,
+                context.registry(),
+            );
         }
-        if entity.lifecycle.cell_marked {
-            return false;
-        }
-        entity.lifecycle.cell_marked = true;
-        let cells = entity_occupancy_cells(entity);
-        let layer = cell_list_layer_for_entity(
-            entity,
+        let Some(put) = begin_building_put(
+            &mut self.substrate.entities,
             context.terrain().or(self.resolved_terrain.as_ref()),
-        );
-        let insertion = CellListInsertion::from_category(entity.category());
-        let foundation = entity.seldom.type_facts.foundation().to_owned();
-        let hidden_profile = entity.seldom.type_facts.building_hidden_occupancy();
-        let current_cell = (entity.position.rx(), entity.position.ry());
-        let (width, height) = foundation.dimensions();
-        if let Some(layer) = layer {
-            for &(rx, ry) in &cells {
+            stable_id,
+        ) else {
+            return false;
+        };
+        if let Some(layer) = put.layer {
+            for &(rx, ry) in &put.cells {
                 self.substrate
                     .occupancy
-                    .add(rx, ry, stable_id, layer, None, insertion);
+                    .add(rx, ry, stable_id, layer, None, put.insertion);
                 self.discover_by_player(stable_id, Some((rx, ry)), context.reborrow());
             }
-            #[cfg(any(test, feature = "test-support"))]
-            trace_lifecycle_for_test(
-                &mut self.lifecycle_test_events,
-                LifecycleTestEvent::RawOccupationListLinked,
-            );
-            if layer == crate::sim::movement::locomotor::MovementLayer::Ground
-                && hidden_profile.is_some_and(|profile| {
-                    self.substrate.hidden_occupation.enter_building(
-                        current_cell,
-                        &foundation,
-                        profile,
-                        Some((self.session.map_width(), self.session.map_height())),
-                        context.rules.ares_form(),
-                    )
-                })
-            {
-                // A sleeping object reads its cell's hidden state only in a
-                // turn (`world::idle_sleep`).
-                self.substrate.entities.wake_all();
-                #[cfg(any(test, feature = "test-support"))]
-                trace_lifecycle_for_test(
-                    &mut self.lifecycle_test_events,
-                    LifecycleTestEvent::HiddenOccupationEntered,
-                );
-            }
-            for &(rx, ry) in &cells {
-                self.substrate
-                    .raw_cell_occupation
-                    .mark_ground(rx, ry, BUILDING_OCCUPATION_BIT);
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            if !cells.is_empty() {
-                trace_lifecycle_for_test(
-                    &mut self.lifecycle_test_events,
-                    LifecycleTestEvent::RawOccupationMarked,
-                );
-            }
         }
-        #[cfg(any(test, feature = "test-support"))]
-        trace_lifecycle_for_test(
-            &mut self.lifecycle_test_events,
-            LifecycleTestEvent::CellMarked,
-        );
-        // Building Mark43F180 -> PlaceDown5683C0 publishes AddContent and
-        // Cell Recalc47D2B0 before returning. Keep the derived path view at
-        // that boundary too; the marked structures remain its authority.
-        publish_recalculated_cells(
+        self.finish_building_put(stable_id, put, context)
+    }
+
+    /// [`finish_building_put`] with the world's owners: the tail both puts
+    /// share.
+    fn finish_building_put(
+        &mut self,
+        stable_id: u64,
+        put: BuildingPut,
+        context: UninitContext<'_>,
+    ) -> bool {
+        finish_building_put(
             self.playfield_bounds(),
-            &self.substrate.entities,
+            &mut self.substrate.raw_cell_occupation,
+            &mut self.substrate.hidden_occupation,
+            &mut self.substrate.entities,
+            &mut self.substrate.anims,
             &self.interner,
+            &self.building_upgrade_art_names,
+            &self.session,
+            &mut self.lifecycle_test_events,
             &mut self.zone_grid,
             &mut self.path_grid,
             &mut self.structure_navigation_cells,
             self.resolved_terrain.as_ref(),
             self.bridge_state.as_ref(),
             self.overlay_grid.as_ref(),
-            context.rules(),
-            &cells,
-        );
-        // BuildingMark43F738 moves its retained animations after PlaceDown
-        // publishes the cells, before43F79B begins the smudge-clear scan.
-        reposition_building_anim_slots(
-            &self.substrate.entities,
-            &mut self.substrate.anims,
-            &self.interner,
-            &self.building_upgrade_art_names,
-            &self.session,
-            self.resolved_terrain.as_ref(),
+            &mut self.smudge_grid,
+            &mut self.dirty_cells,
             stable_id,
-            context.rules(),
+            put,
+            context,
+        )
+    }
+}
+
+/// [`Self::mark_entity_put`] after a height write: SetHeight's Mark(PUT)
+/// (`0x005F6009`) and a fall's (`0x005F3F58`). A Structure's CellPUT
+/// discovery is left for the world
+/// ([`super::leave_player_discovery`], sim-scale deviation): no
+/// production caller lifts or drops a building, and a building already
+/// on the map is known to the player its cells showed it to. A body of
+/// its own rather than a mode of [`Self::mark_entity_put`]: a mode would
+/// put [`Self::discover_by_player`], which reaches the re-entrant core,
+/// back in reach of every height write.
+pub(crate) fn mark_entity_put_leaving_discovery(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    session: &ScenarioSession,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &mut Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &mut StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    bridge_state: Option<&BridgeRuntimeState>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    stable_id: u64,
+    context: UninitContext<'_>,
+) -> bool {
+    let Some(entity) = substrate.entities.get(stable_id) else {
+        return false;
+    };
+    if entity.category() != EntityCategory::Structure {
+        return foot_mark_put(
+            playfield_bounds,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            session,
+            fog,
+            lifecycle_test_events,
+            houses,
+            zone_grid_slot,
+            path_grid_slot,
+            &*structure_navigation_cells,
+            resolved_terrain,
+            overlay_grid,
+            power_states,
+            triggers,
+            stable_id,
+            context.rules,
+            context.registry(),
         );
-        if let (Some(grid), Some(terrain)) =
-            (self.smudge_grid.as_mut(), self.resolved_terrain.as_ref())
+    }
+    let Some(put) = begin_building_put(
+        &mut substrate.entities,
+        context.terrain().or(resolved_terrain.as_ref()),
+        stable_id,
+    ) else {
+        return false;
+    };
+    if let Some(layer) = put.layer {
+        for &(rx, ry) in &put.cells {
+            substrate
+                .occupancy
+                .add(rx, ry, stable_id, layer, None, put.insertion);
+            super::leave_player_discovery(
+                object_placement_scope_depth,
+                &mut substrate.entities,
+                &mut substrate.discovery_follow_ups,
+                interner,
+                session,
+                fog,
+                &mut *houses,
+                context.terrain().or(resolved_terrain.as_ref()),
+                &mut *power_states,
+                triggers,
+                stable_id,
+                (rx, ry),
+                context.rules(),
+            );
+        }
+    }
+    finish_building_put(
+        playfield_bounds,
+        &mut substrate.raw_cell_occupation,
+        &mut substrate.hidden_occupation,
+        &mut substrate.entities,
+        &mut substrate.anims,
+        interner,
+        building_upgrade_art_names,
+        session,
+        &mut *lifecycle_test_events,
+        &mut *zone_grid_slot,
+        &mut *path_grid_slot,
+        &mut *structure_navigation_cells,
+        resolved_terrain.as_ref(),
+        bridge_state,
+        overlay_grid.as_ref(),
+        &mut *smudge_grid_slot,
+        &mut *dirty_cells,
+        stable_id,
+        put,
+        context,
+    )
+}
+
+/// The building transaction's rest after its cells link
+/// ([`begin_building_put`]): the hidden and raw occupation, the cell
+/// publication, the retained animations and the smudge clear.
+fn finish_building_put(
+    playfield_bounds: Option<PlayfieldBounds>,
+    raw_occupation: &mut RawCellOccupationGrid,
+    hidden_occupation: &mut HiddenOccupationGrid,
+    entities: &mut EntityStore,
+    anims: &mut AnimStore,
+    interner: &StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    session: &ScenarioSession,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &mut StructureNavigationCells,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    bridge_state: Option<&BridgeRuntimeState>,
+    overlays: Option<&OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    stable_id: u64,
+    put: BuildingPut,
+    context: UninitContext<'_>,
+) -> bool {
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = lifecycle_test_events;
+    let BuildingPut {
+        cells,
+        layer,
+        foundation,
+        hidden_profile,
+        current_cell,
+        width,
+        height,
+        ..
+    } = put;
+    if let Some(layer) = layer {
+        #[cfg(any(test, feature = "test-support"))]
+        trace_lifecycle_for_test(
+            &mut *lifecycle_test_events,
+            LifecycleTestEvent::RawOccupationListLinked,
+        );
+        if layer == crate::sim::movement::locomotor::MovementLayer::Ground
+            && hidden_profile.is_some_and(|profile| {
+                hidden_occupation.enter_building(
+                    current_cell,
+                    &foundation,
+                    profile,
+                    Some((session.map_width(), session.map_height())),
+                    context.rules.ares_form(),
+                )
+            })
         {
-            // BuildingMark43F79B..43F91E follows PlaceDown, visits the full
-            // rectangle (including refinery holes), and clears by current
-            // SmudgeData/Width rather than a placement-time origin cache.
-            'sources: for dy in 0..height {
-                for dx in 0..width {
-                    let source = (
-                        (current_cell.0 as i16).wrapping_add(dx as i16),
-                        (current_cell.1 as i16).wrapping_add(dy as i16),
-                    );
-                    let cleared = grid.clear_footprint_identity_at(
-                        source,
-                        &context.rules().smudge_types,
-                        terrain,
-                        |identity, at, _| {
-                            // Cell4852D0 invalidates every target, including
-                            // already-empty overlaps, without a radar write.
-                            if matches!(
-                                identity,
-                                crate::map::cell_index::NativeCellIdentity::Real(_)
-                            ) {
-                                self.dirty_cells.mark_tactical((at.0 as u16, at.1 as u16));
-                            }
-                        },
-                    );
-                    if cleared.is_none() {
-                        // Native faults here on an invalid type/zero divisor.
-                        // Keep committed placement and earlier clear writes.
-                        log::debug!("BuildingMark stopped an invalid smudge clear");
-                        break 'sources;
-                    }
+            // A sleeping object reads its cell's hidden state only in a
+            // turn (`world::idle_sleep`).
+            entities.wake_all();
+            #[cfg(any(test, feature = "test-support"))]
+            trace_lifecycle_for_test(
+                &mut *lifecycle_test_events,
+                LifecycleTestEvent::HiddenOccupationEntered,
+            );
+        }
+        for &(rx, ry) in &cells {
+            raw_occupation.mark_ground(rx, ry, BUILDING_OCCUPATION_BIT);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if !cells.is_empty() {
+            trace_lifecycle_for_test(
+                &mut *lifecycle_test_events,
+                LifecycleTestEvent::RawOccupationMarked,
+            );
+        }
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    trace_lifecycle_for_test(&mut *lifecycle_test_events, LifecycleTestEvent::CellMarked);
+    // Building Mark43F180 -> PlaceDown5683C0 publishes AddContent and
+    // Cell Recalc47D2B0 before returning. Keep the derived path view at
+    // that boundary too; the marked structures remain its authority.
+    publish_recalculated_cells(
+        playfield_bounds,
+        &*entities,
+        interner,
+        &mut *zone_grid_slot,
+        &mut *path_grid_slot,
+        &mut *structure_navigation_cells,
+        resolved_terrain,
+        bridge_state,
+        overlays,
+        context.rules(),
+        &cells,
+    );
+    // BuildingMark43F738 moves its retained animations after PlaceDown
+    // publishes the cells, before43F79B begins the smudge-clear scan.
+    reposition_building_anim_slots(
+        &*entities,
+        &mut *anims,
+        interner,
+        building_upgrade_art_names,
+        session,
+        resolved_terrain,
+        stable_id,
+        context.rules(),
+    );
+    if let (Some(grid), Some(terrain)) = (smudge_grid_slot.as_mut(), resolved_terrain) {
+        // BuildingMark43F79B..43F91E follows PlaceDown, visits the full
+        // rectangle (including refinery holes), and clears by current
+        // SmudgeData/Width rather than a placement-time origin cache.
+        'sources: for dy in 0..height {
+            for dx in 0..width {
+                let source = (
+                    (current_cell.0 as i16).wrapping_add(dx as i16),
+                    (current_cell.1 as i16).wrapping_add(dy as i16),
+                );
+                let cleared = grid.clear_footprint_identity_at(
+                    source,
+                    &context.rules().smudge_types,
+                    terrain,
+                    |identity, at, _| {
+                        // Cell4852D0 invalidates every target, including
+                        // already-empty overlaps, without a radar write.
+                        if matches!(
+                            identity,
+                            crate::map::cell_index::NativeCellIdentity::Real(_)
+                        ) {
+                            dirty_cells.mark_tactical((at.0 as u16, at.1 as u16));
+                        }
+                    },
+                );
+                if cleared.is_none() {
+                    // Native faults here on an invalid type/zero divisor.
+                    // Keep committed placement and earlier clear writes.
+                    log::debug!("BuildingMark stopped an invalid smudge clear");
+                    break 'sources;
                 }
             }
         }
-        self.substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.lifecycle.cell_marked)
     }
+    entities
+        .get(stable_id)
+        .is_some_and(|entity| entity.lifecycle.cell_marked)
+}
+
+/// A Structure's Mark(PUT) as its cells are about to link
+/// ([`begin_building_put`]).
+struct BuildingPut {
+    cells: Vec<(u16, u16)>,
+    layer: Option<crate::sim::movement::locomotor::MovementLayer>,
+    insertion: CellListInsertion,
+    foundation: crate::rules::foundation::Foundation,
+    hidden_profile: Option<crate::rules::object_type::BuildingHiddenOccupancyProfile>,
+    current_cell: (u16, u16),
+    width: u16,
+    height: u16,
+}
+
+/// The building transaction's start (Building Mark `0x0043F180`): an
+/// unmarked Structure is marked, with the cells it links and their layer.
+/// `None` for a marked one, which Mark(PUT) leaves alone.
+fn begin_building_put(
+    entities: &mut EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    stable_id: u64,
+) -> Option<BuildingPut> {
+    let entity = entities.get_mut(stable_id)?;
+    if entity.lifecycle.cell_marked {
+        return None;
+    }
+    entity.lifecycle.cell_marked = true;
+    let foundation = entity.seldom.type_facts.foundation().to_owned();
+    let (width, height) = foundation.dimensions();
+    Some(BuildingPut {
+        cells: entity_occupancy_cells(entity),
+        layer: cell_list_layer_for_entity(entity, terrain),
+        insertion: CellListInsertion::from_category(entity.category()),
+        hidden_profile: entity.seldom.type_facts.building_hidden_occupancy(),
+        current_cell: (entity.position.rx(), entity.position.ry()),
+        foundation,
+        width,
+        height,
+    })
 }
 
 /// IsCellInPlayfield (`0x00578460`, mode 1) of the Reveal position's
@@ -718,117 +958,188 @@ impl Simulation {
     /// Native multi-cell content hooks differ from full teardown Mark:
     /// neither building smudges nor unrelated track reservations are retired.
     /// Residual: hidden-building content callbacks beyond this relayer.
+    #[cfg(test)]
     pub(crate) fn drop_as_bomb(&mut self, stable_id: u64, context: UninitContext<'_>) {
-        let rules = context.rules;
-        use crate::sim::movement::locomotor::MovementLayer;
-        let Some(entity) = self.substrate.entities.get(stable_id) else {
-            return;
-        };
-        let cells = entity_occupancy_cells(entity);
-        let sub_cell = entity.sub_cell();
-        let insertion = CellListInsertion::from_category(entity.category());
-        let old_layer = cell_list_layer_for_entity(entity, self.resolved_terrain.as_ref());
-        let world_z = crate::sim::movement::ground_pose::object_world_z_leptons(
-            entity,
-            self.resolved_terrain.as_ref(),
-        );
-        self.substrate
-            .entities
-            .get_mut(stable_id)
-            .unwrap()
-            .begin_bomb_fall();
-        let foot = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| {
-                matches!(
-                    entity.category(),
-                    EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-                )
-            });
-        if foot {
-            foot_mark_remove(
-                self.playfield_bounds(),
-                &mut self.substrate,
-                &self.interner,
-                &mut self.lifecycle_test_events,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.overlay_grid,
-                stable_id,
-                rules,
-                context.registry(),
-            );
-        } else {
-            for &(rx, ry) in &cells {
-                self.substrate.occupancy.remove_on_layer(
-                    rx,
-                    ry,
-                    stable_id,
-                    old_layer.unwrap_or(MovementLayer::Ground),
-                );
-            }
-        }
-        self.substrate.display.remove(stable_id);
-        let entity = self
-            .substrate
-            .entities
-            .get_mut(stable_id)
-            .expect("member remains represented");
-        entity.on_bridge.store(false);
-        entity.position.put_z(world_z);
-        Self::submit_entity_display(
-            &self.interner,
+        drop_as_bomb(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
             &mut self.substrate,
-            &self.resolved_terrain,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.houses,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            stable_id,
+            context,
+        )
+    }
+}
+
+/// ObjectClass::DropAsBomb5F4160: latch the fall before removing the
+/// old layer, clear OnBridge, then re-enter the ground list. Location,
+/// FallRate, parachute byte and locomotor order remain authoritative.
+/// Native multi-cell content hooks differ from full teardown Mark:
+/// neither building smudges nor unrelated track reservations are retired.
+/// Residual: hidden-building content callbacks beyond this relayer.
+pub(crate) fn drop_as_bomb(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &mut Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    stable_id: u64,
+    context: UninitContext<'_>,
+) {
+    let rules = context.rules;
+    use crate::sim::movement::locomotor::MovementLayer;
+    let Some(entity) = substrate.entities.get(stable_id) else {
+        return;
+    };
+    let cells = entity_occupancy_cells(entity);
+    let sub_cell = entity.sub_cell();
+    let insertion = CellListInsertion::from_category(entity.category());
+    let old_layer = cell_list_layer_for_entity(entity, resolved_terrain.as_ref());
+    let world_z = crate::sim::movement::ground_pose::object_world_z_leptons(
+        entity,
+        resolved_terrain.as_ref(),
+    );
+    substrate
+        .entities
+        .get_mut(stable_id)
+        .unwrap()
+        .begin_bomb_fall();
+    let foot = substrate.entities.get(stable_id).is_some_and(|entity| {
+        matches!(
+            entity.category(),
+            EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
+        )
+    });
+    if foot {
+        foot_mark_remove(
+            playfield_bounds,
+            &mut *substrate,
+            interner,
+            &mut *lifecycle_test_events,
+            &mut *zone_grid_slot,
+            &mut *path_grid_slot,
+            structure_navigation_cells,
+            &mut *resolved_terrain,
+            &mut *overlay_grid,
             stable_id,
             rules,
-            None,
+            context.registry(),
         );
-        if foot {
-            self.foot_mark_put(stable_id, rules, context.registry());
-        } else {
-            for &(rx, ry) in &cells {
-                self.substrate.occupancy.add(
-                    rx,
-                    ry,
-                    stable_id,
-                    MovementLayer::Ground,
-                    sub_cell,
-                    insertion,
-                );
-            }
-        }
-        //5F41D0..5F4218: Foot's active Is_Moving chooses the shared
-        // locomotor occupation release or the owner's raw Location receiver.
-        if let Some(entity) = self.substrate.entities.get(stable_id)
-            && matches!(
-                entity.category(),
-                EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-            )
-            && entity.locomotor.is_some()
-        {
-            let moving = crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false);
-            let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-            if moving {
-                self.locomotor_mark_all_occupation_bits(stable_id, false, rules.ares_form());
-            } else {
-                Self::object_raw_receiver_at(
-                    &mut self.substrate,
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    stable_id,
-                    coord,
-                    false,
-                    rules.ares_form(),
-                );
-            }
+    } else {
+        for &(rx, ry) in &cells {
+            substrate.occupancy.remove_on_layer(
+                rx,
+                ry,
+                stable_id,
+                old_layer.unwrap_or(MovementLayer::Ground),
+            );
         }
     }
+    substrate.display.remove(stable_id);
+    let entity = substrate
+        .entities
+        .get_mut(stable_id)
+        .expect("member remains represented");
+    entity.on_bridge.store(false);
+    entity.position.put_z(world_z);
+    Simulation::submit_entity_display(
+        interner,
+        &mut *substrate,
+        &*resolved_terrain,
+        stable_id,
+        rules,
+        None,
+    );
+    if foot {
+        foot_mark_put(
+            playfield_bounds,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            session,
+            fog,
+            lifecycle_test_events,
+            houses,
+            zone_grid_slot,
+            path_grid_slot,
+            structure_navigation_cells,
+            resolved_terrain,
+            overlay_grid,
+            power_states,
+            triggers,
+            stable_id,
+            rules,
+            context.registry(),
+        );
+    } else {
+        for &(rx, ry) in &cells {
+            substrate.occupancy.add(
+                rx,
+                ry,
+                stable_id,
+                MovementLayer::Ground,
+                sub_cell,
+                insertion,
+            );
+        }
+    }
+    //5F41D0..5F4218: Foot's active Is_Moving chooses the shared
+    // locomotor occupation release or the owner's raw Location receiver.
+    if let Some(entity) = substrate.entities.get(stable_id)
+        && matches!(
+            entity.category(),
+            EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
+        )
+        && entity.locomotor.is_some()
+    {
+        let moving = crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false);
+        let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+        if moving {
+            locomotor_mark_all_occupation_bits(
+                substrate,
+                lifecycle_test_events,
+                &*path_grid_slot,
+                &*resolved_terrain,
+                stable_id,
+                false,
+                rules.ares_form(),
+            );
+        } else {
+            Simulation::object_raw_receiver_at(
+                &mut *substrate,
+                &*path_grid_slot,
+                &*resolved_terrain,
+                stable_id,
+                coord,
+                false,
+                rules.ares_form(),
+            );
+        }
+    }
+}
 
+impl Simulation {
     /// Fixture boundary: puts a fixture object on the map and marks it
     /// (idempotent). Fixtures are constructed in Limbo, which Mark refuses
     /// (`0x005F5854`), so this clears InLimbo first.

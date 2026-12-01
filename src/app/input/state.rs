@@ -293,6 +293,18 @@ pub(crate) struct MatchInputState {
     /// sticky gesture lives here, beside the other pointer bytes, so the match
     /// teardown ladder resets it with them.
     pub(crate) touch_mapper: crate::app::input::touch::TouchMouseMapper,
+    /// The browser touch HUD's 框选 switch (`app::mobile_hud`): a one-finger
+    /// drag draws the select box instead of panning the camera.
+    #[cfg_attr(
+        not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        expect(dead_code, reason = "only the touch HUD sets it")
+    )]
+    /// The browser touch HUD's force-fire button: the next order is given as
+    /// with Ctrl held (`dispatch::is_ctrl_held`). Never set elsewhere.
+    pub(crate) touch_force_fire: bool,
     /// The cursor position came from a touch, not a hardware pointer. VERA
     /// internal: edge auto-scroll needs a pointer that can leave the band, and
     /// a lifted finger leaves the synthetic cursor parked. The next real
@@ -684,6 +696,7 @@ impl MatchInputState {
             cursor_feedback_seen: Default::default(),
             minimap_press_button: None,
             touch_mapper: crate::app::input::touch::TouchMouseMapper::new(),
+            touch_force_fire: false,
             cursor_from_touch: false,
             selection_state: crate::sim::selection::SelectionState::new(),
             selection_order: Vec::new(),
@@ -1101,6 +1114,7 @@ impl MatchInputState {
         // A command-latch clear does not end the local planning mode. Keep
         // its physical release owner so an input lock cannot strand paths.
         self.queued_order_mode = crate::app::types::OrderMode::Move;
+        self.touch_force_fire = false;
     }
 
     /// Capture the app-owned portion of a save at the same boundary as its

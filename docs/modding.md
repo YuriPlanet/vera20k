@@ -156,6 +156,7 @@ check a mod's terms before you use it here. VERA20k doesn't support such mods.
 | `veraui.ini` | Lays out the match screen: which edge the sidebar and the command bar sit on, where the sidebar's parts sit, which it has, and how big it is. See [interface layout](interface-layout.md). |
 | `mod.ini` | Supplies display information, resource filenames and extension requirements. Optional. |
 | An `hd_art` folder | An HD art pack: 2x pictures the game draws instead of the original art when HD art is on. Players need not share it. See [HD art](hd-art.md). |
+| A `widescreen` folder | Pictures for the widescreen menus, score pages and loading screens. See [widescreen pictures](widescreen.md). |
 | `mod-files.txt` | Lists the mod's files, so players can check their copy. The game writes it for you: see [Check a mod's files](#check-a-mods-files). Optional. |
 
 #### Mods distributed in parts
@@ -500,14 +501,19 @@ sounds there aren't compared.
 Players who don't have your map are asked whether to download it when they join your
 online room. When a match can't start because the files differ, each player's game says
 what it changes from the original game (its mod, or files such as a loose `rulesmd.ini`),
-or that it plays the original, so the difference is in another player's game.
+or that it plays the original, so the difference is in another player's game. It also
+says when the game's own files aren't the original game's: Yuri's Revenge without its
+1.001 patch, or an `expandmd01.mix` or `ra2md.mix` that holds other rules. Such a player
+can only play with players whose files are the same, and hears so when they open the
+online lobby. Installing the patch, or repairing or reinstalling the game, fixes it.
 
 Quick Match pairs you with anyone on the same VERA20k version, so it plays the original
 game, without anyone's Terrain Deformation, Superweapon Limit or Building Production Queue. With a mod in use it tells
 you to pick **No mod** in the Mods menu first. It also names
 any files in the game folder that change the original rules, such as a
-loose `rulesmd.ini`, or an `expandmd99.mix` an old mod left there. Terrain files there
-don't matter: its matches read the original terrain.
+loose `rulesmd.ini`, or an `expandmd99.mix` an old mod left there, and tells you to
+install patch 1.001 or repair the game when the game's own files aren't the original
+game's. Terrain files there don't matter: its matches read the original terrain.
 
 ## Sharing your mod
 

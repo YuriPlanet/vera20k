@@ -21,6 +21,7 @@ pub mod jumpjet_flight;
 use crate::sim::cell_kernel::{WorldCoordinate, cell_center};
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::houses::Houses;
 use crate::sim::mission::authority::mission_jumpjet_move_to_completion_exact;
@@ -28,9 +29,9 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
-use crate::sim::world::StopFollowUps;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::map_size_diamond;
 use crate::util::lepton::lepton_to_cell_packed;
@@ -379,36 +380,63 @@ impl JumpjetRuntime {
     }
 }
 
-/// Publish `runtime`, the in-progress instance, before an owner callback, then
-/// keep the instance that callback leaves installed. State1's class setter
-/// returns at54BB32 before Mark and the phase3 write; State3's tail at
-///54C4FD reads the destination that setter changed. The working value is
-/// never an independent destination authority across either callback.
-/// A synchronous receiver can remove the owner or replace its locomotor.
-/// In that case there is no installed Jumpjet to read back.
-pub(crate) fn with_owner_call<R>(
-    runtime: &mut JumpjetRuntime,
-    sim: &mut Simulation,
-    id: u64,
-    call: impl FnOnce(&mut Simulation) -> R,
-) -> R {
-    *sim.substrate
-        .entities
+/// Publish `runtime`, the in-progress instance, before an owner call; after
+/// the call [`reclaim_owner_runtime`] keeps the instance it left installed.
+/// State1's class setter returns at54BB32 before Mark and the phase3 write;
+/// State3's tail at54C4FD reads the destination that setter changed. The
+/// working value is never an independent destination authority across either
+/// call.
+pub(crate) fn publish_owner_runtime(entities: &mut EntityStore, id: u64, runtime: &JumpjetRuntime) {
+    *entities
         .get_mut(id)
         .and_then(|entity| entity.locomotor.as_mut())
         .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
-        .expect("Jumpjet callback retains its installed instance") = runtime.clone();
-    let result = call(sim);
-    if let Some(installed) = sim
-        .substrate
-        .entities
+        .expect("Jumpjet owner call retains its installed instance") = runtime.clone();
+}
+
+/// After an owner call [`publish_owner_runtime`] prepared: keep the instance
+/// the call left installed. A synchronous receiver can remove the owner or
+/// replace its locomotor; then there is no installed Jumpjet to read back and
+/// `runtime` stays as it was.
+pub(crate) fn reclaim_owner_runtime(entities: &EntityStore, id: u64, runtime: &mut JumpjetRuntime) {
+    if let Some(installed) = entities
         .get(id)
         .and_then(|entity| entity.locomotor.as_ref())
         .and_then(|locomotor| locomotor.jumpjet_runtime())
     {
         runtime.clone_from(installed);
     }
-    result
+}
+
+/// A working copy of `id`'s installed Jumpjet instance for one Process:
+/// owner calls publish and reclaim it ([`publish_owner_runtime`]), and
+/// [`reinstall_jumpjet_runtime`] puts it back, so the caller cannot commit
+/// separate flight fields. `None` without an installed Jumpjet.
+pub(crate) fn installed_jumpjet_runtime(entities: &EntityStore, id: u64) -> Option<JumpjetRuntime> {
+    Some(
+        entities
+            .get(id)?
+            .locomotor
+            .as_ref()?
+            .jumpjet_runtime()?
+            .clone(),
+    )
+}
+
+/// Puts back the working copy [`installed_jumpjet_runtime`] took, when the
+/// owner still has a Jumpjet installed.
+pub(crate) fn reinstall_jumpjet_runtime(
+    entities: &mut EntityStore,
+    id: u64,
+    runtime: JumpjetRuntime,
+) {
+    if let Some(installed) = entities
+        .get_mut(id)
+        .and_then(|entity| entity.locomotor.as_mut())
+        .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
+    {
+        *installed = runtime;
+    }
 }
 
 /// 54D6D0's arm for an owner that is null or not a Unit (`0x0054D6D9..E7`): 4ACA10
@@ -616,67 +644,60 @@ impl JumpjetOrderHost for WorldOrderHost<'_> {
 }
 
 impl Simulation {
-    /// Work on the installed Jumpjet instance through its owner. Reentrant
-    /// class callbacks publish and reacquire this same instance through
-    /// `with_owner_call`; the caller cannot commit separate flight fields.
+    /// Work on the installed Jumpjet instance through its owner, for tests:
+    /// [`installed_jumpjet_runtime`], `process`, [`reinstall_jumpjet_runtime`].
+    #[cfg(test)]
     pub(crate) fn with_jumpjet_process<R>(
         &mut self,
         id: u64,
         process: impl FnOnce(&mut JumpjetRuntime, &mut Simulation) -> R,
     ) -> Option<R> {
-        let mut runtime = self
-            .substrate
-            .entities
-            .get(id)?
-            .locomotor
-            .as_ref()?
-            .jumpjet_runtime()?
-            .clone();
+        let mut runtime = installed_jumpjet_runtime(&self.substrate.entities, id)?;
         let result = process(&mut runtime, self);
-        if let Some(installed) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.locomotor.as_mut())
-            .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
-        {
-            *installed = runtime;
-        }
+        reinstall_jumpjet_runtime(&mut self.substrate.entities, id, runtime);
         Some(result)
     }
+}
 
-    /// Foot Limbo's first Limbo calls ILocomotion `+0x9C(0)` (`0x004DB324`):
-    /// Jumpjet's [`JumpjetRuntime::mark_all_occupation_bits_remove`]. For an
-    /// infantryman that is what clears his sub-cell: Infantry Mark clears none
-    /// (`0x0047EAFE`).
-    pub(crate) fn release_jumpjet_occupation_before_foot_limbo(&mut self, id: u64, ares: bool) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if entity.lifecycle.in_limbo() {
-            return;
-        }
-        let eligible = entity.locomotor.as_ref().is_some_and(|locomotor| {
-            locomotor.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
-        });
-        if !eligible {
-            return;
-        }
-        let current = super::ground_pose::position_world_coord(&entity.position);
-        self.with_jumpjet_process(id, |runtime, sim| {
-            runtime.mark_all_occupation_bits_remove(current, |head| {
-                Self::object_raw_receiver_at(
-                    &mut sim.substrate,
-                    &sim.path_grid,
-                    &sim.resolved_terrain,
-                    id,
-                    head,
-                    false,
-                    ares,
-                );
-            });
-        });
+/// Foot Limbo's first Limbo calls ILocomotion `+0x9C(0)` (`0x004DB324`):
+/// Jumpjet's [`JumpjetRuntime::mark_all_occupation_bits_remove`]. For an
+/// infantryman that is what clears his sub-cell: Infantry Mark clears none
+/// (`0x0047EAFE`).
+pub(crate) fn release_jumpjet_occupation_before_foot_limbo(
+    substrate: &mut ObjectSubstrate,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    id: u64,
+    ares: bool,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    if entity.lifecycle.in_limbo() {
+        return;
     }
+    let eligible = entity.locomotor.as_ref().is_some_and(|locomotor| {
+        locomotor.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
+    });
+    if !eligible {
+        return;
+    }
+    let current = super::ground_pose::position_world_coord(&entity.position);
+    let Some(mut runtime) = installed_jumpjet_runtime(&substrate.entities, id) else {
+        return;
+    };
+    runtime.mark_all_occupation_bits_remove(current, |head| {
+        Simulation::object_raw_receiver_at(
+            &mut *substrate,
+            path_grid_slot,
+            resolved_terrain,
+            id,
+            head,
+            false,
+            ares,
+        );
+    });
+    reinstall_jumpjet_runtime(&mut substrate.entities, id, runtime);
 }
 
 /// Run one Jumpjet order on a live owner over the world's grids, on a
@@ -895,7 +916,7 @@ pub(crate) fn jumpjet_stop_moving(
             true
         }
         Some(StopOutcome::SearchFailed) => {
-            jumpjet_failed_stop(&substrate.entities, &mut substrate.stop_follow_ups, id);
+            jumpjet_failed_stop(&substrate.entities, &mut substrate.call_follow_ups, id);
             true
         }
     }
@@ -905,10 +926,10 @@ pub(crate) fn jumpjet_stop_moving(
 /// is left as it is (`0x0054B698`); a live one takes `ReceiveDamage` of
 /// its own Health with `C4Warhead=`, ignoring defenses, and then loses its
 /// destination (`0x0054B6BC`), which it leaves for the world
-/// ([`StopFollowUp::SelfDestruct`](crate::sim::world::StopFollowUp::SelfDestruct)).
+/// ([`CallFollowUp::SelfDestruct`](crate::sim::world::CallFollowUp::SelfDestruct)).
 fn jumpjet_failed_stop(
     entities: &crate::sim::entity_store::EntityStore,
-    stop_follow_ups: &mut StopFollowUps,
+    call_follow_ups: &mut CallFollowUps,
     id: u64,
 ) {
     let Some(health) = entities.get(id).map(|e| e.health.current()) else {
@@ -917,7 +938,7 @@ fn jumpjet_failed_stop(
     if health <= 0 {
         return;
     }
-    stop_follow_ups.push(crate::sim::world::StopFollowUp::SelfDestruct {
+    call_follow_ups.push(crate::sim::world::CallFollowUp::SelfDestruct {
         id,
         then: crate::sim::world::SelfDestructTail::JumpjetDestination,
     });

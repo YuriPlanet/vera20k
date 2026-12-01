@@ -120,7 +120,7 @@ pub(crate) fn mission_capture(
     });
     if hunts {
         let _ = sim.assign_target_represented(id, None, rules, effects);
-        sim.assign_null_destination(id, rules, registry, effects);
+        sim.assign_null_destination(id, rules, effects);
         let now = sim.session.binary_frame();
         let _ = mission_queue_exact(
             &sim.substrate.occupancy,

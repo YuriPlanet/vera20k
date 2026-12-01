@@ -461,21 +461,29 @@ pub(crate) const GAME_OPTIONS_PAGE: u16 = 0x7F19;
 /// Four session checkboxes C2's proc (`Dialog0xC2__DlgProc`, 0x0078F7F0)
 /// handles though YR's room shows none of them: Bases (`0x0078FA51`), Fog of
 /// War (`0x0078FC07`), Multi-Engineer (`0x0078FB2B`) and Harvester Truce
-/// (`0x0078FBBB`). VERA's Game Options shows them beside the native five.
+/// (`0x0078FBBB`). VERA's Game Options shows them beside the native five,
+/// with VERA's own No Harvester Auto-Attack under Harvester Truce.
 pub(crate) const BASES: u16 = 0x54B;
 pub(crate) const FOG_OF_WAR: u16 = 0x599;
 pub(crate) const MULTI_ENGINEER: u16 = 0x551;
 pub(crate) const HARVESTER_TRUCE: u16 = 0x596;
-pub(crate) const SESSION_CHECKBOXES: [u16; 4] =
-    [BASES, FOG_OF_WAR, MULTI_ENGINEER, HARVESTER_TRUCE];
+pub(crate) const NO_HARVESTER_AUTO_ATTACK: u16 = 0x7F11;
+pub(crate) const SESSION_CHECKBOXES: [u16; 5] = [
+    BASES,
+    FOG_OF_WAR,
+    MULTI_ENGINEER,
+    HARVESTER_TRUCE,
+    NO_HARVESTER_AUTO_ATTACK,
+];
 /// Their labels in VERA's language files, as Skirmish's Game Options has them.
-pub(crate) const SESSION_CHECKBOX_LABELS: [&str; 4] = {
+pub(crate) const SESSION_CHECKBOX_LABELS: [&str; 5] = {
     use crate::ui::skirmish_shell::game_options as labels;
     [
         labels::BASES_LABEL,
         labels::FOG_OF_WAR_LABEL,
         labels::MULTI_ENGINEER_LABEL,
         labels::HARVESTER_TRUCE_LABEL,
+        labels::NO_HARVESTER_AUTO_ATTACK_LABEL,
     ]
 };
 pub(crate) const ROOM_CHECKBOXES: [u16; 8] = [
@@ -968,7 +976,7 @@ pub(crate) struct SetupView {
     pub(crate) trackbars: Vec<SetupTrackbar>,
     pub(crate) checks: [bool; 5],
     /// [`SESSION_CHECKBOXES`]' states.
-    pub(crate) session_checks: [bool; 4],
+    pub(crate) session_checks: [bool; 5],
     /// [`ROOM_CHECKBOXES`]' states.
     pub(crate) room_checks: [bool; 8],
     /// Indexed by the row on the page, up to [`SetupDialog::rows_per_page`].
@@ -1355,7 +1363,7 @@ pub(crate) struct MultiplayerSetupLayout {
     /// the trackbars of [`OPTION_TRACKBARS`] and [`Self::option_labels`].
     pub(crate) checkboxes: [RectPx; 5],
     /// [`SESSION_CHECKBOXES`], on Game Options' first page.
-    pub(crate) session_checkboxes: [RectPx; 4],
+    pub(crate) session_checkboxes: [RectPx; 5],
     /// [`ROOM_CHECKBOXES`], on Game Options' second page.
     pub(crate) room_checkboxes: [RectPx; 8],
     /// [`TECH_LEVEL`]'s label, on Game Options' first page.
@@ -1453,7 +1461,7 @@ impl MultiplayerSetupLayout {
             chat: at(CHAT),
             chat_log: at(CHAT_LOG),
             checkboxes: CHECKBOXES.map(at),
-            session_checkboxes: [RectPx::new(0, 0, 0, 0); 4],
+            session_checkboxes: [RectPx::new(0, 0, 0, 0); 5],
             room_checkboxes: [RectPx::new(0, 0, 0, 0); 8],
             tech_level_label: RectPx::new(0, 0, 0, 0),
             superweapon_limit_label: RectPx::new(0, 0, 0, 0),
@@ -1490,6 +1498,19 @@ impl MultiplayerSetupLayout {
             layout.move_options_into_popup(dialog.wol(), host);
         }
         layout
+    }
+
+    /// VERA: the one ground of the room's columns over a wide page's picture:
+    /// from over the roster's labels to under the chat's edit line and the
+    /// team bar.
+    pub(crate) fn wide_ground(&self) -> RectPx {
+        let pad = (4.0 * self.page.scale.factor()).round() as i32;
+        let (area, log, edit) = (self.roster_area, self.chat_log, self.chat);
+        let labels = self.labels.iter().map(|(_, rect)| rect.y);
+        let y = labels.chain([area.y]).min().unwrap_or(area.y);
+        let bar = self.team_bar.map_or(0, |bar| bar.y + bar.h);
+        let bottom = (area.y + area.h).max(edit.y + edit.h).max(bar);
+        RectPx::new(area.x, y, log.x + log.w - area.x, bottom - y).outset(pad)
     }
 
     /// The layout with VERA's send key beside the room's chat edit.
@@ -1570,7 +1591,8 @@ impl MultiplayerSetupLayout {
         self.superweapon_limit_label = scale.scale_rect(form_row(0).0);
         // Two columns of checkboxes on each page, the left one over the art.
         // The first page has the native five, then beside them the four
-        // C2 keeps hidden, Bases next to Short Game, which it ties to it.
+        // C2 keeps hidden, Bases next to Short Game, which it ties to it, and
+        // VERA's No Harvester Auto-Attack under Harvester Truce.
         let column = |left: bool, top: i32, index: i32| {
             let y = top + 22 * index;
             if left {
@@ -2930,7 +2952,7 @@ mod tests {
             combos: Vec::new(),
             trackbars: Vec::new(),
             checks: [false; 5],
-            session_checks: [false; 4],
+            session_checks: [false; 5],
             room_checks: [false; 8],
             row_icons: std::array::from_fn(|_| None),
             headers: std::array::from_fn(|_| None),
@@ -3739,5 +3761,30 @@ mod tests {
             }
         }
         assert_eq!(SetupColumn::decode(0x6A9), None);
+    }
+
+    /// VERA's room has one ground behind both its columns, clear of the panel
+    /// and the lower strip.
+    #[test]
+    fn the_rooms_ground_holds_its_columns() {
+        let dialog = SetupDialog {
+            host: true,
+            flavor: SetupFlavor::Lan,
+            modern: true,
+        };
+        for (w, h) in [(1280, 720), (1920, 1080), (1920, 1200), (3440, 1440)] {
+            let layout = MultiplayerSetupLayout::new(dialog, w, h, true);
+            let ground = layout.wide_ground();
+            let mut parts = vec![layout.roster_area, layout.chat_log, layout.chat];
+            parts.extend(layout.team_bar);
+            parts.extend(layout.labels.iter().map(|(_, rect)| *rect));
+            for part in parts {
+                assert!(ground.contains(part.x, part.y), "{part:?} at {w}x{h}");
+                assert!(ground.contains(part.x + part.w - 1, part.y + part.h - 1));
+            }
+            assert!(ground.x >= 0, "{w}x{h}");
+            assert!(ground.x + ground.w <= layout.page.right_panel.top.x);
+            assert!(ground.y + ground.h <= layout.page.lower_strip.y, "{w}x{h}");
+        }
     }
 }

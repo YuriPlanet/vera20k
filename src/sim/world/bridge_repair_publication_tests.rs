@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::movement::jumpjet_movement::jumpjet_stop_moving;
+use crate::sim::movement::run_walk_boundary;
 pub(super) use crate::sim::world::entry_test_fixture::{fixture, fixture_with_rules};
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
@@ -298,7 +299,27 @@ fn walk_boundary_relinks_current_xyz_and_leaves_the_raw_bit_on_the_head() {
         y: 15 * 256 + 64,
         z: 0,
     };
-    sim.run_walk_boundary(id, crossing, &rules, Some(&registry));
+    run_walk_boundary(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        id,
+        crossing,
+        &rules,
+        Some(&registry),
+    );
     let e = sim.substrate.entities.get(id).unwrap();
     assert_eq!(ground_pose::position_world_coord(&e.position), crossing);
     assert!(e.lifecycle.cell_marked() && e.foot_occupation_enabled());
@@ -486,7 +507,27 @@ pub(in crate::sim::world) fn ready_engineer(
         .as_mut()
         .unwrap()
         .set_walk_destination(Some(head));
-    sim.run_walk_boundary(id, head, rules, Some(registry));
+    run_walk_boundary(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        id,
+        head,
+        rules,
+        Some(registry),
+    );
     sim.substrate
         .entities
         .get_mut(id)
@@ -1730,7 +1771,7 @@ fn failed_jumpjet_stop_stock_fatal_receiver_precedes_cache_retirement() {
             id,
             &rules
         ));
-        sim.apply_stop_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
+        sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
         let e = sim.substrate.entities.get(id).unwrap();
         let state = e.locomotor.as_ref().unwrap().jumpjet_runtime().unwrap();
         assert_eq!(

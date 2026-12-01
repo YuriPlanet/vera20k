@@ -6,6 +6,7 @@ use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::sim::components::NavTargetRef;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::team_script_vm::reinforcements::create_team;
 use crate::sim::trigger_runtime::install_team_ai_registry;
@@ -217,7 +218,22 @@ impl Fixture {
         let state = &sim.team_script_vm.teams[&team];
         assert_eq!(state.current_action(&sim.team_script_vm), 5);
         for (&id, x) in actors.iter().zip(xs) {
-            sim.foot_set_location_marked(
+            foot_set_location_marked(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.houses,
+                &mut sim.zone_grid,
+                &mut sim.path_grid,
+                &sim.structure_navigation_cells,
+                &mut sim.resolved_terrain,
+                &mut sim.overlay_grid,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
                 id,
                 DriveCoord { x, y: 2688, z: 0 },
                 &rules,

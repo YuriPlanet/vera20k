@@ -7,13 +7,29 @@
 
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
+use crate::sim::bridge_state::BridgeRuntimeState;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::houses::Houses;
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::navcom::navigation_target_coordinate;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::mark_entity_put_leaving_discovery;
 use crate::sim::world::lifecycle::unmark_entity_remove;
 use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::fixed_math::SimFixed;
@@ -333,50 +349,75 @@ pub(crate) fn object_navigation_cell_identity(
     ))
 }
 
-impl Simulation {
-    /// ObjectClass::SetZ5F6060 writes only Object+A4. A marked owner runs
-    /// virtual Mark(REMOVE), stores Z at5F607A, then Mark(PUT). The unmarked
-    /// leaf5F6092 stores Z directly; it does not move OpenTopped riders.
-    /// Executed native controls: spatial_oracle/jumpjet_states.py.
-    pub(crate) fn set_object_z(
-        &mut self,
-        id: u64,
-        z: i32,
-        rules: &crate::rules::ruleset::RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    ) {
-        let marked = self
-            .substrate
-            .entities
-            .get(id)
-            .expect("SetZ owner exists")
-            .lifecycle
-            .cell_marked();
-        if marked {
-            foot_mark_remove(
-                self.playfield_bounds(),
-                &mut self.substrate,
-                &self.interner,
-                &mut self.lifecycle_test_events,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.overlay_grid,
-                id,
-                rules,
-                registry,
-            );
-        }
-        self.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .position
-            .put_z(z);
-        if marked {
-            self.foot_mark_put(id, rules, registry);
-        }
+/// ObjectClass::SetZ5F6060 writes only Object+A4. A marked owner runs
+/// virtual Mark(REMOVE), stores Z at5F607A, then Mark(PUT). The unmarked
+/// leaf5F6092 stores Z directly; it does not move OpenTopped riders.
+/// Executed native controls: spatial_oracle/jumpjet_states.py.
+pub(crate) fn set_object_z(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &mut Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    z: i32,
+    rules: &crate::rules::ruleset::RuleSet,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) {
+    let marked = substrate
+        .entities
+        .get(id)
+        .expect("SetZ owner exists")
+        .lifecycle
+        .cell_marked();
+    if marked {
+        foot_mark_remove(
+            playfield_bounds,
+            &mut *substrate,
+            interner,
+            &mut *lifecycle_test_events,
+            &mut *zone_grid_slot,
+            &mut *path_grid_slot,
+            structure_navigation_cells,
+            &mut *resolved_terrain,
+            &mut *overlay_grid,
+            id,
+            rules,
+            registry,
+        );
+    }
+    substrate.entities.get_mut(id).unwrap().position.put_z(z);
+    if marked {
+        foot_mark_put(
+            playfield_bounds,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            session,
+            fog,
+            lifecycle_test_events,
+            houses,
+            zone_grid_slot,
+            path_grid_slot,
+            structure_navigation_cells,
+            resolved_terrain,
+            overlay_grid,
+            power_states,
+            triggers,
+            id,
+            rules,
+            registry,
+        );
     }
 }
 
@@ -1061,39 +1102,101 @@ impl Simulation {
         rules: &crate::rules::ruleset::RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     ) {
-        let marked = self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.lifecycle.cell_marked());
-        if marked {
-            foot_mark_remove(
-                self.playfield_bounds(),
-                &mut self.substrate,
-                &self.interner,
-                &mut self.lifecycle_test_events,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.overlay_grid,
-                id,
-                rules,
-                registry,
-            );
-        }
-        foot_set_location(
-            &mut self.substrate.entities,
+        foot_set_location_marked(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.houses,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            &mut self.power_states,
+            &self.trigger_runtime,
             id,
             coord,
             rules,
-            &self.interner,
-        );
-        if marked {
-            self.foot_mark_put(id, rules, registry);
-        }
+            registry,
+        )
     }
+}
 
+/// `FootClass::SetLocation` in full: a marked object (`+0x74`) leaves its
+/// cell through Mark(UP) and rejoins it through Mark(DOWN) around the
+/// write (`0x004DB83F..0x004DB866`); either way [`foot_set_location`]
+/// does the write and the OpenTopped riders.
+pub(crate) fn foot_set_location_marked(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &mut Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    coord: DriveCoord,
+    rules: &crate::rules::ruleset::RuleSet,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) {
+    let marked = substrate
+        .entities
+        .get(id)
+        .is_some_and(|entity| entity.lifecycle.cell_marked());
+    if marked {
+        foot_mark_remove(
+            playfield_bounds,
+            &mut *substrate,
+            interner,
+            &mut *lifecycle_test_events,
+            &mut *zone_grid_slot,
+            &mut *path_grid_slot,
+            structure_navigation_cells,
+            &mut *resolved_terrain,
+            &mut *overlay_grid,
+            id,
+            rules,
+            registry,
+        );
+    }
+    foot_set_location(&mut substrate.entities, id, coord, rules, interner);
+    if marked {
+        foot_mark_put(
+            playfield_bounds,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            session,
+            fog,
+            lifecycle_test_events,
+            houses,
+            zone_grid_slot,
+            path_grid_slot,
+            structure_navigation_cells,
+            resolved_terrain,
+            overlay_grid,
+            power_states,
+            triggers,
+            id,
+            rules,
+            registry,
+        );
+    }
+}
+
+impl Simulation {
     /// `ObjectClass::SetHeight @ 0x005F5FA0` for an object id. A marked object
     /// (`+0x74`) leaves its cell through its own Mark (vt+0x124, `0x005F5FC8`)
     /// before the Z write and marks again after it (`0x005F6009`), so a Foot
@@ -1102,6 +1205,7 @@ impl Simulation {
     /// `0x007461B9`, Infantry notice `0x00522B7D`/`0x00522B8B`) and a fall's
     /// landing (`0x005F3F7A`). An unmarked object takes the Z write alone
     /// ([`Self::set_object_height_unmarked`]).
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_object_height(
         &mut self,
         id: u64,
@@ -1109,35 +1213,118 @@ impl Simulation {
         rules: &crate::rules::ruleset::RuleSet,
         effects: &mut FrameEffects<'_>,
     ) {
-        let mut context = crate::sim::world::UninitContext::new(rules).with_effects(effects);
-        let marked = self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.lifecycle.cell_marked());
-        if marked {
-            unmark_entity_remove(
-                self.playfield_bounds(),
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &mut self.lifecycle_test_events,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &mut self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                self.bridge_state.as_ref(),
-                &mut self.overlay_grid,
-                id,
-                context.reborrow(),
-            );
-        }
-        Self::set_object_height_unmarked(&mut self.substrate, &self.resolved_terrain, id, height);
-        if marked {
-            self.mark_entity_put(id, context);
-        }
+        set_object_height(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.building_upgrade_art_names,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.houses,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &mut self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            self.bridge_state.as_ref(),
+            &mut self.overlay_grid,
+            &mut self.smudge_grid,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            id,
+            height,
+            rules,
+            effects,
+        )
     }
+}
 
+/// `ObjectClass::SetHeight @ 0x005F5FA0` for an object id. A marked object
+/// (`+0x74`) leaves its cell through its own Mark (vt+0x124, `0x005F5FC8`)
+/// before the Z write and marks again after it (`0x005F6009`), so a Foot
+/// is prepended to its cell's list again and the cell recalculates. That
+/// happens at a crash impact (Fly `0x004CD7BF`, Jumpjet notice
+/// `0x007461B9`, Infantry notice `0x00522B7D`/`0x00522B8B`) and a fall's
+/// landing (`0x005F3F7A`). An unmarked object takes the Z write alone
+/// ([`Self::set_object_height_unmarked`]).
+pub(crate) fn set_object_height(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    session: &ScenarioSession,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &mut Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &mut StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    bridge_state: Option<&BridgeRuntimeState>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    height: i32,
+    rules: &crate::rules::ruleset::RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    let mut context = crate::sim::world::UninitContext::new(rules).with_effects(effects);
+    let marked = substrate
+        .entities
+        .get(id)
+        .is_some_and(|entity| entity.lifecycle.cell_marked());
+    if marked {
+        unmark_entity_remove(
+            playfield_bounds,
+            &mut *substrate,
+            interner,
+            session,
+            &mut *lifecycle_test_events,
+            &mut *zone_grid_slot,
+            &mut *path_grid_slot,
+            &mut *structure_navigation_cells,
+            &mut *resolved_terrain,
+            bridge_state,
+            &mut *overlay_grid,
+            id,
+            context.reborrow(),
+        );
+    }
+    Simulation::set_object_height_unmarked(&mut *substrate, &*resolved_terrain, id, height);
+    if marked {
+        mark_entity_put_leaving_discovery(
+            playfield_bounds,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            session,
+            fog,
+            lifecycle_test_events,
+            houses,
+            zone_grid_slot,
+            path_grid_slot,
+            structure_navigation_cells,
+            resolved_terrain,
+            bridge_state,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            triggers,
+            id,
+            context,
+        );
+    }
+}
+
+impl Simulation {
     /// SetHeight's unmarked arm (`0x005F6017..`): [`set_height`] for an
     /// object id. Hover's altitude step (`0x00513E74..0x00513E8C`) clears
     /// `+0x74` around its SetHeight, so it always takes this arm.

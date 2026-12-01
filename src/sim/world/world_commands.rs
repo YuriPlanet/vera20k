@@ -117,7 +117,9 @@ pub(crate) use selection::local_takes_rally_point_with;
 pub(crate) use selection::object_deselect;
 #[cfg(test)]
 pub(crate) use selection::takes_rally_point;
+pub(crate) use selection::techno_select;
 pub(crate) use selection::techno_select_admits;
+pub(crate) use selection::techno_select_voice;
 
 mod admission;
 mod records;
@@ -857,7 +859,7 @@ impl Simulation {
                 // TarCom skips the Stop (`0x004D9672`). Building455D50 clears
                 // an eligible rally ArchiveTarget without touching Foot NavCom;
                 // its native matrix is factory_destination.json.
-                self.assign_null_destination(*entity_id, rules, overlay_registry, frame_effects);
+                self.assign_null_destination(*entity_id, rules, frame_effects);
                 // Event Stop4C75F8 invokes virtual+3C8 AFTER its null
                 // destination4C75ED, including the Infantry class effects.
                 let _ = self.assign_target_represented(*entity_id, None, rules, frame_effects);
@@ -888,12 +890,7 @@ impl Simulation {
                     .and_then(|entity| self.object_type(entity.type_ref(), rules))
                     .is_some_and(|object| object.balloon_hover);
                 if balloon {
-                    self.assign_null_destination(
-                        *entity_id,
-                        rules,
-                        overlay_registry,
-                        frame_effects,
-                    );
+                    self.assign_null_destination(*entity_id, rules, frame_effects);
                     let _ = self.assign_target_represented(*entity_id, None, rules, frame_effects);
                 }
                 // `0x004C762A..0x004C7634`: a spawner's manager drops its
@@ -1424,9 +1421,21 @@ impl Simulation {
             // Reaching the ordinary EventClass-shaped tail must not apply one.
             Command::SetGameSpeed { .. } => Err(CommandRefusal::Other),
             // 0x0D (type 13, `0x004C794B`) stores the setting at the
-            // EventClass tail, before any House check.
+            // EventClass tail, before any House check; then its House, if
+            // any, gets its line (`0x004C7954..0x004C79EF`).
             Command::LiveGameSpeed { speed } => {
-                CommandRefusal::Other.unless(self.session.apply_in_game_speed(*speed))
+                if !self.session.apply_in_game_speed(*speed) {
+                    return Err(CommandRefusal::Other);
+                }
+                if let Some(house) = self
+                    .interner
+                    .key_id(command_owner)
+                    .filter(|house| self.houses.contains_key(house))
+                {
+                    self.sound_events
+                        .emit(crate::sim::world::SimSoundEvent::GameSpeedChanged { house });
+                }
+                Ok(())
             }
             Command::Cheer => {
                 let Some(owner) = self.interner.key_id(command_owner) else {

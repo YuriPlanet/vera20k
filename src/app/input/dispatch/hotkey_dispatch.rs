@@ -1387,6 +1387,48 @@ pub(crate) fn dispatch_command_bar(
     );
 }
 
+/// The browser touch HUD's buttons (`app::mobile_hud`) take the keys' own
+/// endpoints, so a button does exactly what its key does.
+#[cfg(any(
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) fn dispatch_hud_hotkey(state: &mut AppState, command: HotkeyCommand) {
+    if crate::app::input::campaign_input::is_locked(&state.match_state) {
+        return;
+    }
+    dispatch_retail_hotkey(
+        &mut state.platform,
+        &mut state.renderer,
+        &state.diag,
+        &mut state.frontend,
+        &mut state.match_state,
+        &mut state.process_assets,
+        &mut state.audio,
+        &mut state.persistence,
+        command,
+    );
+}
+
+/// The browser touch HUD's double tap on a unit: the TypeSelect key's tap,
+/// every object of the selected types on the screen.
+#[cfg(any(
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) fn dispatch_hud_type_select(state: &mut AppState) {
+    execute_type_select_tap(
+        &state.platform,
+        &state.renderer,
+        &state.diag,
+        &state.frontend,
+        &mut state.match_state,
+        &state.process_assets,
+        &mut state.audio.sfx_player,
+        &state.persistence,
+    );
+}
+
 // Native 653952 -> GameState1 -> 48C9BA/4F10E0 opens the pause menu.
 // The button and ordinary Options hotkey share this modal entry.
 pub(super) fn open_pause_menu(

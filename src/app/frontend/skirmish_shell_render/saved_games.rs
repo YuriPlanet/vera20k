@@ -215,7 +215,10 @@ pub(super) fn seed_browser_paint<I>(
             super::SHELL_DROPDOWN_TEXT_DEPTH - 0.00012,
             layout.scale.factor(),
         ));
-    paint.draw(Material::Controls, |sprites, texts| {
+    // The box goes over everything, as an open list does: the wide page's
+    // map preview, which is drawn after the controls, reaches under it.
+    let mut box_texts = Vec::new();
+    paint.draw(Material::Popup, |sprites, _| {
         push_saved_browser_box(
             ime,
             &renderer.bit_font,
@@ -227,9 +230,10 @@ pub(super) fn seed_browser_paint<I>(
             browser,
             None,
             sprites,
-            texts,
+            &mut box_texts,
         )
     });
+    paint.popup_texts.append(&mut box_texts);
     paint
 }
 

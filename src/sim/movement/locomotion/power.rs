@@ -133,7 +133,7 @@ pub(crate) fn locomotor_power_off(
         &substrate.occupancy,
         &substrate.raw_cell_occupation,
         &mut substrate.entities,
-        &mut substrate.stop_follow_ups,
+        &mut substrate.call_follow_ups,
         &substrate.voxel_anims,
         interner,
         terrain_objects,

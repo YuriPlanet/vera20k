@@ -47,6 +47,7 @@ fn stock_scene(root: &std::path::Path) -> HeadlessScenario {
         tiberium_grows: true,
         multi_engineer: false,
         harvester_truce: false,
+        no_harvester_auto_attack: false,
         ally_change_allowed: true,
         bans: Default::default(),
         teams: None,

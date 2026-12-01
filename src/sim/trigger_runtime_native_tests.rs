@@ -4699,10 +4699,13 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                             &mut FrameEffects::default(),
                         )));
                     }
-                    "periodic_cell" => sim.dispatch_airborne_cell_tag_event(
-                        periodic_actor.unwrap(),
-                        crate::sim::world::UninitContext::new(&rules),
-                    ),
+                    "periodic_cell" => {
+                        sim.dispatch_airborne_cell_tag_event(
+                            periodic_actor.unwrap(),
+                            crate::sim::world::UninitContext::new(&rules),
+                        );
+                        sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
+                    }
                     "global" | "local" => {
                         returned = Some(i32::from(
                             crate::sim::world::Simulation::set_trigger_variable(

@@ -13,20 +13,24 @@
 //!
 //! sim/ only — never render/ui/audio/net.
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_kernel::CellQueryPoint;
 use crate::sim::cell_kernel::nearest_cell_object_from;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::docking::bunker_link;
 use crate::sim::entity_store::EntityStore;
 #[cfg(all(test, tests_sim_c_g))]
 use crate::sim::intern::StringInterner;
 use crate::sim::movement;
 use crate::sim::movement::ScatterFlags;
+use crate::sim::movement::force_track;
 use crate::sim::movement::ground_pose::object_get_coords;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::entity_occupancy_cells;
+use crate::sim::pathfinding::PathGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
@@ -174,13 +178,20 @@ pub(crate) fn update_bunker(
         BunkerState::TurnToBuilding => {
             if !is_turning(&sim.substrate.entities, sim.session.binary_frame(), unit_id) {
                 start_install_force_track(
-                    sim,
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    &mut sim.substrate,
+                    &sim.path_grid,
+                    &sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    sim.overlay_grid.as_ref(),
+                    sim.session.binary_frame(),
                     rules,
                     registry,
                     building_id,
                     unit_id,
-                    frame_effects,
                 );
+                sim.apply_call_follow_ups(rules, frame_effects);
                 // Building4591AF..4591C4 ignores Force_Track's return and
                 // enters state3, including when both raw cells are equal.
                 set_state(&mut sim.substrate, building_id, BunkerState::TrackStep);
@@ -420,31 +431,50 @@ fn install_facing(
 /// value does not control progression to state3. The same native corpus above
 /// covers the diagonal boundaries, same-cell and exact-centre cases.
 fn start_install_force_track(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    binary_frame: u32,
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
     building_id: u64,
     unit_id: u64,
-    frame_effects: &mut FrameEffects<'_>,
 ) {
-    let Some(building) = sim.substrate.entities.get(building_id) else {
+    let Some(building) = substrate.entities.get(building_id) else {
         return;
     };
-    let head = object_get_coords(building, sim.resolved_terrain.as_ref());
-    let Some(unit) = sim.substrate.entities.get(unit_id) else {
+    let head = object_get_coords(building, resolved_terrain.as_ref());
+    let Some(unit) = substrate.entities.get(unit_id) else {
         return;
     };
-    let current = unit.body_facing_current(sim.session.binary_frame());
+    let current = unit.body_facing_current(binary_frame);
     let track = match ((u32::from(current) >> 7) + 1) & 0x1FE {
         0x40 => 0x43,
         0xC0 => 0x44,
         0x1C0 => 0x46,
         _ => 0x45,
     };
-    sim.force_track(unit_id, track, head, rules, registry, frame_effects);
+    force_track(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        path_grid_slot,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlays,
+        unit_id,
+        track,
+        head,
+        rules,
+        registry,
+    );
     // Building4591AF calls Force_Track, then4591BE explicitly sets Foot's
     // applied fraction. The generic locomotor admission does not own speed.
-    if let Some(unit) = sim.substrate.entities.get_mut(unit_id) {
+    if let Some(unit) = substrate.entities.get_mut(unit_id) {
         unit.foot_speed
             .set_speed_fraction(crate::util::fixed_math::SIM_ONE);
     }
@@ -1556,12 +1586,18 @@ mod tests {
             "retail NATBNK has a multi-cell foundation"
         );
         start_install_force_track(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
             &retail.rules,
             None,
             2,
             1,
-            &mut crate::sim::world::FrameEffects::default(),
         );
         let drive = sim
             .substrate
@@ -1595,12 +1631,18 @@ mod tests {
         assert!(matches!(sim.reveal(1), RevealOutcome::Revealed { .. }));
 
         start_install_force_track(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
             &rules,
             None,
             2,
             1,
-            &mut crate::sim::world::FrameEffects::default(),
         );
         let unit = sim.substrate.entities.get(1).unwrap();
         let exact_head = crate::sim::components::DriveCoord {

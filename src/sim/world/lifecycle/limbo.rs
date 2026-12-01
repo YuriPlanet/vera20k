@@ -14,11 +14,15 @@ use super::LifecycleTestEvent;
 use super::{ConcealOutcome, LifecycleOutput, UninitContext};
 use crate::sim::anim_class::clear_building_damage_fire_slots;
 use crate::sim::ares_veterancy::update_ares_academy_membership;
+use crate::sim::bounty::flush_bounty_display;
+use crate::sim::combat::gattling::gattling_limbo;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::limbo_ares_attach_effects;
 use crate::sim::house_threat::spatial_threat_before_limbo;
 #[cfg(feature = "phobos")]
 use crate::sim::house_tracking::phobos_tracking_before_limbo;
 use crate::sim::movement::foot_stop_driver;
+use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::radar_jammer::remove_radar_jammer;
 use crate::sim::world::house_base::recalculate_house_base_geometry;
 use crate::sim::world::lifecycle::logic_objects::unregister_logic_object;
@@ -31,6 +35,7 @@ use crate::sim::world::object_sound::object_sound_conceal;
 use crate::sim::world::shroud_refresh::release_object_sight_with_context;
 use crate::sim::world::shroud_refresh::rereveal_sight_to_current_house;
 use crate::sim::world::sim_house_ownership::remove_house_self_heal;
+use crate::sim::world::turret_rotate_sound::turret_rotate_sound_limbo;
 use crate::sim::world::world_commands::object_deselect;
 
 impl Simulation {
@@ -74,32 +79,36 @@ impl Simulation {
     pub fn object_conceal(&mut self, stable_id: u64) -> ConcealOutcome {
         self.object_conceal_with_context(stable_id, UninitContext::default())
     }
+}
 
-    /// BuildingDetach44EE7F/44EEC8 temporarily excludes only this building
-    /// while the held type queries FindFactory and HouseAbandon runs. Restore
-    /// the old byte after synchronous callbacks; no stored producer binding.
-    pub(crate) fn with_factory_building_in_limbo<R>(
-        &mut self,
-        stable_id: u64,
-        callback: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        let prior = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .map(|entity| entity.lifecycle.in_limbo);
-        if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
-            entity.lifecycle.in_limbo = true;
-        }
-        let result = callback(self);
-        if let Some(prior) = prior
-            && let Some(entity) = self.substrate.entities.get_mut(stable_id)
-        {
-            entity.lifecycle.in_limbo = prior;
-        }
-        result
+/// BuildingDetach44EE7F/44EEC8 temporarily excludes only this building
+/// while the held type queries FindFactory and HouseAbandon runs: raise
+/// its InLimbo byte, answering the old one, which
+/// [`restore_factory_building_limbo`] puts back after the
+/// synchronous callbacks. No stored producer binding.
+pub(crate) fn raise_factory_building_limbo(
+    entities: &mut EntityStore,
+    stable_id: u64,
+) -> Option<bool> {
+    let entity = entities.get_mut(stable_id)?;
+    Some(std::mem::replace(&mut entity.lifecycle.in_limbo, true))
+}
+
+/// The end of [`raise_factory_building_limbo`]: the building, if
+/// it still exists, gets back the byte it had.
+pub(crate) fn restore_factory_building_limbo(
+    entities: &mut EntityStore,
+    stable_id: u64,
+    prior: Option<bool>,
+) {
+    if let Some(prior) = prior
+        && let Some(entity) = entities.get_mut(stable_id)
+    {
+        entity.lifecycle.in_limbo = prior;
     }
+}
 
+impl Simulation {
     pub(super) fn object_conceal_with_context(
         &mut self,
         stable_id: u64,
@@ -289,7 +298,7 @@ impl Simulation {
             context.rules(),
         );
         let rules = context.rules();
-        context.effects().flush_sound(self, rules);
+        context.effects().flush_sound(|| self.client_world(), rules);
         #[cfg(any(test, feature = "test-support"))]
         trace_lifecycle_for_test(
             &mut self.lifecycle_test_events,
@@ -624,7 +633,7 @@ impl Simulation {
                 stable_id,
                 rules,
             );
-            self.apply_stop_follow_ups(rules, context.effects());
+            self.apply_call_follow_ups(rules, context.effects());
             if let Err(cause) = answer {
                 log::debug!("Foot {stable_id} Limbo Stop_Driver: {cause}");
             }
@@ -633,7 +642,15 @@ impl Simulation {
         // the entry admission across Stop_Driver's synchronous callbacks.
         // Native Hover5171C0 itself has no InLimbo gate and retains its head.
         if first_foot_limbo {
-            self.locomotor_mark_all_occupation_bits(stable_id, false, rules.ares_form());
+            locomotor_mark_all_occupation_bits(
+                &mut self.substrate,
+                &mut self.lifecycle_test_events,
+                &self.path_grid,
+                &self.resolved_terrain,
+                stable_id,
+                false,
+                rules.ares_form(),
+            );
         }
         // FootClass::Limbo (0x004DB260) then Locks the locomotor (+0xB0) on
         // the first Limbo, so a boarded or stored man keeps no Walk
@@ -725,7 +742,21 @@ impl Simulation {
         // Techno Remove6F6AC9 ->1004B140/1004B1A9 flushes even a repeated
         // Limbo, before the base's alive/InLimbo and sight-release branches.
         if context.rules.ares() {
-            self.flush_bounty_display(stable_id, context.rules(), context.effects(), true);
+            flush_bounty_display(
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &self.sound_events,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                &self.super_weapons,
+                stable_id,
+                context.rules(),
+                context.effects(),
+                true,
+            );
         }
         if self
             .substrate
@@ -896,10 +927,35 @@ impl Simulation {
             .is_some_and(|entity| entity.lifecycle.in_limbo);
         if !already_in_limbo {
             let rules = context.rules();
-            self.turret_rotate_sound_limbo(stable_id, context.effects(), rules);
+            turret_rotate_sound_limbo(
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.sound_events,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                &self.super_weapons,
+                stable_id,
+                context.effects(),
+                rules,
+            );
             // TechnoClass::Limbo releases the gattling loop and clears the
             // report latch (`0x006F6C6B`, `0x006F6C76`) ahead of its radio pass.
-            self.gattling_limbo(stable_id, context.reborrow());
+            gattling_limbo(
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.sound_events,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                &self.super_weapons,
+                stable_id,
+                context.reborrow(),
+            );
         }
         // RadioLimbo65AA80..65AA99 tests InLimbo before Broadcast(3).
         // CargoAdd4733B0 repeats virtual Limbo after Hospital51A35F's

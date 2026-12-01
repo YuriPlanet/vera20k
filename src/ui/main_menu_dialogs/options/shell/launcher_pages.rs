@@ -10,6 +10,7 @@ use LauncherTrackbarId as Slider;
 pub(super) fn controls(
     category: Category,
     panel: &menu_page::MenuPageLayout,
+    wide: Option<&WideColumns>,
     px: impl Fn(RectPx) -> RectPx,
 ) -> Option<Vec<(Control, RectPx)>> {
     use LauncherButton::{Category as Link, Exit};
@@ -28,7 +29,8 @@ pub(super) fn controls(
         Category::LauncherMain => {
             column(KEYBOARD_BUTTON, Exit(Keyboard));
             column(CATEGORY_BUTTONS[0], Link(Category::Enhancements));
-            column(CATEGORY_BUTTONS[1], Link(Category::Extensions));
+            column(CATEGORY_BUTTONS[1], Link(Category::Experimental));
+            column(CATEGORY_BUTTONS[2], Link(Category::Extensions));
             if HAS_MODS {
                 let rail = panel.right_panel;
                 let rect =
@@ -37,12 +39,16 @@ pub(super) fn controls(
             }
             controls.push((Control::Button(Exit(Back)), back));
         }
-        Category::Enhancements | Category::Extensions => {
+        Category::Enhancements | Category::Experimental | Category::Extensions => {
             controls.push((Control::Button(Link(Category::LauncherMain)), back));
         }
         _ => return None,
     }
     let mut row = |control, rect| controls.push((control, px(rect)));
+    if let (Category::LauncherMain, Some(columns)) = (category, wide) {
+        columns.main(&mut row);
+        return Some(controls);
+    }
     match category {
         Category::LauncherMain => {
             let x = 137;
@@ -125,7 +131,11 @@ pub(super) fn controls(
                 check(&mut row, left, x, y);
                 check(&mut row, right_id, right, y);
             }
-            heading(&mut row, "VERA:DebugHeading", 377);
+        }
+        Category::Experimental => {
+            // Enhancements' heading place, with its rows 28 pixels under it.
+            heading(&mut row, "VERA:ExperimentalHeading", 46);
+            let top = 74;
             for (i, id) in [
                 Check::SmoothSidebar,
                 Check::SmoothOnlineMenus,
@@ -133,24 +143,31 @@ pub(super) fn controls(
                 Check::PerformanceStats,
                 #[cfg(target_os = "android")]
                 Check::Ra2Mode,
+                Check::WideMainMenu,
             ]
             .into_iter()
             .enumerate()
             {
-                check(&mut row, id, x, 405 + i as i32 * 24);
+                check(&mut row, id, x, top + i as i32 * 24);
             }
-            check(&mut row, Check::SkipIntro, right, 405);
-            check(&mut row, Check::VeraIcon, right, 429);
+            check(&mut row, Check::SkipIntro, right, top);
+            check(&mut row, Check::VeraIcon, right, top + 24);
             if HAS_HD_MAP_PREVIEWS {
-                check(&mut row, Check::HdMapPreviews, right, 453);
+                check(&mut row, Check::HdMapPreviews, right, top + 48);
             }
             if HAS_VSYNC {
-                check_with_width(&mut row, Check::HighRefreshRateInBattle, right, 477, 255);
+                check_with_width(
+                    &mut row,
+                    Check::HighRefreshRateInBattle,
+                    right,
+                    top + 72,
+                    255,
+                );
             }
             if HAS_CHECK_FOR_UPDATES {
                 row(
                     Control::Button(LauncherButton::CheckForUpdates),
-                    RectPx::new(right, 510, 140, 24),
+                    RectPx::new(right, top + 105, 140, 24),
                 );
             }
         }
@@ -170,6 +187,8 @@ pub(super) fn controls(
                 Check::CustomEndGameBanner,
                 Check::CustomEndGameScore,
                 Check::CustomEndGameMovie,
+                #[cfg(target_os = "android")]
+                Check::TouchControls,
             ]
             .into_iter()
             .enumerate()
@@ -180,6 +199,119 @@ pub(super) fn controls(
         _ => unreachable!(),
     }
     Some(controls)
+}
+
+/// The x of the wide main page's three columns, in the shell's 800x600
+/// pixels: Display, then Game over UI, then Audio.
+pub(super) struct WideColumns([i32; 3]);
+
+/// A column holds a box's caption; its sliders and lists keep their authored
+/// sizes, which their frame art is made for.
+pub(super) const WIDE_COLUMN_W: i32 = 240;
+const WIDE_GAP_MIN: i32 = 20;
+const WIDE_GAP_MAX: i32 = 52;
+const WIDE_MARGIN: i32 = 12;
+const WIDE_TOP: i32 = 48;
+/// From a section's heading to its first row, and between its rows: one for
+/// a slider or a list with its caption over it, one for a box.
+const WIDE_HEADING_H: i32 = 34;
+const WIDE_ROW_H: i32 = 56;
+const WIDE_BOX_H: i32 = 27;
+/// Room between a section's last slider or list and its first box, and
+/// between two sections.
+const WIDE_BOX_GAP: i32 = 6;
+const WIDE_SECTION_GAP: i32 = 28;
+
+impl WideColumns {
+    /// The columns centred in the space left of the docked right panel, which
+    /// starts `spare` pixels left of the authored page. None where they do
+    /// not fit, below about 16:10.
+    pub(super) fn new(spare: i32) -> Option<Self> {
+        let content = spare + 800 - crate::ui::shell::geom::RIGHT_PANEL_WIDTH;
+        let room = content - 3 * WIDE_COLUMN_W - 2 * WIDE_MARGIN;
+        if room < 2 * WIDE_GAP_MIN {
+            return None;
+        }
+        let step = WIDE_COLUMN_W + (room / 2).min(WIDE_GAP_MAX);
+        let left = (content - 2 * step - WIDE_COLUMN_W) / 2 - spare;
+        Some(Self([0, 1, 2].map(|column| left + column * step)))
+    }
+
+    /// The main page's controls, each once, as the 4:3 page has them.
+    fn main(&self, row: &mut impl FnMut(Control, RectPx)) {
+        let [display, game, audio] = self.0;
+        let y = wide_heading(row, Category::Display, display, WIDE_TOP);
+        slider(row, Slider::Detail, display, y, 181);
+        let lists = [
+            Some(Combo::Zoom),
+            HAS_VSYNC.then_some(Combo::Display),
+            HAS_GRAPHICS_API.then_some(Combo::GraphicsApi),
+        ];
+        let mut y = y + WIDE_ROW_H;
+        for id in lists.into_iter().flatten() {
+            combo(row, id, display, y);
+            y += WIDE_ROW_H;
+        }
+        let boxes = [
+            Some(Check::FullScreen),
+            HAS_VSYNC.then_some(Check::VSync),
+            Some(Check::LockCursor),
+            Some(Check::OriginalShape),
+            Some(Check::RenderInterpolation),
+        ];
+        wide_boxes(row, boxes.into_iter().flatten(), display, y);
+
+        let y = wide_heading(row, Category::Gameplay, game, WIDE_TOP);
+        slider(row, Slider::Difficulty, game, y, 181);
+        let boxes = [Check::ShiftQueue, Check::BuildingProductionQueue];
+        let y = wide_boxes(row, boxes, game, y + WIDE_ROW_H) + WIDE_SECTION_GAP;
+        let y = wide_heading(row, Category::Interface, game, y);
+        slider(row, Slider::Scroll, game, y, 181);
+        let boxes = [Check::Tooltips, Check::TargetLines, Check::ShowHidden];
+        wide_boxes(row, boxes, game, y + WIDE_ROW_H);
+
+        let mut y = wide_heading(row, Category::Audio, audio, WIDE_TOP);
+        if HAS_AUDIO_OUTPUT {
+            combo(row, Combo::AudioOutput, audio, y);
+            y += WIDE_ROW_H;
+        }
+        for id in [Slider::Score, Slider::Sound, Slider::Voice] {
+            slider(row, id, audio, y, 181);
+            y += WIDE_ROW_H;
+        }
+    }
+}
+
+/// `category`'s heading over a column at `x`; where its first row starts.
+fn wide_heading(
+    row: &mut impl FnMut(Control, RectPx),
+    category: Category,
+    x: i32,
+    y: i32,
+) -> i32 {
+    row(
+        Control::Label(PageLabel::Section(category)),
+        RectPx::new(x, y, WIDE_COLUMN_W, 17),
+    );
+    y + WIDE_HEADING_H
+}
+
+/// `boxes` down a column at `x`, clear of the row above; where they end.
+fn wide_boxes(
+    row: &mut impl FnMut(Control, RectPx),
+    boxes: impl IntoIterator<Item = Check>,
+    x: i32,
+    y: i32,
+) -> i32 {
+    let mut y = y + WIDE_BOX_GAP;
+    for id in boxes {
+        row(
+            Control::Setting(Setting::Checkbox(id)),
+            RectPx::new(x, y, WIDE_COLUMN_W, 17),
+        );
+        y += WIDE_BOX_H;
+    }
+    y
 }
 
 fn section(row: &mut impl FnMut(Control, RectPx), category: Category, y: i32) {

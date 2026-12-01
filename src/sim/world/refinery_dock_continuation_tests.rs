@@ -614,7 +614,6 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
             s.sim.set_unit_null_destination(
                 s.miner,
                 &s.rules,
-                Some(registry()),
                 &mut crate::sim::world::FrameEffects::default(),
             );
             s.sim

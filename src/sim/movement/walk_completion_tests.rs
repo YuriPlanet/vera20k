@@ -9,6 +9,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionLeafState};
+use crate::sim::movement::walk_host::run_walk_boundary;
 use crate::sim::movement::{locomotion::LocomotorRuntimePayload, locomotor::LocomotorState};
 use crate::sim::timer::CdTimer;
 use crate::sim::world::Simulation;
@@ -446,7 +447,22 @@ fn paid_walk_world_scold_tails_match_original_boundaries() {
                         .cell_marked()
                 );
             }
-            "common_return" => sim.run_walk_boundary(
+            "common_return" => run_walk_boundary(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.houses,
+                &mut sim.zone_grid,
+                &mut sim.path_grid,
+                &sim.structure_navigation_cells,
+                &mut sim.resolved_terrain,
+                &mut sim.overlay_grid,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
                 1,
                 head,
                 crate::rules::ruleset::RuleSet::empty_for_test(),

@@ -101,7 +101,16 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     };
     //62EDE0 freezes the reverse walk's initial index: newly appended children
     //wait for their next AI visit; parent removal follows both births/fades.
-    super::system_ai::move_or_destroy_children(sim, rules, id, count, |sim, p| {
+    let mut index = count;
+    while let Some(p) = super::system_ai::next_marked_child(
+        &mut sim.substrate.particle_systems,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.session.binary_frame(),
+        rules,
+        id,
+        &mut index,
+    ) {
         let pt = rules.particle_type(p.type_id);
         if let Some(next) = pt.next_particle {
             let radius = pt.radius >> 3;
@@ -151,7 +160,7 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
         {
             sim.retire_particle(particle, rules);
         }
-    });
+    }
 
     //62F047: Smoke ignores Spawns and ParticleCap. Offset draws precede
     //the HoldsWhat lookup, even when the type index is absent. The owner's

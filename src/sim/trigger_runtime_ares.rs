@@ -9,7 +9,9 @@
 //! is owned elsewhere: HouseTracking's KeepAlive counts and the power owner's
 //! AuxPower.
 
-use super::{AresEventSource, RuntimeAction, TagEventInput, TriggerActionContext, TriggerEffect};
+use super::{
+    AresEventSource, RuntimeAction, TagEventInput, TagNote, TriggerActionContext, TriggerEffect,
+};
 use crate::map::entities::EntityCategory;
 use crate::map::events::EventCondition;
 use crate::rules::ruleset::RuleSet;
@@ -22,6 +24,7 @@ use crate::sim::trigger_runtime::actions::live_action_house;
 use crate::sim::trigger_runtime::actions::tag_contains_live_trigger;
 use crate::sim::trigger_runtime::events::event_value_house;
 use crate::sim::vehicle_theft::ares_can_kill_driver;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::base_reservation_house_index;
 use crate::sim::world::house_kind;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
@@ -282,8 +285,41 @@ impl Simulation {
 
     /// RaiseOwnerTagEvent (inlined in SWTypeExt::Activate 10032020 and
     /// Deactivate 100325D0): `kind` with no object and the empty Cell on each
-    /// of `owner`'s House Tags, first to last, rereading the list.
+    /// of `owner`'s House Tags, first to last, rereading the list. Each raise
+    /// ends its native caller's work on the Super: left for the world caller
+    /// ([`TagNote::AresSuper`], [`Self::raise_ares_owner_tags`]).
     pub(crate) fn raise_ares_super_event(
+        &mut self,
+        owner: InternedId,
+        kind: i32,
+        source: AresEventSource,
+    ) {
+        raise_ares_super_event(&mut self.substrate.call_follow_ups, owner, kind, source)
+    }
+}
+
+/// RaiseOwnerTagEvent (inlined in SWTypeExt::Activate 10032020 and
+/// Deactivate 100325D0): `kind` with no object and the empty Cell on each
+/// of `owner`'s House Tags, first to last, rereading the list. Each raise
+/// ends its native caller's work on the Super: left for the world caller
+/// ([`TagNote::AresSuper`], [`Self::raise_ares_owner_tags`]).
+pub(crate) fn raise_ares_super_event(
+    call_follow_ups: &mut CallFollowUps,
+    owner: InternedId,
+    kind: i32,
+    source: AresEventSource,
+) {
+    call_follow_ups.tag(TagNote::AresSuper {
+        owner,
+        kind,
+        source,
+    });
+}
+
+impl Simulation {
+    /// The raise [`Self::raise_ares_super_event`] left, which the world
+    /// caller makes.
+    pub(super) fn raise_ares_owner_tags(
         &mut self,
         owner: InternedId,
         kind: i32,

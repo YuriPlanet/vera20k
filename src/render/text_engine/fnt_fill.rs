@@ -102,10 +102,16 @@ pub(super) const UNIFONT_CJK_FILE: &str = "Unifont-CJK-15.bin";
 /// `tools/unifont_cjk.py`'s output: per glyph a little-endian code point,
 /// then [`CJK_SIDE`] big-endian rows whose top bit is the left column. The
 /// browser build fetches it before the game starts
-/// ([`super::web_fonts::preloaded`]).
+/// ([`super::web_fonts::preloaded`]); the Android map-picture helper, built
+/// without `ui-fonts`, has none.
 fn unifont_cjk() -> &'static [u8] {
-    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    #[cfg(not(any(
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+        all(target_os = "android", not(feature = "ui-fonts"))
+    )))]
     return include_bytes!("../fonts/Unifont-CJK-15.bin");
+    #[cfg(all(target_os = "android", not(feature = "ui-fonts")))]
+    return &[];
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     super::web_fonts::preloaded(UNIFONT_CJK_FILE)
 }

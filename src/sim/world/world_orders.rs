@@ -12,6 +12,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::carryall_tote_action;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_tunnel::ares_tunnel_type;
+use crate::sim::c4_plant::infantry_per_cell_sabotage;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat;
 use crate::sim::control_authority::{CommandCapability, ControlScope};
@@ -28,6 +29,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::scenario_session::{NativePlayerIdentity, ScenarioSession};
+use crate::sim::spy_infiltration::infiltrate_building;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::FrameChannel;
@@ -400,12 +402,19 @@ impl Simulation {
                     None,
                     context.reborrow(),
                 );
-                crate::sim::radio::transmit_to_contact(
-                    self,
+                crate::sim::radio::transmit_object_message_to_contact(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    &self.ares_tunnels,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    &mut self.lifecycle_test_events,
                     target_id,
                     crate::sim::radio::RadioMessage::Break,
                     rules,
-                    context.effects(),
                 );
                 self.detach_all(target_id, false, context.reborrow());
                 self.trigger_runtime
@@ -3457,7 +3466,29 @@ impl Simulation {
                 .get(infantry_id)
                 .map(|infantry| infantry.owner())
             {
-                self.infiltrate_building(building_id, owner, rules);
+                infiltrate_building(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &mut self.houses,
+                    &self.reveal_viewers,
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &mut self.native_allocated_cell_cursor,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &mut self.super_weapons,
+                    &self.trigger_runtime,
+                    building_id,
+                    owner,
+                    rules,
+                );
                 // Wasm module `SpiedBy` (stock 2) on the building, the spy
                 // as `other`, before the spy leaves (`ext_modules::events`).
                 self.raise_module_infiltration_event(
@@ -3470,8 +3501,22 @@ impl Simulation {
             }
             true
         } else {
-            action == Some(InfiltrateAction::Sabotage)
-                && self.infantry_per_cell_sabotage(infantry_id, building_id, rules, frame_effects)
+            let planted = action == Some(InfiltrateAction::Sabotage)
+                && infantry_per_cell_sabotage(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &self.receiver_fixture,
+                    &mut self.sound_events,
+                    &self.houses,
+                    infantry_id,
+                    building_id,
+                    rules,
+                );
+            // The building's event 1 the plant left.
+            self.apply_call_follow_ups(rules, frame_effects);
+            planted
         };
         if consumed {
             self.dispatch_object_tag_event(
@@ -3504,7 +3549,7 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), super::FrameAdvanceError> {
-        self.assign_null_destination(infantry_id, rules, registry, frame_effects);
+        self.assign_null_destination(infantry_id, rules, frame_effects);
         self.scatter_from_building(infantry_id, building_id, rules, registry, frame_effects)
     }
 

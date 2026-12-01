@@ -25,6 +25,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::miner::CargoBale;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::foot_mark::foot_mark_remove;
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::movement::teleport_movement::ChronoWarp;
 use crate::sim::movement::tunnel_move_to;
@@ -376,12 +377,19 @@ impl Simulation {
                     self, rules, receiver, member, origin, registry, effects,
                 ) == crate::sim::ai_base_building::BuildingExit::Placed
                 {
-                    let _ = crate::sim::radio::transmit_to_contact(
-                        self,
+                    let _ = crate::sim::radio::transmit_object_message_to_contact(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.house_alliances,
+                        &self.houses,
+                        &self.ares_tunnels,
+                        &self.terrain_objects,
+                        self.resolved_terrain.as_ref(),
+                        self.session.binary_frame(),
+                        &mut self.lifecycle_test_events,
                         receiver,
                         crate::sim::radio::RadioMessage::Break,
                         rules,
-                        effects,
                     );
                     // Wasm module `Birth` (RFC 0001 appendix 4.3), the
                     // building it left as producer.
@@ -1422,7 +1430,22 @@ impl Simulation {
         }) else {
             return true;
         };
-        self.foot_set_location_marked(
+        foot_set_location_marked(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.houses,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            &mut self.power_states,
+            &self.trigger_runtime,
             member,
             DriveCoord {
                 z: TUNNEL_DEPTH_Z,

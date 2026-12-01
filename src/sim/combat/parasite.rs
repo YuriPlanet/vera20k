@@ -75,8 +75,11 @@ use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::find_nearby_cell::techno_nearby_location;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::mega_mission::mega_mission;
+use crate::sim::movement::force_track;
 use crate::sim::movement::{ground_pose, target_cell_coord};
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
@@ -84,10 +87,16 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
+use crate::sim::vision::FogState;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::house_is_human_player;
+use crate::sim::world::lifecycle::LifecycleOutput;
 use crate::sim::world::release_object_sight_with_context;
+use crate::sim::world::techno_select;
 use crate::sim::world::terrain_cell_level;
 use crate::sim::world::unlimbo_class_entry;
 use crate::sim::world::unregister_non_entity_object;
@@ -414,14 +423,21 @@ impl Simulation {
         let victim_coord = ground_pose::position_world_coord(
             &self.substrate.entities.get(victim).unwrap().position,
         );
-        self.force_track(
+        force_track(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
             owner,
             -1,
             victim_coord,
             rules,
             Some(rules.overlay_registry()),
-            effects,
         );
+        self.apply_call_follow_ups(rules, effects);
         let victim_entity = self.substrate.entities.get_mut(victim).unwrap();
         // The eater is a holding any expiry reaches (the pointer-expiry index).
         let _ = victim_entity.note_names();
@@ -525,7 +541,7 @@ impl Simulation {
             }
             // Wasm module `TargetChanged` (`ext_modules::control`).
             self.raise_module_target_changed(rules, effects, owner, before);
-            self.assign_null_destination(owner, rules, Some(rules.overlay_registry()), effects);
+            self.assign_null_destination(owner, rules, effects);
         }
         crate::sim::world::enter_idle_mode(
             self,
@@ -549,26 +565,50 @@ impl Simulation {
             self.team_add_member(team, owner, false, rules, effects);
         }
     }
+}
 
-    /// `+0x432` reselect memo, consumed only by successful releases
-    /// (`0x0062A71C`, `0x0062A37F`) for a human player's house
-    /// (`HouseClass::IsHumanPlayer @ 0x0050B6F0`), then Select (vt+0x14C,
-    /// `0x0062A744`/`0x0062A3A7`) with the current voice latch.
-    fn parasite_reselect(&mut self, owner: u64, rules: &RuleSet, effects: &mut FrameEffects<'_>) {
-        let Some(entity) = self.substrate.entities.get(owner) else {
-            return;
-        };
-        if !entity.parasite.limbo_reselect
-            || !house_is_human_player(&self.session, &self.houses, entity.owner())
-        {
-            return;
-        }
-        if let Some(entity) = self.substrate.entities.get_mut(owner) {
-            entity.parasite.limbo_reselect = false;
-        }
-        self.techno_select(owner, UninitContext::new(rules).with_effects(effects));
+/// `+0x432` reselect memo, consumed only by successful releases
+/// (`0x0062A71C`, `0x0062A37F`) for a human player's house
+/// (`HouseClass::IsHumanPlayer @ 0x0050B6F0`), then Select (vt+0x14C,
+/// `0x0062A744`/`0x0062A3A7`) with the current voice latch, whose Tag
+/// event and tail the caller applies right after this returns.
+fn parasite_reselect(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
+    houses: &Houses,
+    owner: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    let Some(entity) = entities.get(owner) else {
+        return;
+    };
+    if !entity.parasite.limbo_reselect || !house_is_human_player(session, houses, entity.owner()) {
+        return;
     }
+    if let Some(entity) = entities.get_mut(owner) {
+        entity.parasite.limbo_reselect = false;
+    }
+    techno_select(
+        entities,
+        call_follow_ups,
+        interner,
+        session,
+        fog,
+        alliances,
+        lifecycle_outputs,
+        houses,
+        owner,
+        UninitContext::new(rules).with_effects(effects),
+    );
+}
 
+impl Simulation {
     /// ParasiteClass AI `0x00629FD0`, run at the tail of the victim's
     /// `FootClass::AI` (`0x004DAEE1..0x004DAEF3`).
     pub(crate) fn parasite_ai_for_victim(
@@ -895,7 +935,20 @@ impl Simulation {
             )
         });
         if placed {
-            self.parasite_reselect(owner, rules, effects);
+            parasite_reselect(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                owner,
+                rules,
+                effects,
+            );
+            self.apply_call_follow_ups(rules, effects);
             self.parasite_rejoin_team(owner, rules, effects);
             self.parasite_released_owner_orders(owner, true, rules, effects);
             if let Some(entity) = self.substrate.entities.get_mut(owner) {
@@ -1046,7 +1099,20 @@ impl Simulation {
             })
         });
         if placed {
-            self.parasite_reselect(owner, rules, effects);
+            parasite_reselect(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                owner,
+                rules,
+                effects,
+            );
+            self.apply_call_follow_ups(rules, effects);
             self.parasite_rejoin_team(owner, rules, effects);
             self.parasite_released_owner_orders(owner, true, rules, effects);
         } else {

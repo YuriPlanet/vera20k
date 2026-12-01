@@ -385,6 +385,42 @@ fn publish_structure_navigation(
     );
 }
 
+/// What the frame's end owes navigation ([`finalize_frame_overlays_and_navigation`]),
+/// left as data by the owners whose changes it reads: a zone and path rebuild
+/// after the land changed (an ice run's Recalc_Ice) or a bridge changed state,
+/// and a structure-footprint republish after a structure was destroyed (its
+/// Mark(REMOVE) already published its own cells). Applied once when the frame
+/// completes, which also reports the bridge and structure changes in the
+/// tick's result. Derived frame output, never saved or hashed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct NavigationRequests {
+    pub(super) land: bool,
+    pub(super) bridges: bool,
+    pub(super) structures: bool,
+}
+
+impl NavigationRequests {
+    /// An ice run's Recalc_Ice changed land: rebuild zones and paths.
+    pub(crate) fn land_changed(&mut self) {
+        self.land = true;
+    }
+
+    /// A bridge changed state: rebuild zones and paths.
+    pub(crate) fn bridge_changed(&mut self) {
+        self.bridges = true;
+    }
+
+    /// A structure was destroyed: republish structure footprints.
+    pub(crate) fn structure_left(&mut self) {
+        self.structures = true;
+    }
+
+    /// The frame's requests, leaving none.
+    pub(super) fn take(&mut self) -> Self {
+        std::mem::take(self)
+    }
+}
+
 /// Finalize mutable overlay identity, passability, and canonical navigation
 /// before the frame hash is latched.
 ///

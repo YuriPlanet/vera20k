@@ -67,6 +67,18 @@ class VeraActivity : GameActivity() {
     fun displayInsetTop(): Int = displayInsetTop
 
     /**
+     * Starts the map-picture helper, [MapPictureService] in the `:mappic`
+     * process, which draws the request the menus wrote. Called from Rust
+     * through `util::mappic`'s hook. Android cannot re-execute the game binary
+     * for a hidden map-picture run, so the helper loads a library of its own.
+     * A service, not an activity: an activity would pause this one, and the
+     * game would freeze for the picture's few seconds.
+     */
+    fun startMapPicture() {
+        startService(Intent(this, MapPictureService::class.java))
+    }
+
+    /**
      * Mark the focused edit as a password box (or not), so the keyboard's
      * dictionary and suggestions never learn it. Called from Rust through
      * [org.vera20k]'s `ime_secret` hook as the login page's focus moves.
@@ -459,21 +471,48 @@ class VeraActivity : GameActivity() {
 
     override fun onResume() {
         super.onResume()
+        touchHudForeground = true
+        touchHud?.setForeground(true)
         stylusInput.register()
     }
 
     override fun onPause() {
+        touchHudForeground = false
+        touchHud?.setForeground(false)
         stylusInput.pause()
         super.onPause()
     }
 
     override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
         if (event != null && stylusInput.isHardwarePointer(event)) {
+            if (touchHud?.ownsHardwarePress(event) == true) return super.dispatchTouchEvent(event)
             stylusInput.forward(event)
             return true
         }
         return super.dispatchTouchEvent(event)
     }
+
+    private var touchHudForeground = false
+    private var touchHud: TouchHud? = null
+
+    /** Called by the game thread after it registers the HUD's JNI methods. */
+    fun installTouchHud() = runOnUiThread {
+        if (isDestroyed || touchHud != null) return@runOnUiThread
+        val hud = TouchHud(this, ::nativeHudState, ::nativeHudCommand, ::nativeHudPicture)
+        val content = findViewById<android.view.ViewGroup>(android.R.id.content)
+        // Give the whole touch stream to its initial target. A second finger
+        // over a HUD button must still reach the battlefield during a pinch.
+        content.isMotionEventSplittingEnabled = false
+        window.addContentView(hud, android.widget.FrameLayout.LayoutParams(-1, -1))
+        touchHud = hud
+        nativeHudReady()
+        hud.setForeground(touchHudForeground)
+    }
+
+    private external fun nativeHudReady()
+    private external fun nativeHudState(): String?
+    private external fun nativeHudCommand(json: String)
+    private external fun nativeHudPicture(id: String): IntArray?
 
     override fun dispatchGenericMotionEvent(event: MotionEvent?): Boolean {
         if (event != null && stylusInput.isHardwarePointer(event)) {
@@ -504,6 +543,36 @@ class VeraActivity : GameActivity() {
         orientation: Float,
         pencil: Boolean,
     )
+
+    /**
+     * Immersive full screen: the system's status,
+     * navigation and task bars would otherwise sit over the game's bottom
+     * edge (the command bar in a match, Exit Game at the main menu). A swipe
+     * from the edge shows them for a moment. Re-applied on every focus gain,
+     * because a dialog or the app switcher brings them back.
+     */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            window.insetsController?.let {
+                it.hide(android.view.WindowInsets.Type.systemBars())
+                it.systemBarsBehavior =
+                    android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (
+                android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                )
+        }
+    }
 
     /**
      * Ends the process with the task.
@@ -790,13 +859,13 @@ class VeraActivity : GameActivity() {
         }
     }
 
-    /** Implemented in `android/src/lib.rs`; the import flow's entry. */
+    /** Implemented in `android/lib_main/src/lib.rs`; the import flow's entry. */
     private external fun nativeOnFolderPicked(treeUri: String)
 
-    /** Implemented in `android/src/lib.rs`; reports the copy's outcome. */
+    /** Implemented in `android/lib_main/src/lib.rs`; reports the copy's outcome. */
     private external fun nativeImportFinished(result: String)
 
-    /** Implemented in `android/src/lib.rs`; bytes copied so far. */
+    /** Implemented in `android/lib_main/src/lib.rs`; bytes copied so far. */
     private external fun nativeImportProgress(copiedBytes: Long)
 
     /** Uses the engine's config editor, retaining the player's other settings. */

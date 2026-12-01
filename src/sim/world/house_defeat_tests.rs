@@ -15,10 +15,14 @@ use crate::sim::intern::InternedId;
 use crate::sim::world::house_defeat::civilian_side_house;
 use crate::sim::world::house_defeat::civilian_side_house_in_pass;
 use crate::sim::world::house_defeat::flag_house_to_die;
+use crate::sim::world::house_defeat::flag_house_to_lose;
+use crate::sim::world::house_defeat::flag_house_to_win;
 use crate::sim::world::house_defeat::local_player_defeated;
 use crate::sim::world::house_defeat::multiplayer_decision;
 use crate::sim::world::house_defeat::network_match_winners;
+use crate::sim::world::house_defeat::request_player_outcome;
 use crate::sim::world::lifecycle::install_watcher;
+use crate::sim::world::shroud_refresh::reveal_entire_map;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_map_services::ready_outcome_for_owner;
 use crate::sim::world::sim_state_access::install_session_admission;
@@ -635,7 +639,17 @@ fn network_country_result_actions_keep_each_human_decision_in_both_views() {
         let mut snapshots = Vec::new();
         for local in [0, 1] {
             let (mut sim, owners) = network_result_world(local);
-            assert!(sim.request_player_outcome(
+            assert!(request_player_outcome(
+                &sim.substrate.entities,
+                &sim.interner,
+                &mut sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.trigger_effects,
+                &mut sim.sound_events,
+                &mut sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.super_weapons,
                 PlayerOutcomeRequest::Country {
                     country_index: 0,
                     win_on_match: action == 1
@@ -692,7 +706,17 @@ fn network_results_preserve_the_shared_to_die_and_allow_win_timer() {
         let house = sim.houses.get_mut(&dying).unwrap();
         house.register_allow_win_tag_type();
         house.removed_allow_win_tag(100);
-        assert!(sim.request_player_outcome(
+        assert!(request_player_outcome(
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.trigger_effects,
+            &mut sim.sound_events,
+            &mut sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.super_weapons,
             PlayerOutcomeRequest::Flag {
                 kind: HouseOutcomeKind::Victory,
                 skip_timer: true
@@ -700,7 +724,17 @@ fn network_results_preserve_the_shared_to_die_and_allow_win_timer() {
             &rules,
             &mut Default::default()
         ));
-        assert!(sim.request_player_outcome(
+        assert!(request_player_outcome(
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.trigger_effects,
+            &mut sim.sound_events,
+            &mut sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.super_weapons,
             PlayerOutcomeRequest::EndScenario,
             &rules,
             &mut Default::default()
@@ -718,7 +752,17 @@ fn network_results_preserve_the_shared_to_die_and_allow_win_timer() {
         );
         // Action68 preserves that timer after the destruction latch clears;
         // it must not create a separate result-only countdown.
-        assert!(sim.request_player_outcome(
+        assert!(request_player_outcome(
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.trigger_effects,
+            &mut sim.sound_events,
+            &mut sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.super_weapons,
             PlayerOutcomeRequest::Flag {
                 kind: HouseOutcomeKind::Defeat,
                 skip_timer: true
@@ -800,9 +844,49 @@ fn native_flag_result_and_savour_controls() {
         }
         let skip = input["skip_timer"].as_bool().unwrap_or(false);
         let returned = match input["operation"].as_str().unwrap() {
-            "win" => sim.flag_house_to_win(owner, &rules, skip, &mut Default::default()),
-            "lose" => sim.flag_house_to_lose(owner, &rules, skip, &mut Default::default()),
-            "end" => sim.request_player_outcome(
+            "win" => flag_house_to_win(
+                &sim.substrate.entities,
+                &sim.interner,
+                &mut sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.trigger_effects,
+                &mut sim.sound_events,
+                &mut sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.super_weapons,
+                owner,
+                &rules,
+                skip,
+                &mut Default::default(),
+            ),
+            "lose" => flag_house_to_lose(
+                &sim.substrate.entities,
+                &sim.interner,
+                &mut sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.trigger_effects,
+                &mut sim.sound_events,
+                &mut sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.super_weapons,
+                owner,
+                &rules,
+                skip,
+                &mut Default::default(),
+            ),
+            "end" => request_player_outcome(
+                &sim.substrate.entities,
+                &sim.interner,
+                &mut sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.trigger_effects,
+                &mut sim.sound_events,
+                &mut sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.super_weapons,
                 PlayerOutcomeRequest::EndScenario,
                 &rules,
                 &mut Default::default(),
@@ -1579,27 +1663,99 @@ fn reveal_entire_map_reveals_once_and_only_to_the_current_house() {
     sim.fog.set_width_for_test(8);
     sim.fog.set_height_for_test(8);
     let mut context = crate::sim::world::UninitContext::default();
-    sim.reveal_entire_map(None, context.reborrow());
+    reveal_entire_map(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        None,
+        context.reborrow(),
+    );
     assert!(
         !sim.fog.whole_map_revealed_for_owner(houses[0]),
         "no current house, no PlayerPtr"
     );
 
     sim.session.set_current_house_for_test(Some(houses[0]));
-    sim.reveal_entire_map(None, context.reborrow());
+    reveal_entire_map(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        None,
+        context.reborrow(),
+    );
     assert!(!sim.houses[&houses[0]].map_is_clear());
     assert!(sim.fog.whole_map_revealed_for_owner(houses[0]));
     assert!(sim.fog.is_cell_revealed(houses[0], 7, 7));
     let plane = save_codec::serialize(&sim.fog.by_owner()[&houses[0]]).unwrap();
 
-    sim.reveal_entire_map(Some(houses[0]), context.reborrow());
+    reveal_entire_map(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        Some(houses[0]),
+        context.reborrow(),
+    );
     assert!(sim.houses[&houses[0]].map_is_clear());
     assert_eq!(
         save_codec::serialize(&sim.fog.by_owner()[&houses[0]]).unwrap(),
         plane
     );
 
-    sim.reveal_entire_map(Some(houses[1]), context);
+    reveal_entire_map(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        Some(houses[1]),
+        context,
+    );
     assert!(sim.houses[&houses[1]].map_is_clear());
     assert!(!sim.fog.whole_map_revealed_for_owner(houses[1]));
     assert!(!sim.fog.is_cell_revealed(houses[1], 7, 7));

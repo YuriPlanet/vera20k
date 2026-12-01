@@ -2877,6 +2877,17 @@ fn evaluate_candidate(
     if ctx.harvester_immune && ctx.harvester_unit_ids.contains(&candidate.type_ref()) {
         return None;
     }
+    // VERA: No Harvester Auto-Attack (`docs/no-harvester-auto-attack.md`)
+    // refuses its harvesters in the truce's slot, without the truce bit or
+    // its area-damage skip (`0x00489710`), so they are left out of every scan
+    // but still hurt.
+    if ctx.fire_world.is_some_and(|world| {
+        world
+            .session
+            .no_harvester_auto_attack_spares(candidate.category(), candidate_obj)
+    }) {
+        return None;
+    }
 
     // G13 — distance. A non-zero `Threat_Range` is a hard cutoff; a zero one
     // defers to the attacker's own can-fire-at query, which is the range of the

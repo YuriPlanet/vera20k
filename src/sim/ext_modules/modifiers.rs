@@ -126,7 +126,7 @@
 //! Its composed factor goes to the house's `HouseState` (the cache the
 //! production owner reads, `module_build_time_factor`, Q16.16), and a change asks
 //! the factory rate pass for that house again
-//! ([`Simulation::refresh_module_house_rates`]), as a power change does.
+//! ([`refresh_module_house_rates`]), as a power change does.
 //! Its events are global, with the house in `house` and no subject.
 //!
 //! Residuals: `PowerOutage` takes no modifiers (it would have to compose
@@ -146,6 +146,9 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ExtModules;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::power_system::PowerStates;
+use crate::sim::production::ProductionState;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// `ModifierOp` (appendix 8.3).
@@ -1056,44 +1059,64 @@ pub(crate) fn set_body_rot(
     ext_modules.modifiers.set_body_rot(&mut *entities, id, rot);
 }
 
-impl Simulation {
-    /// `HouseClass::RecalcFactoryRates @ 0x004CA6E0` for house `index`
-    /// after its module `BuildTimeMultiplier` changed, as the power pass
-    /// calls it after a power change: every build of the house takes its
-    /// new rate at once, the running step keeps its armed timer.
-    pub(super) fn refresh_module_house_rates(&mut self, rules: &RuleSet, index: usize) {
-        let Some(owner) = self.houses.order().get(index).copied() else {
-            return;
-        };
-        crate::sim::production::refresh_factory_rates_for_house(
-            &self.substrate.entities,
-            &self.interner,
-            &mut self.production,
-            &self.houses,
-            &self.power_states,
+/// `HouseClass::RecalcFactoryRates @ 0x004CA6E0` for house `index`
+/// after its module `BuildTimeMultiplier` changed, as the power pass
+/// calls it after a power change: every build of the house takes its
+/// new rate at once, the running step keeps its armed timer.
+pub(super) fn refresh_module_house_rates(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &mut ProductionState,
+    houses: &Houses,
+    power_states: &PowerStates,
+    rules: &RuleSet,
+    index: usize,
+) {
+    let Some(owner) = houses.order().get(index).copied() else {
+        return;
+    };
+    crate::sim::production::refresh_factory_rates_for_house(
+        entities,
+        interner,
+        &mut *production,
+        houses,
+        power_states,
+        rules,
+        owner,
+    );
+}
+
+/// [`refresh_module_house_rates`] for each house a removed
+/// modifier in `removed` was on.
+pub(super) fn refresh_rates_after_removal(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &mut ProductionState,
+    houses_owner: &Houses,
+    power_states: &PowerStates,
+    rules: &RuleSet,
+    removed: &[(u64, Modifier)],
+) {
+    let mut houses: Vec<usize> = removed
+        .iter()
+        .filter_map(|(_, m)| house_target(m.target))
+        .collect();
+    houses.sort_unstable();
+    houses.dedup();
+    for house in houses {
+        refresh_module_house_rates(
+            entities,
+            interner,
+            production,
+            houses_owner,
+            power_states,
             rules,
-            owner,
+            house,
         );
     }
+}
 
-    /// [`Self::refresh_module_house_rates`] for each house a removed
-    /// modifier in `removed` was on.
-    pub(super) fn refresh_rates_after_removal(
-        &mut self,
-        rules: &RuleSet,
-        removed: &[(u64, Modifier)],
-    ) {
-        let mut houses: Vec<usize> = removed
-            .iter()
-            .filter_map(|(_, m)| house_target(m.target))
-            .collect();
-        houses.sort_unstable();
-        houses.dedup();
-        for house in houses {
-            self.refresh_module_house_rates(rules, house);
-        }
-    }
-
+impl Simulation {
     /// `ModifierExpire` for each modifier in `removed`, in handle order.
     pub(super) fn raise_modifiers_expired(
         &mut self,

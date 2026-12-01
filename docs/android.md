@@ -4,8 +4,11 @@
 movie, reaches the shell, imports a retail installation, and takes text from the
 platform's keyboard everywhere the game has an edit; the LAN lobby and the LAN room
 send chat from a key of their own, and the in-match chat opens with a long press.
-All of it was exercised on an Android 16 arm64 tablet (OnePlus Pad 2 Pro). The open
-items at the bottom still separate this from a release.
+HD map previews are drawn in a helper process of their own, hosted by a
+service, so the map list fills with pictures the way the desktop's does and the
+game keeps running while one renders. All of it was exercised on an Android 16
+arm64 tablet (OnePlus Pad 2 Pro) and a OnePlus 13. The open items at the bottom
+still separate this from a release.
 
 ## Layout
 
@@ -14,17 +17,19 @@ Everything Android-specific lives in `android/`: it is both the
 
 | Path | What it is |
 |---|---|
-| `android/Cargo.toml`, `android/src/lib.rs` | The `vera20k-android` cdylib: `android_main`, the working-directory fix, and the hand-off to `vera20k::entry::run_with_loop`. It installs the hooks the engine reaches through statics — the text-input bridge (`util::android_ime`), the display insets, the launcher icon, the device identity and the Wi-Fi binding — and the body is `#![cfg(target_os = "android")]`, so desktop builds compile it empty. |
+| `android/lib_main/` | The `vera20k-android` cdylib (`libvera20k_android.so`): `android_main`, the working-directory fix, and the hand-off to `vera20k::entry::run_with_loop`. It installs the hooks the engine reaches through statics — the text-input bridge (`util::android_ime`), the display insets, the launcher icon, the device identity, the Wi-Fi binding and the map-picture start — and the body is `#![cfg(target_os = "android")]`, so desktop builds compile it empty. `build.rs` links `-Wl,--wrap=pthread_create`, which raises the game's threads to an 8 MiB stack. |
+| `android/lib_mappic/` | The `vera20k-mappic` cdylib (`libvera20k_mappic.so`): `MapPictureService.nativeRun`, which calls `app::run_map_picture_helper` to draw the request the menus wrote. It links the client with `ui-fonts` off, so it does not embed the fallback fonts, and it declares the `android_main`/`__wrap_pthread_create` symbols the client's Android glue still references. |
 | `android/app/` | The only Gradle module: `VeraActivity`, `hasCode="true"`. |
 | `android/app/src/main/java/org/vera20k/VeraActivity.kt` | Starts the system folder picker and reads the selected tree through Android's `ContentResolver`. |
 | `android/app/src/main/java/org/vera20k/AssetImportJob.kt` | Owns import admission, cancellation, safe destination paths and atomic publication of the completed copy. Its filesystem tests run on the JVM. |
-| `android/app/src/main/jniLibs/` | Where `cargo ndk -o` writes `libvera20k_android.so`. Generated, git-ignored. |
+| `android/app/src/main/jniLibs/` | Where `cargo ndk -o` writes both libraries, `libvera20k_android.so` and `libvera20k_mappic.so`. Generated, git-ignored. |
 | `src/entry.rs` | Start-up shared with the desktop binary: logging, panic hook, banner, event loop, exit status. `main.rs` is now just the CLI switches plus a call into it. |
 | `src/util/display_insets.rs` | The screen's top-left cutout and rounded-corner inset. The activity measures both from the window insets in screen pixels; `frame_offset` converts them to render-frame units, and the message lane plus the performance panels move in by them. |
 
 The library name must stay in sync: the crate is `vera20k-android`, so the
-artifact is `libvera20k_android.so`, and the manifest's
-`android.app.lib_name` is `vera20k_android`.
+artifact is `libvera20k_android.so`. GameActivity carries no
+`android.app.lib_name` metadata, so `VeraActivity`'s companion loads that library
+itself, and `MapPictureService` loads `libvera20k_mappic.so` the same way.
 
 ## Building
 
@@ -60,6 +65,11 @@ rustup target add aarch64-linux-android
 $env:CARGO_PROFILE_SHIPPING_STRIP = "symbols"
 cargo ndk -t arm64-v8a --platform 26 -o android\app\src\main\jniLibs build `
   --profile shipping -p vera20k-android --no-default-features
+
+# 1b. The map-picture helper library, in a Cargo run of its own: in one with
+#     the game's library it would get that library's 27 MB of fallback fonts.
+cargo ndk -t arm64-v8a --platform 26 -o android\app\src\main\jniLibs build `
+  --profile shipping -p vera20k-mappic
 
 # 2. Package. Point android\local.properties at the SDK first:
 #    sdk.dir=D\:\\Programming\\android-sdk
@@ -109,6 +119,66 @@ Reclaiming space: delete `target/owned-worktrees/<hash>` for a retired checkout,
 `target/aarch64-linux-android` (the `cargo ndk` default target, regenerated on
 the next native build) and `target/debug`; the `fast` profile used for device
 builds stays small.
+
+## HD map previews
+
+The map list draws its own thumbnail until a sharper picture of the selected map
+arrives, as on the desktop. On Android the hidden `--map-picture` run cannot be
+started the desktop way: `current_exe()` is `/system/bin/app_process64`, and a
+bare app_process aborts with `Error changing dalvik-cache ownership`. The run
+therefore lives in a process of its own.
+
+1. The menus write `files/tmp/mappic-request`: the arguments a desktop run
+   gets, one to a line, so the map, its SHA-256, the PNG path, the game's mod
+   and RA2 Mode (`map_picture::start_helper`, `MapPictureRequest::run_args`).
+   They start a helper only once the last one's process has ended, which
+   frees the lock it holds on `files/tmp/mappic.lock`
+   (`map_picture::helper_ended`): a start that reached a process still ending
+   would run there and be lost with it.
+2. `util::mappic::start` reaches `VeraActivity.startMapPicture`, which starts
+   `MapPictureService` in the `:mappic` process. A service, not an activity:
+   starting an activity pauses the game's own and winit drops its surface and
+   audio, so a picture froze the menus for the seconds it took.
+3. The service loads `libvera20k_mappic.so`; its JNI entry takes the service's
+   files directory, adopts it as the data folder, logs to
+   `files/logs/map-picture.log`, and calls `app::run_map_picture_helper` on an
+   8 MiB thread. That takes the request's edition and mod as a desktop run
+   takes its arguments, ends itself after the same time limit
+   (`map_picture::watch_lifetime`), and runs the same session — real
+   renderer, the map's own preview place, start markers — into an offscreen GPU
+   frame (`GpuContext::new_offscreen`, `PlatformWindow::Headless`) instead of a
+   window, and the process is killed when it finishes so the next picture starts
+   from a clean map.
+4. The menus poll for the PNG (`app::map_picture::pictures::poll_helper`) and
+   drop the cached thumbnail when it lands. The helper deletes the request once
+   it holds its lock (`map_picture::take_request_file`), so one that ends
+   without a picture is noticed on the next poll
+   (`map_picture::helper_done_with_request`), and one that hangs is timed out
+   like a desktop run; either way the map is remembered as failed. A helper
+   still drawing when a match starts or HD Map Previews is unticked finishes in
+   its own process: the menus stop waiting for it, and the next helper starts
+   once it has ended. While the request is in flight the preview box says
+   `VERA:MapPictureRendering` ("Rendering the HD map picture..."), in the
+   shell's yellow on a half-transparent plate.
+
+The helper is a second copy of the client, so it leaves out the Noto/Unifont
+fallback fonts (27.3 MB) with the `ui-fonts` feature; its start markers' digits
+come from retail GAME.FNT. Only Android builds read the feature: every other
+build has the fonts whatever its features, and the game's library turns it on
+(`android/lib_main/Cargo.toml`). It does not enter the network build check. The
+helper keeps the Wasm engine: the run loads a map's and a mod's Wasm modules
+as a match does, and cannot load such a map without them.
+
+Measured on arm64 with `--profile fast`, with the helper then also leaving out
+the Wasm engine (12.2 MB): `libvera20k_android.so` 118.11 MB,
+`libvera20k_mappic.so` 77.00 MB, APK 149.32 MB. On the Pad 2 Pro the map list
+filled `MapPreviews` with pictures (`Wrote the 1152x352 picture of
+XTerritor.MAP in 6.3s`), the helper exited with `The map-picture helper
+finished`, and no `.vera20k:mappic` crash was recorded; the game kept its audio,
+its input and its own mod UI while the picture rendered. Each picture pays for a
+fresh process and a full rules load, about 3–6 s per map, so the menus keep one
+request in flight at a time. The desktop keeps its own path: it starts a child
+process and shows no waiting line.
 
 ## The Mods page on Android
 
@@ -258,6 +328,13 @@ A guest also needs the host's map in its own map library.
   the same process cannot work — winit builds one event loop per process — so
   `android_main` ends the process rather than leaving the new activity on its
   splash.
+- **A service, not an activity, for map pictures.** The hidden run needs a live
+  GPU and the engine's asset pipeline, so it cannot be a bare executable. An
+  activity would pause the game while it ran; a service does not, and the run
+  renders offscreen (`PlatformWindow::Headless`, `GpuContext::new_offscreen`)
+  instead of needing a window. The process loads its own library, the client
+  without the shell features it never uses, and the menus talk to it through a
+  file rather than an Intent extra.
 - **System folder picker.** The importer requests read access to the selected
   tree and writes only to app-private storage. It needs no all-files permission.
 - **Import before switching installations.** Each copy goes into a new
@@ -290,7 +367,8 @@ Run the import regression tests with `./android/gradlew -p android :app:testDebu
 5. **One process, one game.** Exiting from the menu ends the process on purpose:
    winit cannot build a second event loop, so a cached process would serve the
    launcher's next tap nothing but a splash. A future multi-activity design would
-   have to rework the entry around that constraint.
+   have to rework the entry around that constraint. The `:mappic` helper is the
+   one exception: it is a separate process on purpose and exits after one picture.
 
 ## Contributor-reported results before review fixes
 
@@ -354,8 +432,9 @@ touchpad translation.
 
 ## Touch chat
 
-The in-match chat opens with a long press on the message lane (the touch mapper's
-own right click) and sends with a tap on the lane. Text itself comes from the
+With [Touch Controls](#touch-controls) on, tap **Chat**, type a line and tap
+**Send**. With them off, a long press on the message lane opens its edit and a
+tap on the lane sends. That edit's text comes from the
 platform input method through `util::android_ime`: winit 0.30's Android backend
 delivers no `WindowEvent::Ime`, so the bridge reads the platform's text state each
 frame, seeds it from the focused edit and hands its changes to that screen's own
@@ -401,7 +480,7 @@ When an edit refuses input, the game sends its accepted text and caret back to
 the keyboard after composition ends. Chat can keep supplementary characters,
 including emoji. Android counts the caret in UTF-16 units.
 
-The engine needs an 8 MiB stack on the glue's game thread; `android/build.rs`
+The engine needs an 8 MiB stack on the glue's game thread; `android/lib_main/build.rs`
 links `-Wl,--wrap=pthread_create` and the wrapper raises a smaller requested
 stack to 8 MiB (`util::thread_stack::android_stack`). It never lowers one: a
 thread that asked for more keeps it, and a caller that brought its own stack
@@ -433,7 +512,7 @@ The battlefield fills the window on Android, so the screen's punch-hole and
 corner arc cover the top-left of what the game draws there. `VeraActivity`
 records the cutout's safe inset and the top-left rounded corner's radius in its
 `updateDisplayInsets`; the Android crate reads them over JNI
-(`android/src/lib.rs::display_insets`), `util::display_insets::get` returns them in
+(`android/lib_main/src/lib.rs::display_insets`), `util::display_insets::get` returns them in
 screen pixels, and `frame_offset` converts them to render-frame units through the
 window and render sizes. The message lane moves in by them, the
 in-match performance panel starts on the lane's line (its x is
@@ -442,7 +521,7 @@ panel uses the shell scale plus the same insets so one panel reads the same size
 in both places. Everywhere else the hooks stay uninstalled and the insets are
 zero.
 
-A long press elsewhere on the battlefield is the touch mapper's right click
+With Touch Controls off, a long press elsewhere on the battlefield is the touch mapper's right click
 (`app::input::touch`, 400 ms), so it cancels whatever a right click cancels —
 including a pending placement. Over the message lane the long press opens the
 chat instead, and in an offline skirmish it opens it as the `ChatTarget::Skirmish`
@@ -461,7 +540,8 @@ Residuals:
   in, white, no prefix, gone after ten seconds) and spends `[Android]
   ChatHint=no` the way `[Intro] Play` is spent (`app::persistence::chat_hint`,
   per profile). One attempt per match, then an hour's backoff
-  (`match_state.input.chat_hint_due`); offline matches never trigger it, and
+  (`match_state.input.chat_hint_due`); offline matches and matches played with
+  Touch Controls (which have a Chat button) never trigger it, and
   later matches stay silent until a fresh install. The key is translated in
   every shipped language file.
 - The soft keyboard is not kept out of the way. On a phone it covers the online
@@ -476,6 +556,44 @@ Residuals:
   for a password field, not the app's editor info, so it stays as it is; if
   another input method shows a full-width secure keyboard on the tablet, this
   residual can be dropped.
+
+## Touch Controls
+
+The Options page's **Touch Controls** box (`[VERA] TouchControls=` in
+`VERA.INI`, on by default; Controls page, or the VERA20k list under
+Extensions) plays battles with touch buttons in place of the sidebar and the
+command bar. The game reads the box as each battle begins
+(`loading::transitions::install_world_presentation` calls
+`touch_hud::set_enabled`), so a change made during a battle applies from the
+next one. Off, battles keep the original sidebar and command bar and the
+touch mapper above. The overlay is `TouchHud.kt` over the activity; what it
+shows and what its buttons do is the browser's touch HUD (`app::mobile_hud`,
+[wasm.md](wasm.md#touch-hud-experiment)).
+
+With it on, the battlefield fills the window and the radar floats in the
+corner. Tap **Build** to open or close the production drawer. Tap a card to
+queue it, or hold it to pause or cancel as you would with a right click. When a
+building or superweapon is ready, tap the desired spot and then **Confirm**.
+
+Drag one finger across the battlefield to box-select, double-tap one of your
+units to select the visible units of its type, or hold a unit to inspect it.
+Drag two fingers to move the map and pinch to zoom; the pinch zooms whether or
+not Mouse Wheel Zoom is on. The stick in the lower left also moves the camera
+without changing the selection. Open **Teams**: hold a team number to assign
+the current selection, then tap to recall it.
+
+**Orders** offers attack move, force fire and the other keyboard orders;
+hold attack move or force fire to leave it armed. Tap **Base** or **Alert**
+to centre the map. The touch controls step aside for the in-game menu, and
+mouse and stylus still keep their existing battlefield input.
+
+Residuals:
+
+- The command bar's beacon, planning mode and cheer buttons have no touch
+  button: with Touch Controls on they need a keyboard.
+- While a finger holds the camera stick, a second finger on the battlefield
+  does nothing: the window gives a touch to the view its first finger landed
+  on, so that a pinch keeps both fingers.
 
 ## Windows local-build gotchas
 

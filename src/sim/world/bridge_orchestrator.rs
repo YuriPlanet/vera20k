@@ -51,17 +51,21 @@ use crate::sim::bridge_state::{ordinary, rim};
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_bootstrap::NativeStartBounds;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
@@ -69,6 +73,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::drop_as_bomb;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::sim::world::trigger_camera::trigger_waypoint_location;
 use crate::sim::{intern::InternedId, rng::SimRng};
@@ -96,9 +101,9 @@ mod debris_tests;
 ///    prior block succeeds. Successful calls detach the targeted cell.
 ///
 /// Returns `true` if any driver collapsed a span. Callers use this to signal
-/// `TickResult.bridge_state_changed` so the app consumes the already-published
-/// navigation and refreshes presentation. Each driver runs its own cascade
-/// (fallout, rim, zones) synchronously.
+/// `TickResult.bridge_state_changed`, the frame's end rebuild of the
+/// projection. Each driver runs its own cascade (fallout, rim, zones)
+/// synchronously and publishes its navigation itself.
 #[cfg(any(test, feature = "test-support"))]
 pub fn apply_bridge_damage_events(
     sim: &mut Simulation,
@@ -902,7 +907,21 @@ fn publish_bridge_cell_fallout(
     let (rx, ry) = (collapse.point.0 as u16, collapse.point.1 as u16);
     kill_ground_occupants_at(sim, rules, rx, ry, overlay_registry, frame_effects);
     drop_in_bridge_deck_entities(
-        sim,
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         rx,
         ry,
         super::UninitContext::new(rules).with_effects(frame_effects),
@@ -1295,24 +1314,54 @@ fn bridge_jittered_axis(cell: i16, draw: u32) -> i32 {
 /// head after ground callbacks, capture next BEFORE DropIn removes current.
 /// Membership owns selection, including retained corpses and non-anchor cells.
 fn drop_in_bridge_deck_entities(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &mut Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &crate::sim::world::StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
     rx: u16,
     ry: u16,
     mut context: super::UninitContext<'_>,
 ) {
     use crate::sim::movement::locomotor::MovementLayer;
-    let mut next = sim
-        .substrate
+    let mut next = substrate
         .occupancy
         .get(rx, ry)
         .and_then(|cell| cell.first_on_layer(MovementLayer::Bridge));
     while let Some(id) = next {
-        next = sim
-            .substrate
+        next = substrate
             .occupancy
             .get(rx, ry)
             .and_then(|cell| cell.next_on_layer(MovementLayer::Bridge, id));
-        sim.drop_as_bomb(id, context.reborrow());
+        drop_as_bomb(
+            playfield_bounds,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            session,
+            fog,
+            lifecycle_test_events,
+            houses,
+            zone_grid_slot,
+            path_grid_slot,
+            structure_navigation_cells,
+            resolved_terrain,
+            overlay_grid,
+            power_states,
+            triggers,
+            id,
+            context.reborrow(),
+        );
     }
 }
 
@@ -1436,7 +1485,26 @@ mod tests {
             CellListInsertion::PrependNonBuilding,
         );
 
-        drop_in_bridge_deck_entities(&mut sim, 5, 5, super::super::UninitContext::default());
+        drop_in_bridge_deck_entities(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.houses,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            &mut sim.overlay_grid,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            5,
+            5,
+            super::super::UninitContext::default(),
+        );
 
         let e = sim.substrate.entities.get(id).unwrap();
         assert!(!e.on_bridge());

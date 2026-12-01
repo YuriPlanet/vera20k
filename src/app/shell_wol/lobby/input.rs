@@ -70,21 +70,29 @@ pub(crate) fn ime_edit_rect(
     frontend: &FrontendState,
     gpu: &GpuContext,
 ) -> Option<crate::ui::shell::geom::RectPx> {
-    let routed = crate::app::input::precedence::route_page(frontend)
-        == crate::app::input::precedence::ScreenPage::Wol
-        && !shell_transition::blocks_shell_input(frontend)
-        && !App::wol_quick_match_verify(frontend.network_setup_protocol.as_ref())
-        && !super::page::open(frontend.wol.as_ref())
-        && App::wol_page_is_lobby(frontend.wol.as_ref());
     lobby(frontend.wol.as_ref())
-        .filter(|lobby| {
-            routed && lobby.interactive() && lobby.ui.popup.is_none() && lobby.ui.card.is_none()
-        })
+        .filter(|_| takes_input(frontend))
         .map(|lobby| {
             let edit = if lobby.ui.shows_chat() { CHAT } else { SEARCH };
             layout(frontend.wol.as_ref(), gpu)
                 .control_rect(edit)
                 .unwrap_or_default()
+        })
+}
+
+/// The lobby page itself takes the player's input: no slide, Quick Match's
+/// `0x130`, page dialog, popup, player card, box or wait is over it. VERA's
+/// join of a room the player waits for ([`super::join_next_room`]) runs only
+/// then, as Join would.
+pub(super) fn takes_input(frontend: &FrontendState) -> bool {
+    crate::app::input::precedence::route_page(frontend)
+        == crate::app::input::precedence::ScreenPage::Wol
+        && !shell_transition::blocks_shell_input(frontend)
+        && !App::wol_quick_match_verify(frontend.network_setup_protocol.as_ref())
+        && !super::page::open(frontend.wol.as_ref())
+        && App::wol_page_is_lobby(frontend.wol.as_ref())
+        && lobby(frontend.wol.as_ref()).is_some_and(|lobby| {
+            lobby.interactive() && lobby.ui.popup.is_none() && lobby.ui.card.is_none()
         })
 }
 
@@ -159,9 +167,10 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
     apply(state, effects);
 }
 
-/// The popups follow the lobby page's shell mapping, so they grow with it.
+/// The popups follow the lobby page's shell mapping, so they grow with it,
+/// but stay centred where the page is wide.
 pub(crate) fn popup_scale(wol: Option<&WolVisit>, gpu: &GpuContext) -> ShellScale {
-    layout(wol, gpu).page.scale
+    layout(wol, gpu).page.scale.centred()
 }
 
 fn popup_screen(gpu: &GpuContext) -> (i32, i32) {

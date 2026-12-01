@@ -5,6 +5,7 @@ use anyhow::Result;
 
 use crate::app::frontend::credits_roll::CreditsRollSession;
 use crate::app::frontend::fullscreen_movie::FullscreenMovie;
+use crate::app::frontend::main_menu_shell_render as main_menu;
 use crate::app::frontend::menu_page_render::{
     FamilyFrame, encode_family_page, family_art_ready, page_panel_state, page_tree,
 };
@@ -19,6 +20,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_surface_present::SurfaceEffects;
 use crate::render::shell_text::ShellTextDraw;
 use crate::ui::movies_credits_shell::{
@@ -86,7 +88,10 @@ pub(crate) fn render_movie_list(
     ) {
         return Ok(false);
     }
-    let layout = crate::app::frontend::shell_layout::movie_list_layout(&renderer.gpu);
+    let layout = crate::app::frontend::shell_layout::movie_list_layout(
+        &renderer.gpu,
+        persistence.options_profile.wide_main_menu,
+    );
     let (page, dialog) = (&layout.page, MOVIE_LIST_DIALOG);
     let rect_of = |id| layout.rect_of(id);
     let tree = page_tree(
@@ -118,7 +123,8 @@ pub(crate) fn render_movie_list(
         dialog,
         &tree,
     );
-    frame.backdrop = true;
+    frame.backdrop = !page.is_wide();
+    frame.wide = main_menu::wide_still_draws(renderer, frontend, page, WidePage::MovieList);
     if !leaving {
         // The list over its widget, its rows the movies' captions: only the
         // rows it shows are named.
@@ -161,7 +167,12 @@ pub(crate) fn render_movie_list(
                 style,
             );
         }
-        frame.list_boxes.push((layout.list, bar));
+        if page.is_wide() {
+            let backing = main_menu::wide_list_backing(frontend, layout.list);
+            frame.under.extend(backing);
+        } else {
+            frame.list_boxes.push((layout.list, bar));
+        }
         if let Some((gui, root)) = frame.buttons {
             let prompt = [MOVIE_LIST_PROMPT];
             let style = GuiStyle::default();

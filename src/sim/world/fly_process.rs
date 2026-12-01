@@ -42,11 +42,13 @@ use crate::sim::movement::fly_height::{ARRIVAL_STOP, ARRIVAL_THREE_QUARTERS};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::aircraft::aircraft_may_leave_map;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::hunter_seeker::ares_hunter_seeker_detonate;
 use crate::sim::hunter_seeker::ares_hunter_seeker_height;
 use crate::sim::hunter_seeker::ares_hunter_seeker_update_target;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::movement::coord_cell;
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::ground_pose;
 use crate::sim::rng::SimRng;
@@ -264,7 +266,9 @@ impl Simulation {
             && !state.has_phase_callback()
             && air_movement::current_fly_height(entity, self.resolved_terrain.as_ref()) > 0
         {
-            self.fly_horizontal_step(id, destination, true, rules, registry, frame_effects);
+            self.fly_horizontal_step(id, destination, true, rules, frame_effects);
+            // A Hunter Seeker's detonation lands before its Health is read.
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         if self
             .substrate
@@ -531,7 +535,26 @@ impl Simulation {
             .get(id)
             .is_some_and(|entity| entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo())
         {
-            self.foot_mark_put(id, rules, registry);
+            foot_mark_put(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                id,
+                rules,
+                registry,
+            );
         }
     }
 }
@@ -722,7 +745,6 @@ impl Simulation {
         coord: DriveCoord,
         may_slow: bool,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> i32 {
         let frame = self.session.binary_frame();
@@ -895,7 +917,14 @@ impl Simulation {
                             facing.set(secondary, frame);
                         }
                     }
-                    self.ares_hunter_seeker_detonate(id, rules, registry, frame_effects);
+                    ares_hunter_seeker_detonate(
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &mut self.interner,
+                        self.resolved_terrain.as_ref(),
+                        id,
+                        rules,
+                    );
                     return 0;
                 }
             }

@@ -17,6 +17,33 @@ use super::{
 use super::{MusicPlayer, SfxPlayer};
 use crate::map::scenario_sources;
 
+/// Where startup gets its window: winit's event loop for the game, or no
+/// window at all for a hidden run in an Android service.
+pub(super) enum WindowHost<'a> {
+    Loop(&'a ActiveEventLoop),
+    Headless { size: (u32, u32) },
+}
+
+impl WindowHost<'_> {
+    fn event_loop(&self) -> Option<&ActiveEventLoop> {
+        match self {
+            Self::Loop(event_loop) => Some(event_loop),
+            Self::Headless { .. } => None,
+        }
+    }
+
+    #[cfg_attr(
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+        expect(dead_code, reason = "the browser has no headless run")
+    )]
+    fn headless_size(&self) -> Option<(u32, u32)> {
+        match self {
+            Self::Loop(_) => None,
+            Self::Headless { size } => Some(*size),
+        }
+    }
+}
+
 /// Main-thread startup slices own the not-yet-installed app resources. No
 /// window/GPU or process authority is lent to a worker or duplicated.
 pub(super) enum InitializationStep {
@@ -25,7 +52,7 @@ pub(super) enum InitializationStep {
 }
 
 pub(super) struct InitializationJob {
-    window: Arc<Window>,
+    window: super::state::PlatformWindow,
     resume: Box<dyn FnOnce() -> Result<InitializationStep>>,
     deferred_window_events: Vec<winit::event::WindowEvent>,
     resume_admitted: bool,
@@ -47,7 +74,7 @@ impl InitializationStep {
     }
 
     fn pending(
-        window: Arc<Window>,
+        window: super::state::PlatformWindow,
         resume: impl FnOnce() -> Result<Self> + 'static,
     ) -> Result<Self> {
         Ok(Self::Pending(InitializationJob {
@@ -81,7 +108,7 @@ impl InitializationStep {
             wake.request_redraw();
         });
         Ok(Self::Pending(InitializationJob {
-            window,
+            window: super::state::PlatformWindow::Winit(window),
             resume: Box::new(move || {
                 resume(
                     result
@@ -338,7 +365,7 @@ impl App {
     /// starts in MainMenu state. Map loading is deferred to when the user
     /// clicks "Quick Play".
     pub(super) fn initialize(
-        event_loop: &ActiveEventLoop,
+        host: WindowHost<'_>,
         capture_dimensions: Option<(u32, u32)>,
         startup_options: RetailStartupOptions,
         external_launch: bool,
@@ -524,10 +551,11 @@ impl App {
         // the surface. The saved screen is resolved here too, so full screen
         // covers it and a windowed launch opens on it; a screen that is no
         // longer attached leaves both to the system.
-        let displays = if capture {
-            Vec::new()
-        } else {
-            crate::app::display_target::current_displays_for(event_loop)
+        let displays = match (capture, host.event_loop()) {
+            (false, Some(event_loop)) => {
+                crate::app::display_target::current_displays_for(event_loop)
+            }
+            _ => Vec::new(),
         };
         let fullscreen = (!capture && !hidden_spawn_window && options_profile.full_screen)
             .then(|| super::display_target::fullscreen_for(&displays, &options_profile.display));
@@ -600,27 +628,35 @@ impl App {
             use winit::platform::web::WindowAttributesExtWebSys;
             window_attrs = window_attrs.with_canvas(Some(crate::web::canvas()));
         }
-        let window: Arc<Window> = Arc::new(event_loop.create_window(window_attrs)?);
+        let window: Option<Arc<Window>> = match host.event_loop() {
+            Some(event_loop) => Some(Arc::new(event_loop.create_window(window_attrs)?)),
+            None => None,
+        };
         // A windowed launch opens in the middle of the chosen screen, or of the
         // one the system picked when none is chosen. Full screen already covers
         // it from the attributes above.
-        if !capture && !options_profile.full_screen {
-            super::display_target::center_at_launch(&window, &displays, &options_profile.display);
+        if let Some(window) = &window
+            && !capture
+            && !options_profile.full_screen
+        {
+            super::display_target::center_at_launch(window, &displays, &options_profile.display);
         }
         // gamemd's WinMain builds WWMouse (`0x006BDF1C`), whose constructor hides
         // the cursor, before the startup splash; from the first frame after it,
         // `show_os_cursor_only_without_game_cursor` owns the cursor.
-        window.set_cursor_visible(false);
-        #[cfg(windows)]
-        if show_when_placed {
-            black_window_background(&window, true);
-            window.set_visible(true);
-        }
-        #[cfg(target_os = "macos")]
-        {
-            super::mac_title_bar::style(&window);
-            if let Some(icon) = &window_icon {
-                icon.set_dock_icon();
+        if let Some(window) = &window {
+            window.set_cursor_visible(false);
+            #[cfg(windows)]
+            if show_when_placed {
+                black_window_background(window, true);
+                window.set_visible(true);
+            }
+            #[cfg(target_os = "macos")]
+            {
+                super::mac_title_bar::style(window);
+                if let Some(icon) = &window_icon {
+                    icon.set_dock_icon();
+                }
             }
         }
         // An invisible spawn test window renders into the same offscreen
@@ -641,13 +677,30 @@ impl App {
         let (gpu, backends) = {
             let mut backends = first_backends;
             loop {
-                let error = match GpuContext::new(
-                    window.clone(),
-                    event_loop.owned_display_handle(),
-                    capture || hidden_spawn_window,
-                    backends,
-                    crate::app::persistence::startup_backend::starting,
-                ) {
+                let created = match &window {
+                    Some(window) => GpuContext::new(
+                        window.clone(),
+                        host.event_loop()
+                            .expect("a created window came from an event loop")
+                            .owned_display_handle(),
+                        capture || hidden_spawn_window,
+                        backends,
+                        crate::app::persistence::startup_backend::starting,
+                    ),
+                    #[cfg(not(all(
+                        feature = "wasm",
+                        target_arch = "wasm32",
+                        target_os = "unknown"
+                    )))]
+                    None => GpuContext::new_offscreen(
+                        host.headless_size()
+                            .unwrap_or((window_width, window_height)),
+                        backends,
+                    ),
+                    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                    None => unreachable!("the browser always has a window"),
+                };
+                let error = match created {
                     Ok(gpu) => break (gpu, backends),
                     Err(error) => error,
                 };
@@ -686,13 +739,25 @@ impl App {
         let quickplay_allowed = replay_retail_directory.is_none();
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let pending = (
-            window.clone(),
-            GpuContext::new_browser(window.clone(), event_loop.owned_display_handle()),
+            window.clone().expect("the browser always has a window"),
+            GpuContext::new_browser(
+                window.clone().expect("the browser always has a window"),
+                host.event_loop()
+                    .expect("the browser always has an event loop")
+                    .owned_display_handle(),
+            ),
         );
+        let platform_window = match window {
+            Some(window) => super::state::PlatformWindow::Winit(window),
+            None => super::state::PlatformWindow::headless(PhysicalSize::new(
+                window_width,
+                window_height,
+            )),
+        };
         let resume = move |gpu| {
             Self::initialize_with_gpu(
                 gpu,
-                window,
+                platform_window,
                 game_config,
                 main_menu_shell_error,
                 startup_files,
@@ -723,7 +788,7 @@ impl App {
 
     fn initialize_with_gpu(
         gpu: GpuContext,
-        window: Arc<Window>,
+        window: super::state::PlatformWindow,
         game_config: Option<GameConfig>,
         mut main_menu_shell_error: Option<String>,
         startup_files: StartupFiles,
@@ -896,7 +961,9 @@ impl App {
             }
         }
         #[cfg(windows)]
-        black_window_background(&window, false);
+        if let Some(window) = window.as_winit() {
+            black_window_background(window, false);
+        }
         if external_launch {
             log::info!("External launch: process-start splash skipped");
         }
@@ -1430,6 +1497,8 @@ impl App {
                 main_menu_shell_error,
                 startup_files,
                 status_screen_drawn: false,
+                wide_menus: false,
+                in_game_pictures: Default::default(),
                 shell_first_paint_slide: None,
                 shell_slide_active_shell: None,
                 shell_monitor: Default::default(),

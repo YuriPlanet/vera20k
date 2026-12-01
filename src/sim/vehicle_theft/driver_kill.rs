@@ -12,6 +12,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::{ground_pose, locomotor::MovementLayer};
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::passenger::remove_cargo_passenger;
 use crate::sim::passenger::{DepartureRoute, depart_cargo_head};
 use crate::sim::world::entity_object_type;
 use crate::sim::world::house_kind;
@@ -436,7 +437,23 @@ impl Simulation {
                         })
                 });
                 if let Some(passenger) = matched {
-                    self.remove_cargo_passenger(target, Some(passenger), rules, context.effects());
+                    remove_cargo_passenger(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.sound_events,
+                        &mut self.houses,
+                        self.resolved_terrain.as_ref(),
+                        &mut self.power_states,
+                        &self.super_weapons,
+                        target,
+                        Some(passenger),
+                        rules,
+                        context.effects(),
+                    );
                     self.record_kill_and_uninit(passenger, invoker, context.reborrow());
                 }
             }

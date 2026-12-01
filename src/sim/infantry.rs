@@ -39,6 +39,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -46,6 +47,7 @@ use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::client_world;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_is_human_player;
@@ -604,7 +606,7 @@ impl crate::sim::world::Simulation {
                         false,
                         rules,
                     );
-                    self.apply_stop_follow_ups(rules, effects);
+                    self.apply_call_follow_ups(rules, effects);
                     answer?;
                 } else if !prone && fear >= PRONE_THRESHOLD {
                     let human = self
@@ -666,7 +668,7 @@ impl crate::sim::world::Simulation {
                             false,
                             rules,
                         );
-                        self.apply_stop_follow_ups(rules, effects);
+                        self.apply_call_follow_ups(rules, effects);
                         answer?;
                     }
                 }
@@ -940,10 +942,24 @@ impl crate::sim::world::Simulation {
                     false,
                     rules,
                 );
-                self.apply_stop_follow_ups(rules, effects);
+                self.apply_call_follow_ups(rules, effects);
                 answer?;
                 if action == crate::sim::movement::infantry_action::DO_IDLE2 {
-                    self.infantry_idle_comment(id, rules, effects);
+                    infantry_idle_comment(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.session,
+                        &mut self.main_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.sound_events,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
+                        &self.super_weapons,
+                        id,
+                        rules,
+                        effects,
+                    );
                 }
             }
             IdleTurn::NullSourceScatter => {
@@ -963,43 +979,67 @@ impl crate::sim::world::Simulation {
         }
         Ok(true)
     }
+}
 
-    /// `0x0051CF52..0x0051CFCB`, after the second fidget's Do_Action: an
-    /// unselected (`+0x83`) man of a `HouseClass::IsHumanPlayer @ 0x0050B6F0`
-    /// house whose type has a `VoiceComment=` takes one Main
-    /// `RandomRanged(0, 2)` (`0x0051CF90`) and on 0 plays the first comment at
-    /// his Location (`VocClass::PlayAt @ 0x007509E0`).
-    pub(crate) fn infantry_idle_comment(
-        &mut self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if actor.seldom.selection.is_selected()
-            || !house_is_human_player(&self.session, &self.houses, actor.owner())
-        {
-            return;
-        }
-        let Some(comment) = self
-            .object_type(actor.type_ref(), rules)
-            .and_then(|object| object.voice_comment.first())
-        else {
-            return;
-        };
-        if self.main_rng.next_range_i32_inclusive(0, 2) != 0 {
-            return;
-        }
-        let event = crate::sim::world::SimSoundEvent::voc_at_location(
-            rules.sound_name(comment),
-            actor,
-            self.resolved_terrain.as_ref(),
-        );
-        self.sound_events.emit(event);
-        effects.flush_sound(self, rules);
+/// `0x0051CF52..0x0051CFCB`, after the second fidget's Do_Action: an
+/// unselected (`+0x83`) man of a `HouseClass::IsHumanPlayer @ 0x0050B6F0`
+/// house whose type has a `VoiceComment=` takes one Main
+/// `RandomRanged(0, 2)` (`0x0051CF90`) and on 0 plays the first comment at
+/// his Location (`VocClass::PlayAt @ 0x007509E0`).
+pub(crate) fn infantry_idle_comment(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    session: &ScenarioSession,
+    main_rng: &mut crate::sim::rng::SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &crate::sim::houses::Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    let Some(actor) = entities.get(id) else {
+        return;
+    };
+    if actor.seldom.selection.is_selected()
+        || !house_is_human_player(session, houses, actor.owner())
+    {
+        return;
     }
+    let Some(comment) = interner
+        .object_type(actor.type_ref(), rules)
+        .and_then(|object| object.voice_comment.first())
+    else {
+        return;
+    };
+    if main_rng.next_range_i32_inclusive(0, 2) != 0 {
+        return;
+    }
+    let event = crate::sim::world::SimSoundEvent::voc_at_location(
+        rules.sound_name(comment),
+        actor,
+        terrain,
+    );
+    sounds.emit(event);
+    effects.flush_sound(
+        || {
+            client_world(
+                session,
+                interner,
+                houses,
+                alliances,
+                fog,
+                terrain,
+                entities,
+                &*sounds,
+                super_weapons,
+            )
+        },
+        rules,
+    );
 }
 
 /// Test compatibility for old logic-vector fixtures. Production mission

@@ -65,6 +65,10 @@ pub(crate) struct WolChannel {
     pub(crate) ex_info: String,
     /// Descriptive fields returned by VERA's public game list.
     pub(crate) summary: Option<WolRoomSummary>,
+    /// VERA: the lobby's id of a room, by which a running match names the
+    /// room it is played in (docs/lobby-protocol.md "Watching"); empty from
+    /// WOL and from a lobby that does not say.
+    pub(crate) id: String,
 }
 
 /// A read-only view of a host's published setup, or of a running match's start.
@@ -376,9 +380,9 @@ pub(crate) struct WolGameRow {
     /// Cooperative mode's name for a co-op room. The app sets it; the
     /// native list has no such column.
     pub(crate) tag: Option<String>,
-    /// VERA: a running match the player can watch, listed after the rooms
-    /// by the modern list; `record` is then its index in the lobby's match
-    /// list, and it has no ping.
+    /// VERA: a running match, which the player can watch or only see
+    /// running, listed after the rooms by the modern list; `record` is then
+    /// its index in the lobby's match list, and it has no ping.
     pub(crate) watch: bool,
 }
 

@@ -120,6 +120,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::owner_is_human;
+use crate::sim::world::techno_select;
 use crate::sim::world::terrain_cell_level;
 use crate::sim::world::{
     FrameEffects, PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, Simulation,
@@ -896,7 +897,19 @@ impl Simulation {
         self.substrate.queue_crew_mission(id, mission);
         if selected_by_player {
             // `0x0073835E`: Select (vt+0x14C) inherits the current voice latch.
-            self.techno_select(id, UninitContext::new(rules).with_effects(effects));
+            techno_select(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                id,
+                UninitContext::new(rules).with_effects(effects),
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
         //738364..73837A, after Unlimbo, health, Scatter, mission and Select.
         self.trigger_runtime.transfer_object_tag(unit_id, id);
@@ -1156,7 +1169,19 @@ impl Simulation {
             }
             // `0x00738174..0x00738180`: Select (vtable `+0x14C`) inherits the voice latch.
             if dying.selected_by_player {
-                sim.techno_select(passenger, UninitContext::new(rules).with_effects(effects));
+                techno_select(
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &mut sim.lifecycle_outputs,
+                    &sim.houses,
+                    passenger,
+                    UninitContext::new(rules).with_effects(effects),
+                );
+                sim.apply_call_follow_ups(rules, effects);
             }
         });
     }

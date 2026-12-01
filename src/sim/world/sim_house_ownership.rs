@@ -27,6 +27,7 @@ use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_veterancy::update_ares_academy_membership;
 #[cfg(feature = "phobos")]
 use crate::sim::attach_effect::phobos_attach_effects_on_owner_change;
+use crate::sim::bounty::flush_bounty_display;
 use crate::sim::cell_neighbors::foot_neighbors_after_owner_change;
 #[cfg(feature = "debug-tools")]
 use crate::sim::cheats::debug_flags_for;
@@ -433,7 +434,7 @@ impl Simulation {
         // calls SetAvailable656DF0 here, before this House's defeat gate.
         if radar_assessed && self.session.current_house() == Some(owner) {
             effects.set_tactical_radar_available(
-                self,
+                self.client_world(),
                 rules,
                 power_system::has_active_radar(self.power_states.as_map(), owner),
             );
@@ -926,7 +927,21 @@ impl Simulation {
                 &mut self.power_states,
                 stable_id,
             );
-            self.flush_bounty_display(stable_id, rules, effects, true);
+            flush_bounty_display(
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &self.sound_events,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                &self.super_weapons,
+                stable_id,
+                rules,
+                effects,
+                true,
+            );
         }
         // Original7014DB/7014E9 dispatch the class target and destination
         // setters, then70151A clears Archive and70156E queues Guard. All run
@@ -945,7 +960,7 @@ impl Simulation {
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.is_simple_deployer);
         let _ = self.assign_target_represented(stable_id, None, rules, effects);
-        self.assign_null_destination(stable_id, rules, Some(rules.overlay_registry()), effects);
+        self.assign_null_destination(stable_id, rules, effects);
         if !unit_deploying && let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity.set_archive_target(None);
         }
@@ -1708,7 +1723,7 @@ impl Simulation {
     ///   not a WeaponsFactory building ([`Simulation::queue_navigation_list`]).
     ///   Its callers are ExitObject's Infantry post (`0x00444DAC`) and the
     ///   Unit setter's WeaponsFactory arm (`0x00742E28`,
-    ///   `Simulation::unit_factory_exit_arm`).
+    ///   `crate::sim::movement::track_path::unit_factory_exit_arm`).
     /// - `FootClass::Check_Destination_Is_UnitRepair_Dock @ 0x004DBA15` →
     ///   `+0x484(0, !depot-contact)` when NavCom == 0 && TarCom == 0
     ///   (virtual slot; miner reachability unestablished; VERA's
@@ -1774,7 +1789,7 @@ impl Simulation {
         if in_factory_contact {
             return;
         }
-        self.assign_null_destination(stable_id, rules, Some(rules.overlay_registry()), effects);
+        self.assign_null_destination(stable_id, rules, effects);
         let _ = self.assign_target_represented(stable_id, None, rules, effects);
         enter_idle_mode(
             self,

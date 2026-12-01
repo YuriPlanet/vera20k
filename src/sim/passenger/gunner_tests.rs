@@ -17,6 +17,7 @@ use crate::sim::command::Command;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::movement::foot_navigation_coordinate;
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::Simulation;
@@ -1504,7 +1505,27 @@ fn retail_a_refused_move_here_breaks_the_passengers_contact() {
         crate::sim::radio::RadioResponse::Roger
     );
     let at = crate::sim::movement::ground_pose::position_world_coord(&entity(&sim, ifv).position);
-    sim.foot_set_location_marked(gi, at, rules, None);
+    foot_set_location_marked(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        gi,
+        at,
+        rules,
+        None,
+    );
 
     crate::sim::world::dispatch_foot_mission(
         &mut sim,

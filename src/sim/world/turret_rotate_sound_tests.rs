@@ -34,6 +34,8 @@ use crate::sim::world::sim_frame_upkeep::prepare_unit_voice_visits;
 use crate::sim::world::sim_map_services::looping_sound_owner_coord;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::world::turret_rotate_sound::sample_building_turret_rotation;
+use crate::sim::world::turret_rotate_sound::turret_rotate_sound_limbo;
+use crate::sim::world::turret_rotate_sound::visit_turret_rotate_sound;
 
 const TICK_MS: u32 = 67;
 /// The stock cue's name, as `[GTGCAN]` authors it.
@@ -557,7 +559,16 @@ fn turret_rotate_sound_matches_native_control_corpus() {
                 id,
                 ai_counter: sim.substrate.entities.get(id).unwrap().mission.ai_counter(),
             };
-            sim.visit_turret_rotate_sound(
+            visit_turret_rotate_sound(
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.super_weapons,
                 id,
                 visit["sample"].as_u64().unwrap() != 0,
                 &rules,
@@ -629,7 +640,20 @@ fn turret_rotate_sound_matches_native_control_corpus() {
         }
         let prior = latch(sim.entities(), id);
         sim.sound_events.clear_for_test();
-        sim.turret_rotate_sound_limbo(id, &mut FrameEffects::default(), &rules);
+        turret_rotate_sound_limbo(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.super_weapons,
+            id,
+            &mut FrameEffects::default(),
+            &rules,
+        );
         assert_eq!(
             turret_events(&rules, &sim, id),
             if prior { vec![] } else { vec!["release"] }

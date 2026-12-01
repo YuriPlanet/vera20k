@@ -678,13 +678,19 @@ fn drive_slope_boundary_is_detected_on_process_after_forced_track_crossing() {
     let rules = forced_drive_rules("DRIVE", 5);
     *sim.resolved_terrain = Some(terrain.clone());
     crate::sim::arena_fixture::supply_native_map(&mut sim);
-    assert!(sim.force_track(
+    assert!(force_track(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
         1,
         0x47,
         DriveCoord { x: 0, y: 256, z: 0 },
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        &mut crate::sim::world::FrameEffects::default()
+        None
     ));
     sim.substrate
         .entities
@@ -1076,13 +1082,19 @@ fn forced_track_object_turn_relinks_each_committed_cell() {
         .unwrap()
         .foot_speed
         .set_speed_fraction(SimFixed::lit("0.25"));
-    assert!(sim.force_track(
+    assert!(force_track(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
         1,
         0x47,
         head,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        &mut crate::sim::world::FrameEffects::default()
+        None
     ));
     let entity = sim.substrate.entities.get(1).unwrap();
     assert_eq!(entity.foot_speed.applied_fraction(), SimFixed::lit("0.25"));

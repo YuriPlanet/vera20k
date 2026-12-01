@@ -13,7 +13,6 @@ use crate::sim::rng::MainRng;
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::ui::skirmish_shell::page::Pointer;
 use crate::util::config::GameConfig;
-use winit::window::Window;
 
 /// Description the setup dialog stamps onto a randomized configuration; it also
 /// becomes the sentinel row's displayed name.
@@ -1726,7 +1725,7 @@ impl App {
         // Reuse the modal helper: it upserts the single sentinel, honours the
         // mode's random-map admission, and refreshes the filtered record list.
         let chooser_layout =
-            crate::app::frontend::shell_layout::choose_map_layout(renderer, &frontend.screen);
+            crate::app::frontend::shell_layout::choose_map_layout(renderer, frontend);
         let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() else {
             return Ok(());
         };
@@ -1774,7 +1773,7 @@ impl App {
     /// The pointer on `0x105`'s widgets: their cues play; the button the
     /// user activated.
     fn random_map_pointer(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
@@ -1782,7 +1781,7 @@ impl App {
         sfx_player: &mut Option<SfxPlayer>,
         at: Pointer,
     ) -> Option<crate::ui::skirmish_shell::RandomMapSetupControl> {
-        let layout = random_map_setup_layout(renderer, &frontend.screen);
+        let layout = random_map_setup_layout(renderer, frontend);
         let (x, y) = match_state.input.cursor_px();
         let modal = frontend
             .skirmish_shell_state
@@ -1802,7 +1801,7 @@ impl App {
     }
 
     pub(super) fn handle_random_map_setup_mouse_down(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
@@ -1840,7 +1839,7 @@ impl App {
     }
 
     pub(super) fn handle_random_map_setup_mouse_move(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
@@ -1867,7 +1866,7 @@ impl App {
     /// so the status line keeps its text. So does a slider holding the mouse
     /// since a press on it.
     fn update_random_map_status_help(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
     ) {

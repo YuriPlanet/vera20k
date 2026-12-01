@@ -12,23 +12,40 @@
 //! not exactly 1.0, so no object stacks the same bonus twice.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::spawn::spawn_named_anim;
 use crate::sim::combat::veterancy;
 use crate::sim::components::DriveCoord;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::position_world_coord;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::DamageNote;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::cell_grid;
 use crate::sim::world::display_layers::DisplayLayer;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF64Bits, distance_3d_leptons};
 
 /// Which `Techno` double a multiplier crate raises.
@@ -621,16 +638,35 @@ pub(super) fn apply_explosion_crate(
 /// picker's `ReceiveDamage(&buf, 0, FlameDamage, NULL, 1, 0, NULL)`, then one
 /// `Apply_area_damage(mid, ftol(magnitude), 0, FlameDamage, 1, 0)`. No RNG
 /// and no sound.
+///
+/// The picker's damage and the area damage are notes its caller commits on
+/// return, before the shared pickup anim (`0x004832F5`).
 pub(super) fn apply_napalm_crate(
-    sim: &mut Simulation,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
-    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     actor_id: u64,
     cell_center: DriveCoord,
     magnitude: NativeF64Bits,
-    frame_effects: &mut FrameEffects<'_>,
 ) {
-    let mid = sim.substrate.entities.get(actor_id).map(|entity| {
+    let mid = substrate.entities.get(actor_id).map(|entity| {
         let picker = position_world_coord(&entity.position);
         DriveCoord {
             x: cell_center.x.wrapping_add(picker.x) / 2,
@@ -645,7 +681,26 @@ pub(super) fn apply_napalm_crate(
     };
     if let Some(fire_anim) = rules.anim_type_runtime_key_by_index(0) {
         // `0x004827C9..0x004827E3`: AnimClass(type, &mid, 0, 1, 0x600, 0, 0).
-        sim.spawn_named_anim(
+        spawn_named_anim(
+            object_placement_scope_depth,
+            &mut *substrate,
+            &mut *interner,
+            &mut *terrain_objects,
+            ore_growth_config,
+            &mut *ore_growth_state,
+            session,
+            &mut *rng,
+            &mut *native_unique_ids_slot,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *resolved_terrain,
+            shared_cell_dummy,
+            &mut *overlay_grid,
+            &mut *smudge_grid_slot,
+            &mut *dirty_cells,
+            &mut *alpha_shapes,
             rules,
             &fire_anim,
             crate::sim::anim_class::AnimWorldCoord {
@@ -667,11 +722,10 @@ pub(super) fn apply_napalm_crate(
     else {
         return;
     };
-    let warhead_ref = sim.interner.intern(&warhead.id);
+    let warhead_ref = interner.intern(&warhead.id);
     let amount = magnitude_amount(magnitude);
-    sim.commit_direct_damage_receiver(
-        rules,
-        registry,
+    let notes = &mut substrate.call_follow_ups;
+    notes.damage(DamageNote::Object(
         crate::sim::combat::EntityDamageEvent::direct_receiver(
             actor_id,
             amount,
@@ -684,19 +738,13 @@ pub(super) fn apply_napalm_crate(
                 arg6: false,
             },
         ),
-        frame_effects,
-    );
-    crate::sim::combat::world_receiver::apply_area_damage(
-        sim,
-        rules,
-        registry,
-        crate::sim::projectile::ProjectileCoord::new(mid.x, mid.y, mid.z),
-        amount,
-        warhead,
-        true,
-        (crate::sim::combat::RAD_NO_ATTACKER, None, warhead_ref),
-        frame_effects,
-    );
+    ));
+    notes.damage(DamageNote::Area {
+        impact: crate::sim::projectile::ProjectileCoord::new(mid.x, mid.y, mid.z),
+        damage: amount,
+        affects_tiberium: true,
+        origin: (crate::sim::combat::RAD_NO_ATTACKER, None, warhead_ref),
+    });
 }
 
 /// The ICBM arm `0x00482CA1..0x00482D56`. `FindFirstOfAction(20)` at

@@ -6,7 +6,9 @@ use crate::ui::shell::geom::SDBTNANM_CELL_W_NARROW;
 pub use crate::ui::shell::geom::{RIGHT_PANEL_TILE_H, RIGHT_PANEL_WIDTH};
 pub use crate::ui::shell::geom::{RectPx, RightPanelRects};
 pub use crate::ui::shell::geom::{SHELL_BASE_H, SHELL_BASE_W};
-use crate::ui::shell::geom::{ShellScale, dlu_rect, lower_strip_rect, right_panel_rects};
+use crate::ui::shell::geom::{
+    ScaledRects, ShellScale, dlu_rect, lower_strip_rect, right_panel_rects,
+};
 use crate::ui::shell::layout::Placer;
 use crate::ui::shell::menu_page::{
     MenuPageButtonRect, MenuPageButtonSpec, MenuPageLayout, MenuPageSpec,
@@ -230,6 +232,24 @@ pub fn compute_layout(screen_w: u32, screen_h: u32) -> MainMenuShellLayout {
     }
 }
 
+/// VERA's widescreen main menu (`[VERA] WideMainMenu=`): the 800x600 shell
+/// scaled to the window's height, with its right panel at the window's right
+/// edge and the lower strip across the rest. The movie keeps its shape and
+/// stays where the 4:3 page has it, which is the middle of the space left of
+/// the panel, so a box centred over it needs no placing of its own. None in a
+/// window no wider than 4:3.
+pub fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<MainMenuShellLayout> {
+    let docked = crate::ui::shell::menu_page::wide_scale(screen_w as i32, screen_h as i32)?;
+    let spare = docked.dialog_rect().x;
+    let base = compute_layout(SHELL_BASE_W as u32, SHELL_BASE_H as u32);
+    let mut layout = base.scaled_rects(docked);
+    layout.movie = docked.centred().scale_rect(base.movie);
+    layout.tooltip_line.x -= spare;
+    layout.lower_strip.x = 0;
+    layout.lower_strip.w = layout.right_panel.top.x;
+    Some(layout)
+}
+
 /// The RA2TS source rect inside the 800x600 logical shell: the large loop's
 /// native 632x570 canvas, flush to the panel/strip inner edges (verified by the
 /// 800x600 pixel guard in `compute_layout`).
@@ -409,6 +429,39 @@ mod tests {
             layout.buttons.last().unwrap().rect,
             RectPx::new(1166, 803, 234, 63)
         );
+    }
+
+    #[test]
+    fn the_wide_layout_docks_the_panel_and_leaves_the_movie_in_place() {
+        let wide = compute_wide_layout(1920, 1080).unwrap();
+        assert_eq!(wide.right_panel.top, RectPx::new(1618, 0, 302, 358));
+        assert_eq!(wide.movie, RectPx::new(240, 0, 1138, 1026));
+        assert_eq!(wide.lower_strip, RectPx::new(0, 1022, 1618, 58));
+        assert_eq!(wide.tooltip_line.x, 18);
+        assert_eq!(wide.buttons[0].rect, RectPx::new(1639, 358, 281, 76));
+        for (w, h) in [(1280, 720), (1366, 768), (1920, 1200), (2560, 1440)]
+            .into_iter()
+            .chain([(3440, 1440), (3840, 2160)])
+        {
+            let wide = compute_wide_layout(w, h).unwrap();
+            let page = fit_window(w, h, compute_layout);
+            let (w, panel) = (w as i32, wide.right_panel.top);
+            assert_eq!(wide.movie, page.movie, "{w}x{h}");
+            assert_eq!(panel.x + panel.w, w, "{w}x{h}");
+            assert_eq!(wide.lower_strip.x + wide.lower_strip.w, panel.x);
+            // The space on the movie's two sides is the same but for rounding.
+            let right = panel.x - (wide.movie.x + wide.movie.w);
+            assert!((right - wide.movie.x).abs() <= 1, "{w}x{h}");
+            for (button, centred) in wide.buttons.iter().zip(&page.buttons) {
+                assert_eq!(button.rect.x + button.rect.w, w, "{w}x{h}");
+                assert_eq!(button.rect.y, centred.rect.y);
+                assert_eq!(button.id, centred.id);
+            }
+        }
+        // 4:3 and narrower windows keep the ordinary page.
+        for (w, h) in [(640, 480), (800, 600), (1024, 768), (1280, 1024)] {
+            assert!(compute_wide_layout(w, h).is_none(), "{w}x{h}");
+        }
     }
 
     /// At 1.28x (1366x768) each scaled panel row rounds like the button

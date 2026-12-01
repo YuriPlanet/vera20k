@@ -25,6 +25,7 @@ use super::ChangedLooks;
 use super::DEFAULT_SIM_SEED;
 use super::FrameChannel;
 use super::LoadObjectLifecycle;
+use super::NavigationRequests;
 use super::ObjectSubstrate;
 use super::Simulation;
 use super::SyncedWorld;
@@ -285,7 +286,7 @@ impl Simulation {
             lifecycle_outputs: Forked::new(FrameChannel::default()),
             unit_voice_visit_interest: Default::default(),
             mission_spawned_entities: Forked::new(false),
-            ice_zones_stale: Forked::new(false),
+            navigation_requests: Forked::new(NavigationRequests::default()),
             ownership_changed_since_output: Forked::new(false),
             frame_overlay_updates: Forked::new(Vec::new()),
             frame_overlay_removals: Forked::new(Vec::new()),
@@ -391,7 +392,7 @@ impl Simulation {
     } // bridge collapse/debris/explosion
     /// Particle/smoke/gas/fire lifetime/offset/dir/insert draws: Scenario's,
     /// or while presentation particles are made or run
-    /// (`Simulation::present_particles`), their own stream, so the shared one
+    /// (`crate::sim::particles::spawn::begin_presenting_particles`), their own stream, so the shared one
     /// stays as the other games have it.
     #[cfg(test)]
     pub(crate) fn particle_rng(&mut self) -> &mut SimRng {
@@ -401,7 +402,7 @@ impl Simulation {
 
 /// Particle/smoke/gas/fire lifetime/offset/dir/insert draws: Scenario's,
 /// or while presentation particles are made or run
-/// (`Simulation::present_particles`), their own stream, so the shared one
+/// (`crate::sim::particles::spawn::begin_presenting_particles`), their own stream, so the shared one
 /// stays as the other games have it.
 pub(crate) fn particle_rng<'w>(
     particle_systems: &'w mut ParticleSystemStore,

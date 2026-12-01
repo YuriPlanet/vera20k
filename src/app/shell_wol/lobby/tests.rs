@@ -315,6 +315,12 @@ fn a_forming_room_never_advertises_its_partial_teams_as_the_matchup() {
     assert_eq!(heading(None).as_deref(), Some("Friday Night - Oasis"));
 }
 
+const TAGS: MatchTags<'static> = MatchTags {
+    watch: "Watch",
+    running: "Running",
+    queued: "Queued",
+};
+
 #[test]
 fn watch_rows_name_each_match_with_its_watchers() {
     let watch = |match_id: &str, name: &str, watchers| service::WolMatch {
@@ -325,6 +331,9 @@ fn watch_rows_name_each_match_with_its_watchers() {
         max_watchers: 10,
         names: Vec::new(),
         summary: None,
+        watchable: true,
+        keyed: false,
+        room_id: String::new(),
     };
     let mut matches = [watch("m1", "Ann's game", 9), watch("m2", "", 10)];
     matches[0].summary = Some(WolRoomSummary {
@@ -334,7 +343,7 @@ fn watch_rows_name_each_match_with_its_watchers() {
         observers: Some(2),
         computers: Some(1),
     });
-    let rows = watch_rows(&matches, "Watch");
+    let rows = watch_rows(&matches, &TAGS, None);
     let shown: Vec<_> = rows
         .iter()
         .map(|row| (row.name.as_str(), row.text.as_str(), row.greyed))
@@ -349,6 +358,101 @@ fn watch_rows_name_each_match_with_its_watchers() {
     assert!(rows.iter().enumerate().all(|(record, row)| {
         row.record == record && row.watch && row.tag.as_deref() == Some("Watch")
     }));
+}
+
+/// VERA: Join on a running match whose room the lobby names waits for that
+/// room. Its row says so, and the room is found by its id once open again,
+/// not by a name another room took while the match played.
+#[test]
+fn a_waited_room_is_tagged_and_found_by_its_id() {
+    let running = |room_id: &str| service::WolMatch {
+        match_id: format!("m-{room_id}"),
+        name: "Ann's game".into(),
+        room_id: room_id.into(),
+        ..Default::default()
+    };
+    // A lobby from before room ids names none: nothing to wait for.
+    assert!(running("r1").waitable() && !running("").waitable());
+    let rows = watch_rows(&[running("r1"), running("r2")], &TAGS, Some("r1"));
+    let tags: Vec<_> = rows.iter().map(|row| row.tag.as_deref()).collect();
+    assert_eq!(tags, [Some("Queued"), Some("Running")]);
+    let next = NextRoom {
+        id: "r1".into(),
+        name: "Ann's game".into(),
+        unseen_since: None,
+    };
+    let room = |id: &str| WolChannel {
+        name: "Ann's game".into(),
+        id: id.into(),
+        ..Default::default()
+    };
+    assert_eq!(next.listed(&[room("r2")]), None);
+    assert_eq!(next.listed(&[room("r2"), room("r1")]), Some(&room("r1")));
+}
+
+/// VERA: a waited room missing from both lists, as while its next match
+/// starts, is given up only once it has been missing for `NEXT_ROOM_GONE`.
+#[test]
+fn a_waited_room_is_given_up_only_after_missing_for_its_grace() {
+    let waited = || NextRoom {
+        id: "r1".into(),
+        name: "Ann's game".into(),
+        unseen_since: None,
+    };
+    let running = service::WolMatch {
+        room_id: "r1".into(),
+        ..Default::default()
+    };
+    let ms = Duration::from_millis;
+    let start = Instant::now();
+    let mut next = waited();
+    assert!(next.still_there(&[], &[], start));
+    assert!(next.still_there(&[], &[], start + NEXT_ROOM_GONE - ms(1)));
+    assert!(!next.still_there(&[], &[], start + NEXT_ROOM_GONE));
+    // Seen again, the room's grace starts over.
+    let mut next = waited();
+    assert!(next.still_there(&[], &[], start));
+    let seen = start + NEXT_ROOM_GONE;
+    assert!(next.still_there(&[], std::slice::from_ref(&running), seen));
+    assert!(next.still_there(&[], &[], seen + ms(1)));
+    assert!(next.still_there(&[], &[], seen + NEXT_ROOM_GONE));
+    assert!(!next.still_there(&[], &[], seen + ms(1) + NEXT_ROOM_GONE));
+}
+
+/// VERA: a match the player may not watch is listed all the same, greyed as
+/// running and with its room's lock.
+#[test]
+fn a_match_nobody_may_watch_is_a_greyed_running_row() {
+    let running = service::WolMatch {
+        match_id: "m3".into(),
+        name: "Locked Room".into(),
+        map: "Little Big Lake".into(),
+        watchable: false,
+        keyed: true,
+        ..Default::default()
+    };
+    let rows = watch_rows(&[running], &TAGS, None);
+    let shown: Vec<_> = (rows.iter())
+        .map(|row| {
+            (
+                row.text.as_str(),
+                row.greyed,
+                row.keyed,
+                row.tag.as_deref(),
+                row.watch,
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [(
+            "Locked Room - Little Big Lake",
+            true,
+            true,
+            Some("Running"),
+            true
+        )]
+    );
 }
 
 #[test]

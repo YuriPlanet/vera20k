@@ -12,6 +12,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 #[cfg(feature = "phobos")]
 use crate::sim::attach_effect::record_phobos_attach_firing;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::combat::gattling::unit_fire_update_tail;
 use crate::sim::deploy::packed_map_cell;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
@@ -21,6 +22,7 @@ use crate::sim::houses::Houses;
 use crate::sim::movement::foot_stop_driver;
 use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::movement::infantry_action::infantry_fire_refused_action;
+use crate::sim::movement::scatter_target_cell_from;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::occupancy::OccupancyGrid;
@@ -31,6 +33,7 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 #[cfg(all(test, tests_sim_combat_d_z))]
@@ -558,7 +561,7 @@ fn admit_attacker_fire<'r>(
                         snap.stable_id,
                         rules,
                     );
-                    world.apply_stop_follow_ups(rules, effects);
+                    world.apply_call_follow_ups(rules, effects);
                 }
             } else {
                 match code {
@@ -674,7 +677,7 @@ fn admit_attacker_fire<'r>(
                 false,
                 rules,
             );
-            world.apply_stop_follow_ups(rules, effects);
+            world.apply_call_follow_ups(rules, effects);
             if let Err(cause) = answer {
                 log::debug!("infantry {} firing Do_Action: {cause}", snap.stable_id);
             }
@@ -713,7 +716,7 @@ fn admit_attacker_fire<'r>(
                 snap.stable_id,
                 rules,
             );
-            world.apply_stop_follow_ups(rules, effects);
+            world.apply_call_follow_ups(rules, effects);
             if let Err(cause) = answer {
                 log::debug!("infantry {} firing Stop_Driver: {cause}", snap.stable_id);
             }
@@ -802,7 +805,7 @@ fn admit_attacker_fire<'r>(
                 snap.stable_id,
                 rules,
             );
-            world.apply_stop_follow_ups(rules, effects);
+            world.apply_call_follow_ups(rules, effects);
             return None;
         }
     }
@@ -891,20 +894,40 @@ fn unit_fire_visit_admitted(entities: &EntityStore, id: u64) -> bool {
 }
 
 /// The rest of an admitted Unit's fire visit after `Fire_At_Target`: the
-/// firing update's tail ([`Simulation::unit_fire_update_tail`]) while the
+/// firing update's tail ([`crate::sim::combat::gattling::unit_fire_update_tail`]) while the
 /// Unit still reaches it, then Unit7365E8 Facing_Update. `fire_error` is the
 /// code `Fire_At_Target` acted on, none without a target; `fire_hull` the
 /// hull destination its facing refusal asked for.
 fn unit_fire_tail(
-    world: &mut Simulation,
+    entities: &mut EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    main_rng: &mut crate::sim::rng::SimRng,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
     id: u64,
     fire_error: Option<fire_error::FireError>,
     fire_hull: Option<u16>,
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) {
-    if unit_reaches_fire_update(&world.substrate.entities, id) {
-        world.unit_fire_update_tail(
+    if unit_reaches_fire_update(&*entities, id) {
+        unit_fire_update_tail(
+            entities,
+            interner,
+            session,
+            main_rng,
+            fog,
+            alliances,
+            sounds,
+            houses,
+            terrain,
+            super_weapons,
             id,
             fire_error.map_or(
                 gattling::UnitFireOutcome::NoTarget,
@@ -914,17 +937,17 @@ fn unit_fire_tail(
             effects,
         );
     }
-    if let Some(entity) = world.substrate.entities.get(id) {
-        let binary_frame = world.session.binary_frame();
+    if let Some(entity) = entities.get(id) {
+        let binary_frame = session.binary_frame();
         let mut facing = UnitFacingUpdate::from_facing_update(
             id,
             crate::sim::movement::turret::facing_update(
                 entity,
-                &world.substrate.entities,
-                &world.terrain_objects,
-                world.resolved_terrain.as_ref(),
+                &*entities,
+                terrain_objects,
+                terrain,
                 rules,
-                &world.interner,
+                interner,
                 binary_frame,
             ),
         );
@@ -932,10 +955,10 @@ fn unit_fire_tail(
             facing.hull_destination = fire_hull;
         }
         crate::sim::world::unit_post::apply_unit_facing(
-            &mut world.substrate.entities,
+            &mut *entities,
             std::slice::from_ref(&facing),
             rules,
-            &world.interner,
+            interner,
             binary_frame,
         );
     }
@@ -957,33 +980,58 @@ fn infantry_fire_without_target(entities: &mut EntityStore, id: u64) {
 /// his latch. Answers true for those. A visit that holds a target, or of
 /// another kind, is left untouched and answers false: [`visit_fire`] takes it.
 pub(crate) fn visit_without_target(
-    world: &mut Simulation,
+    entity_store: &mut EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    main_rng: &mut crate::sim::rng::SimRng,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
     visit: &FireVisit,
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
-    let holds_target = |world: &Simulation, id: u64| {
-        world
-            .substrate
-            .entities
+    let holds_target = |entities: &EntityStore, id: u64| {
+        entities
             .get(id)
             .is_some_and(|actor| shot_target(actor, None).is_some())
     };
     match *visit {
         FireVisit::UnitTarget(id) => {
-            if unit_fire_visit_admitted(&world.substrate.entities, id) {
-                if holds_target(world, id) {
+            if unit_fire_visit_admitted(&*entity_store, id) {
+                if holds_target(&*entity_store, id) {
                     return false;
                 }
-                unit_fire_tail(world, id, None, None, rules, effects);
+                unit_fire_tail(
+                    entity_store,
+                    interner,
+                    terrain_objects,
+                    session,
+                    main_rng,
+                    fog,
+                    alliances,
+                    sounds,
+                    houses,
+                    terrain,
+                    super_weapons,
+                    id,
+                    None,
+                    None,
+                    rules,
+                    effects,
+                );
             }
             true
         }
         FireVisit::InfantryTarget(id) => {
-            if holds_target(world, id) {
+            if holds_target(&*entity_store, id) {
                 return false;
             }
-            infantry_fire_without_target(&mut world.substrate.entities, id);
+            infantry_fire_without_target(&mut *entity_store, id);
             true
         }
         FireVisit::Building { .. } | FireVisit::Direct { .. } | FireVisit::AircraftStrike(_) => {
@@ -2862,7 +2910,7 @@ pub(super) fn emit_admitted_fire(
                 z: launch_source.coord.z,
             },
         ));
-        effects.flush_sound(world, rules);
+        effects.flush_sound(|| world.client_world(), rules);
     }
     // `0x006FF394..0x006FF43F`, after GetROF: the muzzle anim, appended to the
     // Logic vector behind this shot's bullet.
@@ -2913,7 +2961,29 @@ pub(super) fn emit_admitted_fire(
         weapon,
         prism_support_count,
     );
-    super::electric_bolt::fired(world, rules, snap.stable_id, snap.target, weapon);
+    super::electric_bolt::fired(
+        &mut world.substrate,
+        &world.interner,
+        &mut world.terrain_objects,
+        &mut world.main_rng,
+        &mut world.native_unique_ids,
+        &world.house_alliances,
+        &mut world.lifecycle_outputs,
+        &mut world.lifecycle_test_events,
+        &mut world.projectiles,
+        &mut world.waves,
+        &world.effect_anims,
+        world.resolved_terrain.as_ref(),
+        &world.shared_cell_dummy,
+        world.overlay_grid.as_ref(),
+        world.smudge_grid.as_ref(),
+        &mut world.alpha_shapes,
+        world.session.binary_frame(),
+        rules,
+        snap.stable_id,
+        snap.target,
+        weapon,
+    );
     super::radiation_beam::fired(
         &world.substrate.entities,
         &world.interner,
@@ -3549,7 +3619,6 @@ fn infantry_fire_tail(
     world: &mut Simulation,
     id: u64,
     rules: &RuleSet,
-    overlay_registry: Option<&OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) {
     let Some(actor) = world.substrate.entities.get(id) else {
@@ -3581,10 +3650,20 @@ fn infantry_fire_tail(
     if !slow {
         return;
     }
-    if let Err(cause) = world.scatter_target_cell_from(id, target, rules, overlay_registry, effects)
-    {
-        log::debug!("infantry {id} target cell Scatter failed: {cause}");
-    }
+    scatter_target_cell_from(
+        &world.substrate.occupancy,
+        &world.substrate.entities,
+        &mut world.substrate.call_follow_ups,
+        &world.substrate.voxel_anims,
+        &world.interner,
+        &world.terrain_objects,
+        &world.houses,
+        &world.resolved_terrain,
+        id,
+        target,
+        rules,
+    );
+    world.apply_call_follow_ups(rules, effects);
 }
 
 /// One inline receiver transaction for both class and mission FireAt callers.
@@ -3751,10 +3830,27 @@ pub(crate) fn visit_fire(
             .expect("FireAt target receiver remains retained");
     }
     if let Some(id) = infantry_tail {
-        infantry_fire_tail(world, id, rules, overlay_registry, run.effects());
+        infantry_fire_tail(world, id, rules, run.effects());
     }
     if let Some((id, fire_error, fire_hull)) = unit_tail {
-        unit_fire_tail(world, id, fire_error, fire_hull, rules, run.effects());
+        unit_fire_tail(
+            &mut world.substrate.entities,
+            &world.interner,
+            &world.terrain_objects,
+            &world.session,
+            &mut world.main_rng,
+            &world.fog,
+            &world.house_alliances,
+            &mut world.sound_events,
+            &world.houses,
+            world.resolved_terrain.as_ref(),
+            &world.super_weapons,
+            id,
+            fire_error,
+            fire_hull,
+            rules,
+            run.effects(),
+        );
     }
 }
 
@@ -3841,7 +3937,22 @@ pub(crate) fn tick_combat(
             FireVisit::InfantryTarget(id)
         };
         // The bookkeeping lists are not sliced; each firing visit empties them.
-        if visit_without_target(world, &visit, rules, run.effects()) {
+        if visit_without_target(
+            &mut world.substrate.entities,
+            &world.interner,
+            &world.terrain_objects,
+            &world.session,
+            &mut world.main_rng,
+            &world.fog,
+            &world.house_alliances,
+            &mut world.sound_events,
+            &world.houses,
+            world.resolved_terrain.as_ref(),
+            &world.super_weapons,
+            &visit,
+            rules,
+            run.effects(),
+        ) {
             debug_assert!(emit.spawn_target_updates.is_empty() && emit.drain_links.is_empty());
             continue;
         }

@@ -1029,7 +1029,22 @@ impl Simulation {
                         rules,
                     );
                 }
-                self.object_ai_sounds(id, rules, &mut ctx.effects);
+                object_ai_sounds(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &self.object_custom_sounds,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    &self.super_weapons,
+                    id,
+                    rules,
+                    &mut ctx.effects,
+                );
                 if let Err(error) = crate::sim::terrain_spawn::tick_terrain_object_ai(
                     self,
                     id,
@@ -1922,6 +1937,7 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::alpha_shape::update_alpha_shape;
 use crate::sim::world::lifecycle::classify_object;
+use crate::sim::world::object_sound::object_ai_sounds;
 use crate::sim::world::sim_combat_commit::wave_cell_target_position;
 use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
@@ -1930,6 +1946,7 @@ pub(crate) use building_missions::ares_prism_breaks_support;
 pub(crate) use building_missions::ares_prism_change_owner;
 pub(crate) use building_missions::ares_prism_shot_damage_add;
 pub(crate) use building_missions::building_admits_target;
+pub(crate) use building_retaliation::building_c4_alarm;
 pub(crate) use common_body::object_seen_by;
 #[cfg(test)]
 pub(crate) use mission_handlers::infantry_idle_guard_pick_for_test;

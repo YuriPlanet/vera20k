@@ -297,6 +297,16 @@ impl WolLobbyLayout {
         }
     }
 
+    /// VERA: this page, laid out on [`crate::ui::shell::menu_page::wide_scale`],
+    /// as a wide one, its controls in the middle of the space left of the
+    /// panel.
+    pub(crate) fn widened(self) -> Self {
+        let page = self.page.widened();
+        let rects = self.rects.placed(|rect| page.wide_shifted(rect));
+        let kept = self.kept.placed(|rect| page.wide_shifted(rect));
+        Self { page, rects, kept }
+    }
+
     /// The child's window; a child the page hides has none.
     pub(crate) fn control_rect(&self, id: u16) -> Option<RectPx> {
         self.page.button_rect(id).or_else(|| self.rects.get(id))
@@ -561,9 +571,9 @@ impl RoomFilter {
         }
     }
 
-    /// Whether the list shows `row`. A full room or match is the greyed row,
-    /// a room with a password the keyed one. `search`, already lowercase, is
-    /// part of the row's heading or tag.
+    /// Whether the list shows `row`. A full room or match, or one the player
+    /// may not watch, is the greyed row, a room with a password the keyed
+    /// one. `search`, already lowercase, is part of the row's heading or tag.
     pub(crate) fn shows(&self, row: &WolGameRow, search: &str) -> bool {
         let found = |text: &str| text.to_lowercase().contains(search);
         !(self.hide_full && row.greyed)
@@ -950,7 +960,7 @@ impl WolLobbyState {
             self.set(id, Prop::Top, Value::Int(top.min(max_top as i32).max(0)));
         }
         if let Some(popup) = &self.popup {
-            self.gui.set_dialog_scale(popup.dialog, self.scale);
+            self.gui.set_dialog_scale(popup.dialog, self.scale.centred());
         }
     }
 
@@ -1232,7 +1242,8 @@ impl WolLobbyState {
         if let Ok(root) = self.gui.create_tree(&player_card::card_spec(), None)
             && let Ok(dialog) = self.gui.push_dialog(root, DialogKind::Modal)
         {
-            self.gui.set_dialog_scale(dialog, self.scale);
+            // The boxes stay centred where the page is wide.
+            self.gui.set_dialog_scale(dialog, self.scale.centred());
             self.card_dialog = Some((dialog, root));
         }
         self.card = Some(WolPlayerCard {
@@ -1984,5 +1995,49 @@ mod tests {
             Some("VERA:LobbyBadgeCommanderInChief")
         );
         assert_eq!(badge_name_key("number1.pcx"), None);
+    }
+
+    /// VERA: the wide lobby docks the panel and keeps both views' controls,
+    /// and the games view's hidden chat, in the middle of the space beside it.
+    #[test]
+    fn the_wide_lobby_centres_both_views_beside_the_docked_panel() {
+        use crate::ui::shell::menu_page;
+        let lobby = WolLobbyState::new(false, true);
+        for view in [LobbyView::Games, LobbyView::Chat] {
+        for (w, h) in [(1280, 720), (1366, 768), (1920, 1080), (1920, 1200)]
+            .into_iter()
+            .chain([(2560, 1440), (3440, 1440), (3840, 2160)])
+        {
+            let docked = menu_page::wide_scale(w, h).unwrap();
+            let fitted = docked.centred();
+            let wide = lobby.layout_of(view, w, h, docked).widened();
+            let page = lobby.layout_of(view, w, h, fitted);
+            let panel_x = wide.page.right_panel.top.x;
+            let step = docked.factor().ceil() as i32 + 1;
+            assert!(wide.page.is_wide() && !page.page.is_wide(), "{w}x{h}");
+            assert_eq!(wide.page.lower_strip.x, 0, "{w}x{h}");
+            assert_eq!(wide.page.lower_strip.w, panel_x, "{w}x{h}");
+            let status_x = page.page.status_help.x - fitted.dialog_rect().x;
+            assert!((wide.page.status_help.x - status_x).abs() <= 1, "{w}x{h}");
+            for (id, centred) in page.rects.iter() {
+                let placed = wide.rects.get(id).unwrap();
+                assert!((placed.x - centred.x).abs() <= step, "{id:#x} at {w}x{h}");
+                assert!((placed.w - centred.w).abs() <= 1, "{id:#x} at {w}x{h}");
+                assert_eq!((placed.y, placed.h), (centred.y, centred.h));
+                assert!(placed.x >= 0 && placed.x + placed.w <= panel_x, "{id:#x} at {w}x{h}");
+            }
+            assert_eq!(wide.kept.iter().count(), page.kept.iter().count());
+            for (id, centred) in page.kept.iter() {
+                let placed = wide.kept.get(id).unwrap();
+                assert!((placed.x - centred.x).abs() <= step, "{id:#x} at {w}x{h}");
+                assert_eq!((placed.y, placed.h), (centred.y, centred.h));
+            }
+            let ground = wide.rects.wide_ground(docked).unwrap();
+            assert!(ground.x >= 0 && ground.x + ground.w <= panel_x, "{w}x{h}");
+            assert!(ground.y + ground.h <= wide.page.lower_strip.y, "{w}x{h}");
+        }
+        }
+        assert!(menu_page::wide_scale(1024, 768).is_none());
+        assert!(menu_page::wide_scale(800, 600).is_none());
     }
 }

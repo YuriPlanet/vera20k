@@ -25,6 +25,7 @@ use crate::sim::components::{DriveCoord, FootPathQueue, NavTargetRef};
 use crate::sim::mission::MissionId;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::movement::current_speed_for_test;
+use crate::sim::movement::force_track;
 use crate::sim::movement::path_batch::batch_path_searches;
 use crate::sim::movement::path_batch::finish_batched_path_searches;
 use crate::sim::movement::{FindPathResult, FootPathOutcome};
@@ -351,7 +352,6 @@ fn near_native_rows_stop_through_the_continuation_null_setter() {
             id,
             DriveCoord::cell(11, 10, 0),
             &rules,
-            Some(&registry),
             &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
@@ -399,13 +399,19 @@ fn post_warp_rows_refuse_the_own_cell_search() {
             .path_runtime_mut()
             .set_blocked_timer_for_test(crate::sim::timer::CdTimer::started(40, 6));
         let own = crate::sim::movement::ground_pose::position_world_coord(&e.position);
-        assert!(sim.force_track(
+        assert!(force_track(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
             id,
             -1,
             own,
             crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            &mut crate::sim::world::FrameEffects::default()
+            None
         ));
         sim.session.set_binary_frame_for_test(101);
         let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
@@ -920,13 +926,19 @@ fn forced_track_end_requests_its_own_cell_in_the_same_process() {
         y: 11 * 256,
         z: 0,
     };
-    assert!(sim.force_track(
+    assert!(force_track(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
         id,
         0x47,
         head,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        &mut crate::sim::world::FrameEffects::default()
+        None
     ));
     for frame in 101..300 {
         visit(&mut sim, &rules, &registry, id, frame);
@@ -1223,7 +1235,6 @@ fn null_destination_mid_track_stops_the_tank_at_its_track_end() {
                 sim.assign_null_destination(
                     id,
                     &rules,
-                    None,
                     &mut crate::sim::world::FrameEffects::default(),
                 );
             }

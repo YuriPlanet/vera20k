@@ -352,6 +352,10 @@ fn toggle(
         // Harvester Truce (0x78FBBB) and Fog of War (0x78FC07).
         MULTI_ENGINEER => options.multi_engineer = !options.multi_engineer,
         HARVESTER_TRUCE => options.harvester_truce = !options.harvester_truce,
+        // VERA's own, under Harvester Truce.
+        NO_HARVESTER_AUTO_ATTACK => {
+            options.no_harvester_auto_attack = !options.no_harvester_auto_attack
+        }
         FOG_OF_WAR => options.fog_of_war = !options.fog_of_war,
         0x3E8 => options.mcv_redeploy = !options.mcv_redeploy,
         0x54D => options.crates = !options.crates,

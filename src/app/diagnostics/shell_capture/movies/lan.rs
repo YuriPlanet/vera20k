@@ -84,6 +84,14 @@ pub enum LanTarget {
     Kick,
     HostLeft,
     ModernHostLeft,
+    /// VERA's Create Game box over the lobby, its host room, and that
+    /// room's Choose Map, Create Random Map and, over a generated map,
+    /// Save Map, which saves nothing.
+    ModernCreate,
+    ModernHost,
+    ModernChooseMap,
+    ModernRandomMap,
+    ModernSeedBrowser,
     NoMap,
     TransferEligible,
     /// The guest's map is still missing at GO: map preparation fails and the
@@ -221,6 +229,11 @@ pub(crate) const LAN_CHECKPOINTS: &[(&str, LanTarget)] = &[
     ("lan-0xbd-kick", LanTarget::Kick),
     ("lan-0xbd-host-left", LanTarget::HostLeft),
     ("lan-host-close-notice", LanTarget::ModernHostLeft),
+    ("lan-modern-create", LanTarget::ModernCreate),
+    ("lan-modern-host", LanTarget::ModernHost),
+    ("lan-modern-choose-map", LanTarget::ModernChooseMap),
+    ("lan-modern-random-map", LanTarget::ModernRandomMap),
+    ("lan-modern-seed-browser", LanTarget::ModernSeedBrowser),
     ("lan-0xbd-no-map", LanTarget::NoMap),
     ("lan-0xbd-transfer-eligible", LanTarget::TransferEligible),
     ("lan-go-map-failure", LanTarget::GoMapFailure),
@@ -302,6 +315,18 @@ impl LanTarget {
                 | Self::LiveCoopFinalGuest
                 | Self::BattleHost
                 | Self::BattleGuest
+        )
+    }
+    /// Plays as players do, without a service.
+    pub(crate) fn modern(self) -> bool {
+        matches!(
+            self,
+            Self::ModernHostLeft
+                | Self::ModernCreate
+                | Self::ModernHost
+                | Self::ModernChooseMap
+                | Self::ModernRandomMap
+                | Self::ModernSeedBrowser
         )
     }
     pub(crate) fn live_cooperative(self) -> bool {
@@ -393,6 +418,8 @@ enum LanPhase {
     Accepted,
     HostReady,
     Chooser,
+    /// VERA's room's Create Random Map: settle, Generate, then Save Map.
+    ModernRandomMap(u8),
     ChooserReturn,
     Returned,
     MainReturn,
@@ -919,6 +946,46 @@ impl LanCapture {
         Ok(())
     }
 
+    /// Create Random Map once it has settled, or Save Map over the map it
+    /// then generates. Nothing presses Save Map's own Save.
+    fn modern_random_map(&mut self, state: &mut AppState, frame: u32, step: u8) -> Result<()> {
+        let shell = &state.frontend.skirmish_shell_state;
+        if step == 2 {
+            ensure!(
+                shell.saved_seed_browser.is_some(),
+                "Save Map opened no browser"
+            );
+            self.settle(state);
+            return Ok(());
+        }
+        let setup = shell.random_map_setup_modal.as_ref();
+        if state.frontend.shell_exit.is_some()
+            || !MoviesCapture::slide_settled(&state.frontend, ShellSlideKind::RandomMap)
+            || !setup.is_some_and(|setup| setup.statics.is_terminal())
+        {
+            return Ok(());
+        }
+        if self.target == LanTarget::ModernRandomMap {
+            self.settle(state);
+            return Ok(());
+        }
+        let generated = setup.is_some_and(|setup| setup.generated && !setup.generating);
+        let layout = crate::app::frontend::shell_layout::random_map_setup_layout(
+            &state.renderer,
+            &state.frontend,
+        );
+        if step == 0 {
+            random_map_click(state, centre(layout.rect(0x620)), false);
+            self.event(frame, "0x105 Generate Map");
+            self.phase = LanPhase::ModernRandomMap(1);
+        } else if generated {
+            random_map_click(state, centre(layout.rect(0x6C3)), false);
+            self.event(frame, "0x105 Save Map");
+            self.phase = LanPhase::ModernRandomMap(2);
+        }
+        Ok(())
+    }
+
     pub(super) fn isolated_root(process_assets: &ProcessAssets) -> Result<PathBuf> {
         let assets = process_assets
             .manager()
@@ -1062,13 +1129,16 @@ impl LanCapture {
         match self.phase {
             LanPhase::Main
                 if rendered == PresentedShell::MainMenu
-                    && steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
-                        &state.platform,
-                        &state.renderer,
-                        &state.frontend,
-                        &state.match_state,
-                        &state.persistence,
-                    ))? =>
+                    && steady_main_menu_capture_ready(
+                        MainMenuCaptureSnapshot::from_state(
+                            &state.platform,
+                            &state.renderer,
+                            &state.frontend,
+                            &state.match_state,
+                            &state.persistence,
+                        )
+                        .scaled_as_reference(),
+                    )? =>
             {
                 App::leave_shell_dialog(
                     state,
@@ -1096,7 +1166,7 @@ impl LanCapture {
                     "BB acquired a competing setup"
                 );
                 let name = self.human(!self.target.guest())?.name;
-                let rect = lobby::layout(&state.renderer.gpu)
+                let rect = lobby::layout(&state.renderer.gpu, state.frontend.wide_menus)
                     .rect(crate::ui::lan_shell::NAME)
                     .unwrap_or_default();
                 lobby_click(state, rect);
@@ -1117,7 +1187,7 @@ impl LanCapture {
                             .multiplayer_shell_runtime
                             .lan_create_observer())
                 {
-                    let rect = lobby::layout(&state.renderer.gpu)
+                    let rect = lobby::layout(&state.renderer.gpu, state.frontend.wide_menus)
                         .rect(crate::ui::lan_shell::OBSERVER_TOGGLE)
                         .unwrap_or_default();
                     lobby_click(state, rect);
@@ -1127,7 +1197,7 @@ impl LanCapture {
                             .multiplayer_shell_runtime
                             .lan_create_observer()
                     {
-                        let rect = lobby::layout(&state.renderer.gpu)
+                        let rect = lobby::layout(&state.renderer.gpu, state.frontend.wide_menus)
                             .rect(crate::ui::lan_shell::OBSERVER_TOGGLE)
                             .unwrap_or_default();
                         lobby_click(state, rect);
@@ -1147,7 +1217,7 @@ impl LanCapture {
                         self.phase = LanPhase::MainReturn;
                     }
                     LanTarget::Chat => {
-                        let rect = lobby::layout(&state.renderer.gpu)
+                        let rect = lobby::layout(&state.renderer.gpu, state.frontend.wide_menus)
                             .rect(crate::ui::lan_shell::CHAT)
                             .unwrap_or_default();
                         lobby_click(state, rect);
@@ -1201,10 +1271,12 @@ impl LanCapture {
                                 open: true,
                             }]),
                         );
-                        let rect = lobby::layout(&state.renderer.gpu)
-                            .rect(crate::ui::lan_shell::GAMES)
-                            .unwrap_or_default();
-                        lobby_click(state, RectPx::new(rect.x + 8, rect.y + 26, 4, 4));
+                        // The second row: 26 pixels down at 800x600.
+                        let layout =
+                            lobby::layout(&state.renderer.gpu, state.frontend.wide_menus);
+                        let rect = layout.rect(crate::ui::lan_shell::GAMES).unwrap_or_default();
+                        let down = (26.0 * layout.page.scale.factor()).round() as i32;
+                        lobby_click(state, RectPx::new(rect.x + 8, rect.y + down, 4, 4));
                         lobby::service_event(
                             &state.renderer,
                             &mut state.frontend,
@@ -1238,6 +1310,18 @@ impl LanCapture {
                             lobby_button(state, crate::ui::lan_shell::JOIN)?;
                             self.phase = LanPhase::Join;
                         }
+                    }
+                    LanTarget::ModernCreate => {
+                        lobby_button(state, crate::ui::lan_shell::CREATE)?;
+                        ensure!(
+                            (state.frontend.lan.as_ref()).is_some_and(|lan| lan.creating),
+                            "New did not open Create Game"
+                        );
+                        self.settle(state);
+                    }
+                    target if target.modern() => {
+                        create_lan_game(state)?;
+                        self.phase = LanPhase::Host;
                     }
                     _ => {
                         lobby_button(state, crate::ui::lan_shell::CREATE)?;
@@ -1391,7 +1475,9 @@ impl LanCapture {
                 }
 
                 match self.target {
-                    LanTarget::Host | LanTarget::HostObserver => self.settle(state),
+                    LanTarget::Host | LanTarget::HostObserver | LanTarget::ModernHost => {
+                        self.settle(state)
+                    }
                     LanTarget::HostBack => {
                         setup_button(state, crate::ui::multiplayer_setup::BACK)?;
                         self.phase = LanPhase::Returned;
@@ -1408,7 +1494,11 @@ impl LanCapture {
                         self.phase = LanPhase::Chooser;
                     }
                     LanTarget::CoopHost => self.settle(state),
-                    LanTarget::ChooseMap | LanTarget::ChooseMapCancel => {
+                    LanTarget::ChooseMap
+                    | LanTarget::ChooseMapCancel
+                    | LanTarget::ModernChooseMap
+                    | LanTarget::ModernRandomMap
+                    | LanTarget::ModernSeedBrowser => {
                         self.offline_selection =
                             Some(offline_selection(&state.frontend.skirmish_shell_state));
                         setup_button(state, crate::ui::multiplayer_setup::CHOOSE_MAP)?;
@@ -2373,8 +2463,23 @@ impl LanCapture {
                 );
                 if self.target.cooperative_host() {
                     self.cooperative_chooser(state, frame)?;
-                } else if self.target == LanTarget::ChooseMap {
+                } else if matches!(
+                    self.target,
+                    LanTarget::ChooseMap | LanTarget::ModernChooseMap
+                ) {
                     self.settle(state);
+                } else if self.target.modern() {
+                    let layout = crate::app::frontend::shell_layout::choose_map_layout(
+                        &state.renderer,
+                        &state.frontend,
+                    );
+                    random_map_click(state, centre(layout.rect(0x583)), true);
+                    ensure!(
+                        state.frontend.shell_exit.is_some(),
+                        "Create Random Map did not close the chooser"
+                    );
+                    self.event(frame, "chooser Create Random Map");
+                    self.phase = LanPhase::ModernRandomMap(0);
                 } else {
                     state.match_state.input.cursor_x = 720.;
                     state.match_state.input.cursor_y = 556.;
@@ -3006,7 +3111,10 @@ impl LanCapture {
                 use crate::app::match_runtime::session::CooperativeRoundEvent;
                 match step {
                     0 => {
-                        let layout = crate::app::input::coop_score::layout(&state.renderer.gpu);
+                        let layout = crate::app::input::coop_score::layout(
+                            &state.renderer.gpu,
+                            state.frontend.wide_menus,
+                        );
                         let rect = layout
                             .control_rect(crate::ui::coop_score_shell::CONTINUE)
                             .context("Continue rect")?;
@@ -3234,6 +3342,7 @@ impl LanCapture {
             LanPhase::Chat(step) => self.chat_step(state, frame, step)?,
             LanPhase::Ally(step) => self.ally_step(state, frame, step)?,
             LanPhase::Taunt(step) => self.taunt_step(state, frame, step)?,
+            LanPhase::ModernRandomMap(step) => self.modern_random_map(state, frame, step)?,
             LanPhase::Settle(n) if n > 0 => self.phase = LanPhase::Settle(n - 1),
             _ => {}
         }
@@ -3835,7 +3944,7 @@ fn cooperative_mode(
 fn click_cooperative_mode(state: &mut AppState) -> Result<Vec<String>> {
     let layout = crate::app::frontend::shell_layout::choose_map_layout(
         &state.renderer,
-        &state.frontend.screen,
+        &state.frontend,
     );
     let mode_id = cooperative_mode(&state.frontend.skirmish_modes)?.id;
     let modal = state
@@ -3882,7 +3991,7 @@ fn use_soviet_campaign_row(state: &mut AppState, labels: &[String]) -> Result<()
 fn use_chooser_row(state: &mut AppState, row: usize) -> Result<()> {
     let layout = crate::app::frontend::shell_layout::choose_map_layout(
         &state.renderer,
-        &state.frontend.screen,
+        &state.frontend,
     );
     let modal = state
         .frontend
@@ -3986,7 +4095,7 @@ impl RandomMapInput {
                         );
                         let layout = crate::app::frontend::shell_layout::random_map_setup_layout(
                             &state.renderer,
-                            &state.frontend.screen,
+                            &state.frontend,
                         );
                         let slider = layout.control_rects[5];
                         let x = (slider.x..slider.x + slider.w)
@@ -4064,6 +4173,10 @@ impl RandomMapInput {
         }
         Ok(self.phase == 4)
     }
+}
+
+fn centre(rect: RectPx) -> (i32, i32) {
+    (rect.x + rect.w / 2, rect.y + rect.h / 2)
 }
 
 /// A press and release at `point` through the chooser's (or `0x105`'s)
@@ -4158,7 +4271,7 @@ fn create_lan_game(state: &mut AppState) -> Result<()> {
     Ok(())
 }
 fn lobby_button(state: &mut AppState, id: u16) -> Result<()> {
-    let rect = lobby::layout(&state.renderer.gpu)
+    let rect = lobby::layout(&state.renderer.gpu, state.frontend.wide_menus)
         .page
         .buttons
         .into_iter()

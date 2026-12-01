@@ -34,86 +34,89 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::production::ProductionState;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::trigger_runtime::TagNote;
 use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::house_is_human_player;
-use crate::sim::world::{SimSoundEvent, Simulation, UninitContext};
+use crate::sim::world::{CallFollowUp, SimSoundEvent, Simulation};
 
 #[cfg(all(test, tests_sim_p_s))]
 #[path = "reverse_engineering_tests.rs"]
 mod tests;
 
-impl Simulation {
-    /// The grinder hooks' body (Ares.dll 100498D0, hook 0x5198AD; 1004C460,
-    /// hook 0x73A1BC) for `victim` entering the `Grinding=` building
-    /// `grinder`.
-    pub(crate) fn ares_entered_grinder(
-        &mut self,
-        victim: u64,
-        grinder: u64,
-        rules: &RuleSet,
-        mut context: UninitContext<'_>,
+/// The grinder hooks' body (Ares.dll 100498D0, hook 0x5198AD; 1004C460,
+/// hook 0x73A1BC) for `victim` entering the `Grinding=` building
+/// `grinder`. Its Tag events and the hijacker refund after them, which
+/// reads the owners their actions may change, are left for the caller in
+/// that order, to apply right after this returns.
+pub(crate) fn ares_entered_grinder(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &mut Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    victim: u64,
+    grinder: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get(victim) else {
+        return;
+    };
+    let victim_owner = entity.owner();
+    let vehicle = entity.category() == EntityCategory::Unit;
+    let Some(victim_type) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    if ares_reverse_engineer(
+        entities,
+        interner,
+        type_tech_levels,
+        production,
+        session,
+        debug_tools,
+        &mut *houses,
+        triggers,
+        ext_modules,
+        grinder,
+        victim_type,
+        rules,
     ) {
-        let Some(entity) = self.substrate.entities.get(victim) else {
-            return;
-        };
-        let victim_owner = entity.owner();
-        let vehicle = entity.category() == EntityCategory::Unit;
-        let Some(victim_type) = self.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        if ares_reverse_engineer(
-            &self.substrate.entities,
-            &self.interner,
-            &self.type_tech_levels,
-            &self.production,
-            &self.session,
-            &self.debug_tools,
-            &mut self.houses,
-            &self.trigger_runtime,
-            &self.ext_modules,
-            grinder,
-            victim_type,
-            rules,
-        ) {
-            // The victim's owner, ControlledByPlayer.
-            if house_is_human_player(&self.session, &self.houses, victim_owner) {
-                for event in [
-                    if vehicle {
-                        "EVA_ReverseEngineeredVehicle"
-                    } else {
-                        "EVA_ReverseEngineeredInfantry"
-                    },
-                    "EVA_NewTechnologyAcquired",
-                ] {
-                    self.sound_events.emit(SimSoundEvent::HouseEva {
-                        owner: victim_owner,
-                        event,
-                    });
-                }
+        // The victim's owner, ControlledByPlayer.
+        if house_is_human_player(session, &*houses, victim_owner) {
+            for event in [
+                if vehicle {
+                    "EVA_ReverseEngineeredVehicle"
+                } else {
+                    "EVA_ReverseEngineeredInfantry"
+                },
+                "EVA_NewTechnologyAcquired",
+            ] {
+                sounds.emit(SimSoundEvent::HouseEva {
+                    owner: victim_owner,
+                    event,
+                });
             }
-            // RaiseEvent(0x50, grinder, -, false, victim), then 0x4F with
-            // no source while the grinder still has a Tag.
-            self.dispatch_object_tag_event(
-                grinder,
-                80,
-                Some(grinder),
-                Some(victim),
-                context.reborrow(),
-            );
-            self.dispatch_object_tag_event(grinder, 79, Some(grinder), None, context);
         }
-        if vehicle {
-            refund_ground_hijacker(
-                &self.substrate.entities,
-                &self.session,
-                &mut self.houses,
-                victim,
-                grinder,
-                rules,
-            );
-        }
+        // RaiseEvent(0x50, grinder, -, false, victim), then 0x4F with
+        // no source while the grinder still has a Tag.
+        let follow_ups = &mut *call_follow_ups;
+        follow_ups.tag(TagNote::object(grinder, 80, Some(grinder), Some(victim)));
+        follow_ups.tag(TagNote::object(grinder, 79, Some(grinder), None));
+    }
+    if vehicle {
+        call_follow_ups.push(CallFollowUp::HijackerRefund {
+            vehicle: victim,
+            grinder,
+        });
     }
 }
 
@@ -219,7 +222,7 @@ fn ares_reverse_engineer(
 /// vehicle whose captor InfantryType index (Techno `+0x338`) is not
 /// negative credits the grinder's owner that type's refund to the
 /// vehicle's owner (`GetRefund(owner, 0)`).
-fn refund_ground_hijacker(
+pub(crate) fn refund_ground_hijacker(
     entities: &EntityStore,
     session: &ScenarioSession,
     houses: &mut Houses,

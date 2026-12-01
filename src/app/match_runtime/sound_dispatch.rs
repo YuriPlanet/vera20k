@@ -1168,6 +1168,10 @@ pub(super) fn dispatch_sim_sound_events(
                     type_override: None,
                 }
             }
+            // GAMESPEED plays nothing itself (`0x004C794B..0x004C79F4`): its
+            // line follows through `hud_messages`, and that AddMessage
+            // (`0x005D3BA0`, silent 0) plays the only sound.
+            SimSoundEvent::GameSpeedChanged { .. } => continue,
         };
         output.push(app_event);
     }
@@ -1619,6 +1623,11 @@ pub(super) fn hud_messages(
             // Both MPlayer_Defeated branches post the line; the sim already
             // left out the observer House.
             SimSoundEvent::PlayerDefeated { house } => Some(HudMessage::PlayerDefeated(house)),
+            // GAMESPEED names its House unless it is PlayerPtr (0x004C795B).
+            SimSoundEvent::GameSpeedChanged { house } => {
+                (!owner_is_local(interner, house, local_owner_name))
+                    .then_some(HudMessage::PlayerChangedSpeed(house))
+            }
             // Every client prints the line; the sim decided whether it is due.
             SimSoundEvent::AllianceChanged {
                 owner,
@@ -3494,6 +3503,22 @@ mod tests {
             None,
         );
         assert!(output.drain().is_empty());
+    }
+
+    /// GAMESPEED names its House unless it is PlayerPtr (`0x004C795B`).
+    #[test]
+    fn a_game_speed_names_its_house_unless_it_is_this_players() {
+        let mut sim = Simulation::new();
+        let local = sim.intern("Local");
+        let other = sim.intern("Other");
+        let events = [
+            SimSoundEvent::GameSpeedChanged { house: other },
+            SimSoundEvent::GameSpeedChanged { house: local },
+        ];
+        assert_eq!(
+            hud_messages(&events, sim.interner(), Some("Local")),
+            [HudMessage::PlayerChangedSpeed(other)]
+        );
     }
 
     /// MPlayer_Defeated posts its line in both branches (`0x004FC271`,

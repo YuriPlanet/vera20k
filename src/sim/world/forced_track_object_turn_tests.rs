@@ -7,6 +7,7 @@ use crate::rules::{ini_parser::IniFile, locomotor_type::LocomotorKind};
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::DriveLocomotionRuntime;
+use crate::sim::movement::force_track;
 use crate::sim::movement::{drive_track, locomotor::LocomotorState};
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
@@ -70,13 +71,19 @@ fn fixture(selector: i32) -> Simulation {
         sim.reveal(1),
         super::super::RevealOutcome::Revealed { .. }
     ));
-    assert!(sim.force_track(
+    assert!(force_track(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
         1,
         selector,
         head,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        &mut crate::sim::world::FrameEffects::default()
+        None
     ));
     sim.substrate
         .entities

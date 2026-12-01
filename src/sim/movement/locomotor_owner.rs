@@ -21,11 +21,13 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::movement::jumpjet_movement::release_jumpjet_occupation_before_foot_limbo;
 use crate::sim::movement::track_host::track_occupation_cleared;
 use crate::sim::movement::walk_head::release_walk_occupation_before_foot_limbo;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::gated::LifecycleTestEvents;
 
 /// The Unit setter's Drive for a Teleporter (`0x007425E6..0x0074277E`): the
 /// Chrono Miner stays a Teleport unit while a Drive drives it. An active
@@ -256,106 +258,117 @@ pub(crate) fn end_admitted_piggyback(
     ended.restored
 }
 
-impl crate::sim::world::Simulation {
-    /// The active locomotor's `Mark_All_Occupation_Bits(mode)` (ILocomotion
-    /// `+0x9C`): Drive `0x004B48D0` / Ship `0x006A3F00` release their track
-    /// occupation. Hover `0x005171C0`, Mech `0x005B1A50`, Walk `0x0075CA30`, Teleport `0x0071A090` and Jumpjet
-    /// `0x0054D930` clear the owner's raw occupation at their head; Fly and
-    /// Rocket take the empty base (`0x004B6620`). Foot Limbo calls it on the
-    /// first Limbo (`0x004DB324`), the Chrono Warp on a Unit it arms
-    /// (`0x006CCA65`), and Unit Deploy739692/739A94. The represented
-    /// live callers skip an object already in Limbo. Drive/Ship share their
-    /// existing Apply_Track_Occupation_Mode owner for both modes.
-    ///
-    /// Hover and Mech return immediately for mode1. Mode1 for Walk/Teleport/Jumpjet
-    /// remains unported: selected retail MCV and
-    /// Slave Miner Deploy use Drive; modded other-class Deploy failure can
-    /// miss that class's head claim before its ordinary Foot Mark(DOWN).
-    /// Hover5171C0 and Mech5B1A50 call their Head_To slot (514D10 / 5AFFE0),
-    /// then the Foot owner’s +F4. Both getters fall back to Location.
-    /// `ares` is the game's `RuleSet::ares_form`, for the Unit's raw mark
-    /// (`Self::track_raw_mark_at`).
-    pub(crate) fn locomotor_mark_all_occupation_bits(&mut self, id: u64, put: bool, ares: bool) {
-        let kind = self
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity.locomotor.as_ref().map(|loco| loco.active_kind()));
-        match kind {
-            Some(crate::rules::locomotor_type::LocomotorKind::Drive) => {
-                Self::track_apply_occupation(
-                    &mut self.substrate,
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    id,
-                    super::track_process::TrackFamily::Drive,
-                    put,
-                    ares,
-                );
-            }
-            Some(crate::rules::locomotor_type::LocomotorKind::Ship) => {
-                Self::track_apply_occupation(
-                    &mut self.substrate,
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    id,
-                    super::track_process::TrackFamily::Ship,
-                    put,
-                    ares,
-                );
-            }
-            Some(
-                crate::rules::locomotor_type::LocomotorKind::Hover
-                | crate::rules::locomotor_type::LocomotorKind::Mech,
-            ) => {
-                if !put && let Some(entity) = self.substrate.entities.get(id) {
-                    let coord = super::foot_coordinate::head_or_current(
-                        super::foot_coordinate::stored_head(entity),
-                        super::foot_coordinate::current_coordinate(entity),
-                    );
-                    Self::object_raw_receiver_at(
-                        &mut self.substrate,
-                        &self.path_grid,
-                        &self.resolved_terrain,
-                        id,
-                        coord,
-                        false,
-                        ares,
-                    );
-                }
-            }
-            Some(
-                crate::rules::locomotor_type::LocomotorKind::Fly
-                | crate::rules::locomotor_type::LocomotorKind::Rocket,
-            ) => {}
-            _ if !put => {
-                release_walk_occupation_before_foot_limbo(
-                    &mut self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
-                    &mut self.lifecycle_test_events,
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    id,
-                );
-                Self::release_teleport_occupation_before_foot_limbo(
-                    &mut self.substrate,
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    id,
-                    ares,
-                );
-                self.release_jumpjet_occupation_before_foot_limbo(id, ares);
-            }
-            Some(kind) => {
-                log::debug!("unported {kind:?} Mark_All_Occupation_Bits(1) for {id}");
-            }
-            None => {}
+/// The active locomotor's `Mark_All_Occupation_Bits(mode)` (ILocomotion
+/// `+0x9C`): Drive `0x004B48D0` / Ship `0x006A3F00` release their track
+/// occupation. Hover `0x005171C0`, Mech `0x005B1A50`, Walk `0x0075CA30`, Teleport `0x0071A090` and Jumpjet
+/// `0x0054D930` clear the owner's raw occupation at their head; Fly and
+/// Rocket take the empty base (`0x004B6620`). Foot Limbo calls it on the
+/// first Limbo (`0x004DB324`), the Chrono Warp on a Unit it arms
+/// (`0x006CCA65`), and Unit Deploy739692/739A94. The represented
+/// live callers skip an object already in Limbo. Drive/Ship share their
+/// existing Apply_Track_Occupation_Mode owner for both modes.
+///
+/// Hover and Mech return immediately for mode1. Mode1 for Walk/Teleport/Jumpjet
+/// remains unported: selected retail MCV and
+/// Slave Miner Deploy use Drive; modded other-class Deploy failure can
+/// miss that class's head claim before its ordinary Foot Mark(DOWN).
+/// Hover5171C0 and Mech5B1A50 call their Head_To slot (514D10 / 5AFFE0),
+/// then the Foot owner’s +F4. Both getters fall back to Location.
+/// `ares` is the game's `RuleSet::ares_form`, for the Unit's raw mark
+/// (`Self::track_raw_mark_at`).
+pub(crate) fn locomotor_mark_all_occupation_bits(
+    substrate: &mut ObjectSubstrate,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    id: u64,
+    put: bool,
+    ares: bool,
+) {
+    let kind = substrate
+        .entities
+        .get(id)
+        .and_then(|entity| entity.locomotor.as_ref().map(|loco| loco.active_kind()));
+    match kind {
+        Some(crate::rules::locomotor_type::LocomotorKind::Drive) => {
+            crate::sim::world::Simulation::track_apply_occupation(
+                &mut *substrate,
+                path_grid_slot,
+                resolved_terrain,
+                id,
+                super::track_process::TrackFamily::Drive,
+                put,
+                ares,
+            );
         }
+        Some(crate::rules::locomotor_type::LocomotorKind::Ship) => {
+            crate::sim::world::Simulation::track_apply_occupation(
+                &mut *substrate,
+                path_grid_slot,
+                resolved_terrain,
+                id,
+                super::track_process::TrackFamily::Ship,
+                put,
+                ares,
+            );
+        }
+        Some(
+            crate::rules::locomotor_type::LocomotorKind::Hover
+            | crate::rules::locomotor_type::LocomotorKind::Mech,
+        ) => {
+            if !put && let Some(entity) = substrate.entities.get(id) {
+                let coord = super::foot_coordinate::head_or_current(
+                    super::foot_coordinate::stored_head(entity),
+                    super::foot_coordinate::current_coordinate(entity),
+                );
+                crate::sim::world::Simulation::object_raw_receiver_at(
+                    &mut *substrate,
+                    path_grid_slot,
+                    resolved_terrain,
+                    id,
+                    coord,
+                    false,
+                    ares,
+                );
+            }
+        }
+        Some(
+            crate::rules::locomotor_type::LocomotorKind::Fly
+            | crate::rules::locomotor_type::LocomotorKind::Rocket,
+        ) => {}
+        _ if !put => {
+            release_walk_occupation_before_foot_limbo(
+                &mut substrate.raw_cell_occupation,
+                &substrate.entities,
+                &mut *lifecycle_test_events,
+                path_grid_slot.as_deref(),
+                resolved_terrain.as_ref(),
+                id,
+            );
+            crate::sim::world::Simulation::release_teleport_occupation_before_foot_limbo(
+                &mut *substrate,
+                path_grid_slot,
+                resolved_terrain,
+                id,
+                ares,
+            );
+            release_jumpjet_occupation_before_foot_limbo(
+                substrate,
+                path_grid_slot,
+                resolved_terrain,
+                id,
+                ares,
+            );
+        }
+        Some(kind) => {
+            log::debug!("unported {kind:?} Mark_All_Occupation_Bits(1) for {id}");
+        }
+        None => {}
     }
 }
 
 /// The raw (Cell, plane) pairs whose vehicle bit
-/// [`Self::locomotor_mark_all_occupation_bits`]`(id, false)` clears, read
+/// [`locomotor_mark_all_occupation_bits`]`(id, false)` clears, read
 /// without clearing them. Drive and Ship answer their track's own cells;
 /// other locomotors answer none.
 ///

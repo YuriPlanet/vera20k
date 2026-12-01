@@ -757,11 +757,13 @@ impl Simulation {
     }
 }
 
-/// [`Simulation::discover_by_player`] for a Foot's CellPUT in its Place_Down
-/// ([`Simulation::foot_place_down`]), which leaves what waits for the world
-/// ([`leave_techno_discovery`], sim-scale deviation): a Foot's discovery
-/// leaves at most its Tag's "discovered" event, never an opening.
-pub(crate) fn leave_foot_player_discovery(
+/// [`Simulation::discover_by_player`] for a CellPUT that leaves what waits
+/// for the world ([`leave_techno_discovery`], sim-scale deviation): a Foot's
+/// in its Place_Down ([`crate::sim::movement::foot_mark::foot_place_down`]), whose discovery
+/// leaves at most its Tag's "discovered" event, never an opening, and a
+/// building's re-mark after a height write
+/// ([`crate::sim::world::lifecycle::placement::mark_entity_put_leaving_discovery`]).
+pub(crate) fn leave_player_discovery(
     object_placement_scope_depth: u32,
     entities: &mut EntityStore,
     discovery_follow_ups: &mut DiscoveryFollowUps,

@@ -31,11 +31,13 @@ use super::{
 };
 use super::{FrameEffects, Simulation};
 pub(crate) use discovery::install_watcher;
-pub(crate) use discovery::leave_foot_player_discovery;
+pub(crate) use discovery::leave_player_discovery;
 pub(crate) use discovery::leave_techno_discovery;
 pub(crate) use discovery::shared_owned_by_current_house;
 pub(crate) use discovery::techno_discovered_by_viewer;
 pub(crate) use discovery::update_techno_discovery_from_shroud;
+pub(crate) use limbo::raise_factory_building_limbo;
+pub(crate) use limbo::restore_factory_building_limbo;
 pub(crate) use logic_objects::classify_object;
 pub(crate) use logic_objects::conceal_anim;
 #[cfg(any(test, feature = "test-support"))]
@@ -61,6 +63,8 @@ pub(crate) use logic_objects::reveal_voxel_anim;
 pub(crate) use logic_objects::unregister_live_object;
 pub(crate) use logic_objects::unregister_non_entity_object;
 pub(crate) use placement::base_reservation_house_index;
+pub(crate) use placement::drop_as_bomb;
+pub(crate) use placement::mark_entity_put_leaving_discovery;
 pub(crate) use placement::unmark_entity_remove;
 pub(crate) use pointer_expiry::lose_projectile_targets;
 pub(crate) use pointer_expiry::notify_anim_pointer_expired;

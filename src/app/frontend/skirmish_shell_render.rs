@@ -5,7 +5,6 @@
 
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
-use crate::app::renderer_state::RendererState;
 
 mod chrome;
 mod controls;
@@ -21,7 +20,7 @@ use draw_order::{
 mod in_game_shell;
 pub(crate) use in_game_shell::{
     current_in_game_shell_layout, in_game_shell_cursor, in_game_shell_size,
-    native_in_game_shell_active,
+    native_in_game_shell_active, prepare_in_game_pictures,
 };
 mod pause_menu;
 pub(crate) use pause_menu::render_pause_menu_shell;
@@ -67,6 +66,7 @@ use crate::map::preview::PreviewSourceBounds;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::Material;
+use crate::render::movie_backdrop::{WidePage, beside_panel};
 use crate::render::shell_text::ShellTextDraw;
 use crate::render::shell_transition_pass::ShellRenderTarget;
 use crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas;
@@ -219,18 +219,32 @@ fn push_panel_chrome(
     }
 }
 
+/// The wide pages' monitor, showing `frame`.
+fn push_wide_monitor(
+    out: &mut Vec<SpriteInstance>,
+    layout: &SkirmishShellLayout,
+    frame: Option<crate::render::skirmish_shell_chrome::SkirmishShellChromeEntry>,
+) {
+    if let Some((monitor, frame)) = layout.warning_monitor.zip(frame) {
+        let depth = SHELL_CONTROL_DEPTH;
+        push_flag_entry_clipped_centered(out, frame, monitor, layout.scale, depth);
+    }
+}
+
 fn build_skirmish_shell_instances(
     atlas: &SkirmishShellChromeAtlas,
     layout: &SkirmishShellLayout,
     choose_map_layout: Option<&ChooseMapModalLayout>,
     // The seed browser covers `0x105`.
-    seed_browser: bool,
+    seed_layout: Option<&crate::ui::skirmish_shell::SavedSeedLayout>,
     setup_layout: Option<&RandomMapSetupLayout>,
     // VERA's Setups page covers `0x102`.
-    setups_layout: bool,
+    setups_layout: Option<&crate::ui::skirmish_shell::SavedSeedLayout>,
     shell: &SkirmishShellState,
     wave: Option<&ShellFrameWave>,
     leaving: bool,
+    // The wide page's monitor frame.
+    monitor: Option<crate::render::skirmish_shell_chrome::SkirmishShellChromeEntry>,
     // `0x102`'s widgets as the GUI paints them (the computer rows'
     // scrollbar and the flags among them).
     page: impl IntoIterator<Item = SpriteInstance>,
@@ -247,16 +261,28 @@ fn build_skirmish_shell_instances(
         // original hides/suspends the chooser while 0x105 is up. Drawing both
         // collides their listboxes, labels and button captions.
         // The browser paints over this from its tree.
-        if seed_browser {
-            push_choose_map_background_instances(
-                &mut instances,
-                atlas,
-                layout,
-                choose_map_layout,
-                1.0,
-            );
-        } else if shell.random_map_setup_modal.is_some() && setup_layout.is_some() {
-            push_generic_shell_background_instances(&mut instances, atlas, layout);
+        if let Some(seed_layout) = seed_layout {
+            if seed_layout.is_wide() {
+                modals::push_wide_shades(&mut instances, atlas, &[seed_layout.list]);
+                push_wide_monitor(&mut instances, layout, monitor);
+            } else {
+                push_choose_map_background_instances(
+                    &mut instances,
+                    atlas,
+                    layout,
+                    choose_map_layout,
+                    1.0,
+                );
+            }
+        } else if let Some(setup_layout) =
+            setup_layout.filter(|_| shell.random_map_setup_modal.is_some())
+        {
+            if !setup_layout.is_wide() {
+                push_generic_shell_background_instances(&mut instances, atlas, layout);
+            } else if !leaving {
+                let ground = setup_layout.options_ground();
+                modals::push_wide_shades(&mut instances, atlas, &[ground]);
+            }
             // `0x105`'s slides draw the top panel and the column like `0x6B`'s;
             // the slide-out repaint blanks every child. Its widgets paint
             // from its tree, the Advanced scrollbar and progress well too.
@@ -269,14 +295,21 @@ fn build_skirmish_shell_instances(
                 profile,
                 CHOOSE_MAP_COLUMN_DEPTH,
             );
+            if !leaving {
+                push_wide_monitor(&mut instances, layout, monitor);
+            }
         } else {
-            push_choose_map_background_instances(
-                &mut instances,
-                atlas,
-                layout,
-                choose_map_layout,
-                modals::CHOOSE_MAP_BACKGROUND_BRIGHTNESS,
-            );
+            if !choose_map_layout.is_wide() {
+                push_choose_map_background_instances(
+                    &mut instances,
+                    atlas,
+                    layout,
+                    choose_map_layout,
+                    modals::CHOOSE_MAP_BACKGROUND_BRIGHTNESS,
+                );
+            } else if !leaving {
+                push_wide_choose_map_list_shades(&mut instances, atlas, choose_map_layout);
+            }
             // `0x6B`'s slides draw the top panel and the column like `0x102`'s
             // (no map button); the slide-out repaint blanks every child.
             let profile = ShellDialogChromeProfile::ChooseMap0x6b;
@@ -295,6 +328,7 @@ fn build_skirmish_shell_instances(
                     choose_map_layout,
                     wave.is_none(),
                 );
+                push_wide_monitor(&mut instances, layout, monitor);
             }
         }
         return instances;
@@ -303,20 +337,28 @@ fn build_skirmish_shell_instances(
     // VERA's Setups page covers `0x102` as the seed browser covers `0x105`:
     // the panel, the strip, the page background, then the browser. The
     // panel keeps `0x102`'s top art, the map button framing the preview.
-    if setups_layout {
-        push_generic_shell_background_instances(&mut instances, atlas, layout);
+    if let Some(setups_layout) = setups_layout {
+        if setups_layout.is_wide() {
+            modals::push_wide_shades(&mut instances, atlas, &[setups_layout.list]);
+        } else {
+            push_generic_shell_background_instances(&mut instances, atlas, layout);
+        }
         push_steady_optional_chrome_instances(
             &mut instances,
             atlas,
             layout,
             ShellDialogChromeProfile::SkirmishSetup0x102,
         );
+        push_wide_monitor(&mut instances, layout, monitor);
         return instances;
     }
 
     // Dialog 0x102 selects its background by the persisted shell style. YR's
-    // small shape is shared with RA2 but its context palette is not.
-    if let Some(background) = offline_setup_background_entry(atlas, layout) {
+    // small shape is shared with RA2 but its context palette is not. The
+    // wide page draws it blurred, from its own texture, under this batch.
+    if let Some(background) =
+        offline_setup_background_entry(atlas, layout).filter(|_| !layout.is_wide())
+    {
         let (x, y) = layout
             .scale
             .dialog_origin_or((layout.screen.x, layout.screen.y));
@@ -346,6 +388,8 @@ fn build_skirmish_shell_instances(
     if leaving {
         return instances;
     }
+
+    push_wide_monitor(&mut instances, layout, monitor);
 
     // The widgets, the name box among them, follow the parent background:
     // this batch has no depth test and paints in queue order.
@@ -411,6 +455,11 @@ fn render_skirmish_shell_with_atlas(
     if changed || state.frontend.random_map_generation.is_some() {
         state.platform.window.request_redraw();
     }
+    crate::app::frontend::shell_layout::sync_skirmish_wide(
+        &state.renderer,
+        &mut state.frontend,
+        &state.persistence.options_profile,
+    );
     let layout =
         crate::app::frontend::shell_layout::skirmish_layout(&state.renderer, &state.frontend);
     let choose_map_layout = state
@@ -421,7 +470,7 @@ fn render_skirmish_shell_with_atlas(
         .map(|_| {
             crate::app::frontend::shell_layout::choose_map_layout(
                 &state.renderer,
-                &state.frontend.screen,
+                &state.frontend,
             )
         });
     // `0x105` and the seed browser each replace the page beneath them, and both
@@ -435,7 +484,7 @@ fn render_skirmish_shell_with_atlas(
         .map(|browser| {
             crate::app::frontend::shell_layout::saved_seed_layout(
                 &state.renderer,
-                &state.frontend.screen,
+                &state.frontend,
                 browser.mode,
             )
         });
@@ -447,7 +496,7 @@ fn render_skirmish_shell_with_atlas(
         .map(|_| {
             crate::app::frontend::shell_layout::setups_layout(
                 &state.renderer,
-                &state.frontend.screen,
+                &state.frontend,
             )
         });
     let setup_layout = state
@@ -458,7 +507,7 @@ fn render_skirmish_shell_with_atlas(
         .map(|_| {
             crate::app::frontend::shell_layout::random_map_setup_layout(
                 &state.renderer,
-                &state.frontend.screen,
+                &state.frontend,
             )
         });
     let validation = state.frontend.skirmish_shell_state.validation_modal.clone();
@@ -523,6 +572,13 @@ fn render_skirmish_shell_with_atlas(
     let setup_preview_rect = setup_layout.map(|layout| layout.preview);
     let preview_rect = setup_preview_rect
         .or_else(|| choose_map_layout.as_ref().map(|layout| layout.preview))
+        .or_else(|| {
+            // Setups has no room for `0x102`'s large one under its list.
+            let (w, h) = (layout.screen.w as u32, layout.screen.h as u32);
+            (setups_layout.is_some() && layout.keeps_monitor())
+                .then(|| crate::ui::skirmish_shell::compute_wide_side_preview(w, h))
+                .flatten()
+        })
         .unwrap_or(layout.map_preview);
     ensure_selected_preview_texture(
         &state.platform,
@@ -543,6 +599,24 @@ fn render_skirmish_shell_with_atlas(
     );
     let selected_entry = preview::preview_map_idx(&state.frontend)
         .and_then(|index| state.frontend.scenario_catalog.shell_maps().get(index));
+    // Read the picture's run here, while only the catalog is borrowed: the
+    // page paints and mutates its own state before the text is collected.
+    let hd_picture_pending =
+        preview::selected_record_file_name(&state.frontend).is_some_and(|name| {
+            crate::app::map_picture::drawing_map(&state.frontend.map_pictures, name)
+        });
+    // The waiting line's rect, at the top of the preview box; its plate goes in
+    // with the markers, the text later with the other shell text.
+    let hd_status_rect = hd_picture_pending.then(|| {
+        let scale = layout.scale.factor();
+        let inset = (6.0 * scale).round() as i32;
+        RectPx::new(
+            preview_rect.x + inset,
+            preview_rect.y + inset,
+            (preview_rect.w - 2 * inset).max(1),
+            (22.0 * scale).round() as i32,
+        )
+    });
     // A generated preview carries its red squares (0x00641140) and also gets
     // the numbered markers from the last Generate's header: the setup dialog
     // paints them (0x00596ACD), and selecting the sentinel copies the header
@@ -601,6 +675,23 @@ fn render_skirmish_shell_with_atlas(
             .create_instance_buffer(&state.renderer.gpu, &[*instance])
     });
     let mut marker_instances = Vec::new();
+    // A dark plate behind the waiting line: the shell's yellow over bright map
+    // art needs one, and it sits under the line but over the picture.
+    if let (true, Some(rect), Some(pixel)) = (
+        !sliding && !message_box_up,
+        hd_status_rect,
+        atlas.white_pixel,
+    ) {
+        let pad = (4.0 * layout.scale.factor()).round() as i32;
+        marker_instances.push(crate::render::shell_paint::quad(
+            [(rect.x - pad) as f32, (rect.y - pad) as f32],
+            [(rect.w + 2 * pad) as f32, (rect.h + 2 * pad) as f32],
+            (pixel.uv_origin, pixel.uv_size),
+            [0.0, 0.0, 0.0],
+            0.55,
+            0.00035,
+        ));
+    }
     let mut marker_label_instances = Vec::new();
     if draw_start_marker_overlays {
         let (positions, scale) = (&projected_start_positions, layout.scale);
@@ -664,11 +755,16 @@ fn render_skirmish_shell_with_atlas(
         // VERA's computer-row scrollbar only scrolls: its list has no rows.
         let scroll = crate::ui::skirmish_shell::page::OPPONENT_SCROLL;
         let cells_of = |id: i32| (id == i32::from(scroll)).then(Vec::<gui_paint::CellRow>::new);
+        let start_or_team = crate::ui::skirmish_shell::page::is_start_or_team;
+        let centred_faces = layout
+            .is_wide()
+            .then_some(&start_or_team as &dyn Fn(i32) -> bool);
         let style = gui_paint::GuiStyle {
             buttons,
             caret_of: Some(&caret_of),
             rows_of: Some(&menu_rows),
             cells_of: Some(&cells_of),
+            centred_faces,
             skirmish_lists: true,
             ..Default::default()
         };
@@ -796,6 +892,30 @@ fn render_skirmish_shell_with_atlas(
                 parts,
             )
         });
+    let shown_page = if setups_layout.is_some() {
+        WidePage::Setups
+    } else if choose_map_layout.is_none() {
+        WidePage::Skirmish
+    } else if setup_layout.is_some() || seed_layout.is_some() {
+        match state.frontend.shell_route {
+            crate::app::shell_route::ShellRoute::NetworkSetup => WidePage::RoomRandomMap,
+            _ => WidePage::RandomMap,
+        }
+    } else {
+        WidePage::ChooseMap
+    };
+    let large_preview_showing = layout.keeps_monitor() && !message_box_up && !leaving;
+    // As on the main menu, the first frame stands while a slide runs.
+    let monitor = large_preview_showing
+        .then(|| {
+            state.frontend.shell_monitor.paint(
+                crate::util::time::Instant::now(),
+                atlas.launcher_warning_frames.len(),
+                !sliding,
+            )
+        })
+        .flatten()
+        .and_then(|frame| atlas.launcher_warning_frames.get(frame).copied());
     let mut instances = if message_box_up {
         let mut instances = Vec::new();
         push_message_box_backdrop_instances(&mut instances, atlas, &layout);
@@ -811,24 +931,51 @@ fn render_skirmish_shell_with_atlas(
             atlas,
             &layout,
             choose_map_layout.as_ref(),
-            seed_layout.is_some(),
+            seed_layout.as_ref(),
             setup_layout,
-            setups_layout.is_some(),
+            setups_layout.as_ref(),
             &state.frontend.skirmish_shell_state,
             wave.as_ref(),
             leaving,
+            monitor,
             page_paint.lane(Material::Controls).copied(),
         )
     };
     // Choose Map's, `0x105`'s or a browser's widgets over their art.
     let mut dialog_paint = dialog_paint.unwrap_or_default();
     instances.extend(dialog_paint.lane(Material::Controls).copied());
-    if preview_instance.is_some() {
+    // Clear of the lists and the preview, and under every text.
+    if let Some(chooser) = choose_map_layout
+        .as_ref()
+        .filter(|chooser| chooser.is_wide() && shown_page == WidePage::ChooseMap)
+        .filter(|_| !message_box_up && !leaving)
+    {
+        modals::push_wide_choose_map_text_shades(
+            &mut instances,
+            atlas,
+            &state.renderer.bit_font,
+            &state.frontend.shell_controller,
+            chooser,
+        );
+    }
+    // The large preview has no panel art round it, so it has a box of
+    // its own, which stands while the map has no picture.
+    let boxed_preview = large_preview_showing && !sliding;
+    if preview_instance.is_some() || boxed_preview {
         push_solid_rect(
             &mut instances,
             atlas,
             preview_rect,
             [0.0, 0.0, 0.0],
+            SHELL_PREVIEW_BACKDROP_DEPTH,
+        );
+    }
+    if boxed_preview {
+        push_rect_outline(
+            &mut instances,
+            atlas,
+            preview_rect,
+            OWNERDRAW_BEVEL_LIGHT_RGB_FROM_PACKED_00C5BEA7,
             SHELL_PREVIEW_BACKDROP_DEPTH,
         );
     }
@@ -874,6 +1021,24 @@ fn render_skirmish_shell_with_atlas(
     }
     if let Some(draw) = validation_draw.as_mut() {
         draw.push_texts(&mut shell_draws, false);
+    }
+    // The picture's own run draws out of sight, so the page says what it waits
+    // for: one line at the top of the preview box while that map's request is
+    // outstanding, gone as soon as the picture arrives or times out.
+    if !sliding
+        && !message_box_up
+        && let Some(at) = hd_status_rect
+    {
+        shell_draws.push(crate::render::shell_text::draw_in_rect_scaled(
+            &state.renderer.bit_font,
+            &crate::i18n::tr("VERA:MapPictureRendering"),
+            crate::render::shell_text::TextRect::of(at),
+            [1.0, 1.0, 0.0],
+            crate::ui::shell::geom::ShellAlign::V_CENTER,
+            [1.0, 1.0],
+            0.00030,
+            layout.scale.factor(),
+        ));
     }
     let marker_label_buffer = state
         .renderer
@@ -930,6 +1095,32 @@ fn render_skirmish_shell_with_atlas(
     .map(|(_, instance)| instance)
     .into_iter()
     .collect();
+    let wide_background = layout
+        .is_wide()
+        .then(|| {
+            let renderer = &state.renderer;
+            let (gpu, batch) = (&renderer.gpu, &renderer.batch_renderer);
+            let blurred = match shown_page {
+                WidePage::Skirmish => &atlas.wide_background,
+                WidePage::ChooseMap => &atlas.wide_choose_map_background,
+                _ => &atlas.wide_shell_background,
+            };
+            let picture = atlas.wide_pictures.get(gpu, batch, shown_page);
+            let area = beside_panel(layout.right_panel.top.x, layout.scale);
+            let blurred = blurred.as_ref();
+            picture
+                .map(|picture| (picture, area))
+                .or(blurred.map(|background| (background, layout.screen)))
+        })
+        .flatten()
+        .and_then(|(background, area)| {
+            let instance = background.instance(area, SHELL_PARENT_BACKGROUND_DEPTH);
+            let buffer = state
+                .renderer
+                .batch_renderer
+                .create_instance_buffer(&state.renderer.gpu, &[instance])?;
+            Some((background, buffer))
+        });
     let cursor_buffer = state
         .renderer
         .batch_renderer
@@ -951,6 +1142,14 @@ fn render_skirmish_shell_with_atlas(
         .smooth_online_menus(state.frontend.native_shell_ui)
         && state.frontend.shell_route == crate::app::shell_route::ShellRoute::NetworkSetup;
     let mut pass = begin_shell_pass(encoder, target, "Skirmish Shell");
+    if let Some((background, (buffer, count))) = wide_background.as_ref() {
+        state.renderer.batch_renderer.draw_with_buffer_passthrough(
+            &mut pass,
+            background.batch_texture(),
+            buffer,
+            *count,
+        );
+    }
     state.renderer.batch_renderer.draw_chrome(
         &mut pass,
         &atlas.texture,
@@ -986,18 +1185,16 @@ fn render_skirmish_shell_with_atlas(
             *count,
         );
     }
-    draw_scissored_text(
+    let target = state.renderer.render_size(&state.frontend.screen);
+    crate::render::shell_text::draw_clipped(
         &mut pass,
-        &state.renderer,
+        &state.renderer.batch_renderer,
+        state.renderer.bit_font.atlas(),
         &shell_draws,
         &scissored_text_buffers,
+        target,
     );
-    pass.set_scissor_rect(
-        0,
-        0,
-        state.renderer.render_width(&state.frontend.screen),
-        state.renderer.render_height(&state.frontend.screen),
-    );
+    pass.set_scissor_rect(0, 0, target.0, target.1);
     if let Some((buffer, count)) = dropdown_buffer.as_ref() {
         state.renderer.batch_renderer.draw_chrome(
             &mut pass,
@@ -1007,19 +1204,16 @@ fn render_skirmish_shell_with_atlas(
             smooth_art,
         );
     }
-    draw_scissored_text(
+    crate::render::shell_text::draw_clipped(
         &mut pass,
-        &state.renderer,
+        &state.renderer.batch_renderer,
+        state.renderer.bit_font.atlas(),
         &dropdown_text_draws,
         &dropdown_text_buffers,
+        target,
     );
     // Reset scissor to full render so any subsequent draws / passes aren't clipped.
-    pass.set_scissor_rect(
-        0,
-        0,
-        state.renderer.render_width(&state.frontend.screen),
-        state.renderer.render_height(&state.frontend.screen),
-    );
+    pass.set_scissor_rect(0, 0, target.0, target.1);
     if let Some(buffers) = zoom_buffers.as_ref() {
         draw_zoom(
             &mut pass,
@@ -1039,32 +1233,6 @@ fn render_skirmish_shell_with_atlas(
     drop(pass);
 
     Ok(action)
-}
-
-/// Each draw under its own scissor; the caller resets the scissor after.
-fn draw_scissored_text<'a>(
-    pass: &mut wgpu::RenderPass<'a>,
-    renderer: &'a RendererState,
-    draws: &[ShellTextDraw],
-    buffers: &'a [Option<(wgpu::Buffer, u32)>],
-) {
-    for (draw, buf) in draws.iter().zip(buffers) {
-        let Some((buffer, count)) = buf.as_ref() else {
-            continue;
-        };
-        pass.set_scissor_rect(
-            draw.scissor.x,
-            draw.scissor.y,
-            draw.scissor.w,
-            draw.scissor.h,
-        );
-        renderer.batch_renderer.draw_with_buffer_passthrough(
-            pass,
-            renderer.bit_font.atlas(),
-            buffer,
-            *count,
-        );
-    }
 }
 
 fn clear_shell_target(encoder: &mut wgpu::CommandEncoder, target: ShellRenderTarget<'_>) {

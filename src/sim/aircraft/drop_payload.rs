@@ -400,7 +400,7 @@ pub(crate) fn spawn_parachuted(
         true,
         rules,
     );
-    sim.apply_stop_follow_ups(rules, effects);
+    sim.apply_call_follow_ups(rules, effects);
     if let Err(cause) = answer {
         log::debug!("paradrop passenger {passenger} Do_Action: {cause}");
     }
@@ -417,7 +417,7 @@ pub(crate) fn spawn_parachuted(
 ///   MovementZone, -1, 1) (`0x005F599C..0x005F5A2D`);
 /// - Unlimbo (vt+0xD8) at the coordinate facing south, then SetLocation
 ///   (vt+0x1B4), which the falling Z keeps ([`begin_parachute_descent`]);
-/// - the canopy ([`Simulation::attach_parachute_anim`]).
+/// - the canopy ([`crate::sim::movement::parachute_descent::attach_parachute_anim`]).
 ///
 /// A passenger refused over a bridge cell thus boards again with OnBridge
 /// set. Its next drop, over ground too, falls to the deck's height (GetHeight
@@ -1268,7 +1268,31 @@ mod tests {
 
         let max_fall_rate = rules.general.parachute_max_fall_rate;
         let mut frames = 0;
-        while !sim.advance_fall(passenger, max_fall_rate, &rules, &mut effects) {
+        while !crate::sim::movement::parachute_descent::advance_fall(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.houses,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            sim.bridge_state.as_ref(),
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            passenger,
+            max_fall_rate,
+            &rules,
+            &mut effects,
+        ) {
             frames += 1;
             assert!(frames < 10_000, "the fall ends");
         }

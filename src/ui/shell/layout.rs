@@ -129,6 +129,19 @@ impl RectTable {
     pub fn iter(&self) -> impl Iterator<Item = (u16, RectPx)> + '_ {
         self.0.iter().copied()
     }
+
+    /// The controls each where `place` puts its rect.
+    pub fn placed(&self, place: impl Fn(RectPx) -> RectPx) -> Self {
+        self.iter().map(|(id, rect)| (id, place(rect))).collect()
+    }
+
+    /// VERA: one ground behind all the controls on a wide page at `scale`;
+    /// none without any.
+    pub fn wide_ground(&self, scale: geom::ShellScale) -> Option<RectPx> {
+        let pad = (8.0 * scale.factor()).round() as i32;
+        let ground = RectPx::around(self.0.iter().map(|&(_, rect)| rect))?;
+        Some(ground.outset(pad))
+    }
 }
 
 impl FromIterator<(u16, RectPx)> for RectTable {

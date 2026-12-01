@@ -175,6 +175,33 @@ fn collect_sidebar_cameos(
     rendered
 }
 
+/// One cameo as RGBA pixels `(width, height, rgba)`, cropped as the atlas
+/// keeps it: a TechnoType's by its id, or a SuperWeaponType's by its section.
+/// The browser touch HUD draws its production cards with them.
+#[cfg_attr(
+    not(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    )),
+    expect(dead_code, reason = "only the touch HUD reads it")
+)]
+pub(crate) fn cameo_picture(
+    key: &str,
+    asset_manager: &AssetManager,
+    rules: &RuleSet,
+    palette: &Palette,
+) -> Option<(u32, u32, Vec<u8>)> {
+    let cameo = match rules
+        .super_weapons
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(key))
+    {
+        Some((_, sw)) => render_superweapon_cameo(sw, asset_manager, palette, rules),
+        None => render_cameo(key, asset_manager, rules, palette),
+    }?;
+    Some((cameo.width, cameo.height, cameo.rgba))
+}
+
 /// Export a side-by-side palette comparison sheet for a few cameos.
 ///
 /// This is an empirical debugging tool: when sidebar art looks washed out, a

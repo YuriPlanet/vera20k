@@ -181,7 +181,7 @@ fn obstructed_target_beyond_close_enough_redirects_only_when_the_nearby_cell_is_
 
 #[test]
 fn near_failure_returns_before_the_null_setter_and_guard_queue() {
-    let (mut sim, rules, registry) = fixture();
+    let (mut sim, rules, _) = fixture();
     human_house(&mut sim);
     let id = engineer_at(&mut sim, &rules, (10, 10));
     order_walk(&mut sim, &rules, id, (11, 10));
@@ -191,7 +191,6 @@ fn near_failure_returns_before_the_null_setter_and_guard_queue() {
         id,
         DriveCoord::cell(11, 10, 0),
         &rules,
-        Some(&registry),
         &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();

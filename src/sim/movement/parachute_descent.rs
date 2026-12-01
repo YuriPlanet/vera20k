@@ -2,7 +2,7 @@
 //!
 //! As in gamemd, a falling object's height is its Location Z
 //! (`position.exact_z_leptons`). `ObjectClass::AI`'s falling block moves it
-//! ([`Simulation::advance_fall`](crate::sim::world::Simulation::advance_fall)):
+//! ([`advance_fall`](crate::sim::world::Simulation::advance_fall)):
 //! - each frame the Z moves by the FallRate: `Location.Z = GetZ() + FallRate`
 //! - an attached Anim's retained Object+84 flag selects integer DEC, capped
 //!   by `Rules.ParachuteMaxFallRate` (default `-3`); a new Object starts at 0
@@ -25,29 +25,40 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::anim_class::set_anim_owner_object;
 use crate::sim::anim_class::spawn_anim_at_world;
+use crate::sim::bridge_state::BridgeRuntimeState;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::LightingSources;
 use crate::sim::light_sources::retain_anim_cell_light;
+use crate::sim::movement::ground_pose::set_object_height;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::entity_display_layer;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::mark_entity_put_leaving_discovery;
 use crate::sim::world::lifecycle::unmark_entity_remove;
 
 /// Begin parachute descent for an entity at world Z `drop_z` (leptons).
@@ -104,7 +115,31 @@ impl crate::sim::world::Simulation {
             id,
             rules,
         );
-        let landed = self.advance_fall(id, rules.general.parachute_max_fall_rate, rules, effects);
+        let landed = advance_fall(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.building_upgrade_art_names,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.houses,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &mut self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            self.bridge_state.as_ref(),
+            &mut self.overlay_grid,
+            &mut self.smudge_grid,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            id,
+            rules.general.parachute_max_fall_rate,
+            rules,
+            effects,
+        );
         let mut changed = false;
         if landed {
             changed =
@@ -522,6 +557,7 @@ impl crate::sim::world::Simulation {
     ///   the rate unless that callback put the object in Limbo (5F3FA4).
     ///
     /// Native rate controls are executed in drop_as_bomb.json.
+    #[cfg(test)]
     pub(crate) fn advance_fall(
         &mut self,
         stable_id: u64,
@@ -529,70 +565,187 @@ impl crate::sim::world::Simulation {
         rules: &crate::rules::ruleset::RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(entity) = self.substrate.entities.get(stable_id) else {
-            return false;
-        };
-        let Some(rate) = entity.is_falling_down().then(|| entity.fall_rate()) else {
-            return false;
-        };
-        let z = crate::sim::movement::ground_pose::object_world_z_leptons(
-            entity,
-            self.resolved_terrain.as_ref(),
+        advance_fall(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.building_upgrade_art_names,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.houses,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &mut self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            self.bridge_state.as_ref(),
+            &mut self.overlay_grid,
+            &mut self.smudge_grid,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            stable_id,
+            max_fall_rate,
+            rules,
+            effects,
         )
-        .wrapping_add(rate);
-        let marked = entity.lifecycle.cell_marked();
-        let mut context = crate::sim::world::UninitContext::new(rules).with_effects(effects);
-        if marked {
-            unmark_entity_remove(
-                self.playfield_bounds(),
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &mut self.lifecycle_test_events,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &mut self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                self.bridge_state.as_ref(),
-                &mut self.overlay_grid,
-                stable_id,
-                context.reborrow(),
+    }
+}
+
+/// `ObjectClass::AI`'s falling block (`0x005F3F11..0x005F3FFA`) for one
+/// object. Answers whether the fall grounded this frame.
+///
+/// - `Location.Z = GetZ() + FallRate` (`0x005F3F2C..0x005F3F60`). On the
+///   first frame the FallRate is 0, so the object hangs for a frame.
+/// - A marked object leaves its cell through its own Mark (`vt+0x124` at
+///   `0x005F3F46`) before that write and marks again after it
+///   (`0x005F3F58`). A paratrooper's layer is Ground at any height (Foot
+///   `vt+0x78` = `0x004DB7E0` asks the locomotor; Walk's `0x0075C7E0`
+///   returns Ground), so every fall frame prepends it to its cell's list
+///   again and recalculates the cell.
+/// - GetHeight at most 0 (`0x005F3F6A`) grounds it: SetHeight(0)
+///   (`0x005F3F7A`) puts it on the ground or deck, and the falling byte
+///   clears (`0x005F3F86`).
+/// - An airborne object updates its retained rate here. On landing,
+///   `object_ai_fall` first runs PerCell and canopy wind-down, then updates
+///   the rate unless that callback put the object in Limbo (5F3FA4).
+///
+/// Native rate controls are executed in drop_as_bomb.json.
+pub(crate) fn advance_fall(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    session: &ScenarioSession,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &mut Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &mut StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    bridge_state: Option<&BridgeRuntimeState>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    stable_id: u64,
+    max_fall_rate: i32,
+    rules: &crate::rules::ruleset::RuleSet,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let Some(entity) = substrate.entities.get(stable_id) else {
+        return false;
+    };
+    let Some(rate) = entity.is_falling_down().then(|| entity.fall_rate()) else {
+        return false;
+    };
+    let z = crate::sim::movement::ground_pose::object_world_z_leptons(
+        entity,
+        resolved_terrain.as_ref(),
+    )
+    .wrapping_add(rate);
+    let marked = entity.lifecycle.cell_marked();
+    let mut context = crate::sim::world::UninitContext::new(rules).with_effects(effects);
+    if marked {
+        unmark_entity_remove(
+            playfield_bounds,
+            &mut *substrate,
+            interner,
+            session,
+            &mut *lifecycle_test_events,
+            &mut *zone_grid_slot,
+            &mut *path_grid_slot,
+            &mut *structure_navigation_cells,
+            &mut *resolved_terrain,
+            bridge_state,
+            &mut *overlay_grid,
+            stable_id,
+            context.reborrow(),
+        );
+    }
+    if let Some(entity) = substrate.entities.get_mut(stable_id) {
+        entity.position.put_z(z);
+    }
+    if marked {
+        mark_entity_put_leaving_discovery(
+            playfield_bounds,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            session,
+            fog,
+            lifecycle_test_events,
+            houses,
+            zone_grid_slot,
+            path_grid_slot,
+            structure_navigation_cells,
+            resolved_terrain,
+            bridge_state,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            triggers,
+            stable_id,
+            context,
+        );
+    }
+    let terrain = resolved_terrain.as_ref();
+    let Some(entity) = substrate.entities.get_mut(stable_id) else {
+        return false;
+    };
+    if crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 0 {
+        if !entity.lifecycle.in_limbo() {
+            entity.advance_fall_rate(
+                max_fall_rate,
+                rules.general.no_parachute_max_fall_rate,
+                interner
+                    .try_resolve(entity.type_ref())
+                    .and_then(|_| interner.object_type(entity.type_ref(), rules)),
+                rules.ares(),
+                rules.ares_form(),
             );
         }
-        if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
-            entity.position.put_z(z);
-        }
-        if marked {
-            self.mark_entity_put(stable_id, context);
-        }
-        let terrain = self.resolved_terrain.as_ref();
-        let Some(entity) = self.substrate.entities.get_mut(stable_id) else {
-            return false;
-        };
-        if crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 0 {
-            if !entity.lifecycle.in_limbo() {
-                entity.advance_fall_rate(
-                    max_fall_rate,
-                    rules.general.no_parachute_max_fall_rate,
-                    self.interner
-                        .try_resolve(entity.type_ref())
-                        .and_then(|_| self.interner.object_type(entity.type_ref(), rules)),
-                    rules.ares(),
-                    rules.ares_form(),
-                );
-            }
-            return false;
-        }
-        // SetHeight(0) (`0x005F3F7A`) runs before the falling byte clears
-        // (`0x005F3F86`). Descent does not displace the locomotor, so there
-        // is no piggyback to unwind here.
-        self.set_object_height(stable_id, 0, rules, effects);
-        let Some(entity) = self.substrate.entities.get_mut(stable_id) else {
-            return true;
-        };
-        entity.finish_fall();
-        true
+        return false;
     }
+    // SetHeight(0) (`0x005F3F7A`) runs before the falling byte clears
+    // (`0x005F3F86`). Descent does not displace the locomotor, so there
+    // is no piggyback to unwind here.
+    set_object_height(
+        playfield_bounds,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        session,
+        fog,
+        lifecycle_test_events,
+        houses,
+        zone_grid_slot,
+        path_grid_slot,
+        structure_navigation_cells,
+        resolved_terrain,
+        bridge_state,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        triggers,
+        stable_id,
+        0,
+        rules,
+        effects,
+    );
+    let Some(entity) = substrate.entities.get_mut(stable_id) else {
+        return true;
+    };
+    entity.finish_fall();
+    true
 }
 
 #[cfg(all(test, tests_sim_movement))]

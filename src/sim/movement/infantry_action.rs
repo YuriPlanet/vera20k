@@ -42,7 +42,11 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::foot_path::foot_can_reach_navigation_cell;
+use crate::sim::movement::ground_pose::set_object_height;
+use crate::sim::movement::ground_pose::set_object_z;
 use crate::sim::movement::walk_path::infantry_stop_driver;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
@@ -53,6 +57,8 @@ use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
@@ -276,7 +282,7 @@ impl Simulation {
             false,
             rules,
         );
-        self.apply_stop_follow_ups(rules, effects);
+        self.apply_call_follow_ups(rules, effects);
         if let Err(cause) = answer {
             log::debug!("infantry {id} PlayIdleAnim: {cause}");
         }
@@ -894,7 +900,7 @@ impl Simulation {
                 false,
                 rules,
             );
-            self.apply_stop_follow_ups(rules, effects);
+            self.apply_call_follow_ups(rules, effects);
             answer?;
         }
         // InfantryClass::AI @0x0051BAB0, retail gamemd.exe instructions:
@@ -1045,7 +1051,7 @@ impl Simulation {
                         true,
                         rules,
                     );
-                    self.apply_stop_follow_ups(rules, effects);
+                    self.apply_call_follow_ups(rules, effects);
                     if let Err(cause) = answer {
                         log::debug!("infantry {id} Struggle completion: {cause}");
                     }
@@ -1080,7 +1086,7 @@ impl Simulation {
                         true,
                         rules,
                     );
-                    self.apply_stop_follow_ups(rules, effects);
+                    self.apply_call_follow_ups(rules, effects);
                     if let Err(cause) = answer {
                         log::debug!("infantry {id} AirDeathFalling: {cause}");
                     }
@@ -1143,7 +1149,7 @@ impl Simulation {
                         action,
                         rules,
                     );
-                    self.apply_stop_follow_ups(rules, effects);
+                    self.apply_call_follow_ups(rules, effects);
                     false
                 }
                 DO_DEPLOY | 31 => {
@@ -1224,7 +1230,7 @@ impl Simulation {
                         true,
                         rules,
                     );
-                    self.apply_stop_follow_ups(rules, effects);
+                    self.apply_call_follow_ups(rules, effects);
                     if let Err(cause) = answer {
                         log::debug!("infantry {id} Shovel completion: {cause}");
                     }
@@ -1271,7 +1277,7 @@ impl Simulation {
                 true,
                 rules,
             );
-            self.apply_stop_follow_ups(rules, effects);
+            self.apply_call_follow_ups(rules, effects);
             if let Err(cause) = answer {
                 log::debug!("infantry {id} Paradrop completion: {cause}");
             }
@@ -1392,14 +1398,58 @@ impl Simulation {
         if let Some(z) = deck_z {
             // SetHeight at 0x00522B7D uses a relative lift. A fixed deck is
             // absolute and an ordinary crash may still have OnBridge clear.
-            self.set_object_z(id, z, rules, Some(rules.overlay_registry()));
+            set_object_z(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                id,
+                z,
+                rules,
+                Some(rules.overlay_registry()),
+            );
         } else {
             let height = if high_bridge {
                 crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS
             } else {
                 0
             };
-            self.set_object_height(id, height, rules, effects);
+            set_object_height(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.building_upgrade_art_names,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &mut self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                self.bridge_state.as_ref(),
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                id,
+                height,
+                rules,
+                effects,
+            );
         }
         let answer = infantry_do_action(
             self.playfield_bounds(),
@@ -1429,142 +1479,155 @@ impl Simulation {
             true,
             rules,
         );
-        self.apply_stop_follow_ups(rules, effects);
+        self.apply_call_follow_ups(rules, effects);
         if let Err(cause) = answer {
             log::debug!("infantry {id} AirDeathFinish: {cause}");
         }
     }
+}
 
-    /// `InfantryClass::Movement_Actions`' recovery (`0x00520FAF..0x00521144`),
-    /// after the stopped Move prefix. An infantryman whose NavCom (`+0x5A4`)
-    /// lies in a zone he cannot reach drops it with Assign_Destination(NULL,
-    /// 1) (vt+0x480). The NavCom's cell comes from its vt+0x4C coordinate for
-    /// him. The test is `MapClass::Can_Reach_Zone @ 0x0056D100` from his
-    /// navigation cell ([`Self::foot_can_reach_navigation_cell`]).
-    ///
-    /// He keeps the NavCom when:
-    /// - his failed-path byte (`+0x6DC`) is set and his Can_Enter_Cell
-    ///   (`0x0051BF90`) answers 7 for the cell of his navigation coordinate
-    ///   (vt+0x1C4 `0x005F6A10`), with no direction, level or source cell;
-    /// - his locomotor is moving (ILocomotion `+0x10`);
-    /// - he is tethered (`+0x418`);
-    /// - he is outside the playfield (`+0x3D5`);
-    /// - his type has `Infiltrate=` (`+0xEBE`);
-    /// - his Get_Mission is Enter.
-    ///
-    /// The arm reads in that order and draws no RNG.
-    fn infantry_drop_unreachable_nav_com(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return Ok(());
-        };
-        let Some(nav_com) = actor.navigation.nav_com() else {
-            return Ok(());
-        };
-        let destination = super::navcom::nav_target_coordinate(
-            nav_com,
-            Some(id),
-            &self.substrate.entities,
-            &self.substrate.voxel_anims,
-            &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
-            Some((rules, &self.interner)),
+/// `InfantryClass::Movement_Actions`' recovery (`0x00520FAF..0x00521144`),
+/// after the stopped Move prefix. An infantryman whose NavCom (`+0x5A4`)
+/// lies in a zone he cannot reach drops it with Assign_Destination(NULL,
+/// 1) (vt+0x480). The NavCom's cell comes from its vt+0x4C coordinate for
+/// him. The test is `MapClass::Can_Reach_Zone @ 0x0056D100` from his
+/// navigation cell ([`Self::foot_can_reach_navigation_cell`]).
+///
+/// He keeps the NavCom when:
+/// - his failed-path byte (`+0x6DC`) is set and his Can_Enter_Cell
+///   (`0x0051BF90`) answers 7 for the cell of his navigation coordinate
+///   (vt+0x1C4 `0x005F6A10`), with no direction, level or source cell;
+/// - his locomotor is moving (ILocomotion `+0x10`);
+/// - he is tethered (`+0x418`);
+/// - he is outside the playfield (`+0x3D5`);
+/// - his type has `Infiltrate=` (`+0xEBE`);
+/// - his Get_Mission is Enter.
+///
+/// The arm reads in that order and draws no RNG. The setter is its last
+/// act: left for the caller ([`crate::sim::world::CallFollowUp::NullDestination`]),
+/// which makes it right after this returns.
+fn infantry_drop_unreachable_nav_com(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    id: u64,
+    rules: &RuleSet,
+) -> Result<(), String> {
+    let Some(actor) = entities.get(id) else {
+        return Ok(());
+    };
+    let Some(nav_com) = actor.navigation.nav_com() else {
+        return Ok(());
+    };
+    let destination = super::navcom::nav_target_coordinate(
+        nav_com,
+        Some(id),
+        entities,
+        voxel_anims,
+        terrain_objects,
+        resolved_terrain,
+        Some((rules, interner)),
+    )?;
+    if actor
+        .infantry
+        .as_ref()
+        .is_some_and(|infantry| infantry.cell_entry_blocked())
+    {
+        let terrain = resolved_terrain.ok_or("the recovery requires map cells")?;
+        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+        let here = super::foot_path::coord_cell(foot_navigation_coordinate(
+            entities,
+            resolved_terrain,
+            id,
+        )?);
+        let answer = infantry_can_enter(
+            playfield_bounds,
+            object_placement_scope_depth,
+            occupancy,
+            raw_occupation,
+            entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            fog,
+            alliances,
+            teams,
+            houses,
+            resolved_terrain,
+            overlays,
+            ares_firestorm,
+            id,
+            cells.lookup(here),
+            super::infantry_entry::InfantryEntryArgs {
+                direction: -1,
+                height: -1,
+                previous_cell: None,
+            },
+            rules,
         )?;
-        if actor
-            .infantry
-            .as_ref()
-            .is_some_and(|infantry| infantry.cell_entry_blocked())
-        {
-            let terrain = self
-                .resolved_terrain
-                .as_ref()
-                .ok_or("the recovery requires map cells")?;
-            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-            let here = super::foot_path::coord_cell(foot_navigation_coordinate(
-                &self.substrate.entities,
-                self.resolved_terrain.as_ref(),
-                id,
-            )?);
-            let answer = infantry_can_enter(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &self.substrate.occupancy,
-                &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
-                &self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &self.fog,
-                &self.house_alliances,
-                &self.team_script_vm,
-                &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                id,
-                cells.lookup(here),
-                super::infantry_entry::InfantryEntryArgs {
-                    direction: -1,
-                    height: -1,
-                    previous_cell: None,
-                },
-                rules,
-            )?;
-            if answer == super::infantry_entry::InfantryEntryClass::Impassable7 {
-                return Ok(());
-            }
-        }
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("the recovery's infantryman disappeared")?;
-        if super::motion_query::is_moving(actor) != Some(false)
-            || actor.seldom.tether.partner().is_some()
-            || !actor.in_playfield()
-            || foot_can_reach_navigation_cell(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                &self.substrate.entities,
-                &self.interner,
-                &self.session,
-                &self.team_script_vm,
-                self.zone_grid.as_ref(),
-                self.resolved_terrain.as_ref(),
-                id,
-                destination,
-                rules,
-            )?
-        {
+        if answer == super::infantry_entry::InfantryEntryClass::Impassable7 {
             return Ok(());
         }
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("the recovery's infantryman disappeared")?;
-        if self
-            .interner
-            .object_type_in_category(
-                actor.type_ref(),
-                crate::rules::object_type::ObjectCategory::Infantry,
-                rules,
-            )
-            .is_some_and(|object| object.infiltrate)
-            || actor.mission.effective().known() == Some(crate::sim::mission::MissionType::Enter)
-        {
-            return Ok(());
-        }
-        self.assign_null_destination(id, rules, registry, effects);
-        Ok(())
     }
+    let actor = entities
+        .get(id)
+        .ok_or("the recovery's infantryman disappeared")?;
+    if super::motion_query::is_moving(actor) != Some(false)
+        || actor.seldom.tether.partner().is_some()
+        || !actor.in_playfield()
+        || foot_can_reach_navigation_cell(
+            playfield_bounds,
+            playfield_size_height,
+            entities,
+            interner,
+            session,
+            teams,
+            zone_grid,
+            resolved_terrain,
+            id,
+            destination,
+            rules,
+        )?
+    {
+        return Ok(());
+    }
+    let actor = entities
+        .get(id)
+        .ok_or("the recovery's infantryman disappeared")?;
+    if interner
+        .object_type_in_category(
+            actor.type_ref(),
+            crate::rules::object_type::ObjectCategory::Infantry,
+            rules,
+        )
+        .is_some_and(|object| object.infiltrate)
+        || actor.mission.effective().known() == Some(crate::sim::mission::MissionType::Enter)
+    {
+        return Ok(());
+    }
+    call_follow_ups.null_destination(id);
+    Ok(())
+}
 
+impl Simulation {
     /// The locomotion action tail of `0x00520F40` (`0x00521144..0x0052130F`),
     /// which `InfantryClass::AI` runs after the sequencer (`0x0051BF7B`), for
     /// an infantryman whose Doing owns its sequence.
@@ -1630,9 +1693,33 @@ impl Simulation {
                 self.infantry_enter_idle_mode(id, rules, registry, effects);
             }
         }
-        if let Err(cause) = self.infantry_drop_unreachable_nav_com(id, rules, registry, effects) {
+        if let Err(cause) = infantry_drop_unreachable_nav_com(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            id,
+            rules,
+        ) {
             log::debug!("Infantry {id} unreachable NavCom recovery: {cause}");
         }
+        self.apply_call_follow_ups(rules, effects);
         let Some(actor) = self.substrate.entities.get(id) else {
             return;
         };
@@ -1707,7 +1794,7 @@ impl Simulation {
             false,
             rules,
         );
-        self.apply_stop_follow_ups(rules, effects);
+        self.apply_call_follow_ups(rules, effects);
         if let Err(cause) = answer {
             log::debug!("infantry {id} locomotion action: {cause}");
         }
@@ -1775,7 +1862,7 @@ impl Simulation {
             false,
             rules,
         );
-        self.apply_stop_follow_ups(rules, &mut effects);
+        self.apply_call_follow_ups(rules, &mut effects);
         if let Err(cause) = answer {
             log::debug!("infantry {id} target change action: {cause}");
         }

@@ -79,14 +79,21 @@ fn modern_game_help(
 ) -> Option<String> {
     let (summary, capacity, campaign) = if row.watch {
         let watch = lobby.matches.get(row.record)?;
-        (
-            watch.summary.as_ref(),
+        let capacity = if watch.watchable {
             crate::i18n::tr_fill(
                 "VERA:LobbyWatchCapacity",
                 &[("count", &watch.watchers), ("max", &watch.max_watchers)],
-            ),
-            None,
-        )
+            )
+        } else if watch.waitable() && lobby.visit.is_none() {
+            crate::i18n::tr(if lobby.waits_for(&watch.room_id) {
+                "VERA:LobbyJoinsNext"
+            } else {
+                "VERA:LobbyJoinNext"
+            })
+        } else {
+            crate::i18n::tr("VERA:LobbyNotWatchable")
+        };
+        (watch.summary.as_ref(), capacity, None)
     } else {
         let room = lobby.games.get(row.record)?;
         let campaign = cooperative_campaign(runtime, room)

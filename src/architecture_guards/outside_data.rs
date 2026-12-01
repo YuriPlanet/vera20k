@@ -471,8 +471,8 @@ const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
     (
         "net/live_commands/sequenced.rs",
         "expect",
-        5,
-        "the received time is set at the top of the same assembly step; `new` seats the local source in the roster; a desync names sources the assembler checked to be seated",
+        2,
+        "`new` seats the local source in the roster; a desync names sources the assembler checked to be seated",
     ),
     (
         "net/live_commands/sequenced.rs",

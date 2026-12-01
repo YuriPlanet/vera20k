@@ -79,6 +79,11 @@ pub(crate) use dev_tools::{
     toggle_debug_pause, toggle_foot_path_overlay, toggle_heightmap_overlay,
     toggle_pathgrid_overlay,
 };
+#[cfg(any(
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) use hotkey_dispatch::{dispatch_hud_hotkey, dispatch_hud_type_select};
 use hotkey_dispatch::{centre_placement_on_factory, open_pause_menu, press_super_weapon};
 pub(crate) use hotkey_dispatch::{
     dispatch_command_bar, handle_hotkey_pressed, handle_type_select_key_edge,
@@ -532,6 +537,7 @@ pub(crate) fn tactical_mouse(
                 {
                     // As BandBox_LeftUp ends the attack-move mode (`0x00731CF0`).
                     match_state.input.queued_order_mode = OrderMode::Move;
+                    match_state.input.touch_force_fire = false;
                     return;
                 }
                 band_box_left_up(
@@ -668,6 +674,7 @@ pub(crate) fn band_box_left_up(
         click,
     );
     match_state.input.queued_order_mode = OrderMode::Move;
+    match_state.input.touch_force_fire = false;
 }
 
 fn left_up_branches(
@@ -1438,6 +1445,7 @@ fn handle_tactical_right_click(
             true,
         );
         match_state.input.queued_order_mode = OrderMode::Move;
+        match_state.input.touch_force_fire = false;
     } else {
         unselect_all(
             platform,

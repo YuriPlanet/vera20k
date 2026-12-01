@@ -1875,7 +1875,9 @@ const ZOOM_SNAP: f32 = 0.002;
 ///
 /// Stock YR has no world zoom: in a live match the wheel reaches this only
 /// with `[VERA] MouseWheelZoom=` on and the cursor over the battlefield;
-/// otherwise it is the sidebar strip scroll, as in gamemd.
+/// otherwise it is the sidebar strip scroll, as in gamemd. Android's pinch
+/// ([`pinch_zoom`]) reaches it in a battle played with Touch Controls,
+/// whether or not `MouseWheelZoom=` is on.
 pub(crate) fn wheel_zoom(input: &mut MatchInputState, lines: f32) {
     if !lines.is_finite() || lines == 0.0 {
         return;
@@ -1887,6 +1889,13 @@ pub(crate) fn wheel_zoom(input: &mut MatchInputState, lines: f32) {
     }
     let anchor = [input.cursor_x, input.cursor_y];
     ease_zoom_around(input, anchor, target);
+}
+
+/// Android's touch HUD pinch (`[VERA] TouchControls=`, not `MouseWheelZoom=`,
+/// lets it zoom) uses the same limits and anchoring as wheel zoom.
+#[cfg(target_os = "android")]
+pub(crate) fn pinch_zoom(input: &mut MatchInputState, factor: f32) {
+    wheel_zoom(input, factor.log2() * NOTCHES_PER_DOUBLING);
 }
 
 /// Restore the stock tactical scale when the player turns wheel zoom off.

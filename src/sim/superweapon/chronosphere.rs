@@ -55,6 +55,8 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::force_track;
+use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
@@ -566,8 +568,30 @@ fn arm_chrono_warp(
     let [x, y, z] = deck_coords(sim.resolved_terrain.as_ref(), (cx as u16, cy as u16));
     let mut destination = DriveCoord { x, y, z };
     if category == EntityCategory::Unit {
-        sim.locomotor_mark_all_occupation_bits(id, false, rules.ares_form());
-        let _ = sim.force_track(id, -1, destination, rules, overlay_registry, frame_effects);
+        locomotor_mark_all_occupation_bits(
+            &mut sim.substrate,
+            &mut sim.lifecycle_test_events,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            id,
+            false,
+            rules.ares_form(),
+        );
+        let _ = force_track(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            id,
+            -1,
+            destination,
+            rules,
+            overlay_registry,
+        );
+        sim.apply_call_follow_ups(rules, frame_effects);
         Simulation::object_raw_receiver_at(
             &mut sim.substrate,
             &sim.path_grid,
@@ -1115,7 +1139,25 @@ fn ares_chronoport(
             .is_some_and(|building| building.bunker.occupant().is_some())
     {
         // `pBunker->UnloadBunker(); pBunker->EmptyBunker();`
-        crate::sim::docking::bunker_link::release_sell_destroy(sim, id, rules, frame_effects);
+        crate::sim::docking::bunker_link::release_sell_destroy(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &sim.houses,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_tunnels,
+            sim.session.binary_frame(),
+            id,
+            rules,
+        );
+        sim.apply_call_follow_ups(rules, frame_effects);
         crate::sim::docking::bunker_link::release_normal(sim, id, rules, frame_effects);
     }
     if category == EntityCategory::Structure {
@@ -1527,8 +1569,30 @@ fn ares_arm_chrono_warp(
     };
     destination.z =
         super::cell_grid::bridge_adjusted_z(sim.resolved_terrain.as_ref(), cx, cy, destination.z);
-    sim.locomotor_mark_all_occupation_bits(id, false, rules.ares_form());
-    let _ = sim.force_track(id, -1, here, rules, overlay_registry, frame_effects);
+    locomotor_mark_all_occupation_bits(
+        &mut sim.substrate,
+        &mut sim.lifecycle_test_events,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        id,
+        false,
+        rules.ares_form(),
+    );
+    let _ = force_track(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
+        id,
+        -1,
+        here,
+        rules,
+        overlay_registry,
+    );
+    sim.apply_call_follow_ups(rules, frame_effects);
     Simulation::object_raw_receiver_at(
         &mut sim.substrate,
         &sim.path_grid,

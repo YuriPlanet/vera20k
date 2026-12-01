@@ -386,6 +386,24 @@ impl LaunchCountry {
     pub const fn raw_index(self) -> u16 {
         self.0.0
     }
+    /// Draw a playable stock country in the active edition.
+    pub fn draw_stock(rng: &mut SimRng) -> Self {
+        // YR's gamemd draws Random(0, 9) for AI and human Random rows
+        // (0x0069B670, 0x0069B760). RA2's game.exe redraws
+        // Random(0, countries - 1) until the country is Multiplay and not
+        // MultiplayPassive (0x00672940, 0x00672A30). Retail rules.ini lists 13
+        // countries, only 0..=8 playable (9 is passive GDI), and Random(0, 12)
+        // and Random(0, 8) use the same 4-bit mask, so one (0, 8) draw takes
+        // the same draws and gives the same country. RESIDUAL: an RA2 rules.ini
+        // that changes which countries are playable still draws 0..=8.
+        let last = if crate::util::ra2_launch::enabled() {
+            Self::Russia
+        } else {
+            Self::Yuri
+        };
+        Self::from_country_index(rng.next_range_u32_inclusive(0, u32::from(last.raw_index())))
+    }
+
     pub fn from_country_index(index: u32) -> Self {
         Self(crate::rules::ruleset::CountryIdx(
             u16::try_from(index).expect("Country index exceeds canonical registry identity space"),
@@ -499,6 +517,12 @@ pub struct SkirmishLaunchOptions {
     pub tiberium_grows: bool,
     pub multi_engineer: bool,
     pub harvester_truce: bool,
+    /// VERA's No Harvester Auto-Attack ([`GameOptions::no_harvester_auto_attack`]).
+    /// Left out while off, so a room without it sends the options it sent
+    /// before the option; a game or lobby from before it cannot read options
+    /// that carry it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_harvester_auto_attack: bool,
     pub ally_change_allowed: bool,
     /// VERA's room bans. Left out when empty, so a room without bans sends
     /// the same options as before them.
@@ -646,6 +670,7 @@ impl Default for SkirmishLaunchOptions {
             tiberium_grows: defaults.tiberium_grows,
             multi_engineer: defaults.multi_engineer,
             harvester_truce: defaults.harvester_truce,
+            no_harvester_auto_attack: defaults.no_harvester_auto_attack,
             ally_change_allowed: defaults.ally_change_allowed,
             bans: RoomBans::default(),
             teams: None,
@@ -683,6 +708,7 @@ impl SkirmishLaunchOptions {
             tiberium_grows: options.tiberium_grows,
             multi_engineer: options.multi_engineer,
             harvester_truce: options.harvester_truce,
+            no_harvester_auto_attack: options.no_harvester_auto_attack,
             ally_change_allowed: options.ally_change_allowed,
             bans: options.bans,
             teams: None,
@@ -706,6 +732,7 @@ impl SkirmishLaunchOptions {
             tiberium_grows: self.tiberium_grows,
             multi_engineer: self.multi_engineer,
             harvester_truce: self.harvester_truce,
+            no_harvester_auto_attack: self.no_harvester_auto_attack,
             ally_change_allowed: self.ally_change_allowed,
             bans: self.bans,
             starting_credits: self.starting_credits,
@@ -733,7 +760,8 @@ pub struct RoomOptions {
 /// (`Dialog0xC2__DlgProc`, `0x0078F7F0`) handles but YR's skirmish and room
 /// dialogs never show: Tech Level, Bases (`0x00A8B258`), Fog of War
 /// (`0x00A8B31F`), Multi-Engineer (`0x00A8B26C`) and Harvester Truce
-/// (`0x00A8B31D`). VERA's Game Options show them.
+/// (`0x00A8B31D`). VERA's Game Options show them, with VERA's own No
+/// Harvester Auto-Attack beside Harvester Truce.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionOptions {
     pub tech_level: i32,
@@ -741,6 +769,8 @@ pub struct SessionOptions {
     pub fog_of_war: bool,
     pub multi_engineer: bool,
     pub harvester_truce: bool,
+    /// VERA's; no rules key seeds it ([`GameOptions::no_harvester_auto_attack`]).
+    pub no_harvester_auto_attack: bool,
 }
 
 /// C2's Short Game click (`Dialog0xC2__DlgProc`, `0x0078FB8D..0x0078FBB0`):
@@ -792,6 +822,7 @@ impl SkirmishLaunchOptions {
             fog_of_war: self.fog_of_war,
             multi_engineer: self.multi_engineer,
             harvester_truce: self.harvester_truce,
+            no_harvester_auto_attack: self.no_harvester_auto_attack,
         }
     }
 
@@ -801,6 +832,7 @@ impl SkirmishLaunchOptions {
         self.fog_of_war = session.fog_of_war;
         self.multi_engineer = session.multi_engineer;
         self.harvester_truce = session.harvester_truce;
+        self.no_harvester_auto_attack = session.no_harvester_auto_attack;
     }
 }
 
@@ -1538,9 +1570,9 @@ impl SkirmishLaunchSession {
     /// Resolve every slot left on "random country"/"random color" using the
     /// verified ordinary selected-mode Scenario-RNG order:
     /// **all humans first, then all AI slots**, and **within each slot country
-    /// before color**. Each random country is one inclusive `(0, 9)` draw; each
-    /// random color is one inclusive `(0, 7)` draw repeated until it does not
-    /// collide with an already-assigned color (every retry is one more draw).
+    /// before color**. A stock country draw uses the active edition's playable
+    /// range. Each random color is one inclusive `(0, 7)` draw repeated until
+    /// it does not collide with an already-assigned color.
     /// Slots that already hold a concrete value are left untouched and consume
     /// no draw, so the stream only advances for the slots that requested random.
     /// This form lists YR's eight colours only.
@@ -1549,9 +1581,7 @@ impl SkirmishLaunchSession {
     /// never the freshly seeded gameplay cursor.
     #[cfg(any(test, feature = "test-support"))]
     pub fn resolve_shell_random_assignments(&self, rng: &mut SimRng) -> Self {
-        self.resolve_shell_random_assignments_with(rng, |_, rng| {
-            LaunchCountry::from_country_index(rng.next_range_u32_inclusive(0, 9))
-        })
+        self.resolve_shell_random_assignments_with(rng, |_, rng| LaunchCountry::draw_stock(rng))
     }
 
     /// Resolve shell assignments while delegating country selection to the
@@ -2111,6 +2141,26 @@ mod tests {
         player.set_observer(true);
         player.set_observer(false);
         assert_eq!(player.role.native_value(), 0);
+    }
+
+    #[test]
+    fn stock_random_ai_draws_only_from_the_active_edition() {
+        let mut session = random_test_session();
+        session.humans[0].slot.country_random = false;
+        session.opponents.truncate(1);
+        let resolve_country = |ra2| {
+            crate::util::ra2_launch::set_override(ra2);
+            let resolved = session.resolve_shell_random_assignments(&mut SimRng::new(5));
+            crate::util::ra2_launch::clear_override();
+            assert_eq!(resolved.opponents.len(), 1);
+            assert!(!resolved.opponents[0].country_random);
+            resolved.opponents[0].country
+        };
+
+        // Seed 5 draws stock country index 9 in YR. Original RA2 rejects
+        // that index and takes the next eligible draw from the same stream.
+        assert_eq!(resolve_country(true), LaunchCountry::Libya);
+        assert_eq!(resolve_country(false), LaunchCountry::Yuri);
     }
 
     #[test]

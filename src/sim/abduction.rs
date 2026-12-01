@@ -83,7 +83,7 @@ impl Simulation {
         if let Some(entity) = self.substrate.entities.get_mut(target) {
             entity.navigation.stop_moving();
         }
-        self.assign_null_destination(target, rules, registry, context.effects());
+        self.assign_null_destination(target, rules, context.effects());
         let _ = self.assign_target_represented(target, None, rules, context.effects());
         if let Some(entity) = self.substrate.entities.get_mut(target) {
             entity.set_archive_target(None);

@@ -5,7 +5,9 @@
 
 use crate::app::frontend::shell_transition::{ColumnDraw, PanelArt};
 use crate::render::batch::SpriteInstance;
-use crate::render::shell_paint::{push_column_frames, push_panel_art, push_right_panel_column};
+use crate::render::shell_paint::{
+    paint_wide_lower_strip, push_column_frames, push_panel_art, push_right_panel_column,
+};
 pub(super) use crate::render::shell_paint::{
     push_entry, push_entry_fitted, push_entry_grown, push_entry_native, push_entry_sized,
     push_entry_sized_alpha, push_entry_top_clipped, push_entry_wrapped_centered,
@@ -445,6 +447,10 @@ pub(super) fn push_lower_strip_instance(
     atlas: &SkirmishShellChromeAtlas,
     layout: &SkirmishShellLayout,
 ) {
+    if layout.is_wide() {
+        push_wide_lower_strip_instances(out, atlas, layout);
+        return;
+    }
     if let Some(lower_strip) = lower_strip_entry(atlas, layout) {
         push_entry(
             out,
@@ -455,13 +461,33 @@ pub(super) fn push_lower_strip_instance(
     }
 }
 
+/// A wide page's lower strip, across the window up to `layout`'s docked panel.
+pub(super) fn push_wide_lower_strip_instances(
+    out: &mut Vec<SpriteInstance>,
+    atlas: &SkirmishShellChromeAtlas,
+    layout: &SkirmishShellLayout,
+) {
+    let entry = atlas.lower_side_large_lwscrnl;
+    if let Some(height) = entry.map(|entry| lower_strip_rect(layout, entry)) {
+        let strip = RectPx::new(0, height.y, layout.right_panel.top.x, height.h);
+        out.extend(paint_wide_lower_strip(
+            entry,
+            strip,
+            layout.scale,
+            SHELL_LOWER_STRIP_DEPTH,
+        ));
+    }
+}
+
 pub(super) fn push_steady_optional_chrome_instances(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     layout: &SkirmishShellLayout,
     profile: ShellDialogChromeProfile,
 ) {
+    // With the large preview the panel keeps its monitor.
     if profile.draws_top_highlight()
+        && !layout.keeps_monitor()
         && let Some(top_highlight) = atlas.right_panel_top_highlight_sdtp_frame1
     {
         push_entry(
@@ -502,6 +528,16 @@ pub(super) fn push_slide_panel_art(
         PanelArt::Scrt(_) | PanelArt::ScrBackdrop => None,
     };
     let depth = SHELL_LOWER_STRIP_DEPTH - 0.00001;
+    if layout.keeps_monitor() {
+        // The monitor stays, so nothing but the map button moves up there.
+        let map_button: Vec<_> = art
+            .iter()
+            .copied()
+            .filter(|art| matches!(art, PanelArt::MapButton(_)))
+            .collect();
+        push_panel_art(out, layout.right_panel, &map_button, entry, depth);
+        return;
+    }
     push_panel_art(out, layout.right_panel, art, entry, depth);
 }
 

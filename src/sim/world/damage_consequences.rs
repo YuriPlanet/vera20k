@@ -354,6 +354,17 @@ impl DamageConsequences {
         if ordinary {
             Simulation::flush_smudge_dirty(&mut world.smudge_grid, &mut world.dirty_cells);
         }
+        // Every commit tells the frame's end what it changed, as the receipt
+        // tells a caller that threads it: a note's commit has no caller to
+        // read the receipt. The cells themselves are already published:
+        // Mark(REMOVE) recalculates a building's cells (`unmark_entity_remove`)
+        // and each bridge driver publishes its own.
+        if effects.structure_destroyed {
+            world.navigation_requests.structure_left();
+        }
+        if bridge_state_changed {
+            world.navigation_requests.bridge_changed();
+        }
         DamageCommitReceipt {
             area_result: None,
             structure_destroyed: effects.structure_destroyed,

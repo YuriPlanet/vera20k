@@ -224,8 +224,12 @@ pub(crate) const HAS_AUDIO_OUTPUT: bool = !cfg!(all(
     target_os = "unknown"
 ));
 
+/// How often an open Options page reads the playback devices again.
+const AUDIO_OUTPUTS_REFRESH_MS: u64 = 1_000;
+
 /// One playback device the Output Device list offers, as the audio layer
-/// listed it when the page opened (`audio::output_health::list_outputs`).
+/// last listed it (`audio::output_health::list_outputs`): when the page
+/// opened, then once a second while it is open.
 /// VERA's own data: gamemd opens one DirectSound device and offers no choice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AudioOutputChoice {
@@ -996,6 +1000,10 @@ pub(crate) enum LauncherCheckboxId {
     Ra2Mode,
     /// The wheel changes battle view distance.
     MouseWheelZoom,
+    /// Android's battles play with touch buttons in place of the sidebar and
+    /// the command bar, from the next battle (`[VERA] TouchControls=`).
+    #[cfg(target_os = "android")]
+    TouchControls,
     /// Alternative controls: left selects, right commands.
     RightClickOrders,
     /// In Place Beacon mode a left click on the radar places the beacon there.
@@ -1010,6 +1018,9 @@ pub(crate) enum LauncherCheckboxId {
     SmoothSidebar,
     /// The online client's enlarged art draws lightly smoothed.
     SmoothOnlineMenus,
+    /// The main menu, Single Player, Movies & Credits, Skirmish and Options
+    /// fill a wide window.
+    WideMainMenu,
     VSync,
     /// Moving tanks draw between two committed simulation poses.
     RenderInterpolation,
@@ -1244,6 +1255,8 @@ pub(crate) const ROWS: &[Row] = {
         row!(Controls, Checkbox(RightClickOrders), "RightClickOrders"),
         row!(Controls, Checkbox(MinimapBeacons), "MinimapBeacons"),
         row!(Controls, Checkbox(MouseWheelZoom), "MouseWheelZoom"),
+        #[cfg(target_os = "android")]
+        row!(Controls, Checkbox(TouchControls), "TouchControls"),
         row!(Controls, Checkbox(LockCursor), "LockCursor"),
         row!(General, List(Language), "Language"),
         // VERA's HD art switch; Display is full at 640x480.
@@ -1255,6 +1268,7 @@ pub(crate) const ROWS: &[Row] = {
             "RenderInterpolation"
         ),
         row!(General, Checkbox(SmoothOnlineMenus), "SmoothOnlineMenus"),
+        row!(General, Checkbox(WideMainMenu), "WideMainMenu"),
         row!(General, Checkbox(HdMapPreviews), "HdMapPreviews"),
         row!(General, Checkbox(VeraIcon), "VeraIcon"),
         row!(General, Checkbox(SkipIntro), "SkipIntro"),
@@ -1300,6 +1314,8 @@ pub enum Category {
     General,
     LauncherMain,
     Enhancements,
+    /// VERA's Experimental page, beside Enhancements under the main menu's Options.
+    Experimental,
     Extensions,
     /// The in-game menu's first page, which its own Game Controls button
     /// shows ([`GAME_CONTROLS`]). No column button.
@@ -1343,7 +1359,8 @@ impl Category {
             Self::Controls => "VERA:Controls",
             Self::General => "VERA:General",
             Self::LauncherMain => "GUI:OptionsMenu",
-            Self::Enhancements => "VERA:EnhancementsDebug",
+            Self::Enhancements => "VERA:Enhancements",
+            Self::Experimental => "VERA:Experimental",
             Self::Extensions => "VERA:ExtensionsOptions",
             Self::GameControls => "GUI:GameControls",
         }
@@ -1359,7 +1376,8 @@ impl Category {
             Self::Audio => Some("VERA:AudioPageHelp"),
             Self::Controls => Some("VERA:ControlsPageHelp"),
             Self::General => Some("VERA:GeneralPageHelp"),
-            Self::Enhancements => Some("VERA:EnhancementsDebugHelp"),
+            Self::Enhancements => Some("VERA:EnhancementsHelp"),
+            Self::Experimental => Some("VERA:ExperimentalHelp"),
             Self::Extensions => Some("VERA:ExtensionsOptionsHelp"),
             Self::LauncherMain | Self::GameControls => None,
         }
@@ -1471,6 +1489,8 @@ impl Default for LauncherOptionsValues {
             C::RenderInterpolation,
             C::HdMapPreviews,
             C::CommanderFeedback,
+            #[cfg(target_os = "android")]
+            C::TouchControls,
         ] {
             checks[on as usize] = true;
         }
@@ -1570,6 +1590,8 @@ pub(crate) struct OptionsDialogState {
     audio_outputs: Vec<AudioOutputChoice>,
     audio_output_default: Option<AudioOutputChoice>,
     audio_output: String,
+    /// When the app reads the devices again ([`Self::audio_outputs_due`]).
+    audio_outputs_next_ms: u64,
     /// The size this launch opened the window at, which the Esc menu's Set
     /// Window Size button names.
     launch_window_size: (u32, u32),
@@ -1647,6 +1669,7 @@ impl OptionsDialogState {
             audio_outputs: Vec::new(),
             audio_output_default: None,
             audio_output: String::new(),
+            audio_outputs_next_ms: 0,
             launch_window_size: (0, 0),
             game_speed_caption: String::new(),
             game_speed_names: Vec::new(),
@@ -1683,6 +1706,17 @@ impl OptionsDialogState {
         self.audio_outputs = outputs;
         self.audio_output_default = default;
         self.audio_output = saved;
+    }
+
+    /// Whether the app should read the playback devices again, once a second
+    /// while the page is open, so a default changed in the system's sound
+    /// settings, or a device plugged in or out, shows without reopening it.
+    pub(crate) fn audio_outputs_due(&mut self, now_ms: u64) -> bool {
+        if now_ms < self.audio_outputs_next_ms {
+            return false;
+        }
+        self.audio_outputs_next_ms = now_ms.saturating_add(AUDIO_OUTPUTS_REFRESH_MS);
+        true
     }
 
     /// The Output Device list's rows, top to bottom: the system default
@@ -1792,8 +1826,8 @@ impl OptionsDialogState {
 
     /// Make this the in-game menu's dialog: give its Game Speed slider its
     /// caption, the name of each position's speed and where it stands, and
-    /// the Sound button its caption. A position past the slider's end shows
-    /// as its first.
+    /// the Sound button its caption. The slider runs over the positions
+    /// named; a position past its end shows as its first.
     pub(crate) fn set_in_game_controls(
         &mut self,
         speed_caption: String,
@@ -1804,9 +1838,23 @@ impl OptionsDialogState {
         let speed = LauncherTrackbarId::GameSpeed;
         self.game_speed_caption = speed_caption;
         self.game_speed_names = speed_names;
-        self.values[speed] = admitted_initial_position(speed_position.into(), speed.maximum());
+        self.values[speed] =
+            admitted_initial_position(speed_position.into(), self.trackbar_maximum(speed));
         self.in_game_sound_label = sound_label;
         self.in_match = true;
+    }
+
+    /// The slider's last position. VERA: the in-game Game Speed slider ends
+    /// at its last named speed, which under the relay's clock is the lobby's
+    /// (`app::input::in_game_options`).
+    fn trackbar_maximum(&self, id: LauncherTrackbarId) -> u8 {
+        match id {
+            LauncherTrackbarId::GameSpeed if !self.game_speed_names.is_empty() => {
+                u8::try_from(self.game_speed_names.len() - 1)
+                    .map_or(id.maximum(), |last| last.min(id.maximum()))
+            }
+            _ => id.maximum(),
+        }
     }
 
     pub(crate) fn trackbar_position(&self, id: LauncherTrackbarId) -> u8 {
@@ -1820,7 +1868,7 @@ impl OptionsDialogState {
     /// captions and queues preview/cue work only after the integer position
     /// actually changes; the accepted projection remains owned by `0x0055FAA0`.
     fn set_trackbar_position(&mut self, id: LauncherTrackbarId, position: u8) {
-        if position > id.maximum()
+        if position > self.trackbar_maximum(id)
             || !self.trackbar_enabled(id)
             || self.trackbar_position(id) == position
         {
@@ -2217,6 +2265,20 @@ mod tests {
         }
         assert_eq!(state.values, before);
         assert!(state.drain_output().events.is_empty());
+    }
+
+    /// VERA: the in-game Game Speed slider ends at its last named speed,
+    /// which under the relay's clock is the lobby's (relay README "Speed").
+    #[test]
+    fn the_in_game_speed_slider_ends_at_its_last_named_speed() {
+        let mut dialog = state(true);
+        let names = (0..=5).map(|position| position.to_string()).collect();
+        dialog.set_in_game_controls(String::new(), names, 4, String::new());
+        let speed = LauncherTrackbarId::GameSpeed;
+        dialog.set_trackbar_position(speed, 6);
+        assert_eq!(dialog.trackbar_position(speed), 4, "past the lobby's");
+        dialog.set_trackbar_position(speed, 5);
+        assert_eq!(dialog.trackbar_position(speed), 5);
     }
 
     /// The in-game menu greys what a match keeps as it began, and a press

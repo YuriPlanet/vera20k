@@ -21,7 +21,7 @@ use super::renderer_state::RendererState;
 use super::{
     ActiveEventLoop, App, AppState, ApplicationHandler, ControlFlow, GameScreen, GpuContext,
     Instant, KeyCode, KeyEventExtModifierSupplement, MouseButton, MouseScrollDelta, PhysicalKey,
-    PhysicalSize, PlatformState, SfxPlayer, Window, WindowEvent, WindowId,
+    PhysicalSize, PlatformState, SfxPlayer, WindowEvent, WindowId,
 };
 use crate::ui::pause_menu::InGameMenuState;
 use winit::event::{ElementState, KeyEvent};
@@ -245,10 +245,22 @@ impl App {
     ) -> crate::ui::main_menu_dialogs::options::ZoomGeometry {
         use crate::ui::main_menu_dialogs::options::{FrameShape, ZoomGeometry};
         let (width, height) = (gpu.config.width, gpu.config.height);
+        // The touch HUD lays its overlay over the whole window, so
+        // its battlefield fills the window too: never the 4:3 frame's bars.
+        #[cfg(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        ))]
+        let original_shape = profile.original_shape && !crate::app::mobile_hud::active();
+        #[cfg(not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )))]
+        let original_shape = profile.original_shape;
         let (percent, shape) = if platform.capture_client_size.is_some() {
             let zoom = platform.capture_presentation.zoom;
             (zoom.percent(width, height), FrameShape::Window)
-        } else if profile.original_shape {
+        } else if original_shape {
             (profile.zoom.percent(width, height), FrameShape::Original)
         } else {
             (profile.zoom.percent(width, height), FrameShape::Window)
@@ -477,6 +489,7 @@ impl App {
                     &state.match_state,
                     &state.process_assets,
                     &mut state.audio.sfx_player,
+                    state.persistence.options_profile.wide_main_menu,
                     down,
                 );
                 if let Some(step) = step {
@@ -1282,7 +1295,11 @@ impl App {
             ScreenPage::NetworkSetup if !chooser_open => {
                 crate::app::input::multiplayer_setup::wheel(state, lines);
             }
-            ScreenPage::Campaign => Self::campaign_catalog_wheel(&mut state.frontend, lines),
+            // A mission catalog's list. gamemd's list has no wheel case
+            // (`0x00618D40`), so Ares's list does not scroll.
+            ScreenPage::Campaign if state.process_assets.client_campaigns().is_some() => {
+                Self::campaign_catalog_wheel(&mut state.frontend, lines)
+            }
             ScreenPage::Mods => {
                 Self::handle_mods_wheel(&state.renderer.gpu, &mut state.frontend, lines)
             }
@@ -1344,7 +1361,7 @@ impl App {
 
     /// The timers of the page the shell route shows; the next wake.
     fn poll_route_page(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -1354,7 +1371,11 @@ impl App {
             ScreenPage::MovieList | ScreenPage::Mods => {
                 Self::poll_family_list(window, &mut frontend.shell_controller)
             }
-            ScreenPage::Campaign if process_assets.client_campaigns().is_some() => {
+            // A mission catalog's or Ares's list, which shows no emblem.
+            ScreenPage::Campaign
+                if process_assets.client_campaigns().is_some()
+                    || (frontend.campaign.as_ref()).is_some_and(|c| c.menu().list().is_some()) =>
+            {
                 Self::poll_family_list(window, &mut frontend.shell_controller)
             }
             ScreenPage::Campaign => Self::poll_campaign(frontend, process_assets, sfx_player),
@@ -1482,6 +1503,7 @@ impl App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &mut state.process_assets,
+                        &mut state.persistence,
                     );
                 }
                 if let Some(session) = self.hidden_run.as_mut()
@@ -1582,15 +1604,23 @@ fn pan_touch_camera(input: &mut MatchInputState, dx: f32, dy: f32) {
 /// Android: turns the activity's queued pointing-device events into window events.
 #[cfg(target_os = "android")]
 fn pump_android_pointer(app: &mut App, event_loop: &ActiveEventLoop) {
-    let window_id = app.state.as_ref().map(|state| state.platform.window.id())
-        .or_else(|| app.pending_initialization.as_ref().map(|job| job.window_id()));
+    let window_id = app
+        .state
+        .as_ref()
+        .map(|state| state.platform.window.id())
+        .or_else(|| {
+            app.pending_initialization
+                .as_ref()
+                .map(|job| job.window_id())
+        });
     let Some(window_id) = window_id else { return };
     let mut translated = Vec::new();
     for event in crate::app::input::android_mouse::take() {
         let in_game = app.state.as_ref().is_some_and(|state| {
             state.frontend.screen == GameScreen::InGame && !state.match_state.paused()
         });
-        app.android_pointer.translate(event, in_game, &mut translated);
+        app.android_pointer
+            .translate(event, in_game, &mut translated);
         for event in translated.drain(..) {
             app.window_event(event_loop, window_id, event);
         }
@@ -1659,7 +1689,7 @@ impl ApplicationHandler for App {
             }
         };
         let result = Self::initialize(
-            event_loop,
+            super::initialize::WindowHost::Loop(event_loop),
             capture_dimensions,
             self.startup_options,
             self.spawn_request.is_some() || self.replay_request.is_some(),
@@ -1790,7 +1820,8 @@ impl ApplicationHandler for App {
 
         #[cfg(target_os = "android")]
         if let WindowEvent::PanGesture { delta, .. } = &event {
-            if !shell_capture_active && !hidden_run_active
+            if !shell_capture_active
+                && !hidden_run_active
                 && let Some(state) = self.state.as_mut()
                 && state.frontend.screen == GameScreen::InGame
                 && !state.match_state.paused()
@@ -1833,6 +1864,14 @@ impl ApplicationHandler for App {
                 }
                 let in_game = state.frontend.screen == GameScreen::InGame;
                 let scale = state.platform.window.scale_factor();
+                #[cfg(any(
+                    target_os = "android",
+                    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+                ))]
+                if matches!(touch.phase, winit::event::TouchPhase::Started) {
+                    let hud = crate::app::mobile_hud::gestures(state);
+                    state.match_state.input.touch_mapper.set_touch_hud(hud);
+                }
                 let output = state.match_state.input.touch_mapper.translate(
                     touch,
                     Instant::now(),
@@ -1879,9 +1918,63 @@ impl ApplicationHandler for App {
                 {
                     pan_touch_camera(&mut state.match_state.input, dx, dy);
                 }
+                // The browser touch HUD aims a building or a superweapon
+                // with taps and fires from its own button.
+                #[cfg(any(
+                    target_os = "android",
+                    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+                ))]
+                let output = crate::app::mobile_hud::aim_touch(state, output);
+                #[cfg(any(
+                    target_os = "android",
+                    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+                ))]
+                let (held, tapped) = (output.held, output.tapped);
+                #[cfg(target_os = "android")]
+                let pinch = output.pinch;
                 self.dispatching_touch = true;
                 for event in output.events.into_iter().flatten() {
                     self.window_event(event_loop, _id, event);
+                }
+                #[cfg(target_os = "android")]
+                if let Some(factor) = pinch
+                    && let Some(state) = self.state.as_mut()
+                    && crate::app::mobile_hud::gestures(state)
+                    && crate::app::input::camera::cursor_over_battlefield(
+                        &state.platform,
+                        &state.renderer,
+                        &state.frontend.screen,
+                        &state.match_state,
+                        &state.persistence,
+                    )
+                {
+                    crate::app::input::camera::pinch_zoom(&mut state.match_state.input, factor);
+                }
+                // The touch HUD's long press shows what is under the finger
+                // or draws the select box; its taps pair into double taps.
+                #[cfg(any(
+                    target_os = "android",
+                    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+                ))]
+                if (held || tapped)
+                    && let Some(state) = self.state.as_mut()
+                {
+                    if held {
+                        if crate::app::mobile_hud::long_press(state) {
+                            state.match_state.input.touch_mapper.end_held();
+                        } else {
+                            let events = state
+                                .match_state
+                                .input
+                                .touch_mapper
+                                .begin_held_box(touch.device_id);
+                            for event in events.into_iter().flatten() {
+                                self.window_event(event_loop, _id, event);
+                            }
+                        }
+                    } else {
+                        crate::app::mobile_hud::tapped(state);
+                    }
                 }
                 self.dispatching_touch = false;
                 return;
@@ -2002,8 +2095,11 @@ impl ApplicationHandler for App {
                     button,
                     ..
                 } => {
-                    if !crate::app::ui_modules::pointer_button(state, *button, button_state.is_pressed())
-                        && watching
+                    if !crate::app::ui_modules::pointer_button(
+                        state,
+                        *button,
+                        button_state.is_pressed(),
+                    ) && watching
                     {
                         crate::app::match_runtime::watching::mouse(
                             &state.platform,
@@ -2795,11 +2891,22 @@ impl ApplicationHandler for App {
                 },
                 |state| crate::app::shell_wol::login_info::poll(&mut state.frontend),
                 |state| {
-                    crate::app::map_picture::poll(
-                        &state.platform,
-                        &mut state.frontend,
-                        &state.persistence,
-                    )
+                    #[cfg(target_os = "android")]
+                    {
+                        crate::app::map_picture::poll_helper(
+                            &state.platform,
+                            &mut state.frontend,
+                            &state.persistence,
+                        )
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        crate::app::map_picture::poll(
+                            &state.platform,
+                            &mut state.frontend,
+                            &state.persistence,
+                        )
+                    }
                 },
                 |state| {
                     crate::app::mods::poll(

@@ -17,6 +17,7 @@ use crate::app::state::PlatformState;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
+use crate::render::movie_backdrop::{MovieBackdrop, WidePage};
 use crate::render::scaled_copy::ScaledSurface;
 use crate::render::sidebar_chrome::{SidebarChromeAtlas, SidebarChromeEntry};
 use crate::ui::game_screen::GameScreen;
@@ -232,7 +233,7 @@ impl<'a> InGamePaint<'a> {
                 frontend,
                 match_state,
             ),
-            art: background_instances(atlas, shell.layout, shell.width, shell.height),
+            art: background_instances(renderer, frontend, match_state, atlas, &shell),
             controls: Vec::new(),
             texts: Vec::new(),
         }
@@ -444,11 +445,68 @@ fn push_art_scaled(
     });
 }
 
+/// VERA: the player's own picture for the sidebar's side, behind a match's
+/// menus in a window wider than 4:3 ([`FrontendState::wide_menus`]), and
+/// the battlefield it fills. None without one: the side's art shows.
+fn wide_picture<'a>(
+    renderer: &RendererState,
+    frontend: &'a FrontendState,
+    match_state: &MatchState,
+    shell: &InGameShellGeometry,
+) -> Option<(&'a MovieBackdrop, RectPx)> {
+    if !frontend.wide_menus || shell.width * 3 <= shell.height * 4 {
+        return None;
+    }
+    let theme = crate::app::presentation::sidebar_render::current_sidebar_theme(
+        frontend,
+        match_state,
+    );
+    let pictures = &frontend.in_game_pictures;
+    let page = WidePage::in_game(theme);
+    let picture = pictures.own(&renderer.gpu, &renderer.batch_renderer, page)?;
+    Some((picture, shell.layout.with_battlefield_background().background))
+}
+
+/// VERA: the pictures of the match's menus ([`wide_picture`]), from the folder
+/// `[VERA] WideMainMenu=` has as the match starts, with the local side's
+/// read at once: the match's start decodes it, not its first Esc, which
+/// builds the Skirmish shell's art again for the frame it opens in.
+pub(crate) fn prepare_in_game_pictures(
+    renderer: &RendererState,
+    frontend: &mut FrontendState,
+    match_state: &MatchState,
+    settings_dir: Option<&std::path::Path>,
+) {
+    let folder = frontend
+        .wide_menus
+        .then(|| crate::render::movie_backdrop::picture_folder(settings_dir));
+    frontend.in_game_pictures =
+        crate::render::movie_backdrop::PlayerPictures::new(folder.flatten());
+    let theme =
+        crate::app::presentation::sidebar_render::current_sidebar_theme(frontend, match_state);
+    let page = WidePage::in_game(theme);
+    let _ = (frontend.in_game_pictures).own(&renderer.gpu, &renderer.batch_renderer, page);
+}
+
+/// The active-game shell's art; its background only where the compositor
+/// does not draw the player's picture first ([`wide_picture`]).
 pub(super) fn background_instances(
+    renderer: &RendererState,
+    frontend: &FrontendState,
+    match_state: &MatchState,
+    atlas: &SidebarChromeAtlas,
+    shell: &InGameShellGeometry,
+) -> Vec<SpriteInstance> {
+    let pictured = wide_picture(renderer, frontend, match_state, shell).is_some();
+    shell_art_instances(atlas, shell.layout, shell.width, shell.height, pictured)
+}
+
+fn shell_art_instances(
     atlas: &SidebarChromeAtlas,
     layout: InGameShellLayout,
     width: i32,
     height: i32,
+    pictured: bool,
 ) -> Vec<SpriteInstance> {
     let mut out = Vec::new();
     let screen = RectPx::new(0, 0, width, height);
@@ -459,7 +517,7 @@ pub(super) fn background_instances(
     };
     // Original 72F540 order; the background clear is performed by the render
     // pass. The background fills its layout rectangle (`shell_layout`).
-    if let Some(entry) = background {
+    if let Some(entry) = background.filter(|_| !pictured) {
         push_art_scaled(&mut out, entry, layout.background, screen);
     }
     for (part, rect) in [
@@ -574,6 +632,13 @@ pub(super) struct ShellFrameOverlay {
     /// A dialog background from the score art's atlas (`SCRBK` under
     /// BC6), drawn before the parent art.
     pub score_backdrop: Option<SpriteInstance>,
+    /// On VERA's wide BC6, whose own picture shows instead of that
+    /// background, around its place. Without one the background stays, and
+    /// its blurred copy fills the window first.
+    pub wide_score: Option<(WidePage, RectPx)>,
+    /// Whose picture a VERA wide page shows, where, and where the blurred
+    /// shell background goes without one, before the parent art.
+    pub wide_background: Option<(WidePage, [RectPx; 2])>,
     /// Map thumbnail from the shared preview cache, below ordinary controls.
     pub preview: Option<SpriteInstance>,
     pub controls: Vec<SpriteInstance>,
@@ -706,10 +771,60 @@ pub(super) fn render_shell_frame(
         1.0,
         crate::render::batch::DepthAxis::NONE,
     );
-    let backdrop_buffer = overlay
-        .score_backdrop
+    let screen = RectPx::new(0, 0, width as i32, height as i32);
+    let wide_score = overlay.wide_score.and_then(|(page, place)| {
+        let pictures = &control_atlas?.wide_pictures;
+        let depth = super::SHELL_PARENT_BACKGROUND_DEPTH;
+        let picture = pictures.own(gpu, batch, page)?;
+        Some((picture, picture.around_movie(screen, place, depth)))
+    });
+    let score_backdrop = overlay.score_backdrop.filter(|_| wide_score.is_none());
+    let blurred_score = || {
+        overlay.wide_score?;
+        let background = frontend
+            .campaign_score_art
+            .as_ref()?
+            .wide_background
+            .as_ref()?;
+        let quad = background.instance(screen, super::SHELL_PARENT_BACKGROUND_DEPTH);
+        Some((background, vec![quad]))
+    };
+    let wide_score = wide_score.or_else(blurred_score).and_then(|(picture, quads)| {
+        Some((picture, batch.create_instance_buffer(gpu, &quads)?))
+    });
+    let backdrop_buffer = score_backdrop
         .as_ref()
         .and_then(|instance| batch.create_instance_buffer(gpu, &[*instance]));
+    let wide_background = overlay
+        .wide_background
+        .and_then(|(page, [beside_panel, screen])| {
+            let atlas = control_atlas?;
+            let picture = atlas.wide_pictures.get(gpu, batch, page);
+            let blurred = atlas.wide_shell_background.as_ref();
+            picture
+                .map(|picture| (beside_panel, picture))
+                .or(blurred.map(|background| (screen, background)))
+        })
+        .and_then(|(area, background)| {
+            let instance = background.instance(area, super::SHELL_PARENT_BACKGROUND_DEPTH);
+            Some((background, batch.create_instance_buffer(gpu, &[instance])?))
+        });
+    let in_game = (sidebar_frame.as_ref())
+        .and_then(|_| {
+            current_in_game_shell_layout(
+                platform,
+                renderer,
+                frontend,
+                match_state,
+                persistence,
+            )
+        })
+        .and_then(|shell| {
+            let (picture, area) = wide_picture(renderer, frontend, match_state, &shell)?;
+            let quads = picture.framed(area, super::SHELL_PARENT_BACKGROUND_DEPTH);
+            Some((picture, batch.create_instance_buffer(gpu, &quads)?))
+        });
+    let wide_background = in_game.or(wide_score).or(wide_background);
     let background_buffer = batch.create_instance_buffer(gpu, &instances);
     let control_buffer = batch.create_instance_buffer(gpu, &controls);
     let preview_buffer = overlay
@@ -761,6 +876,14 @@ pub(super) fn render_shell_frame(
     // Both targets are at least frame-sized (the presenter's is the
     // window's); the frame is their top-left corner.
     pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
+    if let Some((background, (buffer, count))) = &wide_background {
+        batch.draw_with_buffer_passthrough(
+            &mut pass,
+            background.batch_texture(),
+            buffer,
+            *count,
+        );
+    }
     if let (Some((buffer, count)), Some(art)) =
         (&backdrop_buffer, frontend.campaign_score_art.as_ref())
     {
@@ -791,23 +914,15 @@ pub(super) fn render_shell_frame(
             overlay.smooth_art,
         );
     }
-    for (draw, buffer) in texts.iter().zip(&text_buffers) {
-        if let Some((buffer, count)) = buffer.as_ref().filter(|_| window_raster.is_none()) {
-            let x = draw.scissor.x.min(shell_width);
-            let y = draw.scissor.y.min(shell_height);
-            let w = draw.scissor.w.min(shell_width - x);
-            let h = draw.scissor.h.min(shell_height - y);
-            if w == 0 || h == 0 {
-                continue;
-            }
-            pass.set_scissor_rect(x, y, w, h);
-            batch.draw_with_buffer_passthrough(
-                &mut pass,
-                renderer.bit_font.atlas(),
-                buffer,
-                *count,
-            );
-        }
+    if window_raster.is_none() {
+        crate::render::shell_text::draw_clipped(
+            &mut pass,
+            batch,
+            renderer.bit_font.atlas(),
+            &texts,
+            &text_buffers,
+            (shell_width, shell_height),
+        );
     }
     pass.set_scissor_rect(0, 0, shell_width, shell_height);
     if let (Some((buffer, count)), Some(atlas), None) =
@@ -821,23 +936,15 @@ pub(super) fn render_shell_frame(
             overlay.smooth_art,
         );
     }
-    for (draw, buffer) in overlay.texts.iter().zip(&overlay_text_buffers) {
-        if let Some((buffer, count)) = buffer.as_ref().filter(|_| window_raster.is_none()) {
-            let x = draw.scissor.x.min(shell_width);
-            let y = draw.scissor.y.min(shell_height);
-            let w = draw.scissor.w.min(shell_width - x);
-            let h = draw.scissor.h.min(shell_height - y);
-            if w == 0 || h == 0 {
-                continue;
-            }
-            pass.set_scissor_rect(x, y, w, h);
-            batch.draw_with_buffer_passthrough(
-                &mut pass,
-                renderer.bit_font.atlas(),
-                buffer,
-                *count,
-            );
-        }
+    if window_raster.is_none() {
+        crate::render::shell_text::draw_clipped(
+            &mut pass,
+            batch,
+            renderer.bit_font.atlas(),
+            &overlay.texts,
+            &overlay_text_buffers,
+            (shell_width, shell_height),
+        );
     }
     if let (Some(buffers), Some(atlas)) = (&zoom_buffers, control_atlas) {
         pass.set_scissor_rect(0, 0, shell_width, shell_height);

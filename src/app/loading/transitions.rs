@@ -232,6 +232,15 @@ pub(crate) fn install_world_presentation(
     match_state.match_presentation.bridge_atlas = assets.bridge_atlas;
     match_state.match_presentation.sidebar_cameo_atlas = assets.sidebar_cameo_atlas;
     match_state.match_presentation.sidebar_chrome = assets.sidebar_chrome;
+    // Android's Touch Controls box as the battle begins: the touch overlay,
+    // or the original sidebar and command bar, for the whole battle, so the
+    // layout never changes under the player. The overlay's battlefield fills
+    // the window; the original keeps the Options page's shape.
+    #[cfg(target_os = "android")]
+    {
+        crate::touch_hud::set_enabled(persistence.options_profile.touch_controls);
+        crate::app::App::sync_zoom_pass(platform, renderer, &persistence.options_profile);
+    }
     // The side's layout, the mod's with the player's own over it, sizes the
     // sidebar, and with it the battlefield, from the world's first frame.
     crate::app::presentation::player_layout::install(
@@ -1029,6 +1038,14 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             // after the match builds it again
             // (`App::ensure_main_menu_shell_chrome`).
             state.frontend.main_menu_shell_chrome = None;
+            // VERA: the picture behind the match's menus, which the match
+            // keeps until it retires (`App::retire_finished_scenario`).
+            crate::app::frontend::skirmish_shell_render::prepare_in_game_pictures(
+                &state.renderer,
+                &mut state.frontend,
+                &state.match_state,
+                (state.platform.game_config.as_ref()).map(|config| config.paths.settings_dir()),
+            );
             if !initial_replay_effects.is_empty() {
                 crate::app::match_runtime::sim_tick::apply_trigger_effects(
                     state,

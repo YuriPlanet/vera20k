@@ -1869,12 +1869,13 @@ pub enum Command {
     },
     /// The live GAMESPEED event (native opcode 0x0D, `EventClass::Execute`
     /// type 13 at `0x004C794B`): store the new GameSpeed setting
-    /// (`0x00A8EB60`). Unlike offline `SetGameSpeed` it applies at the
-    /// EventClass tail. Residuals: native stores the dword unclamped, while
-    /// `apply_in_game_speed` refuses values above the Options range (only a
-    /// crafted record carries one), and native's `TXT_PLAYER_CHANGED_SPEED`
-    /// message for a remote sender is not posted. Appended to preserve
-    /// existing serialized variant indices.
+    /// (`0x00A8EB60`), and name a remote sender in `TXT_PLAYER_CHANGED_SPEED`
+    /// (`SimSoundEvent::GameSpeedChanged`). Unlike offline `SetGameSpeed` it
+    /// applies at the EventClass tail. A relay match reads it from the
+    /// relay's Speed entries, not from batches. Residual: native stores the
+    /// dword unclamped, while `apply_in_game_speed` refuses values above the
+    /// Options range (only a crafted record carries one). Appended to
+    /// preserve existing serialized variant indices.
     LiveGameSpeed { speed: u8 },
     /// Toggle one Building's On/Off Line latch (native opcodes 0x01/0x02,
     /// `EventClass::Execute` branches `0x004C6CF0`/`0x004C6D4D` -> GoOnline

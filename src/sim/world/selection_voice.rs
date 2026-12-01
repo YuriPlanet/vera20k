@@ -71,7 +71,7 @@ impl DeployVoiceSuppression {
 impl Simulation {
     /// TechnoSelect6FBFA0 admits VoiceSelect only for House50B6F0 or
     /// HouseType+1A6 (MultiplayPassive), and only while the caller's selection
-    /// voice latch is enabled (6FBFF4..6FC018). Rejection consumes no draw.
+    /// voice latch is enabled (6FBFE9..6FC018). Rejection consumes no draw.
     /// Delegated matches substitute local tactical authority for House50B6F0.
     /// The returned registered sound name is a presentation request; this
     /// operation changes only the existing process Main cursor.
@@ -96,7 +96,7 @@ impl Simulation {
 
 /// TechnoSelect6FBFA0 admits VoiceSelect only for House50B6F0 or
 /// HouseType+1A6 (MultiplayPassive), and only while the caller's selection
-/// voice latch is enabled (6FBFF4..6FC018). Rejection consumes no draw.
+/// voice latch is enabled (6FBFE9..6FC018). Rejection consumes no draw.
 /// Delegated matches substitute local tactical authority for House50B6F0.
 /// The returned registered sound name is a presentation request; this
 /// operation changes only the existing process Main cursor.
