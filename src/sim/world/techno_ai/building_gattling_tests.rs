@@ -437,7 +437,9 @@ fn gattling_attack_matches_the_original() {
         let events = row["events"].as_array().unwrap();
         let (returns, fire_calls) = with_building_fire_stub(None, || {
             with_draws(&mut sim, row, |sim| {
-                let Some((target, weapon)) = attack_prelude(sim, building, &rules) else {
+                let prelude = attack_prelude(sim, building, &rules);
+                sim.apply_call_follow_ups_for_test(&rules);
+                let Some((target, weapon)) = prelude else {
                     return 1;
                 };
                 let asked = events
@@ -504,6 +506,7 @@ fn gattling_attack_matches_the_original() {
             prepare(&mut live, firer, input);
             aim_at(&mut live, firer, victim);
             let (aimed, weapon) = attack_prelude(&mut live, firer, &rules).unwrap();
+            live.apply_call_follow_ups_for_test(&rules);
             attack_arm(
                 &mut live,
                 firer,
@@ -559,6 +562,7 @@ fn building_fire_finishes_before_the_mission_returns() {
     let (mut sim, building, target) = fixture(&rules, "GAT", (8, 5));
     aim_at(&mut sim, building, target);
     let (aimed, weapon) = attack_prelude(&mut sim, building, &rules).unwrap();
+    sim.apply_call_follow_ups_for_test(&rules);
     attack_arm(
         &mut sim,
         building,
@@ -797,12 +801,8 @@ fn gattling_cadence_matches_the_original() {
                     .unwrap();
                 }
                 Some(Event::Override) => {
-                    assert!(sim.override_mission_on_damage_response(
-                        building,
-                        target,
-                        &rules,
-                        &mut crate::sim::world::FrameEffects::default(),
-                    ));
+                    assert!(sim.override_mission_on_damage_response(building, target, &rules,));
+                    sim.apply_call_follow_ups_for_test(&rules);
                 }
                 Some(Event::OutOfRange) => aim_at(&mut sim, building, far),
                 None => {}

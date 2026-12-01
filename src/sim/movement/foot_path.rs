@@ -1590,7 +1590,6 @@ impl Simulation {
         id: u64,
         left_team: bool,
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
         if left_team {
             store_drive_end_permission(&mut self.substrate.entities, id, true);
@@ -1637,8 +1636,23 @@ impl Simulation {
         // `DeployAllowed` deploy reads what those change.
         //4D4149 dispatches the concrete target setter, including an owned
         //Airstrike's cancellation before its TarCom changes.
-        self.assign_target_represented(id, None, rules, frame_effects)
-            .map_err(|_| "retired failed Find_Path actor")?;
+        crate::sim::mission::authority::leave_target_represented(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            id,
+            None,
+            rules,
+            false,
+        )
+        .map_err(|_| "retired failed Find_Path actor")?;
         let human = owner_is_human(&self.session, &self.houses, owner);
         let mission = if human {
             MissionType::Guard
@@ -1685,11 +1699,21 @@ impl Simulation {
                 id,
             )
         {
-            self.assign_destination_represented(
+            crate::sim::mission::authority::leave_destination_represented(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 id,
                 Some(crate::sim::components::NavTargetRef::cell(rx, ry)),
                 rules,
-                frame_effects,
+                false,
             )
             .map_err(|cause| format!("Find_Path failure post: {cause}"))?;
         }

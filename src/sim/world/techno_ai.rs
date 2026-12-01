@@ -1493,6 +1493,7 @@ fn techno_ai_shell(
                 return;
             }
             clear_passive_target_off_mission(sim, id, rules);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
             if !mission_counter_step(sim, id, rules, ctx, outcome) {
                 return;
             }
@@ -1660,6 +1661,7 @@ fn techno_ai_shell(
             // its targets. A building commences a queued mission only at
             // Update's ready checks, never here.
             clear_passive_target_off_mission(sim, id, rules);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
             if !mission_counter_step(sim, id, rules, ctx, outcome) {
                 return;
             }
@@ -1981,6 +1983,7 @@ fn techno_ai_shell(
                 return;
             }
             clear_passive_target_off_mission(sim, id, rules);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
             if !mission_counter_step(sim, id, rules, ctx, outcome) {
                 return;
             }

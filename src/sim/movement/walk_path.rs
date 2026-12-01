@@ -573,7 +573,7 @@ impl Simulation {
                     .path_runtime_mut()
                     .decrement_retries_left();
             } else {
-                let retry = self.finish_exhausted_walk_retry(id, rules, frame_effects);
+                let retry = self.finish_exhausted_walk_retry(id, rules);
                 self.apply_call_follow_ups(rules, frame_effects);
                 retry?;
             }
@@ -626,12 +626,7 @@ impl Simulation {
     ///The two Map56D100 calls share the Foot navigation/bridge-layer query
     ///owner but deliberately bypass+2CC's MZ/Cell0 early exits. No RNG draw.
     ///The optional ScoldSound and unconditional latch clear precede these reads.
-    fn finish_exhausted_walk_retry(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
+    fn finish_exhausted_walk_retry(&mut self, id: u64, rules: &RuleSet) -> Result<(), String> {
         Self::play_foot_path_scold(&self.substrate, &mut self.sound_events, id, rules);
         self.substrate
             .entities
@@ -733,8 +728,23 @@ impl Simulation {
                     rules,
                 )?
             {
-                self.assign_target_represented(id, None, rules, frame_effects)
-                    .map_err(|error| format!("{error:?}"))?;
+                crate::sim::mission::authority::leave_target_represented(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
+                    id,
+                    None,
+                    rules,
+                    false,
+                )
+                .map_err(|error| format!("{error:?}"))?;
             }
         }
         Ok(())

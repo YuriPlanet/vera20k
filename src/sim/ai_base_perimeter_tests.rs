@@ -59,6 +59,7 @@ fn campaign_perimeter(
         Some(rules.overlay_registry()),
         &mut FrameEffects::default(),
     ));
+    sim.apply_call_follow_ups_for_test(&rules);
     sim.session.publish_started();
     Some((sim, rules, owner))
 }

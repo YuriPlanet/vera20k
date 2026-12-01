@@ -1781,6 +1781,7 @@ impl Simulation {
                     context.rules(),
                     context.effects(),
                 );
+                self.apply_call_follow_ups(context.rules(), context.effects());
                 // Then the Magnetron links (`0x00707B64..0x00707BAC`), also
                 // outside the control test.
                 self.locomotor_link_pointer_expired(

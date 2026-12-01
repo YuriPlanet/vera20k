@@ -366,7 +366,9 @@ fn mission_attack_matches_the_original() {
 
         let (returns, fire_calls) = with_building_fire_stub(None, || {
             with_draws(&mut sim, row, |sim| {
-                let Some((target, weapon)) = attack_prelude(sim, building, &rules) else {
+                let prelude = attack_prelude(sim, building, &rules);
+                sim.apply_call_follow_ups_for_test(&rules);
+                let Some((target, weapon)) = prelude else {
                     return 1;
                 };
                 assert_eq!(weapon, 0, "{name}");

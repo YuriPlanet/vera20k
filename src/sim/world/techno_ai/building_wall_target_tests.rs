@@ -280,8 +280,8 @@ fn generic_retaliation_archives_and_overrides_before_wall_target_admission() {
             scene.building,
             scene.target,
             &scene.rules,
-            &mut crate::sim::world::FrameEffects::default(),
         ));
+        scene.sim.apply_call_follow_ups_for_test(&scene.rules);
         let entity = scene.sim.substrate.entities.get(scene.building).unwrap();
         assert_eq!(
             entity.mission.current(),
@@ -316,8 +316,8 @@ fn canonical_restore_rechecks_a_wall_added_after_the_target_was_archived() {
         scene.building,
         scene.target,
         &scene.rules,
-        &mut crate::sim::world::FrameEffects::default(),
     ));
+    scene.sim.apply_call_follow_ups_for_test(&scene.rules);
     scene.wall("Russians", (12, 20));
     assert!(
         scene

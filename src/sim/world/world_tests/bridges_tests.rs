@@ -690,11 +690,8 @@ fn test_structural_bridge_collapse_preserves_dynamic_navigation_and_snapshot() {
         unit.seldom.mega_mission = crate::sim::mission::mega_mission::MegaMission::attack_move(
             Some(crate::sim::combat::TargetKind::Cell(6, 3)),
         );
-        assert!(sim.foot_continue_mega_mission(
-            2,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default(),
-        ));
+        assert!(sim.foot_continue_mega_mission(2, &rules,));
+        sim.apply_call_follow_ups_for_test(&rules);
         let unit = sim.substrate.entities.get(2).unwrap();
         assert_eq!(
             unit.navigation.nav_com(),

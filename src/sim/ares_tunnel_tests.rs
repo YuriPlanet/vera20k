@@ -145,12 +145,8 @@ fn a_unit_ordered_into_a_tunnel_enters_on_arrival() {
         sim.substrate.entities.get(tank).unwrap().pending_entry(),
         Some(tunnel)
     );
-    crate::sim::docking::building_dock::try_pending_entry(
-        &mut sim,
-        &rules,
-        tank,
-        &mut FrameEffects::default(),
-    );
+    crate::sim::docking::building_dock::try_pending_entry(&mut sim, &rules, tank);
+    sim.apply_call_follow_ups_for_test(&rules);
     sim.foot_set_location_marked(
         tank,
         crate::sim::components::DriveCoord {

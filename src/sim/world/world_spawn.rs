@@ -3708,6 +3708,7 @@ impl Simulation {
                 .expect("qualifying deploy owner remains registered")
                 .set_base_center((rx, ry));
             self.refresh_ai_base_after_deploy(owner_id, (rx, ry), rules, registry, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
             // Phobos `[General] GatherWhenMCVDeploy=` skips the native
             // regroup (hook at `0x739920`) while keeping every earlier write.
             let gather = !rules.phobos() || rules.general.gather_when_mcv_deploy;
@@ -3720,7 +3721,8 @@ impl Simulation {
                     vera20k_wasm_ext::DOMAIN_FORCES,
                 )
             {
-                self.move_ground_forces_to_base(owner_id, rules, frame_effects);
+                self.move_ground_forces_to_base(owner_id, rules);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
         }
 

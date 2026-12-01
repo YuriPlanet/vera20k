@@ -865,12 +865,8 @@ impl Simulation {
             // Steam gamemd, TechnoLimbo6F6B98..6F6BA0 clears an
             // OpenTopped hull's own rider targets before HouseRemoved6F6BD1.
             // Cargo, each rider's +82 and Logic membership survive this call.
-            self.open_topped_passengers_take_target(
-                stable_id,
-                None,
-                context.rules(),
-                context.effects(),
-            );
+            self.open_topped_passengers_take_target(stable_id, None, context.rules());
+            self.apply_call_follow_ups(context.rules(), context.effects());
             // 6F6BD1: Removed_From_Game, also only on the first Limbo.
             #[cfg(feature = "phobos")]
             phobos_tracking_before_limbo(

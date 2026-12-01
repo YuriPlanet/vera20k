@@ -263,12 +263,7 @@ pub(crate) fn unit_ai_clear_harvesting(substrate: &mut ObjectSubstrate, id: u64)
 /// warp and queue timing to match native to match retail. Trigger: a Chrono
 /// Miner warping from far off (`ChronoHarvTooFarDistance=50`), or a War
 /// Miner waiting behind others. Frequency: unmeasured.
-pub(crate) fn unit_ai_nudge_off_refinery_pad(
-    sim: &mut Simulation,
-    id: u64,
-    rules: &RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
-) {
+pub(crate) fn unit_ai_nudge_off_refinery_pad(sim: &mut Simulation, id: u64, rules: &RuleSet) {
     let Some(entity) = sim.substrate.entities.get(id) else {
         return;
     };
@@ -324,7 +319,7 @@ pub(crate) fn unit_ai_nudge_off_refinery_pad(
             rules,
         );
     }
-    drive_off_refinery(sim, rules, id, refinery, frame_effects);
+    drive_off_refinery(sim, rules, id, refinery);
     let now = sim.session.binary_frame();
     let _ = sim.mission_queue_exact(
         id,
@@ -410,7 +405,8 @@ pub(super) fn process_miner(
             rules,
         ),
         MinerState::WaitNoOre => {
-            handle_going_to_idle(sim, rules, snap, frame_effects);
+            handle_going_to_idle(sim, rules, snap);
+            sim.apply_call_follow_ups(rules, frame_effects);
             // Native state 4 has no `return 1` exit: every dispatch falls
             // into the default Rate epilogue (`0x0073EF97`).
             arm_rate_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, snap);
@@ -478,7 +474,8 @@ fn harvest_looking(
         .get(id)
         .and_then(|entity| entity.archive_target());
     if let Some(archive) = archive {
-        assign_archive_destination(sim, rules, id, archive, frame_effects);
+        assign_archive_destination(sim, rules, id, archive);
+        sim.apply_call_follow_ups(rules, frame_effects);
         if let Some(entity) = sim.substrate.entities.get_mut(id) {
             entity.set_archive_target(None);
         }
@@ -580,7 +577,8 @@ fn harvest_looking(
             snap.dispatch_delay = NO_ORE_DELAY;
             return Ok(());
         };
-        assign_archive_destination(sim, rules, id, archive, frame_effects);
+        assign_archive_destination(sim, rules, id, archive);
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     arm_rate_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, snap);
     Ok(())
@@ -598,11 +596,23 @@ fn assign_archive_destination(
     rules: &RuleSet,
     id: u64,
     archive: crate::sim::combat::TargetKind,
-    frame_effects: &mut FrameEffects<'_>,
 ) {
-    if let Err(cause) =
-        sim.assign_destination_represented(id, Some(archive.into()), rules, frame_effects)
-    {
+    if let Err(cause) = crate::sim::mission::authority::leave_destination_represented(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        id,
+        Some(archive.into()),
+        rules,
+        false,
+    ) {
         log::warn!("Miner archive destination {id}: {cause}");
     }
 }
@@ -1182,12 +1192,7 @@ fn handle_handoff(
 /// entry controls execute that original helper against supplied uniform
 /// zones; they do not establish arbitrary map-zone construction. The
 /// destination goes through the Unit setter, so a Chrono Miner drives it.
-fn handle_going_to_idle(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    snap: &mut MinerSnapshot,
-    frame_effects: &mut FrameEffects<'_>,
-) {
+fn handle_going_to_idle(sim: &mut Simulation, rules: &RuleSet, snap: &mut MinerSnapshot) {
     // 73EF1F selects the first ground Building before its type flags; no
     // dying filter or later matching refinery can replace that identity.
     if let Some(refinery_sid) = sim
@@ -1201,7 +1206,7 @@ fn handle_going_to_idle(
             })
         })
     {
-        drive_off_refinery(sim, rules, snap.entity_id, refinery_sid, frame_effects);
+        drive_off_refinery(sim, rules, snap.entity_id, refinery_sid);
     }
     queue_guard_from_harvest(
         &sim.substrate.occupancy,
@@ -1223,13 +1228,7 @@ fn handle_going_to_idle(
 /// Both callers freshly look up that cell (`0x0073EF5A`, `0x00736965`) and
 /// call the setter even when it is the shared Dummy. Mission selection stays
 /// with the caller: Harvest queues Guard; the AI nudge queues Move.
-fn drive_off_refinery(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    id: u64,
-    refinery: u64,
-    frame_effects: &mut FrameEffects<'_>,
-) {
+fn drive_off_refinery(sim: &mut Simulation, rules: &RuleSet, id: u64, refinery: u64) {
     let exit = techno_nearby_location(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
@@ -1249,7 +1248,7 @@ fn drive_off_refinery(
     )
     .map(|(x, y)| (x as u16, y as u16))
     .unwrap_or((0, 0));
-    assign_miner_cell_destination(sim, rules, id, exit, frame_effects);
+    assign_miner_cell_destination(sim, rules, id, exit);
 }
 
 /// `Queue_Mission(Guard, 0)` from inside the Harvest handler (preamble and
@@ -1653,18 +1652,27 @@ pub(crate) fn assign_miner_cell_destination(
     rules: &RuleSet,
     entity_id: u64,
     target: (u16, u16),
-    frame_effects: &mut FrameEffects<'_>,
 ) {
     if let Some(terrain) = sim.map.resolved_terrain.as_ref() {
         terrain.native_cell_identity((target.0 as i16, target.1 as i16));
     }
-    if let Err(cause) = sim.assign_destination_represented(
+    if let Err(cause) = crate::sim::mission::authority::leave_destination_represented(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         entity_id,
         Some(crate::sim::components::NavTargetRef::cell(
             target.0, target.1,
         )),
         rules,
-        frame_effects,
+        false,
     ) {
         log::warn!("Miner destination {entity_id}: {cause}");
     }

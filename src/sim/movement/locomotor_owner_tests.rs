@@ -471,8 +471,8 @@ fn refused_miner_order_leaves_teleport_payload_untouched() {
             &rules,
             1,
             (12, 8),
-            &mut crate::sim::world::FrameEffects::default(),
         );
+        sim.apply_call_follow_ups_for_test(&rules);
 
         let entity = sim.substrate.entities.get(1).unwrap();
         assert_eq!(owned_state(entity), before);

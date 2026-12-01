@@ -433,12 +433,8 @@ fn retail_vehicle_enter_keeps_live_transport_target() {
         // Foot70D7E0 performs HELLO/CanEnter before restoring live NavCom.
         assert_eq!(entity(&sim, passenger).pending_entry(), Some(transport));
         assert_eq!(entity(&sim, passenger).navigation.nav_com(), None);
-        crate::sim::docking::building_dock::try_pending_entry(
-            &mut sim,
-            rules,
-            passenger,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        crate::sim::docking::building_dock::try_pending_entry(&mut sim, rules, passenger);
+        sim.apply_call_follow_ups_for_test(rules);
         assert_eq!(entity(&sim, passenger).pending_entry(), None);
         assert_eq!(
             entity(&sim, passenger).navigation.nav_com(),

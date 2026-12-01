@@ -725,7 +725,7 @@ impl Simulation {
                             .vehicle_driver
                             .set_vehicle_seek(action.action_id != 64);
                     }
-                    let entered = self.foot_enter_nearest_occupiable(current, rules, frame_effects);
+                    let entered = self.foot_enter_nearest_occupiable(current, rules);
                     self.apply_call_follow_ups(rules, frame_effects);
                     if entered {
                         team_remove_member(
@@ -1205,7 +1205,7 @@ impl Simulation {
                             member,
                             rules,
                         ),
-                        61 => self.foot_enter_tank_bunker(member, rules, frame_effects),
+                        61 => self.foot_enter_tank_bunker(member, rules),
                         62 => foot_enter_bio_reactor(
                             &mut self.substrate,
                             &self.interner,

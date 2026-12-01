@@ -25,12 +25,7 @@ use crate::util::native_x87::{
 impl Simulation {
     /// TechnoClass_Update1004B65D..1004B6A6 keeps a driverless hull harmless
     /// on every AI visit. Foot+6AD is the locomotor swap, not ordinary motion.
-    pub(crate) fn update_ares_driver_killed_mission(
-        &mut self,
-        target: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    pub(crate) fn update_ares_driver_killed_mission(&mut self, target: u64, rules: &RuleSet) {
         use crate::sim::mission::{MissionId, MissionType};
         let Some(actor) = self.substrate.entities.get(target) else {
             return;
@@ -41,8 +36,38 @@ impl Simulation {
         {
             return;
         }
-        let _ = self.assign_target_represented(target, None, rules, effects);
-        let _ = self.assign_destination_represented(target, None, rules, effects);
+        let _ = crate::sim::mission::authority::leave_target_represented(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            target,
+            None,
+            rules,
+            false,
+        );
+        let _ = crate::sim::mission::authority::leave_destination_represented(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            target,
+            None,
+            rules,
+            false,
+        );
         let _ = self.mission_queue_exact(
             target,
             MissionId::from_known(MissionType::Harmless),
@@ -785,7 +810,8 @@ mod tests {
             0,
         );
         assert_eq!(actor.mission.queued(), crate::sim::mission::MissionId::NONE);
-        sim.update_ares_driver_killed_mission(host, &rules, &mut Default::default());
+        sim.update_ares_driver_killed_mission(host, &rules);
+        sim.apply_call_follow_ups_for_test(&rules);
         assert_eq!(
             sim.entities().get(host).unwrap().mission.current().known(),
             Some(crate::sim::mission::MissionType::Harmless)

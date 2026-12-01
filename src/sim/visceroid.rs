@@ -45,10 +45,10 @@ use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::Simulation;
 use crate::sim::world::first_ground_cell_object;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
-use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::direction::DIRECTION_DELTAS;
 
 /// UnitClass `+0x6D4` `IdleWanderDirection`: the direction a visceroid's
@@ -74,12 +74,7 @@ impl IdleWander {
 impl Simulation {
     /// `UnitClass::UpdateVisceroid @ 0x00737180` for the Unit `id`; see the
     /// module doc.
-    pub(crate) fn unit_update_visceroid(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    pub(crate) fn unit_update_visceroid(&mut self, id: u64, rules: &RuleSet) {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
@@ -144,11 +139,21 @@ impl Simulation {
                 {
                     return;
                 }
-                let _ = self.assign_destination_represented(
+                let _ = crate::sim::mission::authority::leave_destination_represented(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     other,
                     Some(NavTargetRef::object(id)),
                     rules,
-                    effects,
+                    false,
                 );
                 set_idle_wander(&mut self.substrate.entities, id, -1);
                 return;
@@ -194,11 +199,21 @@ impl Simulation {
             rules,
         ) && let (Ok(rx), Ok(ry)) = (u16::try_from(target.0), u16::try_from(target.1))
         {
-            let _ = self.assign_destination_represented(
+            let _ = crate::sim::mission::authority::leave_destination_represented(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 id,
                 Some(NavTargetRef::cell(rx, ry)),
                 rules,
-                effects,
+                false,
             );
             return;
         }

@@ -251,16 +251,23 @@ impl ResponseSelection {
                 };
                 queue_entity_mission_deferred(responder_entity, MissionId::from_known(mission));
                 responder_entity.set_archive_target(Some(TargetKind::Entity(victim_id)));
-                world
-                    .assign_target_represented(
-                        responder.entity_id,
-                        Some(TargetKind::Entity(attacker_id)),
-                        rules,
-                        &mut FrameEffects::default(),
-                    )
-                    .expect(
-                        "selected responder remains present during synchronous target assignment",
-                    );
+                crate::sim::mission::authority::leave_target_represented(
+                    &world.substrate.entities,
+                    &mut world.substrate.call_follow_ups,
+                    &world.substrate.voxel_anims,
+                    &world.interner,
+                    &world.terrain_objects,
+                    &world.session,
+                    &world.house_alliances,
+                    &world.houses,
+                    world.map.resolved_terrain.as_ref(),
+                    world.map.overlay_grid.as_ref(),
+                    responder.entity_id,
+                    Some(TargetKind::Entity(attacker_id)),
+                    rules,
+                    true,
+                )
+                .expect("selected responder remains present during synchronous target assignment");
                 let Some(responder_entity) = world.substrate.entities.get(responder.entity_id)
                 else {
                     continue;
@@ -682,6 +689,7 @@ pub(crate) fn respond_to_base_attack(
     }
 
     selection.dispatch(world, rules, victim_id, attacker_id);
+    world.apply_call_follow_ups(rules, frame_effects);
 }
 
 #[cfg(all(test, tests_sim_combat_a_c))]

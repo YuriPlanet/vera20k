@@ -3,7 +3,7 @@
 //! in the positive controls is authored [Harvest] Recruitable=yes. These are
 //! Rust composition regressions, not a joined original-executable replay.
 
-use super::{FrameEffects, SimSoundEvent, Simulation};
+use super::{SimSoundEvent, Simulation};
 use crate::map::map_file::MapFile;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;

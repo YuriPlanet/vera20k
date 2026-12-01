@@ -280,6 +280,7 @@ fn warning_precedes_house_tag_alliance_change(temporal: bool) {
         &mut FrameEffects::default(),
         false,
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     let hq = spawn(&mut sim, &rules, "TAGHQ", houses[0], (15, 15));
     let source = spawn(&mut sim, &rules, "TAGCLEG", houses[2], (15, 18));
     install_event_ingress_map(

@@ -56,12 +56,8 @@ fn a_latch_left_by_a_restore_clears_at_the_next_ai_head() {
         .unwrap();
     sim.substrate.mission_commence_exact(plane, 0).unwrap();
 
-    assert!(sim.override_mission_on_damage_response(
-        plane,
-        attacker,
-        &rules,
-        &mut FrameEffects::default(),
-    ));
+    assert!(sim.override_mission_on_damage_response(plane, attacker, &rules,));
+    sim.apply_call_follow_ups_for_test(&rules);
     // Mission_Attack's strike latches it (`0x004184DC`).
     let entity = sim.substrate.entities.get_mut(plane).unwrap();
     assert_eq!(

@@ -196,7 +196,8 @@ impl Simulation {
             return;
         }
         if m.busy {
-            self.airstrike_reset_target(owner, target, rules, effects);
+            self.airstrike_reset_target(owner, target, rules);
+            self.apply_call_follow_ups(rules, effects);
         } else {
             self.airstrike_start(owner, target, rules, effects);
         }
@@ -283,13 +284,7 @@ impl Simulation {
         }
     }
 
-    fn airstrike_reset_target(
-        &mut self,
-        owner: u64,
-        target: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    fn airstrike_reset_target(&mut self, owner: u64, target: u64, rules: &RuleSet) {
         let m = self.substrate.airstrike_manager(owner).unwrap();
         // A copy: each aircraft's target and mission below go through
         // `&mut self`, as do this list's writers (pointer expiry, a mission
@@ -308,7 +303,7 @@ impl Simulation {
             .first()
             .is_some_and(|&first| aircraft.iter().any(|&id| ammo(id) != ammo(first)))
         {
-            self.airstrike_clear_target(owner, rules, effects);
+            self.airstrike_clear_target(owner, rules);
             return;
         }
         if let Some(old) = old_target
@@ -329,11 +324,21 @@ impl Simulation {
                 .and_then(|e| e.ammo())
                 .is_some_and(|a| a.current() > 0)
             {
-                let _ = self.assign_target_represented(
+                let _ = crate::sim::mission::authority::leave_target_represented(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     aircraft,
                     Some(TargetKind::Entity(target)),
                     rules,
-                    effects,
+                    false,
                 );
                 let _ = self.mission_queue_exact(
                     aircraft,
@@ -348,12 +353,7 @@ impl Simulation {
     }
 
     /// Clear41DB40 leaves busy/count/list intact until aircraft removal.
-    pub(crate) fn airstrike_clear_target(
-        &mut self,
-        owner: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    pub(crate) fn airstrike_clear_target(&mut self, owner: u64, rules: &RuleSet) {
         let Some(m) = self.substrate.airstrike_manager(owner) else {
             return;
         };
@@ -389,8 +389,38 @@ impl Simulation {
                 self.session.binary_frame(),
                 &crate::sim::mission::authority::LiveReadyInputProvider { rules },
             );
-            let _ = self.assign_target_represented(id, None, rules, effects);
-            let _ = self.assign_destination_represented(id, None, rules, effects);
+            let _ = crate::sim::mission::authority::leave_target_represented(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                id,
+                None,
+                rules,
+                false,
+            );
+            let _ = crate::sim::mission::authority::leave_destination_represented(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                id,
+                None,
+                rules,
+                false,
+            );
         }
         self.substrate.airstrike_manager_mut(owner).unwrap().active = false;
         if let Some(target) = target.filter(|&id| {
@@ -587,7 +617,7 @@ impl Simulation {
                     effects,
                 );
             }
-            self.airstrike_clear_target(owner, rules, effects);
+            self.airstrike_clear_target(owner, rules);
             for id in aircraft {
                 Self::airstrike_remove_aircraft(&self.session, &mut self.substrate, owner, id);
             }
@@ -609,7 +639,7 @@ impl Simulation {
                 && e.seldom.airstrike.link == Some(owner)
                 && (!e.is_object_alive() || e.health.current() < 1)
         }) {
-            self.airstrike_clear_target(owner, rules, effects);
+            self.airstrike_clear_target(owner, rules);
         }
     }
 }

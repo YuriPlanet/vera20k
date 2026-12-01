@@ -135,7 +135,6 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &crate::rules::ruleset::RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) {
         let now = self.session.binary_frame();
         assign_null_destination(
@@ -169,7 +168,22 @@ impl Simulation {
         // setter's notes (a Fly stop's re-target, a Wasm deploy) apply after the
         // Target and ArchiveTarget clears and Guard (0x0070F865..0x0070F87B),
         // where gamemd makes them first.
-        let _ = self.assign_target_represented(id, None, rules, frame_effects);
+        let _ = crate::sim::mission::authority::leave_target_represented(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            id,
+            None,
+            rules,
+            false,
+        );
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.set_archive_target(None);
         }

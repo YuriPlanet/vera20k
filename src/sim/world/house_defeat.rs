@@ -457,6 +457,7 @@ impl Simulation {
                     owner,
                     UninitContext::new(rules).with_effects(frame_effects),
                 ));
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             self.raise_house_tags(owner, rules, registry, frame_effects);
             crate::sim::house_strategy::update_strategy(
@@ -1504,7 +1505,7 @@ impl Simulation {
         if self.substrate.entities.get(id).map(|entity| entity.owner()) != Some(first_owner) {
             return false;
         }
-        self.reset_orders_to_guard(id, rules, frame_effects);
+        self.reset_orders_to_guard(id, rules);
         self.apply_call_follow_ups(rules, frame_effects);
         if needs_engineer {
             disable_returned_tech_building(

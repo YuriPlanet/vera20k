@@ -920,7 +920,8 @@ fn exit_at_dock(
             );
             sim.apply_call_follow_ups(rules, effects);
         } else {
-            generic_exit_tail(sim, rules, producer_id, spawned, exit.cell, effects);
+            generic_exit_tail(sim, rules, producer_id, spawned, exit.cell);
+            sim.apply_call_follow_ups(rules, effects);
         }
         Some(spawned)
     };
@@ -1433,7 +1434,6 @@ fn generic_exit_tail(
     producer_id: u64,
     spawned: u64,
     dock: (u16, u16),
-    effects: &mut FrameEffects<'_>,
 ) {
     use crate::sim::mission::{MissionId, MissionType, authority::LiveReadyInputProvider};
     let _ = sim.mission_queue_exact(
@@ -1443,11 +1443,21 @@ fn generic_exit_tail(
         sim.session.binary_frame(),
         &LiveReadyInputProvider { rules },
     );
-    if let Err(cause) = sim.assign_destination_represented(
+    if let Err(cause) = crate::sim::mission::authority::leave_destination_represented(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         spawned,
         Some(crate::sim::components::NavTargetRef::cell(dock.0, dock.1)),
         rules,
-        effects,
+        false,
     ) {
         log::debug!("{spawned} factory exit destination: {cause}");
     }

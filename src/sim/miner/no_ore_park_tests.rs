@@ -290,12 +290,8 @@ fn failed_pad_nudge_still_assigns_the_zero_cell() {
         RadioResponse::Roger
     );
     sim.session.set_binary_frame_for_test(401);
-    super::miner_system::unit_ai_nudge_off_refinery_pad(
-        &mut sim,
-        miner,
-        &rules,
-        &mut FrameEffects::default(),
-    );
+    super::miner_system::unit_ai_nudge_off_refinery_pad(&mut sim, miner, &rules);
+    sim.apply_call_follow_ups_for_test(&rules);
     let unit = sim.substrate.entities.get(miner).unwrap();
     assert!(unit.seldom.radio_contacts.is_empty());
     assert_eq!(unit.navigation.nav_com(), Some(NavTargetRef::cell(0, 0)));

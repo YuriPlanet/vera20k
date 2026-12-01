@@ -2375,6 +2375,7 @@ fn an_alliance_moves_the_allys_building_sight_within_the_call() {
         &mut FrameEffects::default(),
         false,
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     assert_eq!(
         sim.fog.source_sight(standing, americans),
         Some(american_source),
@@ -2486,6 +2487,7 @@ fn an_alliance_moves_the_allys_building_sight_within_the_call() {
         &mut FrameEffects::default(),
         false,
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     assert!(
         sim.fog.sight_is_latched(plant, americans),
         "0x004ADDE4 passes UpdateReveal's latch test"
@@ -2530,6 +2532,7 @@ fn an_ex_ally_keeps_a_mobile_footprint_after_its_next_cell_arrival() {
         &mut FrameEffects::default(),
         false,
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     let arrive = |sim: &mut Simulation| {
         let entity = sim.substrate.entities.get_mut(tank).unwrap();
         entity
@@ -2781,6 +2784,7 @@ fn make_ally_refreshes_own_sight_after_admission_and_skips_a_refused_repeat() {
         &mut FrameEffects::default(),
         false,
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     let refreshed = sim.fog.sight_admission(id, player).unwrap().clone();
     assert_eq!((refreshed.origin.0, refreshed.origin.1), (9, 22));
     assert_eq!(refreshed.radius, rules.object("MTNK").unwrap().sight);
@@ -2799,5 +2803,6 @@ fn make_ally_refreshes_own_sight_after_admission_and_skips_a_refused_repeat() {
         &mut FrameEffects::default(),
         false,
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     assert_eq!(sim.fog.sight_admission(id, player), Some(&refreshed));
 }

@@ -564,7 +564,7 @@ impl Simulation {
         if let Some(entity) = self.substrate.entities.get_mut(target) {
             entity.foot_occupation_enabled.resume();
         }
-        self.reset_orders_to_guard(target, rules, effects);
+        self.reset_orders_to_guard(target, rules);
         self.apply_call_follow_ups(rules, effects);
         if matches!(
             kind,

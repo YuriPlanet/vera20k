@@ -35,7 +35,7 @@ use crate::sim::mission::mega_mission::foot_assign_target_command;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::movement::locomotor::LocomotorState;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::world::Simulation;
 use serde_json::Value;
 
 const OWNER: u64 = 1;
@@ -319,21 +319,15 @@ fn mega_mission_bodies_match_the_original_rows() {
                         "{context}"
                     ),
                     "resume" => {
-                        assert_eq!(
-                            sim.foot_continue_mega_mission(
-                                OWNER,
-                                &rules,
-                                &mut FrameEffects::default(),
-                            ),
-                            answer != 0,
-                            "{context}"
-                        )
+                        let resumed = sim.foot_continue_mega_mission(OWNER, &rules);
+                        sim.apply_call_follow_ups_for_test(&rules);
+                        assert_eq!(resumed, answer != 0, "{context}")
                     }
-                    _ => assert_eq!(
-                        sim.foot_refresh_mega_mission(OWNER, &rules, &mut FrameEffects::default()),
-                        answer != 0,
-                        "{context}"
-                    ),
+                    _ => {
+                        let refreshed = sim.foot_refresh_mega_mission(OWNER, &rules);
+                        sim.apply_call_follow_ups_for_test(&rules);
+                        assert_eq!(refreshed, answer != 0, "{context}")
+                    }
                 }
                 compare_after(&sim, row, None, context);
             }

@@ -1144,6 +1144,7 @@ fn make_enemy_alternate_reveal_restores_the_released_client_cache() {
         &mut FrameEffects::default(),
         false,
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     assert!(sim.house_alliances.as_map()["RUSSIANS"].contains("AMERICANS"));
     assert_eq!(sim.fog.source_sight(id, player), Some(cache));
     assert!(!sim.fog.sight_is_latched(id, player));

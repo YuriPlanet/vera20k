@@ -1248,7 +1248,9 @@ fn mission_attack(
     ctx: &mut ObjectAiCtx<'_>,
     bridge_state_changed: &mut bool,
 ) -> i32 {
-    let Some((target, weapon)) = attack_prelude(sim, id, rules) else {
+    let prelude = attack_prelude(sim, id, rules);
+    sim.apply_call_follow_ups(rules, &mut ctx.effects);
+    let Some((target, weapon)) = prelude else {
         return 1;
     };
     let mut code = fire_error_at(
@@ -1324,11 +1326,21 @@ fn mission_attack(
 fn attack_prelude(sim: &mut Simulation, id: u64, rules: &RuleSet) -> Option<(TargetKind, i32)> {
     let entity = sim.substrate.entities.get(id)?;
     let Some(target) = entity.attack_target.target() else {
-        let _ = sim.assign_target_represented(
+        let _ = crate::sim::mission::authority::leave_target_represented(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             id,
             None,
             rules,
-            &mut crate::sim::world::FrameEffects::default(),
+            true,
         );
         clear_support_count(&mut sim.substrate, id);
         //44AFA5..44AFB1: the warp-in readiness gate precedes705D60 ->6385C0.

@@ -29,7 +29,8 @@ fn walks(setup: impl Fn(&RuleSet, &mut Simulation)) -> Option<(usize, usize)> {
         setup(&rules, &mut sim);
         WALK_EVERY_MAP.set(every);
         let ((), calls) = trace_reveal_calls(|| {
-            sim.computer_paranoid(&rules, None, &mut FrameEffects::default())
+            sim.computer_paranoid(&rules, None, &mut FrameEffects::default());
+            sim.apply_call_follow_ups_for_test(&rules);
         });
         WALK_EVERY_MAP.set(false);
         assert_eq!(

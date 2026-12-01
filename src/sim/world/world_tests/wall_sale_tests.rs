@@ -50,12 +50,8 @@ fn wall_sale_detach_restores_without_resetting_the_archived_targets_burst() {
             dispatch_timer: MissionDispatchTimer::at_frame(0),
         });
         // Use the actual archive producer, not a supplied suspended target.
-        assert!(sim.mission_override_movement_blocker(
-            id,
-            TargetKind::Cell(4, 4),
-            &rules,
-            &mut FrameEffects::default(),
-        ));
+        assert!(sim.mission_override_movement_blocker(id, TargetKind::Cell(4, 4), &rules,));
+        sim.apply_call_follow_ups_for_test(&rules);
         // Nonzero burst is an explicit component prior. Native6FCF5B resets
         // it only if the changed-to-NULL setter actually runs; stock MTNK's
         // single-shot burst does not by itself expose that difference.

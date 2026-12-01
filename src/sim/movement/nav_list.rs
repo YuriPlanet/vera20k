@@ -40,7 +40,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::production::production_spawn::is_weapons_factory;
 use crate::sim::world::CallFollowUps;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::world::Simulation;
 
 /// `FootClass::Queue_Navigation_List @ 0x004DA0E0`: the list takes
 /// `target` ([`NavigationState::queue_nav_list`]). Then a Foot with no
@@ -86,12 +86,7 @@ impl Simulation {
     /// `FootClass::Handle_Navigation_List @ 0x004DA030`: a Foot without a
     /// NavCom whose list has a head is sent there
     /// ([`Self::send_to_navigation_head`]).
-    pub(crate) fn handle_navigation_list(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    pub(crate) fn handle_navigation_list(&mut self, id: u64, rules: &RuleSet) {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
@@ -101,7 +96,7 @@ impl Simulation {
         let Some(&head) = entity.navigation.nav_list().first() else {
             return;
         };
-        self.send_to_navigation_head(id, head, rules, effects);
+        self.send_to_navigation_head(id, head, rules);
     }
 
     /// `FootClass::Mission_Area_Guard`'s list head (`0x004D6B23..0x004D6B8D`),
@@ -110,12 +105,7 @@ impl Simulation {
     /// head is its ArchiveTarget (`+0x218`), is sent there
     /// ([`Self::send_to_navigation_head`]). The mission body follows either
     /// way. A missing House sends nothing.
-    pub(crate) fn area_guard_navigation_head(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    pub(crate) fn area_guard_navigation_head(&mut self, id: u64, rules: &RuleSet) {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
@@ -132,7 +122,7 @@ impl Simulation {
         if entity.archive_target() != Some(TargetKind::from(head)) {
             return;
         }
-        self.send_to_navigation_head(id, head, rules, effects);
+        self.send_to_navigation_head(id, head, rules);
     }
 
     /// The send both consumers make: vt+0x480(head, 1) (`0x004DA062`,
@@ -140,14 +130,23 @@ impl Simulation {
     /// ([`NavigationState::rotate_nav_list`]).
     ///
     /// [`NavigationState::rotate_nav_list`]: super::navcom::NavigationState::rotate_nav_list
-    fn send_to_navigation_head(
-        &mut self,
-        id: u64,
-        head: NavTargetRef,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        if let Err(cause) = self.assign_destination_represented(id, Some(head), rules, effects) {
+    fn send_to_navigation_head(&mut self, id: u64, head: NavTargetRef, rules: &RuleSet) {
+        if let Err(cause) = crate::sim::mission::authority::leave_destination_represented(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            id,
+            Some(head),
+            rules,
+            false,
+        ) {
             log::debug!("Foot {id} navigation list head: {cause}");
         }
         if let Some(entity) = self.substrate.entities.get_mut(id) {

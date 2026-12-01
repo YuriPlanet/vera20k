@@ -140,7 +140,6 @@ impl Simulation {
         mut coord: DriveCoord,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
         let actor = self
             .substrate
@@ -196,14 +195,24 @@ impl Simulation {
                 return Ok(false);
             };
             actor.foot_occupation_enabled.resume();
-            self.assign_destination_represented(
+            crate::sim::mission::authority::leave_destination_represented(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 id,
                 Some(crate::sim::components::NavTargetRef::cell(
                     cell.0 as u16,
                     cell.1 as u16,
                 )),
                 rules,
-                effects,
+                false,
             )
             .map_err(|error| error.to_string())?;
             let forced = foot_force_immediate_destination(
@@ -289,18 +298,43 @@ impl Simulation {
                 return Ok(false);
             };
             actor.foot_occupation_enabled.resume();
-            self.assign_destination_represented(
+            crate::sim::mission::authority::leave_destination_represented(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 id,
                 Some(crate::sim::components::NavTargetRef::cell(
                     cell.0 as u16,
                     cell.1 as u16,
                 )),
                 rules,
-                effects,
+                false,
             )
             .map_err(|error| error.to_string())?;
-            self.assign_destination_represented(id, None, rules, effects)
-                .map_err(|error| error.to_string())?;
+            crate::sim::mission::authority::leave_destination_represented(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                id,
+                None,
+                rules,
+                false,
+            )
+            .map_err(|error| error.to_string())?;
         }
         let frame = self.session.binary_frame();
         let Some(loco) = self
@@ -316,14 +350,24 @@ impl Simulation {
             .ok_or("ChronoWarpTo Teleport construction failed")?
             .arm_chrono(ChronoWarp::new(coord, frame));
         cell = super::coord_cell(coord);
-        self.assign_destination_represented(
+        crate::sim::mission::authority::leave_destination_represented(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             id,
             Some(crate::sim::components::NavTargetRef::cell(
                 cell.0 as u16,
                 cell.1 as u16,
             )),
             rules,
-            effects,
+            false,
         )
         .map_err(|error| error.to_string())?;
         if infantry {

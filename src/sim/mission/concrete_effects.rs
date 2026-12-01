@@ -473,7 +473,8 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
         //6FCDD2..6FCDE1: only a receiver owning its manager clears the
         //designation here; aircraft and marked buildings borrow +294.
         if changes && entity.airstrike_link() == Some(prepared.receiver) {
-            sim.airstrike_clear_target(prepared.receiver, self.rules, &mut self.frame_effects);
+            sim.airstrike_clear_target(prepared.receiver, self.rules);
+            sim.apply_call_follow_ups(self.rules, &mut self.frame_effects);
         }
         let stored = assign_target_stored(
             &sim.substrate.entities,

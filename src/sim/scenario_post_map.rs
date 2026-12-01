@@ -529,6 +529,7 @@ impl Simulation {
                     &mut FrameEffects::default(),
                     false,
                 );
+                self.apply_call_follow_ups(input.rules, &mut FrameEffects::default());
                 self.make_ally(
                     special,
                     owner,
@@ -537,6 +538,7 @@ impl Simulation {
                     &mut FrameEffects::default(),
                     false,
                 );
+                self.apply_call_follow_ups(input.rules, &mut FrameEffects::default());
             }
         }
         self.object_placement_scope.close(bracket);

@@ -770,12 +770,7 @@ impl Simulation {
     /// reverse Building registration order and strict comparison keep the
     /// later constructed building on a tie. This uses the shared admission,
     /// GetCoords, distance, destination, mission and occupy-latch owners.
-    pub(crate) fn foot_enter_nearest_occupiable(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    pub(crate) fn foot_enter_nearest_occupiable(&mut self, id: u64, rules: &RuleSet) -> bool {
         // Installed Ares Foot4DFE00 hook10049130 redirects only Ext+B0.
         if rules.ares_form()
             && self
@@ -843,11 +838,21 @@ impl Simulation {
         if !garrison_seek_reissues(best, foot.navigation.nav_com(), foot.mission.current()) {
             return true;
         }
-        let _ = self.assign_destination_represented(
+        let _ = crate::sim::mission::authority::leave_destination_represented(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             id,
             Some(NavTargetRef::object(best)),
             rules,
-            effects,
+            false,
         );
         let now = self.session.binary_frame();
         let _ = mission_queue_exact(
@@ -876,12 +881,7 @@ impl Simulation {
     /// (vt+0x480(bunker, 1)), sends it HELLO (vt+0x278(2, bunker)) and
     /// queues Enter to commence now (vt+0x1E8(7, 1)); the answer is true.
     /// Unlike the other two seeks it keeps no latch and has no reissue test.
-    pub(crate) fn foot_enter_tank_bunker(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    pub(crate) fn foot_enter_tank_bunker(&mut self, id: u64, rules: &RuleSet) -> bool {
         if !can_auto_deploy_here(&self.substrate.entities, &self.interner, id, rules) {
             return false;
         }
@@ -908,11 +908,21 @@ impl Simulation {
         let Some(best) = best else {
             return false;
         };
-        let _ = self.assign_destination_represented(
+        let _ = crate::sim::mission::authority::leave_destination_represented(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             id,
             Some(NavTargetRef::object(best)),
             rules,
-            effects,
+            false,
         );
         crate::sim::radio::transmit_object_message(
             &mut self.substrate,

@@ -444,6 +444,7 @@ fn an_allied_current_house_without_the_gap_keeps_the_charge_through_the_outage()
         &mut FrameEffects::default(),
         false,
     );
+    sim.apply_call_follow_ups_for_test(rules);
     let deposits = viewers(&sim);
     assert!(!deposits.contains_key(&owner), "the AI owner has no copy");
     assert!(!deposits[&player].active(), "the new ally's copy stays 0");

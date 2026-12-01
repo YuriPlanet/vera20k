@@ -80,7 +80,8 @@ fn miner_at(
 }
 
 fn nudge(sim: &mut Simulation, rules: &RuleSet, id: u64) {
-    unit_ai_nudge_off_refinery_pad(sim, id, rules, &mut FrameEffects::default());
+    unit_ai_nudge_off_refinery_pad(sim, id, rules);
+    sim.apply_call_follow_ups_for_test(rules);
 }
 
 fn moving(sim: &Simulation, id: u64) -> bool {

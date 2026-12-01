@@ -40,7 +40,7 @@ use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::resolve_event_token;
-use crate::sim::world::{FrameEffects, ObjectAiCtx, Simulation};
+use crate::sim::world::{ObjectAiCtx, Simulation};
 
 /// `FootClass +0x5C4` MegaMission, `+0x5C8` MegaDestination, `+0x5CC`
 /// MegaTarget and `+0x5D1` HaveAttackMoveTarget.
@@ -261,12 +261,7 @@ impl Simulation {
     /// `Set_Destination(MegaDestination, 1)`, or `Queue_Mission(Attack, 1)`
     /// and `Assign_Target(MegaTarget)`; with neither, Clear_All_TarCom and
     /// false.
-    pub(crate) fn foot_continue_mega_mission(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    pub(crate) fn foot_continue_mega_mission(&mut self, id: u64, rules: &RuleSet) -> bool {
         let Some(entity) = self.substrate.entities.get_mut(id) else {
             return false;
         };
@@ -288,9 +283,22 @@ impl Simulation {
                 MissionType::Move,
                 rules,
             );
-            if let Err(cause) =
-                self.assign_destination_represented(id, Some(destination.into()), rules, effects)
-            {
+            if let Err(cause) = crate::sim::mission::authority::leave_destination_represented(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                id,
+                Some(destination.into()),
+                rules,
+                false,
+            ) {
                 log::debug!("attack-move {id} resumes to {destination:?}: {cause}");
             }
             return true;
@@ -307,7 +315,22 @@ impl Simulation {
                 MissionType::Attack,
                 rules,
             );
-            if let Err(cause) = self.assign_target_represented(id, Some(target), rules, effects) {
+            if let Err(cause) = crate::sim::mission::authority::leave_target_represented(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                id,
+                Some(target),
+                rules,
+                false,
+            ) {
                 log::debug!("attack-move {id} resumes on {target:?}: {cause}");
             }
             return true;
@@ -322,12 +345,7 @@ impl Simulation {
     /// ([`Self::foot_continue_mega_mission`]); without one the order ends
     /// (Clear_All_TarCom, false) unless Get_Mission (vt+0x184) is Guard, when
     /// it resumes too. Answers false with no attack-move.
-    pub(crate) fn foot_refresh_mega_mission(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    pub(crate) fn foot_refresh_mega_mission(&mut self, id: u64, rules: &RuleSet) -> bool {
         let Some(entity) = self.substrate.entities.get_mut(id) else {
             return false;
         };
@@ -340,7 +358,7 @@ impl Simulation {
             self.substrate.foot_clear_all_tarcom(id);
             return false;
         }
-        self.foot_continue_mega_mission(id, rules, effects)
+        self.foot_continue_mega_mission(id, rules)
     }
 
     /// `FootClass::Arrival_Target_Handler @ 0x004DF3A0` (vt+0x4CC), which the

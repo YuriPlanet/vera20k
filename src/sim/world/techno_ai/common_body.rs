@@ -706,7 +706,7 @@ pub(super) fn techno_common_steps(
         sim.apply_call_follow_ups(rules, effects);
         // Ares1004B320 then stops a deactivated Unit's driving and unjams a
         // deactivated jammer or updates an active one.
-        sim.stop_ares_deactivated_unit_driving(id, rules, effects);
+        sim.stop_ares_deactivated_unit_driving(id, rules);
         sim.apply_call_follow_ups(rules, effects);
         update_ares_radar_jammer(
             &mut sim.substrate.entities,
@@ -718,7 +718,8 @@ pub(super) fn techno_common_steps(
             id,
             rules,
         );
-        sim.update_ares_driver_killed_mission(id, rules, effects);
+        sim.update_ares_driver_killed_mission(id, rules);
+        sim.apply_call_follow_ups(rules, effects);
         // Ares1004B64B..1004B658 follows the extension updates and precedes
         // the original common head, consuming a ready displayed bounty sum.
         flush_bounty_display(
@@ -1668,6 +1669,7 @@ pub(super) fn techno_after_acquisition(
         sim.apply_call_follow_ups(rules, &mut ctx.effects);
     }
     healer_target_drop_step(sim, id, rules);
+    sim.apply_call_follow_ups(rules, &mut ctx.effects);
     true
 }
 
@@ -2021,8 +2023,23 @@ pub(super) fn healer_target_drop_step(sim: &mut Simulation, id: u64, rules: &Rul
         })
     };
     let drop = |sim: &mut Simulation| {
-        sim.assign_target_represented(id, None, rules, &mut FrameEffects::default())
-            .expect("the queried healer receiver remains present");
+        crate::sim::mission::authority::leave_target_represented(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            id,
+            None,
+            rules,
+            true,
+        )
+        .expect("the queried healer receiver remains present");
     };
     let Some(owner) = sim.substrate.entities.get(id).map(|entity| entity.owner()) else {
         return;
@@ -2215,6 +2232,7 @@ pub(super) fn unit_techno_bracket(
     }
     // The off-mission passive-target clear runs BEFORE the +0xC4 counter.
     clear_passive_target_off_mission(sim, id, rules);
+    sim.apply_call_follow_ups(rules, &mut ctx.effects);
     if !mission_counter_step(sim, id, rules, ctx, outcome) {
         return BracketReach::Dispatched;
     }
@@ -2289,7 +2307,22 @@ pub(super) fn clear_passive_target_off_mission(sim: &mut Simulation, id: u64, ru
     {
         return;
     }
-    let _ = sim.assign_target_represented(id, None, rules, &mut FrameEffects::default());
+    let _ = crate::sim::mission::authority::leave_target_represented(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        id,
+        None,
+        rules,
+        true,
+    );
     if let Some(entity) = sim.substrate.entities.get_mut(id) {
         entity.passive_scan.clear_acquired();
     }

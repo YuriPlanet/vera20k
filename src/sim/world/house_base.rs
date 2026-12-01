@@ -454,12 +454,7 @@ impl Simulation {
     /// transfer and UnInit). One Foot 4x4 nearby-cell search from the base
     /// origin, moved one cell south-east, becomes the destination of every
     /// eligible Techno; the class setters and locomotors own the travel.
-    pub(super) fn move_ground_forces_to_base(
-        &mut self,
-        owner: InternedId,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    pub(super) fn move_ground_forces_to_base(&mut self, owner: InternedId, rules: &RuleSet) {
         // 0x0050C924 reads TechnoClass::Array's count before the search; the
         // walk re-reads each slot (0x0050C9D5).
         let count = self.substrate.entities.techno_registry_len();
@@ -529,8 +524,22 @@ impl Simulation {
             // Assign_Destination(cell, 1) (vt+0x480, 0x0050CA93), a plain
             // archive clear (0x0070C610 at 0x0050CA9D), then
             // Queue_Mission(Move, 0) (vt+0x1E8, 0x0050CAAA) without commencing.
-            let _ =
-                self.assign_destination_represented(id, Some(destination), rules, frame_effects);
+            let _ = crate::sim::mission::authority::leave_destination_represented(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                id,
+                Some(destination),
+                rules,
+                false,
+            );
             if let Some(entity) = self.substrate.entities.get_mut(id) {
                 entity.set_archive_target(None);
             }
@@ -2443,7 +2452,8 @@ mod tests {
         let house = sim.houses.get_mut(&owner).unwrap();
         house.set_base_center_for_test(None);
         house.set_alternate_base_center_for_test((0, 0));
-        sim.move_ground_forces_to_base(owner, &rules, &mut FrameEffects::default());
+        sim.move_ground_forces_to_base(owner, &rules);
+        sim.apply_call_follow_ups_for_test(&rules);
         assert_eq!(snapshot(&sim), before);
 
         let origin = (12, 12);
@@ -2477,7 +2487,8 @@ mod tests {
         assert_eq!(search(origin, (1, 1)), Some(origin), "1x1 differs");
         assert_ne!(found, origin, "the water blocks the origin's 4x4 block");
         let destination = Some(NavTargetRef::cell(found.0 + 1, found.1 + 1));
-        sim.move_ground_forces_to_base(owner, &rules, &mut FrameEffects::default());
+        sim.move_ground_forces_to_base(owner, &rules);
+        sim.apply_call_follow_ups_for_test(&rules);
 
         let after = snapshot(&sim);
         let move_mission = MissionId::from_known(MissionType::Move);

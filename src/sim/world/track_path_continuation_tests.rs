@@ -1247,12 +1247,8 @@ fn null_destination_mid_track_stops_the_tank_at_its_track_end() {
                 let attacker = sim
                     .spawn_object("DRV", "Russians", 20, 20, 0, &rules)
                     .unwrap();
-                assert!(sim.override_mission_on_damage_response(
-                    id,
-                    attacker,
-                    &rules,
-                    &mut crate::sim::world::FrameEffects::default(),
-                ));
+                assert!(sim.override_mission_on_damage_response(id, attacker, &rules,));
+                sim.apply_call_follow_ups_for_test(&rules);
                 assert_eq!(
                     sim.substrate
                         .entities
@@ -1351,12 +1347,8 @@ fn restore_mid_track_heads_for_the_restored_order_at_the_track_end() {
     let attacker = sim
         .spawn_object("DRV", "Russians", 20, 20, 0, &rules)
         .unwrap();
-    assert!(sim.override_mission_on_damage_response(
-        id,
-        attacker,
-        &rules,
-        &mut crate::sim::world::FrameEffects::default(),
-    ));
+    assert!(sim.override_mission_on_damage_response(id, attacker, &rules,));
+    sim.apply_call_follow_ups_for_test(&rules);
     sim.session.set_binary_frame_for_test(frame);
     order(&mut sim, &rules, id, (10, 16));
     sim.substrate

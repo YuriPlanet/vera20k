@@ -74,7 +74,9 @@ impl Simulation {
         // takes Guard below as a finished one does.
         let starting = !deployed && !entity.unit_deploying() && !entity.landing_for_deploy();
         if !(starting && !self.module_allows_deploy(rules, id)) {
-            self.update_unit_simple_deploy(id, !deployed, rules, effects)?;
+            let updated = self.update_unit_simple_deploy(id, !deployed, rules);
+            self.apply_call_follow_ups(rules, effects);
+            updated?;
         }
         // Wasm module `Deployed` once the updater finished either way.
         if self
@@ -148,7 +150,6 @@ impl Simulation {
         id: u64,
         deploying: bool,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
         let entity = self
             .substrate
@@ -244,11 +245,21 @@ impl Simulation {
                         if let Some(terrain) = self.map.resolved_terrain.as_ref() {
                             terrain.native_cell_identity((rx, ry));
                         }
-                        self.assign_destination_represented(
+                        crate::sim::mission::authority::leave_destination_represented(
+                            &self.substrate.entities,
+                            &mut self.substrate.call_follow_ups,
+                            &self.substrate.voxel_anims,
+                            &self.interner,
+                            &self.terrain_objects,
+                            &self.session,
+                            &self.house_alliances,
+                            &self.houses,
+                            self.map.resolved_terrain.as_ref(),
+                            self.map.overlay_grid.as_ref(),
                             id,
                             Some(NavTargetRef::cell(rx as u16, ry as u16)),
                             rules,
-                            effects,
+                            false,
                         )
                         .map_err(|error| error.to_string())?;
                     }

@@ -724,6 +724,7 @@ impl Simulation {
                                 &mut FrameEffects::default(),
                                 false,
                             );
+                            self.apply_call_follow_ups(rules, &mut FrameEffects::default());
                         }
                     }
                 }
@@ -894,7 +895,22 @@ impl Simulation {
                         target_owner,
                     )
                 {
-                    let _ = self.assign_target_represented(id, None, rules, context.effects());
+                    let _ = crate::sim::mission::authority::leave_target_represented(
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.substrate.voxel_anims,
+                        &self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.house_alliances,
+                        &self.houses,
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
+                        id,
+                        None,
+                        rules,
+                        false,
+                    );
                 }
             }
             announce_alliance(

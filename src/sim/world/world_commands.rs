@@ -985,7 +985,8 @@ impl Simulation {
                 //
                 // `0x004C7639..0x004C7650`: an open-topped transport's riders
                 // let go of their targets too.
-                self.open_topped_passengers_take_target(*entity_id, None, rules, frame_effects);
+                self.open_topped_passengers_take_target(*entity_id, None, rules);
+                self.apply_call_follow_ups(rules, frame_effects);
                 // `0x004C7655..0x004C765F`: only a Unit (vt+0x2C is 1) goes on
                 // to the miner arm and `0x004C769C..0x004C76AC`, which takes a
                 // Slave Miner off its hunt (`sim::slave_manager`). A selected
@@ -1708,6 +1709,7 @@ impl Simulation {
                     );
                 } else {
                     self.make_ally(owner, other, rules, overlay_registry, frame_effects, true);
+                    self.apply_call_follow_ups(rules, frame_effects);
                 }
                 Ok(())
             }
@@ -2727,7 +2729,8 @@ impl Simulation {
             log::warn!("MegaMission destination {entity_id}: {cause}");
         }
         if let Some(target) = target {
-            self.open_topped_passengers_take_target(entity_id, Some(target), rules, frame_effects);
+            self.open_topped_passengers_take_target(entity_id, Some(target), rules);
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         if foot && auxiliary != MegaMissionTarget::Null {
             let auxiliary = match auxiliary {

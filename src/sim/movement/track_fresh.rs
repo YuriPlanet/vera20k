@@ -640,8 +640,8 @@ impl Simulation {
                     cell,
                     call.rules,
                     Some(call.rules.overlay_registry()),
-                    &mut call.frame_effects,
                 );
+                self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
                 //4B3C67..4B3C81: code != 7 retires the selector.
                 if let Some(actor) = self.substrate.entities.get_mut(id) {
                     actor.navigation.path_runtime_mut().clear_scold_latch();
@@ -1807,7 +1807,6 @@ impl Simulation {
         cell: (i16, i16),
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
     ) {
         if cell.0 < 0 || cell.1 < 0 {
             return;
@@ -1834,13 +1833,13 @@ impl Simulation {
                 {
                     return;
                 }
-                self.track_override(id, TargetKind::Entity(blocker), rules, frame_effects);
+                self.track_override(id, TargetKind::Entity(blocker), rules);
             }
             Some(BlockingObject::Terrain(blocker)) => {
                 // Terrain7F522C+3C ->4104A0 returns NULL, so the native
                 // House4F9A90 test is false. Keep the Object pointer through
                 // the same Foot4D8F40 target/destination transaction.
-                self.track_override(id, TargetKind::Entity(blocker), rules, frame_effects);
+                self.track_override(id, TargetKind::Entity(blocker), rules);
             }
             None => {
                 //4B3B94..4B3BE3: a wall overlay makes the Cell the target.
@@ -1852,27 +1851,21 @@ impl Simulation {
                 .and_then(|overlay| overlay_flags(registry, overlay))
                 .is_some_and(|(_, wall)| wall);
                 if wall {
-                    self.track_override(id, TargetKind::Cell(key.0, key.1), rules, frame_effects);
+                    self.track_override(id, TargetKind::Cell(key.0, key.1), rules);
                 }
             }
         }
     }
 
     /// Foot::Override_Mission(Attack, target, NULL) at 0x4B3BE9.
-    fn track_override(
-        &mut self,
-        id: u64,
-        target: TargetKind,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    fn track_override(&mut self, id: u64, target: TargetKind, rules: &RuleSet) {
         #[cfg(test)]
         if super::fresh_oracle_seam::substitute(
             super::fresh_oracle_seam::FreshCallRecord::Override { target },
         ) {
             return;
         }
-        self.mission_override_movement_blocker(id, target, rules, frame_effects);
+        self.mission_override_movement_blocker(id, target, rules);
     }
 }
 
@@ -2261,13 +2254,8 @@ mod tests {
             Some(MissionType::Move)
         );
 
-        sim.override_movement_blocker_at(
-            tank,
-            (11, 10),
-            &rules,
-            None,
-            &mut FrameEffects::default(),
-        );
+        sim.override_movement_blocker_at(tank, (11, 10), &rules, None);
+        sim.apply_call_follow_ups_for_test(&rules);
 
         let actor = sim.substrate.entities.get(tank).unwrap();
         assert_eq!(actor.mission.effective().known(), Some(MissionType::Attack));

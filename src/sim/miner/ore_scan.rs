@@ -159,7 +159,8 @@ pub(crate) fn search_for_tiberium_and_move(
     if cell == own {
         return Ok(true);
     }
-    super::miner_system::assign_miner_cell_destination(sim, rules, id, cell, frame_effects);
+    super::miner_system::assign_miner_cell_destination(sim, rules, id, cell);
+    sim.apply_call_follow_ups(rules, frame_effects);
     Ok(false)
 }
 

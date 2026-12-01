@@ -563,12 +563,8 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
             e.locomotor.as_mut().unwrap().power_on();
         }
         "pending_entry_try" => {
-            building_dock::try_pending_entry(
-                &mut s.sim,
-                &s.rules,
-                s.miner,
-                &mut crate::sim::world::FrameEffects::default(),
-            );
+            building_dock::try_pending_entry(&mut s.sim, &s.rules, s.miner);
+            s.sim.apply_call_follow_ups_for_test(&s.rules);
         }
         "break_other_contact" => {
             radio::transmit_to_contact(

@@ -1645,7 +1645,8 @@ pub(crate) fn board_passenger(
         mark_boarded_transport_passenger(&mut sim.substrate, pax_id, carrier_id, open_topped);
         sim.apply_call_follow_ups(rules, effects);
         debug_assert_rider_active(&sim.substrate.entities, pax_id, open_topped);
-        sim.open_topped_passengers_take_target(pax_id, None, rules, effects);
+        sim.open_topped_passengers_take_target(pax_id, None, rules);
+        sim.apply_call_follow_ups(rules, effects);
     }
     true
 }
@@ -2098,7 +2099,6 @@ impl Simulation {
         transport_id: u64,
         target: Option<crate::sim::combat::TargetKind>,
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) {
         let Some(transport) = self.substrate.entities.get(transport_id) else {
             return;
@@ -2117,7 +2117,22 @@ impl Simulation {
         for passenger in passengers {
             // Original71056C dispatches each receiver's virtual+3C8, including
             // Infantry51B1F0's synchronous action/path/latch effects.
-            let _ = self.assign_target_represented(passenger, target, rules, frame_effects);
+            let _ = crate::sim::mission::authority::leave_target_represented(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                passenger,
+                target,
+                rules,
+                false,
+            );
         }
     }
 }

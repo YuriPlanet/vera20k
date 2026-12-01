@@ -369,7 +369,7 @@ impl Simulation {
         }
         let foot = entity.category().is_foot();
         let was_offline = entity.deactivated.is_offline();
-        self.reset_orders_to_guard(id, rules, effects);
+        self.reset_orders_to_guard(id, rules);
         self.apply_call_follow_ups(rules, effects);
         object_deselect(
             &mut self.substrate.entities,
@@ -554,12 +554,7 @@ impl Simulation {
     /// operator update: a Unit with a NavCom, held by no Magnetron (+2B0),
     /// whose locomotor still moves (ILocomotion+10) drops the destination
     /// (vt+0x480(0, 1)) and stops its driver (vt+0x500).
-    pub(crate) fn stop_ares_deactivated_unit_driving(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    pub(crate) fn stop_ares_deactivated_unit_driving(&mut self, id: u64, rules: &RuleSet) {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
@@ -571,7 +566,22 @@ impl Simulation {
         {
             return;
         }
-        if let Err(cause) = self.assign_destination_represented(id, None, rules, effects) {
+        if let Err(cause) = crate::sim::mission::authority::leave_destination_represented(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            id,
+            None,
+            rules,
+            false,
+        ) {
             log::warn!("Deactivated unit {id} destination: {cause}");
         }
         let answer = foot_stop_driver(
@@ -660,7 +670,7 @@ impl Simulation {
             .entities
             .get(id)
             .is_some_and(|entity| entity.deactivated.is_offline());
-        self.reset_orders_to_guard(id, rules, effects);
+        self.reset_orders_to_guard(id, rules);
         self.apply_call_follow_ups(rules, effects);
         if foot
             && let Some(locomotor) = self

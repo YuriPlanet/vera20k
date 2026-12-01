@@ -3,7 +3,7 @@
 //! instruction bodies via tools.native_inspect. Existing cell/entry/sub-cell
 //! and Chrono owners retain their arithmetic, RNG, occupancy and cleanup.
 
-use super::{FrameEffects, Simulation};
+use super::Simulation;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -24,7 +24,6 @@ impl Simulation {
         target: (i16, i16),
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
         if target == (0, 0) {
             return Ok(());
@@ -103,7 +102,7 @@ impl Simulation {
                 infantry,
                 rules,
             )?;
-            if self.foot_chrono_warp_to(id, coord, rules, registry, effects)? {
+            if self.foot_chrono_warp_to(id, coord, rules, registry)? {
                 offset += 1;
                 if offset == offsets.len() {
                     return Ok(());

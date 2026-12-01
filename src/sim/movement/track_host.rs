@@ -1598,7 +1598,9 @@ impl Simulation {
             id,
             rules.ares_form(),
         );
-        if !self.foot_refresh_mega_mission(id, rules, effects) {
+        let refreshed = self.foot_refresh_mega_mission(id, rules);
+        self.apply_call_follow_ups(rules, effects);
+        if !refreshed {
             self.planning_enter_idle(id, rules, planning_arrival);
         }
         // Foot4D831A..8376 asks the active IPiggyback, whatever its class,
@@ -1759,7 +1761,8 @@ impl Simulation {
             }
         }
         // `0x00738A2F`: the navigation list may send it on.
-        self.handle_navigation_list(id, rules, effects);
+        self.handle_navigation_list(id, rules);
+        self.apply_call_follow_ups(rules, effects);
         let Some(entity) = self.substrate.entities.get(id) else {
             return saved_base_return;
         };

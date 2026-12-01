@@ -1281,7 +1281,7 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
             return answer;
         }
-        let answer = self.hover_failed_path(id, rules, registry, effects);
+        let answer = self.hover_failed_path(id, rules, registry);
         self.apply_call_follow_ups(rules, effects);
         answer
     }
@@ -1518,7 +1518,6 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
     ) -> Result<(), FrameAdvanceError> {
         //5166BD..5166DD: the zone precheck on the live destination, which the
         //failed search's +500 receiver (Stop_Moving) may have nulled.
@@ -1668,7 +1667,7 @@ impl Simulation {
         //516822..5168C3: a stopped Foot drops a target it cannot fire at;
         //then the head and Stop_Moving.
         if !hover_is_moving(&self.substrate.entities, id) {
-            self.drop_unfireable_target(id, rules, registry, effects);
+            self.drop_unfireable_target(id, rules, registry);
         }
         Self::hover_release_head(
             &mut self.substrate,
@@ -2124,7 +2123,8 @@ impl Simulation {
                     self.hover_path_and_arrival(id, 0, rules, registry, effects)?;
                     return self.hover_process_movement(id, false, rules, registry, out, effects);
                 }
-                self.override_movement_blocker_at(id, cell, rules, registry, effects);
+                self.override_movement_blocker_at(id, cell, rules, registry);
+                self.apply_call_follow_ups(rules, effects);
                 Ok(code)
             }
             6 => {

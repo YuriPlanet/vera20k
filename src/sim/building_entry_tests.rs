@@ -267,11 +267,15 @@ fn garrison_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
 }
 
 fn whole_map_garrison_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
-    sim.foot_enter_nearest_occupiable(id, rules, &mut FrameEffects::default())
+    let found = sim.foot_enter_nearest_occupiable(id, rules);
+    sim.apply_call_follow_ups_for_test(rules);
+    found
 }
 
 fn tank_bunker_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
-    sim.foot_enter_tank_bunker(id, rules, &mut FrameEffects::default())
+    let found = sim.foot_enter_tank_bunker(id, rules);
+    sim.apply_call_follow_ups_for_test(rules);
+    found
 }
 
 /// The bunker's native install status and its first radio contact.
@@ -1795,12 +1799,8 @@ fn a_unit_absorber_takes_a_unit_arriving_on_its_foundation() {
     assert!(seek(&mut sim, &rules, tank));
     assert_eq!(entity(&sim, tank).pending_entry(), Some(absorber));
 
-    crate::sim::docking::building_dock::try_pending_entry(
-        &mut sim,
-        &rules,
-        tank,
-        &mut FrameEffects::default(),
-    );
+    crate::sim::docking::building_dock::try_pending_entry(&mut sim, &rules, tank);
+    sim.apply_call_follow_ups_for_test(&rules);
     assert_eq!(entity(&sim, tank).pending_entry(), None);
     assert_eq!(
         entity(&sim, tank).seldom.radio_contacts.slot(0),

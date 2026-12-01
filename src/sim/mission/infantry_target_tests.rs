@@ -291,11 +291,8 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
                             sim.session.binary_frame(),
                         )
                         .unwrap();
-                    sim.reset_orders_to_guard(
-                        1,
-                        rules,
-                        &mut crate::sim::world::FrameEffects::default(),
-                    );
+                    sim.reset_orders_to_guard(1, rules);
+                    sim.apply_call_follow_ups_for_test(rules);
                     let actor = sim.substrate.entities.get(1).unwrap();
                     assert_eq!(actor.archive_target(), None, "{name}: Guard archive");
                     assert_eq!(
@@ -326,12 +323,8 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
                     );
                     transport.set_passenger_role_for_test(PassengerRole::transport(cargo));
                     sim.substrate.entities.insert(transport);
-                    sim.open_topped_passengers_take_target(
-                        4,
-                        requested,
-                        rules,
-                        &mut crate::sim::world::FrameEffects::default(),
-                    );
+                    sim.open_topped_passengers_take_target(4, requested, rules);
+                    sim.apply_call_follow_ups_for_test(rules);
                 }
                 TargetConsumer::OwnerChange => {
                     let new_owner = sim.interner.intern("NewOwner");

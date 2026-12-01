@@ -359,7 +359,9 @@ impl Simulation {
                 if request.allows_retry() {
                     return Self::walk_retry_admission(&self.session, &mut self.substrate, request);
                 }
-                self.walk_override_blocker(id, packed, blocker, rules, registry, frame_effects)?;
+                let overridden = self.walk_override_blocker(id, packed, blocker, rules, registry);
+                self.apply_call_follow_ups(rules, frame_effects);
+                overridden?;
                 //75BB59..75BB90: clear path, speed0, WalkStop. NavCom is
                 //changed only by an admitted Override, not this Stop itself.
                 self.substrate.clear_walk_admission_path(id)?;
@@ -802,7 +804,6 @@ impl Simulation {
         blocker: Option<BlockingObject>,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
         let target = match blocker {
             Some(BlockingObject::Entity(blocker)) => {
@@ -867,7 +868,7 @@ impl Simulation {
             ) {
                 return Ok(());
             }
-            self.mission_override_movement_blocker(id, target, rules, frame_effects);
+            self.mission_override_movement_blocker(id, target, rules);
         }
         Ok(())
     }

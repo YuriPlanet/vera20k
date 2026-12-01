@@ -27,7 +27,7 @@ use crate::sim::radio::transmit;
 use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
 use crate::util::native_x87::{X87Chop53, distance_3d_leptons, sqrt_approx_f32};
 
-use super::{FrameEffects, Simulation};
+use super::Simulation;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -193,12 +193,7 @@ impl Simulation {
     /// own Cell when it has no ArchiveTarget (`0x0070C610`), queues Enter
     /// without commencing (vt+0x1E8(7, 0)), drops its Target (vt+0x3C8) and
     /// takes the station as its destination (vt+0x480(station, 1)).
-    pub(crate) fn unit_ai_seek_repair(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    pub(crate) fn unit_ai_seek_repair(&mut self, id: u64, rules: &RuleSet) {
         if self.session.binary_frame() & 0xF != 0 {
             return;
         }
@@ -265,12 +260,37 @@ impl Simulation {
             now,
             &LiveReadyInputProvider { rules },
         );
-        let _ = self.assign_target_represented(id, None, rules, effects);
-        let _ = self.assign_destination_represented(
+        let _ = crate::sim::mission::authority::leave_target_represented(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            id,
+            None,
+            rules,
+            false,
+        );
+        let _ = crate::sim::mission::authority::leave_destination_represented(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             id,
             Some(NavTargetRef::object(station)),
             rules,
-            effects,
+            false,
         );
     }
 }

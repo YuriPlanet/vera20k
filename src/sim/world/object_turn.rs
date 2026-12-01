@@ -1410,7 +1410,7 @@ impl Simulation {
             .get(stable_id)
             .is_some_and(|entity| !entity.is_warping_in() && entity.pending_entry().is_some())
         {
-            crate::sim::docking::building_dock::try_pending_entry(sim, rules, stable_id, effects);
+            crate::sim::docking::building_dock::try_pending_entry(sim, rules, stable_id);
             sim.apply_call_follow_ups(rules, effects);
         }
         // FootClass::AI tail 0x004DAEE1..0x004DAEF3, after the piggyback swap:
@@ -2278,7 +2278,8 @@ impl Simulation {
             outcome.bridge_state_changed |= receipt.bridge_state_changed;
             outcome.destroyed_structure |= receipt.structure_destroyed;
             // Unit73666B..736685: a visceroid's UpdateVisceroid737180.
-            sim.unit_update_visceroid(stable_id, rules, &mut object_ctx.effects);
+            sim.unit_update_visceroid(stable_id, rules);
+            sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
             // Firestorm 2.0 follows it with the Limpet Drone's Stage wrap.
             wrap_drone_stage(&mut sim.substrate.entities, &sim.interner, stable_id, rules);
             // UnitAI736689 Reload+424 follows FireAtTarget/Facing and
@@ -2314,14 +2315,11 @@ impl Simulation {
             );
             // Unit73671F..736817 follows that Commence (the CTF flag block
             // between them is unreachable).
-            sim.unit_ai_seek_repair(stable_id, rules, &mut object_ctx.effects);
+            sim.unit_ai_seek_repair(stable_id, rules);
+            sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
             // Unit73681D..73697B, the last block of UnitClass::AI.
-            crate::sim::miner::miner_system::unit_ai_nudge_off_refinery_pad(
-                sim,
-                stable_id,
-                rules,
-                &mut object_ctx.effects,
-            );
+            crate::sim::miner::miner_system::unit_ai_nudge_off_refinery_pad(sim, stable_id, rules);
+            sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
         }
         if category == Some(EntityCategory::Aircraft) {
             aircraft_crash_smoke(

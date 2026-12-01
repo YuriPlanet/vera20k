@@ -2030,12 +2030,8 @@ fn commit_entity(
                     attacker_id,
                 )
             {
-                world.override_mission_on_damage_response(
-                    target_id,
-                    attacker_id,
-                    rules,
-                    run.effects(),
-                );
+                world.override_mission_on_damage_response(target_id, attacker_id, rules);
+                world.apply_call_follow_ups(rules, run.effects());
             }
             let retaliation = if retaliates {
                 DamageRetaliation::Accepted

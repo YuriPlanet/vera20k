@@ -427,7 +427,7 @@ impl Simulation {
             if !track_owner_alive(&self.substrate.entities, id) {
                 return Ok(FootPathOutcome::Returned);
             }
-            let tail = self.finish_track_path_tail(id, rules, registry, frame_effects);
+            let tail = self.finish_track_path_tail(id, rules, registry);
             self.apply_call_follow_ups(rules, frame_effects);
             return tail;
         }
@@ -448,7 +448,7 @@ impl Simulation {
             .ok_or("retired Drive/Ship path owner")?;
         if actor.navigation.path_runtime().retries_left() > 0 {
             actor.navigation.path_runtime_mut().decrement_retries_left();
-            let tail = self.finish_track_path_tail(id, rules, registry, frame_effects);
+            let tail = self.finish_track_path_tail(id, rules, registry);
             self.apply_call_follow_ups(rules, frame_effects);
             return tail;
         }
@@ -469,7 +469,7 @@ impl Simulation {
             .navigation
             .path_runtime_mut()
             .clear_scold_latch();
-        let tail = self.finish_track_path_tail(id, rules, registry, frame_effects);
+        let tail = self.finish_track_path_tail(id, rules, registry);
         self.apply_call_follow_ups(rules, frame_effects);
         tail
     }
@@ -518,7 +518,6 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
     ) {
         if foot_can_fire_at_target(
             &self.substrate.occupancy,
@@ -561,7 +560,22 @@ impl Simulation {
                 rules,
             );
         }
-        let _ = self.assign_target_represented(id, None, rules, frame_effects);
+        let _ = crate::sim::mission::authority::leave_target_represented(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            id,
+            None,
+            rules,
+            false,
+        );
     }
 
     /// 0x4B2E77..0x4B2F1A / 0x6A24C7..: a stopped Foot holding a target it
@@ -571,7 +585,6 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<FootPathOutcome, String> {
         let actor = self
             .substrate
@@ -579,7 +592,7 @@ impl Simulation {
             .get(id)
             .ok_or("retired Drive/Ship path owner")?;
         if !super::motion_query::is_moving(actor).unwrap_or(false) {
-            self.drop_unfireable_target(id, rules, registry, frame_effects);
+            self.drop_unfireable_target(id, rules, registry);
         }
         let actor = self
             .substrate

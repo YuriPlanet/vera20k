@@ -66,6 +66,7 @@ fn set(names: &[&str]) -> BTreeSet<String> {
 
 fn paranoid(sim: &mut Simulation, rules: &RuleSet) {
     sim.computer_paranoid(rules, None, &mut FrameEffects::default());
+    sim.apply_call_follow_ups_for_test(rules);
 }
 
 /// Each computer house allies the other and turns on the human. Neutral is
@@ -290,6 +291,7 @@ fn disabling_paranoid_suppresses_human_ally_but_not_skirmish_base_activation() {
             &mut FrameEffects::default(),
             false,
         );
+        sim.apply_call_follow_ups_for_test(&rules);
         assert_eq!(allies(&sim, "Player1"), set(&["Player2"]));
         assert!(allies(&sim, "Computer1").is_empty());
 
@@ -302,6 +304,7 @@ fn disabling_paranoid_suppresses_human_ally_but_not_skirmish_base_activation() {
             None,
             &mut FrameEffects::default()
         ));
+        sim.apply_call_follow_ups_for_test(&rules);
         assert_eq!(sim.houses[&ids[2]].base_center(), Some((12, 12)));
         assert_eq!(
             allies(&sim, "Computer1").contains("COMPUTER2"),
@@ -405,6 +408,7 @@ fn ally_writes_reach_the_remembered_reveal_viewers() {
         &mut FrameEffects::default(),
         false,
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     assert_eq!(viewers(&mut sim), (with_ally.clone(), with_ally));
     make_enemy(
         sim.playfield_bounds(),
@@ -493,6 +497,7 @@ fn ally_matrix_answers_as_the_graph_through_ally_writes() {
         &mut FrameEffects::default(),
         false,
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     assert!(
         sim.house_alliances
             .matrix
@@ -855,6 +860,7 @@ fn only_a_human_sender_prints_the_alliance_line() {
         &mut FrameEffects::default(),
         false,
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     sim.make_ally(
         ids[1],
         ids[2],
@@ -863,6 +869,7 @@ fn only_a_human_sender_prints_the_alliance_line() {
         &mut FrameEffects::default(),
         false,
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     let lines: Vec<_> = sim
         .sound_events
         .iter()

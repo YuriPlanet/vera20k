@@ -767,11 +767,9 @@ impl NativeScene {
                 &mut effects,
             ),
             "seek_bunker" => {
-                answer = Some(i32::from(self.sim.foot_enter_tank_bunker(
-                    self.unit,
-                    &self.rules,
-                    &mut effects,
-                )))
+                let found = self.sim.foot_enter_tank_bunker(self.unit, &self.rules);
+                self.sim.apply_call_follow_ups_for_test(&self.rules);
+                answer = Some(i32::from(found))
             }
             "prepare_state3_destination" => {
                 let at = coord(&step["coordinate"]);

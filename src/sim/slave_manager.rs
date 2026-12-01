@@ -658,7 +658,8 @@ impl Simulation {
                     self, rules, registry, slave, range,
                 )? {
                     Some(cell) => {
-                        self.send_slave(slave, cell, rules, frame_effects);
+                        self.send_slave(slave, cell, rules);
+                        self.apply_call_follow_ups(rules, frame_effects);
                         node.state = SlaveState::Moving;
                     }
                     None => {
@@ -668,7 +669,8 @@ impl Simulation {
                         if let Some(drop) =
                             slave_drop_cell(&self.substrate.entities, &self.interner, master, rules)
                         {
-                            self.send_slave(slave, drop, rules, frame_effects);
+                            self.send_slave(slave, drop, rules);
+                            self.apply_call_follow_ups(rules, frame_effects);
                         }
                         node.state = SlaveState::Returning;
                     }
@@ -715,7 +717,8 @@ impl Simulation {
                     if let Some(drop) =
                         slave_drop_cell(&self.substrate.entities, &self.interner, master, rules)
                     {
-                        self.send_slave(slave, drop, rules, frame_effects);
+                        self.send_slave(slave, drop, rules);
+                        self.apply_call_follow_ups(rules, frame_effects);
                     }
                     node.state = SlaveState::Returning;
                 } else if !crate::sim::miner::ore_scan::cell_is_tiberium_land(
@@ -737,7 +740,7 @@ impl Simulation {
                 let Some(slave) = node.slave else {
                     return Ok(());
                 };
-                self.slave_returning_step(master, slave, node, rules, frame_effects);
+                self.slave_returning_step(master, slave, node, rules);
                 self.apply_call_follow_ups(rules, frame_effects);
             }
             SlaveState::Reloading => {
@@ -779,7 +782,6 @@ impl Simulation {
         slave: u64,
         node: &mut SlaveNode,
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) {
         let Some(drop) = slave_drop_cell(&self.substrate.entities, &self.interner, master, rules)
         else {
@@ -840,7 +842,7 @@ impl Simulation {
             node.state = SlaveState::Reloading;
             node.timer.start(Self::now_frame(&self.session), reload);
         } else if nav_com.is_none() || drifted {
-            self.send_slave(slave, drop, rules, frame_effects);
+            self.send_slave(slave, drop, rules);
         }
     }
 
@@ -1585,18 +1587,22 @@ pub(crate) fn slave_drop_cell(
 impl Simulation {
     /// The slave's class setter `vt+0x480(cell, 1)` then
     /// `Queue_Mission(Move, 0)`, the order every AI_Update send uses.
-    fn send_slave(
-        &mut self,
-        slave: u64,
-        cell: (u16, u16),
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        if let Err(cause) = self.assign_destination_represented(
+    fn send_slave(&mut self, slave: u64, cell: (u16, u16), rules: &RuleSet) {
+        if let Err(cause) = crate::sim::mission::authority::leave_destination_represented(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             slave,
             Some(crate::sim::components::NavTargetRef::cell(cell.0, cell.1)),
             rules,
-            frame_effects,
+            false,
         ) {
             log::debug!("slave {slave} could not be sent to {cell:?}: {cause}");
         }
@@ -2202,7 +2208,7 @@ impl Simulation {
                 continue;
             };
             self.change_owner_with_rules(slave, new_house, rules, registry, frame_effects);
-            self.reset_orders_to_guard(slave, rules, frame_effects);
+            self.reset_orders_to_guard(slave, rules);
             self.apply_call_follow_ups(rules, frame_effects);
             infantry_cheer(
                 self.playfield_bounds(),

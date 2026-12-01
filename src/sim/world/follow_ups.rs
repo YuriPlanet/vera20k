@@ -1312,7 +1312,7 @@ impl Simulation {
                     self.parasite_exit_unit(owner, rules, frame_effects);
                 }
                 CallFollowUp::GuardOrders { id } => {
-                    self.reset_orders_to_guard(id, rules, frame_effects);
+                    self.reset_orders_to_guard(id, rules);
                 }
                 CallFollowUp::OpenToppedLogic { id } => {
                     register_open_topped_passenger(
@@ -1394,9 +1394,7 @@ impl Simulation {
                     }
                 }
                 CallFollowUp::FindPathFailureTail { id, left_team } => {
-                    if let Err(cause) =
-                        self.find_path_failure_tail(id, left_team, rules, frame_effects)
-                    {
+                    if let Err(cause) = self.find_path_failure_tail(id, left_team, rules) {
                         log::debug!("{id} Find_Path failure tail: {cause}");
                     }
                 }

@@ -482,6 +482,7 @@ fn a_human_healer_drops_an_enemy_and_a_unit_healer_an_airborne_aircraft() {
             .attack_target
             .set_for_test(Some(TargetKind::Entity(target)));
         healer_target_drop_step(sim, id, &rules);
+        sim.apply_call_follow_ups_for_test(&rules);
         sim.substrate
             .entities
             .get(id)
@@ -535,6 +536,7 @@ fn a_human_healer_drops_an_enemy_and_a_unit_healer_an_airborne_aircraft() {
         .attack_target
         .set_for_test(Some(TargetKind::Cell(30, 10)));
     healer_target_drop_step(&mut sim, medic, &rules);
+    sim.apply_call_follow_ups_for_test(&rules);
     assert_eq!(
         sim.substrate
             .entities
@@ -2459,6 +2461,7 @@ fn off_mission_clear_drops_a_scanner_target_but_not_an_ordered_one() {
         1,
         crate::rules::ruleset::RuleSet::empty_for_test(),
     );
+    sim.apply_call_follow_ups_for_test(crate::rules::ruleset::RuleSet::empty_for_test());
     let e = sim.substrate.entities.get(1).unwrap();
     assert!(
         e.attack_target.target().is_none(),
@@ -2477,6 +2480,7 @@ fn off_mission_clear_drops_a_scanner_target_but_not_an_ordered_one() {
         1,
         crate::rules::ruleset::RuleSet::empty_for_test(),
     );
+    sim.apply_call_follow_ups_for_test(crate::rules::ruleset::RuleSet::empty_for_test());
     assert!(
         target_of(&sim.substrate.entities, 1).is_some(),
         "only a scanner-acquired target is dropped"
