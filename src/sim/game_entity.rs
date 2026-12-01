@@ -2291,6 +2291,12 @@ impl GameEntity {
         self.cloak.as_deref()
     }
 
+    /// The cache the owning `CloakStore` mirrors into; cloak state names no
+    /// object, so this does not touch the pointer-expiry note.
+    pub(crate) fn cloak_mut(&mut self) -> Option<&mut CloakRuntime> {
+        self.cloak.as_deref_mut()
+    }
+
     pub(crate) fn install_cloak(&mut self, cloak: Option<Box<CloakRuntime>>) {
         let _ = self.note_names();
         self.cloak = cloak;
@@ -2326,6 +2332,12 @@ impl GameEntity {
     /// is only written by that owner (or seeded before storage by construction).
     pub fn miner(&self) -> Option<&Miner> {
         self.miner.as_deref()
+    }
+
+    /// The cache the owning `MinerStore` mirrors into; a miner holds no object
+    /// id, so this does not touch the pointer-expiry note.
+    pub(crate) fn miner_mut(&mut self) -> Option<&mut Miner> {
+        self.miner.as_deref_mut()
     }
 
     /// Seed the cache for an object that is not stored yet. The owner adopts it

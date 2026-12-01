@@ -186,14 +186,20 @@ impl CaptureManagerStore {
     ) -> Option<T> {
         let record = self.records.get_mut(&controller)?;
         let result = update(record);
-        let snapshot = record.clone();
+        if entities
+            .get(controller)
+            .and_then(|entity| entity.capture_manager())
+            == Some(&*record)
+        {
+            return Some(result);
+        }
         if let Some(cached) = entities
             .get_mut(controller)
             .and_then(|entity| entity.capture_manager_mut())
         {
-            *cached = snapshot;
+            cached.clone_from(record);
         } else if let Some(entity) = entities.get_mut(controller) {
-            entity.install_capture_manager(Box::new(snapshot));
+            entity.install_capture_manager(Box::new(record.clone()));
         }
         Some(result)
     }

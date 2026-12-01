@@ -2371,9 +2371,23 @@ impl crate::sim::world::ObjectSubstrate {
             self.import_slave_manager_cache(master);
         }
         update(self.slave_managers.records.get_mut(&master)?);
-        let manager = self.slave_managers.records.get(&master)?.clone();
-        if let Some(entity) = self.entities.get_mut(master) {
-            entity.install_slave_manager(Box::new(manager));
+        let manager = self.slave_managers.records.get(&master)?;
+        if self
+            .entities
+            .get(master)
+            .and_then(|entity| entity.slave_manager())
+            == Some(manager)
+        {
+            return Some(());
+        }
+        if let Some(cached) = self
+            .entities
+            .get_mut(master)
+            .and_then(|entity| entity.slave_manager_mut())
+        {
+            cached.clone_from(manager);
+        } else if let Some(entity) = self.entities.get_mut(master) {
+            entity.install_slave_manager(Box::new(manager.clone()));
         }
         Some(())
     }
