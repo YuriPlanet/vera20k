@@ -921,6 +921,155 @@ impl App {
         true
     }
 
+    /// Android: one BACK press. A match takes it as Escape; a shell page takes
+    /// it as the page's own Back (the sidebar's last row); the main menu asks
+    /// Exit's confirmation; a movie or the credits roll take their Escape. The
+    /// press is this frame's, so it can never carry into another page.
+    #[cfg(target_os = "android")]
+    fn android_back(state: &mut AppState) {
+        // The shell's own box answers Back as its Cancel before any page.
+        if state.frontend.shell_message_box.is_some() {
+            Self::resolve_shell_message_box(state, 1);
+            return;
+        }
+        if state.frontend.screen == GameScreen::InGame {
+            Self::android_back_in_game(state);
+            return;
+        }
+        let layer = crate::app::input::precedence::input_layer(
+            &state.platform,
+            &state.renderer,
+            &state.frontend,
+            &state.match_state,
+            &state.persistence,
+        );
+        let screen = match layer {
+            crate::app::input::precedence::InputLayer::Screen(page) => page,
+            _ => return,
+        };
+        Self::android_back_page(state, screen);
+    }
+
+    /// Android: the page Back a shell page's own last sidebar row runs.
+    #[cfg(target_os = "android")]
+    fn android_back_page(state: &mut AppState, screen: ScreenPage) {
+        use crate::app::frontend::shell_transition::ShellSlideKind;
+        match screen {
+            // The root keeps Exit's confirmation, as its button does.
+            ScreenPage::MainMenu => {
+                Self::leave_shell_dialog(state, ShellSlideKind::MainMenu, |state| {
+                    Self::handle_main_menu_shell_action(
+                        state,
+                        crate::ui::main_menu_shell::MainMenuShellAction::ExitGame,
+                    )
+                })
+            }
+            ScreenPage::SinglePlayer => {
+                Self::leave_shell_dialog(state, ShellSlideKind::SinglePlayer, |state| {
+                    Self::handle_single_player_shell_action(
+                        state,
+                        crate::ui::single_player_shell::SinglePlayerShellAction::MainMenu,
+                    )
+                })
+            }
+            ScreenPage::MoviesAndCredits => {
+                Self::leave_shell_dialog(state, ShellSlideKind::MoviesAndCredits, |state| {
+                    if let Some(step) = Self::handle_movies_credits_action(
+                        &state.renderer.gpu,
+                        &mut state.frontend,
+                        &state.persistence.options_profile,
+                        crate::ui::movies_credits_shell::MoviesCreditsAction::MainMenu,
+                    ) {
+                        Self::apply_step(state, step);
+                    }
+                })
+            }
+            // The movie list's Back reopens Movies & Credits.
+            ScreenPage::MovieList => {
+                Self::leave_shell_dialog(state, ShellSlideKind::MovieList, |state| {
+                    Self::open_movies_credits_page(&mut state.frontend)
+                })
+            }
+            ScreenPage::Mods => {
+                Self::leave_shell_dialog(state, ShellSlideKind::Mods, |state| {
+                    Self::close_mods_page(&mut state.frontend);
+                    Self::open_launcher_options_dialog(
+                        &state.platform,
+                        &state.renderer,
+                        &mut state.frontend,
+                        &state.process_assets,
+                        &state.audio,
+                        &state.persistence.options_profile,
+                    );
+                })
+            }
+            // VERA's campaign catalog closes on Escape; the retail campaign
+            // page returns to Single Player.
+            ScreenPage::Campaign if state.process_assets.client_campaigns().is_some() => {
+                Self::campaign_catalog_key(state, vera20k_gui::Key::Escape)
+            }
+            ScreenPage::Campaign => {
+                Self::leave_shell_dialog(state, ShellSlideKind::Campaign, |state| {
+                    Self::commit_campaign_back(
+                        &mut state.frontend,
+                        &state.persistence.repository,
+                    )
+                })
+            }
+            ScreenPage::LoadSavedGame => {
+                Self::handle_load_saved_game_key(state, Some(KeyCode::Escape), None)
+            }
+            ScreenPage::Skirmish => {
+                let step = Self::handle_skirmish_back(&mut state.frontend);
+                Self::apply_step(state, step);
+            }
+            ScreenPage::NetworkSetup => crate::app::shell_network_setup::apply_action(
+                state,
+                crate::ui::multiplayer_setup::SetupAction::Back,
+            ),
+            ScreenPage::LanLobby => {
+                let step = crate::app::shell_lan::dispatch(
+                    &state.platform,
+                    &state.renderer,
+                    &mut state.frontend,
+                    &mut state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    crate::ui::lan_shell::LanLobbyAction::Back,
+                );
+                if let Some(step) = step {
+                    Self::apply_step(state, step);
+                }
+            }
+            ScreenPage::Wol => {
+                Self::handle_wol_key(state, Some(KeyCode::Escape), true, None)
+            }
+            // The two screens whose Back is their Escape: a movie skips and the
+            // credits roll ends.
+            ScreenPage::FullscreenMovie => {
+                let modifiers = winit::keyboard::ModifiersState::empty();
+                Self::fullscreen_movie_key(
+                    modifiers,
+                    &mut state.frontend.fullscreen_movie,
+                    KeyCode::Escape,
+                    true,
+                );
+                Self::fullscreen_movie_key(
+                    modifiers,
+                    &mut state.frontend.fullscreen_movie,
+                    KeyCode::Escape,
+                    false,
+                );
+            }
+            ScreenPage::CreditsRoll => Self::credits_roll_input(
+                &mut state.frontend.credits_roll,
+                crate::app::frontend::credits_roll::CreditsInput::Escape,
+            ),
+            // Launcher Options keeps only its own Back control for now.
+            _ => {}
+        }
+    }
+
     /// Android: the activity's BACK press in a match is the Escape key's press.
     /// An open menu closes on it first; otherwise the Escape edge runs, whose
     /// binding opens the pause menu. Outside a match the activity keeps the
@@ -1660,9 +1809,8 @@ fn pump_android_pointer(app: &mut App, event_loop: &ActiveEventLoop) {
     );
     if crate::app::input::android_back::take()
         && let Some(state) = app.state.as_mut()
-        && state.frontend.screen == GameScreen::InGame
     {
-        App::android_back_in_game(state);
+        App::android_back(state);
         state.platform.window.request_redraw();
     }
     let mut translated = Vec::new();
