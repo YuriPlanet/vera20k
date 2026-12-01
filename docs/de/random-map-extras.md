@@ -42,6 +42,7 @@ Für die neutralen Verteidiger wird ein Typ von `TechLevel>=0` ausgewählt, ein 
 
 Die Typen werden aus den Regeln gelesen und nie fest codiert, sodass ein Mod seine eigenen Zivilisten, Tiere und baubaren Einheiten kostenlos erhält: Es können nur Typen erscheinen, die der Mod definiert. Infanterie behält ihre Infanteriekategorie und Fahrzeuge ihre Fahrzeugkategorie, genau so, wie sie im Typenregister des Spiels angegeben sind. Diese Schieberegler werden als `VeraCivilians`, `VeraAnimals` und `VeraWild` (0..100, nur geschrieben, wenn über 0) gespeichert und im Freigabecode gespeichert. Ein Code aus der Zeit vor ihrer Existenz liest zurück, wobei alle drei auf 0 stehen.
 
+<a id="tools"></a>
 ## Werkzeuge
 
 - **Freigabecode:** kopiert einen Kurzcode der Optionen. Ein Freund, der es nutzt, erhält die gleiche Karte.
@@ -58,7 +59,7 @@ Die Typen werden aus den Regeln gelesen und nie fest codiert, sodass ein Mod sei
 | Basisraum | Aus, Ein | Löscht die Bäume rund um jede Basis und bevorzugt Karten, deren engste Basis mehr Platz bietet. |
 | Zugang zum Meer | Aus, Ein | Bevorzugt Karten, auf denen jede Basis ungefähr das gleiche Wasser in der Nähe hat. |
 | Faire Derricks | Aus, Ein | Gibt jeder Basis ein Technologiegebäude in der gleichen Entfernung: einen Ölbohrturm, es sei denn, `FairTech=` nennt ein anderes. |
-| Edelsteine ​​in der Mitte | Aus, Klein, Groß | Legt ein Edelsteinfeld in die Mitte der Karte. |
+| Edelsteine in der Mitte | Aus, Klein, Groß | Legt ein Edelsteinfeld in die Mitte der Karte. |
 | Straßen | Aus, Ein | Baut eine Straße von jeder Basis bis zur Mitte der Karte. |
 | Stimmung | Original, Goldene Stunde, Rote Abenddämmerung, Mondlicht, Bewölkt, Giftiger Dunst | Beleuchtet die Karte in einer Stimmung statt im Licht ihrer Tageszeit. |
 | Kriegsschäden | Aus, etwas, schwer | Stadt- und Wirtschaftsgebäude werden beschädigt. Technikgebäude bleiben intakt. |

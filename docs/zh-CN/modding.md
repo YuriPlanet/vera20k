@@ -52,6 +52,7 @@ VERA20k 是一个新的游戏引擎，可以读取与《红色警戒 2：尤里�
 
 VERA20k 使用两个文件夹：它自己的文件夹和游戏文件夹。你的模组放在第一个，游戏文件夹永远不会改变。
 
+<a id="the-vera20k-folder"></a>
 ### VERA20k 文件夹
 
 |系统|它在哪里|
@@ -64,7 +65,7 @@ VERA20k 使用两个文件夹：它自己的文件夹和游戏文件夹。你的
 | --- | --- |
 | `Mods` 内的 mod 文件夹 | 保存 mod 的文件。请参阅[The Mods folder](#the-mods-folder)。 |
 | `.yrm`、`.map` 或 `.mpr` 文件的 `Maps` 文件夹 | 将您的地图添加到小冲突中。拥有自己的客户端目录的 Mod 使用该目录。如果该文件夹不存在，请创建该文件夹。您在线下载的地图也可以转到此处。 |
-| `vera20k.<language>.ini` | 添加语言，或更改游戏文本。请参阅[translating](../src/i18n/README.md)。 |
+| `vera20k.<language>.ini` | 添加语言，或更改游戏文本。请参阅[translating](../../src/i18n/README.md)。 |
 
 `config.toml`也在这里。它说明了游戏文件夹的位置以及要玩的模组； Mods 菜单会为您编写 Mod。游戏会自行编写其他所有内容，例如`VERA.INI`（您的选项和热键）、`saves`、`replays` 和`logs`。
 
@@ -108,6 +109,7 @@ mod 是一个外部数据包。 VERA20k 读取其文件，但从不运行其可�
 | `mod.ini` | 提供显示信息、资源文件名和扩展要求。选修的。 |
 | `mod-files.txt` | 列出模组的文件，以便玩家可以检查其副本。游戏会为您编写：请参阅[Check a mod's files](#check-a-mods-files)。选修的。 |
 
+<a id="mods-distributed-in-parts"></a>
 #### 模组分布在各个部分
 
 在桌面游戏中，将一个模组的下载内容放入一个 `Mods` 文件夹条目中。每个部分可以是 ZIP 存档或包含该存档中的文件的文件夹。例如，对于 ZIP，请使用 `Mods/My Mod/01 Base.zip` 和 `Mods/My Mod/02 Patch.zip`。如果已提取，请使用`Mods/My Mod/01 Base/` 和`Mods/My Mod/02 Patch/`。
@@ -217,6 +219,7 @@ mod 可以携带其文件列表`mod-files.txt`。其中，检查文件还会显�
 - 如果清单的加载声明无效，请修复指定条目并重新启动。如果设置为“关闭”时该模组需要Ares，请在“游戏选项”中选择“自动”或“打开”，重新启动并再次选择该模组。拒绝后，保留了Ares的偏好。
 - 如果游戏无法使用模组启动，则下次启动时将不使用模组，因此您始终会返回菜单。再次启动游戏以再次尝试该模组。
 
+<a id="the-game-folder"></a>
 ### 游戏文件夹
 
 这是您的《红色警戒 2：尤里的复仇》文件夹，其中包含 `.mix` 文件。 VERA20k 只能读取它。 `config.toml` 中的 `ra2_dir` 行表示它在哪里。在那里使用正斜杠，即使在 Windows 上也是如此。使用反斜杠游戏无法读取文件：
@@ -236,7 +239,7 @@ Mod 会更改游戏 INI 文件中的设置，因此请先阅读它们。您想�
 它们打包在游戏的`.mix` 文件中：`rulesmd.ini` 通常位于`expandmd01.mix` 中，`artmd.ini` 位于`localmd.mix` 中，`ra2md.mix` 内。对于其他文件：
 
 - **在 Windows 上，** XCC Mixer 可以打开这些文件并将文件复制出来。
-- **在 macOS 或 Linux 上，** [build VERA20k](../README.md#build-and-run)，然后在其源文件夹中运行 `cargo run --release --bin extract-ini -- "<game folder>"`。这些文件位于新的 `ini` 文件夹中。
+- **在 macOS 或 Linux 上，** [build VERA20k](../../README.md#build-and-run)，然后在其源文件夹中运行 `cargo run --release --bin extract-ini -- "<game folder>"`。这些文件位于新的 `ini` 文件夹中。
 
 将您想要更改的内容复制到您的 mod 文件夹中。
 
@@ -271,6 +274,7 @@ Strength=200
 - 游戏启动时会读取一次文件：更改文件后重新启动。在线比赛中的每个人都需要相同的文件，就像任何 mod 一样。
 - 如果无法读取文件，游戏会在比赛开始时为其命名。修复文件，或选择另一个模组。
 
+<a id="add-a-map"></a>
 ### 添加地图
 
 将`.yrm`、`.map` 或`.mpr` 文件放入VERA20k 的`Maps` 文件夹中，然后重新启动游戏即可在Skirmish 中找到它。小冲突还可以直接在游戏文件夹或所选模组的文件夹中找到松散的多人游戏 `.mpr` 和 `.yrm` 文件。将需要特定模组的地图放入该模组的文件夹中。与原始地图一样，地图可以更改该比赛的任何规则。
@@ -305,7 +309,7 @@ VERA20k 还支持这些地图设置：
 - 在`mod.ini` 的`Terms=` 中说明其他人可能会如何处理您的工作。 Mods 菜单显示了它。
 - 首先创建一个文件列表 ([Check a mod's files](#check-a-mods-files))，以便人们可以检查其副本是否完整。
 - 每个人都需要自己的游戏副本。不要将 VERA20k 与游戏文件一起共享。
-- 如果您共享更改后的 VERA20k 程序，您也必须共享其源代码并为其指定您自己的名称。请参阅[legal notice](../LEGAL.md)。
+- 如果您共享更改后的 VERA20k 程序，您也必须共享其源代码并为其指定您自己的名称。请参阅[legal notice](../../LEGAL.md)。
 
 ## 更多细节 <a id="more-detail"></a>
 

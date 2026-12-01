@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-游戏外的启动器以 `-SPAWN` 和 `spawn.ini` 开始比赛。在此之前，无头命令会回答该启动所需的内容：版本说明这是哪个版本，探针说明该安装的启动要检查什么，而 random-map 命令会创建随机地图房间的文件。探针和随机映射命令在 `config.toml` 命名为游戏文件夹的文件夹中运行；该版本不需要。每个都不打开窗口，在 stdout 上打印一行 JSON 并退出 0；失败时，它会以非零值退出，原因在 stderr 上。浏览器包将它们导出为函数 ([Wasm guide](wasm.md))。
+游戏外的启动器以 `-SPAWN` 和 `spawn.ini` 开始比赛。在此之前，无头命令会回答该启动所需的内容：版本说明这是哪个版本，探针说明该安装的启动要检查什么，而 random-map 命令会创建随机地图房间的文件。探针和随机映射命令在 `config.toml` 命名为游戏文件夹的文件夹中运行；该版本不需要。每个都不打开窗口，在 stdout 上打印一行 JSON 并退出 0；失败时，它会以非零值退出，原因在 stderr 上。浏览器包将它们导出为函数 ([Wasm guide](../wasm.md))。
 
 ## 版本 <a id="version"></a>
 
@@ -27,6 +27,7 @@ vera20k --probe --version
 
 此命令之前的构建将 `--version` 视为未知的启动参数并启动游戏，同时它拒绝 `--probe --version` 并出现使用错误。可能满足此类构建的启动器会询问 `--probe --version` 并将失败视为“此构建无法说明”。在浏览器中，`version()` 返回相同的 JSON 文本；它不需要导入文件，并且没有它的包缺少导出。
 
+<a id="probe"></a>
 ## 探测
 
 ```sh
@@ -37,6 +38,7 @@ vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod]
 
 模式目录是所选模组的`[Files] Modes`，默认为`MPModesMD.ini`。当探测器的类支持小冲突时，探测器的默认值为加载模式 1，否则首先加载小冲突模式。对于选择另一个`GameMode` 的启动，请使用来自`game_modes` 的该行摘要。自定义 ID 也会被报告；如果目录没有模式 1，启动器必须在 `spawn.ini` 中显式命名其选择的 id。
 
+<a id="rules-parts"></a>
 ### 规则部分
 
 `rules_parts`，`rules_digest` 旁边和每个 `game_modes` 行中，是部分摘要，因此启动器可以说出两个玩家的摘要有什么不同。缺少该字段的构建仅报告摘要。这些部分永远不会决定一场比赛：当它们的 `rules_digest` 一致时，游戏就会一起进行。
@@ -127,4 +129,4 @@ AdmissionTimeout=60                     ; optional
 
 一旦比赛结果确定或每个玩家都离开比赛，或者当观察者关闭比赛（Esc）时，游戏就会自行结束，没有得分页面。它的`spawn_result.json` 表示`"watch": true`，`result` 始终`quit` 而没有`source_index`。其日志将发射命名为`Relay spawn: … watch=true`，一旦比赛出现在屏幕上，就会显示`External launch: match on screen at frame N`，然后每 900 帧显示`External launch: frame N`，观看者在追赶时会快速经过。
 
-一旦 p0 的比赛出现在屏幕上，`tools/spawn/run.sh relay` 和 `WATCHERS=N` 就会在其玩家旁边启动 N 个这样的观察者 ([tools/spawn/README.md](../tools/spawn/README.md))。
+一旦 p0 的比赛出现在屏幕上，`tools/spawn/run.sh relay` 和 `WATCHERS=N` 就会在其玩家旁边启动 N 个这样的观察者 ([tools/spawn/README.md](../../tools/spawn/README.md))。

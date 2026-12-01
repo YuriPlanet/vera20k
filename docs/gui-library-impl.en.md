@@ -55,7 +55,7 @@ The library tests only use things in `gui/`. Testing of native execution results
 | `Toggled` | Button | Lights the appearance (the currently selected button), set by the host |
 | `Default`, `Cancel` | Button | Enter / Escape activates it (IDOK / IDCANCEL); it can be hidden, indicating that there is no command carried by the button |
 | `Checked` | Checkbox | Check |
-| `Pos`, `Min`, `Max`, `Step`, `ShowValue`, `ScaleScreen` | Trackbar (`Pos`, `Max` also used in ScrollBar) | Values ​​and ranges |
+| `Pos`, `Min`, `Max`, `Step`, `ShowValue`, `ScaleScreen` | Trackbar (`Pos`, `Max` also used in ScrollBar) | Values and ranges |
 | `Items`, `RowCount`, `Selected`, `Top`, `VisibleRows` | List, Combo (`RowCount`, `VisibleRows` are also used for ScrollBar’s sliders) | Row, Selection, First Row |
 | `RowHeight` | List, Combo | Row height (not accepted by ScrollBar) |
 | `NoSelectionFill`, `MultiSelect`, `SelectedRows`, `WheelStep` | List | Chat history, multi-selection, number of scroll wheel lines per grid (default 3) |
@@ -65,7 +65,7 @@ The library tests only use things in `gui/`. Testing of native execution results
 | `MaxLen`, `MaxBytes`, `ByteOnly`, `Rejected`, `Allowed`, `Password`, `SelectOnFocus`, `AllSelected`, `Caret` | Edit | Input filtering and cursor; `Top` is the first visible unit |
 | `KeepsBlink` | Edit | Tab does not restart the cursor blinking when giving it focus |
 | `Multiline` | Edit | NewEdit Multi-line style: Enter appends CRLF to the end (`0x00614DEB`, not restricted by `MaxLen`, the cursor does not move), sends `TextChanged` and `Submitted`; remove the last CR/LF and only continue to activate the `Default` button after the text is not empty |
-| `TextInset` | Edit | The inner margin of the text area of ​​the framed edit box; `keep_caret_in_view` calculates the display width based on this |
+| `TextInset` | Edit | The inner margin of the text area of the framed edit box; `keep_caret_in_view` calculates the display width based on this |
 | `TabStop` | Interactive node | Tab stop point (`Edit` The default is, other types need to be set) |
 | `PressThrough` | All | Hover, but pressing and releasing drops to the node below |
 | `Draggable`, `DragThreshold`, `DropTarget` | All | Press to drag up, the pixel distance before dragging up, and receive the dragged node (§4.1) |

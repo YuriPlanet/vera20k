@@ -10,8 +10,9 @@ lang: zh-CN
 
 《火焰风暴》的雪地地图上有冰块，它们会融化。一辆重型车辆驶入冰面，发出声音，冰面裂开；较重的车辆或冰上已经破裂的装置会使其破裂并下沉，停在那里的所有其他车辆也是如此。过了一会儿，裂缝结冰了，地图上标记为冰的开放水域又重新长出来。尤里的复仇仍然读取规则键，但没有冰代码。选择小冲突中的**冰湖**来尝试易碎的冰。两个基地隔着一条冰冻的捷径面对面。灰熊击碎新鲜的冰，犀牛和天启坦克突破，两岸都在湖周围提供了一条干燥的路线。
 
-**北极圈 16 - 冰雪通道**也可在遭遇战中找到。其30个起始位置和公路桥梁来自*北极圈16*，由LingGuGu上传到VERA地图库。冰变体为三个中央宝石岛各增加了一条南北通道，并在西北和东南两侧增加了交叉口。这两张地图都可以使用原始的 YR 游戏数据离线工作。 Windows 安装程序将[Arctic map](../maps/Arctic_Circle_16_Ice_Passages.map) 放入`VERA20k/Maps` 中。在 macOS 和 Linux 上，游戏会在首次启动时将其从应用程序复制到配置文件的 `Maps` 文件夹中。您可以编辑该文件或将其删除。选择小冲突中的地图来玩冰河穿越。地图会自动启用它们。
+**北极圈 16 - 冰雪通道**也可在遭遇战中找到。其30个起始位置和公路桥梁来自*北极圈16*，由LingGuGu上传到VERA地图库。冰变体为三个中央宝石岛各增加了一条南北通道，并在西北和东南两侧增加了交叉口。这两张地图都可以使用原始的 YR 游戏数据离线工作。 Windows 安装程序将[Arctic map](../../maps/Arctic_Circle_16_Ice_Passages.map) 放入`VERA20k/Maps` 中。在 macOS 和 Linux 上，游戏会在首次启动时将其从应用程序复制到配置文件的 `Maps` 文件夹中。您可以编辑该文件或将其删除。选择小冲突中的地图来玩冰河穿越。地图会自动启用它们。
 
+<a id="use-the-bundled-ice-in-a-map"></a>
 ## 在地图中使用捆绑的冰块
 
 从尤里的复仇雪地地图开始。在地图本身中设置这些键：
@@ -37,7 +38,7 @@ IceBreakingWeight=4.0
 | 4096–4159、4160–4223、4224–4287 | 三种冰风格。每组中的第一块瓷砖是固体冰。为有裂纹的瓷砖添加 16，或为开放水域添加 63。偏移量 1-15 使冰变得光滑，17-62 则在冰旁边汲取水。 |
 | 4288–4335 | 三组 16 块海岸瓷砖。从 4288、4304 或 4320 开始。为北单元边缘的雪堆添加 1，向东添加 2，向南添加 4，向西添加 8。岸边使用海滩运动。留下坚固的冰孔，以便坦克可以进入。 |
 
-例如，在湖上涂上瓷砖 4096，至少有两个单元格宽，并为重型车辆留下一条干燥的路线。在 World-Altering Editor 中，选择 **Edit → Toggle IceGrowth** 并刷掉可能重新冻结的细胞。在永久性水上使用 **Clear IceGrowth**。每个`IsoMapPack5` 单元记录的最后一个字节保存该标志（1 或0）。新制作的裂缝也有自己的凝固计时器。地图的规则可以设置`IceGrowthRate=`、`IceSolidifyFrameTime=`以及每辆车的`Weight=`。 Retail YR 将两个权重阈值设置为 50.0。 Ice Lake 将阈值设置为 2 和 4，并赋予 `MTNK`、`HTNK` 和 `APOC` 权重 2、4 和 5。[Ice Lake map](../src/map/bundled/vera-ice-lake.map)
+例如，在湖上涂上瓷砖 4096，至少有两个单元格宽，并为重型车辆留下一条干燥的路线。在 World-Altering Editor 中，选择 **Edit → Toggle IceGrowth** 并刷掉可能重新冻结的细胞。在永久性水上使用 **Clear IceGrowth**。每个`IsoMapPack5` 单元记录的最后一个字节保存该标志（1 或0）。新制作的裂缝也有自己的凝固计时器。地图的规则可以设置`IceGrowthRate=`、`IceSolidifyFrameTime=`以及每辆车的`Weight=`。 Retail YR 将两个权重阈值设置为 50.0。 Ice Lake 将阈值设置为 2 和 4，并赋予 `MTNK`、`HTNK` 和 `APOC` 权重 2、4 和 5。[Ice Lake map](../../src/map/bundled/vera-ice-lake.map)
 
 ### 在编辑器中绘制图块
 
@@ -45,10 +46,10 @@ IceBreakingWeight=4.0
 
 在具有尤里的复仇配置文件的世界改变编辑器中：
 
-1. 使用单独的编辑器数据目录来访问您的 YR 文件。将[vera_ice.mix](../Terrain/vera_ice.mix) 从配置文件的`FileManagerConfig.ini` 复制到搜索目录中。在`[MIXFiles]` 下，添加`N=vera_ice.mix`，将`N` 替换为下一个未使用的号码。
-2. 从库存 `SNOWMD.INI` 的编辑专用副本开始。将现有`[General]` 部分中的四个ice 条目替换为[vera_ice_tiles.ini](../Terrain/vera_ice_tiles.ini) 中的值。附加同一文件中的五个 `[TileSet0083]` 到 `[TileSet0087]` 部分。库存雪使用图块 0–963。第一个添加的部分将间隙保留到 4096。
+1. 使用单独的编辑器数据目录来访问您的 YR 文件。将[vera_ice.mix](../../Terrain/vera_ice.mix) 从配置文件的`FileManagerConfig.ini` 复制到搜索目录中。在`[MIXFiles]` 下，添加`N=vera_ice.mix`，将`N` 替换为下一个未使用的号码。
+2. 从库存 `SNOWMD.INI` 的编辑专用副本开始。将现有`[General]` 部分中的四个ice 条目替换为[vera_ice_tiles.ini](../../Terrain/vera_ice_tiles.ini) 中的值。附加同一文件中的五个 `[TileSet0083]` 到 `[TileSet0087]` 部分。库存雪使用图块 0–963。第一个添加的部分将间隙保留到 4096。
 3. 重新打开编辑器并加载雪图。在图块浏览器中选择 **VERA Ice 1**、**VERA Ice 2**、**VERA Ice 3** 或 **VERA Ice Shore**。使用上面的键保存您的地图。您可以通过打开冰湖示例来检查设置：其中央交叉点应在两岸显示冰，并在远离中间的地方显示开放的水池。
-4. 将完成的地图放入VERA的`Maps`文件夹中。仅与其他玩家共享地图文件。 VERA 在加载地图时提供艺术品。 [game files notice](../LEGAL.md#game-files) 涵盖了捆绑的瓷砖艺术。
+4. 将完成的地图放入VERA的`Maps`文件夹中。仅与其他玩家共享地图文件。 VERA 在加载地图时提供艺术品。 [game files notice](../../LEGAL.md#game-files) 涵盖了捆绑的瓷砖艺术。
 
 编辑器按影院中的顺序对图块进行编号，并在其文件管理器配置中支持命名的 MIX 存档。 [World-Altering Editor terrain loader](https://github.com/CnCNet/WorldAlteringEditor/blob/83596ba0b1bdbb5ab6ac229b781c330aac0e4333/src/TSMapEditor/Rendering/TheaterGraphics.cs#L290-L363)·[Editor file configuration](https://github.com/CnCNet/WorldAlteringEditor/blob/83596ba0b1bdbb5ab6ac229b781c330aac0e4333/src/TSMapEditor/Config/Default/FileManagerConfig.ini)
 

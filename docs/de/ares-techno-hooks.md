@@ -53,6 +53,7 @@ Die Vergeltung von ReceiveDamage richtet sich gegen den offenen Transporter eine
 - Präsentation und Audio: Schadensfunken- und Rauchpartikelsystemlisten (0x6FAD49, 0x702894), Bewegungsgeräusche (0x4DAA68, 0x7101CF). Die Luftangriffsstimmen (0x41D5AE, 0x41D940) sind in `sim/airstrike.rs` portiert.
 - Die AttachEffect-Animation, die den Temporal-Hook ausblendet.
 
+<a id="rulesext-general-keys"></a>
 ## Allgemeine RulesExt-Schlüssel
 
 In einem Spiel, in dem Ares gespielt wird, werden die folgenden RulesExt-Tasten `[General]` und `[AudioVisual]` von `AresGeneralRules` (`rules/native_processing.rs`) in LoadBeforeTypeData (`1002AB60`) oder LoadAfterTypeData (`1002A800`) mit den Standardeinstellungen des Konstruktors (`1002A360`) gelesen. Ein Spiel ohne Ares nutzt keinen von ihnen.

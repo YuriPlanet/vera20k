@@ -138,6 +138,7 @@ Ein Spiel sagt in den Headern auf `POST /v1/sessions`, was es ist und was es tun
 
 Zwei Spiele vergleichen ihre Builds, wenn beide einen nennen, ansonsten ihre Versionen. Sie befinden sich in einer anderen Version, in der beide benennen, was sie vergleichen, und es sich unterscheidet: Sie könnten niemals gemeinsam ein Spiel starten, also sieht keiner den Spielraum des anderen oder das Spiel, das er sich ansehen möchte. Quick Match ordnet nur Spiele zu, deren verglichene Werte gleich sind, während zwei Spiele, die nichts benennen, gleich sind.
 
+<a id="room-list-summaries"></a>
 ## Zusammenfassungen der Raumlisten
 
 Die öffentliche Spielraumliste (`kind=41`) und jedes aufgelistete, sichtbare Spiel können auch `room_summary: {map?, teams?, forming?, observers?, computers?}` tragen. Die Lobby leitet die Zahlen eines Raums aus den veröffentlichten Optionen des Gastgebers und der aktuellen Mitgliedschaft ab. Ein laufendes Match verwendet seine eingefrorenen Optionen. Die Felder sind schreibgeschützt. Ein Kunde sendet sie niemals zum Erstellen oder Bewerben.

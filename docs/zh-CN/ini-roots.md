@@ -10,6 +10,7 @@ lang: zh-CN
 
 模组可以在`mod.ini`中命名其规则、艺术、AI和目录。游戏通过现有的松散文件和 MIX 加载器读取这些名称。存档名称是独立的：更改 INI 名称不会更改装载的存档。没有内置的命名 mod 配置文件或基于文件夹名称的猜测。
 
+<a id="a-mods-files"></a>
 ## mod的文件
 
 将`mod.ini`直接放入mod的文件夹中，然后将[select the mod](modding.md#pick-a-mod)。例如：

@@ -72,7 +72,7 @@ Die Bibliothekstests verwenden nur Dinge in `gui/`. Testen nativer Ausführungse
 
 ## 3. Dialogstapel
 
-- `push_dialog(root, DialogKind::Page | Modal)`: `root` muss ein vorhandener `Dialog` Knoten sein. Nur das obere Dialogfeld empfängt Eingaben; `Modal` verbraucht alle verpassten Eingaben. Das `Modal`, dessen Wurzelknoten auf `Rect` gesetzt ist, gibt `PressedOutside { dialog }` aus, wenn es außerhalb des Rechtecks ​​gedrückt wird.
+- `push_dialog(root, DialogKind::Page | Modal)`: `root` muss ein vorhandener `Dialog` Knoten sein. Nur das obere Dialogfeld empfängt Eingaben; `Modal` verbraucht alle verpassten Eingaben. Das `Modal`, dessen Wurzelknoten auf `Rect` gesetzt ist, gibt `PressedOutside { dialog }` aus, wenn es außerhalb des Rechtecks gedrückt wird.
 - `pop_dialog` (Knoten gleichzeitig löschen), `raise_dialog`, `top_dialog`, `dialog_root`, `dialogs`.
 - Jedes Dialogfeld speichert seinen eigenen Zeigerstatus: Erfassen, Hover, Fokus, offenes Dropdown-Fenster. Von einem Modal abgedeckte Seiten behalten ihr gedrücktes Aussehen und ihren Fokus. `reset_pointer`, `drop_pointer_in`, `cancel_pointer` Erfassung verwerfen und schweben.
 - `set_dialog_scale(id, ShellScale)`: Native Steuerungsarithmetik, die Gerätekoordinaten wieder den Basisabmessungen zuordnet.

@@ -39,4 +39,4 @@ Jeder erreichte Regeldurchlauf löst diesen Schlüssel anhand desselben festen E
 
 Neue/erfolgreiche Saved-Load-Akzeptanzbindungen von `Scenario.Side`. Die Warteschlange enthält Ereignisidentitäten und wählt das Beispiel beim Entfernen aus der Warteschlange aus, sodass sich eine spätere explizite Bindung auch auf ein bereits in der Warteschlange befindliches Ereignis auswirkt. Durch das Zurücksetzen der Warteschlange bleibt diese Bindung erhalten.
 
-Lesergrenzen, native Kontrollabdeckung und Ausschlüsse sind im [native component evidence](../tools/spatial_oracle/ares_eva.md) dokumentiert. Diese Funktion lädt keine Ares-DLLs und stellt keine vollständige Mod-Kompatibilität her.
+Lesergrenzen, native Kontrollabdeckung und Ausschlüsse sind im [native component evidence](../../tools/spatial_oracle/ares_eva.md) dokumentiert. Diese Funktion lädt keine Ares-DLLs und stellt keine vollständige Mod-Kompatibilität her.

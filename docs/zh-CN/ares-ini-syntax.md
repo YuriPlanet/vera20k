@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-Ares 的启动会挂钩 gamemd 的 INI 文本阅读器 `INIClass::LoadFromStraw` (`0x525A60`)，因此它加载的每个 INI 都会获得三个扩展：`+=` 键、`[Child]:[Base]` 部分和后来赢得的重复键。在游戏中，阅读Ares方式 ([Ares](ares.md))，作为 `ares.mix` 附带的选定模组，每个构建都会在阅读器移植的位置添加它们：`IniFile::from_str` / `from_bytes` ([`ini_ares_syntax.rs`](../src/rules/ini_ares_syntax.rs))。规则、美术、AI、模式、地图、声音、EVA、主题、UI 和设置 INI 都通过它加载。其他游戏保留了本地读者。
+Ares 的启动会挂钩 gamemd 的 INI 文本阅读器 `INIClass::LoadFromStraw` (`0x525A60`)，因此它加载的每个 INI 都会获得三个扩展：`+=` 键、`[Child]:[Base]` 部分和后来赢得的重复键。在游戏中，阅读Ares方式 ([Ares](ares.md))，作为 `ares.mix` 附带的选定模组，每个构建都会在阅读器移植的位置添加它们：`IniFile::from_str` / `from_bytes` ([`ini_ares_syntax.rs`](../../src/rules/ini_ares_syntax.rs))。规则、美术、AI、模式、地图、声音、EVA、主题、UI 和设置 INI 都通过它加载。其他游戏保留了本地读者。
 
 ```ini
 [VehicleTypes]

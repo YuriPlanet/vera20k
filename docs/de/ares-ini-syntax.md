@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Ein Ares-Start bindet den INI-Textleser von gamemd, `INIClass::LoadFromStraw` (`0x525A60`), ein, sodass jede geladene INI drei Erweiterungen erhält: `+=`-Schlüssel, `[Child]:[Base]`-Abschnitte und später wiederholte Schlüssel. In einem Spiel, das auf die Ares-Art gelesen wird ([Ares](ares.md)), da ein ausgewählter Mod, der `ares.mix` liefert, es schafft, fügt jeder Build sie dort hinzu, wo der Leser portiert ist: `IniFile::from_str` / `from_bytes` ([`ini_ares_syntax.rs`](../src/rules/ini_ares_syntax.rs)). Regeln, Grafik, KI, Modus, Karte, Sound, EVA, Thema, Benutzeroberfläche und Einstellungs-INIs werden alle darüber geladen. Andere Spiele behalten den nativen Leser.
+Ein Ares-Start bindet den INI-Textleser von gamemd, `INIClass::LoadFromStraw` (`0x525A60`), ein, sodass jede geladene INI drei Erweiterungen erhält: `+=`-Schlüssel, `[Child]:[Base]`-Abschnitte und später wiederholte Schlüssel. In einem Spiel, das auf die Ares-Art gelesen wird ([Ares](ares.md)), da ein ausgewählter Mod, der `ares.mix` liefert, es schafft, fügt jeder Build sie dort hinzu, wo der Leser portiert ist: `IniFile::from_str` / `from_bytes` ([`ini_ares_syntax.rs`](../../src/rules/ini_ares_syntax.rs)). Regeln, Grafik, KI, Modus, Karte, Sound, EVA, Thema, Benutzeroberfläche und Einstellungs-INIs werden alle darüber geladen. Andere Spiele behalten den nativen Leser.
 
 ```ini
 [VehicleTypes]

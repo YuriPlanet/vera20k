@@ -43,8 +43,9 @@ NPatch (NewPatch) 是一个基于 RockPatch 的 YR 平台，由前 RockPatch 开
 
 NPSE 2.0手册将其测试人员归功于**我爱二次元**、**蓝天白云fd**、**好人先升**、**行少**和**凌敏SHOS**。该手册及其版本是上述 `0xC3xxxx` 地址的来源。
 
-简体中文：[扩展支持与原作者](zh-CN/credits.md)。
+简体中文：[扩展支持与原作者](../zh-CN/credits.md)。
 
+<a id="cross-extension-compatibility"></a>
 ## 跨扩展兼容性
 
 Ares、Phobos 和 NPatch 是正交且可混合的。 Ares 存在于每个版本中，并且游戏的数据会将其打开 ([Ares](ares.md))；另外两个是构建功能：

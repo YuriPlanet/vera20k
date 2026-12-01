@@ -10,6 +10,7 @@ lang: de
 
 VERA20K kann teilweise Rust-native Unterstützung für einige Phobos-Erweiterungen einbauen. Es lädt nicht die Phobos-DLL und bietet keine allgemeine Mod-Unterstützung.
 
+<a id="the-phobos-switch"></a>
 ## Der Phobos-Schalter
 
 Vier dieser Erweiterungen sind in jedem Build enthalten, auch im Release-Build, und spielen in einem Spiel, dessen Regeln, Modus oder Karte einen ihrer Schlüssel enthalten. Ein solcher Schlüssel schaltet Phobos für dieses Spiel ein, wie es das Laden von Phobos.dll tun würde, und das Protokoll des Spiels benennt es, z. B. `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`. `AllowParallelAIQueues`, das auch Ares liest, schaltet keine der Erweiterungen ein. Einzelhandelsdaten enthalten keinen solchen Schlüssel, daher wird ein Einzelhandelsspiel wie das Original abgespielt. Ein Speichern, eine Wiedergabe und jeder Spieler in einem Online-Spiel erreicht die gleiche Antwort mit den gleichen Regeln, dem gleichen Modus und der gleichen Karte ([Networking](Networking.md)). Die vier sind:
@@ -129,4 +130,4 @@ Bei den Rust-Ports handelt es sich um einzelne VERA20K-Beiträge; GitHub-Benutze
 
 Die vollständige Mitwirkendenliste des Projekts finden Sie unter [Phobos CREDITS.md](https://github.com/Phobos-developers/Phobos/blob/develop/CREDITS.md). VERAs Include- und Vererbungsdurchlauf passt auch `IniFile` von ra2-mono an; siehe [INI directives](ini-directives.md#source-mapping).
 
-简体中文:[Erweiterungsunterstützung und ursprüngliche Autoren](zh-CN/credits.md).
+简体中文:[Erweiterungsunterstützung und ursprüngliche Autoren](../zh-CN/credits.md).

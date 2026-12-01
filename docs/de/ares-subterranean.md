@@ -24,7 +24,7 @@ DigSound=...         ; played as the unit digs in and out (retail: the nuke sire
 Dig=...              ; anim spawned as it digs in and out (retail: unset)
 ```
 
-In VERA20K ist `MovementZone=Subterranean` ein Alias ​​für die kommerzielle Schreibweise `MovementZone=Subterannean`.
+In VERA20K ist `MovementZone=Subterranean` ein Alias für die kommerzielle Schreibweise `MovementZone=Subterannean`.
 
 Theater-INIs-Gate, an dem eine Einheit mit `[TileSetNNNN] AllowBurrowing=` auftauchen kann (Standard: Ja).
 

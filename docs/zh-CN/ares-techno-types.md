@@ -122,10 +122,11 @@ ObjectClass_Update_MaxFallRate（10049BA0，钩子 0x5F3FB2）通过 `FallRate.*
 
 - `rules/ares_techno_type.rs`：上面的每个键（`self_healing`、`fall_rate`、`movement`、`roles`）。
 - `sim/combat/veterancy.rs` (`ares_self_heal_amount`)、`sim/world/techno_ai.rs` (脉冲)、`sim/vehicle_theft/driver_kill.rs` (战斗计时器)。
-- `sim/object_fall.rs`、`sim/game_entity.rs`、`sim/movement/parachute_descent.rs`：秋季步骤和I​​sBomb。
+- `sim/object_fall.rs`、`sim/game_entity.rs`、`sim/movement/parachute_descent.rs`：秋季步骤和IsBomb。
 - `sim/animation.rs`：AirRate； `sim/deploy.rs`、`app/input/context_order.rs`：无手动卸载； `sim/world/world_orders.rs`：无需手动输入。
 - `sim/world/techno_ai/mission_handlers.rs`、`sim/deploy.rs`：IsDesolator； `sim/infantry.rs`：是牛； `sim/power_system.rs`：Drain.Local； `sim/world/techno_ai/building_missions.rs`：建筑物重新加载。
 
+<a id="presentation-keys"></a>
 ## 演示键
 
 - `VoiceAirstrikeAttack`、`VoiceAirstrikeAbort` (NullableIdx<VocClass>)：第一架飞机的，然后是指示符的，替换规则空袭声音（`sim/airstrike.rs`、10048D60/10048DE0、挂钩 0x41D940/0x41D5AE）。

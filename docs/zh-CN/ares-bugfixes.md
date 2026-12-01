@@ -101,7 +101,7 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x73F7DD` | `1005D550` | 只有盟军建筑的围脖才可以通过 | 移植：`object_entry` |
 | `0x7440BD` | `1005D610` | 一个被移除的单位离开了它的坦克掩体 | ported: `lifecycle::techno_limbo_with_context` (no test) |
 | `0x749088` | `1005C9C0` | UnitTracker 计数器固定为 512 | n/a: 得分计数器的溢出保护 VERA 不使用 |
-| `0x74A884` | `1005D640` | 体素动画反弹：每个​​对象拥有自己的伤害副本，接下来先阅读，跳过 | 移植：`voxel_anim_effects` |
+| `0x74A884` | `1005D640` | 体素动画反弹：每个对象拥有自己的伤害副本，接下来先阅读，跳过 | 移植：`voxel_anim_effects` |
 | `0x75F46E` | `1005D7A0` | 波浪只能用`Wall=yes`弹头摧毁墙壁 | ported: `Simulation::commit_logic_wave_damage_request` |
 | `0x7BB445` | `1005D7D0` | 在失败的锁上绘制椭圆 | 不适用：表面管道 |
 | `0x7272B5` | `1005E2B0` | A trigger naming an unknown house gets none | equivalent: `map::triggers` resolves a negative index to no house |

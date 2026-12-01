@@ -92,7 +92,7 @@ block := "{" stmt* "}"
 - Variables must be initialized at the point of declaration, block scope.
 - The upper and lower bounds of `for` are evaluated once each, and `step` is always 1; the loop body is charged based on the number of steps.
 - `while` There is no static upper limit, and the budget is used to cover the bottom; infinite loop → the script is deactivated (§12), and the game continues.
-- `return` does not have a value in the `void` handler; it must have a value in the `decide` handler, and all paths must have return values ​​(static check).
+- `return` does not have a value in the `void` handler; it must have a value in the `decide` handler, and all paths must have return values (static check).
 
 ## 7. Handler and event table (v1 ten points)
 

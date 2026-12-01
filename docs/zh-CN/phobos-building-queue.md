@@ -31,7 +31,7 @@ BuildingProductionQueue=no ; boolean
 - `app/input/sidebar_eva.rs` — 繁忙的结构条接受按下，并且当开关打开时可以附加 Shift 重复。
 - `app/input/dispatch.rs` — 将规则切换传递给点击决策。
 - `app/presentation/sidebar_build.rs` — 在`phobos` 功能或规则开关下打开建筑/防御队列计数徽章。
-- `sim/production/factory.rs` — `cancel_one` 遵循 Phobos 的 `HouseClass_AbandonProduction_RewriteForBuilding @ 0x004FAAD8`，它取代了普通的 `BuildCat == DontCare` 测试，因此结构取消会删除保留产品之前的排队副本。在 Phobos 中重写是无条件的，并且规则开关也在默认构建中启用它：`cancel_one` 遵循 `phobos` 功能或 `[General] BuildingProductionQueue=`。这就是为什么 Shift + 右键单击​​ ABANDON_ALL 会耗尽所单击类型的每个排队副本（`Shift-Click Batch Queue` 也打开），而不是仅放弃保留的建筑物。
+- `sim/production/factory.rs` — `cancel_one` 遵循 Phobos 的 `HouseClass_AbandonProduction_RewriteForBuilding @ 0x004FAAD8`，它取代了普通的 `BuildCat == DontCare` 测试，因此结构取消会删除保留产品之前的排队副本。在 Phobos 中重写是无条件的，并且规则开关也在默认构建中启用它：`cancel_one` 遵循 `phobos` 功能或 `[General] BuildingProductionQueue=`。这就是为什么 Shift + 右键单击 ABANDON_ALL 会耗尽所单击类型的每个排队副本（`Shift-Click Batch Queue` 也打开），而不是仅放弃保留的建筑物。
 
 ## 残差
 

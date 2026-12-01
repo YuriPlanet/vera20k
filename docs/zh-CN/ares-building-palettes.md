@@ -14,7 +14,7 @@ lang: zh-CN
 
 ## 所有权和生命周期
 
-原始[reached binding mechanism](../tools/rules_oracle/techno_palette_binding.md) 拥有保留：NativeRulesRegistryState 将绑定投影到现有的ObjectType 中。它的`custom_palette_name()`是唯一的请求源； ART 安装和图集刷新不会重新读取或从最终映像推断它。共享的 `RuleSet::load_extra_building_palette` 解析请求的名称，或者在调用者提供 None 时选择第一个成功加载的保留名称。其可选的 requests-name 参数仅在启用了 Ares 的情况下才允许不同的组。跨核心和客户端有一种文件查找/解码器实现。
+原始[reached binding mechanism](../../tools/rules_oracle/techno_palette_binding.md) 拥有保留：NativeRulesRegistryState 将绑定投影到现有的ObjectType 中。它的`custom_palette_name()`是唯一的请求源； ART 安装和图集刷新不会重新读取或从最终映像推断它。共享的 `RuleSet::load_extra_building_palette` 解析请求的名称，或者在调用者提供 None 时选择第一个成功加载的保留名称。其可选的 requests-name 参数仅在启用了 Ares 的情况下才允许不同的组。跨核心和客户端有一种文件查找/解码器实现。
 
 现有的效果资产目录保留该解析器承认的成功加载的名称。原始 DestroyAnim 重新映射需要源类型的加载组； Ares 为每个 DestroyAnim 分配 GetRemapColour，当该类型没有加载自定义组时，使用普通的房屋转换。两条路径都不会参考源建筑物的 TerrainPalette 标志。当制作者分配其重新映射时，动画会冻结房屋和选定的调色板标识，因此在建筑物被移除后它仍然保持正确。这些身份与动画一起序列化和散列，并且承认的组名称参与现有规则兼容性散列。
 
@@ -26,7 +26,7 @@ wgpu27 资源模型通过 [BindGroup](https://docs.rs/wgpu/27.0.1/wgpu/struct.Bi
 
 ## 本土证据和边界
 
-原始指令标识、主动调用者和复制命令记录在[binding reference](../tools/rules_oracle/techno_palette_binding.md) 中。 TechnoType71582B..715852 读取容量为 0x20 的 ART Palette 并调用 717820。非空名称bind6263D0的组，包括失败文件的空值；空读取会跳过组存储。 Palette loader627590 构建剧院特定的文件名。 GetRemapColour705D70 读取实际类型的组，而 DrawSHP705EC7 则赋予 TerrainPalette 优先权。
+原始指令标识、主动调用者和复制命令记录在[binding reference](../../tools/rules_oracle/techno_palette_binding.md) 中。 TechnoType71582B..715852 读取容量为 0x20 的 ART Palette 并调用 717820。非空名称bind6263D0的组，包括失败文件的空值；空读取会跳过组存储。 Palette loader627590 构建剧院特定的文件名。 GetRemapColour705D70 读取实际类型的组，而 DrawSHP705EC7 则赋予 TerrainPalette 优先权。
 
 Ares hook715857 在 715876 处恢复，消除了原来的成功组限制，而无需更换该读取器或吸引消费者。 [Pinned Ares source](https://github.com/Ares-Developers/Ares/blob/4f1d929920aca31924c6cd4d3dfa849daa65252a/src/Misc/Bugfixes.cpp#L76)。 Ares441D25 在 441D37（上游 bug231）恢复，绕过了在 441D2F 的原始 DF0 测试。 441D37..441D41处的指令仍然调用GetRemapColour并分配Anim+D4。 GetRemapColour705D82..705D9A 读取类型的加载组；其空组路径705DA1..705DF3选择普通房屋转换。随后的可选调色板名称 copy441D47..441D61 仍然可以访问。 Bib、活动动画和超级动画以及体素调色板扩展仍然位于该 body/MAKE 和 DestroyAnim 链之外。
 

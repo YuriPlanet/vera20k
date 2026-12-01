@@ -18,7 +18,7 @@ Standard-Builds behalten die Standardzustandsleiste bei und registrieren den Abs
 DigitalDisplay.Enable=yes
 ```
 
-Der Schalter wird beim Start aus dem Spielerprofil gelesen (`VERA.INI`, beim ersten Start von `RA2MD.INI` gesetzt) ​​und ist standardmäßig auf `no` eingestellt. Eine Änderung erfordert einen Neustart, da Phobos einmal pro Start `RA2MD.INI` liest.
+Der Schalter wird beim Start aus dem Spielerprofil gelesen (`VERA.INI`, beim ersten Start von `RA2MD.INI` gesetzt) und ist standardmäßig auf `no` eingestellt. Eine Änderung erfordert einen Neustart, da Phobos einmal pro Start `RA2MD.INI` liest.
 
 ```ini
 [DigitalDisplayTypes]

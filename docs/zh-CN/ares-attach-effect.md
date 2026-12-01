@@ -34,7 +34,7 @@ lang: zh-CN
 
 现有的`current_type_speed`/Foot getter消耗其原始House、截断、FASTER和速度分数顺序中的有效乘数。驾驶/运输、步行、悬停、运动准备和目标领先已经共享该吸气剂；没有人再次乘以 AttachEffect。通过现有的确定性算术所有者，折叠保留本机有序 x87 状态，直到进行二进制 64 存储为止。当前的 Rust Fly、Jumpjet 和 Rocket 运动不读取此 Foot getter。他们的附加速度消费者行为仍未得到该 Drive 链的证实；来源观察并不能证明本地人不需要这种支持。
 
-[Four native speed histories](../tools/rules_oracle/ares_attach_speed.json) 覆盖刷新/过期、先前的速度箱子、减速时箱子拾取，然后重复拒绝和DiscardOnEntry，以及与中性附件共存。他们的[producer](../tools/rules_oracle/ares_attach_speed.py) 重用现有的本机探针并执行真正的读取器、聚合、板条箱挂钩和常见的 Foot getter。这些历史是与六部保留的中立历史分开执行的；断言输出投影不会重新运行或从 Rust 派生数字黄金。 [Metadata](../tools/rules_oracle/ares_attach_speed.meta.json) 记录本地身份和提供的世界边界。
+[Four native speed histories](../../tools/rules_oracle/ares_attach_speed.json) 覆盖刷新/过期、先前的速度箱子、减速时箱子拾取，然后重复拒绝和DiscardOnEntry，以及与中性附件共存。他们的[producer](../../tools/rules_oracle/ares_attach_speed.py) 重用现有的本机探针并执行真正的读取器、聚合、板条箱挂钩和常见的 Foot getter。这些历史是与六部保留的中立历史分开执行的；断言输出投影不会重新运行或从 Rust 派生数字黄金。 [Metadata](../../tools/rules_oracle/ares_attach_speed.meta.json) 记录本地身份和提供的世界边界。
 
 在那些有界控件中，文本`0.2`存储`3FC9999999999999`；原始速度 10 变为 1，而不是 2。 prior1.2 crate 会降低速度2并在到期时恢复11。 Drive Process 和父 Bullet 是 Rust 生产集成检查，而不是本机移动距离黄金。父级 Airburst 爆炸先于其后来的子级风扇达到共享的预效果。未实现的Airburst风扇仍然是一个单独的射弹残留物；该链不制造它。
 
@@ -44,13 +44,13 @@ lang: zh-CN
 
 接受的 crate 接收者会在其回调和下一个接收者之前立即重新计算，就像`1005F997..1005F99D` 所做的那样。 Ares Firepower1 在基线测试后绕过了库存 Is_Armed 排除；没有Ares的游戏会保留这种排除。刷新、指针过期、可见性和销毁保留现有的非聚合边界。过期和实际丢弃清除通过同一所有者所使用的速度重新计算一次。
 
-[Two native histories](../tools/rules_oracle/ares_attach_firepower.json)，它们的[producer](../tools/rules_oracle/ares_attach_firepower.py)和[metadata](../tools/rules_oracle/ares_attach_firepower.meta.json)涵盖了非身份读取器、效果之前/期间的板条箱、重复拒绝、刷新、到期、有序累积因子、丢弃、房屋/排名阶段和负伤害旁路。原生 FireAt 伤害片段和完整估计器读取原生聚合写入的相同 actor+160；没有注入预期因子。本机覆盖范围不包括整个 FireAt、Bullet/health 提交和扫描调度程序。单独的 Rust 生产集成遵循真正的父项目符号，包括效果、下一次射击/HP、共享扫描借记和恢复。两项指定的火力测试均在支持 R25 Ares 的集成运行中通过。该批次在 7 项不相关的固定装置检查中退出 101；优化后的生产验收仍有待确定。
+[Two native histories](../../tools/rules_oracle/ares_attach_firepower.json)，它们的[producer](../../tools/rules_oracle/ares_attach_firepower.py)和[metadata](../../tools/rules_oracle/ares_attach_firepower.meta.json)涵盖了非身份读取器、效果之前/期间的板条箱、重复拒绝、刷新、到期、有序累积因子、丢弃、房屋/排名阶段和负伤害旁路。原生 FireAt 伤害片段和完整估计器读取原生聚合写入的相同 actor+160；没有注入预期因子。本机覆盖范围不包括整个 FireAt、Bullet/health 提交和扫描调度程序。单独的 Rust 生产集成遵循真正的父项目符号，包括效果、下一次射击/HP、共享扫描借记和恢复。两项指定的火力测试均在支持 R25 Ares 的集成运行中通过。该批次在 7 项不相关的固定装置检查中退出 101；优化后的生产验收仍有待确定。
 
 保存保留私有可选的派生火力值，并在恢复之前根据永久基线和规范有序条目对其进行验证。没有 Ares 的游戏会保留其哈希流；不同的有效值和基线值会添加仅限 Ares 的哈希记录。待删除参与者保留本机 DTOR 的不重新计算行为。
 
 ## 证据和限制
 
-[Native controls](../tools/rules_oracle/ares_attach_effect.json) 和它们的 [reproducible harness](../tools/rules_oracle/ares_attach_effect.py) 执行六个历史记录：使用另一个源重复命中、外部动画指针到期、删除/unlimbo/析构函数、DiscardOnEntry、取消隐藏之前的新命中以及跨斗篷过渡的动画重置。最后两个作为一个增量批次执行，无需回放原始四个批次。 [metadata](../tools/rules_oracle/ares_attach_effect.meta.json) 固定Ares身份、执行入口点和明确的世界服务边界。动画内部 RNG、渲染、构造函数和 Detach 级联在此不是本机模拟的； Rust 集成分别锻炼了生产所有者。这些控制不支持整体模式或像素奇偶校验。
+[Native controls](../../tools/rules_oracle/ares_attach_effect.json) 和它们的 [reproducible harness](../../tools/rules_oracle/ares_attach_effect.py) 执行六个历史记录：使用另一个源重复命中、外部动画指针到期、删除/unlimbo/析构函数、DiscardOnEntry、取消隐藏之前的新命中以及跨斗篷过渡的动画重置。最后两个作为一个增量批次执行，无需回放原始四个批次。 [metadata](../../tools/rules_oracle/ares_attach_effect.meta.json) 固定Ares身份、执行入口点和明确的世界服务边界。动画内部 RNG、渲染、构造函数和 Detach 级联在此不是本机模拟的； Rust 集成分别锻炼了生产所有者。这些控制不支持整体模式或像素奇偶校验。
 
 `ForceDecloak` 在新条目动画/聚合工作或非累积刷新后调用现有的 `CloakRuntime::start_uncloaking` 所有者。安装的 Ares `AttachEffectTypeClass::Attach` (`0x100586A4..0x100586C0`) 使用声音抑制参数集调用 Stock `StartUncloaking` (`0x007036C0`)。状态1/2进入解锁状态；状态 0/3 保留其时钟和进度。效果到期不会逆转该转变。没有引入额外的斗篷计时器或状态，并且没有Ares的游戏保留库存读取器/调度。
 

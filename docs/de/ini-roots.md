@@ -10,6 +10,7 @@ lang: de
 
 Ein Mod kann seine Regeln, Kunst, KI und Kataloge in `mod.ini` benennen. Das Spiel liest diese Namen über die vorhandenen Loose-File- und MIX-Loader. Archivnamen sind getrennt: Durch die Änderung eines INI-Namens wird nicht geändert, welche Archive gemountet werden. Es gibt keine integrierten benannten Mod-Profile oder Vermutungen, die auf dem Namen eines Ordners basieren.
 
+<a id="a-mods-files"></a>
 ## Die Dateien eines Mods
 
 Platziere `mod.ini` direkt im Ordner des Mods und [select the mod](modding.md#pick-a-mod). Zum Beispiel:

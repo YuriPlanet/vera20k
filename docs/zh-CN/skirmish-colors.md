@@ -44,7 +44,7 @@ MyTeal=123,255,145
 
 ## VERA20k自己的颜色
 
-这些是默认列表，按顺序排列。他们的价值观存在于[`src/rules/skirmish_colors.ini`](../src/rules/skirmish_colors.ini)。
+这些是默认列表，按顺序排列。他们的价值观存在于[`src/rules/skirmish_colors.ini`](../../src/rules/skirmish_colors.ini)。
 
 |名称 | H、S、V |名称 | H、S、V |
 | --- | --- | --- | --- |

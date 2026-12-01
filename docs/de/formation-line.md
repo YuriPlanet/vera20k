@@ -26,7 +26,7 @@ Halten Sie **Shift** zusammen mit der Formationslinientaste gedrückt und ziehen
 - Dahinter befindet sich rechts vom Schieberegler: Ziehen Sie von links nach rechts, und die Zeilen füllen sich zum unteren Bildschirmrand hin, ziehen Sie von rechts nach links, und sie füllen sich zum oberen Rand hin.
 - Die erste Reihe verläuft auf dem nächstgelegenen von acht Wegen, die auf den Zellen der Karte bleiben: quer über den Bildschirm, den Bildschirm hinunter oder entlang beiderseits der Rauten der Zellen. Quer und unten auf dem Bildschirm liegen die Reihen wie Ziegelsteine, jede zweite ist um eine halbe Zelle verschoben.
 - In der Mitte befindet sich eine kurze letzte Reihe.
-- Ein Klick ohne Ziehen ergibt einen Block auf dem Bildschirm, der ungefähr so ​​breit wie tief ist und dessen Ecke sich am Klick befindet.
+- Ein Klick ohne Ziehen ergibt einen Block auf dem Bildschirm, der ungefähr so breit wie tief ist und dessen Ecke sich am Klick befindet.
 - Die Umschalttaste zählt, wenn die Maustaste gedrückt wird. Der Befehle sind die gleichen gewöhnlichen Bewegungen wie für die Linie.
 
 ## Formationssperre

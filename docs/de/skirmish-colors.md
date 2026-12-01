@@ -44,7 +44,7 @@ Fügen Sie den Abschnitt in `rulesmd.ini` eines Mods ein. In einem Netzwerkspiel
 
 ## VERA20ks eigene Farben
 
-Dies sind die Standardlisten in der Befehl. Ihre Werte leben in [`src/rules/skirmish_colors.ini`](../src/rules/skirmish_colors.ini).
+Dies sind die Standardlisten in der Befehl. Ihre Werte leben in [`src/rules/skirmish_colors.ini`](../../src/rules/skirmish_colors.ini).
 
 | Name | H,S,V | Name | H,S,V |
 | --- | --- | --- | --- |

@@ -70,7 +70,7 @@ Der rote Stern ist Spielkunst, nicht unsere: Command & Conquer, Red Alert und Yu
 
 Jede Dichte verfügt außerdem über ein `*_foreground.png` auf einer 108-dp-Leinwand mit der Grafik innerhalb der 72-dp-Sicherheitszone und `res/mipmap-anydpi-v26/ic_launcher_<name>.xml` kombiniert es mit einem Hintergrund in mittlerer Farbe, sodass jede Launcher-Maske das Symbol korrekt zuschneidet. `res/values/ic_launcher_backgrounds.xml` enthält diese Farben.
 
-Das gleiche Bildmaterial ist das Splash-Symbol für Android 12+: Das Thema jedes Eintrags (`Theme.Vera20k.RetailSplash` / `Theme.Vera20k.VeraSplash`, per Alias ​​deklariert) benennt seinen eigenen Vordergrund, sodass das Startfenster dem Symbol entspricht, auf das der Spieler getippt hat. Vor Android 12 ist das Startfenster das gemeinsame `splash_background`-Bildmaterial, das beide Einträge verwenden.
+Das gleiche Bildmaterial ist das Splash-Symbol für Android 12+: Das Thema jedes Eintrags (`Theme.Vera20k.RetailSplash` / `Theme.Vera20k.VeraSplash`, per Alias deklariert) benennt seinen eigenen Vordergrund, sodass das Startfenster dem Symbol entspricht, auf das der Spieler getippt hat. Vor Android 12 ist das Startfenster das gemeinsame `splash_background`-Bildmaterial, das beide Einträge verwenden.
 
 Nach der Änderung eines der Quellbilder neu generieren:
 
@@ -82,6 +82,7 @@ Das VERA-Symbolfeld (`[VERA] VeraIcon`) der Optionsseite wählt zur Laufzeit zwi
 
 Zwei Verhaltensweisen, die zu erwarten sind. Erstens schließt das Ändern des Kästchens **das Spiel** ab: Durch das Deaktivieren des Alias, der die Aufgabe gestartet hat, wird diese Aufgabe entfernt, und ein Prozess kann keinen zweiten bedienen (winit erstellt eine einzelne Ereignisschleife pro Prozess), sodass die Aktivität absichtlich endet, anstatt einen Prozess ohne Kopf zurückzulassen. Öffnen Sie das Spiel erneut über sein neues Symbol. Es wurde versucht, es automatisch neu zu starten, aber aufgegeben: Es braucht einen Hintergrundaktivitätsstart, den Android ablehnt, sobald der Prozess nicht mehr im Vordergrund steht. Zweitens übernimmt der Startbildschirm das neue Symbol, wenn der Launcher seine Liste das nächste Mal neu lädt, und eine vor dem Schalter angeheftete Verknüpfung behält das Symbol der alten Komponente (der Launcher besitzt angeheftete Verknüpfungen, nicht die App). Der Eintrag des App-Umschalters wird sofort anhand der Aufgabenbeschreibung aktualisiert.
 
+<a id="lan-play-on-android"></a>
 ## LAN-Spiel auf Android
 
 Für die LAN-Wiedergabe zwischen Geräten ist Folgendes erforderlich, und wenn etwas fehlt, sieht es genauso aus wie ein Entdeckungsfehler:

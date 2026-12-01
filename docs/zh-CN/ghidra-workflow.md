@@ -8,13 +8,13 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-[AGENTS.md](../AGENTS.md) 定义证据和交付。这些注释涵盖了工具行为和反复出现的解释错误；自行选择调查方法。
+[AGENTS.md](../../AGENTS.md) 定义证据和交付。这些注释涵盖了工具行为和反复出现的解释错误；自行选择调查方法。
 
-对于可重复的静态字节读取、反汇编、直接调用者候选者和 Ghidra 旁边的字段扫描，请使用 [the shared native inspection tool](../tools/native_inspect.md)。它通过 oracle 所有者映射所选可执行文件的文件支持的 PE 范围。它的线性扫描不会建立指令边界、可达性或详尽的别名；在调查结果中保留这些限制。
+对于可重复的静态字节读取、反汇编、直接调用者候选者和 Ghidra 旁边的字段扫描，请使用 [the shared native inspection tool](../../tools/native_inspect.md)。它通过 oracle 所有者映射所选可执行文件的文件支持的 PE 范围。它的线性扫描不会建立指令边界、可达性或详尽的别名；在调查结果中保留这些限制。
 
 加载的 PE 映像可以包含零填充的虚拟尾部，没有原始文件字节。不要将空字符串或零读取记录为可执行文字。例如，零售 `0x889F64` 没有文件支持：检查工具拒绝一字节读取。保留该地址作为指针引导，直到建立其生产者或运行时内容。使用 `native_oracle.file_span` 验证文字范围；从加载的图像中读取零并不会建立可变数据的当前内容。
 
-对于反编译工件、已知调用者和原生与 P-Code 堆栈帧的只读之前/演练比较，请使用 [`python -m tools.ghidra_compare`](../tools/ghidra_compare.md)。提供明确的程序和普查路径。不完整的读取无法通过；研究结果仍然需要指令级解释而不是自动接受。
+对于反编译工件、已知调用者和原生与 P-Code 堆栈帧的只读之前/演练比较，请使用 [`python -m tools.ghidra_compare`](../../tools/ghidra_compare.md)。提供明确的程序和普查路径。不完整的读取无法通过；研究结果仍然需要指令级解释而不是自动接受。
 
 ## 连接到预期的程序
 
@@ -47,7 +47,7 @@ GhidraMCP 5.14.2 headless 可以在发送标头之前放弃大型 P-Code 回复�
 - 没有找到绝对指针或直接分支到地址的扫描并不能确定它永远不会运行。计算指针和间接调度不在该扫描范围内。记录其覆盖范围；无法到达的声明需要断点或从flag-to-leaf的证据。
 - 寄存器跟踪扫描中丢失的字段并不能证明它未被使用。检查编译器帮助程序中的索引操作数和接收器保留。 `_chkstk`将ECX保存在`0x7CA650`并在`0x7CA678`恢复；将该调用视为普通的易失性寄存器调用会隐藏 `Find_Path` 在 `0x4D3936` 处的接收器保存及其在 `0x4D3E98` (`this+index*4+0x5E0`) 处的索引路径缓冲区访问。
 - Ghidra 12.1.2 默认忽略附加到浮动比较的 NaN 测试。在移植等式之前先阅读原始的 x87 状态测试：`0x5B38E5` 执行 `FCOMP`、`FNSTSW AX`，然后用 `TEST AH,0x40` 测试 C3；它的相等分支也接受无序操作数。反编译仅显示 INI 键入过程两侧的相等性。显示的 `NAN(...)` 是 P-Code 谓词，而不是原生函数调用的证明；检查指令和高层 P-Code。
-- 当参数或本地看起来放错位置时（`unaff_retaddr`、`in_stack_`、推入另一个参数的参数），根据代码检查反编译的堆栈偏移量。对于不知道堆栈更改的调用，反编译器假定该调用不会弹出任何内容，除非满足固定值的路径。这涵盖了每个没有签名覆盖的虚拟或 COM 调用 ([Virtual-call references](#virtual-call-references))，以及对没有存储清除的函数的每个直接调用（自 2026 年 10 月 12 日起，只有没有 RET 的函数才会缺少 RET）。弹出其参数的调用然后将该路径的其余部分留下这些字节。 `__alloca_probe` (0x7CA650) 是MSVC 的`_chkstk`。自 2026 年 10 月 12 日起，它就具有 Ghidra 的 `alloca_probe` 调用修复，因此反编译对探针进行建模并标记每个调用 `replaced with injection: alloca_probe`。当 CRT 字符串助手探测运行时计算的大小时，ESP 之后没有常量偏移量，并且反编译器会发出警告 `Unable to track spacebase fully for stack`。仓库的 [`ghidra_compare frames`](../tools/ghidra_compare.md#stack-frames-against-the-native-instructions) 命令将反编译器的偏移量与从代码计算出的 ESP 进行比较。输入函数指针不会更改弹出窗口：反编译器仅在堆栈分析之后应用指针的原型（`ActionDeindirect`）。有类型的槽位的成本可能比它们显示的要高。使用 Surface 的 38 个 vtable 槽作为函数定义类型，144 个表面反编译中的 5 个命中`Exceeded maximum restarts with more pending`，其他人从错误的帧中获得值。保留槽类型之前进行比较； Surface 的插槽保留`void *` 字段，仅命名调用。用户 `CALL_OVERRIDE_UNCONDITIONAL` 对调用的引用会执行以下操作：然后反编译会显示对目标原型和 pop 的直接调用。仅在目标被证明是单个函数的情况下添加一个 ([Virtual-call references](#virtual-call-references))。覆盖仅作为操作数的主要引用才生效。在分析传播 vtable 的情况下，操作数已经持有 vtable 槽的主`READ`；在它旁边添加的覆盖将被忽略，并且随后删除 `READ` 不会提升它。删除操作数上的所有引用，然后单独添加覆盖（`add_memory_reference` 然后报告`is_primary: true`）。四个 Load 函数（`0x41B534`、`0x521A5A`、`0x71CEB6`、`0x74456A`）的第二次 Fetch_ID 调用时的覆盖位于此类 `READ` 旁边，并且没有任何更改，直到 2026 年 10 月 7 日重做为止。
+- 当参数或本地看起来放错位置时（`unaff_retaddr`、`in_stack_`、推入另一个参数的参数），根据代码检查反编译的堆栈偏移量。对于不知道堆栈更改的调用，反编译器假定该调用不会弹出任何内容，除非满足固定值的路径。这涵盖了每个没有签名覆盖的虚拟或 COM 调用 ([Virtual-call references](#virtual-call-references))，以及对没有存储清除的函数的每个直接调用（自 2026 年 10 月 12 日起，只有没有 RET 的函数才会缺少 RET）。弹出其参数的调用然后将该路径的其余部分留下这些字节。 `__alloca_probe` (0x7CA650) 是MSVC 的`_chkstk`。自 2026 年 10 月 12 日起，它就具有 Ghidra 的 `alloca_probe` 调用修复，因此反编译对探针进行建模并标记每个调用 `replaced with injection: alloca_probe`。当 CRT 字符串助手探测运行时计算的大小时，ESP 之后没有常量偏移量，并且反编译器会发出警告 `Unable to track spacebase fully for stack`。仓库的 [`ghidra_compare frames`](../../tools/ghidra_compare.md#stack-frames-against-the-native-instructions) 命令将反编译器的偏移量与从代码计算出的 ESP 进行比较。输入函数指针不会更改弹出窗口：反编译器仅在堆栈分析之后应用指针的原型（`ActionDeindirect`）。有类型的槽位的成本可能比它们显示的要高。使用 Surface 的 38 个 vtable 槽作为函数定义类型，144 个表面反编译中的 5 个命中`Exceeded maximum restarts with more pending`，其他人从错误的帧中获得值。保留槽类型之前进行比较； Surface 的插槽保留`void *` 字段，仅命名调用。用户 `CALL_OVERRIDE_UNCONDITIONAL` 对调用的引用会执行以下操作：然后反编译会显示对目标原型和 pop 的直接调用。仅在目标被证明是单个函数的情况下添加一个 ([Virtual-call references](#virtual-call-references))。覆盖仅作为操作数的主要引用才生效。在分析传播 vtable 的情况下，操作数已经持有 vtable 槽的主`READ`；在它旁边添加的覆盖将被忽略，并且随后删除 `READ` 不会提升它。删除操作数上的所有引用，然后单独添加覆盖（`add_memory_reference` 然后报告`is_primary: true`）。四个 Load 函数（`0x41B534`、`0x521A5A`、`0x71CEB6`、`0x74456A`）的第二次 Fetch_ID 调用时的覆盖位于此类 `READ` 旁边，并且没有任何更改，直到 2026 年 10 月 7 日重做为止。
 - 在使用接口视图（`<Class>_ILocomotionView`，从 +4 处的接口指针看到的对象）键入的方法中，`this[-1].<last view field>`（无论有或没有 `&`）都是 `this - 4`，即对象本身。所有者键入 `FootClass *`（这是一个 AircraftClass），将 AircraftClass 字段显示为 `pLinkedTo[1].<field>`，偏移超过 FootClass 的大小。
 - 在堆栈上获取`this` 的方法（COM 接口方法、视图方法）可以在`this` 的槽中存储另一个值。从那里开始，反编译显示该值为`this`。在信任后来的 `this` 之前检查对条目堆栈 +4 的写入。任何堆栈参数都可以通过这种方式重用：CounterClass__Load 将其条目计数读取到 `pStm` 的槽 (0x49FC22) 中，因此后面的 `pStm` 和循环边界就是该计数。
 - 派生类的析构函数不添加清理编译到其基类代码中：它自己的 vptr 存储已失效并被删除，因此主体仅显示基类 vtable。 `~DynamicVectorClass<T>` 和`~TypeList<T>` 是`~VectorClass<T>` 的主体，而CounterClass 的析构函数(0x49F9D0) 是`~VectorClass<int>` 的析构函数。根据其调用者销毁的对象来命名此类析构函数。
@@ -60,7 +60,7 @@ GhidraMCP 5.14.2 headless 可以在发送标头之前放弃大型 P-Code 回复�
 
 ## 名称及其来源
 
-对于记录的名称/评论传递，请使用[annotation replay runner](../tools/ghidra_pass.md)。保存后检查`pending=0` 和`conflict=0`：非原子传递可以跳过冲突，同时达到零挂起操作。现有的名字和评论仍然是证据线索；传输它们不会建立类布局或接收器类型。 GhidraMCP 的 `get_plate_comment` 和 `set_plate_comment` 地址函数头。对于开关数据上的铭牌，读取`audit_global.plate_comment`，附加到现有文本，仅写入`batch_set_comments.plate_comment`，然后读回。不要将纯函数读取错误视为空数据注释。
+对于记录的名称/评论传递，请使用[annotation replay runner](../../tools/ghidra_pass.md)。保存后检查`pending=0` 和`conflict=0`：非原子传递可以跳过冲突，同时达到零挂起操作。现有的名字和评论仍然是证据线索；传输它们不会建立类布局或接收器类型。 GhidraMCP 的 `get_plate_comment` 和 `set_plate_comment` 地址函数头。对于开关数据上的铭牌，读取`audit_global.plate_comment`，附加到现有文本，仅写入`batch_set_comments.plate_comment`，然后读回。不要将纯函数读取错误视为空数据注释。
 
 批量传递将一个注明日期的、带标签的段落附加到他们接触的每个板块上（数据标签在数据地址上有一个板块）。标签说明了名称的来源以及检查的内容：
 
@@ -79,9 +79,9 @@ GhidraMCP 5.14.2 headless 可以在发送标头之前放弃大型 P-Code 回复�
   - 如果函数不是其名称所声明的构造函数，并且其身份未经证明，则返回到其默认的 `FUN_` 名称。它的铭牌上保留着证据和早期的名字。例如 0x4CD600（`FlyLocomotionClass__Process` 0x4CCB40 每帧都会调用）和 0x718B70（仅 `TeleportLocomotionClass__Move_To` 调用）。
   - 十一个名字仍然属于多个职能。它们是显示目标名称、`CellClass` 和`SuperClass` 的两个`What_Am_I` 插槽以及两个`VXL_Sort_Rasterize` 变体的重击。
 - `vtable__<Class>` 和 `vtable__<Class>__secondary_<offset>`（十进制偏移量）标记每个具有 RTTI 完整对象定位器的 vtable。如果存在较旧的标签，则较旧的标签保持为主，列表和反编译会显示它：`vtable_BuildingClass`、`vtable_MapClass` 和其他地图和侧边栏图层，以及机车的 `<Class>__ILocomotion_vtable`、`__IUnknown_vtable` 和 `__IPiggyback_vtable`。
-- `[2026-10-04 VERA-cited names]`：Rust 代码引用为 `0x…` 或 `FUN_…` 地址的函数，仍然具有默认的 `FUN_` 名称，根据其指令、调用者和接收者命名；该铭牌提供了证据和引用的 Rust 文件。 191 个函数被命名。对于其中的 11 个，唯一的匹配是 `bink_data.rs` 中 FFmpeg 表正文中的数字，而不是引用；它们仅根据其代码命名。十一个匹配的函数在图像中的任何地方都没有调用、跳转或存储指针；他们保留`FUN_`，他们的铭牌说明了身体的作用。扫描错过了没有`0x`编写的引用（例如`comparison410A40`），因此一些引用的函数仍然是`FUN_`。 Rust 代码引用的开关表有一个铭牌，列出了它们的情况。没有接收器的函数上的前缀（静态初始化器和帮助器，例如 `Shell__`、`Rmg__` 和 `Planning__`）是模块标签，而不是类声明。该通行证被记录为[`2026-10-04-vera-cited-names.json`](../tools/ghidra_pass/passes/2026-10-04-vera-cited-names.json)，以便在数据库的其他副本上回放。
-- `[2026-11-04 trigger-class audit]`：在 `TechnoClass__ChangeOwner` 0x7014A0、`TechnoClass__RecordKill` 0x702D40 和 `NotifyBridgeSpanCollapse` 0x575EE0 上，对 VERA 笔记已过时的板进行更正（称为未移植的代码已移植）。记录为[`2026-11-04-trigger-audit-notes.json`](../tools/ghidra_pass/passes/2026-11-04-trigger-audit-notes.json)。
-- `[2026-11-05 lighting audit]`：照明审核中的十个重命名以及纠正陈旧照明板的段落。曾经以nuke flash命名的计时屏幕功能为`ChronoScreenEffect__Start` 0x53B460、`__Update` 0x53B560和`__RenderDistortion` 0x53BBA0； `Init_Bulk_Data` 0x531680（一次`Show_Loading_Screen`）什么也不绘制； `BulletClass__DrawVoxel` 0x46B0C0 是`VoxelAnim__Draw`。光掩模 0x83E1AC 和 0x829C20 获得了板。记录为[`2026-11-05-lighting-audit.json`](../tools/ghidra_pass/passes/2026-11-05-lighting-audit.json)。
+- `[2026-10-04 VERA-cited names]`：Rust 代码引用为 `0x…` 或 `FUN_…` 地址的函数，仍然具有默认的 `FUN_` 名称，根据其指令、调用者和接收者命名；该铭牌提供了证据和引用的 Rust 文件。 191 个函数被命名。对于其中的 11 个，唯一的匹配是 `bink_data.rs` 中 FFmpeg 表正文中的数字，而不是引用；它们仅根据其代码命名。十一个匹配的函数在图像中的任何地方都没有调用、跳转或存储指针；他们保留`FUN_`，他们的铭牌说明了身体的作用。扫描错过了没有`0x`编写的引用（例如`comparison410A40`），因此一些引用的函数仍然是`FUN_`。 Rust 代码引用的开关表有一个铭牌，列出了它们的情况。没有接收器的函数上的前缀（静态初始化器和帮助器，例如 `Shell__`、`Rmg__` 和 `Planning__`）是模块标签，而不是类声明。该通行证被记录为[`2026-10-04-vera-cited-names.json`](../../tools/ghidra_pass/passes/2026-10-04-vera-cited-names.json)，以便在数据库的其他副本上回放。
+- `[2026-11-04 trigger-class audit]`：在 `TechnoClass__ChangeOwner` 0x7014A0、`TechnoClass__RecordKill` 0x702D40 和 `NotifyBridgeSpanCollapse` 0x575EE0 上，对 VERA 笔记已过时的板进行更正（称为未移植的代码已移植）。记录为[`2026-11-04-trigger-audit-notes.json`](../../tools/ghidra_pass/passes/2026-11-04-trigger-audit-notes.json)。
+- `[2026-11-05 lighting audit]`：照明审核中的十个重命名以及纠正陈旧照明板的段落。曾经以nuke flash命名的计时屏幕功能为`ChronoScreenEffect__Start` 0x53B460、`__Update` 0x53B560和`__RenderDistortion` 0x53BBA0； `Init_Bulk_Data` 0x531680（一次`Show_Loading_Screen`）什么也不绘制； `BulletClass__DrawVoxel` 0x46B0C0 是`VoxelAnim__Draw`。光掩模 0x83E1AC 和 0x829C20 获得了板。记录为[`2026-11-05-lighting-audit.json`](../../tools/ghidra_pass/passes/2026-11-05-lighting-audit.json)。
 
 析构函数和 COM 接口方法名称取决于字节。对于从 YRpp 声明顺序中获取的 2,356 个方法名称，将每个主体的 `ret N` 与 YRpp 声明的参数进行比较：没有一个显示移位槽，并且一槽移位会更改其中大约 60% 的弹出字节。槽 +0x2F4 的两个主体（`GetLastFlightMapCoords`，以前的`GetSomeCellStruct`）弹出一个指针：fork 声明它们返回的 CellStruct 的隐藏返回缓冲区。来自 YRpp 顺序、YRpp 地址绑定和较早覆盖的 40 个名称的随机样本均与它们的主体相匹配； 10 是通过槽的其他覆盖来判断的琐碎物体。
 
@@ -118,7 +118,7 @@ GhidraMCP 5.14.2 headless 可以在发送标头之前放弃大型 P-Code 回复�
 
 大约800条指令仍然属于无功能。它们是看似合理的代码，没有任何引用，因此，在该代码被证明可以运行之前，来自其中之一（“无功能”的读者或编写者）的引用并不是证据。数据表中的一些数字曾经作为指针输入到代码中。在检查其源之前，对函数中间的数据引用并不是代码指针的证明。
 
-解码为代码的未解码字节并不总是错过的功能。某些函数以修补的 `ret` 或 `mov al,1; ret` 开头，其原始主体后面是从未运行的未解码字节：例如 0x49F5C0、0x49F740、0x49F7A0 和 0x49F8B0。每个存根到达其 `ret` 后的代码弹出的字节数比推送的多 4 到 16 个字节，只有被覆盖的序言才能提供​​。在 0x4E60EB 处，条件跳转被修补到 `jmp`，它会跳过其后的代码。
+解码为代码的未解码字节并不总是错过的功能。某些函数以修补的 `ret` 或 `mov al,1; ret` 开头，其原始主体后面是从未运行的未解码字节：例如 0x49F5C0、0x49F740、0x49F7A0 和 0x49F8B0。每个存根到达其 `ret` 后的代码弹出的字节数比推送的多 4 到 16 个字节，只有被覆盖的序言才能提供。在 0x4E60EB 处，条件跳转被修补到 `jmp`，它会跳过其后的代码。
 
 ## 虚拟呼叫参考 <a id="virtual-call-references"></a>
 
@@ -194,7 +194,7 @@ UnitTypeClass 过程还纠正了两个错误的名称：LandType 名称转换器
 
 对不确定的身份保持匿名。引用需要解码端点、操作数和引用类型；检查是否有重复项。类型、原型或边界修复属于授权的分析修复任务，可以恢复先前的定义。一旦授予该范围，就不必为每次编辑都请求许可。立即回读结构修复，包括布局/偏移和受影响的反编译。字节补丁、批量重新分析和不相关的数据库更改需要自己的任务范围。
 
-存在数据库的多个副本。将通行证记录为[`ApplyGhidraPass.java`](../tools/ghidra_pass.md) 的分类帐，以便其他副本可以回放它而不是重做它。
+存在数据库的多个副本。将通行证记录为[`ApplyGhidraPass.java`](../../tools/ghidra_pass.md) 的分类帐，以便其他副本可以回放它而不是重做它。
 
 每个共享程序使用一名编写者并协调影响其他工作人员证据的更改。允许小的连贯注释批次。检查每个项目的结果，显式保存预期的程序，并在不相关的工作或移交之前读回更改。提交的分析事务不是磁盘保存。超时后，在重试之前检查实际状态；准确报告部分或未保存的工作。
 
@@ -216,7 +216,7 @@ UnitTypeClass 过程还纠正了两个错误的名称：LandType 名称转换器
 - `set_global` 对照 `NamingConventions.java` 检查名称：在 `g_` 之后，它需要一个可识别的匈牙利语前缀（`p`、`n`、`dw`、`sz`、`ab`，...），并且服务器将前缀映射到类型时，类型必须适合。没有前缀代表结构，因此它在 2026-10-07 拒绝了`g_MouseCursorTimer`（CDTimerClass）和`g_aMouseCursors`（结构数组）。只有没有类型映射的前缀（例如`ab`）才能通过，并且它错误地描述了类型。 `apply_data_type` 输入一个全局变量并保留其标签；默认`DAT_` 标签将显示为类型和地址 (`CDTimerClass_00abf2a0`)。
 - `set_global` 还会根据前缀检查类型文本。 `pp` 名称中需要`**`：`VocClass **` 通过，并且读回拼写`VocClass * *` 被拒绝。 `f` 名称需要以 `bool`、`byte` 或 `BOOL` 开头的文本，但类型解析器（如下）将裸露的 `BOOL` 转换为 1 字节 `bool`，而 `WinDef.h/BOOL` 无法通过文本检查。对于 4 字节标志，首先使用 `apply_data_type` (`WinDef.h/BOOL`) 键入全局，然后使用空 `type_name` 调用 `set_global`：然后检查读取全局已有的类型（已检查 2026-10-08）。
 - `set_global` 接受另一个全局已有的名称：在 2026 年 10 月 8 日，0xB0B468 和 0xB0FA70 都是`g_pSIDE1_SHP`。在命名全局之前，使用`name_substring` 搜索`list_globals`。
-- 结构类型全局内的标签在反编译中停止显示。一旦输入 g_DisplaySingleton (0x87F7E8) MouseClass，CreditsClass__AI 对 0x884B90 的写入将读取 `...base_SidebarClass.fCreditsChanged = true`，而不是该地址处的标签 `g_SidebarNeedsRedraw`（已检查 2026-10-07）。名称搜索仍然可以找到此类标签​​，因此在输入全局名称时，请根据其所在的字段检查每个标签。
+- 结构类型全局内的标签在反编译中停止显示。一旦输入 g_DisplaySingleton (0x87F7E8) MouseClass，CreditsClass__AI 对 0x884B90 的写入将读取 `...base_SidebarClass.fCreditsChanged = true`，而不是该地址处的标签 `g_SidebarNeedsRedraw`（已检查 2026-10-07）。名称搜索仍然可以找到此类标签，因此在输入全局名称时，请根据其所在的字段检查每个标签。
 - `find_code_gaps`记录携带相邻的函数名称；在重命名过程中比较间隙位置和大小，而不是文本。
 - 较长的名称可以重新包装调用者 C，而基本 P-Code 保持不变（在 2026 年 10 月 6 日的 Ghidra 12.1.2/MCP 5.14.2 中检查：0x4144B0 对 0x4DB0D0 的调用）。对于仅重命名检查，将 C 令牌与仅承认的标识符替换进行比较。保留文字内容和运算符边界；分别比较注释、警告和 P-Code。
 - 反编译器导出块注释内的板文本。内部注释（例如`/*ECX*/`或`/*bridge*/`）会提前关闭导出的注释，并且可以使完整的读者拒绝完整的函数代码。在板文本中使用普通括号。修复分隔符时保留失败的原始导出；语法修复不会建立注释的声明或通过之前的比较。
@@ -244,7 +244,7 @@ UnitTypeClass 过程还纠正了两个错误的名称：LandType 名称转换器
 - 低字节读取不会建立字节大小的参数。在缩小其类型之前，跟踪全字副本并稍后重用同一条目堆栈槽。团队的 `Script_Move_To_Own_Building` 将条目 ESP+8 作为字节读取 `0x6EE5C3`，然后使用该槽作为带符号的双字和打包单元对 (`0x6EE5FB..0x6EE6F3`)。 `bool` 正式使得 Ghidra 发明了一个扩大的 `_NewStep` 别名。当源声明未经证实时，保留`undefined4`存储，并限定板中传入的低字节标志。检查排练中扩大的别名以及`in_stack_` 警告。
 - 按值传递的结构被复制到 ESP 下面的传出参数区域。当接收调用为非类型化时，键入构建它的复制构造函数可能会破坏调用者：在 MPCooperative__vt_entry_A8 (0x5C42D0) 中，在 0x5C4437..0x5C4441 处为非类型化虚拟调用构建的 DynamicVectorClass 副本（0x5C4449，被调用者弹出 0x28）使 5 个早期非类型化调用丢失一次参数输入了 0x5C4F30。调用覆盖和被调用者的 40 字节原型不会恢复它们，因此构造函数在键入这些调用之前一直没有原型。
 - 输入被调用者可以让反编译器折叠构建在堆栈上的对象的 vtable。然后，它通过该对象解析对插槽函数的虚拟调用，并显示直接调用。如果该函数没有原型，则调用会丢失 `this` 及其参数，并且对象的字段保留之前存储的值。一旦 2026-10-08 CRT 通过输入 strtok 和 atoi，UnitClass__Read_INI (0x743270) 在 0x74355F 处调用 `DynamicVectorClass<int>__SetCapacity` (0x477E10)，不带任何参数，并将其本地向量的 Items 设为 0；输入 0x477E10 恢复通话。通过后，比较为成为直接调用的槽调用构建此类对象的调用者，并键入它们现在到达的函数。
-- 锁定的 8 字节返回可以停止调用者的反编译器。 StreamPlayer__GetEndTime (0x408140) 返回 EDX:EAX (`mov eax, [ecx+0x20]; mov edx, [ecx+0x24]`)。在任何约定下键入 `ulonglong`、`longlong` 或 `undefined8`，它都会使其唯一的调用者 VoxClass__PlayNextQueued（0x752760，它用 ADC 添加一半，并将无符号总和与另一个调用的 64 位结果进行比较）失败，并显示 `Free varnode has multiple descendants` ([Varnode::addDescend](https://github.com/NationalSecurityAgency/ghidra/blob/c0f584bf229fffba61b36431f3ce30c0c3e4e682/Ghidra/Features/Decompiler/src/decompile/cpp/varnode.cc#L330-L340))。 4 字节返回显示高半部分为`extraout_EDX`。默认的 `undefined` 返回将大小留给反编译器，反编译器推断出其中的 64 位值（暂存​​，2026 年 10 月 12 日）。输入 64 位返回值后反编译调用者。
+- 锁定的 8 字节返回可以停止调用者的反编译器。 StreamPlayer__GetEndTime (0x408140) 返回 EDX:EAX (`mov eax, [ecx+0x20]; mov edx, [ecx+0x24]`)。在任何约定下键入 `ulonglong`、`longlong` 或 `undefined8`，它都会使其唯一的调用者 VoxClass__PlayNextQueued（0x752760，它用 ADC 添加一半，并将无符号总和与另一个调用的 64 位结果进行比较）失败，并显示 `Free varnode has multiple descendants` ([Varnode::addDescend](https://github.com/NationalSecurityAgency/ghidra/blob/c0f584bf229fffba61b36431f3ce30c0c3e4e682/Ghidra/Features/Decompiler/src/decompile/cpp/varnode.cc#L330-L340))。 4 字节返回显示高半部分为`extraout_EDX`。默认的 `undefined` 返回将大小留给反编译器，反编译器推断出其中的 64 位值（暂存，2026 年 10 月 12 日）。输入 64 位返回值后反编译调用者。
 - 主体作为整个寄存器转发的寄存器`bool`（`mov ebx, ecx`，后来的`push ebx`）在转发时将其高字节显示为`in_register_`，例如`CONCAT31(in_register_00000005, fOfficial)` 在 ScenarioClass__Post_Map_Init (0x68692A) 中。调用者仅设置 CL，因此 `bool` 保留； PRE 评论解释了转发。 `BOOL` 会将工件移至每个调用者中。
 - 对于主体是裸 RET (Stub__DebugLog 0x4068E0) 的 printf 样式接收器，`void __cdecl (char * pszFormat, ...)` 将每个调用的参数保留在其调用者的反编译中。
 - 新的 `Type propagation algorithm not settling` 警告需要本地生产者和消费者检查以及工件和帧比较。 Ghidra 12.1.2 的 [seven-round guard](https://github.com/NationalSecurityAgency/ghidra/blob/c0f584bf229fffba61b36431f3ce30c0c3e4e682/Ghidra/Features/Decompiler/src/decompile/cpp/coreaction.cc#L5425-L5467) 可以在检查下一轮是否改变任何内容之前停止推理。仅删除警告后，`0x574600` 的匹配私有回放与相同的最终 P-Code 和 C 收敛；该结果仅涵盖该候选人。其他调用者反复在 8 和 12 字节之间交替推断的坐标位置。这些推断的宽度不会建立原生写入跨度：`0x4C93D0` 和 `0x565660` 各自将一个 DWORD 写入其输出缓冲区。检查每个警告函数中的实际字节偏移量、结果使用者和分支输入，并记录未解析的虚拟目标或生命周期。保持既定的本地接收者、争论和返回契约；更改它们以消除警告可以隐藏潜在的分析问题。在屏幕级通行证（2026-10-07）中，警告遵循基础链的深度。 `TabClass__RemoveCommandBarButtons`，它只通过vtable调用，用`this`类型的TabClass发出警告，其`pVtable`向下六个碱基。它反编译干净类型的 SidebarClass 或 PowerClass，并且展平基础没有帮助。键入屏幕单例 MouseClass 会向 1,082 个读者中的 9 个发出警告，但没有其他任何信息。

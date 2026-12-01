@@ -10,7 +10,7 @@ lang: de
 
 Status: Entwurf v6. Zu Änderungen gegenüber Version 5 siehe §18. v6 füllt die Lücken in der Typ- und Attributtabelle, die durch die Blindprüfung von v5 entstanden sind, und trifft eine Entscheidung für jede Regel- und Designlücke.
 
-Die aktuelle Implementierung finden Sie unter [`vera20k-gui`](../gui/src/lib.rs). Das Spiel wird von `Gui` verwaltet. Der Knotenbaum und das Layout jeder Ebene werden von `Gui` verwaltet. Der Host verwendet [`HudPaint`](../src/render/hud_paint.rs), um Zeichenbefehle in Rendering-Instanzen umzuwandeln. Einheitenstatusleisten werden von [Statusvorlagen](../gui/src/status.rs) und [spielseitige Datenadapter](../src/app/presentation/health_templates.rs) generiert. Siehe §8.10 für Treffer und Zeigerrouting für Spielsteuerungen. Die übrigen Kapitel geben den Entwurf wieder; Die eigentliche Rust-Schnittstelle unterliegt dem Quellcode.
+Die aktuelle Implementierung finden Sie unter [`vera20k-gui`](../../gui/src/lib.rs). Das Spiel wird von `Gui` verwaltet. Der Knotenbaum und das Layout jeder Ebene werden von `Gui` verwaltet. Der Host verwendet [`HudPaint`](../../src/render/hud_paint.rs), um Zeichenbefehle in Rendering-Instanzen umzuwandeln. Einheitenstatusleisten werden von [Statusvorlagen](../../gui/src/status.rs) und [spielseitige Datenadapter](../../src/app/presentation/health_templates.rs) generiert. Siehe §8.10 für Treffer und Zeigerrouting für Spielsteuerungen. Die übrigen Kapitel geben den Entwurf wieder; Die eigentliche Rust-Schnittstelle unterliegt dem Quellcode.
 
 Diese Bibliothek wird aus vera20k extrahiert und verwendet einen beibehaltenen Knotenbaum zur Beschreibung der Schnittstelle, der alle Schnittstellenfunktionen der aktuellen Engine abdeckt. Sie steht im Einklang mit zwei bestehenden Designs:
 
@@ -493,7 +493,7 @@ pub enum Side { Left, Right, Above, Below }
 
 ### 6.4 Befehl der Eingabe und des Schließens
 
-- Externes Drücken von `Popup` (der Zeiger wird gedrückt, nicht innerhalb des Rechtecks ​​des Dialogfelds): Die Bibliothek sendet nacheinander `Dismissed { node: popup_root }`, `DialogClosed { result: Cancel }` aus und übergibt das Drücken dann zur Verarbeitung an die untere Ebene (das Ereignis liegt später). Der Host kann neues `Popup` pushen, während er `DialogClosed` verarbeitet.
+- Externes Drücken von `Popup` (der Zeiger wird gedrückt, nicht innerhalb des Rechtecks des Dialogfelds): Die Bibliothek sendet nacheinander `Dismissed { node: popup_root }`, `DialogClosed { result: Cancel }` aus und übergibt das Drücken dann zur Verarbeitung an die untere Ebene (das Ereignis liegt später). Der Host kann neues `Popup` pushen, während er `DialogClosed` verarbeitet.
 - Äußeres Pressen von `Modal` und `Page`: verbraucht, nicht durchdrungen.
 - Nur das obere Dialogfeld akzeptiert Tastatur- und Zeigereingaben. Alle Ebenen unterhalb von `Modal` ignorieren die Eingabe. `Page` Ersetzt die Seite über dem unteren Rand des Stapels und hat keinen Einfluss auf `Modal`.
 
@@ -694,18 +694,18 @@ Eigenschaften, die nur für die Chromschicht `Button` verwendet werden:
 | `Buttons` | Int | weitergegeben |
 | `PressActivates` | Bool | freigeben |
 | `Passthrough` | Bool | an den Host zurückgegeben |
-| `ToggleOnRelease` | Int | Wenn der Zeiger losgelassen und innerhalb des Rechtecks ​​aktiviert wird: 1 dreht `Toggled`, 2 setzt auf |
+| `ToggleOnRelease` | Int | Wenn der Zeiger losgelassen und innerhalb des Rechtecks aktiviert wird: 1 dreht `Toggled`, 2 setzt auf |
 | `Opaque` | Bool | Drücken oder Loslassen, die es nicht verarbeitet (unzensierte Tasten, nicht abgefangene Freigaben), werden von ihm verschluckt und die folgenden Knoten können es nicht sehen |
 
 Routing (nur wenn kein Dialog die Chrome-Ebene überschreibt):
 
-- Bewegen: Bewegen Sie den Mauszeiger, um den kleinsten verfügbaren Knoten zu übernehmen (letzterer ist derselbe, wenn die Fläche gleich ist); Erfassen Sie, ob die Schaltfläche im Erfassungszeiger innerhalb des Rechtecks ​​gedrückt wird. Wird verbraucht, wenn der Mauszeiger über einen Nicht-`Passthrough`-Knoten bewegt wird.
+- Bewegen: Bewegen Sie den Mauszeiger, um den kleinsten verfügbaren Knoten zu übernehmen (letzterer ist derselbe, wenn die Fläche gleich ist); Erfassen Sie, ob die Schaltfläche im Erfassungszeiger innerhalb des Rechtecks gedrückt wird. Wird verbraucht, wenn der Mauszeiger über einen Nicht-`Passthrough`-Knoten bewegt wird.
 - Gedrückt: wird an den ersten verfügbaren Knoten in der Baumreihenfolge übergeben, der den Schlüssel erhält; `PressActivates` wird sofort aktiviert, andernfalls erfasst (nicht ausgegeben von `Passthrough` `Pressed`).
-- Während der Erfassung erhält der Inhaber alle Tastendruckmeldungen (verfügbar oder nicht), bis die empfangene Taste losgelassen wird; Release aktiviert es, wenn die letzte Bewegung den Zeiger innerhalb des Rechtecks ​​verlässt.
+- Während der Erfassung erhält der Inhaber alle Tastendruckmeldungen (verfügbar oder nicht), bis die empfangene Taste losgelassen wird; Release aktiviert es, wenn die letzte Bewegung den Zeiger innerhalb des Rechtecks verlässt.
 - Rad: an den Knoten bei `(x, y)` übergeben; Der Knoten `Passthrough` wird an den Host zurückgegeben und von anderen Knoten genutzt. Das Scrollrad im Dialogfeld wird weiterhin dem Hover-Knoten zugewiesen (§8.8).
 - Tasten und Text gehen nicht durch die Chromschicht.
 
-Die Drückreihenfolge der Seitenleiste und der Befehlsleiste wird vom Host beibehalten, sodass das richtige Steuerelement ausgewählt wird, wenn sich die Schaltflächenbilder überlappen. Siehe [Eingaberouting im Match](../src/app/input/chrome_input.rs) und [Treffertests](../gui/src/chrome_tests.rs).
+Die Drückreihenfolge der Seitenleiste und der Befehlsleiste wird vom Host beibehalten, sodass das richtige Steuerelement ausgewählt wird, wenn sich die Schaltflächenbilder überlappen. Siehe [Eingaberouting im Match](../../src/app/input/chrome_input.rs) und [Treffertests](../../gui/src/chrome_tests.rs).
 
 ## 9. Animation und Zeit
 
@@ -782,8 +782,8 @@ Zulässige Werte für INI `Type` (vollständige Tabelle):
 | `Type` | Knotentyp | Bemerkungen |
 |---|---|---|
 | `Button`, `Text`, `Row`, `Column`, `CameoGrid` | Gleicher Name | Neue vom Dokument zugelassene Komponenten |
-| `Battlefield` | `Field` | Alias ​​​​ |
-| `PowerBar` | `Bar` | Alias ​​​​ |
+| `Battlefield` | `Field` | Alias  |
+| `PowerBar` | `Bar` | Alias  |
 | `Panel` | `Panel` | Sie können nur den Wert ändern, nicht den Typ |
 | `Radar` | `External` (Minikarte, §12.5) | ändern |
 | `Tabs` | `Row`, enthält vier `Button` (`Command = Tab:<名>`, `ActivateOn = Press`) | überein |

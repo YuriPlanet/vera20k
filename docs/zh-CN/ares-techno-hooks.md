@@ -53,6 +53,7 @@ ReceiveDamage 的报复会开启骑乘攻击者的敞篷运输机（1004AD10，0
 - 演示和音频：损坏火花和烟雾粒子系统列表（0x6FAD49、0x702894）、移动声音（0x4DAA68、0x7101CF）。空袭声音（0x41D5AE、0x41D940）移植到`sim/airstrike.rs`。
 - Temporal hook 的 AttachEffect 动画隐藏。
 
+<a id="rulesext-general-keys"></a>
 ## RulesExt 通用键
 
 在玩 Ares 的游戏中，下面的 RulesExt `[General]` 和 `[AudioVisual]` 键由 LoadBeforeTypeData (`1002AB60`) 或 LoadAfterTypeData (`1002A800`) 中的 `AresGeneralRules` (`rules/native_processing.rs`) 读取，并使用构造函数的 (`1002A360`) 默认值。没有Ares的游戏不会使用它们。

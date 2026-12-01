@@ -39,4 +39,4 @@ EVA.Tag=ExampleVoice
 
 新鲜/成功的保存负载采用来自`Scenario.Side`。队列保存事件标识并在出队时选择样本，因此稍后的显式绑定也会影响已排队的事件。重置队列会保留该绑定。
 
-读者限制、本机控制覆盖范围和排除记录在 [native component evidence](../tools/spatial_oracle/ares_eva.md) 中。此功能不会加载 Ares DLL 或建立完整的 mod 兼容性。
+读者限制、本机控制覆盖范围和排除记录在 [native component evidence](../../tools/spatial_oracle/ares_eva.md) 中。此功能不会加载 Ares DLL 或建立完整的 mod 兼容性。

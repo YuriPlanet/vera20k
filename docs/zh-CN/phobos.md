@@ -10,6 +10,7 @@ lang: zh-CN
 
 VERA20K 可以为某些 Phobos 扩展构建部分 Rust 原生支持。它不加载 Phobos DLL，并且不支持一般 mod。
 
+<a id="the-phobos-switch"></a>
 ## Phobos开关
 
 其中四个扩展存在于每个版本中，发布版本中也是如此，并且在其规则、模式或地图持有其关键之一的游戏中进行游戏。这样的键会为该游戏打开 Phobos，就像加载 Phobos.dll 一样，并且游戏的日志将其命名为，例如`Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`。 `AllowParallelAIQueues`（Ares也读取该内容）不会打开这两个扩展。零售数据没有这样的密钥，因此零售游戏就像原始游戏一样进行。一次保存、一次回放以及在线比赛中的每个玩家都从相同的规则、模式和地图中得出相同的答案（[Networking](Networking.md)）。这四个是：
@@ -129,4 +130,4 @@ Rust 移植是个人 VERA20K 的贡献； GitHub 用户名命名承载每个链�
 
 该项目的完整贡献者列表位于[Phobos CREDITS.md](https://github.com/Phobos-developers/Phobos/blob/develop/CREDITS.md)。 VERA的包含和继承遍历也适应了ra2-mono的`IniFile`；参见[INI directives](ini-directives.md#source-mapping)。
 
-简体中文：[扩展支持与原作者](zh-CN/credits.md)。
+简体中文：[扩展支持与原作者](../zh-CN/credits.md)。

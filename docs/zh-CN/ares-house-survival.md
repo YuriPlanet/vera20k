@@ -32,4 +32,4 @@ KeepAlive=no
 
 `KeepAlive=no` 改变该对象的反贡献；它不会从`BaseUnit`中排除MCV，也不会从正常游戏扫描中排除移动物体。未满足的门使用现有的 Blowup_All 然后 MPlayer_Defeated 链。
 
-[Native controls](../tools/spatial_oracle/ares_house_survival.md) 记录执行的 Ares3.0 读取器、跟踪、生存和保留字段流边界。 Rust 检查使用这些输出并分别执行普通构造、捕获、临时状态、删除、规则恢复和快照哈希。这些是有界组件和集成检查，而不是完整的 Ares、本机 SAV 格式或下游死亡/调度程序奇偶校验。
+[Native controls](../../tools/spatial_oracle/ares_house_survival.md) 记录执行的 Ares3.0 读取器、跟踪、生存和保留字段流边界。 Rust 检查使用这些输出并分别执行普通构造、捕获、临时状态、删除、规则恢复和快照哈希。这些是有界组件和集成检查，而不是完整的 Ares、本机 SAV 格式或下游死亡/调度程序奇偶校验。

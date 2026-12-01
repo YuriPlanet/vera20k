@@ -148,7 +148,7 @@ lang: zh-CN
 
 ### 浏览器
 
-默认的浏览器包没有线程并且勾选内联。多线程包（`tools/wasm/build.py --threads`，[Wasm guide](wasm.md#multi-threaded-build-experimental)）与桌面一样提供刻度，但浏览器的主线程在等待另一个线程时会陷入困境，因此有两点不同：
+默认的浏览器包没有线程并且勾选内联。多线程包（`tools/wasm/build.py --threads`，[Wasm guide](../wasm.md#multi-threaded-build-experimental)）与桌面一样提供刻度，但浏览器的主线程在等待另一个线程时会陷入困境，因此有两点不同：
 
 - **该线程是一个 Web Worker** (`web::sim_worker`)：一个共享引擎内存的模块工作线程，以 wasm-bindgen-rayon 启动池工作线程的方式启动，但使用主线程的 8 MiB 堆栈。池的工作人员获得 wasm-bindgen 的 2 MiB，以及一个在堆上溢出写入的 Wasm 堆栈。场景的第一遍才会启动它，并且仅当页面是跨域隔离并且 `initThreadPool` 启动池时：如果没有池，rayon 在主线程上运行其工作，worker 的并行工作将徒劳等待。在工作人员运行之前，框架会内嵌。它是实验性的，除非页面将其打开，否则它是关闭的：`set_simulation_thread`需要`1`来打开它，`always`借出它可以拍摄的每一帧，或者`0`。然后贷款遵循桌面规则。
 - **没有任何东西唤醒循环。** 下一个动画帧询问滴答是否已结束。每个窗口事件都会在刻度线结束时等待，指针移动也是如此，并且不写路由覆盖（调试工具，拆卸）会旋转，直到刻度线结束并算作提前返回。其他路线只留下借出的滴答声：出发、退出检查和雷达排水，以及网络帧将 Queue_AI 返回到主线程，因此 WebSocket 会话永远不会离开它。

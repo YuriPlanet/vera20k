@@ -52,6 +52,7 @@ Die Reichweite von Waffen und Wachen kann sich über die gesamte Karte erstrecke
 
 VERA20k verwendet zwei Ordner: seinen eigenen Ordner und den Spieleordner. Ihre Mods werden im ersten Ordner abgelegt und der Spielordner wird nie geändert.
 
+<a id="the-vera20k-folder"></a>
 ### Der VERA20k-Ordner
 
 | System | Wo es ist |
@@ -64,7 +65,7 @@ VERA20k verwendet zwei Ordner: seinen eigenen Ordner und den Spieleordner. Ihre 
 | --- | --- |
 | Ein Ordner für deinen Mod, innerhalb von `Mods` | Enthält die Dateien des Mods. Siehe [The Mods folder](#the-mods-folder). |
 | Ein `Maps` Ordner mit `.yrm`, `.map` oder `.mpr` Dateien | Fügt Ihre Karten zu Skirmish hinzu. Mods mit ihrem eigenen Client-Katalog verwenden diesen Katalog. Erstellen Sie den Ordner, falls er nicht vorhanden ist. Hier finden Sie auch Karten, die Sie online herunterladen. |
-| `vera20k.<language>.ini` | Fügt eine Sprache hinzu oder ändert den Text des Spiels. Siehe [translating](../src/i18n/README.md). |
+| `vera20k.<language>.ini` | Fügt eine Sprache hinzu oder ändert den Text des Spiels. Siehe [translating](../../src/i18n/README.md). |
 
 `config.toml` ist auch hier. Dort steht, wo sich der Spielordner befindet und welche Mod gespielt werden soll; Das Mods-Menü schreibt den Mod für Sie. Das Spiel schreibt alles andere selbst, wie z. B. `VERA.INI` (Ihre Optionen und Hotkeys), `saves`, `replays` und `logs`.
 
@@ -108,6 +109,7 @@ Es gelten weiterhin die eigenen Bedingungen eines Mods. Einige Autoren erlauben 
 | `mod.ini` | Bietet Anzeigeinformationen, Ressourcendateinamen und Erweiterungsanforderungen. Optional. |
 | `mod-files.txt` | Listet die Dateien des Mods auf, damit Spieler ihre Kopie überprüfen können. Das Spiel schreibt es für Sie: siehe [Check a mod's files](#check-a-mods-files). Optional. |
 
+<a id="mods-distributed-in-parts"></a>
 #### Mods in Teilen verteilt
 
 Legen Sie im Desktop-Spiel die Downloads für einen Mod in einem `Mods`-Ordnereintrag ab. Jeder Teil kann ein ZIP-Archiv oder ein Ordner sein, der die Dateien aus diesem Archiv enthält. Verwenden Sie beispielsweise bei Postleitzahlen `Mods/My Mod/01 Base.zip` und `Mods/My Mod/02 Patch.zip`. Falls bereits extrahiert, verwenden Sie `Mods/My Mod/01 Base/` und `Mods/My Mod/02 Patch/`.
@@ -217,6 +219,7 @@ Online-Spiele vertrauen niemals der Liste: Das Spiel vergleicht immer noch die D
 - Wenn die Ladedeklarationen des Manifests ungültig sind, korrigieren Sie den benannten Eintrag und starten Sie neu. Wenn der Mod Ares erfordert, während die Einstellung auf „Aus“ steht, wählen Sie „Auto“ oder „Ein“ in den Spieloptionen, starten Sie neu und wählen Sie den Mod erneut aus. Durch die Ablehnung bleibt die gespeicherte Ares-Präferenz bestehen.
 - Wenn das Spiel mit einem Mod nicht gestartet werden kann, erfolgt der nächste Start ohne, sodass Sie immer wieder zum Menü zurückkehren. Starten Sie das Spiel noch einmal, um den Mod erneut auszuprobieren.
 
+<a id="the-game-folder"></a>
 ### Der Spielordner
 
 Dies ist Ihr Ordner „Red Alert 2: Yuri's Revenge“, der die `.mix`-Dateien enthält. VERA20k liest es nur. Die Zeile `ra2_dir` in `config.toml` gibt an, wo es ist. Verwenden Sie dort Schrägstriche, auch unter Windows. Mit Backslashes kann das Spiel die Datei nicht lesen:
@@ -236,7 +239,7 @@ Mods ändern die Einstellungen in den INI-Dateien des Spiels, also lesen Sie sie
 Sie sind in den `.mix`-Dateien des Spiels enthalten: `rulesmd.ini` befindet sich normalerweise in `expandmd01.mix` und `artmd.ini` befindet sich in `localmd.mix` innerhalb von `ra2md.mix`. Für andere Dateien:
 
 - **Unter Windows** kann XCC Mixer diese öffnen und Dateien herauskopieren.
-- **Unter macOS oder Linux** [build VERA20k](../README.md#build-and-run) und dann `cargo run --release --bin extract-ini -- "<game folder>"` im Quellordner ausführen. Die Dateien landen in einem neuen Ordner `ini`.
+- **Unter macOS oder Linux** [build VERA20k](../../README.md#build-and-run) und dann `cargo run --release --bin extract-ini -- "<game folder>"` im Quellordner ausführen. Die Dateien landen in einem neuen Ordner `ini`.
 
 Kopieren Sie diejenigen, die Sie ändern möchten, in den Ordner Ihres Mods.
 
@@ -271,6 +274,7 @@ Dies funktioniert nur, solange der Ordner nichts anderes enthält, was das Spiel
 - Das Spiel liest die Dateien einmal, wenn es startet: Starten Sie es neu, nachdem Sie eine geändert haben. Jeder in einem Online-Match benötigt die gleichen Dateien, wie bei jedem Mod.
 - Wenn eine Datei nicht gelesen werden kann, benennt das Spiel sie, wenn ein Spiel beginnt. Repariere die Datei oder wähle einen anderen Mod.
 
+<a id="add-a-map"></a>
 ### Eine Karte hinzufügen
 
 Legen Sie Ihre `.yrm`-, `.map`- oder `.mpr`-Datei im Ordner `Maps` von VERA20k ab und starten Sie das Spiel neu, um sie in Skirmish zu finden. Skirmish findet auch lose Multiplayer-Dateien `.mpr` und `.yrm` direkt im Spielordner oder im Ordner des ausgewählten Mods. Legen Sie eine Karte, die einen bestimmten Mod benötigt, in den Ordner dieses Mods. Wie im Original kann eine Karte jede Regel für dieses Spiel ändern.
@@ -305,7 +309,7 @@ Quick Match bringt Sie mit jemandem zusammen, der die gleiche VERA20k-Version ve
 - Sagen Sie in `mod.ini`s `Terms=`, was andere mit Ihrer Arbeit machen dürfen. Das Mods-Menü zeigt es.
 - Erstellen Sie zunächst eine Dateiliste ([Check a mod's files](#check-a-mods-files)), damit die Benutzer überprüfen können, ob ihre Kopie vollständig ist.
 - Jeder braucht sein eigenes Exemplar des Spiels. Teilen Sie VERA20k nicht zusammen mit den Spieldateien.
-- Wenn Sie ein geändertes VERA20k-Programm teilen, müssen Sie auch seinen Quellcode teilen und ihm Ihren eigenen Namen geben. Siehe [legal notice](../LEGAL.md).
+- Wenn Sie ein geändertes VERA20k-Programm teilen, müssen Sie auch seinen Quellcode teilen und ihm Ihren eigenen Namen geben. Siehe [legal notice](../../LEGAL.md).
 
 ## Mehr Details <a id="more-detail"></a>
 

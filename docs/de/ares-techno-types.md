@@ -126,6 +126,7 @@ ObjectClass_Update_MaxFallRate (10049BA0, Hook 0x5F3FB2) schrittweiset jeden fal
 - `sim/animation.rs`: AirRate; `sim/deploy.rs`, `app/input/context_order.rs`: NoManualUnload; `sim/world/world_orders.rs`: NoManualEnter.
 - `sim/world/techno_ai/mission_handlers.rs`, `sim/deploy.rs`: IsDesolator; `sim/infantry.rs`: IsCow; `sim/power_system.rs`: Drain.Local; `sim/world/techno_ai/building_missions.rs`: Das Gebäude wird neu geladen.
 
+<a id="presentation-keys"></a>
 ## Präsentationsschlüssel
 
 - `VoiceAirstrikeAttack`, `VoiceAirstrikeAbort` (NullableIdx<VocClass>): Die ersten Flugzeuge, dann die Bezeichner, ersetzen die Luftangriffsstimmen der Regeln (`sim/airstrike.rs`, 10048D60/10048DE0, Haken 0x41D940/0x41D5AE).

@@ -27,6 +27,7 @@ Bei `package_version` handelt es sich um `Cargo.toml`, die eine Veröffentlichun
 
 Ein Build vor diesem Befehl behandelt `--version` als unbekanntes Startargument und startet das Spiel, während er `--probe --version` mit einem Verwendungsfehler ablehnt. Ein Launcher, der einen solchen Build erfüllen kann, fragt mit `--probe --version` und behandelt einen Fehler als „Dieser Build kann nicht sagen“. Im Browser gibt `version()` denselben JSON-Text zurück; es benötigt keine importierten Dateien und einem Paket ohne es fehlt der Export.
 
+<a id="probe"></a>
 ## Sonde
 
 ```sh
@@ -37,6 +38,7 @@ Es meldet den Mehrspielermodus `version` (`[Settings] ExpectedVersion`) und sein
 
 Der Moduskatalog ist standardmäßig `[Files] Modes` oder `MPModesMD.ini` des ausgewählten Mods. Der Standardwert des Probe ist der Lademodus 1, wenn seine Klasse Skirmish unterstützt, andernfalls der zuerst geladene Skirmish-Modus. Für einen Start, bei dem ein anderes `GameMode` ausgewählt wird, verwenden Sie den Digest dieser Zeile von `game_modes`. Benutzerdefinierte IDs werden ebenfalls gemeldet. Wenn der Katalog keinen Modus 1 hat, muss der Launcher seine gewählte ID explizit in `spawn.ini` benennen.
 
+<a id="rules-parts"></a>
 ### Regelteile
 
 `rules_parts`, neben `rules_digest` und in jeder `game_modes` Zeile, ist dieser Digest in Teilen, sodass ein Launcher sagen kann, was sich unterscheidet, wenn die Digests zweier Spieler dies tun. Ein Build, dem die Feldberichte fehlen, enthält nur die Zusammenfassung. Die Teile entscheiden nie über ein Spiel: Spiele spielen zusammen, wenn ihre `rules_digest`s einverstanden sind.
@@ -64,6 +66,7 @@ Ein `-SPAWN`-Start, dessen `ExpectedRulesDigest` sich unterscheidet, schlägt wi
 
 In einem Modus, in dem sich die Spieler einen Start teilen können (Battle, Free for All, ManBattle, Siege, Unholy; nicht kooperativ), können zwei oder mehr spielende Menschen denselben expliziten `[SpawnLocations] MultiN` Start schreiben. Sie kontrollieren dann gemeinsam ein Haus, wie es Spieler tun, die in VERAs eigenen Räumen den gleichen Start wählen ([Networking](Networking.md)). Der Mensch mit dem niedrigsten `SourceIndex` bei diesem Start führt es an: Das Haus spielt die `Side`, `Color` und das Team des Anführers, und die der anderen Spieler werden ignoriert. Das Haus zählt einmal, wo auch immer Häuser gezählt werden: die Starts der Karte, die unterschiedlichen Farben von bis zu acht Häusern, die zwei spielenden Teilnehmer, die ein Mehrspieler-Start erfordert, und die Teams, die der Modus zulässt. Jeder Spieler behält sein eigenes `SourceIndex`, Staffelstipendium und `ResumePings` Eintritt, sodass `PlayerCount` und das 30-Teilnehmer-Limit weiterhin jeden Menschen zählen. Eine KI teilt niemals einen Start, weder mit einem Menschen noch mit einer anderen KI. ein Zuschauer hat immer noch keine; im Genossenschaftsbetrieb wird ein Doppelstart wie bisher verweigert. Überprüfen Sie zuerst `shared_starts` der Sonde.
 
+<a id="random-maps"></a>
 ## Zufällige Karten
 
 Ein Raum mit zufälliger Karte enthält keine Kartendatei. Es trägt den Freigabecode der Zufallskarte (`VR1-…`, das Dialogfeld „Karte generieren“ [Share Code](random-map-extras.md#tools)) und den SHA-256 der Datei, die der Host daraus erstellt hat. Jeder Spieler erstellt die Datei aus dem Code, überprüft den Digest und spielt die Datei als gewöhnliche Karte ab, mit diesem Digest als `ExpectedMapDigest`.
@@ -127,4 +130,4 @@ Die Welt des Beobachters steht auf dem Platz von Quelle 0, weil eine Welt ein ak
 
 Das Spiel endet von selbst, ohne Punkteseite, sobald das Spiel entschieden ist oder jeder Spieler es verlassen hat oder wenn der Beobachter es schließt (Esc). Sein `spawn_result.json` sagt `"watch": true`, mit `result` immer `quit` und nicht `source_index`. Das Protokoll nennt den Start `Relay spawn: … watch=true`, sagt `External launch: match on screen at frame N`, sobald das Spiel auf dem Bildschirm zu sehen ist, und dann `External launch: frame N` alle 900 Frames, die ein Beobachter schnell passiert, während er aufholt.
 
-`tools/spawn/run.sh relay` mit `WATCHERS=N` startet N solcher Beobachter neben seinen Spielern, sobald das Spiel von p0 auf dem Bildschirm angezeigt wird ([tools/spawn/README.md](../tools/spawn/README.md)).
+`tools/spawn/run.sh relay` mit `WATCHERS=N` startet N solcher Beobachter neben seinen Spielern, sobald das Spiel von p0 auf dem Bildschirm angezeigt wird ([tools/spawn/README.md](../../tools/spawn/README.md)).

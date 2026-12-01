@@ -20,9 +20,9 @@ Die Datei ändert nur das, was Sie sehen. Online-Spieler benötigen nicht diesel
 
 Eine ältere VERA20k-Version liest die Datei nicht oder überspringt die Tasten, die er nicht kennt, und teilt dies dem Spieler mit. Wenn Ihr Mod ein Layout benötigt, geben Sie dies mit `Needs=` im [`mod.ini`](modding.md#modini) des Mods an.
 
-Jedes Layout beginnt mit der Originalschnittstelle, die selbst ein in das Spiel integriertes `veraui.ini` ist: [`src/ui/veraui_default.ini`](../src/ui/veraui_default.ini). Es listet jeden Teil des Spielbildschirms mit Art, Ort, Bildern und Befehlen auf. Sein `GDI`-Layout ist die Schnittstelle der Alliierten, sein `Nod`-Layout das von den Sowjets und Juri verwendete, geschrieben als das, was es auf `GDI` ändert. Jeder Wert dort ist der Originalwert, der von Ihrer Datei überschrieben wird.
+Jedes Layout beginnt mit der Originalschnittstelle, die selbst ein in das Spiel integriertes `veraui.ini` ist: [`src/ui/veraui_default.ini`](../../src/ui/veraui_default.ini). Es listet jeden Teil des Spielbildschirms mit Art, Ort, Bildern und Befehlen auf. Sein `GDI`-Layout ist die Schnittstelle der Alliierten, sein `Nod`-Layout das von den Sowjets und Juri verwendete, geschrieben als das, was es auf `GDI` ändert. Jeder Wert dort ist der Originalwert, der von Ihrer Datei überschrieben wird.
 
-[`docs/examples/veraui.ini`](examples/veraui.ini) ist ein Beispiel, das Sie kopieren können. Es gibt drei Layouts, alle mit den Originalbildern:
+[`docs/examples/veraui.ini`](../examples/veraui.ini) ist ein Beispiel, das Sie kopieren können. Es gibt drei Layouts, alle mit den Originalbildern:
 
 - Die Verbündeten erhalten einen gespiegelten Bildschirm: die Seitenleiste links, der Befehlsleiste oben, Reparatur getauscht mit Verkaufen, Diplomatie mit Optionen und die Registerkarten von rechts nach links.
 - Die Sowjets erhalten die Seitenleiste am unteren Bildschirmrand mit nebeneinander liegenden Feldern und den beiden eigenen Schaltflächen des Layouts, der Spieluhr und einem zweiten Raster mit Aufbaubildern, das immer die Infanterie zeigt.

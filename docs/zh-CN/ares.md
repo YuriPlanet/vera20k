@@ -41,43 +41,43 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 
 对于普通的选定地图离线加载，Ares Country 加载字段是从保留的 Country 标识中读取的。 `File.LoadScreenPAL`和加载文本颜色在Full_Init之前绑定；后台文件名和 `LoadScreenText` 标签在读取第二个主要国家/地区之后和类型重置之前绑定。加载尝试会保留已解析的调色板直至其退出，而不是重新打开稍后的国家/地区调色板。 CnCNet 的离线路线允许通过同一读取器接收国家/地区，而无需回放缓存的 shell 设置或消耗 PortPool RNG 抽签。活动、观察者和生成地图呈现保留其现有路径；国家/地区行标志和状态使用国家/地区表示链，并且此支持不保证整个框架奇偶性。
 
-对于离线 CnCNet 活动启动，每个游戏都会独立于活动记录 0 传递客户端的显式 `Scenario`，就像上游生成器的 `StartScenario(ScenarioName, 1, 0)` 调用所做的那样。即使其创作的场景不同，保留的第一张唱片也提供了其真实的 CD、最终电影和续集身份。 `CampaignID` 和 `Side` 不选择零售数组条目；空目录在读取种子之前失败。以 Ares 方式读取的游戏也接受字节范围的活动 `Side` 元数据，而任何其他游戏则保留 Side 0/1 准入。这不会更改 VERA 菜单中的指定营销活动。 [native prefix controls](../tools/input_oracle/campaign_start_prefix.md) 演示文件名/索引/CD 独立性；他们不验证已安装的旧版模组生成器、完整的任务加载或所有下游战役扩展。
+对于离线 CnCNet 活动启动，每个游戏都会独立于活动记录 0 传递客户端的显式 `Scenario`，就像上游生成器的 `StartScenario(ScenarioName, 1, 0)` 调用所做的那样。即使其创作的场景不同，保留的第一张唱片也提供了其真实的 CD、最终电影和续集身份。 `CampaignID` 和 `Side` 不选择零售数组条目；空目录在读取种子之前失败。以 Ares 方式读取的游戏也接受字节范围的活动 `Side` 元数据，而任何其他游戏则保留 Side 0/1 准入。这不会更改 VERA 菜单中的指定营销活动。 [native prefix controls](../../tools/input_oracle/campaign_start_prefix.md) 演示文件名/索引/CD 独立性；他们不验证已安装的旧版模组生成器、完整的任务加载或所有下游战役扩展。
 
 支持的扩展：
 
 - [Ground, airborne and building EMP](ares-emp.md)（每个步行者，包括隧道，人类或人工智能，矿工，坠落和精神控制的受害者，每个容易发生电磁脉冲的建筑物及其工厂，间隙，超级武器，PowersUnit，克隆，棱镜和取消部署效果，坦克掩体豁免，以及玩家的矿工和基地警告；[warhead residuals](ares-warhead-residuals.md)中的团队成员和产卵者）
-- [Water and land type conversion](../src/sim/game_entity/type_conversion.rs)：`Convert.Water`适用于水面或海滩； `Convert.Land` 适用于陆地和桥梁。它使用与脚本操作 68 相同的就地转换所有者，保留对象标识并忽略等于当前类型的目标。
+- [Water and land type conversion](../../src/sim/game_entity/type_conversion.rs)：`Convert.Water`适用于水面或海滩； `Convert.Land` 适用于陆地和桥梁。它使用与脚本操作 68 相同的就地转换所有者，保留对象标识并忽略等于当前类型的目标。
 - [Custom armor](ares-custom-armor.md)
-- [Supplemental string tables](../tools/rules_oracle/ares_csf.md)，由游戏加载和默认`asset csf-get` / `csf-grep` 查询共享（Ares 游戏为`--ares On`）。
+- [Supplemental string tables](../../tools/rules_oracle/ares_csf.md)，由游戏加载和默认`asset csf-get` / `csf-grep` 查询共享（Ares 游戏为`--ares On`）。
 - [Per-type SHP building palettes](ares-building-palettes.md)
-- [SHP vehicle art](../src/app/presentation/instances/shp.rs)：8个上方的`Facings=`（车体桶和炮塔块），`WaterImage=`类型的框架和炮塔，以及在炮塔车体之前绘制的阴影（`Ext/Techno/Hooks.Art.cpp`）。武器的 `Anim=` 列表（8 个或更多）通过面向相同方向选择其枪口动画 ([fire_coord.rs](../src/sim/combat/fire_coord.rs))
-- [Moving Alpha Lights](../src/sim/world/alpha_shape.rs)：`AlphaImage=` 的光芒跟随他们的技术、地形、子弹和动画，在物体隐藏、停用、未供电或在地下时移动，并绘制技术的正面框架 (`Ext/Techno/Hooks.Alpha.cpp`)。就像在《Ares》中一样，玩家看到的隐藏的 Techno 不会发光，因此模组的 `InvisibleInGame=yes` 灯和 `AlphaImage=` 会一直保持黑暗，除非玩家拥有它（没有零售灯兼具两者；零售 `TSTLAMP` 仍然会发光）
+- [SHP vehicle art](../../src/app/presentation/instances/shp.rs)：8个上方的`Facings=`（车体桶和炮塔块），`WaterImage=`类型的框架和炮塔，以及在炮塔车体之前绘制的阴影（`Ext/Techno/Hooks.Art.cpp`）。武器的 `Anim=` 列表（8 个或更多）通过面向相同方向选择其枪口动画 ([fire_coord.rs](../../src/sim/combat/fire_coord.rs))
+- [Moving Alpha Lights](../../src/sim/world/alpha_shape.rs)：`AlphaImage=` 的光芒跟随他们的技术、地形、子弹和动画，在物体隐藏、停用、未供电或在地下时移动，并绘制技术的正面框架 (`Ext/Techno/Hooks.Alpha.cpp`)。就像在《Ares》中一样，玩家看到的隐藏的 Techno 不会发光，因此模组的 `InvisibleInGame=yes` 灯和 `AlphaImage=` 会一直保持黑暗，除非玩家拥有它（没有零售灯兼具两者；零售 `TSTLAMP` 仍然会发光）
 - [PCX sidebar icons](ares-pcx-cameos.md)（`CameoPCX`、`AltCameoPCX`、`SidebarPCX`）
 - [EVA voice tags and Side selection](ares-eva.md)
 - [Per-type promotion sounds](ares-promotion-sounds.md)（`Promote.VeteranSound`，`Promote.EliteSound`）
 - [Subterranean dig effects](ares-subterranean.md)（`DigIn`、`DigOut`、`DigInSound`、`DigOutSound`）在库存隧道机上，每个为选择它的模组构建端口
-- [Finite infantry ammo](../src/sim/ammo.rs)：Ares的步兵重装调度在分散/射击后缀之前通过共享的技术重装所有者运行，并且每种武器`Ammo`在入场、借记和重装中共享一个计数（`Update_Reload 0x10047980`，`Fire_Ammo 0x10047910`，`CanFire_Ammo 0x100479B0`，借记`0x100441F0`）。
-- 弹头室过滤：`AffectsOwner`（可为空）和`AffectsEnemies`将共享接收器的盟友门扩展到仅动画伤害和普通命中（[reader](../src/rules/ares_warhead.rs)，安装了Ares`TechnoClass_ReceiveDamage_Abilities 0x1004A950`，`CanTargetHouse 0x10051B70`）。
+- [Finite infantry ammo](../../src/sim/ammo.rs)：Ares的步兵重装调度在分散/射击后缀之前通过共享的技术重装所有者运行，并且每种武器`Ammo`在入场、借记和重装中共享一个计数（`Update_Reload 0x10047980`，`Fire_Ammo 0x10047910`，`CanFire_Ammo 0x100479B0`，借记`0x100441F0`）。
+- 弹头室过滤：`AffectsOwner`（可为空）和`AffectsEnemies`将共享接收器的盟友门扩展到仅动画伤害和普通命中（[reader](../../src/rules/ares_warhead.rs)，安装了Ares`TechnoClass_ReceiveDamage_Abilities 0x1004A950`，`CanTargetHouse 0x10051B70`）。
 - [Fourth and later Side defaults](ares-side-defaults.md)：机组人员、工程师、技术员、伪装、幸存者除数、AI基地防御和计数、伞降列表/飞机、降落伞动画、工具提示和消息颜色以及注册端AI触发令牌。得分屏幕、对话背景和猎人探索者启动保持独立。
 - [Country presentation](ares-country-presentation.md)：`File.Flag`、`MenuText.Status`、`File.Taunt`、`ListIndex`、随机/AI 选择权重、ParentCountry 继承以及 shell/Co-Op 标志和状态消费者。观察者艺术被保留，但还没有渲染器。
 - [Paradrop overrides](ares-country-paradrop.md)：超级武器自己的`ParaDrop.*` 飞机（也包括车辆），然后是国家的`ParaDrop.Types`、`.Num`、`.Aircraft` 和`Parachute.Anim` 在SideExt 值前面。
 - [Country AI power plants](ares-country-powerplants.md)：`AI.PowerPlants=`以及人工智能在拼接一株植物时可以构建的植物之间的绘制。
 - [Generic production prerequisites](ares-prerequisites.md)、`Prerequisite.Lists`、`Prerequisite.Negative`、`Prerequisite.RequiredTheaters` 和 `Prerequisite.StolenTechs`。
-- [Factory-source restrictions](../src/sim/production/can_build.rs)（`BuiltAt`、`Factory.ExplicitOnly`）和[Country plan qualification](../tools/rules_oracle/ares_factory_owners.md)（`FactoryOwners`、禁止国家和永久计划）。
-- [Vehicle drivers](../src/sim/vehicle_theft.rs)：`CanDrive`，国家`CanBeDriven`，车辆盗窃和驾驶员更换，乘客和幸存者交接。 [KillDriver](../src/sim/vehicle_theft/driver_kill.rs) 尊重类型/等级保护、健康和机会门；无人驾驶船体停止工作，直到有新驾驶员进入。脚`Operator`要求停用空船体，并在合格乘客进入时通过共享电源/EMP进入恢复它。特定于建筑物的操作员更新仍然在此路径之外。每个类型`Survivor.*`、`Crew.TechnicianChance`、`Crew.EngineerChance` 和可空飞机`Crashable` 共享现有机组人员和安置所有者。这些路径在游戏玩 Ares 时运行。
-- [Extended IFV modes](../src/rules/gunner_turrets.rs)：炮手车辆的读数`WeaponCount`超出了原来的十八个槽位，包括普通/精英武器、ART射击偏移和`WeaponTurretIndexN`映射。 `WeaponUINameN` 提供当前模式的完整工具提示名称。其他游戏保留原始绑定和仅 FV 映射。枪管几何形状和`TurretLocked` 保留[firing-offset owner](../src/rules/weapon_offsets.rs) 中记录的单独支撑限制。
+- [Factory-source restrictions](../../src/sim/production/can_build.rs)（`BuiltAt`、`Factory.ExplicitOnly`）和[Country plan qualification](../../tools/rules_oracle/ares_factory_owners.md)（`FactoryOwners`、禁止国家和永久计划）。
+- [Vehicle drivers](../../src/sim/vehicle_theft.rs)：`CanDrive`，国家`CanBeDriven`，车辆盗窃和驾驶员更换，乘客和幸存者交接。 [KillDriver](../../src/sim/vehicle_theft/driver_kill.rs) 尊重类型/等级保护、健康和机会门；无人驾驶船体停止工作，直到有新驾驶员进入。脚`Operator`要求停用空船体，并在合格乘客进入时通过共享电源/EMP进入恢复它。特定于建筑物的操作员更新仍然在此路径之外。每个类型`Survivor.*`、`Crew.TechnicianChance`、`Crew.EngineerChance` 和可空飞机`Crashable` 共享现有机组人员和安置所有者。这些路径在游戏玩 Ares 时运行。
+- [Extended IFV modes](../../src/rules/gunner_turrets.rs)：炮手车辆的读数`WeaponCount`超出了原来的十八个槽位，包括普通/精英武器、ART射击偏移和`WeaponTurretIndexN`映射。 `WeaponUINameN` 提供当前模式的完整工具提示名称。其他游戏保留原始绑定和仅 FV 映射。枪管几何形状和`TurretLocked` 保留[firing-offset owner](../../src/rules/weapon_offsets.rs) 中记录的单独支撑限制。
 - [Type selection groups](https://ares-developers.github.io/Ares-docs/new/typeselect.html)：保留的`GroupAs` 键在 T tap、hold-T click/band 和附加删除中共享类型 ID 的不区分大小写的命名空间。 `General/TypeSelectUseDeploy` 控制自动部署形式的种子。在没有 Ares 的游戏中，两个标签都会被忽略，零售选择仍然有效。
-- [NoManualFire](../src/app/input/context_order.rs) 阻止普通的手动攻击； C4 和渗透仍然不完全。
+- [NoManualFire](../../src/app/input/context_order.rs) 阻止普通的手动攻击； C4 和渗透仍然不完全。
 - [AttachEffect](ares-attach-effect.md)：地面弹头效果和类型拥有的自身效果、生命周期、动画、速度/火力/装甲/ROF乘数、临时隐身性和强制脱隐。时间和空中受害者收集仍处于该链之外；手动游戏接受仍有待确定。
 - [GenericWarhead](ares-generic-warhead.md)
-- [Kill bounties](../src/sim/bounty.rs)：`Bounty`、特定等级的`Bounty.Value`覆盖、`GivesBounty`、地图上`BountyEnablers`、签名钱包更改和可选的浮动信用标签。当游戏玩Ares时，他们会跑；其他游戏则保持零售杀戮路径。
+- [Kill bounties](../../src/sim/bounty.rs)：`Bounty`、特定等级的`Bounty.Value`覆盖、`GivesBounty`、地图上`BountyEnablers`、签名钱包更改和可选的浮动信用标签。当游戏玩Ares时，他们会跑；其他游戏则保持零售杀戮路径。
 - [HunterSeeker launch and initial target acquisition](ares-hunter-seeker.md)
 - [House survival](ares-house-survival.md)
 - [Superweapon building gates](ares-superweapon-building-gates.md)
 - [Superweapon money](ares-superweapon-money.md)
 - [UnitDelivery](ares-unit-delivery.md)
 - [Weapon beam, bolt and wave visuals](ares-weapon-visuals.md)：`Beam.*`、`Bolt.Color1..3`、`Bolt.ParticleSystem`、`Wave.Color`、`Wave.Intensity`、`Wave.IsHouseColor`、`Wave.ReverseAgainst*` 和 `IsDetachedRailgun`。波浪拥有自己的武器，用于射程和细胞伤害。 TS 激光波（`Wave.IsLaser`、`Wave.IsBigLaser`）保留在该链之外。
-- 弹头伤害修正和效果（[reader](../src/rules/ares_warhead.rs)）：`RelativeDamage.*`、`Culling.*`、`AllowZeroDamage`、`Damage.Deployed`、`DamageAirThreshold`、`CellSpread.MaxAffect`、`PreventScatter`、`Malicious`、`BridgeAbsoluteDestroyer`、`DeathWeapon.Suppress*`、`UnitLost.Suppress`、 `DieSound.Override`、`VoiceDie.Override`、`Flash.Duration`、`IronCurtain.Flash`、`Temporal.HealthFactor`、`Temporal.WarpAway`、`IronCurtain.Duration`/`.Cap` 以及每个类型 `IronCurtain.Modifier` 和 `ForceShield.Modifier`、`MindControl.Permanent`、`DisableWeapons.Duration`、 `Sonar.Duration`、`InfDeathAnim` 和 `IonCannon.*`/`Ripple.Radius` 爆炸。这些影响的空中受害者和`EVA.Lost`大楼的公告仍然在这个链条之外。
+- 弹头伤害修正和效果（[reader](../../src/rules/ares_warhead.rs)）：`RelativeDamage.*`、`Culling.*`、`AllowZeroDamage`、`Damage.Deployed`、`DamageAirThreshold`、`CellSpread.MaxAffect`、`PreventScatter`、`Malicious`、`BridgeAbsoluteDestroyer`、`DeathWeapon.Suppress*`、`UnitLost.Suppress`、 `DieSound.Override`、`VoiceDie.Override`、`Flash.Duration`、`IronCurtain.Flash`、`Temporal.HealthFactor`、`Temporal.WarpAway`、`IronCurtain.Duration`/`.Cap` 以及每个类型 `IronCurtain.Modifier` 和 `ForceShield.Modifier`、`MindControl.Permanent`、`DisableWeapons.Duration`、 `Sonar.Duration`、`InfDeathAnim` 和 `IonCannon.*`/`Ripple.Radius` 爆炸。这些影响的空中受害者和`EVA.Lost`大楼的公告仍然在这个链条之外。
 - [Building infiltration and sabotage](ares-infiltration.md)：`SpyEffect.*`、`Saboteur`、`ImmuneToSaboteurs` 和间谍老手。显示所有者的雷达瞄准器和自定义间谍光标仍然位于该链之外。
 - [Cloak, PoweredBy, radar jammers and sensor arrays](ares-cloak-power.md)
 - [Superweapon common keys, Battery, Protect and SonarPulse](ares-superweapon-common.md)：电荷消耗、`SW.AlwaysGranted`、`SW.Unstoppable`、EVA、消息和侧边栏文本键以及`SidebarPalette`。 DropPod 和零售类型选项（Chronosphere、Dominator、Lightning 等）保持独立。
@@ -108,7 +108,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 - [Hooks skipped on purpose](ares-skipped-hooks.md) 和[remaining work](ares-remaining.md)。
 - [INI Include and inheritance](ini-directives.md)。只读 `asset ini-expand` 探针适用于每个版本。
 - [INI syntax](ares-ini-syntax.md)：`+=` 键、`[Child]:[Base]` 部分以及后来在每个 INI 加载中赢得的重复键，并将包含的文件加载到列出它们的 INI 中。
-- [Extended authored House ally lists](../tools/input_oracle/ares_allies_reader.md)。
+- [Extended authored House ally lists](../../tools/input_oracle/ares_allies_reader.md)。
 
 ## VERA20K 移植积分
 
@@ -136,4 +136,4 @@ Ares由**pd**于2007年创建，由[The Ares Contributors](https://ares-develope
 
 Ares 不会公布此处移植的功能的每个密钥的作者身份，因此此页面归功于该项目及其开发人员，而不是发明个人所有者。官方[Ares credits](https://ares-developers.github.io/Ares-docs/credits.html)列出了剩余的测试人员和社区成员。
 
-简体中文：[扩展支持与原作者](zh-CN/credits.md)。
+简体中文：[扩展支持与原作者](../zh-CN/credits.md)。

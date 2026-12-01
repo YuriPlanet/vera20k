@@ -25,6 +25,7 @@ Referenzanhang zu [RFC 0001](0001-wasm-extension-modules.md), Version 0.0.20, ü
 
 ## Konventionen <a id="conventions"></a>
 
+<a id="references"></a>
 ### Referenzen
 
 Ein `i64` unter 2^53. Null bedeutet „keine“. Die Bits 48 bis 52 kodieren die Art. Die niedrigen 48 Bit kodieren die Nutzlast. Das SDK packt und entpackt Referenzen.
@@ -41,6 +42,7 @@ Ein `i64` unter 2^53. Null bedeutet „keine“. Die Bits 48 bis 52 kodieren die
 
 TypeScript verwendet `i64`-Aliase und Rust verwendet neue Typen. `NO_HANDLE = 0`.
 
+<a id="ids"></a>
 ### Ausweise
 
 `lookup(kind, name)` gibt eine stabile `i32` ID zurück, oder `(−1, NotFound)` für keine Übereinstimmung. Das Übergeben von −1 (`NO_ID`) gibt `NotFound` zurück. Andere außerhalb des gültigen Bereichs liegende IDs sind ungültige Argumente. Siehe [8.1](#81-name-kinds-lookup) für Namensarten.
@@ -112,6 +114,7 @@ Die RNG-Spalte verwendet diese Begriffe ([RFC 4](0001-wasm-extension-modules.md#
 
 **Stufen:** `v1` (Einfrierkandidat für Version 1, vorbehaltlich [Process](0001-wasm-extension-modules.md#process) Schritt 5), `preview` (in der Vorschau ohne Kompatibilitätsgarantie verfügbar) und `later` (nicht in Version 1). Für einen Eintrag außerhalb von Version 1 meldet `has_kind` 0 und die Verwendung gibt `Unsupported` zurück. Tabellennamen sind API-Namen. Zahlen sind die Identität.
 
+<a id="fixed-layouts"></a>
 ### Feste Layouts
 
 Little Endian, mit natürlicher Feldausrichtung. Zahlen in Kommentaren sind Byte-Offsets.
@@ -303,6 +306,7 @@ struct ProjectileStep {   // 56 bytes: ProjectileFrame result area
 
 Der `out` Puffer in `get_many` und `client_get_many` enthält `n × m` zeilengroße `i64` Einträge. Die Eigenschaft `j` der Referenz `i` liegt bei `out[i * m + j]`. Eine Null- oder Weggang-Referenz schreibt 0 in die Zeile mit dem Status `Gone`. Jeder Eintrag verwendet den leeren Wert und Status des entsprechenden Skalar-Lesevorgangs. Schreiben Sie die Anzahl der geschriebenen Slots (einschließlich leerer Werte) in `count_out` und geben Sie den ersten Nicht-`Ok`-Status in Zeilenreihenfolge zurück, oder `Ok`, wenn alles erfolgreich war. Ein gültiger leerer Stapel gibt `(0, Ok)` zurück.
 
+<a id="custom-sections"></a>
 ### Benutzerdefinierte Abschnitte
 
 Das SDK gibt gepackte Little-Endian-Abschnitte ohne Ausrichtungsauffüllung aus. Jedes beginnt mit einem Formatversionsbyte. Jeder Name besteht aus einer Bytelänge von `u16`, gefolgt von ASCII-Bytes, wobei die ASCII-Groß-/Kleinschreibung ([RFC 12](0001-wasm-extension-modules.md#12-versions-and-abi)) ist. Lehnen Sie das Modul zum Zeitpunkt des Ladens wegen einer unbekannten Formatversion, abgeschnittenem Inhalt, nachgestellten Bytes, Nicht-ASCII-Namen oder doppeltem Namen innerhalb eines Abschnitts ab.
@@ -331,6 +335,7 @@ bytes: u32,               // Size of delivery area in bytes
 
 INI-Aktionen und `lookup(ModuleAction, name)` Versand über `vera.actions`. Überprüfen Sie `vera.notify` beim Laden auf Namens-Hash-Kollisionen. Für `vera.vars.scope` bedeutet 0 global, 1 Haus und 2 Objekt. Zur Sichtbarkeit siehe 8.3. Ereignisse, Entscheidungen und deren Ergebnisbereiche, Nachrichten und Benachrichtigungen teilen `vera.delivery`. Eine einzelne Nachricht muss in den Zustellbereich passen.
 
+<a id="ini-keys"></a>
 ### INI-Tasten
 
 Siehe [RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-and-actions) für Regeln und [RFC 15.4](0001-wasm-extension-modules.md#154-preview-values) für Werte.
@@ -341,7 +346,7 @@ Siehe [RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-
 | Karte `[VeraWasm]` | `Api` | `major.minor` for both `vera:sim` and `vera:client` | Erforderlich bei Modulen |
 | Karte `[VeraWasm]` | `RulesSize`, `UISize` | Unkomprimierte Bytelänge des jeweiligen Moduls | Weglassen, wenn Modul fehlt |
 | Karte `[VeraWasm]` | `StorageId` | ASCII-Name | Kartendateiname |
-| Karte `[VeraWasmRulesPack]`, `[VeraWasmUIPack]` | `1`, `2`, … ​​ | Standard Base64, 70 Zeichen pro Wert (Leser akzeptieren bis zu 127 Byte). Schlüssel sind aufeinanderfolgende Dezimalzahlen ab 1 ohne führende Nullen. Beitreten nach Nummer, nicht nach Dateireihenfolge. Ein wiederholter, fehlender oder nicht numerischer Schlüssel oder ein überlanger Wert verweigert die Übereinstimmung. Dekomprimieren Sie als Chunked LZO im `IsoMapPack5`-Format. | — |
+| Karte `[VeraWasmRulesPack]`, `[VeraWasmUIPack]` | `1`, `2`, …  | Standard Base64, 70 Zeichen pro Wert (Leser akzeptieren bis zu 127 Byte). Schlüssel sind aufeinanderfolgende Dezimalzahlen ab 1 ohne führende Nullen. Beitreten nach Nummer, nicht nach Dateireihenfolge. Ein wiederholter, fehlender oder nicht numerischer Schlüssel oder ein überlanger Wert verweigert die Übereinstimmung. Dekomprimieren Sie als Chunked LZO im `IsoMapPack5`-Format. | — |
 | Mod `rulesmd.ini` `[VeraWasm]` | `Api` | `major.minor`, passend zur Importversion des Mod-Moduls | Erforderlich bei Modulen |
 | Mod `rulesmd.ini` `[VeraWasm]` | `Budget`, `MapBudget` | Budgets pro Frame für Mod- bzw. Kartenmodule | Motorstandard und Obergrenze |
 | Mod `rulesmd.ini` `[VeraWasm]` | `MapWasm` | `yes`, `no` | `yes` |
@@ -364,6 +369,7 @@ Siehe [RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-
 
 Schnittstelle `vera:sim@1`. Der Name des Importmoduls ist `vera:sim@<major>.<minor>` (mindestens erforderliche Version, identisch für alle Importe eines Moduls und passend zu `Api=`). Import- und Exportnamen sind die Funktionsnamen unten. Signaturen verwenden Kern-Wasm-Typen. Sowohl `ptr` als auch `len` sind `i32`. Siehe Schnittstellendefinition für Kosten ([RFC 4](0001-wasm-extension-modules.md#4-determinism)).
 
+<a id="11-imports"></a>
 ### 1.1 Importe
 
 In der Verfügbarkeitsspalte bedeutet `init` `vera_init`, `rules` bedeutet `on_rules`, `decide` bedeutet `on_decide` (das Aufrufen anderer Funktionen deaktiviert das Modul) und `all` bedeutet andere Aufrufe. Nicht verfügbare Funktionen in `init` oder `rules` geben `Unsupported` zurück.
@@ -397,6 +403,7 @@ In der Verfügbarkeitsspalte bedeutet `init` `vera_init`, `rules` bedeutet `on_r
 - In `on_rules` entspricht `set` bei Typ- und globalen Regelverweisen `rules_set` mit dem Wert in INI-Textform. `get` liest die bis zu diesem Punkt verarbeiteten Werte in der aktuellen Ebene. Trigger-, Aktions-, Variablen-, Modifikator- und `find`-Aufrufe sowie Lese- oder Schreibvorgänge für andere Referenzen geben `Unsupported` zurück.
 - Schreibfunktionen sind `set`, `modify`, `unmodify`, `rules_set`, `var_set`, `trigger_create`, `trigger_remove`, `trigger_bind`, `trigger_unbind`, `action`, `send_notify` und `order`.
 
+<a id="12-exports"></a>
 ### 1.2 Exporte
 
 Exportieren Sie Funktionen nach Bedarf. Informationen zum Timing finden Sie unter [RFC 5](0001-wasm-extension-modules.md#5-execution-model). Ein Modul, das Speicher definiert, muss ihn als `memory` ([RFC 3](0001-wasm-extension-modules.md#3-loading-and-validation)) exportieren.
@@ -446,6 +453,7 @@ Lesevorgänge machen nur sichtbar, was die Benutzeroberfläche des aktuellen Pla
 
 Nur `client_lookup`, `client_name_of`, `client_has_kind` und `client_log` sind in `client_init` verfügbar.
 
+<a id="22-exports"></a>
 ### 2.2 Exporte
 
 Alle sind v1 (Phase 2).
@@ -500,6 +508,7 @@ Siehe [RFC 5](0001-wasm-extension-modules.md#5-execution-model), [RFC 6a](0001-w
 
 **Felder** listet ausgefüllte `EventRecord` Felder auf. **Binding** schränkt ein, welche Subjekte ein Ereignis auslösen. Unter „Objekt“ versteht man ein Objekt mit einem Trigger, der direkt, nach Typ oder Tag, gebunden ist. Typ bedeutet einen gebundenen Typ. Zelle bezeichnet eine Zelle mit einem CellTag oder einer Zellbindung. Global erfordert keine Bindung. **Ergebnisslot** beschreibt `result` (auch die Bedeutung von `native`). Jede Ereignisart hat eine feste Ergebnisbereichsgröße ([RFC 15.4](0001-wasm-extension-modules.md#154-preview-values)). Haus-Tag-Ereignisse werden alle 8 Frames abgefragt. Logik-Tag-Ereignisse fragen jeden Frame ab.
 
+<a id="41-stock-events-061"></a>
 ### 4.1 Aktienereignisse 0..61
 
 Die Klasse `R` wird geliefert, `H` fragt ein Haus-Tag ab und `L` fragt ein Logik-Tag ab. Die Felder `S`, `O` und `Hs` bezeichnen Betreff, Sonstiges und Haus. „Persistent“ bedeutet, dass das Ereignis einen dauerhaften Status schreibt. H und L sind global. R verwendet standardmäßig die Objektbindung, mit Ausnahmen in der Tabelle. Alle sind `v1` außer `later` Ereignisse 0, 2, 3, 24, 31, 33, 51, 53, 54 und 59 und haben keine Entscheidungsform.
@@ -603,6 +612,7 @@ Nur mit `rules.ares_form()` verfügbar. Andernfalls gibt `trigger_create` 0 zur�
 | 87 | `HouseNoKeepAliveObjects` | `value` Haus | H |
 | 88 | `HouseNoKeepAliveBuildings` | `value` Haus | H |
 
+<a id="43-new-delivered-events"></a>
 ### 4.3 Neu ausgelieferte Ereignisse
 
 Modifikatorereignisse werden nach Ziel gebunden. Binden Sie für ein Objekt dieses Objekt. Für ein Haus ist das Ereignis global und setzt `house`.
@@ -680,6 +690,7 @@ Lieferung in Render-Frame-Batches an `client_on_events` (`ClientEventRecord`). A
 
 ## 5. Aktionsarten <a id="5-action-kinds"></a>
 
+<a id="51-using-actions"></a>
 ### 5.1 Aktionen verwenden
 
 Siehe [RFC 5](0001-wasm-extension-modules.md#5-execution-model), [RFC 6b](0001-wasm-extension-modules.md#6b-actions) und [RFC 2](0001-wasm-extension-modules.md#2-module-sources-mods-and-maps).
@@ -940,6 +951,7 @@ Siehe [RFC 6d](0001-wasm-extension-modules.md#6d-ai) für die Lese- und Schreibe
 - KI-Auslösebedingungen: -1 immer wahr, 0 Feind besitzt N dieses Typs, 1 Dieses Haus besitzt sie, 2 Feindlicher Machtüberschuss unter 100, 3 unter 0, 4 Feindgeld vergleichen, 5 eigener Eiserner Vorhang fast fertig, 6 eigene Chronosphäre fast fertig, 7 ziviles Haus besitzt den Typ. Die Komparatoren 0..5 folgen `Compare` (8.3). Andere Werte stimmen nie überein.
 - Laufzeitänderungen an den AI-Triggergewichten sind `later`.
 
+<a id="62-team-script-actions"></a>
 ### 6.2 Team-Skriptaktionen
 
 Aktionsnummern für Zeilen in `[ScriptTypes]`. Alle sind `v1` als Daten. Die entsprechende Spalte gibt die Operation für ein einzelnes Objekt an.
@@ -1067,6 +1079,7 @@ Eigenschaften eines `Techno`. Nur die letzte Zeile unterstützt Modifikatoren.
 | `Animating` | bool | W | gesehen | später | Ob die Arbeitsanimation des Gebäudes aktiv ist. `Unsupported` für andere Objekte. Durch Schreiben wird der angezeigte Zustand geändert, ohne dass die Produktion gestartet oder eine Einheit versendet werden muss |
 | Veränderbare Eigenschaften | Siehe 7.2 |  |  |  | Modifizierbar |
 
+<a id="72-modifiable-properties"></a>
 ### 7.2 Veränderbare Eigenschaften
 
 Basiswerte stammen vom Typ oder einem Standardwert. Modifikatoren bestimmen den Effektivwert ([RFC 6c](0001-wasm-extension-modules.md#6c-objects-properties-and-modifiers)). Eigenschaften mit einem Phobos-Schlüssel verwenden die Phobos-Kompositionsregeln. Schreiben Sie nur mit `modify` (`set` gibt `Refused` zurück). Sofern nicht anders angegeben, lautet der Clientzugriff `own`.
@@ -1183,6 +1196,7 @@ Alle sind `later`.
 | `CellTag` | ref (Tag) | R | sim | v1 | 0 wenn nicht vorhanden |
 | `Waypoint` | int | R | alle | v1 | Wegpunktnummer in dieser Zelle oder −1, falls nicht vorhanden |
 
+<a id="77-types-and-rules"></a>
 ### 7.7 Typen und Regeln
 
 Typisierte Formen allgemeiner INI-Schlüssel (geparste Werte). Verwenden Sie `rules_get` für andere ([RFC 8](0001-wasm-extension-modules.md#8-changing-rules)). Der Client-Zugriff ist `all`. Alle sind während eines Spiels in Version 1 schreibgeschützt. Siehe [section 9](#9-version-1-inventory) für Stufen.
@@ -1290,6 +1304,7 @@ Der Clientzugriff ist `sim` für Trigger, Tags und Teams und `own` für Superwaf
 | Superwaffe | `ChargePercent` | int | W | später | Identisch mit Aktienaktion 129 |
 | Superwaffe | `RechargeTime` | Rahmen | W | später | Identisch mit Aktienaktion 132 |
 
+<a id="710-client-nodes"></a>
 ### 7.10 Client-Knoten
 
 Referenzen nur für Kunden, beschreibbar mit `client_set` und `client_set_bytes`. Sie haben keine Simulationsdarstellung.
@@ -1387,6 +1402,7 @@ Referenzen nur für Kunden, beschreibbar mit `client_set` und `client_set_bytes`
 | 22 | `Hotkey` | Von diesem Modul (Client) registrierter Hotkey |
 | 23 | `VeraEffect` | Reserviert |
 
+<a id="82-search-scopes-find"></a>
 ### 8.2 Suchbereiche (`find`)
 
 | # | Geltungsbereich | Ergebnis | Bestellen | Kunde |
