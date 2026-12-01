@@ -183,7 +183,6 @@ pub(crate) fn launch(
                     category,
                     Some(owner),
                     rules.general.iron_curtain_duration,
-                    frame_effects,
                 );
                 sim.apply_call_follow_ups(rules, frame_effects);
                 curtained += 1;
@@ -293,7 +292,6 @@ pub(crate) fn at_waypoint(
                     category,
                     None,
                     rules.general.iron_curtain_duration,
-                    frame_effects,
                 );
                 sim.apply_call_follow_ups(rules, frame_effects);
             }
@@ -321,7 +319,6 @@ pub(crate) fn curtain_object(
     category: EntityCategory,
     house: Option<InternedId>,
     duration: i32,
-    frame_effects: &mut FrameEffects<'_>,
 ) {
     match category {
         EntityCategory::Infantry => {
@@ -378,7 +375,7 @@ pub(crate) fn curtain_object(
             )
         }
         EntityCategory::Unit | EntityCategory::Aircraft => {
-            foot_iron_curtain(sim, rules, id, duration, frame_effects)
+            foot_iron_curtain(sim, rules, id, duration)
         }
         _ => {
             let frame = sim.session.binary_frame();
@@ -406,13 +403,7 @@ pub(crate) fn curtain_object(
 /// drone or releases a squid. Then the paralysis timer (`+0x6A0`) restarts
 /// at the frame with no time (`0x004DEB73..0x004DEB8D`), and
 /// TechnoClass::IronCurtain `0x0070E2B0` applies (`0x004DEB9D`).
-fn foot_iron_curtain(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    id: u64,
-    duration: i32,
-    frame_effects: &mut FrameEffects<'_>,
-) {
+fn foot_iron_curtain(sim: &mut Simulation, rules: &RuleSet, id: u64, duration: i32) {
     let Some(organic) = sim
         .substrate
         .entities
@@ -481,7 +472,6 @@ fn foot_iron_curtain(
             eater,
             crate::sim::combat::parasite::FORCED_RELEASE_SUPPRESSION_FRAMES,
         );
-        sim.apply_call_follow_ups(rules, frame_effects);
     }
     let frame = sim.session.binary_frame();
     if let Some(entity) = sim.substrate.entities.get_mut(id) {

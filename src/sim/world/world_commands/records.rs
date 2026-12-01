@@ -91,7 +91,6 @@ impl Simulation {
                     false,
                     rules,
                 );
-                self.apply_call_follow_ups(rules, effects);
             }
         }
         //50C905/50C90B: centered cue follows every member callback, even

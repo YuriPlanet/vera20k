@@ -1335,7 +1335,9 @@ pub(crate) fn try_pending_entry(
             id,
             rules,
         );
-        sim.apply_call_follow_ups(rules, frame_effects);
+        // Sim-scale deviation (notes wait for the world caller): the null
+        // setter's stop and tail apply after the entry clear and the BREAK to
+        // the depot, where gamemd makes them first (0x0070D85E..0x0070D889).
         if let Some(unit) = sim.substrate.entities.get_mut(id) {
             unit.pending_entry.clear();
         }
@@ -3591,6 +3593,7 @@ mod tests {
                 id,
                 &mut crate::sim::world::FrameEffects::default(),
             );
+            sim.apply_call_follow_ups_for_test(rules);
         }
     }
 

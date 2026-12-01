@@ -3277,7 +3277,8 @@ fn fireat_tail(
     if weapon.fire_once {
         // Native Abstract+0x14 bit 4 admits Foot receivers, not buildings.
         if snap.category != EntityCategory::Structure {
-            world.team_fire_once_complete(snap.stable_id, rules, effects);
+            world.team_fire_once_complete(snap.stable_id, rules);
+            world.apply_call_follow_ups(rules, effects);
         }
         world
             .assign_target_represented(snap.stable_id, None, rules, effects)
@@ -3449,7 +3450,8 @@ fn commit_fire_bookkeeping(
                 drainer_id,
                 rules,
             );
-            world.leave_team(drainer_id, true, rules, effects);
+            world.leave_team(drainer_id, true);
+            world.apply_call_follow_ups(rules, effects);
         }
         let before = module_target_before(
             &world.substrate.entities,
@@ -3624,12 +3626,7 @@ pub enum FireVisit {
 /// `0x00520A68`) is slower (`+0xA8`, signed) than `[CombatDamage] Incoming=`,
 /// the Target's cell objects scatter away from the infantryman
 /// ([`Simulation::scatter_target_cell_from`]).
-fn infantry_fire_tail(
-    world: &mut Simulation,
-    id: u64,
-    rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
-) {
+fn infantry_fire_tail(world: &mut Simulation, id: u64, rules: &RuleSet) {
     let Some(actor) = world.substrate.entities.get(id) else {
         return;
     };
@@ -3672,7 +3669,6 @@ fn infantry_fire_tail(
         target,
         rules,
     );
-    world.apply_call_follow_ups(rules, effects);
 }
 
 /// One inline receiver transaction for both class and mission FireAt callers.
@@ -3839,7 +3835,8 @@ pub(crate) fn visit_fire(
             .expect("FireAt target receiver remains retained");
     }
     if let Some(id) = infantry_tail {
-        infantry_fire_tail(world, id, rules, run.effects());
+        infantry_fire_tail(world, id, rules);
+        world.apply_call_follow_ups(rules, run.effects());
     }
     if let Some((id, fire_error, fire_hull)) = unit_tail {
         unit_fire_tail(

@@ -43,7 +43,6 @@ impl Simulation {
         id: u64,
         family: TrackFamily,
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
         let Some(entity) = self.substrate.entities.get(id) else {
             return Ok(false);
@@ -79,7 +78,10 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
+        // Sim-scale deviation (notes wait for the world caller): an owed
+        // setter the restore left (0x004D8F99) applies after Is_Moving and the
+        // head are read below, so the unit can wait one Process before it moves
+        // on.
         let Some(entity) = self.substrate.entities.get(id) else {
             return Ok(false);
         };

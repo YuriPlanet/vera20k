@@ -830,7 +830,8 @@ mod receiver {
                 );
             }
             if category.is_foot() {
-                self.leave_team(target, false, rules, effects);
+                self.leave_team(target, false);
+                self.apply_call_follow_ups(rules, effects);
             }
             if self
                 .substrate
@@ -850,7 +851,8 @@ mod receiver {
             {
                 self.free_all_captures(target, rules, Some(rules.overlay_registry()), effects);
             }
-            self.ares_update_spawn_manager(target, source, rules, effects);
+            self.ares_update_spawn_manager(target, source, rules);
+            self.apply_call_follow_ups(rules, effects);
             self.substrate
                 .update_slave_manager(target, SlaveManager::suspend_work);
             announce_ares_emp_attack(
@@ -1061,7 +1063,8 @@ mod receiver {
             }
             // LAB_1006288A: updateSpawnManager (10063070, NULL Source)
             // resumes the spawn timers, then the inlined ResumeWork.
-            self.ares_update_spawn_manager(target, None, rules, effects);
+            self.ares_update_spawn_manager(target, None, rules);
+            self.apply_call_follow_ups(rules, effects);
             let frame = self.session.binary_frame() as i32;
             self.substrate
                 .update_slave_manager(target, |manager| manager.resume_work(frame));

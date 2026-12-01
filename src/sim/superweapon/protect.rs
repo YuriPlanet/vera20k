@@ -116,15 +116,7 @@ pub(super) fn launch(
             continue;
         }
         let category = entity.category();
-        super::iron_curtain::curtain_object(
-            sim,
-            rules,
-            id,
-            category,
-            Some(owner),
-            duration,
-            frame_effects,
-        );
+        super::iron_curtain::curtain_object(sim, rules, id, category, Some(owner), duration);
         sim.apply_call_follow_ups(rules, frame_effects);
     }
 }

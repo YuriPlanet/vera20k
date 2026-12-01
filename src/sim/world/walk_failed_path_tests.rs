@@ -149,13 +149,7 @@ fn obstructed_target_beyond_close_enough_redirects_only_when_the_nearby_cell_is_
     // (EstimateZoneCost = Chebyshev), so SetDestination(cell, 1) retargets.
     order_walk(&mut sim, &rules, id, (13, 10));
     let goal = sim
-        .find_path_goal_for_answer(
-            id,
-            DriveCoord::cell(13, 10, 0),
-            6,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
+        .find_path_goal_for_answer(id, DriveCoord::cell(13, 10, 0), 6, &rules)
         .unwrap();
     assert_eq!((goal.x / 256, goal.y / 256), (12, 10));
     let e = sim.substrate.entities.get(id).unwrap();
@@ -168,13 +162,7 @@ fn obstructed_target_beyond_close_enough_redirects_only_when_the_nearby_cell_is_
     // Within CloseEnough the obstructed target is searched unchanged.
     order_walk(&mut sim, &rules, id, (12, 10));
     let goal = sim
-        .find_path_goal_for_answer(
-            id,
-            DriveCoord::cell(12, 10, 0),
-            6,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
+        .find_path_goal_for_answer(id, DriveCoord::cell(12, 10, 0), 6, &rules)
         .unwrap();
     assert_eq!((goal.x / 256, goal.y / 256), (12, 10));
 }

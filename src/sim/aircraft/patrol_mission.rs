@@ -193,8 +193,9 @@ impl PatrolHost for WorldPatrol<'_> {
                 team,
                 self.nav().map(|nav| TargetKind::from(nav).into()),
                 self.rules,
-                &mut self.ctx.effects,
             );
+            self.sim
+                .apply_call_follow_ups(self.rules, &mut self.ctx.effects);
         }
     }
 

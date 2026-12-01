@@ -306,6 +306,7 @@ impl Simulation {
                 );
             } else {
                 self.finish_fly_layer_transition(id, after, rules, effects);
+                self.apply_call_follow_ups(rules, effects);
             }
         }
         // Display4A9720 has no limbo gate, so the tail resubmits even an owner

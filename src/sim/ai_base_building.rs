@@ -1394,7 +1394,9 @@ pub(crate) fn exit_building(
         ty,
         node,
     );
-    match flush_for_placement(sim, rules, ty, site, owner, effects) {
+    let flush = flush_for_placement(sim, rules, ty, site, owner);
+    sim.apply_call_follow_ups(rules, effects);
+    match flush {
         Flush::Scattered => {
             // `0x00445237..0x004452C3`.
             if let Some(index) = node

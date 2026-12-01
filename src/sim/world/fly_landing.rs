@@ -528,8 +528,8 @@ impl Simulation {
 
 /// Landing4CEF6E -> null MoveTo -> AssignDestination(NULL,1). Both native
 /// IsMoving inputs are now zero; Foot's Stop receiver returns immediately.
-/// The setter is left for the caller, which makes it right after this
-/// returns.
+/// The setter is left for the caller, which makes it when its
+/// call returns.
 fn clear_landed_fly_destination(
     entities: &mut EntityStore,
     call_follow_ups: &mut CallFollowUps,
@@ -715,7 +715,6 @@ impl Simulation {
     ) {
         if layer == Some(DisplayLayer::GROUND) {
             clear_fly_foot_destination(&mut self.substrate.call_follow_ups, id);
-            self.apply_call_follow_ups(rules, frame_effects);
             crate::sim::radio::broadcast_object_message(
                 &mut self.substrate,
                 &self.interner,

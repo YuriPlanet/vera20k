@@ -661,6 +661,7 @@ impl Simulation {
                     return false;
                 };
                 self.house_cheer(owner, rules, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             52 => {
                 //Execute6DEFBC..6DF04E: forward live Building array; no House filter.
@@ -1519,15 +1520,16 @@ impl Simulation {
                 let Some(cell) = self.session.waypoint_cell(waypoint as i32) else {
                     return false;
                 };
-                return self
-                    .chronoshift_house_to(owner, cell, rules, overlay_registry, frame_effects)
-                    .map_or_else(
-                        |error| {
-                            log::debug!("Action128: {error}");
-                            false
-                        },
-                        |_| true,
-                    );
+                let shifted =
+                    self.chronoshift_house_to(owner, cell, rules, overlay_registry, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
+                return shifted.map_or_else(
+                    |error| {
+                        log::debug!("Action128: {error}");
+                        false
+                    },
+                    |_| true,
+                );
             }
             127 => {
                 // Execute6DFABF -> ChronoScreen53B460. A nonpositive duration

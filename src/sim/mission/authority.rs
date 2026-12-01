@@ -748,9 +748,10 @@ impl Simulation {
 
 /// [`Simulation::assign_target_represented`] as its caller's last act: the
 /// setter's read-only preflight answers now, and the setter itself is
-/// left for the world caller ([`crate::sim::world::CallFollowUp::Target`]),
-/// which makes it right after the call returns. `discard_effects`: the
-/// caller gave the setter fresh frame effects.
+/// left for the first world caller up the chain
+/// ([`crate::sim::world::CallFollowUp::Target`]), which makes it when its
+/// call returns. `discard_effects`: the caller gave the setter fresh frame
+/// effects.
 pub(crate) fn leave_target_represented(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,
@@ -789,9 +790,9 @@ pub(crate) fn leave_target_represented(
 /// [`Simulation::assign_destination_keeping_queue`] (vt+0x480 with mode 0,
 /// which keeps NavQueue), as its caller's last act or before the notes it
 /// then leaves: the setter's read-only preflight, which reads no queue mode,
-/// answers now, and the setter itself is left for the world caller
-/// ([`crate::sim::world::CallFollowUp::Destination`]), which makes it right
-/// after the call returns.
+/// answers now, and the setter itself is left for the first world caller
+/// up the chain ([`crate::sim::world::CallFollowUp::Destination`]), which
+/// makes it when its call returns.
 pub(crate) fn leave_destination_represented(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,

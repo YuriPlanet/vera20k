@@ -1761,12 +1761,8 @@ impl Simulation {
                 }
                 // The TemporalClass forward (`0x00707B34` -> `0x0071AB60`)
                 // follows, outside the control test like the SpawnManager's.
-                self.temporal_pointer_expired(
-                    listener_id,
-                    expired_id,
-                    context.rules(),
-                    context.effects(),
-                );
+                self.temporal_pointer_expired(listener_id, expired_id, context.rules());
+                self.apply_call_follow_ups(context.rules(), context.effects());
                 self.airstrike_pointer_expired(
                     listener_id,
                     expired_id,

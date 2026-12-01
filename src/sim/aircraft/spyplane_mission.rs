@@ -218,7 +218,6 @@ pub(super) fn overfly(
             sim.resolved_terrain.as_ref(),
             id,
         );
-        sim.apply_call_follow_ups(rules, frame_effects);
     }
     OVERFLY_FRAMES
 }
@@ -258,8 +257,8 @@ fn head_for_opposite_edge(
         .filter(|&cell| cell != (0, 0))
     {
         // The setter is this turn's last act: left for the world caller
-        // ([`CallFollowUp::AircraftDestination`]), which makes it right after
-        // this returns.
+        // ([`CallFollowUp::AircraftDestination`]), which makes it when its
+        // call returns.
         call_follow_ups.push(CallFollowUp::AircraftDestination {
             id,
             target: Some(NavTargetRef::cell(rx, ry)),

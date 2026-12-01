@@ -375,16 +375,18 @@ pub(crate) enum Flush {
 /// is heading elsewhere already (a NavCom other than its own cell,
 /// `0x0045EF9D..0x0045EFDF`), its cell is scattered
 /// (`CellClass::Scatter_Objects @ 0x00481670` with a null source, forced, on
-/// the ground list), each Scatter made before the next cell is read. The scan
-/// stops at the first blocker. A receiver error (malformed live state) is
-/// logged and leaves that receiver in place.
+/// the ground list). The scan stops at the first blocker. A receiver error
+/// (malformed live state) is logged and leaves that receiver in place.
+/// Sim-scale deviation (notes wait for the world caller): the Scatters apply
+/// after the scan, in cell order, where gamemd makes each before it reads
+/// the next cell; a Scatter changes only its own cell's units, which the scan
+/// has passed.
 pub(crate) fn flush_for_placement(
     sim: &mut Simulation,
     rules: &RuleSet,
     ty: &ObjectType,
     origin: (i16, i16),
     house: InternedId,
-    effects: &mut FrameEffects<'_>,
 ) -> Flush {
     if origin == (0, 0) {
         return Flush::Clear;
@@ -468,7 +470,6 @@ pub(crate) fn flush_for_placement(
             true,
             rules,
         );
-        sim.apply_call_follow_ups(rules, effects);
     }
     if scattered {
         Flush::Scattered

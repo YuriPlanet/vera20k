@@ -37,13 +37,7 @@ fn native_automatic_guard_admission_stop_order_and_signed_caller_returns() {
                 .known()
                 .unwrap();
             assert_eq!(
-                infantry_automatic_guard_delay(
-                    &mut sim,
-                    id,
-                    &rules,
-                    mission,
-                    &mut crate::sim::world::FrameEffects::default()
-                ),
+                infantry_automatic_guard_delay(&mut sim, id, &rules, mission),
                 expected
             );
         } else {

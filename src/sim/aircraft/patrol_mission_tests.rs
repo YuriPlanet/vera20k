@@ -436,7 +436,7 @@ fn patrol_initialization_updates_the_team_through_its_target_owner() {
         .team_script_vm
         .create_team(owner, script, vec![plane, wing], 0);
     let old = TeamTarget::Cell { x: 18, y: 10 };
-    sim.team_assign_mission_target(team, Some(old), &rules, &mut FrameEffects::default());
+    sim.team_assign_mission_target(team, Some(old), &rules);
     sim.assign_aircraft_destination(
         wing,
         Some(NavTargetRef::cell(18, 10)),

@@ -532,8 +532,9 @@ impl IdleHost for WorldIdle<'_> {
     }
 
     fn leave_team(&mut self) {
+        self.sim.leave_team(self.id, false);
         self.sim
-            .leave_team(self.id, false, self.rules, &mut self.frame_effects);
+            .apply_call_follow_ups(self.rules, &mut self.frame_effects);
     }
 
     fn target(&mut self) -> bool {

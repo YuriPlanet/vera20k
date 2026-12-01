@@ -1120,12 +1120,7 @@ fn after_active_rows_gate_the_same_call_continuation() {
         let aborted = int(input, "active_return", 0) & 0xFF != 0;
         let continued = !aborted
             && sim
-                .begin_track_end_continuation(
-                    id,
-                    family,
-                    &rules,
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
+                .begin_track_end_continuation(id, family, &rules)
                 .unwrap();
         let events = row["events"].as_array().unwrap();
         let native_fresh = events

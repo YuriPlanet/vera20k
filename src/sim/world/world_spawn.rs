@@ -3184,14 +3184,8 @@ impl Simulation {
             && !owner_is_human(&self.session, &self.houses, owner_id)
             && let Some(yard) = yard
         {
-            crate::sim::build_site::flush_for_placement(
-                self,
-                rules,
-                yard,
-                origin,
-                owner_id,
-                frame_effects,
-            );
+            crate::sim::build_site::flush_for_placement(self, rules, yard, origin, owner_id);
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         locomotor_mark_all_occupation_bits(
             &mut self.substrate,

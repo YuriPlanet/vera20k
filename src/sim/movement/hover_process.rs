@@ -1567,7 +1567,6 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_call_follow_ups(rules, effects);
             return Ok(());
         }
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -1611,7 +1610,6 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_call_follow_ups(rules, effects);
             if !hover_alive(&self.substrate.entities, id) {
                 return Ok(());
             }
@@ -1656,7 +1654,6 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_call_follow_ups(rules, effects);
             if !hover_alive(&self.substrate.entities, id) {
                 return Ok(());
             }

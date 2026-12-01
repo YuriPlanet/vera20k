@@ -137,7 +137,8 @@ impl Simulation {
                     let target = cell.filter(|&cell| cell != (0, 0)).map(|(x, y)| {
                         canonical_team_cell(self.resolved_terrain.as_ref(), (x as i16, y as i16))
                     });
-                    self.team_assign_mission_target(team_id, target, rules, effects);
+                    self.team_assign_mission_target(team_id, target, rules);
+                    self.apply_call_follow_ups(rules, effects);
                 }
             }
         }

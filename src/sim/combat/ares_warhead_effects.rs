@@ -170,7 +170,6 @@ impl Simulation {
                 category,
                 source_house,
                 new,
-                run.effects(),
             );
             self.apply_call_follow_ups(rules, run.effects());
             if let Some(victim) = self.substrate.entities.get_mut(target) {

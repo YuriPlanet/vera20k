@@ -798,7 +798,6 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_call_follow_ups(rules, effects);
             return found;
         }
         let mut best = None;

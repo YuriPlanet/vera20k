@@ -628,13 +628,9 @@ pub(crate) fn dispatch_foot_mission(
             Some(mission @ (MissionType::Guard | MissionType::Sticky | MissionType::AreaGuard)),
         ) if !input.infantry_deployed_do_type => {
             infantry_guard_handled = true;
-            MissionHandlerEvaluation::cadence(infantry_automatic_guard_delay(
-                sim,
-                id,
-                rules,
-                mission,
-                &mut ctx.effects,
-            ))
+            let delay = infantry_automatic_guard_delay(sim, id, rules, mission);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
+            MissionHandlerEvaluation::cadence(delay)
         }
         // Guard/Sticky51F620 and AreaGuard51F640 first call521320.
         // Its deployed special arms return signed sequence COUNT, without
@@ -857,7 +853,9 @@ pub(crate) fn dispatch_foot_mission(
         // existing class owner performs action/weapon/AssignGuard/NULLNav
         // effects synchronously; its signed return reaches this epilogue.
         (EntityCategory::Infantry, Some(MissionType::Unload)) => {
-            let Ok(delay) = sim.infantry_mission_unload(id, rules, &mut ctx.effects) else {
+            let unload = sim.infantry_mission_unload(id, rules, &mut ctx.effects);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
+            let Ok(delay) = unload else {
                 return Ok(bridge_changed);
             };
             MissionHandlerEvaluation::cadence(delay)
@@ -948,13 +946,9 @@ pub(crate) fn dispatch_foot_mission(
             // Miner's kick (`0x00740815..0x0074084F`, `sim::slave_manager`),
             // then the harvester arms and the Construction Yard maker's Unload
             // arm, in that order.
-            if let Some(delay) = sim.slave_master_mission_kick(
-                id,
-                mission,
-                rules,
-                ctx.overlay_registry,
-                &mut ctx.effects,
-            )? {
+            let kick = sim.slave_master_mission_kick(id, mission, rules, ctx.overlay_registry);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
+            if let Some(delay) = kick? {
                 MissionHandlerEvaluation::cadence(delay)
             } else if harvester_guard_override_requeues_harvest(
                 &sim.substrate.occupancy,
@@ -1025,13 +1019,14 @@ pub(crate) fn dispatch_foot_mission(
         // `RandomRanged(0, 2)`; anything else runs the Foot body, which
         // starts an idle manager's hunt itself (`evaluate_foot_area_guard`).
         (EntityCategory::Unit, Some(MissionType::AreaGuard)) => {
-            match sim.slave_master_mission_kick(
+            let kick = sim.slave_master_mission_kick(
                 id,
                 MissionType::AreaGuard,
                 rules,
                 ctx.overlay_registry,
-                &mut ctx.effects,
-            )? {
+            );
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
+            match kick? {
                 Some(delay) => MissionHandlerEvaluation::cadence(delay),
                 None => evaluate_foot_area_guard(sim, id, rules, ctx),
             }
@@ -1338,7 +1333,6 @@ fn infantry_automatic_guard_delay(
     id: u64,
     rules: &RuleSet,
     mission: MissionType,
-    effects: &mut FrameEffects<'_>,
 ) -> i32 {
     let Some(actor) = sim.substrate.entities.get(id) else {
         return -1;
@@ -1409,7 +1403,7 @@ fn infantry_automatic_guard_delay(
     if !moving {
         //521631..521659 returns raw signed Count27 even when DoAction refuses
         // (or the Wasm module `DeployAllowed` does).
-        let _ = sim.infantry_request_deploy(id, false, rules, effects);
+        let _ = sim.infantry_request_deploy(id, false, rules);
         return rules
             .animation_sequence_in_category(
                 crate::rules::object_type::ObjectCategory::Infantry,
@@ -1446,10 +1440,12 @@ fn infantry_automatic_guard_delay(
         id,
         rules,
     );
-    sim.apply_call_follow_ups(rules, effects);
     if stopped.is_err() {
         return -1;
     }
+    // Sim-scale deviation (notes wait for the world caller): a Wasm
+    // `DeployAllowed` deploy the Stop callback (0x00521B40) left applies after
+    // the latch write and the epilogue draw below.
     sim.substrate
         .entities
         .get_mut(id)
@@ -1947,6 +1943,7 @@ fn evaluate_foot_hunt(
             let _ = sim.infantry_idle_action(id, rules, ctx.overlay_registry, &mut ctx.effects);
         } else {
             hunt_march_on_player(sim, id, rules, ctx);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
         }
     }
     MissionHandlerEvaluation::cadence(Simulation::mission_rate_epilogue_for(
@@ -1989,7 +1986,8 @@ fn hunt_march_on_player(
         return;
     }
     reset_slave_manager(&mut sim.substrate, &sim.session, id);
-    sim.apply_call_follow_ups(rules, &mut ctx.effects);
+    // Sim-scale deviation (notes wait for the world caller): the slaves'
+    // resets apply after the destination's preflight below (Foot4D5506..5576).
     let (rx, ry) = sim.resolved_terrain.as_ref().map_or(cell, |terrain| {
         let identity = terrain.native_cell_identity((cell.0 as i16, cell.1 as i16));
         let (x, y) = terrain.native_cell_coord(identity);
@@ -2894,6 +2892,7 @@ fn foot_building_entry_head(
         sim.apply_call_follow_ups(rules, &mut ctx.effects);
     } else if latches.should_enter_nearest_occupiable() {
         let _ = sim.foot_enter_nearest_occupiable(id, rules, &mut ctx.effects);
+        sim.apply_call_follow_ups(rules, &mut ctx.effects);
     } else {
         return None;
     }

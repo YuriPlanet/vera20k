@@ -291,8 +291,7 @@ fn production_drive_reaim_reads_retained_target_head() {
         sim.begin_track_end_continuation(
             1,
             crate::sim::movement::track_process::TrackFamily::Drive,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            &mut crate::sim::world::FrameEffects::default()
+            crate::rules::ruleset::RuleSet::empty_for_test()
         )
         .unwrap()
     );

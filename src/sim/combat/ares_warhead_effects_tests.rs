@@ -145,7 +145,6 @@ fn techno_curtain_scales_by_the_type_modifier() {
         EntityCategory::Unit,
         None,
         101,
-        &mut FrameEffects::default(),
     );
     assert_eq!(curtain_left(&sim, target), 151);
 }

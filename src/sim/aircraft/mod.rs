@@ -311,7 +311,9 @@ pub(crate) fn dispatch_mission(
             spyplane_mission::approach(sim, id, rules, &mut ctx.effects)
         }
         Some(MissionType::SpyplaneOverfly) => {
-            spyplane_mission::overfly(sim, id, rules, &mut ctx.effects)
+            let delay = spyplane_mission::overfly(sim, id, rules, &mut ctx.effects);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
+            delay
         }
         Some(MissionType::Capture | MissionType::Sabotage) => {
             // `FootClass::Mission_Capture @ 0x004D4B20`, which Infantry,

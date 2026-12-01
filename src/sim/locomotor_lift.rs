@@ -564,6 +564,7 @@ impl Simulation {
             entity.foot_occupation_enabled.resume();
         }
         self.reset_orders_to_guard(target, rules, effects);
+        self.apply_call_follow_ups(rules, effects);
         if matches!(
             kind,
             LocomotorKind::Fly | LocomotorKind::Rocket | LocomotorKind::Hover
@@ -631,7 +632,8 @@ impl Simulation {
             &mut self.lifecycle_outputs,
             target,
         );
-        self.leave_team(target, false, rules, effects);
+        self.leave_team(target, false);
+        self.apply_call_follow_ups(rules, effects);
         let Some(entity) = self.substrate.entities.get_mut(target) else {
             return;
         };

@@ -562,7 +562,9 @@ impl crate::sim::aircraft::carryall::CarryallMoveHost for WorldMove<'_> {
                 .nav()
                 .map(|nav| crate::sim::combat::TargetKind::from(nav).into());
             self.sim
-                .team_assign_mission_target(team, target, self.rules, &mut self.effects);
+                .team_assign_mission_target(team, target, self.rules);
+            self.sim
+                .apply_call_follow_ups(self.rules, &mut self.effects);
         }
     }
 

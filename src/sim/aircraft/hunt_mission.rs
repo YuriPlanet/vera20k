@@ -216,8 +216,9 @@ impl HuntHost for WorldHunt<'_> {
     }
 
     fn leave_team(&mut self) {
+        self.sim.leave_team(self.id, false);
         self.sim
-            .leave_team(self.id, false, self.rules, &mut self.ctx.effects);
+            .apply_call_follow_ups(self.rules, &mut self.ctx.effects);
     }
 
     fn epilogue(&mut self) -> i32 {

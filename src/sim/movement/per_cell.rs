@@ -1218,7 +1218,7 @@ impl Simulation {
 /// (NULL, 1, 0), so this call, with no-kidding set, only retries when that
 /// one set no NavCom. The Scatter is the clearance's last act: left for
 /// its caller ([`crate::sim::world::CallFollowUp::Scatter`]), which makes
-/// it right after this returns.
+/// it when its call returns.
 fn unit_per_cell_building_scatter(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
@@ -1259,7 +1259,7 @@ fn unit_per_cell_building_scatter(
 /// [`crate::sim::world::CallFollowUp::Commence`],
 /// [`crate::sim::world::CallFollowUp::ArchiveTarget`],
 /// [`crate::sim::world::CallFollowUp::QueueMission`]), which makes them
-/// right after this returns.
+/// when its call returns.
 ///
 /// A product reaches this on the factory's Move with nothing queued, so
 /// the Queue and Commence of Move change nothing. The Ready/Commence that
@@ -1616,7 +1616,7 @@ impl Simulation {
 /// is tethered until its first arrival, so the third man reaching a door
 /// cell clears it. Each admitted infantryman takes his own Scenario draw
 /// in Scatter's null arm. The Scatters are left for the caller, which
-/// makes them right after this returns.
+/// makes them when its call returns.
 fn infantry_full_cell_scatter(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
@@ -1672,8 +1672,8 @@ fn infantry_full_cell_scatter(
 /// current at the arrival, before the next AI's Ready check
 /// (`0x0051BC51`). An idle entry is left for the caller with the Commence
 /// behind it ([`crate::sim::world::CallFollowUp::Idle`],
-/// [`crate::sim::world::CallFollowUp::Commence`]), which makes them right
-/// after this returns; without one, the Commence is made here.
+/// [`crate::sim::world::CallFollowUp::Commence`]), which makes them when its
+/// call returns; without one, the Commence is made here.
 fn infantry_per_cell_idle_commence(
     entities: &mut EntityStore,
     call_follow_ups: &mut CallFollowUps,

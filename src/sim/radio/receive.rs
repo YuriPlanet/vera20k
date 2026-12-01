@@ -272,7 +272,7 @@ fn building_receive(
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
-    match msg {
+    let response = match msg {
         // Original43CC4C..43CCE0: C queues Guard unless Selling. A yard
         // replaces PreProduction7/Idle18 with the live health's Production8.
         RadioMessage::DockArrived => {
@@ -360,7 +360,9 @@ fn building_receive(
         RadioMessage::CanDock => building_docking(sim, building, sender, rules, effects),
         RadioMessage::DockNow => building_dock_now(sim, building, sender, payload, rules, effects),
         _ => techno_receive(sim, building, sender, msg, payload, rules, effects),
-    }
+    };
+    sim.apply_call_follow_ups(rules, effects);
+    response
 }
 
 /// The arms of `BuildingClass::Receive_Radio @ 0x0043C2D0` an object message
@@ -2516,7 +2518,7 @@ fn foot_receive(
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
-    match msg {
+    let response = match msg {
         RadioMessage::MoveToCell => {
             let response = foot_move_here(
                 &sim.substrate.occupancy,
@@ -2556,7 +2558,9 @@ fn foot_receive(
             }
         }
         _ => techno_receive(sim, foot, sender, msg, payload, rules, effects),
-    }
+    };
+    sim.apply_call_follow_ups(rules, effects);
+    response
 }
 
 /// The arms of `FootClass::Receive_Radio @ 0x004D8FB0` an object message
@@ -3170,7 +3174,6 @@ fn techno_repair_tick(
             eater,
             crate::sim::combat::parasite::FORCED_RELEASE_SUPPRESSION_FRAMES,
         );
-        sim.apply_call_follow_ups(rules, effects);
     }
     // Radio6F4DAB..6F4DE5 uses the same two-clause health/height gate as
     // SelfHeal6FA75A. Its existing owner retires the retained smoke system.

@@ -127,7 +127,7 @@ pub(crate) fn disable_returned_tech_building(
     };
     entity.building.building_has_engineer.set = false;
     // Left for the world caller ([`CallFollowUp::BuildingStuff`]), which
-    // makes it right after this returns.
+    // makes it when its call returns.
     call_follow_ups.push(CallFollowUp::BuildingStuff { id, enabled: false });
 }
 

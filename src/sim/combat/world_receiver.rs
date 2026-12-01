@@ -1612,7 +1612,8 @@ fn commit_entity(
                 .get(target_id)
                 .is_some_and(|target| !target.berserk.is_active());
         if starts_berserk {
-            world.leave_team(target_id, false, rules, run.effects());
+            world.leave_team(target_id, false);
+            world.apply_call_follow_ups(rules, run.effects());
         }
         let Some(receiver_health::ReceiverHealthCommit {
             building_entry_frame,

@@ -907,6 +907,7 @@ fn exit_at_dock(
                 overlay_registry,
                 effects,
             );
+            sim.apply_call_follow_ups(rules, effects);
         } else {
             generic_exit_tail(sim, rules, producer_id, spawned, exit.cell, effects);
         }
@@ -1170,7 +1171,7 @@ fn infantry_exit_tail(
             log::debug!("{spawned} factory exit destination: {cause}");
         }
     }
-    infantry_exit_post(sim, rules, producer_id, spawned, effects);
+    infantry_exit_post(sim, rules, producer_id, spawned);
     // Ares BuildingClass_KickOutUnit_Infantry (hook 0x00444DBC -> 10041660)
     // clones before the HELLO, with the A8E7AC scope lowered around them.
     if rules.ares_form() {
@@ -1218,13 +1219,7 @@ fn infantry_exit_tail(
 
 /// The Infantry tail's post (`0x00444D11..0x00444DB7`); see
 /// [`infantry_exit_tail`].
-fn infantry_exit_post(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    producer_id: u64,
-    spawned: u64,
-    effects: &mut FrameEffects<'_>,
-) {
+fn infantry_exit_post(sim: &mut Simulation, rules: &RuleSet, producer_id: u64, spawned: u64) {
     let Some(producer) = ExitProducer::of(
         &sim.substrate.entities,
         &sim.interner,
@@ -1265,7 +1260,6 @@ fn infantry_exit_post(
             post,
             rules,
         );
-        sim.apply_call_follow_ups(rules, effects);
     }
 }
 

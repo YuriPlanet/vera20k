@@ -878,7 +878,7 @@ impl Simulation {
 /// Both setters are the receiver's last acts: left for the caller
 /// ([`crate::sim::world::CallFollowUp::Target`], whose preflight answers
 /// here, then [`crate::sim::world::CallFollowUp::NullDestination`]),
-/// which makes them right after this returns.
+/// which makes them when its call returns.
 pub(super) fn walk_failed_path_receiver(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,

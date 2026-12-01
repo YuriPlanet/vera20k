@@ -154,7 +154,6 @@ impl Simulation {
         id: u64,
         source: Option<u64>,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
     ) {
         use crate::sim::spawn_manager::SpawnSlotState;
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -192,8 +191,10 @@ impl Simulation {
                 source,
                 rules,
             );
-            self.apply_call_follow_ups(rules, effects);
         }
+        // Sim-scale deviation (notes wait for the world caller): every
+        // rocket's Destroy reads its Health before any of them dies (10063070
+        // kills each in turn); one an earlier death killed is skipped.
         let frame = self.session.binary_frame() as i32;
         self.substrate
             .update_spawn_manager(id, |manager| manager.ares_hold_timers(under_emp, frame));
@@ -467,7 +468,8 @@ impl Simulation {
         }
         // A Foot in a team leaves it (LiberateMember(this, -1, false)).
         if category.is_foot() {
-            self.leave_team(id, false, rules, effects);
+            self.leave_team(id, false);
+            self.apply_call_follow_ups(rules, effects);
         }
         self.ares_deactivate_with_reselection(id, rules, effects);
         if category.is_foot() {
@@ -487,7 +489,8 @@ impl Simulation {
         {
             self.free_all_captures(id, rules, Some(rules.overlay_registry()), effects);
         }
-        self.ares_update_spawn_manager(id, None, rules, effects);
+        self.ares_update_spawn_manager(id, None, rules);
+        self.apply_call_follow_ups(rules, effects);
         self.substrate
             .update_slave_manager(id, SlaveManager::suspend_work);
         false
@@ -560,7 +563,8 @@ impl Simulation {
         {
             entity.set_archive_target(focus);
         }
-        self.ares_update_spawn_manager(id, None, rules, effects);
+        self.ares_update_spawn_manager(id, None, rules);
+        self.apply_call_follow_ups(rules, effects);
         let frame = self.session.binary_frame() as i32;
         self.substrate
             .update_slave_manager(id, |manager| manager.resume_work(frame));

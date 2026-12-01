@@ -833,6 +833,7 @@ impl Simulation {
         {
             self.substrate.clear_temporal_target(target);
             self.temporal_clear_linked_list(head, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
             return;
         }
         // 0x0071A79D..0x0071A846: from an open transport, a target beyond
@@ -1396,8 +1397,8 @@ fn temporal_veterancy(
 /// `Enter_Idle_Mode(0, 1)` (vtable `+0x484`) on an attacker. Every stock
 /// Temporal firer is a Foot; a building or aircraft firer has no VERA
 /// idle selector. Left for the caller
-/// ([`crate::sim::world::CallFollowUp::Idle`]), which makes it right after
-/// this returns.
+/// ([`crate::sim::world::CallFollowUp::Idle`]), which makes it when its
+/// call returns.
 fn temporal_owner_idle(entities: &EntityStore, call_follow_ups: &mut CallFollowUps, attacker: u64) {
     #[cfg(any(test, feature = "test-support"))]
     IDLE_TRACE.with(|trace| trace.borrow_mut().push(attacker));
@@ -1538,7 +1539,6 @@ impl Simulation {
             &mut self.substrate.call_follow_ups,
             attacker,
         );
-        self.apply_call_follow_ups(rules, effects);
     }
 
     /// `0x0071AD40`, the house blow-up's release of the chain warping one of
@@ -1595,7 +1595,6 @@ impl Simulation {
         listener: u64,
         expired: u64,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
     ) {
         let Some(target) = Self::temporal_link(&self.substrate, listener).map(|link| link.target)
         else {
@@ -1616,7 +1615,6 @@ impl Simulation {
                 &mut self.substrate.call_follow_ups,
                 listener,
             );
-            self.apply_call_follow_ups(rules, effects);
         }
     }
 

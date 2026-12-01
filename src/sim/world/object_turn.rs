@@ -205,8 +205,8 @@ fn frozen_for_movement(
 /// construction/no-rally and planning-header controls (gamemd).
 ///
 /// The Scatter ends the check: left for the caller
-/// ([`super::CallFollowUp::Scatter`]), which makes it right after this
-/// returns.
+/// ([`super::CallFollowUp::Scatter`]), which makes it when its
+/// call returns.
 fn scatter_idle_infantry_from_building(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
@@ -1184,15 +1184,10 @@ impl Simulation {
             if retry || !invocation.active_gate {
                 break;
             }
-            if !sim
-                .begin_track_end_continuation(
-                    invocation.entity_id,
-                    invocation.family,
-                    rules,
-                    effects,
-                )
-                .map_err(|cause| frame_error(sim, cause))?
-            {
+            let continued =
+                sim.begin_track_end_continuation(invocation.entity_id, invocation.family, rules);
+            sim.apply_call_follow_ups(rules, effects);
+            if !continued.map_err(|cause| frame_error(sim, cause))? {
                 break;
             }
             pending_movement.reenter_mover(
@@ -1374,6 +1369,7 @@ impl Simulation {
             .is_some_and(|entity| !entity.is_warping_in() && entity.pending_entry().is_some())
         {
             crate::sim::docking::building_dock::try_pending_entry(sim, rules, stable_id, effects);
+            sim.apply_call_follow_ups(rules, effects);
         }
         // FootClass::AI tail 0x004DAEE1..0x004DAEF3, after the piggyback swap:
         // an infected Foot runs its eater's ParasiteClass AI in its own turn.

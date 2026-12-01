@@ -96,7 +96,8 @@ impl Simulation {
         // Native4C735D..4C7380: Foot membership removal without an idle
         // order, except Unload. The existing Team owner checks membership.
         if foot && mission != MissionType::Unload {
-            self.leave_team(id, true, rules, frame_effects);
+            self.leave_team(id, true);
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         foot_assign_target_command(
             &mut self.substrate,
@@ -153,7 +154,10 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
+        // Sim-scale deviation (notes wait for the world caller): the null
+        // setter's notes (a Fly stop's re-target, a Wasm deploy) apply after the
+        // Target and ArchiveTarget clears and Guard (0x0070F865..0x0070F87B),
+        // where gamemd makes them first.
         let _ = self.assign_target_represented(id, None, rules, frame_effects);
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.set_archive_target(None);

@@ -219,7 +219,8 @@ impl Simulation {
         }
         // `0x004DE604`: then the object leaves its team.
         if foot {
-            self.leave_team(stable_id, false, context.rules(), context.effects());
+            self.leave_team(stable_id, false);
+            self.apply_call_follow_ups(context.rules(), context.effects());
         }
 
         run_represented_uninit_pre_hook(
@@ -677,7 +678,8 @@ impl Simulation {
             {
                 self.houses.request_house_tech_tree_recheck(owner);
             }
-            self.leave_team(stable_id, false, context.rules(), context.effects());
+            self.leave_team(stable_id, false);
+            self.apply_call_follow_ups(context.rules(), context.effects());
         }
         // Infantry destructor517E22 removes its slave node after Team leave
         // and before RemoveTracking517E2E, only under GameState's low byte.
@@ -835,7 +837,8 @@ impl Simulation {
     ) {
         unregister_techno_tracking(&mut self.substrate, &mut self.houses, stable_id, game_state);
         self.run_infantry_aircraft_destructor_limbo(stable_id, context, game_state, infantry);
-        self.delete_building_factory_at_destruction(stable_id, context, game_state);
+        self.delete_building_factory_at_destruction(stable_id, game_state);
+        self.apply_call_follow_ups(context.rules(), context.effects());
         self.run_unit_destructor_class_teardown(stable_id, context, game_state);
         self.finish_foot_destructor_expiry(stable_id, context, foot, infantry);
     }
@@ -878,12 +881,7 @@ impl Simulation {
         }
     }
 
-    fn delete_building_factory_at_destruction(
-        &mut self,
-        stable_id: u64,
-        context: &mut UninitContext<'_>,
-        game_state: i32,
-    ) {
+    fn delete_building_factory_at_destruction(&mut self, stable_id: u64, game_state: i32) {
         // Building43BF40..43BF51 scalar-deletes its Factory (`+0x524`) after
         // Remove_Tracking, outside the GameState gate. Limbo's Detach_All
         // abandoned it for a placed building; one already in limbo kept it.
@@ -895,9 +893,7 @@ impl Simulation {
         {
             crate::sim::production::delete_building_factory(
                 self,
-                context.rules(),
                 stable_id,
-                context.effects(),
                 (game_state as u8) != 0,
             );
         }

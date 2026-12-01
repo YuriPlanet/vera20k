@@ -411,7 +411,8 @@ impl Simulation {
             return;
         }
         while let Some(foot) = self.ares_tunnels.pop(owner, tunnel) {
-            self.leave_team(foot, false, rules, context.effects());
+            self.leave_team(foot, false);
+            self.apply_call_follow_ups(rules, context.effects());
             self.record_kill_and_uninit(foot, killer, context.reborrow());
         }
     }

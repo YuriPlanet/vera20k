@@ -540,7 +540,8 @@ impl Simulation {
             actor.seldom.mind_control.clear_house_controller();
         }
         self.free_all_captures(target, rules, registry, context.effects());
-        self.leave_team(target, false, rules, context.effects());
+        self.leave_team(target, false);
+        self.apply_call_follow_ups(rules, context.effects());
         crate::sim::spawn_manager::kill_all_spawns_with_context(self, target, context.reborrow());
         crate::sim::spawn_manager::clear_all_spawn_targets(self, target, rules, context.effects());
         self.free_slaves_for_driver_change(

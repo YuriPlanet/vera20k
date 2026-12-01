@@ -666,8 +666,9 @@ impl Simulation {
             self.substrate.clear_path_head(id);
             return Ok(FindPathResult::Failed);
         };
-        let goal =
-            self.find_path_goal_for_answer(id, request.destination, answer, rules, frame_effects)?;
+        let goal = self.find_path_goal_for_answer(id, request.destination, answer, rules);
+        self.apply_call_follow_ups(rules, frame_effects);
+        let goal = goal?;
         match self.search_foot_path(request, goal, rules, registry, frame_effects)? {
             Ok(()) => Ok(FindPathResult::Route),
             Err(refusal) => {
@@ -719,7 +720,9 @@ impl Simulation {
                 );
                 self.apply_call_follow_ups(rules, frame_effects);
                 answer?;
-                self.finish_find_path_failure(id, goal, rules, frame_effects)?;
+                let failure = self.finish_find_path_failure(id, goal, rules, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
+                failure?;
                 Ok(FindPathResult::Failed)
             }
         }
@@ -1495,7 +1498,7 @@ impl Simulation {
                 }
             };
             drive_end(self, false);
-            self.leave_team(id, false, rules, frame_effects);
+            self.leave_team(id, false);
             drive_end(self, true);
         }
         //0x4D413A: the class SetDestination(NULL, true): Infantry 0x51AA40 ->
@@ -1528,7 +1531,10 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
+        // Sim-scale deviation (notes wait for the world caller): the null
+        // setter's notes apply after Assign_Target(NULL) and the queued mission
+        // below (0x4D4149..0x4D41D6); in retail only a Wasm `DeployAllowed`
+        // deploy is among them.
         //4D4149 dispatches the concrete target setter, including an owned
         //Airstrike's cancellation before its TarCom changes.
         self.assign_target_represented(id, None, rules, frame_effects)
@@ -1673,7 +1679,6 @@ impl Simulation {
         destination: DriveCoord,
         answer: u8,
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<DriveCoord, String> {
         let Some(near) = find_path_redirect(
             self.playfield_bounds(),
@@ -1713,7 +1718,6 @@ impl Simulation {
             near,
             rules,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
         redirected?;
         Ok(DriveCoord::from(cell_center(near.into(), 0)))
     }

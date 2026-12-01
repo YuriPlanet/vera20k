@@ -644,7 +644,9 @@ impl Simulation {
         if !crate::sim::movement::motion_query::is_moving(actor).unwrap_or(false) {
             // A deploy the Wasm module `DeployAllowed` refuses leaves him
             // standing; the next Approach asks again.
-            if let Err(cause) = self.infantry_request_deploy(id, false, rules, frame_effects) {
+            let deploy = self.infantry_request_deploy(id, false, rules);
+            self.apply_call_follow_ups(rules, frame_effects);
+            if let Err(cause) = deploy {
                 log::debug!("infantry {id} Approach deploy: {cause}");
             }
             return;
@@ -1060,8 +1062,11 @@ impl Simulation {
         if category == EntityCategory::Infantry && close_range {
             radius = radius.max(332);
         }
-        let forced = close_range
-            && self.approach_close_range_spot(id, target, own, rules, registry, frame_effects)?;
+        let forced = close_range && {
+            let forced = self.approach_close_range_spot(id, target, own, rules, registry);
+            self.apply_call_follow_ups(rules, frame_effects);
+            forced?
+        };
         let terrain = self.resolved_terrain.as_ref().unwrap();
         let cells = NativeCellQuery::canonical(terrain);
         //4D5F6F target+50 may resample ground and flags before any candidate.
@@ -1490,7 +1495,6 @@ impl Simulation {
         target_center: DriveCoord,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
         use super::ground_pose::{position_world_coord, query_object_cell};
         use crate::sim::cell_kernel::{native_cell_own_xy, native_xy_distance};
@@ -1594,7 +1598,6 @@ impl Simulation {
             rules,
             registry,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
         forced?;
         Ok(true)
     }

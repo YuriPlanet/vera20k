@@ -168,6 +168,7 @@ impl Simulation {
             .and_then(|entity| entity.temporal.chain_head())
         {
             self.temporal_clear_linked_list(head, rules, context.effects());
+            self.apply_call_follow_ups(rules, context.effects());
         }
         // SpawnManagerClass::KillNodes, then SlaveManagerClass::Killed with
         // the abductor as the killer.

@@ -250,7 +250,11 @@ pub(crate) fn mission_unload(
     }
     match entity.mission.handler_state() {
         UNLOAD_DUMPING => unload_dumping(sim, rules, id),
-        UNLOAD_FINISHING => unload_finishing(sim, rules, id, effects),
+        UNLOAD_FINISHING => {
+            let delay = unload_finishing(sim, rules, id);
+            sim.apply_call_follow_ups(rules, effects);
+            delay
+        }
         _ => epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id),
     }
 }
@@ -433,12 +437,7 @@ fn unload_dumping(sim: &mut Simulation, rules: &RuleSet, id: u64) -> i32 {
 
 /// F 0x0073E17F: wait out the refinery's ProductionAnim, drop the latch and
 /// hand back to Harvest (or to the new order).
-fn unload_finishing(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    id: u64,
-    effects: &mut FrameEffects<'_>,
-) -> i32 {
+fn unload_finishing(sim: &mut Simulation, rules: &RuleSet, id: u64) -> i32 {
     let now = sim.session.binary_frame();
     if let Some(building) = unload_building(
         &sim.substrate.occupancy,
@@ -481,7 +480,9 @@ fn unload_finishing(
             rules,
             id,
         );
-        sim.apply_call_follow_ups(rules, effects);
+        // Sim-scale deviation (notes wait for the world caller): the stop's
+        // notes (a Fly, Jumpjet or Tunnel stop's, mods only) apply after the
+        // Commence below (F 0x0073E17F).
         commence_if_ready(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,

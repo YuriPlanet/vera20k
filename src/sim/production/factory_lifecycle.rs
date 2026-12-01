@@ -615,7 +615,7 @@ pub(crate) fn abandon_house_factories(
 /// the caller's last acts: left for it
 /// ([`crate::sim::world::CallFollowUp::SettleAbandoned`],
 /// [`crate::sim::world::CallFollowUp::DeleteFactory`]), which makes them
-/// right after this returns.
+/// when its call returns.
 pub(super) fn abandon_production(
     call_follow_ups: &mut CallFollowUps,
     production: &ProductionState,
@@ -1395,13 +1395,11 @@ pub(in crate::sim) fn update_factory_queue(
 /// holds first (`0x004C9A7F..0x004C9A8A` -> `0x004C9FF0`).
 pub(in crate::sim) fn delete_building_factory(
     sim: &mut Simulation,
-    rules: &RuleSet,
     building: u64,
-    effects: &mut FrameEffects<'_>,
     game_active: bool,
 ) {
     if game_active {
-        super::factory_ai::detach_all(sim, rules, building, effects);
+        super::factory_ai::detach_all(sim, building);
     }
     sim.production
         .edit_factories()
@@ -1419,7 +1417,8 @@ pub(in crate::sim) fn detach_building_production(
     building: u64,
     effects: &mut FrameEffects<'_>,
 ) {
-    super::factory_ai::detach_all(sim, rules, building, effects);
+    super::factory_ai::detach_all(sim, building);
+    sim.apply_call_follow_ups(rules, effects);
     let Some((owner, category, factory_rtti)) =
         sim.substrate.entities.get(building).and_then(|entity| {
             let object = entity_object_type(&sim.interner, entity, rules)?;

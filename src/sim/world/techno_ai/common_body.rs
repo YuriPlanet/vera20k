@@ -707,6 +707,7 @@ pub(super) fn techno_common_steps(
         // Ares1004B320 then stops a deactivated Unit's driving and unjams a
         // deactivated jammer or updates an active one.
         sim.stop_ares_deactivated_unit_driving(id, rules, effects);
+        sim.apply_call_follow_ups(rules, effects);
         update_ares_radar_jammer(
             &mut sim.substrate.entities,
             &sim.interner,

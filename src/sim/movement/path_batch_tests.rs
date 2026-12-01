@@ -645,13 +645,7 @@ fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
     // An earlier miss left the Dummy at another cell.
     let dummy = sim.resolved_terrain.as_ref().unwrap().shared_cell_dummy();
     dummy.stamp_coord(5, 6);
-    let goal = sim.find_path_goal_for_answer(
-        tank,
-        request.destination,
-        7,
-        &rules,
-        &mut FrameEffects::default(),
-    );
+    let goal = sim.find_path_goal_for_answer(tank, request.destination, 7, &rules);
     let moving_to = sim
         .substrate
         .entities

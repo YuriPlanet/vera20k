@@ -153,7 +153,8 @@ impl Simulation {
                 // object-placement scope is open (`[0x00A8E7AC]`,
                 // `0x004D9736..0x004D9744`).
                 if all && !object_placement_scope_active(*self.object_placement_scope_depth) {
-                    self.leave_team(stable_id, false, context.rules(), context.effects());
+                    self.leave_team(stable_id, false);
+                    self.apply_call_follow_ups(context.rules(), context.effects());
                 }
                 if let Some(contact) = self
                     .substrate

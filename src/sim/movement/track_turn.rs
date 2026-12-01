@@ -218,7 +218,9 @@ impl Simulation {
                 return Ok(TrackProcessEntry::Return);
             }
         }
-        Ok(if self.track_movement_gates(id, rules, effects) {
+        let movement = self.track_movement_gates(id, rules);
+        self.apply_call_follow_ups(rules, effects);
+        Ok(if movement {
             TrackProcessEntry::Movement
         } else {
             TrackProcessEntry::Tail
@@ -291,12 +293,7 @@ impl Simulation {
     /// between the turn observation and fresh Process_Movement. True admits
     /// Process_Movement (4B0A79 / 6A0142); false is the Process tail, which
     /// skips both Process_Movement and Process_Track.
-    fn track_movement_gates(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    fn track_movement_gates(&mut self, id: u64, rules: &RuleSet) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
@@ -366,7 +363,6 @@ impl Simulation {
                 rules,
             ) {
                 track_zone_drop(&mut self.substrate.call_follow_ups, id);
-                self.apply_call_follow_ups(rules, effects);
                 return false;
             }
         }

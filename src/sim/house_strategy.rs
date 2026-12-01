@@ -548,7 +548,8 @@ pub(crate) fn all_to_hunt(
             );
             continue;
         }
-        sim.leave_team(id, false, rules, frame_effects);
+        sim.leave_team(id, false);
+        sim.apply_call_follow_ups(rules, frame_effects);
         let _ = sim.mission_queue_exact(
             id,
             hunt,

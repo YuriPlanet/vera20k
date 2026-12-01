@@ -142,6 +142,7 @@ impl Simulation {
         let old_locomotor = source.locomotor;
         if actor.temporal.is_warping_someone() {
             self.temporal_clear_linked_list(id, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
         }
         if self
             .substrate

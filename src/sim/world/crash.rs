@@ -1009,7 +1009,8 @@ impl Simulation {
             };
             // `0x00707CE0`: `TeamClass::Remove_Member` (in limbo, so no idle
             // order).
-            self.leave_team(passenger, false, context.rules(), context.effects());
+            self.leave_team(passenger, false);
+            self.apply_call_follow_ups(context.rules(), context.effects());
             if let Some(entity) = self.substrate.entities.get_mut(passenger)
                 && entity.passenger_role().inside_transport_id() == Some(transport)
             {

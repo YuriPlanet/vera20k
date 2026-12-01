@@ -1415,6 +1415,7 @@ impl Simulation {
                 .and_then(|entity| entity.temporal.chain_head())
             {
                 self.temporal_release_chain_no_idle(head, rules, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             let event = EntityDamageEvent::direct_receiver(
                 id,
@@ -1503,6 +1504,7 @@ impl Simulation {
             return false;
         }
         self.reset_orders_to_guard(id, rules, frame_effects);
+        self.apply_call_follow_ups(rules, frame_effects);
         if needs_engineer {
             disable_returned_tech_building(
                 &mut self.substrate.entities,

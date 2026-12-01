@@ -282,7 +282,8 @@ impl Simulation {
                         registry,
                         frame_effects,
                     );
-                    self.team_assign_mission_target(team_id, Some(target), rules, frame_effects);
+                    self.team_assign_mission_target(team_id, Some(target), rules);
+                    self.apply_call_follow_ups(rules, frame_effects);
                 }
             }
             Some((_, _, SuperStep::Finish)) | None => {}

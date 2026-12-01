@@ -233,7 +233,8 @@ impl Simulation {
         // the object still takes its idle mode. It skips that inside an
         // object-placement scope (`[0x00A8E7AC]`, `0x004D9736..0x004D9744`).
         if !object_placement_scope_active(*self.object_placement_scope_depth) {
-            self.leave_team(stable_id, false, context.rules(), context.effects());
+            self.leave_team(stable_id, false);
+            self.apply_call_follow_ups(context.rules(), context.effects());
         }
         // This Detach_All(1) (`0x005F4D61`) also visits the concealed object
         // itself, so a live spawner's Limbo runs its SpawnManager's owner arm:

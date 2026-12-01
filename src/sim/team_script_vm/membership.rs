@@ -486,7 +486,7 @@ impl Simulation {
 /// it are the removal's last acts: left for the caller
 /// ([`crate::sim::world::CallFollowUp::Idle`],
 /// [`crate::sim::world::CallFollowUp::TeamRemoveTail`]), which makes them
-/// right after this returns.
+/// when its call returns.
 pub(crate) fn team_remove_member(
     object_placement_scope_depth: u32,
     entities: &mut EntityStore,
@@ -593,13 +593,7 @@ pub(crate) fn team_has_entered_map(
 impl Simulation {
     /// Remove `entity_id` from whatever team it is in; the object side's
     /// `if (Team) Team->Remove_Member(this, -1, no_idle)`.
-    pub(crate) fn leave_team(
-        &mut self,
-        entity_id: u64,
-        no_idle: bool,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    pub(crate) fn leave_team(&mut self, entity_id: u64, no_idle: bool) {
         if let Some(team_id) = self.team_script_vm.member_team.get(&entity_id).copied() {
             team_remove_member(
                 self.object_placement_scope_depth(),
@@ -613,7 +607,6 @@ impl Simulation {
                 entity_id,
                 no_idle,
             );
-            self.apply_call_follow_ups(rules, frame_effects);
         }
     }
 
