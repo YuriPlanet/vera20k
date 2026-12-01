@@ -25,6 +25,16 @@ Source: `SideExt::Sidebar_GDIPositions` and `SideExt::Initialize`
 (radar), `0x6A5090`/`0x6A51E9` (sidebar positions/GUI) and `0x63FB5D`/`0x6403DF`
 (power bar) in `src/Ext/Side/Hooks.SidebarGDIPositions.cpp`.
 
+## The radar
+
+`RadarClass::Init_For_House @ 0x00652E90` reads the same flag and branches at
+`0x00652EB9`. Both arms write MapAreaX 16 (`0x00652ECF`, `0x00652F13`); they
+differ only in the two top buttons, DIPLOBTN at shape X + `0xB` / `0xE` and
+OPTBTN at shape X + `0x53` / `0x56`, top shape Y + `4` / `5`. The radar
+aperture (MapAreaX 16, MapAreaY 49 from `One_Time @ 0x00652CF0`) is the same
+for both tables; `RebuildRadarSurfaces` (`0x006546FD`) and `RadarClass::Draw`
+(`0x00653427`) place the picture from it.
+
 ## Where VERA20K owns it
 
 - `rules/ruleset.rs` — `side_gdi_positions`, read from each side's section in
@@ -36,7 +46,5 @@ Source: `SideExt::Sidebar_GDIPositions` and `SideExt::Initialize`
 
 ## Residuals
 
-- The radar aperture remains the fixed 140x108 rectangle; the native radar
-  position hook is not separately modelled.
 - The style follows the configured side; changing sides mid-match rebuilds the
   sidebar on the existing theme transition.
