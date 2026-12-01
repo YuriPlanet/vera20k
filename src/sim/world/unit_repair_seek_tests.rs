@@ -1145,7 +1145,23 @@ fn the_production_frame_sends_a_damaged_computer_tank_to_its_depot() {
 /// Mission_Repair as the Foot mission dispatch runs it: the handler, the
 /// idle entry it left, then the rate it answers.
 fn mission_repair(sim: &mut Simulation, id: u64, rules: &RuleSet) -> i32 {
-    match sim.unit_mission_repair(id, rules) {
+    match unit_mission_repair(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.production,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        &sim.ares_tunnels,
+        id,
+        rules,
+    ) {
         std::ops::ControlFlow::Break(delay) => delay,
         std::ops::ControlFlow::Continue(()) => {
             sim.apply_call_follow_ups_for_test(rules);

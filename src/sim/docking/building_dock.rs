@@ -101,6 +101,7 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
@@ -110,8 +111,10 @@ use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
@@ -1384,39 +1387,51 @@ pub(crate) fn depot_owns_enter(
 /// the destination through the class setter (vt+0x480) and Move is queued,
 /// keeping that entry; both are left for the world caller, in that order,
 /// which applies them before it commences.
-pub(crate) fn park_pending_entry(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
-    let Some(depot) = sim
-        .substrate
-        .entities
-        .get(id)
-        .and_then(|unit| unit.pending_entry())
-    else {
+pub(crate) fn park_pending_entry(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
+    let Some(depot) = entities.get(id).and_then(|unit| unit.pending_entry()) else {
         return false;
     };
-    if !sim
-        .substrate
-        .entities
+    if !entities
         .get(depot)
         .is_some_and(|depot| depot.is_object_alive())
     {
-        if let Some(unit) = sim.substrate.entities.get_mut(id) {
+        if let Some(unit) = entities.get_mut(id) {
             unit.pending_entry.clear();
         }
         return false;
     }
     let Some((x, y)) = techno_nearby_location(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
-        sim.session.binary_frame(),
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        &*entities,
+        interner,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        session.binary_frame(),
         id,
         Some(depot),
         rules,
@@ -1426,27 +1441,25 @@ pub(crate) fn park_pending_entry(sim: &mut Simulation, rules: &RuleSet, id: u64)
     };
     let cell = crate::sim::components::NavTargetRef::cell(x, y);
     let _ = crate::sim::mission::authority::leave_destination_represented(
-        &sim.substrate.entities,
-        &mut sim.substrate.call_follow_ups,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.house_alliances,
-        &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &*entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
         id,
         Some(cell),
         rules,
     );
-    sim.substrate
-        .call_follow_ups
-        .push(crate::sim::world::CallFollowUp::QueueMission {
-            id,
-            mission: MissionType::Move,
-            commence: false,
-        });
+    call_follow_ups.push(crate::sim::world::CallFollowUp::QueueMission {
+        id,
+        mission: MissionType::Move,
+        commence: false,
+    });
     true
 }
 

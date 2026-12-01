@@ -75,7 +75,9 @@ use super::{TeamScriptAction, TeamScriptRefusal, TeamScriptState, TeamTarget, sc
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::anim_class::spawn_anim_at_world;
+use crate::sim::building_entry::foot_enter_battle_bunker;
 use crate::sim::building_entry::foot_enter_bio_reactor;
+use crate::sim::building_entry::foot_enter_grinder;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
@@ -1065,7 +1067,20 @@ impl Simulation {
                     .unwrap_or_default();
                 for member in members {
                     let found = match action.action_id {
-                        60 => self.foot_enter_grinder(member, rules),
+                        60 => foot_enter_grinder(
+                            &self.substrate.entities,
+                            &mut self.substrate.call_follow_ups,
+                            &self.substrate.voxel_anims,
+                            &self.interner,
+                            &self.terrain_objects,
+                            &self.session,
+                            &self.house_alliances,
+                            &self.houses,
+                            self.resolved_terrain.as_ref(),
+                            self.overlay_grid.as_ref(),
+                            member,
+                            rules,
+                        ),
                         61 => self.foot_enter_tank_bunker(member, rules, frame_effects),
                         62 => foot_enter_bio_reactor(
                             &mut self.substrate,
@@ -1081,7 +1096,22 @@ impl Simulation {
                             member,
                             rules,
                         ),
-                        _ => self.foot_enter_battle_bunker(member, rules),
+                        _ => foot_enter_battle_bunker(
+                            self.playfield_bounds(),
+                            &mut self.substrate.entities,
+                            &mut self.substrate.call_follow_ups,
+                            &self.substrate.voxel_anims,
+                            &self.interner,
+                            &self.type_tech_levels,
+                            &self.terrain_objects,
+                            &self.session,
+                            &self.house_alliances,
+                            &self.houses,
+                            self.resolved_terrain.as_ref(),
+                            self.overlay_grid.as_ref(),
+                            member,
+                            rules,
+                        ),
                     };
                     self.apply_call_follow_ups(rules, frame_effects);
                     if found {

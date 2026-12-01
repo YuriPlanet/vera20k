@@ -2210,7 +2210,20 @@ fn a_berserk_object_calms_down_when_its_time_runs_out() {
         actor.berserk.set_active_for_test(true);
         actor.berserk.set_timer_for_test(2);
         let step = |sim: &mut Simulation| {
-            berserk_step(sim, 1, &rules);
+            berserk_step(
+                &mut sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                1,
+                &rules,
+            );
             sim.apply_call_follow_ups_for_test(&rules);
             let actor = sim.substrate.entities.get(1).unwrap();
             (

@@ -89,6 +89,7 @@ use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
 use crate::sim::vision::FogState;
@@ -580,17 +581,15 @@ impl Simulation {
             effects,
         );
     }
+}
 
-    /// A successful ExitUnit or PointerExpired release re-adds the owner to
-    /// its team to rejoin (`+0x434`, `Add_Member(owner, 0)` at `0x0062A759`
-    /// and `0x0062A3BC`), which asks `Can_Add`; the add is left for the world
-    /// caller ([`CallFollowUp::TeamAdd`](crate::sim::world::CallFollowUp::TeamAdd)).
-    fn parasite_rejoin_team(&mut self, owner: u64) {
-        if let Some(team) = self.team_script_vm.team_to_rejoin(owner) {
-            self.substrate
-                .call_follow_ups
-                .push(crate::sim::world::CallFollowUp::TeamAdd { team, id: owner });
-        }
+/// A successful ExitUnit or PointerExpired release re-adds the owner to
+/// its team to rejoin (`+0x434`, `Add_Member(owner, 0)` at `0x0062A759`
+/// and `0x0062A3BC`), which asks `Can_Add`; the add is left for the world
+/// caller ([`CallFollowUp::TeamAdd`](crate::sim::world::CallFollowUp::TeamAdd)).
+fn parasite_rejoin_team(call_follow_ups: &mut CallFollowUps, teams: &TeamScriptVm, owner: u64) {
+    if let Some(team) = teams.team_to_rejoin(owner) {
+        call_follow_ups.push(crate::sim::world::CallFollowUp::TeamAdd { team, id: owner });
     }
 }
 
@@ -976,7 +975,11 @@ impl Simulation {
                 effects,
             );
             self.apply_call_follow_ups(rules, effects);
-            self.parasite_rejoin_team(owner);
+            parasite_rejoin_team(
+                &mut self.substrate.call_follow_ups,
+                &self.team_script_vm,
+                owner,
+            );
             self.apply_call_follow_ups(rules, effects);
             self.parasite_released_owner_orders(owner, true, rules, effects);
             if let Some(entity) = self.substrate.entities.get_mut(owner) {
@@ -1141,7 +1144,11 @@ impl Simulation {
                 effects,
             );
             self.apply_call_follow_ups(rules, effects);
-            self.parasite_rejoin_team(owner);
+            parasite_rejoin_team(
+                &mut self.substrate.call_follow_ups,
+                &self.team_script_vm,
+                owner,
+            );
             self.apply_call_follow_ups(rules, effects);
             self.parasite_released_owner_orders(owner, true, rules, effects);
         } else {

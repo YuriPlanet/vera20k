@@ -246,7 +246,22 @@ fn seek_team(sim: &mut Simulation, action_id: i32, members: Vec<u64>) -> u64 {
 }
 
 fn garrison_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
-    let found = sim.foot_enter_battle_bunker(id, rules);
+    let found = foot_enter_battle_bunker(
+        sim.playfield_bounds(),
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        id,
+        rules,
+    );
     sim.apply_call_follow_ups_for_test(rules);
     found
 }

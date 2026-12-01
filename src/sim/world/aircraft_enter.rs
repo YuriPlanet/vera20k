@@ -152,8 +152,26 @@ impl EnterHost for WorldEnter<'_> {
     }
 
     fn approach_pending_entry(&mut self) -> bool {
-        let parked =
-            crate::sim::docking::building_dock::park_pending_entry(self.sim, self.rules, self.id);
+        let parked = crate::sim::docking::building_dock::park_pending_entry(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.raw_cell_occupation,
+            &mut self.sim.substrate.entities,
+            &mut self.sim.substrate.call_follow_ups,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.house_alliances,
+            &self.sim.houses,
+            self.sim.zone_grid.as_ref(),
+            self.sim.path_grid.as_deref(),
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.overlay_grid.as_ref(),
+            self.rules,
+            self.id,
+        );
         self.sim
             .apply_call_follow_ups(self.rules, &mut self.effects);
         parked

@@ -131,7 +131,20 @@ fn grinder_seek_keeps_the_last_registered_building_on_distance_ties() {
     let first = spawn(&mut sim, &rules, "GRINDER", "Russians", 10, 10);
     let last = spawn(&mut sim, &rules, "GRINDER", "Russians", 20, 10);
     let civ = spawn(&mut sim, &rules, "CIV", "Russians", 15, 10);
-    assert!(sim.foot_enter_grinder(civ, &rules));
+    assert!(foot_enter_grinder(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        civ,
+        &rules
+    ));
     sim.apply_call_follow_ups_for_test(&rules);
     assert_eq!(
         sim.substrate
@@ -143,7 +156,20 @@ fn grinder_seek_keeps_the_last_registered_building_on_distance_ties() {
         Some(NavTargetRef::object(last))
     );
     sim.uninit_with_context(last, crate::sim::world::UninitContext::new(&rules));
-    assert!(sim.foot_enter_grinder(civ, &rules));
+    assert!(foot_enter_grinder(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        civ,
+        &rules
+    ));
     sim.apply_call_follow_ups_for_test(&rules);
     assert_eq!(
         sim.substrate
@@ -163,7 +189,20 @@ fn vehicle_eaten_walk_reaches_the_grinder_and_refunds_once() {
     let grinder = spawn(&mut sim, &rules, "GRINDER", "Russians", 18, 10);
     let tank = spawn(&mut sim, &rules, "TANK", "Russians", 10, 10);
     let credits = sim.houses[&owner].economy().credits();
-    assert!(sim.foot_enter_grinder(tank, &rules));
+    assert!(foot_enter_grinder(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        tank,
+        &rules
+    ));
     sim.apply_call_follow_ups_for_test(&rules);
     for _ in 0..500 {
         sim.advance_tick(&[], Some(&rules), None, None, 67);
@@ -743,7 +782,20 @@ fn eaten_idles_when_its_grinder_expires_without_falling_back_to_hunt() {
     let (mut sim, rules) = fixture();
     let grinder = spawn(&mut sim, &rules, "GRINDER", "Russians", 18, 10);
     let civ = spawn(&mut sim, &rules, "CIV", "Russians", 10, 10);
-    assert!(sim.foot_enter_grinder(civ, &rules));
+    assert!(foot_enter_grinder(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        civ,
+        &rules
+    ));
     sim.apply_call_follow_ups_for_test(&rules);
     mission(&mut sim, civ, MissionType::Eaten, MissionId::NONE);
     sim.uninit_with_context(grinder, crate::sim::world::UninitContext::new(&rules));

@@ -756,7 +756,20 @@ pub(super) fn techno_common_steps(
     // A queued voice probes its handle only when this actor really reaches
     // this slot; recording final Logic membership would lose early exits.
     record_unit_voice_visit(&sim.unit_voice_visit_interest, &mut sim.sound_events, id);
-    berserk_step(sim, id, rules);
+    berserk_step(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        id,
+        rules,
+    );
     sim.apply_call_follow_ups(rules, effects);
     // A quiet unit holds its rank, drains nothing and is not drained, does
     // not rock, recoil or open a door (`world::quiet_units`).
@@ -969,12 +982,21 @@ pub(super) fn techno_common_steps(
 /// ([`CallFollowUp::Target`](crate::sim::world::CallFollowUp::Target),
 /// [`CallFollowUp::QueueMission`](crate::sim::world::CallFollowUp::QueueMission)).
 /// No draws. The Psychedelic arm (`combat::receiver_health`) sets the state.
-pub(super) fn berserk_step(sim: &mut Simulation, id: u64, rules: &RuleSet) {
-    let Some(entity) = sim
-        .substrate
-        .entities
-        .get_mut_if(id, |entity| entity.berserk.is_active())
-    else {
+pub(super) fn berserk_step(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get_mut_if(id, |entity| entity.berserk.is_active()) else {
         return;
     };
     if !entity.berserk.count_down() {
@@ -982,33 +1004,31 @@ pub(super) fn berserk_step(sim: &mut Simulation, id: u64, rules: &RuleSet) {
     }
     let owner = entity.owner();
     let _ = crate::sim::mission::authority::leave_target_represented(
-        &sim.substrate.entities,
-        &mut sim.substrate.call_follow_ups,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.house_alliances,
-        &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &*entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
         id,
         None,
         rules,
         false,
     );
-    let mission = if sim.houses.get(&owner).is_some_and(|house| house.is_human()) {
+    let mission = if houses.get(&owner).is_some_and(|house| house.is_human()) {
         MissionType::Guard
     } else {
         MissionType::Hunt
     };
-    sim.substrate
-        .call_follow_ups
-        .push(crate::sim::world::CallFollowUp::QueueMission {
-            id,
-            mission,
-            commence: false,
-        });
+    call_follow_ups.push(crate::sim::world::CallFollowUp::QueueMission {
+        id,
+        mission,
+        commence: false,
+    });
 }
 
 /// `TechnoClass::UpdateIronTint` (`0x006F9EAF`), the first step of

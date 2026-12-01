@@ -879,15 +879,11 @@ pub(super) fn track_navcom_stop(
     }
 }
 
-impl Simulation {
-    /// The outer Process zone drop (0x4B09EC..0x4B0A68 / 0x6A00B5..0x6A0131):
-    /// clear the head, then the shared stop/waypoint pair, left for the world
-    /// caller ([`CallFollowUp::WaypointStop`](crate::sim::world::CallFollowUp::WaypointStop)).
-    pub(super) fn track_zone_drop(&mut self, id: u64) {
-        self.substrate
-            .call_follow_ups
-            .push(crate::sim::world::CallFollowUp::WaypointStop { id });
-    }
+/// The outer Process zone drop (0x4B09EC..0x4B0A68 / 0x6A00B5..0x6A0131):
+/// clear the head, then the shared stop/waypoint pair, left for the world
+/// caller ([`CallFollowUp::WaypointStop`](crate::sim::world::CallFollowUp::WaypointStop)).
+pub(super) fn track_zone_drop(call_follow_ups: &mut CallFollowUps, id: u64) {
+    call_follow_ups.push(crate::sim::world::CallFollowUp::WaypointStop { id });
 }
 
 /// Foot+90 as Drive re-reads it after a synchronous setter.
