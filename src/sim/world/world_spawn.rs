@@ -2330,6 +2330,7 @@ impl Simulation {
         substrate.entities.insert(ge);
         substrate.import_capture_manager_cache(stable_id);
         substrate.import_spawn_manager_cache(stable_id);
+        substrate.import_slave_manager_cache(stable_id);
         substrate.import_miner_cache(stable_id);
         // Phobos TechnoExt::InitializeState, hook 0x006F42F7: every Foot
         // requests the owner's existing tech-tree tail for Aux/NegTechnos.
@@ -2373,9 +2374,7 @@ impl Simulation {
             .unwrap_or_default();
         let slave_children = self
             .substrate
-            .entities
-            .get(stable_id)
-            .and_then(|entity| entity.slave_manager())
+            .slave_manager(stable_id)
             .map(|manager| manager.slaves().collect::<Vec<_>>())
             .unwrap_or_default();
         // Factory cancel and rejected constructors invoke the same scalar

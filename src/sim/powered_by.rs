@@ -33,6 +33,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::power_system::PowerStates;
+use crate::sim::slave_manager::SlaveManager;
 use crate::sim::vehicle_theft::ares_is_operated;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::DamageNote;
@@ -487,14 +488,8 @@ impl Simulation {
             self.free_all_captures(id, rules, Some(rules.overlay_registry()), effects);
         }
         self.ares_update_spawn_manager(id, None, rules, effects);
-        if let Some(manager) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.slave_manager_mut())
-        {
-            manager.suspend_work();
-        }
+        self.substrate
+            .update_slave_manager(id, SlaveManager::suspend_work);
         false
     }
 
@@ -567,14 +562,8 @@ impl Simulation {
         }
         self.ares_update_spawn_manager(id, None, rules, effects);
         let frame = self.session.binary_frame() as i32;
-        if let Some(manager) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.slave_manager_mut())
-        {
-            manager.resume_work(frame);
-        }
+        self.substrate
+            .update_slave_manager(id, |manager| manager.resume_work(frame));
         // Driverless units go Harmless; harvesters resume their saved
         // mission (Enter for Guard); AI units Hunt.
         recover_ares_emp_foot_mission(

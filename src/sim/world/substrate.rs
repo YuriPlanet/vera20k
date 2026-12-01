@@ -489,6 +489,10 @@ pub struct ObjectSubstrate {
     /// are derived read/save caches; a load rebuilds this table.
     #[serde(skip)]
     pub(crate) spawn_managers: Forked<crate::sim::spawn_manager::SpawnManagerStore>,
+    /// Authoritative master→SlaveManagerClass records. Entity manager boxes
+    /// are derived read/save caches; a load rebuilds this table.
+    #[serde(skip)]
+    pub(crate) slave_managers: Forked<crate::sim::slave_manager::SlaveManagerStore>,
     /// Authoritative entity→Miner records (harvester hold and latches). Entity
     /// miner boxes are derived read/save caches; a load rebuilds this table.
     #[serde(skip)]
@@ -572,6 +576,7 @@ impl ObjectSubstrate {
             entities: Forked::new(EntityStore::new()),
             capture_managers: Default::default(),
             spawn_managers: Default::default(),
+            slave_managers: Default::default(),
             miners: Default::default(),
             phobos_limbo_control: Default::default(),
             anims: Forked::new(AnimStore::default()),
@@ -759,6 +764,7 @@ super::fork::fork_helpers! {
     capture_managers,
     miners,
     spawn_managers,
+    slave_managers,
     phobos_limbo_control,
     anims,
     discovery_follow_ups,

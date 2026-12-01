@@ -948,6 +948,7 @@ impl Simulation {
             Some(ObjectKind::Entity) => {
                 self.substrate.remove_capture_manager(stable_id);
                 self.substrate.remove_spawn_manager(stable_id);
+                self.substrate.remove_slave_manager(stable_id);
                 self.substrate.remove_miner(stable_id);
                 let entity = self.substrate.entities.remove(stable_id);
                 if entity

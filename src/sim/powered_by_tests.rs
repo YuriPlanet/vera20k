@@ -186,14 +186,10 @@ fn ares_powered_by_power_loss_updates_team_selection_and_slaves() {
         },
         Some(&rules),
     ));
-    let entity = sim.substrate.entities.get_mut(drone).unwrap();
-    entity.install_slave_manager(Box::new(crate::sim::slave_manager::SlaveManager::new(
-        slave_type,
-        std::iter::empty(),
-        10,
-        10,
-        30,
-    )));
+    sim.substrate.install_slave_manager_record(
+        drone,
+        crate::sim::slave_manager::SlaveManager::new(slave_type, std::iter::empty(), 10, 10, 30),
+    );
     sim.substrate
         .entities
         .get_mut(pwr)

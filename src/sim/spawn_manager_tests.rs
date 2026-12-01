@@ -549,16 +549,13 @@ fn player_load_expires_manager_clocks_and_preserves_child_clocks() {
             spawns.slots[0].timer = child;
         })
         .expect("dread spawn manager");
-    let slaves = sim
-        .substrate
-        .entities
-        .get_mut(miner)
-        .unwrap()
-        .slave_manager_mut()
-        .unwrap();
-    let mut nodes = slaves.nodes().to_vec();
-    nodes[0] = SlaveNode::for_test(nodes[0].slave(), nodes[0].state(), child);
-    slaves.set_for_test(slaves.state(), slaves.frame(), nodes, gate);
+    sim.substrate
+        .update_slave_manager(miner, |slaves| {
+            let mut nodes = slaves.nodes().to_vec();
+            nodes[0] = SlaveNode::for_test(nodes[0].slave(), nodes[0].state(), child);
+            slaves.set_for_test(slaves.state(), slaves.frame(), nodes, gate);
+        })
+        .expect("miner slave manager");
 
     let clocks = |sim: &Simulation| {
         let spawns = sim.entities().get(dread).unwrap().spawn_manager().unwrap();

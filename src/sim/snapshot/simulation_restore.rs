@@ -460,6 +460,7 @@ impl Simulation {
         Self::rebuild_bomb_carriers(&self.substrate, &mut self.bombs);
         self.substrate.rebuild_capture_managers();
         self.substrate.rebuild_spawn_managers();
+        self.substrate.rebuild_slave_managers();
         self.substrate.rebuild_miners();
         if !retain_continuation {
             // The kamikaze tracker's Load (`0x0054E7B0`) follows its Clear.

@@ -1204,10 +1204,7 @@ mod receiver {
         let Some(victim) = substrate.entities.get(target) else {
             return;
         };
-        if matches!(
-            victim.cloak().map(|cloak| cloak.state()),
-            Some(1 | 2)
-        ) {
+        if matches!(victim.cloak().map(|cloak| cloak.state()), Some(1 | 2)) {
             return;
         }
         let Some(entry) = victim.seldom.ares.attach_effects.entries.get(index) else {
@@ -1422,10 +1419,7 @@ mod receiver {
         let own_origin = EffectOrigin::for_type(victim);
         let own_settings = own_origin.settings(rules, &*interner);
         let deactivated = victim.deactivated.is_offline();
-        let hidden = matches!(
-            victim.cloak().map(|cloak| cloak.state()),
-            Some(1 | 2)
-        );
+        let hidden = matches!(victim.cloak().map(|cloak| cloak.state()), Some(1 | 2));
         if !victim.seldom.ares.attach_effects.entries.is_empty()
             && hidden != victim.seldom.ares.attach_effects.animations_hidden
         {

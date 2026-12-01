@@ -606,31 +606,21 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
     assert_eq!(restored.state_hash(), source_hash);
 
     let mut changed_node = GameSnapshot::load(&bytes).unwrap().sim;
-    let manager = changed_node
-        .substrate
-        .entities
-        .get_mut(1)
-        .unwrap()
-        .slave_manager_mut()
-        .unwrap();
-    let mut nodes = manager.nodes().to_vec();
-    nodes[0].set_state_for_test(SlaveState::Scanning);
-    let timer = manager.ai_timer();
-    manager.set_for_test(ManagerState::Ready, 0, nodes, timer);
+    changed_node.substrate.update_slave_manager(1, |manager| {
+        let mut nodes = manager.nodes().to_vec();
+        nodes[0].set_state_for_test(SlaveState::Scanning);
+        let timer = manager.ai_timer();
+        manager.set_for_test(ManagerState::Ready, 0, nodes, timer);
+    });
     assert_ne!(changed_node.state_hash(), source_hash);
 
     let mut changed_order = GameSnapshot::load(&bytes).unwrap().sim;
-    let manager = changed_order
-        .substrate
-        .entities
-        .get_mut(1)
-        .unwrap()
-        .slave_manager_mut()
-        .unwrap();
-    let mut nodes: Vec<SlaveNode> = manager.nodes().to_vec();
-    nodes.reverse();
-    let timer = manager.ai_timer();
-    manager.set_for_test(ManagerState::Ready, 0, nodes, timer);
+    changed_order.substrate.update_slave_manager(1, |manager| {
+        let mut nodes: Vec<SlaveNode> = manager.nodes().to_vec();
+        nodes.reverse();
+        let timer = manager.ai_timer();
+        manager.set_for_test(ManagerState::Ready, 0, nodes, timer);
+    });
     assert_ne!(changed_order.state_hash(), source_hash);
 
     let mut changed_owner = restored;
