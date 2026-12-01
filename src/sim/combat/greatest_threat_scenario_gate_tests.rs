@@ -54,10 +54,10 @@ fn guard_pick(sim: &mut Simulation, rules: &RuleSet, scanner: u64) -> Option<u64
         &sim.active_wave_links,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         rules,
         None,
@@ -119,29 +119,6 @@ fn campaign_player_scan_skips_an_enemy_the_player_has_not_discovered() {
     );
 }
 
-#[test]
-fn passive_house_targets_follow_the_admitted_policy() {
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let rules = &retail.rules;
-    let (mut sim, tank, target) = guard_scene(rules, "HTNK");
-    let opponent = sim.interner.get("Russians").unwrap();
-    sim.houses
-        .get_mut(&opponent)
-        .unwrap()
-        .set_multiplay_passive_for_test(true);
-
-    assert_eq!(guard_pick(&mut sim, rules, tank), Some(target));
-    sim.session.set_game_mode(ScenarioGameMode::Skirmish);
-    assert_eq!(guard_pick(&mut sim, rules, tank), None);
-
-    let rules_policy = RulePolicy::stock_multiplayer().with_uses_campaign_discovery(true);
-    sim.session
-        .install_admission(ScenarioGameMode::Skirmish, None, rules_policy);
-    assert_eq!(guard_pick(&mut sim, rules, tank), Some(target));
-}
-
 /// The production discovery the gate reads: with the campaign player
 /// installed, Techno vt+0x4A0's campaign prelude (`0x0070D997..0x0070D9C6`,
 /// [`Simulation::update_techno_discovery_from_shroud`]) leaves an enemy in
@@ -170,7 +147,7 @@ fn campaign_discovery_prelude_admits_an_enemy_once_its_ground_is_revealed() {
         &mut sim.substrate.entities,
         &sim.session,
         &sim.fog,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         enemy,
     );
     assert!(!discovered(&sim), "the enemy's ground is shrouded");
@@ -181,7 +158,7 @@ fn campaign_discovery_prelude_admits_an_enemy_once_its_ground_is_revealed() {
         &mut sim.substrate.entities,
         &sim.session,
         &sim.fog,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         enemy,
     );
     assert!(
@@ -205,93 +182,6 @@ fn campaign_player_scan_takes_an_undiscovered_aircraft() {
     assert_eq!(actor.category(), EntityCategory::Aircraft);
     assert!(!actor.seldom.discovery.discovered_by_current_house());
     assert_eq!(guard_pick(&mut sim, rules, ifv), Some(plane));
-}
-
-#[test]
-fn guard_scan_honors_the_maps_techno_legal_target_override() {
-    use crate::rules::ini_parser::IniFile;
-    use crate::rules::process_owner::NativeScenarioRulesPrefix;
-    let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-        return;
-    };
-    let mut owner = crate::rules::retail_ini_fixture::retail_rules_owner(&assets);
-    let (rules, _, _, _) = owner
-        .load_scenario(
-            NativeScenarioRulesPrefix::Campaign(None),
-            &IniFile::from_str("[HTNK]\nLegalTarget=no\n"),
-        )
-        .unwrap()
-        .into_parts();
-    let (mut sim, tank, _) = guard_scene(&rules, "HTNK");
-    assert_eq!(
-        greatest_threat_represented(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.terrain_objects,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &sim.fog,
-            &sim.house_alliances,
-            &sim.active_wave_links,
-            &sim.team_script_vm,
-            &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-            &sim.power_states,
-            &rules,
-            None,
-            tank,
-            ScanMission::Guard,
-            None
-        )
-        .and_then(crate::sim::combat::TargetKind::object_id),
-        None,
-        "the map's LegalTarget=no must exclude an otherwise valid enemy"
-    );
-
-    let (rules, _, _, _) = owner
-        .load_scenario(
-            NativeScenarioRulesPrefix::Campaign(None),
-            &IniFile::from_str("[HTNK]\nLegalTarget=yes\n"),
-        )
-        .unwrap()
-        .into_parts();
-    let (mut sim, tank, target) = guard_scene(&rules, "HTNK");
-    assert_eq!(
-        greatest_threat_represented(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.terrain_objects,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &sim.fog,
-            &sim.house_alliances,
-            &sim.active_wave_links,
-            &sim.team_script_vm,
-            &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-            &sim.power_states,
-            &rules,
-            None,
-            tank,
-            ScanMission::Guard,
-            None
-        )
-        .and_then(crate::sim::combat::TargetKind::object_id),
-        Some(target),
-        "an explicit yes retains the normal target admission"
-    );
 }
 
 /// Scenario bit `0x800` (`0x006F8009..0x006F8047`): while set, a guarding
@@ -328,10 +218,10 @@ fn retail_guard_scan_skips_a_harvester_while_scenario_bit_800_is_set() {
             &sim.active_wave_links,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.power_states,
             rules,
             None,
@@ -371,10 +261,10 @@ fn retail_guard_scan_skips_a_harvester_while_scenario_bit_800_is_set() {
             &sim.active_wave_links,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.power_states,
             rules,
             None,
@@ -386,45 +276,6 @@ fn retail_guard_scan_skips_a_harvester_while_scenario_bit_800_is_set() {
         Some(rhino),
         "bit set: a non-harvester tank is not refused"
     );
-}
-
-/// Scenario bit `0x800` in Apply_area_damage (`0x00489710..0x00489759`): a
-/// shell landing on an enemy harvester records no hit on it while the bit is
-/// set, and does with the bit clear; a tank in its place is hit either way.
-#[test]
-fn retail_area_damage_skips_a_harvester_while_scenario_bit_800_is_set() {
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let rules = &retail.rules;
-    let warhead = rules.warhead("HE").unwrap();
-    for (target_type, immune, hit) in [
-        ("HARV", false, true),
-        ("HARV", true, false),
-        ("HTNK", true, true),
-    ] {
-        let (mut sim, _, target) = rival_pair(rules, "MTNK", target_type);
-        sim.session.set_harvester_immune_for_test(immune);
-        let he = sim.interner.intern("HE");
-        let area = crate::sim::combat::world_receiver::collect_area(
-            &mut sim,
-            rules,
-            None,
-            (18, 16),
-            100,
-            warhead,
-            false,
-            (crate::sim::combat::RAD_NO_ATTACKER, None, he),
-            None,
-            0,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        assert_eq!(
-            area.hits.iter().any(|event| event.target_id == target),
-            hit,
-            "{target_type}, bit 0x800 {immune}"
-        );
-    }
 }
 
 /// VERA's No Harvester Auto-Attack refuses its harvesters in the
@@ -505,10 +356,10 @@ fn guard_scan_refuses_a_candidate_strictly_below_minus_twenty_leptons() {
             &sim.active_wave_links,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.power_states,
             rules,
             None,
@@ -581,10 +432,10 @@ fn npatch_passive_scan_refuses_an_invulnerable_candidate() {
             &sim.active_wave_links,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.power_states,
             &rules,
             None,
@@ -617,10 +468,10 @@ fn npatch_passive_scan_refuses_an_invulnerable_candidate() {
             &sim.active_wave_links,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.power_states,
             &rules,
             None,

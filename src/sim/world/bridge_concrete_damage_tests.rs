@@ -20,7 +20,7 @@ fn export(scene: &HeadlessScenario, phase: &str) {
     let result = json!({
         "phase": phase, "frame": sim.session.binary_frame(),
         "navigation": crate::sim::world::bridge_test_evidence::navigation_snapshot(
-            sim.zone_grid.as_ref(), sim.resolved_terrain.as_ref(), sim.bridge_state.as_ref(), sim.overlay_grid.as_ref(), sim.session.binary_frame(), sim.session.tick(), phase, (49..=59).flat_map(|y| (84..=90).map(move |x| (x,y))),
+            sim.map.zone_grid.as_ref(), sim.map.resolved_terrain.as_ref(), sim.map.bridge_state.as_ref(), sim.map.overlay_grid.as_ref(), sim.session.binary_frame(), sim.session.tick(), phase, (49..=59).flat_map(|y| (84..=90).map(move |x| (x,y))),
         ),
         "entities": sim.entities().values().filter(|e|
             (84..=90).contains(&e.position.rx()) && (49..=59).contains(&e.position.ry())
@@ -32,6 +32,7 @@ fn export(scene: &HeadlessScenario, phase: &str) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_starting_mtnk_attack_publishes_concrete_damage_collapse_and_target_cleanup() {
     if crate::rules::retail_ini_fixture::retail_assets().is_none() {
         return;
@@ -43,7 +44,7 @@ fn retail_starting_mtnk_attack_publishes_concrete_damage_collapse_and_target_cle
 #[ignore = "requires unmodified physical Anytown and retail TEMPERATE assets"]
 fn retail_concrete_damage_repair_and_restore_publish_navigation() {
     let mut scene = loaded();
-    let pristine = scene.sim().resolved_terrain.as_ref().unwrap().clone();
+    let pristine = scene.sim().map.resolved_terrain.as_ref().unwrap().clone();
     let mut saved = Vec::new();
     export(&scene, "loaded");
     for (phase, collapsed) in [("damaged", false), ("collapsed", true)] {
@@ -123,7 +124,7 @@ fn retail_concrete_hut_damage_matches_native_both_huts_and_three_states() {
     ))
     .unwrap();
     let mut scene = loaded();
-    let pristine = scene.sim().resolved_terrain.as_ref().unwrap().clone();
+    let pristine = scene.sim().map.resolved_terrain.as_ref().unwrap().clone();
     let initial = save_scene(&scene, "healthy concrete hut comparison");
     for case in native["cases"].as_array().unwrap() {
         scene.runtime.simulation = restored_retail(&scene, &pristine, &initial);
@@ -176,8 +177,14 @@ fn retail_concrete_hut_damage_matches_native_both_huts_and_three_states() {
         let actual_cells: Vec<_> = (51..=57)
             .flat_map(|y| (86..=88).map(move |x| (x, y)))
             .map(|(x, y)| {
-                let c = sim.resolved_terrain.as_ref().unwrap().cell(x, y).unwrap();
-                let live = sim.overlay_grid.as_ref().unwrap().cell(x, y);
+                let c = sim
+                    .map
+                    .resolved_terrain
+                    .as_ref()
+                    .unwrap()
+                    .cell(x, y)
+                    .unwrap();
+                let live = sim.map.overlay_grid.as_ref().unwrap().cell(x, y);
                 json!({"coord":[x,y],"overlay":live.overlay_id,
                     "land":c.land_type,"level":c.level,"slope":c.slope_type,
                     "zone_type":c.zone_type,"tile":c.final_tile_index,"subtile":c.final_sub_tile,
@@ -273,7 +280,12 @@ fn retail_concrete_collapse_rechecks_an_incoming_drive_head() {
         300
     );
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(87, 54).overlay_id,
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(87, 54)
+            .overlay_id,
         Some(220)
     );
     assert!(
@@ -285,7 +297,8 @@ fn retail_concrete_collapse_rechecks_an_incoming_drive_head() {
         )
     );
     assert_eq!(
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .cell(87, 54)
@@ -294,7 +307,8 @@ fn retail_concrete_collapse_rechecks_an_incoming_drive_head() {
         LandType::Water.as_index()
     );
     assert_eq!(
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .cell(87, 53)
@@ -452,6 +466,7 @@ fn retail_force_fire_collapses_concrete_then_engineer_rebuilds_it() {
         }
         let overlay = scene
             .sim()
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()

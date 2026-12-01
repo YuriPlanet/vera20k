@@ -144,6 +144,7 @@ fn an_unloading_factory_selects_its_door_or_roof_art() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn disk_unload_keeps_roof_art_after_contact_release() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;

@@ -128,8 +128,8 @@ fn meteor_update_compensation_matches_original_flights_on_declared_crop() {
         occupancy: &sim.substrate.occupancy,
         entities: &sim.substrate.entities,
         interner: &sim.interner,
-        terrain: sim.resolved_terrain.as_ref(),
-        overlays: sim.overlay_grid.as_ref(),
+        terrain: sim.map.resolved_terrain.as_ref(),
+        overlays: sim.map.overlay_grid.as_ref(),
         rules: crate::rules::ruleset::RuleSet::empty_for_test(),
     };
     for row in rows {

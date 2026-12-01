@@ -44,6 +44,7 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::burrowing::live_cell_allows_burrowing;
@@ -69,6 +70,7 @@ use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
+use crate::sim::vision::RevealViewers;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
@@ -76,6 +78,7 @@ use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::WorldMap;
 use crate::sim::world::deselect_over_player_shroud;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::map_size_diamond;
@@ -618,9 +621,17 @@ impl Simulation {
             return outcome;
         };
         let frame = self.session.binary_frame();
-        let height = tunnel_height(&self.substrate.entities, self.resolved_terrain.as_ref(), id);
-        let coord_z = tunnel_location(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-            .map_or(0, |location| location.z);
+        let height = tunnel_height(
+            &self.substrate.entities,
+            self.map.resolved_terrain.as_ref(),
+            id,
+        );
+        let coord_z = tunnel_location(
+            &self.substrate.entities,
+            self.map.resolved_terrain.as_ref(),
+            id,
+        )
+        .map_or(0, |location| location.z);
         match state {
             TunnelState::Idle => {}
             TunnelState::PreDigIn => {
@@ -641,10 +652,10 @@ impl Simulation {
                         &mut self.sound_events,
                         &mut self.projectiles,
                         &mut self.waves,
-                        &mut self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        &mut self.overlay_grid,
-                        &mut self.smudge_grid,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
                         &mut self.dirty_cells,
                         &mut self.alpha_shapes,
                         id,
@@ -675,10 +686,10 @@ impl Simulation {
                         &mut self.sound_events,
                         &mut self.projectiles,
                         &mut self.waves,
-                        &mut self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        &mut self.overlay_grid,
-                        &mut self.smudge_grid,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
                         &mut self.dirty_cells,
                         &mut self.alpha_shapes,
                         id,
@@ -698,11 +709,11 @@ impl Simulation {
                 &self.fog,
                 &mut self.lifecycle_test_events,
                 &mut self.houses,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.overlay_grid,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.overlay_grid,
                 &mut self.power_states,
                 &self.trigger_runtime,
                 id,
@@ -711,7 +722,36 @@ impl Simulation {
                 registry,
             ),
             TunnelState::Digging => self.tunnel_digging(id, rules, registry, effects),
-            TunnelState::PreDigOut => self.tunnel_pre_dig_out(id, rules, registry, effects),
+            TunnelState::PreDigOut => tunnel_pre_dig_out(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.houses,
+                &mut self.reveal_viewers,
+                &mut self.map,
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &mut self.alpha_shapes,
+                &self.trigger_runtime,
+                id,
+                rules,
+                registry,
+                effects,
+            ),
             TunnelState::DiggingOut => {
                 if tunnel_runtime(&self.substrate.entities, id)
                     .is_some_and(|runtime| runtime.dig_timer_done(frame))
@@ -743,10 +783,10 @@ impl Simulation {
                             &mut self.substrate.entities,
                             &mut self.substrate.call_follow_ups,
                             &self.terrain_objects,
-                            self.zone_grid.as_ref(),
-                            self.path_grid.as_deref(),
-                            self.resolved_terrain.as_ref(),
-                            self.overlay_grid.as_ref(),
+                            self.map.zone_grid.as_ref(),
+                            self.map.path_grid.as_deref(),
+                            self.map.resolved_terrain.as_ref(),
+                            self.map.overlay_grid.as_ref(),
                             self.session.binary_frame(),
                             id,
                         );
@@ -769,14 +809,14 @@ impl Simulation {
             &self.session,
             &self.fog,
             &mut self.lifecycle_outputs,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
             |_, session, _, _, _, owner| house_is_human_player(session, &self.houses, owner),
         );
         tunnel_damage_smoke(
             &mut self.substrate,
             &self.interner,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
             rules,
         );
@@ -990,9 +1030,11 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(location) =
-            tunnel_location(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-        else {
+        let Some(location) = tunnel_location(
+            &self.substrate.entities,
+            self.map.resolved_terrain.as_ref(),
+            id,
+        ) else {
             return;
         };
         let destination = tunnel_runtime(&self.substrate.entities, id)
@@ -1008,11 +1050,11 @@ impl Simulation {
                 &self.fog,
                 &mut self.lifecycle_test_events,
                 &mut self.houses,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.overlay_grid,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.overlay_grid,
                 &mut self.power_states,
                 &self.trigger_runtime,
                 id,
@@ -1042,8 +1084,8 @@ impl Simulation {
             &self.house_alliances,
             &self.team_script_vm,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             id,
             (cell.0 as i16, cell.1 as i16),
@@ -1059,13 +1101,16 @@ impl Simulation {
         let in_playfield = crate::sim::cell_rect::cell_is_in_playfield_leptons(
             (location.x, location.y, location.z),
             self.playfield_bounds(),
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         if blocked && in_playfield {
             // 0x0072966F..0x007297AC: Normal over the seed's zone, then
             // Subterannean over any zone.
-            let seed =
-                tunnel_owner_cell(&self.substrate.entities, self.resolved_terrain.as_ref(), id);
+            let seed = tunnel_owner_cell(
+                &self.substrate.entities,
+                self.map.resolved_terrain.as_ref(),
+                id,
+            );
             let found = tunnel_nearby_cell(
                 self.playfield_bounds(),
                 self.playfield_size_height(),
@@ -1073,10 +1118,10 @@ impl Simulation {
                 &self.substrate.raw_cell_occupation,
                 &self.substrate.entities,
                 &self.terrain_objects,
-                self.zone_grid.as_ref(),
-                self.path_grid.as_deref(),
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                self.map.path_grid.as_deref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 self.session.binary_frame(),
                 seed,
                 crate::rules::locomotor_type::MovementZone::Normal,
@@ -1090,10 +1135,10 @@ impl Simulation {
                     &self.substrate.raw_cell_occupation,
                     &self.substrate.entities,
                     &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    self.map.path_grid.as_deref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     self.session.binary_frame(),
                     seed,
                     crate::rules::locomotor_type::MovementZone::Subterranean,
@@ -1116,11 +1161,11 @@ impl Simulation {
                 &mut self.substrate,
                 &self.interner,
                 &mut self.lifecycle_test_events,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.overlay_grid,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.overlay_grid,
                 self.session.binary_frame(),
                 id,
                 DriveCoord {
@@ -1132,8 +1177,11 @@ impl Simulation {
                 registry,
             );
         } else {
-            if tunnel_height(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-                > TUNNEL_SURFACE_EFFECT_HEIGHT
+            if tunnel_height(
+                &self.substrate.entities,
+                self.map.resolved_terrain.as_ref(),
+                id,
+            ) > TUNNEL_SURFACE_EFFECT_HEIGHT
             {
                 tunnel_dig_effects(
                     self.object_placement_scope_depth(),
@@ -1149,10 +1197,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     id,
@@ -1170,11 +1218,11 @@ impl Simulation {
                 &self.fog,
                 &mut self.lifecycle_test_events,
                 &mut self.houses,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.overlay_grid,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.overlay_grid,
                 &mut self.power_states,
                 &self.trigger_runtime,
                 id,
@@ -1191,11 +1239,11 @@ impl Simulation {
             &self.fog,
             &mut self.lifecycle_test_events,
             &mut self.houses,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
             &mut self.power_states,
             &self.trigger_runtime,
             id,
@@ -1204,129 +1252,140 @@ impl Simulation {
             registry,
         );
     }
+}
 
-    /// ProcessPreDigOut (`0x007298F0`): below the ground, rise by the
-    /// vertical step, at most to it, with the dig-out effects as the height
-    /// passes -50; at the ground, See, start the dig-out timer of `64 / ROT`
-    /// frames, stop (SetSpeedFraction 0.0) and enter DiggingOut.
-    fn tunnel_pre_dig_out(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(location) =
-            tunnel_location(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-        else {
-            return;
-        };
-        let ground = tunnel_ground_z(self.resolved_terrain.as_ref(), location);
-        if location.z < ground {
-            let before =
-                tunnel_height(&self.substrate.entities, self.resolved_terrain.as_ref(), id);
-            let step = tunnel_movement::vertical_step(
-                tunnel_current_speed(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.houses,
-                    id,
-                    rules,
-                ),
-                rules.general.tunnel_speed,
-            );
-            let z = location.z.wrapping_add(step).min(ground);
-            tunnel_set_location(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.houses,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.overlay_grid,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                id,
-                DriveCoord { z, ..location },
-                rules,
-                registry,
-            );
-            if before < TUNNEL_SURFACE_EFFECT_HEIGHT + 1
-                && tunnel_height(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-                    > TUNNEL_SURFACE_EFFECT_HEIGHT
-            {
-                tunnel_dig_effects(
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &mut self.terrain_objects,
-                    &self.ore_growth_config,
-                    &mut self.ore_growth_state,
-                    &self.session,
-                    &mut self.scenario_rng,
-                    &mut self.native_unique_ids,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
-                    &mut self.dirty_cells,
-                    &mut self.alpha_shapes,
-                    id,
-                    DigEffects::DIG_OUT,
-                    rules,
-                );
-            }
-            return;
-        }
-        // 0x00729A3D..0x00729A8F.
-        let context = UninitContext::new(rules).with_effects(effects);
-        reveal_uncached_object_sight(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &mut self.substrate.discovery_follow_ups,
-            &self.interner,
-            &self.session,
-            &mut self.fog,
-            &self.house_alliances,
-            &mut self.houses,
-            &mut self.reveal_viewers,
-            &self.path_grid,
-            &self.resolved_terrain,
-            &mut self.dirty_cells,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            false,
-            false,
-            None,
-            context,
+/// ProcessPreDigOut (`0x007298F0`): below the ground, rise by the
+/// vertical step, at most to it, with the dig-out effects as the height
+/// passes -50; at the ground, See, start the dig-out timer of `64 / ROT`
+/// frames, stop (SetSpeedFraction 0.0) and enter DiggingOut.
+fn tunnel_pre_dig_out(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut Houses,
+    reveal_viewers: &mut RevealViewers,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+) {
+    let Some(location) = tunnel_location(&substrate.entities, map.resolved_terrain.as_ref(), id)
+    else {
+        return;
+    };
+    let ground = tunnel_ground_z(map.resolved_terrain.as_ref(), location);
+    if location.z < ground {
+        let before = tunnel_height(&substrate.entities, map.resolved_terrain.as_ref(), id);
+        let step = tunnel_movement::vertical_step(
+            tunnel_current_speed(&substrate.entities, &*interner, &*houses, id, rules),
+            rules.general.tunnel_speed,
         );
-        let frame = self.session.binary_frame();
-        let frames = tunnel_movement::dig_out_frames(tunnel_rot(
-            &self.substrate.entities,
-            &self.interner,
+        let z = location.z.wrapping_add(step).min(ground);
+        tunnel_set_location(
+            playfield_bounds,
+            object_placement_scope_depth,
+            &mut *substrate,
+            &*interner,
+            session,
+            &*fog,
+            &mut *lifecycle_test_events,
+            &mut *houses,
+            &mut map.zone_grid,
+            &mut map.path_grid,
+            &map.structure_navigation_cells,
+            &mut map.resolved_terrain,
+            &mut map.overlay_grid,
+            &mut *power_states,
+            triggers,
             id,
+            DriveCoord { z, ..location },
             rules,
-        ));
-        if let Some(runtime) = tunnel_runtime_mut(&mut self.substrate.entities, id) {
-            runtime.start_dig_timer(frame, frames);
+            registry,
+        );
+        if before < TUNNEL_SURFACE_EFFECT_HEIGHT + 1
+            && tunnel_height(&substrate.entities, map.resolved_terrain.as_ref(), id)
+                > TUNNEL_SURFACE_EFFECT_HEIGHT
+        {
+            tunnel_dig_effects(
+                object_placement_scope_depth,
+                &mut *substrate,
+                &mut *interner,
+                &mut *terrain_objects,
+                ore_growth_config,
+                &mut *ore_growth_state,
+                session,
+                &mut *rng,
+                &mut *native_unique_ids_slot,
+                &mut *lifecycle_test_events,
+                &mut *sounds,
+                &mut *projectiles,
+                &mut *waves,
+                &mut map.resolved_terrain,
+                &map.shared_cell_dummy,
+                &mut map.overlay_grid,
+                &mut map.smudge_grid,
+                &mut *dirty_cells,
+                &mut *alpha_shapes,
+                id,
+                DigEffects::DIG_OUT,
+                rules,
+            );
         }
-        tunnel_set_speed_fraction(&mut self.substrate.entities, id, false);
-        tunnel_set_state(&mut self.substrate.entities, id, TunnelState::DiggingOut);
+        return;
     }
+    // 0x00729A3D..0x00729A8F.
+    let context = UninitContext::new(rules).with_effects(effects);
+    reveal_uncached_object_sight(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        &substrate.occupancy,
+        &mut substrate.entities,
+        &mut substrate.discovery_follow_ups,
+        &*interner,
+        session,
+        &mut *fog,
+        alliances,
+        &mut *houses,
+        &mut *reveal_viewers,
+        &map.path_grid,
+        &map.resolved_terrain,
+        &mut *dirty_cells,
+        &mut *power_states,
+        triggers,
+        id,
+        false,
+        false,
+        None,
+        context,
+    );
+    let frame = session.binary_frame();
+    let frames =
+        tunnel_movement::dig_out_frames(tunnel_rot(&substrate.entities, &*interner, id, rules));
+    if let Some(runtime) = tunnel_runtime_mut(&mut substrate.entities, id) {
+        runtime.start_dig_timer(frame, frames);
+    }
+    tunnel_set_speed_fraction(&mut substrate.entities, id, false);
+    tunnel_set_state(&mut substrate.entities, id, TunnelState::DiggingOut);
 }
 
 /// The burrow test at the Cell `cell` names, on the map's canonical cells.

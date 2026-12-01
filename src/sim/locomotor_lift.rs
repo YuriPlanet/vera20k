@@ -77,6 +77,7 @@ use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::production::unit_in_contact_war_factory;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::world::begin_living_ship_sinking;
 use crate::sim::world::cell_objects;
 use crate::sim::world::next_cell_object;
@@ -355,7 +356,7 @@ impl Simulation {
         let admitted = victim.category().is_foot()
             && crate::sim::world::entity_layer(
                 victim,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 Some((rules, &self.interner)),
             ) == crate::sim::world::display_layers::DisplayLayer::GROUND
             && !crate::sim::superweapon::invulnerability::is_invulnerable(
@@ -466,7 +467,7 @@ impl Simulation {
                     &mut self.substrate.entities,
                     &self.interner,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     target,
                     rules,
@@ -488,11 +489,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.trigger_runtime,
                     target,
@@ -510,7 +511,7 @@ impl Simulation {
                     &mut self.substrate.entities,
                     &self.interner,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     target,
                     MissionId::from_known(MissionType::Stop),
@@ -524,8 +525,8 @@ impl Simulation {
         locomotor_mark_all_occupation_bits(
             &mut self.substrate,
             &mut self.lifecycle_test_events,
-            &self.path_grid,
-            &self.resolved_terrain,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
             target,
             false,
             rules.ares_form(),
@@ -534,10 +535,10 @@ impl Simulation {
             self.playfield_bounds(),
             self.playfield_size_height(),
             &mut self.substrate,
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             target,
             -1,
             DriveCoord { x: 0, y: 0, z: 0 },
@@ -548,12 +549,12 @@ impl Simulation {
         if let Some(entity) = self.substrate.entities.get(target) {
             let coords = crate::sim::movement::ground_pose::object_get_coords(
                 entity,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
             );
             Self::object_raw_receiver_at(
                 &mut self.substrate,
-                &self.path_grid,
-                &self.resolved_terrain,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
                 target,
                 coords,
                 false,
@@ -564,6 +565,7 @@ impl Simulation {
             entity.foot_occupation_enabled.resume();
         }
         self.reset_orders_to_guard(target, rules, effects);
+        self.apply_call_follow_ups(rules, effects);
         if matches!(
             kind,
             LocomotorKind::Fly | LocomotorKind::Rocket | LocomotorKind::Hover
@@ -631,7 +633,18 @@ impl Simulation {
             &mut self.lifecycle_outputs,
             target,
         );
-        self.leave_team(target, false, rules, effects);
+        leave_team(
+            self.object_placement_scope_depth(),
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.session,
+            &mut self.team_script_vm,
+            &self.houses,
+            &mut self.trigger_runtime,
+            target,
+            false,
+        );
+        self.apply_call_follow_ups(rules, effects);
         let Some(entity) = self.substrate.entities.get_mut(target) else {
             return;
         };
@@ -650,7 +663,7 @@ impl Simulation {
                 &self.houses,
                 &self.ares_tunnels,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 self.session.binary_frame(),
                 &mut self.lifecycle_test_events,
                 target,
@@ -663,7 +676,7 @@ impl Simulation {
             &mut self.substrate.entities,
             &self.interner,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             target,
             MissionId::from_known(MissionType::Guard),
@@ -682,7 +695,7 @@ impl Simulation {
                 &mut self.substrate.entities,
                 &self.interner,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 self.session.binary_frame(),
                 target,
                 MissionId::from_known(MissionType::Hunt),
@@ -735,7 +748,7 @@ impl Simulation {
             return;
         };
         let firer_house = firer_entity.owner();
-        let terrain = self.resolved_terrain.as_ref();
+        let terrain = self.map.resolved_terrain.as_ref();
         let held_height = self.substrate.entities.get(held).and_then(|entity| {
             entity
                 .category()
@@ -772,11 +785,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.ares_tunnels,
                     &self.trigger_runtime,
@@ -802,11 +815,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.ares_tunnels,
                     &self.trigger_runtime,
@@ -833,11 +846,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.ares_tunnels,
                     &self.trigger_runtime,
@@ -1004,7 +1017,7 @@ impl Simulation {
         };
         let coords = crate::sim::movement::ground_pose::object_get_coords(
             entity,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         // A cell off the map is the dummy cell, which lists nothing.
         let (Ok(rx), Ok(ry)) = (u16::try_from(coords.x / 256), u16::try_from(coords.y / 256))
@@ -1025,7 +1038,7 @@ impl Simulation {
                 &self.substrate.occupancy,
                 &self.substrate.entities,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 CellObjectMember::Entity(id),
             );
         }
@@ -1080,7 +1093,7 @@ impl Simulation {
                 &self.substrate.occupancy,
                 &self.substrate.entities,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 member,
             );
             let Some(owner) = self.substrate.entities.get(id) else {
@@ -1089,7 +1102,7 @@ impl Simulation {
             // `0x0054CCDE..0x0054CD14`: at the crashing jumpjet's Location.
             let location = crate::sim::movement::ground_pose::object_location(
                 owner,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
             );
             if let Some(entity) = self.substrate.entities.get(victim) {
                 crate::sim::movement::bump_crush::emit_crush_kill_sounds_at(

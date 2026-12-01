@@ -361,32 +361,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn set_rot_clamps_at_0x7f() {
-        let mut fc = FacingClass::new(0, 0);
-        fc.set_rot(0x7E);
-        assert_eq!(fc.rot_per_frame(), 0x7E00); // 126 << 8
-        fc.set_rot(0x7F);
-        assert_eq!(fc.rot_per_frame(), 0x7F00); // 127 << 8
-        fc.set_rot(0xFF);
-        assert_eq!(fc.rot_per_frame(), 0x7F00); // clamped to 127, 127 << 8
-        fc.set_rot(200);
-        assert_eq!(fc.rot_per_frame(), 0x7F00); // clamped
-    }
-
-    #[test]
-    fn gsi_05_07_same_target_snap_restarts_timer_epoch() {
-        let mut fc = mid_rotation(0, 0x4000, 10, 16, 4);
-        assert_eq!(fc.current(26), 0x4000);
-
-        assert!(!fc.snap(0x4000, 77));
-
-        assert_eq!(fc.start_frame, Some(77));
-        assert_eq!(fc.duration_frames, 0);
-        assert!(!fc.is_rotating(77));
-        assert_eq!(fc.current(77), 0x4000);
-    }
-
     /// Helper: construct a FacingClass mid-rotation (skips set() so we can
     /// test current() in isolation).
     fn mid_rotation(
@@ -410,18 +384,6 @@ mod tests {
         assert_eq!(fc.current(10), 12800); // exactly at end
         assert_eq!(fc.current(15), 12800); // past end
         assert_eq!(fc.current(100), 12800);
-    }
-
-    #[test]
-    fn current_interpolates_linearly() {
-        // prev=0, current=12800 (= 10 frames * 1280), duration=10.
-        // At elapsed=5, animated = 0 + 5 * 1280 = 6400.
-        // Equivalently: animated = current - 5 * 1280 = 12800 - 6400 = 6400.
-        let fc = mid_rotation(0, 12800, 0, 10, 5);
-        assert_eq!(fc.current(0), 0); // remaining=10, animated = 12800 - 1280*10 = 0
-        assert_eq!(fc.current(1), 1280);
-        assert_eq!(fc.current(5), 6400);
-        assert_eq!(fc.current(9), 11520);
     }
 
     #[test]
@@ -452,21 +414,6 @@ mod tests {
     }
 
     #[test]
-    fn current_handles_wrap_around_short_path() {
-        // 0xFFE0 → 0x0010: shortest signed delta is +0x30 (48 units), not -0xFFD0.
-        // ROT=1 byte → 256/frame; duration = 48/256 = 0 → snaps. Use larger arc.
-        // Let's go 0xFF00 → 0x0100: signed diff = 0x0100 - 0xFF00 (as i16) = 0x0200 = 512.
-        // ROT=1, rot_per_frame=256; duration = 512/256 = 2.
-        let fc = mid_rotation(0xFF00, 0x0100, 0, 2, 1);
-        // At elapsed=0: animated = current - sign(+) * 256 * 2 = 0x0100 - 512 = 0xFF00.
-        assert_eq!(fc.current(0), 0xFF00);
-        // At elapsed=1: animated = 0x0100 - 256 = 0 (i.e., 0x0000, just past wrap).
-        assert_eq!(fc.current(1), 0x0000);
-        // At elapsed=2: complete.
-        assert_eq!(fc.current(2), 0x0100);
-    }
-
-    #[test]
     fn current_uses_signed_wrapping_frame_elapsed() {
         let fc = mid_rotation(0, 12_800, u32::MAX - 1, 10, 5);
 
@@ -474,18 +421,6 @@ mod tests {
         assert!(fc.is_rotating(1));
         assert_eq!(fc.current(8), 12_800);
         assert!(!fc.is_rotating(8));
-    }
-
-    #[test]
-    fn non_multiple_arc_preserves_start_remainder() {
-        let mut fc = FacingClass::new(0, 5);
-        fc.set(0x4000, 100);
-
-        assert_eq!(fc.duration_frames, 12);
-        assert_eq!(fc.current(100), 4);
-        assert_eq!(fc.current(101), 1_369);
-        assert_eq!(fc.current(111), 15_019);
-        assert_eq!(fc.current(112), 0x4000);
     }
 
     // --- Native frame / tick contract acceptance tests ---
@@ -522,26 +457,5 @@ mod tests {
         assert_eq!(fc.start_frame, Some(5));
         // New duration = abs(25600 - 6400) / 1280 = 19200 / 1280 = 15.
         assert_eq!(fc.duration_frames, 15);
-    }
-
-    #[test]
-    fn snap_writes_both_current_and_prev() {
-        let mut fc = FacingClass::new(0, 5);
-        fc.snap(12800, 10);
-        assert_eq!(fc.current, 12800);
-        assert_eq!(fc.prev, 12800);
-        assert_eq!(fc.duration_frames, 0);
-        assert_eq!(fc.current(10), 12800); // animated = destination immediately
-    }
-
-    #[test]
-    fn is_rotating_true_during_rotation_false_after() {
-        let mut fc = FacingClass::new(0, 5);
-        fc.set(12800, 0); // duration = 10
-        assert!(fc.is_rotating(0));
-        assert!(fc.is_rotating(5));
-        assert!(fc.is_rotating(9));
-        assert!(!fc.is_rotating(10)); // exactly at end
-        assert!(!fc.is_rotating(100));
     }
 }

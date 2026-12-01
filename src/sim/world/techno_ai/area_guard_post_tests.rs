@@ -262,7 +262,7 @@ fn an_empty_harrier_given_move_then_guard_uses_enter_cadence_after_idle() {
         .ammo_mut()
         .unwrap()
         .set_current_for_test(0);
-    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     for _ in 0..30 {
         sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
         if sim
@@ -287,7 +287,7 @@ fn an_empty_harrier_given_move_then_guard_uses_enter_cadence_after_idle() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         aircraft,
         &rules
@@ -323,14 +323,17 @@ fn an_empty_harrier_given_move_then_guard_uses_enter_cadence_after_idle() {
         sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
         let entity = sim.substrate.entities.get(aircraft).unwrap();
         if entity.mission.current().known() == Some(MissionType::Move)
-            && current_fly_height(entity, sim.resolved_terrain.as_ref()) > 0
+            && current_fly_height(entity, sim.map.resolved_terrain.as_ref()) > 0
         {
             break;
         }
     }
     let entity = sim.substrate.entities.get(aircraft).unwrap();
     assert_eq!(entity.mission.current().known(), Some(MissionType::Move));
-    assert!((1..1500).contains(&current_fly_height(entity, sim.resolved_terrain.as_ref())));
+    assert!((1..1500).contains(&current_fly_height(
+        entity,
+        sim.map.resolved_terrain.as_ref()
+    )));
     let guard = area_guard_key_command(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
@@ -341,8 +344,8 @@ fn an_empty_harrier_given_move_then_guard_uses_enter_cadence_after_idle() {
         &sim.terrain_objects,
         &sim.session,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         aircraft,
         &rules,
     )
@@ -454,6 +457,7 @@ fn an_area_guard_without_a_post_skips_the_idle_action() {
 /// arm (`0x004D5716..0x004D57E4`), which clears the Target and the
 /// destination: the rifleman stands ready to idle, and does not.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_area_guard_that_approached_its_target_skips_the_idle_action() {
     let Some(patched) = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(
         &IniFile::from_str("[E1]\nCanApproachTarget=no\n"),

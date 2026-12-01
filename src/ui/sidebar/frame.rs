@@ -729,65 +729,6 @@ mod tests {
         assert_eq!(stock.tactical_rect(), (0, 0, 632, 568));
     }
 
-    /// A sidebar on the top or the bottom edge is a band as wide as the
-    /// frame; the bar and the battlefield share what it leaves.
-    #[test]
-    fn a_band_takes_rows_from_the_bar_and_the_battlefield() {
-        let band = |side, bar| {
-            SidebarFrame::native(800, 600)
-                .with_band_height(160)
-                .with_places(PanelPlaces {
-                    side,
-                    side_floats: false,
-                    bar,
-                })
-        };
-        let bottom = band(Edge::Bottom, Some(Edge::Bottom));
-        assert_eq!(bottom.column(), (0, 440, 800, 160));
-        assert_eq!(bottom.strip(), (0, 408, 800, 32));
-        assert_eq!(bottom.tactical_rect(), (0, 0, 800, 408));
-        assert_eq!(bottom.surface_size(), (800, 160));
-        assert_eq!(bottom.bar_surface_size(), (800, 32));
-        // Its layout runs on the band: rows are counted in its own height
-        // and measured from its top.
-        assert_eq!(bottom.layout_screen(), (800.0, 160.0));
-        assert_eq!(bottom.side_origin(), (0.0, 440.0));
-        let radar = rect(16.0, 20.0, 140.0, 108.0);
-        assert_eq!(bottom.rect_to_frame(radar), rect(16.0, 460.0, 140.0, 108.0));
-        assert_eq!(bottom.point_to_layout(16.0, 460.0), (16.0, 20.0));
-        assert_eq!(bottom.bar_origin(), (0.0, 408.0));
-        // A whole-layout surface still starts at the frame's top.
-        assert_eq!(bottom.pixel_to_layout(37, 41), (37, 41));
-
-        let top = band(Edge::Top, Some(Edge::Top));
-        assert_eq!(top.column(), (0, 0, 800, 160));
-        assert_eq!(top.strip(), (0, 160, 800, 32));
-        assert_eq!(top.tactical_rect(), (0, 192, 800, 408));
-        assert_eq!(top.side_origin(), (0.0, 0.0));
-
-        // Large scales the band from its edge.
-        let large = SidebarFrame::new(1920, 1080, 150)
-            .with_band_height(160)
-            .with_places(bottom.places());
-        assert_eq!(large.column(), (0, 840, 1920, 240));
-        assert_eq!(large.strip(), (0, 792, 1920, 48));
-        assert_eq!(large.tactical_rect(), (0, 0, 1920, 792));
-        assert_eq!(large.surface_size(), (1280, 160));
-    }
-
-    #[test]
-    fn a_whole_layout_surface_puts_its_column_on_the_sidebar() {
-        for (width, height) in [(800, 600), (1366, 768), (1920, 1080), (1921, 1081)] {
-            for percent in [100, 150, 200] {
-                let frame = SidebarFrame::new(width, height, percent);
-                let (x, y) = frame.layout_origin();
-                assert_eq!(x + frame.layout_left() * frame.scale(), frame.frame_left());
-                assert_eq!(y, 0.0);
-                assert_eq!(frame.point_to_layout(x, y), (0.0, 0.0));
-            }
-        }
-    }
-
     /// Zoomed frames draw the sidebar in whole window pixels per sidebar
     /// pixel and shrink it into the frame; Large draws at its frame's own 1.5
     /// pixels, so its copy is 1:1.

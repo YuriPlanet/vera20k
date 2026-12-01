@@ -632,36 +632,43 @@ impl Simulation {
         }
         self.add_passenger_voiced(carrier, &[(passenger, size)], voices, context)
     }
+}
 
-    /// Transporter and SetInOpenTransport710470 belong to the arrival
-    /// caller, outside AddPassenger. Infantry51A45E..51A46E runs them before
-    /// the class call; Unit73A740..73A768 runs them afterwards.
-    fn mark_boarded_transport_passenger(
-        &mut self,
-        passenger: u64,
-        carrier: u64,
-        open_topped: bool,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        if let Some(passenger) = self.substrate.entities.get_mut(passenger) {
-            passenger.passenger_role_mut().board_carrier(CarrierLink {
-                transport_id: carrier,
-                open_topped,
-            });
-        }
-        if open_topped {
-            enter_open_topped(&mut self.substrate.call_follow_ups, passenger);
-            self.apply_call_follow_ups(rules, effects);
-            debug_assert!(
-                self.substrate
-                    .entities
-                    .get(passenger)
-                    .is_some_and(|rider| rider.seldom.in_logic_vector.is_member()),
-                "accepted open-topped passenger remains active"
-            );
-        }
+/// Transporter and SetInOpenTransport710470 belong to the arrival caller,
+/// outside AddPassenger. Infantry51A45E..51A46E runs them before the class
+/// call; Unit73A740..73A768 runs them afterwards. SetInOpenTransport is left
+/// for the world caller.
+fn mark_boarded_transport_passenger(
+    substrate: &mut ObjectSubstrate,
+    passenger: u64,
+    carrier: u64,
+    open_topped: bool,
+) {
+    if let Some(entity) = substrate.entities.get_mut(passenger) {
+        entity.passenger_role_mut().board_carrier(CarrierLink {
+            transport_id: carrier,
+            open_topped,
+        });
     }
+    if open_topped {
+        enter_open_topped(&mut substrate.call_follow_ups, passenger);
+    }
+}
+
+/// An accepted open-topped rider stays in the logic vector once its
+/// SetInOpenTransport has applied.
+fn debug_assert_rider_active(
+    entities: &crate::sim::entity_store::EntityStore,
+    pax_id: u64,
+    open_topped: bool,
+) {
+    debug_assert!(
+        !open_topped
+            || entities
+                .get(pax_id)
+                .is_some_and(|rider| rider.seldom.in_logic_vector.is_member()),
+        "accepted open-topped passenger remains active"
+    );
 }
 
 /// TechnoClass::SetInOpenTransport (`0x00710470`, Ares' EnteredOpenTopped)
@@ -1057,7 +1064,7 @@ impl Simulation {
             &self.type_tech_levels,
             &self.house_alliances,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &self.ares_tunnels,
             rules,
             passenger_id,
@@ -1162,7 +1169,7 @@ impl Simulation {
             &self.type_tech_levels,
             &self.house_alliances,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         )
     }
 }
@@ -1480,7 +1487,7 @@ pub(crate) fn board_passenger(
                     sound_id,
                     crate::sim::movement::ground_pose::object_get_coords(
                         passenger,
-                        sim.resolved_terrain.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
                     ),
                 )
             })
@@ -1530,7 +1537,7 @@ pub(crate) fn board_passenger(
                 &sim.houses,
                 &sim.ares_tunnels,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 &mut sim.lifecycle_test_events,
                 pax_id,
@@ -1572,13 +1579,9 @@ pub(crate) fn board_passenger(
         .get(pax_id)
         .and_then(|pax| pax.passenger_role().transporter());
     if arm == BoardingArm::InfantryTransport {
-        sim.mark_boarded_transport_passenger(
-            pax_id,
-            carrier_id,
-            open_topped,
-            rules,
-            context.effects(),
-        );
+        mark_boarded_transport_passenger(&mut sim.substrate, pax_id, carrier_id, open_topped);
+        sim.apply_call_follow_ups(rules, context.effects());
+        debug_assert_rider_active(&sim.substrate.entities, pax_id, open_topped);
     }
     let boarded = if arm.building() {
         // A building's cargo shares VERA's carrier relation; Transporter
@@ -1639,7 +1642,9 @@ pub(crate) fn board_passenger(
         ));
     }
     if arm == BoardingArm::UnitTransport {
-        sim.mark_boarded_transport_passenger(pax_id, carrier_id, open_topped, rules, effects);
+        mark_boarded_transport_passenger(&mut sim.substrate, pax_id, carrier_id, open_topped);
+        sim.apply_call_follow_ups(rules, effects);
+        debug_assert_rider_active(&sim.substrate.entities, pax_id, open_topped);
         sim.open_topped_passengers_take_target(pax_id, None, rules, effects);
     }
     true
@@ -1678,9 +1683,11 @@ pub fn add_garrison_occupant(
         return Ok(false);
     };
     let owner = pax.owner();
-    let world =
-        crate::sim::movement::ground_pose::object_get_coords(pax, sim.resolved_terrain.as_ref())
-            .into();
+    let world = crate::sim::movement::ground_pose::object_get_coords(
+        pax,
+        sim.map.resolved_terrain.as_ref(),
+    )
+    .into();
     let Some(object) = sim.object_type(pax.type_ref(), rules) else {
         return Ok(false);
     };
@@ -1729,7 +1736,7 @@ pub fn add_garrison_occupant(
         &sim.interner,
         &sim.house_alliances,
         &mut sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         building_id,
         rules,
         None,
@@ -2202,10 +2209,10 @@ pub(crate) fn reconcile_civilian_garrison_owner_for_building(
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.expiry_listeners,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &sim.power_states,
             &mut sim.alpha_shapes,
@@ -2253,10 +2260,10 @@ pub(crate) fn reconcile_civilian_garrison_owner_for_building(
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.expiry_listeners,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &sim.power_states,
             &mut sim.alpha_shapes,
@@ -2443,7 +2450,7 @@ ConditionYellow=50%
             sim.reveal_entity_with_rules(stable_id, rules),
             RevealOutcome::Revealed { .. }
         ));
-        if sim.resolved_terrain.is_some() {
+        if sim.map.resolved_terrain.is_some() {
             assert!(
                 sim.substrate
                     .entities
@@ -2503,7 +2510,7 @@ ConditionYellow=50%
             }),
             0,
         );
-        if sim.resolved_terrain.is_some() {
+        if sim.map.resolved_terrain.is_some() {
             assert!(
                 sim.substrate
                     .entities

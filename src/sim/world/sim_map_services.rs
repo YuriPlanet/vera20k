@@ -25,7 +25,6 @@ use super::Simulation;
 use super::UninitContext;
 use super::building_working_sound;
 use super::dispatch_smudge_inline;
-use super::lifecycle;
 use super::turret_rotate_sound;
 use crate::sim::anim_class::AnimStore;
 use crate::sim::anim_class::anim_absolute_coord;
@@ -40,18 +39,30 @@ use crate::sim::light_sources::publish_global_lighting;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::ore_growth::tick_native_growth_driver;
+use crate::sim::ore_growth::tick_native_spread_driver;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::superweapon::lightning_storm::LightningStorm;
 use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::vision::RevealViewers;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::DiscoveryFollowUps;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameContinuation;
+use crate::sim::world::LoadObjectLifecycle;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::StableIdCursor;
+use crate::sim::world::WorldMap;
 use crate::sim::world::building_working_sound::working_sound_owner_coord;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::lifecycle::update_techno_discovery_from_shroud;
 use crate::sim::world::shroud_refresh::human_player_client_set;
@@ -77,43 +88,62 @@ impl Simulation {
             dirty_cells.mark_cell(cell);
         }
     }
+}
 
-    /// Commit an AnimClass smudge at its producer boundary, using the live
-    /// world map, resource, occupation and dirty-state authorities.
-    pub(crate) fn commit_smudge_request_inline(
-        &mut self,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        request: crate::sim::combat::SmudgeSpawnRequest,
+/// Commit an AnimClass smudge at its producer boundary, using the live
+/// world map, resource, occupation and dirty-state authorities.
+pub(crate) fn commit_smudge_request_inline(
+    object_placement_scope_depth: u32,
+    next_stable_object_id: &mut StableIdCursor,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    terrain_objects: &TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    binary_frame: u32,
+    rules: &RuleSet,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    request: crate::sim::combat::SmudgeSpawnRequest,
+) {
+    if let Some(id) = place_smudge_request(
+        object_placement_scope_depth,
+        &mut *next_stable_object_id,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        ore_growth_config,
+        &mut *ore_growth_state,
+        &mut *rng,
+        &mut *native_unique_ids_slot,
+        &mut *resolved_terrain,
+        &mut *overlay_grid,
+        &mut *smudge_grid_slot,
+        &mut *dirty_cells,
+        binary_frame,
+        rules,
+        overlay_registry,
+        request,
     ) {
-        if let Some(id) = place_smudge_request(
-            self.object_placement_scope_depth(),
-            &mut self.substrate.next_stable_object_id,
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.terrain_objects,
-            &self.ore_growth_config,
-            &mut self.ore_growth_state,
-            &mut self.scenario_rng,
-            &mut self.native_unique_ids,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
-            &mut self.dirty_cells,
-            self.session.binary_frame(),
-            rules,
-            overlay_registry,
-            request,
-        ) {
-            // Full SmudgeCtor6B4A50 retires after its Mark/Place, before the
-            // producer can make another RNG draw or construct the next object.
-            self.uninit_with_context(id, lifecycle::UninitContext::new(rules));
-        }
+        // Full SmudgeCtor6B4A50 retires after its Mark/Place, before the
+        // producer can make another RNG draw or construct the next object:
+        // its world caller applies the UnInit when this returns.
+        call_follow_ups.push(super::CallFollowUp::Teardown(super::Teardown::UnInit {
+            id,
+            effects: false,
+        }));
     }
 }
 
-/// The Mark and Place of [`Self::commit_smudge_request_inline`], and the
+/// The Mark and Place of [`commit_smudge_request_inline`], and the
 /// smudge object it constructed, for its producer to retire.
 pub(crate) fn place_smudge_request(
     object_placement_scope_depth: u32,
@@ -322,7 +352,7 @@ impl Simulation {
         looping_sound_owner_coord(
             &self.substrate.entities,
             &self.substrate.anims,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
         )
     }
@@ -486,77 +516,138 @@ pub(crate) fn tick_scenario_lighting_transition(
     }
 }
 
-impl Simulation {
-    pub(super) fn tick_ore_growth_rungs(
-        &mut self,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    ) -> Result<(), FrameAdvanceError> {
-        let native_growth_ready = !rules.tiberium_types.is_empty()
-            && self.ore_growth_state.native_tiberium_state().classes.len()
-                == rules.tiberium_types.len()
-            && self.overlay_grid.is_some();
-        if native_growth_ready && let Some(registry) = overlay_registry {
-            let dirty_start = self
-                .overlay_grid
-                .as_ref()
-                .unwrap()
-                .pending_dirty_cells()
-                .len();
-            self.tick_native_growth_driver(rules, registry)
-                .map_err(|error| {
-                    FrameAdvanceError::new(
-                        self.session.tick(),
-                        self.session.binary_frame(),
-                        0,
-                        error.to_string(),
-                    )
-                })?;
-            self.tick_native_spread_driver(rules, registry)
-                .map_err(|error| {
-                    FrameAdvanceError::new(
-                        self.session.tick(),
-                        self.session.binary_frame(),
-                        0,
-                        error.to_string(),
-                    )
-                })?;
-            // Preserve the existing ordinary-ore Recalc batch. Structural and
-            // CellAnim Mark paths have already completed synchronously. The
-            // tail is walked by index: a deferred Recalc writes the cell's
-            // terrain and navigation receipts, never this dirty list.
-            if let (Some(grid), Some(terrain)) =
-                (self.overlay_grid.as_mut(), self.resolved_terrain.as_mut())
-            {
-                for index in dirty_start..grid.pending_dirty_cells().len() {
-                    let cell = grid.pending_dirty_cells()[index];
-                    recalculate_tiberium_cell(grid, terrain, registry, cell);
-                }
+pub(super) fn tick_ore_growth_rungs(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) -> Result<(), FrameAdvanceError> {
+    let native_growth_ready = !rules.tiberium_types.is_empty()
+        && ore_growth_state.native_tiberium_state().classes.len() == rules.tiberium_types.len()
+        && map.overlay_grid.is_some();
+    if native_growth_ready && let Some(registry) = overlay_registry {
+        let dirty_start = map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .pending_dirty_cells()
+            .len();
+        tick_native_growth_driver(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            debug_tools,
+            rng,
+            native_unique_ids_slot,
+            load_objects,
+            lifecycle_test_events,
+            sounds,
+            lighting_sources,
+            projectiles,
+            waves,
+            houses,
+            map,
+            dirty_cells,
+            alpha_shapes,
+            rules,
+            registry,
+        )
+        .map_err(|error| {
+            FrameAdvanceError::new(session.tick(), session.binary_frame(), 0, error.to_string())
+        })?;
+        tick_native_spread_driver(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            debug_tools,
+            rng,
+            native_unique_ids_slot,
+            load_objects,
+            lifecycle_test_events,
+            sounds,
+            lighting_sources,
+            projectiles,
+            waves,
+            houses,
+            map,
+            dirty_cells,
+            alpha_shapes,
+            rules,
+            registry,
+        )
+        .map_err(|error| {
+            FrameAdvanceError::new(session.tick(), session.binary_frame(), 0, error.to_string())
+        })?;
+        // Preserve the existing ordinary-ore Recalc batch. Structural and
+        // CellAnim Mark paths have already completed synchronously. The
+        // tail is walked by index: a deferred Recalc writes the cell's
+        // terrain and navigation receipts, never this dirty list.
+        if let (Some(grid), Some(terrain)) =
+            (map.overlay_grid.as_mut(), map.resolved_terrain.as_mut())
+        {
+            for index in dirty_start..grid.pending_dirty_cells().len() {
+                let cell = grid.pending_dirty_cells()[index];
+                recalculate_tiberium_cell(grid, terrain, registry, cell);
             }
-            finish_terrain_navigation_changes(
-                self.playfield_bounds(),
-                &self.substrate.entities,
-                &self.interner,
-                *self.object_placement_scope_depth,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &mut self.structure_navigation_cells,
-                self.resolved_terrain.as_ref(),
-                self.bridge_state.as_ref(),
-                &mut self.overlay_grid,
-                &mut self.dirty_cells,
-                rules,
-                &[],
-            );
         }
-        Ok(())
+        finish_terrain_navigation_changes(
+            playfield_bounds,
+            &substrate.entities,
+            &*interner,
+            object_placement_scope_depth,
+            &mut map.zone_grid,
+            &mut map.path_grid,
+            &mut map.structure_navigation_cells,
+            map.resolved_terrain.as_ref(),
+            map.bridge_state.as_ref(),
+            &mut map.overlay_grid,
+            &mut *dirty_cells,
+            rules,
+            &[],
+        );
     }
+    Ok(())
+}
 
+impl Simulation {
     /// Overlay Mark5FC570 ->Recalc47D2B0 completes before its Logic caller
     /// returns. Both the global ore rung and a Terrain AI slot must publish
     /// the path view before the next object; retain render dirty receipts.
     /// The Recalc's neighbour reads stayed inside each Mark
     /// (`OverlayRecalc::DeferOrdinary`), so the batch makes none.
+    #[cfg(test)]
     pub(crate) fn publish_tiberium_cells(
         &mut self,
         rules: &RuleSet,
@@ -567,13 +658,13 @@ impl Simulation {
             self.playfield_bounds(),
             &self.substrate.entities,
             &self.interner,
-            *self.object_placement_scope_depth,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            self.bridge_state.as_ref(),
-            &mut self.overlay_grid,
+            self.object_placement_scope.depth(),
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            self.map.bridge_state.as_ref(),
+            &mut self.map.overlay_grid,
             &mut self.dirty_cells,
             rules,
             registry,
@@ -757,11 +848,11 @@ impl Simulation {
             &self.house_alliances,
             &mut self.houses,
             &mut self.reveal_viewers,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.resolved_terrain,
-            self.bridge_state.as_ref(),
-            self.overlay_grid.as_ref(),
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.resolved_terrain,
+            self.map.bridge_state.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &mut self.playfield_revision,
             &mut self.dirty_cells,
             &mut self.power_states,

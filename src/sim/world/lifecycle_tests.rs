@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use crate::map::bridge_facts::{
     BRIDGE_FLAG_ANCHOR_SELF, BRIDGE_FLAG_STRUCTURAL, BridgeCellFacts, BridgeStampFamily,
 };
-use crate::map::entities::{EntityCategory, MapEntity};
+use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::rule_policy::RulePolicy;
@@ -18,7 +18,6 @@ use crate::sim::house_state::HouseState;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::movement::locomotor::{AirMovePhase, LocomotorState, MovementLayer};
-use crate::sim::occupancy::CellListInsertion;
 use crate::sim::particles::ParticleSystem;
 use crate::sim::passenger::{PassengerCargo, PassengerRole};
 use crate::sim::projectile::{
@@ -37,10 +36,10 @@ use glam::IVec3;
 use super::techno_ai::ObjectAiCtx;
 use super::{ConcealOutcome, DeferredDeleteQueue, DeferredDeleteTicket, FrameEffects, TickLane};
 use super::{
-    LifecycleOutput, LifecycleTestEvent, PlacementEvidence, RevealFailure, RevealOutcome,
-    RevealPosition, RevealRequest, Simulation,
+    LifecycleTestEvent, PlacementEvidence, RevealFailure, RevealOutcome, RevealPosition,
+    RevealRequest, Simulation,
 };
-use super::{UninitContext, bridge_orchestrator, display_layers, lifecycle, techno_ai};
+use super::{UninitContext, bridge_orchestrator, display_layers, lifecycle};
 use crate::sim::world::lifecycle::lose_projectile_targets;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
@@ -246,11 +245,11 @@ pub(super) fn install_common_raw_terrain(
         .collect();
     let mut terrain = ResolvedTerrainGrid::from_cells(width, height, cells);
     terrain.set_land_speed_rules_for_test(&crate::map::resolved_terrain::test_retail_clear_rules());
-    terrain.bind_shared_cell_dummy((*sim.shared_cell_dummy).clone());
-    *sim.bridge_state = Some(
+    terrain.bind_shared_cell_dummy((*sim.map.shared_cell_dummy).clone());
+    *sim.map.bridge_state = Some(
         crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain(&terrain, true, 1500),
     );
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
 }
 
 /// A Fly aircraft in limbo holding `target_height`. A Reveal without rules
@@ -375,9 +374,9 @@ fn npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.smudge_grid.as_ref(),
         sim.session.binary_frame(),
         77,
         shot,
@@ -388,10 +387,10 @@ fn npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad() {
         &sim.substrate.particle_systems,
         &sim.interner,
         &sim.terrain_objects,
-        *sim.object_placement_scope_depth,
+        sim.object_placement_scope.depth(),
         &mut sim.projectiles,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         aircraft,
         &rules,
     );

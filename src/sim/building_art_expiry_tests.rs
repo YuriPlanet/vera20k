@@ -227,10 +227,10 @@ fn scene(golden: &Value, row: &Value) -> (Simulation, RuleSet, u64, u64) {
         &mut sim.projectiles,
         &mut sim.waves,
         &mut sim.expiry_listeners,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &sim.power_states,
         &mut sim.alpha_shapes,
@@ -356,6 +356,7 @@ fn assert_boundary(sim: &Simulation, id: u64, native: &Value, name: &str) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_64_slot_expiry_controls_and_actual_sprite_frame_histories() {
     let golden = corpus();
     let rows = golden["rows"].as_array().unwrap();
@@ -434,7 +435,7 @@ fn original_64_slot_expiry_controls_and_actual_sprite_frame_histories() {
                 &mut sim.projectiles,
                 &mut sim.waves,
                 &mut sim.expiry_listeners,
-                sim.smudge_grid.as_ref(),
+                sim.map.smudge_grid.as_ref(),
                 &mut sim.alpha_shapes,
                 id,
                 integer(&case["slot"]) as u8,
@@ -457,10 +458,10 @@ fn original_64_slot_expiry_controls_and_actual_sprite_frame_histories() {
                 &mut sim.projectiles,
                 &mut sim.waves,
                 &mut sim.expiry_listeners,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
                 &mut sim.dirty_cells,
                 &sim.power_states,
                 &mut sim.alpha_shapes,
@@ -511,7 +512,7 @@ fn original_stock_idle_body_publishes_ready_without_waiting_for_slot_completion(
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.expiry_listeners,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             id,
         );
@@ -579,10 +580,10 @@ fn snapshot_restores_completed_retraction_and_independent_building_marker() {
             &mut restored.projectiles,
             &mut restored.waves,
             &mut restored.expiry_listeners,
-            &mut restored.resolved_terrain,
-            &restored.shared_cell_dummy,
-            &mut restored.overlay_grid,
-            &mut restored.smudge_grid,
+            &mut restored.map.resolved_terrain,
+            &restored.map.shared_cell_dummy,
+            &mut restored.map.overlay_grid,
+            &mut restored.map.smudge_grid,
             &mut restored.dirty_cells,
             &restored.power_states,
             &mut restored.alpha_shapes,

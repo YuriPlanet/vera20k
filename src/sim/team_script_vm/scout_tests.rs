@@ -15,6 +15,7 @@ use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::trigger_reveal_at_waypoint;
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes() {
     let Some((mut scene, team, member)) = scene("0=22,777", "E2", true, |scene| {
         let rules = &scene.runtime.resources.rules;
@@ -31,8 +32,8 @@ fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes()
             &scene.runtime.simulation.session,
             &mut scene.runtime.simulation.fog,
             &mut scene.runtime.simulation.houses,
-            &scene.runtime.simulation.path_grid,
-            scene.runtime.simulation.resolved_terrain.as_ref(),
+            &scene.runtime.simulation.map.path_grid,
+            scene.runtime.simulation.map.resolved_terrain.as_ref(),
             &mut scene.runtime.simulation.dirty_cells,
             &mut scene.runtime.simulation.power_states,
             &scene.runtime.simulation.trigger_runtime,
@@ -57,7 +58,7 @@ fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes()
         &sim.substrate.entities,
         &sim.substrate.voxel_anims,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         target,
     )
     .unwrap();
@@ -100,7 +101,7 @@ fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes()
             &sim.substrate.entities,
             &sim.substrate.voxel_anims,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             member,
             target.target_kind()
         )
@@ -113,6 +114,7 @@ fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes()
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_revealed_player_map_returns_the_scout_to_its_center_without_a_search_draw() {
     let Some((mut scene, team, member)) = scene("0=22,-1", "E2", false, |_| {}) else {
         return;
@@ -159,6 +161,7 @@ fn a_revealed_player_map_returns_the_scout_to_its_center_without_a_search_draw()
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn script_22_refuses_the_other_mode_even_with_offline_topology() {
     use crate::sim::scenario_session::ScenarioGameMode;
 
@@ -269,8 +272,8 @@ pub(super) fn campaign_scene(
         &sim.house_alliances,
         &mut sim.houses,
         &sim.reveal_viewers,
-        &sim.path_grid,
-        &sim.resolved_terrain,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,

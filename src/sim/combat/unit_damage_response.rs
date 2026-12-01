@@ -24,27 +24,42 @@ use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::capture_manager::capture_effective_count;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::NavTargetRef;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::light_sources::LightingSources;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::bump_crush::{CrushTarget, object_is_crushable_by};
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::production::ProductionState;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUp;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::LoadObjectLifecycle;
+use crate::sim::world::ObjectPlacementScope;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::owner_is_human;
-use crate::sim::world::{CallFollowUp, Simulation};
 use crate::util::native_x87::{MaskedX87Ordering, sqrt_approx_length};
 
 /// What `UnitClass::Should_Crush_It @ 0x007438F0` asks about a computer's
@@ -106,80 +121,120 @@ pub(crate) fn crush_distance(unit: [i32; 3], source: [i32; 3]) -> i32 {
     ])
 }
 
-impl Simulation {
-    /// Steam gamemd UnitReceiveDamage73838A..738457, after passenger/crew
-    /// escape and before Crash/UnInit. Trucks and trains have separate flags;
-    /// neither alone admits a type without CarriesCrate. The first FNPC has
-    /// literal Track/zone-1/Normal/1x1, no target/height/occupancy; PlaceCrate
-    /// then performs its own surface-based snap and one timer ranged call;
-    /// the existing crate owner retains any rejection draws within that call.
-    pub(crate) fn drop_unit_cargo_crate(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    ) {
-        use crate::rules::locomotor_type::{MovementZone, SpeedType};
-        use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
-        let Some(unit) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(object) = self.object_type(unit.type_ref(), rules) else {
-            return;
-        };
-        if !object.carries_crate()
-            || !(if object.is_train {
-                self.session.train_crate()
-            } else {
-                self.session.truck_crate()
-            })
-        {
-            return;
-        }
-        //73840A is vt1B8 GetMapCoords (signed coordinate /256), not a
-        // neighbouring entity, its former NavCom or a cached path cell.
-        let coord = crate::sim::movement::ground_pose::position_world_coord(&unit.position);
-        let cell = nearby_passable_cell(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.terrain_objects,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            self.session.binary_frame(),
-            (
-                i32::from(crate::util::lepton::lepton_to_cell_packed(coord.x)),
-                i32::from(crate::util::lepton::lepton_to_cell_packed(coord.y)),
-            ),
-            NearbyArgs::plain(
-                PassabilityArgs {
-                    speed_type: SpeedType::Track,
-                    required_zone_id: None,
-                    movement_zone: MovementZone::Normal,
-                    bridge_aware_zone: false,
-                },
-                NearbyFootprint::SINGLE,
-            ),
-        );
-        // A8B261 is the existing session Crates option. Native checks it
-        // AFTER FNPC, whose Dummy writes must survive even when disabled.
-        if let Some((x, y)) = cell.filter(|&cell| cell != (0, 0))
-            && self.session.game_options().crates
-            && let Some(registry) = registry
-        {
-            if let Err(error) = crate::sim::crates::place_crate(
-                self,
-                rules,
-                registry,
-                (x as i16, y as i16),
-                Some(20),
-            ) {
-                log::error!("Unit cargo crate placement failed: {error}");
-            }
+/// Steam gamemd UnitReceiveDamage73838A..738457, after passenger/crew
+/// escape and before Crash/UnInit. Trucks and trains have separate flags;
+/// neither alone admits a type without CarriesCrate. The first FNPC has
+/// literal Track/zone-1/Normal/1x1, no target/height/occupancy; PlaceCrate
+/// then performs its own surface-based snap and one timer ranged call;
+/// the existing crate owner retains any rejection draws within that call.
+pub(crate) fn drop_unit_cargo_crate(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &mut ObjectPlacementScope,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) {
+    use crate::rules::locomotor_type::{MovementZone, SpeedType};
+    use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
+    let Some(unit) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(unit.type_ref(), rules) else {
+        return;
+    };
+    if !object.carries_crate()
+        || !(if object.is_train {
+            session.train_crate()
+        } else {
+            session.truck_crate()
+        })
+    {
+        return;
+    }
+    //73840A is vt1B8 GetMapCoords (signed coordinate /256), not a
+    // neighbouring entity, its former NavCom or a cached path cell.
+    let coord = crate::sim::movement::ground_pose::position_world_coord(&unit.position);
+    let cell = nearby_passable_cell(
+        playfield_bounds,
+        playfield_size_height,
+        &substrate.occupancy,
+        &substrate.raw_cell_occupation,
+        &substrate.entities,
+        &*terrain_objects,
+        map.zone_grid.as_ref(),
+        map.path_grid.as_deref(),
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        session.binary_frame(),
+        (
+            i32::from(crate::util::lepton::lepton_to_cell_packed(coord.x)),
+            i32::from(crate::util::lepton::lepton_to_cell_packed(coord.y)),
+        ),
+        NearbyArgs::plain(
+            PassabilityArgs {
+                speed_type: SpeedType::Track,
+                required_zone_id: None,
+                movement_zone: MovementZone::Normal,
+                bridge_aware_zone: false,
+            },
+            NearbyFootprint::SINGLE,
+        ),
+    );
+    // A8B261 is the existing session Crates option. Native checks it
+    // AFTER FNPC, whose Dummy writes must survive even when disabled.
+    if let Some((x, y)) = cell.filter(|&cell| cell != (0, 0))
+        && session.game_options().crates
+        && let Some(registry) = registry
+    {
+        if let Err(error) = crate::sim::crates::place_crate(
+            playfield_bounds,
+            playfield_size_height,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            debug_tools,
+            object_placement_scope,
+            rng,
+            native_unique_ids_slot,
+            load_objects,
+            lifecycle_test_events,
+            sounds,
+            lighting_sources,
+            projectiles,
+            waves,
+            houses,
+            map,
+            dirty_cells,
+            alpha_shapes,
+            rules,
+            registry,
+            (x as i16, y as i16),
+            Some(20),
+        ) {
+            log::error!("Unit cargo crate placement failed: {error}");
         }
     }
 }

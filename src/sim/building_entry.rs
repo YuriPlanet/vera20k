@@ -93,8 +93,6 @@ use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ground_pose::object_get_coords;
 use crate::sim::overlay_grid::OverlayGrid;
-#[cfg(all(test, tests_sim_a_b))]
-use crate::sim::radio::transmit;
 use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
 use crate::sim::reverse_engineering::ares_entered_grinder;
 use crate::sim::scenario_session::ScenarioSession;
@@ -310,7 +308,7 @@ impl Simulation {
             return false;
         }
         let unit = foot.category() == crate::map::entities::EntityCategory::Unit;
-        let coordinate = object_get_coords(foot, self.resolved_terrain.as_ref());
+        let coordinate = object_get_coords(foot, self.map.resolved_terrain.as_ref());
         let entry_world = crate::sim::anim_class::AnimWorldCoord {
             x: coordinate.x,
             y: coordinate.y,
@@ -423,7 +421,7 @@ impl Simulation {
             if let Some(sound_id) = rules.general.enter_grinder_sound.as_deref()
                 && let Some(foot) = self.substrate.entities.get(id)
             {
-                let coordinate = object_get_coords(foot, self.resolved_terrain.as_ref());
+                let coordinate = object_get_coords(foot, self.map.resolved_terrain.as_ref());
                 self.sound_events.emit(SimSoundEvent::voc_at_world_coord(
                     rules.sound_name(sound_id),
                     crate::sim::anim_class::AnimWorldCoord {
@@ -445,7 +443,7 @@ impl Simulation {
                     &mut self.projectiles,
                     &mut self.waves,
                     &mut self.expiry_listeners,
-                    self.smudge_grid.as_ref(),
+                    self.map.smudge_grid.as_ref(),
                     &mut self.alpha_shapes,
                     building_id,
                     3,
@@ -467,10 +465,10 @@ impl Simulation {
                     &mut self.projectiles,
                     &mut self.waves,
                     &mut self.expiry_listeners,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &self.power_states,
                     &mut self.alpha_shapes,
@@ -793,12 +791,11 @@ impl Simulation {
                 &self.session,
                 &self.house_alliances,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 id,
                 rules,
             );
-            self.apply_call_follow_ups(rules, effects);
             return found;
         }
         let mut best = None;
@@ -814,7 +811,7 @@ impl Simulation {
                     &self.type_tech_levels,
                     &self.house_alliances,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     rules,
                     building_id,
                     id,
@@ -825,7 +822,7 @@ impl Simulation {
             let Some(foot) = self.substrate.entities.get(id) else {
                 return false;
             };
-            let terrain = self.resolved_terrain.as_ref();
+            let terrain = self.map.resolved_terrain.as_ref();
             let from = object_get_coords(foot, terrain);
             let to = object_get_coords(building, terrain);
             let distance = object_distance([from.x, from.y, from.z], [to.x, to.y, to.z], None);
@@ -856,7 +853,7 @@ impl Simulation {
             &mut self.substrate.entities,
             &self.interner,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             id,
             MissionId::from_known(MissionType::Capture),
@@ -891,7 +888,7 @@ impl Simulation {
         };
         let walk = walk_from_last(
             &self.substrate.entities,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             foot,
             house_bunkers(
                 &self.substrate.entities,
@@ -922,7 +919,7 @@ impl Simulation {
             &self.houses,
             &self.ares_tunnels,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             &mut self.lifecycle_test_events,
             id,
@@ -937,7 +934,7 @@ impl Simulation {
             &mut self.substrate.entities,
             &self.interner,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             id,
             MissionId::from_known(MissionType::Enter),

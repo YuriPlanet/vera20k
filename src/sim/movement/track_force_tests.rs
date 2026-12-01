@@ -214,7 +214,7 @@ fn fixture(case: &Value) -> Simulation {
             })
         })
         .collect();
-    *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(32, 32, cells));
+    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(32, 32, cells));
     sim
 }
 
@@ -263,10 +263,10 @@ fn bunker_dispatch_matches_separate_native_force_then_owner_speed_write() {
             direct.playfield_bounds(),
             direct.playfield_size_height(),
             &mut direct.substrate,
-            &direct.path_grid,
-            &direct.resolved_terrain,
-            &direct.shared_cell_dummy,
-            direct.overlay_grid.as_ref(),
+            &direct.map.path_grid,
+            &direct.map.resolved_terrain,
+            &direct.map.shared_cell_dummy,
+            direct.map.overlay_grid.as_ref(),
             UNIT,
             selector,
             supplied(case),

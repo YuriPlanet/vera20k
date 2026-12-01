@@ -74,6 +74,9 @@ fn table_draws(before: &SimRng, after: &SimRng) -> usize {
 /// its own object's stream, the same values on the same frames with the
 /// Logic vector reversed; and idle sleep's check, which compares the stream
 /// as a sleeper's turn begins and ends, still finds those turns draw nothing.
+/// The check hashes the whole world twice a turn, so only the forward run
+/// with streams makes it; every run sleeps, and the reversed one must match
+/// the checked one draw for draw.
 #[test]
 fn turns_draw_their_own_streams_in_any_logic_order() {
     let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
@@ -90,12 +93,12 @@ fn turns_draw_their_own_streams_in_any_logic_order() {
                 &mut sim.terrain_objects,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                sim.smudge_grid.as_ref(),
+                sim.map.smudge_grid.as_ref(),
                 order,
             );
         }
         sleep_idle_objects(&mut sim.substrate.entities, &mut sim.idle_sleep, true);
-        check_idle_sleep(&mut sim.idle_sleep, true);
+        check_idle_sleep(&mut sim.idle_sleep, streams && !reversed);
         let mut by_object = BTreeMap::<u64, Vec<(u32, u64)>>::new();
         for n in 0..200 {
             let at = sim.session.binary_frame();
@@ -137,8 +140,8 @@ fn turns_draw_their_own_streams_in_any_logic_order() {
                 by_object.entry(object).or_default().push((at, value));
             }
         }
-        let (_, checked) = idle_sleep_counts(&sim.substrate.entities, &sim.idle_sleep);
-        assert!(checked > 50, "{checked} sleeping turns were checked");
+        let (_, slept) = idle_sleep_counts(&sim.substrate.entities, &sim.idle_sleep);
+        assert!(slept > 50, "{slept} turns were slept or checked");
         by_object
     };
     let forward = run(true, false);

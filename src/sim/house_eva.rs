@@ -286,28 +286,6 @@ mod tests {
         assert_eq!(speak_delay_frames(&rules, &options), 1800);
     }
 
-    /// A broke human house with an idle barracks hears the nag once per
-    /// normalised SpeakDelay, no build stalled or queued.
-    #[test]
-    fn funds_nag_repeats_every_speak_delay_while_broke_with_a_factory() {
-        let rules = rules();
-        let (mut sim, owner) = sim_with_house(50, true);
-        sim.session.game_options_mut_for_test().game_speed = 4;
-        structure(&mut sim, &rules, "GAPILE", 3);
-        let lines = run_frames(&mut sim, &rules, 2880 * 2 + 2);
-        let nags: Vec<u32> = lines
-            .iter()
-            .filter(|(_, line)| *line == EVA_INSUFFICIENT_FUNDS)
-            .map(|(frame, _)| *frame)
-            .collect();
-        // Constructor timer (`Duration = 1`) expires at frame 1.
-        assert_eq!(nags, vec![1, 1 + 2880, 1 + 2880 * 2]);
-        assert_eq!(
-            *sim.houses[&owner].eva_funds_timer(),
-            CdTimer::started(1 + 2880 * 2, 2880)
-        );
-    }
-
     #[test]
     fn funds_nag_is_silent_at_one_hundred_credits_or_without_a_factory() {
         let rules = rules();

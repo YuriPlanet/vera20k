@@ -3,8 +3,6 @@
 
 use std::collections::BTreeMap;
 
-use crate::map::resolved_terrain::RealCellBridgeFlags0x1180;
-use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -30,6 +28,7 @@ use super::ObjectSubstrate;
 use super::Simulation;
 use super::SyncedWorld;
 use super::TypeTechLevels;
+use super::WorldMap;
 use super::disk_laser;
 use super::display_layers;
 use super::every_frame;
@@ -268,7 +267,7 @@ impl Simulation {
             debug_tools: Default::default(),
             frame_profiling: Forked::new(false),
             frame_profile: Default::default(),
-            object_placement_scope_depth: Forked::new(0),
+            object_placement_scope: Forked::new(Default::default()),
             buildup_bypass: Forked::new(false),
             reflected_warhead: Default::default(),
             ares_made_up_rules: Forked::new(None),
@@ -311,22 +310,7 @@ impl Simulation {
             bunker_wall_events: Default::default(),
             team_script_vm: Forked::new(TeamScriptVm::default()),
             houses: Forked::new(crate::sim::houses::Houses::default()),
-            zone_grid: Forked::new(None),
-            path_grid: Forked::new(None),
-            structure_navigation_cells: Forked::new(Default::default()),
-            resolved_terrain: Forked::new(None),
-            shared_cell_dummy: Forked::new(SharedCellDummy::fresh()),
-            native_local_cell_cursor: Forked::new(None),
-            native_allocated_cell_cursor: Forked::new(None),
-            real_cell_bridge_flags_0x1180: Forked::new(RealCellBridgeFlags0x1180::default()),
-            dynamic_terrain_cells: Default::default(),
-            ice_cracks: Forked::new(Vec::new()),
-            terrain_dent: Forked::new(None),
-            bridge_state: Forked::new(None),
-            pending_bridge_collapses: Default::default(),
-            overlay_grid: Forked::new(None),
-            crate_authority: Forked::new(crate::sim::crates::CrateAuthority::default()),
-            smudge_grid: Forked::new(None),
+            map: WorldMap::new(),
             radiation: Forked::new(crate::sim::radiation::RadiationState::default()),
             bombs: Forked::new(crate::sim::bomb::BombList::default()),
             kamikaze: Forked::new(crate::sim::kamikaze::KamikazeTracker::default()),
@@ -521,8 +505,8 @@ impl Simulation {
             &mut *self.expiry_listeners,
             super::expiry_listeners::ExpiryListeners::detached(),
         );
-        let zone_grid = self.zone_grid.take();
-        let path_grid = self.path_grid.take();
+        let zone_grid = self.map.zone_grid.take();
+        let path_grid = self.map.path_grid.take();
         let team_script_vm = std::mem::take(&mut *self.team_script_vm);
         let movement_pass_cache = std::mem::take(&mut *self.movement_pass_cache);
         let reveal_viewers = std::mem::take(&mut *self.reveal_viewers);
@@ -530,7 +514,7 @@ impl Simulation {
         // of buildings reserve tens of thousands, which cloned took most of
         // the copy. Only the AI's base planning reads them.
         let base_reservations = std::mem::take(&mut *self.substrate.base_reservations);
-        let structure_navigation_cells = std::mem::take(&mut *self.structure_navigation_cells);
+        let structure_navigation_cells = std::mem::take(&mut *self.map.structure_navigation_cells);
         // Each House's spatial threat grid (a large map's is 66,564 dwords,
         // thirty Houses about 8 MB) is AI state only gameplay reads.
         let spatial_threats: Vec<_> = self
@@ -565,9 +549,9 @@ impl Simulation {
             &mut self.substrate.air_slots,
             &mut self.interner,
             &mut self.terrain_objects,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
         );
         let (mut theirs, old_fog) = reuse.map_or_else(Default::default, |mut old| {
             let theirs = SyncedWorld::take(
@@ -577,9 +561,9 @@ impl Simulation {
                 &mut old.substrate.air_slots,
                 &mut old.interner,
                 &mut old.terrain_objects,
-                &mut old.resolved_terrain,
-                &mut old.overlay_grid,
-                &mut old.smudge_grid,
+                &mut old.map.resolved_terrain,
+                &mut old.map.overlay_grid,
+                &mut old.map.smudge_grid,
             );
             let old_fog = std::mem::take(&mut *old.fog);
             crate::sim::parallel::drop_on_pool(old);
@@ -661,9 +645,9 @@ impl Simulation {
             &mut self.substrate.air_slots,
             &mut self.interner,
             &mut self.terrain_objects,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
         );
         *copy.houses = houses_copy.expect("houses cloned beside the rest");
         *copy.production = production_copy.expect("production cloned beside the rest");
@@ -684,9 +668,9 @@ impl Simulation {
                 &mut sim.substrate.air_slots,
                 &mut sim.interner,
                 &mut sim.terrain_objects,
-                &mut sim.resolved_terrain,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
             );
         }
         *copy.fog = fog_copy;
@@ -694,19 +678,19 @@ impl Simulation {
         *copy.house_alliances = self
             .house_alliances
             .detached(&self.interner, &copy.interner);
-        *copy.shared_cell_dummy = copy.shared_cell_dummy.fork_query_identity();
+        *copy.map.shared_cell_dummy = copy.map.shared_cell_dummy.fork_query_identity();
         *self.fog = fog;
         *self.substrate.anims = anims;
         *self.substrate.entities = entities;
         *self.trigger_runtime = trigger_runtime;
         *self.expiry_listeners = expiry_listeners;
-        *self.zone_grid = zone_grid;
-        *self.path_grid = path_grid;
+        *self.map.zone_grid = zone_grid;
+        *self.map.path_grid = path_grid;
         *self.team_script_vm = team_script_vm;
         *self.movement_pass_cache = movement_pass_cache;
         *self.reveal_viewers = reveal_viewers;
         *self.substrate.base_reservations = base_reservations;
-        *self.structure_navigation_cells = structure_navigation_cells;
+        *self.map.structure_navigation_cells = structure_navigation_cells;
         #[cfg(any(test, feature = "test-support"))]
         {
             (
@@ -746,11 +730,6 @@ impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn entities_mut_for_test(&mut self) -> &mut EntityStore {
         &mut self.substrate.entities
-    }
-
-    #[cfg(test)]
-    pub(crate) fn ground_occupation_bits_for_test(&self, rx: u16, ry: u16) -> u8 {
-        self.substrate.raw_cell_occupation.ground_bits(rx, ry)
     }
 
     /// Borrow one fixture actor, recording the same touch as a simulation writer.

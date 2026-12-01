@@ -177,7 +177,7 @@ impl Simulation {
             &self.substrate.voxel_anims,
             &mut self.substrate.pending_delete,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &mut self.disk_lasers,
             id,
             source,
@@ -307,8 +307,9 @@ impl Simulation {
                 .entities
                 .get(source_id)
                 .expect("live Disk source before Detach");
-            let mut from = object_get_coords(source, self.resolved_terrain.as_ref());
+            let mut from = object_get_coords(source, self.map.resolved_terrain.as_ref());
             let cells = self
+                .map
                 .resolved_terrain
                 .as_ref()
                 .map(NativeCellQuery::canonical);
@@ -322,7 +323,7 @@ impl Simulation {
             .expect("live Disk target before Detach");
             if crate::sim::movement::air_movement::is_high_flying(
                 source,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 Some((rules, &self.interner)),
             ) {
                 from.z = to.z;
@@ -353,7 +354,7 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.interner,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 self.session.binary_frame(),
                 rules,
                 &FireSource::of_entity(source),
@@ -387,10 +388,13 @@ impl Simulation {
                     &self.substrate.entities,
                     &self.interner,
                     &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
-                    &self.shared_cell_dummy,
+                    self.map.resolved_terrain.as_ref(),
+                    &self.map.shared_cell_dummy,
                     rules,
-                    target.projectile_target(&self.terrain_objects, self.resolved_terrain.as_ref()),
+                    target.projectile_target(
+                        &self.terrain_objects,
+                        self.map.resolved_terrain.as_ref(),
+                    ),
                 )
                 .expect("Disk effect target");
                 construct(
@@ -444,8 +448,8 @@ impl Simulation {
                         && let Some(anim) = crate::sim::combat::detonation_anim::select(
                             &mut self.interner,
                             &mut self.scenario_rng,
-                            self.resolved_terrain.as_ref(),
-                            &self.shared_cell_dummy,
+                            self.map.resolved_terrain.as_ref(),
+                            &self.map.shared_cell_dummy,
                             &self.lightning_storm,
                             rules,
                             warhead,
@@ -485,10 +489,10 @@ impl Simulation {
                             &mut self.sound_events,
                             &mut self.projectiles,
                             &mut self.waves,
-                            &mut self.resolved_terrain,
-                            &self.shared_cell_dummy,
-                            &mut self.overlay_grid,
-                            &mut self.smudge_grid,
+                            &mut self.map.resolved_terrain,
+                            &self.map.shared_cell_dummy,
+                            &mut self.map.overlay_grid,
+                            &mut self.map.smudge_grid,
                             &mut self.dirty_cells,
                             &mut self.alpha_shapes,
                             rules,

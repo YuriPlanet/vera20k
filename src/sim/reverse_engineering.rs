@@ -51,7 +51,7 @@ mod tests;
 /// hook 0x73A1BC) for `victim` entering the `Grinding=` building
 /// `grinder`. Its Tag events and the hijacker refund after them, which
 /// reads the owners their actions may change, are left for the caller in
-/// that order, to apply right after this returns.
+/// that order, to apply when its call returns.
 pub(crate) fn ares_entered_grinder(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,

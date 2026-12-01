@@ -26,6 +26,7 @@ pub(super) fn apply(
 ) {
     let (selected, probe) = {
         let terrain = sim
+            .map
             .resolved_terrain
             .as_ref()
             .expect("bridge damage terrain");
@@ -60,6 +61,7 @@ pub(super) fn apply(
         for dy in -2i16..=2 {
             let neighbor = {
                 let terrain = sim
+                    .map
                     .resolved_terrain
                     .as_ref()
                     .expect("bridge damage terrain");
@@ -78,7 +80,7 @@ pub(super) fn apply(
             };
             for layer in [MovementLayer::Bridge, MovementLayer::Ground] {
                 let p = {
-                    let cell = &sim.resolved_terrain.as_ref().unwrap().cells()[index];
+                    let cell = &sim.map.resolved_terrain.as_ref().unwrap().cells()[index];
                     (cell.rx, cell.ry)
                 };
                 let mut current =
@@ -91,7 +93,7 @@ pub(super) fn apply(
                         &sim.substrate.occupancy,
                         &sim.substrate.entities,
                         &sim.terrain_objects,
-                        sim.resolved_terrain.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
                         member,
                     );
                     if let CellObjectMember::Entity(id) = member

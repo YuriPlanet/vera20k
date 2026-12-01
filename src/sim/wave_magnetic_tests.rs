@@ -15,7 +15,7 @@ fn retail_magnetic_wave_tracks_the_lifted_unit_then_the_live_firer_flh() {
     sim.set_input_delay_ticks(0);
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     let source = sim
         .spawn_object("TELE", "Americans", 10, 16, 0, &rules)
         .unwrap();
@@ -56,7 +56,7 @@ fn retail_magnetic_wave_tracks_the_lifted_unit_then_the_live_firer_flh() {
         );
         let target_coord = crate::sim::movement::ground_pose::object_get_coords(
             held,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         );
         // Update_Wave762AF0 reverses the Magnetic arguments for
         // What_Am_I==Unit: its source is the held vehicle, its target the FLH.
@@ -71,7 +71,7 @@ fn retail_magnetic_wave_tracks_the_lifted_unit_then_the_live_firer_flh() {
             &sim.substrate.entities,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             &rules,
             &crate::sim::combat::fire_coord::FireSource::of_entity(firer),

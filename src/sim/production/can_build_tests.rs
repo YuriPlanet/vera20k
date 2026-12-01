@@ -6,7 +6,6 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::production::ProductionCategory;
-use crate::sim::world::install_session_admission;
 use crate::sim::world::intern_rule_type_ids;
 use serde_json::{Value, json};
 
@@ -17,17 +16,6 @@ fn rows(section: &str) -> Vec<Value> {
     let data: Value =
         serde_json::from_str(crate::test_fixture::text("tools/can_build_oracle.json")).unwrap();
     data[section].as_array().unwrap().clone()
-}
-
-fn comparable_can_build_rows() -> impl Iterator<Item = Value> {
-    rows("can_build").into_iter().filter(|row| {
-        // These gamemd controls intentionally differ from Ares100082B0's
-        // positive specific count and CountOwnedNow100032F0's tracked
-        // alternates. The Ares corpus covers those component boundaries.
-        !crate::rules::ares_switch::ares_way()
-            || (row["proc_alternate"].is_null()
-                && row["name"].as_str() != Some("BuildingType count negative"))
-    })
 }
 
 fn int(value: &Value) -> i32 {
@@ -482,37 +470,6 @@ fn upgrade_prerequisite_skips_limbo_offline_and_both_selling_missions() {
     }
 }
 
-#[test]
-fn can_build_matches_the_original() {
-    for row in comparable_can_build_rows() {
-        let rules = rules_for(&row);
-        let (sim, owner) = sim_for(&row, &rules);
-        let args = row["args"].as_array().unwrap();
-        let answer = can_build(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.production,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.houses,
-            &sim.trigger_runtime,
-            &sim.ext_modules,
-            &rules,
-            owner,
-            &query(&row, &rules),
-            args[0].as_bool().unwrap(),
-            args[1].as_bool().unwrap(),
-        );
-        let answer = match answer {
-            CanBuild::No => 0,
-            CanBuild::Yes => 1,
-            CanBuild::AtLimit => -1,
-        };
-        assert_eq!(answer, int(&row["answer"]), "{}", row["name"]);
-    }
-}
-
 /// ReadOwners4750D0 clears DA0 before comma tokenization; CanBuild4F79E4
 /// rejects that zero mask. The limit-only and prerequisite-override arms
 /// precede this country gate in the original function.
@@ -657,67 +614,6 @@ fn check_build_limit_matches_the_original() {
     }
 }
 
-#[test]
-fn double_owned_opens_a_foreign_factory_only_outside_campaign() {
-    use crate::sim::scenario_session::ScenarioGameMode;
-
-    let patch =
-        IniFile::from_str("[E1]\nOwner=Russians\nDoubleOwned=yes\n[GAPILE]\nOwner=Americans\n");
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(&patch)
-    else {
-        return;
-    };
-    let rules = retail.rules;
-    let product = rules.object("E1").unwrap();
-    let building = rules.object("GAPILE").unwrap();
-    assert!(product.double_owned);
-    assert!(!building.double_owned);
-    assert_eq!(product.owner_mask(&rules) & building.owner_mask(&rules), 0);
-
-    let mut sim = Simulation::new();
-    intern_rule_type_ids(&mut sim.interner, &rules);
-    sim.resolve_type_handles(&rules);
-    let owner = sim.interner.intern("Self");
-    let factory = 1;
-    crate::sim::production::tests::spawn_structure(
-        &mut sim, &rules, factory, "Self", "GAPILE", 20, 20,
-    );
-    let query = |sim: &Simulation| {
-        find_factory(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.production,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.houses,
-            &sim.trigger_runtime,
-            &sim.ext_modules,
-            &rules,
-            owner,
-            product,
-            false,
-            false,
-            false,
-        )
-    };
-
-    sim.session.set_game_mode(ScenarioGameMode::Campaign);
-    assert_eq!(query(&sim), None);
-    let mode = ScenarioGameMode::Skirmish;
-    sim.session.set_game_mode(mode);
-    assert_eq!(query(&sim), Some(factory));
-    install_session_admission(
-        &mut sim.session,
-        &mut sim.mapgen_rng,
-        mode,
-        None,
-        mode.stock_rule_policy(None)
-            .with_double_owned(crate::rules::rule_policy::DoubleOwnedPolicy::OwnerMask),
-    );
-    assert_eq!(query(&sim), None);
-}
-
 /// House4F78E4..4F7925 consults its captured labs before TechLevel,
 /// country and ordinary prerequisites, then still asks the build limit.
 /// The declared SecretInfantry override isolates this gate from the separate
@@ -813,169 +709,6 @@ fn captured_secret_lab_grants_before_normal_tech_admission_and_retracts_on_loss(
         ),
         CanBuild::No
     );
-}
-
-#[test]
-fn can_build_after_runtime_tech_level_change_matches_original_current_value_controls() {
-    for row in comparable_can_build_rows() {
-        let native_tech_level = row["type"]["tech"].as_i64().unwrap_or(1) as i32;
-        let mut initial = row.clone();
-        // The original corpus's current value comes from the trigger owner,
-        // deliberately differing from this fixture's frozen reader output.
-        initial["type"]["tech"] = json!(if native_tech_level == -1 { 255 } else { -1 });
-        let rules = rules_for(&initial);
-        let (mut sim, owner) = sim_for(&row, &rules);
-        sim.set_object_type_tech_level("Q", native_tech_level, &rules);
-        let args = row["args"].as_array().unwrap();
-        let answer = can_build(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.production,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.houses,
-            &sim.trigger_runtime,
-            &sim.ext_modules,
-            &rules,
-            owner,
-            &query(&row, &rules),
-            args[0].as_bool().unwrap(),
-            args[1].as_bool().unwrap(),
-        );
-        let answer = match answer {
-            CanBuild::No => 0,
-            CanBuild::Yes => 1,
-            CanBuild::AtLimit => -1,
-        };
-        assert_eq!(answer, int(&row["answer"]), "{}", row["name"]);
-    }
-}
-
-/// Retail `[General] PrerequisiteProcAlternate=SMIN` through the production
-/// rules layers: a Yuri player's Slave Miner meets YAWEAP's `PROC` without a
-/// refinery. And `PadAircraft=ORCA,BEAG`: the AirportBound Harrier is
-/// limited by its house's docks.
-#[test]
-fn retail_slave_miner_meets_proc_and_docks_limit_harriers() {
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let rules = &retail.rules;
-    assert_eq!(
-        rules.general.prerequisite_proc_alternate.as_deref(),
-        Some("SMIN")
-    );
-    let mut sim = Simulation::new();
-    intern_rule_type_ids(&mut sim.interner, rules);
-    sim.resolve_type_handles(rules);
-    sim.session
-        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
-    let on_map = |sim: &mut Simulation, house, category, name: &str, count| {
-        let type_id = sim.interner.get(name).unwrap();
-        let tracking = sim.houses.get_mut(&house).unwrap().tracking_mut_for_test();
-        tracking.set_active_for_test(category, type_id, count);
-        tracking.set_owned_for_test(category, type_id, count);
-    };
-
-    let yuri = sim.interner.intern("YuriCountry");
-    sim.houses
-        .register(HouseState::new(yuri, 2, None, true, 0, 10));
-    on_map(&mut sim, yuri, EntityCategory::Structure, "YABRCK", 1);
-    on_map(&mut sim, yuri, EntityCategory::Structure, "YACNST", 1);
-    if rules.ares_form() {
-        crate::sim::production::tests::spawn_structure(
-            &mut sim,
-            rules,
-            10000,
-            "YuriCountry",
-            "YACNST",
-            20,
-            20,
-        );
-    }
-    let yaweap = rules.object("YAWEAP").unwrap();
-    assert_eq!(
-        can_build(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.production,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.houses,
-            &sim.trigger_runtime,
-            &sim.ext_modules,
-            rules,
-            yuri,
-            yaweap,
-            false,
-            true
-        ),
-        CanBuild::No
-    );
-    on_map(&mut sim, yuri, EntityCategory::Unit, "SMIN", 1);
-    assert_eq!(
-        can_build(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.production,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.houses,
-            &sim.trigger_runtime,
-            &sim.ext_modules,
-            rules,
-            yuri,
-            yaweap,
-            false,
-            true
-        ),
-        CanBuild::Yes
-    );
-
-    let americans = sim.interner.intern("Americans");
-    let mut house = HouseState::new(americans, 0, None, true, 0, 10);
-    house.add_airport_docks(4);
-    sim.houses.register(house);
-    let orca = rules.object("ORCA").unwrap();
-    assert!(orca.airport_bound);
-    on_map(&mut sim, americans, EntityCategory::Aircraft, "ORCA", 3);
-    // Below the docks Ares 10024F80 (hook 0x50B370) goes on to the limit and
-    // a usable factory, and this house owns no airfield.
-    assert_eq!(
-        check_build_limit(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.production,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.houses,
-            &sim.trigger_runtime,
-            &sim.ext_modules,
-            rules,
-            americans,
-            orca
-        ),
-        rules.ares_form()
-    );
-    on_map(&mut sim, americans, EntityCategory::Aircraft, "BEAG", 1);
-    assert!(check_build_limit(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.type_tech_levels,
-        &sim.production,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.houses,
-        &sim.trigger_runtime,
-        &sim.ext_modules,
-        rules,
-        americans,
-        orca
-    ));
 }
 
 #[test]

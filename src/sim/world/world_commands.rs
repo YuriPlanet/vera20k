@@ -17,6 +17,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::spawn_move_flash;
+use crate::sim::ares_garrison::ares_respond_to_trench_redirect;
 use crate::sim::ares_tunnel::ares_tunnel_offers_unload;
 use crate::sim::combat;
 #[cfg(test)]
@@ -89,8 +90,6 @@ pub(crate) use records::encode_detonate_record;
 pub(crate) use records::encode_megamission_record;
 #[cfg(test)]
 pub(crate) use records::encode_module_message_record;
-#[cfg(test)]
-pub(crate) use records::encode_object_action_record;
 pub(crate) use records::encode_options_record;
 #[cfg(test)]
 pub(crate) use records::encode_place_building_record;
@@ -100,16 +99,13 @@ pub(crate) use records::encode_place_record;
 #[cfg(test)]
 pub(crate) use records::encode_production_record;
 #[cfg(test)]
-pub(crate) use records::encode_remove_player_record;
-#[cfg(test)]
-pub(crate) use records::encode_repair_record;
-#[cfg(test)]
 pub(crate) use records::encode_scatter_record;
 pub(crate) use records::encode_selected_production_record;
 #[cfg(test)]
 pub(crate) use records::encode_sell_wall_at_cell_record;
 #[cfg(test)]
 pub(crate) use records::encode_stop_record;
+pub(crate) use records::house_cheer;
 pub(in crate::sim::world) use records::house_command_record;
 pub(crate) use records::house_record_command;
 pub(in crate::sim::world) use records::superweapon_command_from_record;
@@ -122,6 +118,8 @@ pub(crate) use selection::takes_rally_point;
 pub(crate) use selection::techno_select;
 pub(crate) use selection::techno_select_admits;
 pub(crate) use selection::techno_select_voice;
+#[cfg(test)]
+pub(crate) use selection::try_select_object;
 
 mod admission;
 mod records;
@@ -227,7 +225,7 @@ impl MegaMissionExecution {
 
 /// `ObjectClass+0x83`, IsSelected: the object is in the player's current
 /// selection. It lives with its owners: `ObjectClass::Select @ 0x005F4520`
-/// sets it ([`Simulation::techno_select`], [`Simulation::try_select_object`]),
+/// sets it ([`Simulation::techno_select`], `selection::try_select_object`),
 /// `ObjectClass::Deselect @ 0x005F44A0` clears it
 /// ([`Simulation::object_deselect`]), and `Command::Select` commits a
 /// snapshot through `apply_selection_snapshot`. VERA keeps the
@@ -473,8 +471,8 @@ impl Simulation {
                 &self.interner,
                 &self.session,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 command_owner,
                 granted_source,
                 cmd,
@@ -490,8 +488,8 @@ impl Simulation {
                 &self.interner,
                 &self.session,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 cmd,
                 rules,
                 sender,
@@ -605,7 +603,7 @@ impl Simulation {
                     &mut self.lifecycle_outputs,
                     &mut self.sound_events,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     &mut self.planning,
                     sender,
                     command_owner,
@@ -620,7 +618,7 @@ impl Simulation {
                     &self.interner,
                     &self.session,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     record,
                     rules,
                 ) {
@@ -650,7 +648,7 @@ impl Simulation {
                         &self.terrain_objects,
                         &self.session,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         &mut self.planning,
                         entity_id,
                         target,
@@ -672,12 +670,20 @@ impl Simulation {
                     && let Some(event) =
                         crate::sim::command::AresTrenchRedirectRecord::decode(record)
                 {
-                    return CommandRefusal::Other.unless(self.ares_respond_to_trench_redirect(
+                    let moved = ares_respond_to_trench_redirect(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.session,
+                        &self.houses,
+                        &self.map,
                         granted_source.map(|(source, _)| source),
                         &event,
                         rules,
-                        frame_effects,
-                    ));
+                    );
+                    // An emptied raided source's return to its house, which
+                    // the move leaves for its world caller (evalRaidStatus).
+                    self.apply_call_follow_ups(rules, frame_effects);
+                    return CommandRefusal::Other.unless(moved);
                 }
                 self.apply_production_record(record, rules, overlay_registry, frame_effects)
             }
@@ -811,7 +817,7 @@ impl Simulation {
                 // its mission and NavCom.
                 if crate::sim::movement::ground_pose::event_hidden_flat_cell(
                     &self.substrate.entities,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     *entity_id,
                 ) {
                     return Ok(());
@@ -842,7 +848,7 @@ impl Simulation {
                     &self.houses,
                     &self.ares_tunnels,
                     &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     &mut self.lifecycle_test_events,
                     *entity_id,
@@ -876,11 +882,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.ares_tunnels,
                     &self.trigger_runtime,
@@ -934,11 +940,11 @@ impl Simulation {
                         &mut self.sound_events,
                         &self.team_script_vm,
                         &self.houses,
-                        self.zone_grid.as_ref(),
-                        &self.path_grid,
-                        &self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        self.overlay_grid.as_ref(),
+                        self.map.zone_grid.as_ref(),
+                        &self.map.path_grid,
+                        &self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        self.map.overlay_grid.as_ref(),
                         &self.ares_firestorm,
                         &self.ares_tunnels,
                         &self.trigger_runtime,
@@ -988,7 +994,7 @@ impl Simulation {
                         &mut self.substrate,
                         &self.interner,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         self.session.binary_frame(),
                         *entity_id,
                         rules,
@@ -1153,7 +1159,7 @@ impl Simulation {
                 &self.terrain_objects,
                 &self.session,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 &mut self.planning,
                 producer_ids,
                 *rx,
@@ -1168,7 +1174,7 @@ impl Simulation {
                 &self.terrain_objects,
                 &self.session,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 &mut self.planning,
                 *entity_id,
                 Some(combat::TargetKind::Entity(*target_id)),
@@ -1348,7 +1354,7 @@ impl Simulation {
                 {
                     let at = crate::sim::movement::ground_pose::object_get_coords(
                         entity,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                     );
                     let building = u16::try_from(at.x.div_euclid(256))
                         .ok()
@@ -1500,7 +1506,35 @@ impl Simulation {
                 if !self.houses.contains_key(&owner) {
                     return Err(CommandRefusal::Other);
                 }
-                self.house_cheer(owner, rules, frame_effects);
+                house_cheer(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
+                    &self.super_weapons,
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    owner,
+                    rules,
+                    frame_effects,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
                 Ok(())
             }
             // VERA extension: a Wasm client module's message, queued for
@@ -1614,10 +1648,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
@@ -1654,9 +1688,9 @@ impl Simulation {
                         &self.team_script_vm,
                         &mut self.houses,
                         &mut self.reveal_viewers,
-                        &self.path_grid,
-                        &self.resolved_terrain,
-                        &self.shared_cell_dummy,
+                        &self.map.path_grid,
+                        &self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
                         &mut self.dirty_cells,
                         &mut self.power_states,
                         &self.trigger_runtime,
@@ -1952,7 +1986,7 @@ impl Simulation {
                             &self.substrate.entities,
                             &self.substrate.voxel_anims,
                             &self.terrain_objects,
-                            self.resolved_terrain.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
                             Some((rules, &self.interner)),
                         )
                         .ok()?;
@@ -2014,7 +2048,7 @@ impl Simulation {
                             &self.substrate.entities,
                             &self.substrate.voxel_anims,
                             &self.terrain_objects,
-                            self.resolved_terrain.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
                             Some((rules, &self.interner)),
                         )
                         .ok()
@@ -2582,7 +2616,7 @@ impl Simulation {
             && duplicate_enter_is_noop(
                 &self.substrate.entities,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 entity_id,
                 destination,
             )
@@ -2629,7 +2663,7 @@ impl Simulation {
             let post = resolve_event_token(
                 &self.substrate.entities,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 target,
             );
             if let Err(cause) = self.assign_destination_represented(
@@ -2645,7 +2679,7 @@ impl Simulation {
             let archive = resolve_event_token(
                 &self.substrate.entities,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 target,
             );
             // The order's actor was admitted above; the setters do not remove
@@ -2660,7 +2694,7 @@ impl Simulation {
         let target = resolve_event_token(
             &self.substrate.entities,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             target,
         );
         // Its changed-null path6FCF5B also resets retained burst state;
@@ -2675,7 +2709,7 @@ impl Simulation {
         let destination = resolve_event_token(
             &self.substrate.entities,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             destination,
         );
         if let Err(cause) = self.assign_destination_represented(
@@ -2702,7 +2736,7 @@ impl Simulation {
             let auxiliary = resolve_event_token(
                 &self.substrate.entities,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 auxiliary,
             );
             if let Some(actor) = self.substrate.entities.get_mut(entity_id) {

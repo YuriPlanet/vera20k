@@ -370,6 +370,7 @@ impl Simulation {
         let foot = entity.category().is_foot();
         let was_offline = entity.deactivated.is_offline();
         self.reset_orders_to_guard(id, rules, effects);
+        self.apply_call_follow_ups(rules, effects);
         object_deselect(
             &mut self.substrate.entities,
             &mut self.lifecycle_outputs,
@@ -388,10 +389,10 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                self.path_grid.as_deref(),
-                &self.resolved_terrain,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                self.map.path_grid.as_deref(),
+                &self.map.resolved_terrain,
+                self.map.overlay_grid.as_ref(),
                 id,
                 rules,
             );
@@ -535,8 +536,8 @@ pub(crate) fn update_ares_operator_operability(
     };
     // Deactivate and Reactivate are this update's last acts: left for
     // the world caller ([`CallFollowUp::Deactivate`],
-    // [`CallFollowUp::Reactivate`]), which makes them right after this
-    // returns.
+    // [`CallFollowUp::Reactivate`]), which makes them when its
+    // call returns.
     if !operated {
         if !offline {
             call_follow_ups.push(CallFollowUp::Deactivate { id });
@@ -589,17 +590,16 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &self.trigger_runtime,
             id,
             rules,
         );
-        self.apply_call_follow_ups(rules, effects);
         if let Err(cause) = answer {
             log::warn!("Deactivated unit {id} driver: {cause}");
         }
@@ -661,6 +661,7 @@ impl Simulation {
             .get(id)
             .is_some_and(|entity| entity.deactivated.is_offline());
         self.reset_orders_to_guard(id, rules, effects);
+        self.apply_call_follow_ups(rules, effects);
         if foot
             && let Some(locomotor) = self
                 .substrate
@@ -767,7 +768,7 @@ pub(crate) fn powered_unit_arrival(
         return;
     }
     // Left for the world caller ([`CallFollowUp::Deactivate`]), which
-    // makes it right after this returns.
+    // makes it when its call returns.
     call_follow_ups.push(CallFollowUp::Deactivate { id });
 }
 

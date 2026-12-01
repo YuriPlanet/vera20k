@@ -62,7 +62,7 @@ fn fixture(row: &Value, state: &Value, rules: &RuleSet) -> SuppliedFootFixture {
     install_recorded_cell_coordinates(&mut f);
     // Extend the shared fixture only with independent, pre-case Cell input
     // observations. A destination result never supplies its own height input.
-    let mut terrain = f.sim.resolved_terrain.as_ref().unwrap().clone();
+    let mut terrain = f.sim.map.resolved_terrain.as_ref().unwrap().clone();
     for receipt in corpus()["histories"]["post_cells"].as_array().unwrap() {
         let before = &receipt["before"];
         let (x, y) = f.cells[before["pointer"].as_str().unwrap()];
@@ -101,11 +101,11 @@ fn fixture(row: &Value, state: &Value, rules: &RuleSet) -> SuppliedFootFixture {
         &mut f.sim.terrain_objects,
         &mut f.sim.houses,
         &mut f.sim.movement_pass_cache,
-        &mut f.sim.resolved_terrain,
-        &mut f.sim.shared_cell_dummy,
-        &mut f.sim.real_cell_bridge_flags_0x1180,
-        &mut f.sim.dynamic_terrain_cells,
-        &mut f.sim.ice_cracks,
+        &mut f.sim.map.resolved_terrain,
+        &mut f.sim.map.shared_cell_dummy,
+        &mut f.sim.map.real_cell_bridge_flags_0x1180,
+        &mut f.sim.map.dynamic_terrain_cells,
+        &mut f.sim.map.ice_cracks,
         terrain,
     );
     f.sim

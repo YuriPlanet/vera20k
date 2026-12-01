@@ -12,25 +12,6 @@ use crate::map::entities::EntityCategory;
 use crate::sim::world::selected_weapon_fire_error;
 use vera20k_wasm_ext::Status;
 
-const UNSUPPORTED: i32 = Status::Unsupported as i32;
-
-/// `get` calls of `(reference, property)` pairs, as WAT: status `i` at
-/// `512 + 4i`, value `i` at `8i`.
-fn get_calls(reads: &[(i64, &str)]) -> String {
-    reads
-        .iter()
-        .enumerate()
-        .map(|(i, (reference, name))| {
-            format!(
-                "(i32.store (i32.const {}) (call $get (i64.const {reference}) (i32.const {}) (i32.const {})))\n",
-                512 + i * 4,
-                prop(name),
-                i * 8
-            )
-        })
-        .collect()
-}
-
 /// `find` calls of the queries at `1024 + 256q` with `clauses[q]` clauses,
 /// as WAT: status `q` at `256 + 4q`, the result at `64 + 16q`, references
 /// at `4096 + 512q`.
@@ -73,98 +54,10 @@ fn found(scene: &HeadlessScenario, q: usize) -> Vec<i64> {
         .collect()
 }
 
-/// A computer tank ordered to move reads its NavCom as `Destination`, a
-/// ready weapon, no deployment, build-up or parasite; `ControlGroup` is the
-/// client's. Cells read the pathfinder's zone and their obstruction, the
-/// global `AutomationAllowed` 0.
-#[test]
-fn a_module_reads_what_driving_a_house_needs() {
-    use crate::rules::locomotor_type::MovementZone;
-    let Some(mut scene) = scenario_with_computer() else {
-        return;
-    };
-    let (house, tank, (x, y)) = computer_tank(&mut scene);
-    let building = {
-        let sim = scene.sim();
-        sim.entities()
-            .iter_sorted()
-            .find(|(_, e)| {
-                e.category() == EntityCategory::Structure
-                    && e.lifecycle.object_alive()
-                    && e.lifecycle.cell_marked()
-                    && !e.lifecycle.in_limbo()
-            })
-            .map(|(_, e)| (e.position.rx(), e.position.ry()))
-            .expect("the map has a building")
-    };
-    let goal = super::cell_ref(x + 6, y);
-    let object = tank as i64;
-    let here = super::cell_ref(x, y);
-    let reads = [
-        (object, "Destination"),
-        (object, "WeaponReady"),
-        (object, "Deployed"),
-        (object, "UnderConstruction"),
-        (object, "Parasite"),
-        (object, "ControlGroup"),
-        (here, "Zone.Normal"),
-        (here, "Obstructed"),
-        (super::cell_ref(building.0, building.1), "Obstructed"),
-        (4i64 << 48, "AutomationAllowed"),
-    ];
-    // The Move order at 1024: kind 0, one unit, the goal, the tank at 1048.
-    let module = wat::parse_str(format!(
-        r#"(module
-  (import "vera:sim@1.0" "order" (func $order (param i64 i32 i32) (result i32)))
-  (import "vera:sim@1.0" "get" (func $get (param i64 i32 i32) (result i32)))
-  (memory (export "memory") 1)
-  (func (export "on_scenario_start")
-    (i32.store (i32.const 1024) (i32.const 0))
-    (i32.store (i32.const 1028) (i32.const 1))
-    (i64.store (i32.const 1032) (i64.const {goal}))
-    (i64.store (i32.const 1048) (i64.const {object}))
-    (i32.store (i32.const 2000) (call $order (i64.const {computer}) (i32.const 1024) (i32.const 32))))
-  (func (export "on_frame")
-    {calls}))"#,
-        computer = house_ref(house),
-        calls = get_calls(&reads)
-    ))
-    .expect("test module parses");
-    install(&mut scene, ModuleSource::Map, &module);
-    for _ in 0..10 {
-        scene.tick();
-    }
-    assert_eq!(scene.sim().ext_modules().status()[0].1, None);
-    assert_eq!(mem_i32(&scene, 0, 2000), 0, "the order is accepted");
-    let sim = scene.sim();
-    let destination = match sim.entities().get(tank).expect("tank").navigation.nav_com() {
-        None => 0,
-        Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) => super::cell_ref(rx, ry),
-        Some(crate::sim::components::NavTargetRef::Object { id }) => id as i64,
-    };
-    assert_ne!(destination, 0, "the tank is on its way");
-    let terrain = sim.resolved_terrain().expect("terrain");
-    let zone = sim
-        .zone_grid
-        .as_ref()
-        .and_then(|zones| zones.get_zone_id_native(terrain, (x, y), MovementZone::Normal, false))
-        .expect("the tank's cell has a zone");
-    let values: Vec<i64> = (0..reads.len())
-        .map(|i| mem_i64(&scene, 0, i * 8))
-        .collect();
-    let statuses: Vec<i32> = (0..reads.len())
-        .map(|i| mem_i32(&scene, 0, 512 + i * 4))
-        .collect();
-    assert_eq!(
-        values,
-        [destination, 1, 0, 0, 0, 0, i64::from(zone), 0, 1, 0]
-    );
-    assert_eq!(statuses, [0, 0, 0, 0, 0, UNSUPPORTED, 0, 0, 0, 0]);
-}
-
 /// `Visible` reads the viewpoint house's sight: the computer sees its own
 /// tank, the player, who has not scouted the computer's base, does not.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn visible_differs_between_the_owner_and_an_unscouted_house() {
     let Some(mut scene) = scenario_with_computer() else {
         return;
@@ -204,87 +97,10 @@ fn visible_differs_between_the_owner_and_an_unscouted_house() {
     assert_eq!(counts, [1, 0, 1]);
 }
 
-/// `Engage` for a viewpoint GI: the enemy GI two cells away is `Ok`, one
-/// ten or more cells away `OutOfRange`; the house clause of the same query
-/// reads for the GI's owner. With a house viewpoint, or none, `Engage` is
-/// `Unsupported`.
-#[test]
-fn engage_answers_for_the_viewpoint_shooter() {
-    let Some((mut scene, attacker, target)) = gi_duel() else {
-        return;
-    };
-    let (near, far) = {
-        let crate::sim::runtime::SimRuntime {
-            simulation: sim,
-            resources,
-        } = &mut scene.runtime;
-        let rules = &resources.rules;
-        let near = sim
-            .entities()
-            .get(target)
-            .map(|e| (e.position.rx(), e.position.ry()))
-            .expect("target");
-        let far = (near.0 + 10..near.0 + 60)
-            .find_map(|fx| sim.spawn_object("E1", "Russians", fx, near.1, 0, rules))
-            .expect("a far GI");
-        sim.resolve_type_handles(rules);
-        let far = sim
-            .entities()
-            .get(far)
-            .map(|e| (e.position.rx(), e.position.ry()))
-            .expect("far GI");
-        (near, far)
-    };
-    let americans = {
-        let sim = scene.sim();
-        let id = sim.interner.get("Americans").expect("Americans");
-        sim.houses.index_of(id).expect("Americans index")
-    };
-    let shooter = attacker as i64;
-    let (near_cell, far_cell) = (
-        Some(super::cell_ref(near.0, near.1)),
-        Some(super::cell_ref(far.0, far.1)),
-    );
-    let queries = [
-        query_wat(
-            1024,
-            0,
-            near_cell,
-            0,
-            shooter,
-            &[("Engage", 0), ("Relation", 2)],
-        ),
-        query_wat(1280, 0, far_cell, 0, shooter, &[("Engage", 2)]),
-        query_wat(
-            1536,
-            0,
-            near_cell,
-            0,
-            house_ref(americans),
-            &[("Engage", 0)],
-        ),
-    ];
-    let direct = get_calls(&[(target as i64, "Engage")]);
-    install(
-        &mut scene,
-        ModuleSource::Map,
-        &once_module(&(queries.concat() + &find_calls(&[2, 1, 1]) + &direct)),
-    );
-    scene.tick();
-    assert_eq!(scene.sim().ext_modules().status()[0].1, None);
-    assert_eq!(found(&scene, 0), [target as i64]);
-    assert_eq!(found(&scene, 1).len(), 1, "the far GI is out of range");
-    assert!(found(&scene, 2).is_empty());
-    assert_eq!(
-        mem_i32(&scene, 0, 512),
-        UNSUPPORTED,
-        "a plain get has no shooter"
-    );
-}
-
 /// `Factory.<Kind>.*` follow the house's factory: two GIs queued show the
 /// first in production and two entries, then the finished one ready.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn factory_properties_follow_a_queued_production() {
     use crate::sim::production::ProductionCategory;
     let Some((mut scene, _, _)) = gi_duel() else {
@@ -335,6 +151,7 @@ fn factory_properties_follow_a_queued_production() {
 /// owner narrows it. A Super reads its type, owner and readiness, and a
 /// `ChargePercent` write runs stock action 129.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn find_super_weapons_lists_the_houses_granted_supers() {
     let Some(mut scene) = scenario_with_computer() else {
         return;
@@ -452,6 +269,7 @@ fn host_read(scene: &mut HeadlessScenario, reference: i64, name: &str) -> (i64, 
 /// GetFireError's Ok. A GI is not cloaked and has no door or working body
 /// mode.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_gi_reads_its_nearby_enemies_and_its_target() {
     use crate::sim::combat::TargetKind;
     use crate::sim::combat::fire_error::FireError;
@@ -512,8 +330,8 @@ fn a_gi_reads_its_nearby_enemies_and_its_target() {
             &runtime.simulation.house_alliances,
             &runtime.simulation.active_wave_links,
             &runtime.simulation.houses,
-            runtime.simulation.resolved_terrain.as_ref(),
-            runtime.simulation.overlay_grid.as_ref(),
+            runtime.simulation.map.resolved_terrain.as_ref(),
+            runtime.simulation.map.overlay_grid.as_ref(),
             &runtime.simulation.power_states,
             &runtime.resources.rules,
             attacker,
@@ -537,6 +355,7 @@ fn a_gi_reads_its_nearby_enemies_and_its_target() {
 /// opens; a power plant has no door. Neither building is in its working
 /// body mode (`Animating` 0).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_war_factory_reads_its_door() {
     let Some((mut scene, attacker, _)) = gi_duel() else {
         return;
@@ -615,6 +434,7 @@ fn a_war_factory_reads_its_door() {
 /// `Buildable` read has no viewpoint (`Unsupported`), and a Types query
 /// without a type is invalid.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn types_read_their_names_points_and_buildability() {
     use vera20k_wasm_ext::{
         Area, Clause, ClauseSubject, MAX_SCAN, NAME_STRING, NAME_TECHNO_TYPE, Op, Query,

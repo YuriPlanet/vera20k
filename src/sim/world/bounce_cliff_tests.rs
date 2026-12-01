@@ -54,8 +54,8 @@ fn native_cliff_collisions_match_full_original_bounce_update() {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
             interner: &sim.interner,
-            terrain: sim.resolved_terrain.as_ref(),
-            overlays: sim.overlay_grid.as_ref(),
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
             rules: &rules,
         };
         let mut state = native_body(case["initial_body_hex"].as_str().unwrap());
@@ -68,6 +68,7 @@ fn native_cliff_collisions_match_full_original_bounce_update() {
         };
         let expected_body = native_body(case["final_body_hex"].as_str().unwrap());
         let dummy = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -102,7 +103,7 @@ fn native_cliff_directions_keep_corner_and_shared_dummy_semantics() {
     for case in corpus["direction_cases"].as_array().unwrap() {
         let input = &case["input"];
         let sim = fixture(input);
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let cells = NativeCellQuery::canonical(terrain);
         let receiver = cells.lookup((
             input["receiver"][0].as_i64().unwrap() as i16,
@@ -133,6 +134,7 @@ fn native_cliff_directions_keep_corner_and_shared_dummy_semantics() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_physical_hills_tyre_constructor_flight_and_host_retirement() {
     use crate::sim::world::Simulation;
     let Some((root, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
@@ -144,7 +146,13 @@ fn native_physical_hills_tyre_constructor_flight_and_host_retirement() {
     .unwrap();
     let native = &corpus["physical_hills"];
     let mut loaded = crate::headless_scenario::load(&root, "Hills.mmx", 17).unwrap();
-    let terrain = loaded.runtime.simulation.resolved_terrain.take().unwrap();
+    let terrain = loaded
+        .runtime
+        .simulation
+        .map
+        .resolved_terrain
+        .take()
+        .unwrap();
     for cell in native["input"]["physical_cells"].as_array().unwrap() {
         let resolved = terrain
             .cell(
@@ -179,11 +187,11 @@ fn native_physical_hills_tyre_constructor_flight_and_host_retirement() {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         terrain,
     );
     assert_eq!(
@@ -204,8 +212,8 @@ fn native_physical_hills_tyre_constructor_flight_and_host_retirement() {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &sim.resolved_terrain,
-            sim.smudge_grid.as_ref(),
+            &sim.map.resolved_terrain,
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             kind,
             rules.voxel_anim_type(kind),
@@ -317,6 +325,7 @@ fn native_physical_hills_tyre_constructor_flight_and_host_retirement() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_hills_harv_death_admits_a_cliff_tyre_and_retires_its_display() {
     use crate::sim::world::Simulation;
     let Some((root, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
@@ -325,7 +334,13 @@ fn retail_hills_harv_death_admits_a_cliff_tyre_and_retires_its_display() {
     // Shared production map load: no flat-grid replacement, supplied velocity
     // or edited retail rules. The HARV placement and pre-death seed are supplied component inputs.
     let mut loaded = crate::headless_scenario::load(&root, "Hills.mmx", 17).unwrap();
-    let terrain = loaded.runtime.simulation.resolved_terrain.take().unwrap();
+    let terrain = loaded
+        .runtime
+        .simulation
+        .map
+        .resolved_terrain
+        .take()
+        .unwrap();
     for (x, tile, level) in [(102, 505, 2), (103, 49, 6)] {
         let cell = terrain.cell(x, 63).unwrap();
         assert_eq!(
@@ -346,11 +361,11 @@ fn retail_hills_harv_death_admits_a_cliff_tyre_and_retires_its_display() {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         terrain,
     );
     let miner = sim.substrate.allocate_stable_id();

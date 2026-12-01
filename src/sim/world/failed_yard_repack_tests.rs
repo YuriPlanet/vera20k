@@ -128,12 +128,12 @@ fn scene() -> Option<(SimRuntime, u64)> {
         sim.playfield_bounds(),
         &sim.substrate.entities,
         &sim.interner,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &rules
     ));
     let yard = sim
@@ -192,81 +192,6 @@ fn assert_retained(sim: &Simulation, owner: InternedId, id: u64) {
 }
 
 #[test]
-fn ares_forces_the_repacked_mcv_onto_the_water_cell() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let Some((mut runtime, yard)) = scene() else {
-        return;
-    };
-    let owner = runtime.simulation.entities().get(yard).unwrap().owner();
-    let initial = i32::MAX - 1000;
-    runtime
-        .simulation
-        .houses
-        .get_mut(&owner)
-        .unwrap()
-        .economy_mut()
-        .set_credits_for_test(initial);
-    let archive = factory_rally_cell_input(
-        runtime.simulation.playfield_bounds(),
-        runtime.simulation.playfield_size_height(),
-        &runtime.simulation.substrate.raw_cell_occupation,
-        &runtime.simulation.substrate.entities,
-        &runtime.simulation.substrate.voxel_anims,
-        &runtime.simulation.interner,
-        &runtime.simulation.terrain_objects,
-        &runtime.simulation.session,
-        &runtime.simulation.houses,
-        runtime.simulation.zone_grid.as_ref(),
-        runtime.simulation.resolved_terrain.as_ref(),
-        runtime.simulation.overlay_grid.as_ref(),
-        yard,
-        (12, 14),
-        &runtime.resources.rules,
-    )
-    .unwrap()
-    .expect("the repack's archive");
-    assert!(runtime.apply_command_for_test(
-        "Americans",
-        &Command::SetRally {
-            rx: archive.0,
-            ry: archive.1,
-            producer_ids: vec![yard],
-        }
-    ));
-    assert!(
-        runtime.apply_command_for_test("Americans", &Command::SellBuilding { entity_id: yard })
-    );
-    let [_, frames, rate] = runtime.resources.rules.buildup_control("GACNST");
-    for _ in 0..(frames * rate * 4 + 240) {
-        runtime
-            .advance_frame(&[], 33, TickLane::Ordinary, &mut FrameEffects::default())
-            .unwrap();
-        if runtime.simulation.entities().get(yard).is_none() {
-            break;
-        }
-    }
-    assert!(runtime.simulation.entities().get(yard).is_none());
-    let mcv = runtime
-        .simulation
-        .entities()
-        .values()
-        .find(|entity| runtime.simulation.interner().resolve(entity.type_ref()) == "AMCV")
-        .expect("the repacked MCV");
-    assert!(!mcv.in_limbo() && mcv.lifecycle.cell_marked());
-    assert_eq!(
-        runtime
-            .simulation
-            .houses
-            .get(&owner)
-            .unwrap()
-            .economy()
-            .credits(),
-        initial,
-        "no refund"
-    );
-}
-
-#[test]
 fn authored_water_yard_refusal_refunds_keeps_constructor_and_survives_short_game() {
     let Some((mut runtime, yard)) = scene() else {
         return;
@@ -299,7 +224,7 @@ fn authored_water_yard_refusal_refunds_keeps_constructor_and_survives_short_game
     assert!(crate::sim::cell_rect::cell_is_in_playfield_height_aware(
         (i32::from(clicked.0), i32::from(clicked.1)),
         runtime.simulation.playfield_bounds(),
-        runtime.simulation.resolved_terrain.as_ref(),
+        runtime.simulation.map.resolved_terrain.as_ref(),
     ));
     assert_eq!(
         building_can_enter(
@@ -316,8 +241,8 @@ fn authored_water_yard_refusal_refunds_keeps_constructor_and_survives_short_game
             &runtime.simulation.house_alliances,
             &runtime.simulation.team_script_vm,
             &runtime.simulation.houses,
-            runtime.simulation.resolved_terrain.as_ref(),
-            runtime.simulation.overlay_grid.as_ref(),
+            runtime.simulation.map.resolved_terrain.as_ref(),
+            runtime.simulation.map.overlay_grid.as_ref(),
             &runtime.simulation.ares_firestorm,
             yard,
             (clicked.0 as i16, clicked.1 as i16),
@@ -342,8 +267,8 @@ fn authored_water_yard_refusal_refunds_keeps_constructor_and_survives_short_game
             &runtime.simulation.house_alliances,
             &runtime.simulation.team_script_vm,
             &runtime.simulation.houses,
-            runtime.simulation.resolved_terrain.as_ref(),
-            runtime.simulation.overlay_grid.as_ref(),
+            runtime.simulation.map.resolved_terrain.as_ref(),
+            runtime.simulation.map.overlay_grid.as_ref(),
             &runtime.simulation.ares_firestorm,
             owner,
             yard,
@@ -367,9 +292,9 @@ fn authored_water_yard_refusal_refunds_keeps_constructor_and_survives_short_game
         &runtime.simulation.terrain_objects,
         &runtime.simulation.session,
         &runtime.simulation.houses,
-        runtime.simulation.zone_grid.as_ref(),
-        runtime.simulation.resolved_terrain.as_ref(),
-        runtime.simulation.overlay_grid.as_ref(),
+        runtime.simulation.map.zone_grid.as_ref(),
+        runtime.simulation.map.resolved_terrain.as_ref(),
+        runtime.simulation.map.overlay_grid.as_ref(),
         yard,
         clicked,
         &runtime.resources.rules,

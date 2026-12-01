@@ -161,7 +161,7 @@ impl Simulation {
             (
                 "navigation_history",
                 digest(|h| {
-                    if let Some(zones) = &*self.zone_grid {
+                    if let Some(zones) = &*self.map.zone_grid {
                         zones.fold_navigation_history(h);
                     }
                 }),
@@ -245,23 +245,23 @@ impl Simulation {
             (
                 "bridges",
                 digest(|h| {
-                    hash_bridge_state(&self.bridge_state, h);
-                    self.pending_bridge_collapses.hash_state(h);
-                    self.real_cell_bridge_flags_0x1180.hash(h);
+                    hash_bridge_state(&self.map.bridge_state, h);
+                    self.map.pending_bridge_collapses.hash_state(h);
+                    self.map.real_cell_bridge_flags_0x1180.hash(h);
                 }),
             ),
             (
                 "terrain_cells",
                 digest(|h| {
-                    self.dynamic_terrain_cells.hash_simulation(h);
-                    hash_ice_cracks(&self.ice_cracks, h);
-                    hash_terrain_dent(&self.terrain_dent, h);
+                    self.map.dynamic_terrain_cells.hash_simulation(h);
+                    hash_ice_cracks(&self.map.ice_cracks, h);
+                    hash_terrain_dent(&self.map.terrain_dent, h);
                 }),
             ),
             (
                 "burrowing",
                 digest(|h| {
-                    if let Some(terrain) = &*self.resolved_terrain {
+                    if let Some(terrain) = &*self.map.resolved_terrain {
                         terrain.hash_burrowing_permissions(h);
                     }
                 }),
@@ -269,9 +269,9 @@ impl Simulation {
             (
                 "map_objects",
                 digest(|h| {
-                    hash_overlay_grid(&self.overlay_grid, h);
-                    hash_crate_authority(&self.crate_authority, h);
-                    hash_smudge_grid(&self.smudge_grid, h);
+                    hash_overlay_grid(&self.map.overlay_grid, h);
+                    hash_crate_authority(&self.map.crate_authority, h);
+                    hash_smudge_grid(&self.map.smudge_grid, h);
                     hash_radiation(&self.radiation, h);
                 }),
             ),
@@ -306,13 +306,13 @@ impl Simulation {
                 "shared_cell_dummy",
                 digest(|h| {
                     let entities: Vec<_> = self.substrate.entities.values().collect();
-                    let retained = cells_anchor_dummy(self.resolved_terrain.as_ref())
-                        || entities_target_dummy(self.resolved_terrain.as_ref(), &entities);
+                    let retained = cells_anchor_dummy(self.map.resolved_terrain.as_ref())
+                        || entities_target_dummy(self.map.resolved_terrain.as_ref(), &entities);
                     hash_shared_cell_dummy(
                         &self.projectiles,
                         &self.team_script_vm,
-                        self.resolved_terrain.as_ref(),
-                        &self.shared_cell_dummy,
+                        self.map.resolved_terrain.as_ref(),
+                        &self.map.shared_cell_dummy,
                         retained,
                         h,
                     );
@@ -369,8 +369,9 @@ impl Simulation {
             || {
                 entity_digests =
                     self::entity_digests(&self.substrate.entities, &self.session, &entities);
-                cells_or_entities_retain_dummy = cells_anchor_dummy(self.resolved_terrain.as_ref())
-                    || entities_target_dummy(self.resolved_terrain.as_ref(), &entities);
+                cells_or_entities_retain_dummy =
+                    cells_anchor_dummy(self.map.resolved_terrain.as_ref())
+                        || entities_target_dummy(self.map.resolved_terrain.as_ref(), &entities);
             },
             || {
                 fold_fog_through_projectiles(
@@ -378,17 +379,17 @@ impl Simulation {
                     &self.fog,
                     &self.house_alliances,
                     &self.projectiles,
-                    &self.zone_grid,
-                    &self.resolved_terrain,
-                    &self.real_cell_bridge_flags_0x1180,
-                    &self.dynamic_terrain_cells,
-                    &self.ice_cracks,
-                    &self.terrain_dent,
-                    &self.bridge_state,
-                    &self.pending_bridge_collapses,
-                    &self.overlay_grid,
-                    &self.crate_authority,
-                    &self.smudge_grid,
+                    &self.map.zone_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.real_cell_bridge_flags_0x1180,
+                    &self.map.dynamic_terrain_cells,
+                    &self.map.ice_cracks,
+                    &self.map.terrain_dent,
+                    &self.map.bridge_state,
+                    &self.map.pending_bridge_collapses,
+                    &self.map.overlay_grid,
+                    &self.map.crate_authority,
+                    &self.map.smudge_grid,
                     &self.radiation,
                     &self.kamikaze,
                     &fog_digests,
@@ -399,8 +400,8 @@ impl Simulation {
         hash_shared_cell_dummy(
             &self.projectiles,
             &self.team_script_vm,
-            self.resolved_terrain.as_ref(),
-            &self.shared_cell_dummy,
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
             cells_or_entities_retain_dummy,
             hasher,
         );

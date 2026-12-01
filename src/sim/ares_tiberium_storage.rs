@@ -47,14 +47,33 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::tiberium_type::TiberiumTypeId;
 use crate::sim::ares_tiberium::ares_tiberium_batch_ready;
 use crate::sim::ares_tiberium::finish_ares_tiberium_batch;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::economy::Economy;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::light_sources::LightingSources;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::LoadObjectLifecycle;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+#[cfg(all(test, tests_sim_a_b))]
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 use crate::sim::world::cell_grid;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF32Bits};
 
 /// `OwnedTiberiumStruct::Size`: a StorageClass holds four slots, one per
@@ -744,106 +763,199 @@ pub(crate) fn ares_storage_removed_from_game(
     }
 }
 
-impl Simulation {
-    /// Ares 3.0 `BuildingClass_Destroy_Refinery @ 10023DA0` (hook
-    /// `0x441B30`, after the Explodes= fires of `DestructionEffects`): the
-    /// destroyed building's store leaves it and its House a whole unit up
-    /// per slot ([`AresTiberiumStorage`]); with its type's `TiberiumSpill`
-    /// each unit becomes one tiberium of its slot in the cell of a point
-    /// `RandomRanged(256, 768)` leptons from its Location in a random
-    /// direction (`MapClass::GetRandomCoordsNear @ 0x0049F420`, cell
-    /// centred: one more draw), through `CellClass::IncreaseTiberium`.
-    pub(crate) fn ares_destroy_refinery_storage(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let owner = entity.owner();
-        let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-        let spill = self
-            .object_type(entity.type_ref(), rules)
-            .is_some_and(|object| object.techno_combat().tiberium().tiberium_spill());
-        let Some(house) = self.houses.get_mut(&owner) else {
-            return;
-        };
-        let removed = house
-            .economy_mut()
-            .ares_storage_mut()
-            .destroy_building_store(id);
-        if !spill || removed.iter().all(|&bales| bales <= 0) {
-            return;
-        }
-        let grid = cell_grid(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.resolved_terrain.as_ref(),
-        );
-        if !ares_tiberium_batch_ready(self.resolved_terrain.as_ref(), self.overlay_grid.as_ref()) {
-            return;
-        }
-        let mut placed = Vec::new();
-        let result = self.ares_refinery_spill_cells(removed, grid, location, rules, &mut placed);
-        finish_ares_tiberium_batch(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &self.substrate.entities,
-            &self.interner,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            self.bridge_state.as_ref(),
-            &mut self.overlay_grid,
-            &mut self.dirty_cells,
-            rules,
-            &placed,
-            result,
-        );
+/// Ares 3.0 `BuildingClass_Destroy_Refinery @ 10023DA0` (hook
+/// `0x441B30`, after the Explodes= fires of `DestructionEffects`): the
+/// destroyed building's store leaves it and its House a whole unit up
+/// per slot ([`AresTiberiumStorage`]); with its type's `TiberiumSpill`
+/// each unit becomes one tiberium of its slot in the cell of a point
+/// `RandomRanged(256, 768)` leptons from its Location in a random
+/// direction (`MapClass::GetRandomCoordsNear @ 0x0049F420`, cell
+/// centred: one more draw), through `CellClass::IncreaseTiberium`.
+pub(crate) fn ares_destroy_refinery_storage(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let owner = entity.owner();
+    let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+    let spill = interner
+        .object_type(entity.type_ref(), rules)
+        .is_some_and(|object| object.techno_combat().tiberium().tiberium_spill());
+    let Some(house) = houses.get_mut(&owner) else {
+        return;
+    };
+    let removed = house
+        .economy_mut()
+        .ares_storage_mut()
+        .destroy_building_store(id);
+    if !spill || removed.iter().all(|&bales| bales <= 0) {
+        return;
     }
+    let grid = cell_grid(
+        playfield_bounds,
+        playfield_size_height,
+        map.resolved_terrain.as_ref(),
+    );
+    if !ares_tiberium_batch_ready(map.resolved_terrain.as_ref(), map.overlay_grid.as_ref()) {
+        return;
+    }
+    let mut placed = Vec::new();
+    let result = ares_refinery_spill_cells(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        debug_tools,
+        rng,
+        native_unique_ids_slot,
+        load_objects,
+        lifecycle_test_events,
+        sounds,
+        lighting_sources,
+        projectiles,
+        waves,
+        &*houses,
+        map,
+        dirty_cells,
+        alpha_shapes,
+        removed,
+        grid,
+        location,
+        rules,
+        &mut placed,
+    );
+    finish_ares_tiberium_batch(
+        playfield_bounds,
+        object_placement_scope_depth,
+        &substrate.entities,
+        &*interner,
+        &mut map.zone_grid,
+        &mut map.path_grid,
+        &mut map.structure_navigation_cells,
+        &mut map.resolved_terrain,
+        map.bridge_state.as_ref(),
+        &mut map.overlay_grid,
+        &mut *dirty_cells,
+        rules,
+        &placed,
+        result,
+    );
+}
 
-    /// [`Self::ares_destroy_refinery_storage`]'s placements: one tiberium of
-    /// its slot per `removed` unit.
-    fn ares_refinery_spill_cells(
-        &mut self,
-        removed: [i32; STORAGE_SLOTS],
-        grid: crate::map::cell_index::CellGrid,
-        location: crate::sim::components::DriveCoord,
-        rules: &RuleSet,
-        placed: &mut Vec<(u16, u16)>,
-    ) -> Result<(), crate::sim::crates::RuntimeOverlayError> {
-        for (slot, bales) in removed.into_iter().enumerate() {
-            for _ in 0..bales.max(0) {
-                let distance = self.scenario_rng.next_range_i32_inclusive(256, 768);
-                let (x, y) = crate::sim::combat::inviso_scatter::random_direction_coord(
-                    grid,
-                    &mut self.scenario_rng,
-                    location.x,
-                    location.y,
-                    distance,
-                    crate::sim::combat::inviso_scatter::RandomDirectionSnap::CellCenter,
-                );
-                let cell = (
-                    crate::util::lepton::lepton_to_cell(x)
-                        .try_into()
-                        .unwrap_or(u16::MAX),
-                    crate::util::lepton::lepton_to_cell(y)
-                        .try_into()
-                        .unwrap_or(u16::MAX),
-                );
-                placed.extend(
-                    crate::sim::tiberium::place_tiberium(
-                        self,
-                        rules,
-                        rules.overlay_registry(),
-                        cell,
-                        TiberiumTypeId(slot as u8),
-                        1,
-                    )?
-                    .map(|placement| placement.cell()),
-                );
-            }
+/// [`Self::ares_destroy_refinery_storage`]'s placements: one tiberium of
+/// its slot per `removed` unit.
+fn ares_refinery_spill_cells(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    world_map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    removed: [i32; STORAGE_SLOTS],
+    grid: crate::map::cell_index::CellGrid,
+    location: crate::sim::components::DriveCoord,
+    rules: &RuleSet,
+    placed: &mut Vec<(u16, u16)>,
+) -> Result<(), crate::sim::crates::RuntimeOverlayError> {
+    for (slot, bales) in removed.into_iter().enumerate() {
+        for _ in 0..bales.max(0) {
+            let distance = rng.next_range_i32_inclusive(256, 768);
+            let (x, y) = crate::sim::combat::inviso_scatter::random_direction_coord(
+                grid,
+                &mut *rng,
+                location.x,
+                location.y,
+                distance,
+                crate::sim::combat::inviso_scatter::RandomDirectionSnap::CellCenter,
+            );
+            let cell = (
+                crate::util::lepton::lepton_to_cell(x)
+                    .try_into()
+                    .unwrap_or(u16::MAX),
+                crate::util::lepton::lepton_to_cell(y)
+                    .try_into()
+                    .unwrap_or(u16::MAX),
+            );
+            placed.extend(
+                crate::sim::tiberium::place_tiberium(
+                    playfield_bounds,
+                    playfield_size_height,
+                    object_placement_scope_depth,
+                    substrate,
+                    interner,
+                    terrain_objects,
+                    ore_growth_config,
+                    ore_growth_state,
+                    session,
+                    debug_tools,
+                    rng,
+                    native_unique_ids_slot,
+                    load_objects,
+                    lifecycle_test_events,
+                    sounds,
+                    lighting_sources,
+                    projectiles,
+                    waves,
+                    houses,
+                    world_map,
+                    dirty_cells,
+                    alpha_shapes,
+                    rules,
+                    rules.overlay_registry(),
+                    cell,
+                    TiberiumTypeId(slot as u8),
+                    1,
+                )?
+                .map(|placement| placement.cell()),
+            );
         }
-        Ok(())
     }
+    Ok(())
 }
 
 /// The sale's store payout (`BuildingClass::Mission_Selling

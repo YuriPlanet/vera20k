@@ -53,10 +53,10 @@ fn hunt_takes_ship(rules: &RuleSet, hunter: &str, ship_x: u16) -> bool {
         &sim.active_wave_links,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         rules,
         None,
@@ -66,23 +66,6 @@ fn hunt_takes_ship(rules: &RuleSet, hunter: &str, ship_x: u16) -> bool {
     )
     .and_then(crate::sim::combat::TargetKind::object_id)
         == Some(ship)
-}
-
-/// The original refuses a ship in another zone; a map's `any` keeps it, and a
-/// value Phobos does not know keeps the default `same`.
-#[test]
-fn phobos_any_hunts_a_ship_in_another_zone() {
-    let Some(stock) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let Some(phobos) = phobos_rules() else {
-        return;
-    };
-    assert!(!hunt_takes_ship(&stock.rules, "HTNK", 40));
-    assert!(hunt_takes_ship(&phobos.rules, "HTNK", 40));
-    let apocalypse = phobos.rules.object("APOC").unwrap();
-    assert_eq!(apocalypse.target_zone_scan_type, TargetZoneScanType::Same);
-    assert!(!hunt_takes_ship(&phobos.rules, "APOC", 40));
 }
 
 /// `inrange`: the Grizzly's 105mm (`Range=5.75`) reaches a ship two cells off

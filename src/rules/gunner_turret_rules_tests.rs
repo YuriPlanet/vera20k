@@ -188,6 +188,7 @@ fn identical_current_sources_hash_retained_gunner_configuration() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_root_ifv_and_passengers_match_original_readers() {
     let Some((root, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
         return;

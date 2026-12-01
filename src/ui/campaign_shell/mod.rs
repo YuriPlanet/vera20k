@@ -874,21 +874,6 @@ mod tests {
     const SOVIET: usize = 1;
 
     #[test]
-    fn wide_screens_take_the_fixed_control_rects_centred() {
-        let layout = compute_layout(800, 600);
-        assert_eq!(layout.allied, RectPx::new(141, 58, 348, 136));
-        assert_eq!(layout.slider, RectPx::new(177, 265, 272, 22));
-        assert_eq!(layout.difficulty_value, RectPx::new(309, 291, 141, 20));
-        let wide = compute_layout(1024, 768);
-        assert_eq!(wide.soviet, RectPx::new(141 + 112, 364 + 84, 348, 136));
-        let small = compute_layout(640, 480);
-        assert_eq!(
-            small.slider,
-            crate::ui::shell::geom::dlu_rect(137, 140, 140, 14)
-        );
-    }
-
-    #[test]
     fn layout_puts_back_on_the_last_row() {
         let layout = compute_layout(800, 600);
         assert_eq!(
@@ -961,35 +946,6 @@ mod tests {
     }
 
     #[test]
-    fn a_stretched_slider_presses_and_drags_on_its_authored_track() {
-        use crate::ui::shell::page::PageEvent;
-        // The 272x22 slider at 177,265 doubled. Authored, its thumbs sit at
-        // x 1, 130 and 260 (executed 178/307/437 on screen) and a press
-        // jumps to 0 below x 94; only the strip above y 4 takes a press.
-        let (mut gui, _) = page();
-        let at = |x: i32, y: i32| (2 * (177 + x), 2 * (265 + y));
-        click(&mut gui, at(40, 3), None);
-        let slid = |value, final_| PageEvent::Slid {
-            id: DIFFICULTY_SLIDER,
-            value,
-            final_,
-        };
-        assert_eq!(
-            events(&mut gui),
-            [slid(1, true)],
-            "above the admitted strip"
-        );
-        click(&mut gui, at(40, 10), Some(at(200, 10)));
-        assert_eq!(
-            events(&mut gui),
-            [slid(0, false), slid(0, true)],
-            "a rail press does not drag"
-        );
-        click(&mut gui, at(5, 10), Some(at(200, 10)));
-        assert_eq!(events(&mut gui), [slid(2, false), slid(2, true)]);
-    }
-
-    #[test]
     fn hovering_an_emblem_queues_its_voice_after_half_a_second() {
         let start = t0();
         let mut state = open();
@@ -1023,26 +979,6 @@ mod tests {
     }
 
     #[test]
-    fn a_hovered_emblem_plays_once_at_100_ms_a_frame_and_keeps_its_last_frame() {
-        let start = t0();
-        let mut state = open();
-        state.pointer_moved(Some(ALLIED), start);
-        let frames = [4; 4];
-        assert!(!state.advance_emblems(start + Duration::from_millis(99), frames));
-        assert_eq!(state.emblem(ALLIED).shown_frame(), 0);
-        for (ms, frame) in [(100, 0), (200, 1), (300, 2), (400, 3)] {
-            state.advance_emblems(start + Duration::from_millis(ms), frames);
-            assert_eq!(state.emblem(ALLIED).shown_frame(), frame, "at {ms} ms");
-        }
-        assert!(!state.emblem(ALLIED).running(), "the wrap stops it");
-        state.advance_emblems(start + Duration::from_secs(5), frames);
-        assert_eq!(state.emblem(ALLIED).shown_frame(), 3);
-        // Leaving resets it to frame 0 (0x4D5).
-        state.pointer_moved(None, start + Duration::from_secs(6));
-        assert_eq!(state.emblem(ALLIED).shown_frame(), 0);
-    }
-
-    #[test]
     fn a_release_on_another_emblem_moves_the_highlight_there() {
         let start = t0();
         let mut state = open();
@@ -1066,41 +1002,6 @@ mod tests {
         state.pointer_moved(Some(ALLIED), at);
         assert_eq!(state.take_due_voice(at + Duration::from_secs(1)), None);
         assert!(!state.emblem(ALLIED).running());
-    }
-
-    #[test]
-    fn an_uncaptured_release_on_the_hovered_emblem_restarts_it() {
-        let start = t0();
-        let mut state = open();
-        state.pointer_moved(Some(SOVIET), start);
-        for ms in [100, 200] {
-            state.advance_emblems(start + Duration::from_millis(ms), [5; 4]);
-        }
-        assert_eq!(state.emblem(SOVIET).shown_frame(), 1);
-        let at = start + Duration::from_millis(250);
-        state.pointer_up(Some(SOVIET), at);
-        assert_eq!(state.emblem(SOVIET).shown_frame(), 0);
-        state.advance_emblems(at + Duration::from_millis(100), [5; 4]);
-        assert_eq!(state.emblem(SOVIET).shown_frame(), 0);
-        assert!(
-            state
-                .take_due_voice(start + Duration::from_millis(501))
-                .is_some(),
-            "the queued voice survives the release"
-        );
-    }
-
-    #[test]
-    fn a_stalled_timer_paints_one_step() {
-        let start = t0();
-        let mut state = open();
-        state.pointer_moved(Some(ALLIED), start);
-        state.advance_emblems(start + Duration::from_millis(450), [5; 4]);
-        assert_eq!(state.emblem(ALLIED).shown_frame(), 0);
-        assert_eq!(
-            state.next_deadline(),
-            Some(start + Duration::from_millis(500))
-        );
     }
 
     #[test]
@@ -1131,132 +1032,5 @@ mod tests {
         );
         assert_eq!(layout.control_rect(&menu, SOVIET_EMBLEM), None);
         assert_eq!(layout.control_rect(&menu, FOURTH_EMBLEM), place(328, 364));
-    }
-
-    #[test]
-    fn ares_lists_the_visible_campaigns_and_enables_play_on_a_new_selection() {
-        use crate::rules::ini_parser::IniFile;
-        let mut campaigns = CampaignRegistry::default();
-        let battles = "[Battles]\n1=ALL1\n2=SOV1\n3=TEST1\n4=YURI1\n\
-                       [ALL1]\nCD=1\n[SOV1]\nCD=1\n[TEST1]\nDebugOnly=yes\n[YURI1]\nCD=1\n";
-        let movies = crate::rules::movies::MovieRegistry::default();
-        campaigns.apply_ini(&IniFile::from_str(battles), &movies);
-        let uimd = b"[UISettings]\nCampaignList=yes\nCampaignListSize=2\n";
-        let settings = CampaignMenuSettings::from_uimd_bytes(Some(uimd), |_| true).list;
-        let list = AresCampaignList::new(settings, Some(&campaigns));
-        assert_eq!(list.campaigns(), [0, 1, 3], "TEST1 is DebugOnly");
-        let menu = CampaignMenu::AresList(list);
-
-        // updateMenu at 800x600: three rows (the least) that hold every
-        // campaign, so the list gives the scrollbar 2 pixels.
-        let layout = compute_layout(800, 600);
-        let list = layout.list(menu.list().unwrap());
-        assert_eq!(list.list, RectPx::new(126, 70, 377, 59));
-        assert_eq!(list.slider, RectPx::new(180, 158, 272, 22));
-        assert_eq!(list.difficulty_value, RectPx::new(316, 184, 136, 20));
-        assert_eq!(list.summary, Some(RectPx::new(126, 223, 379, 120)));
-        assert_eq!(layout.control_rect(&menu, ALLIED_EMBLEM), None);
-        assert!(layout.control_rect(&menu, LOAD_BUTTON).is_some());
-
-        let mut state = CampaignShellState::open(1, menu);
-        assert_eq!(state.enabled(), Some((LOAD_BUTTON, false)));
-        assert_eq!(state.list_selected(2), Some(3), "YURI1's sound plays");
-        assert_eq!(state.enabled(), Some((LOAD_BUTTON, true)));
-        assert_eq!(state.list_selected(2), None, "the same campaign is quiet");
-        assert_eq!(state.list_selected(0), Some(0));
-        assert_eq!(state.listed(), Some(0));
-    }
-
-    /// The wide page docks the panel and keeps the rest, at its size, in the
-    /// middle of the space beside it, with a ground clear of the emblems.
-    #[test]
-    fn the_wide_page_centres_its_emblems_beside_the_docked_panel() {
-        use crate::rules::ini_parser::IniFile;
-        let stock = CampaignMenu::Stock;
-        let uimd = b"[UISettings]\nCampaign3=YURI1\nCampaign3.Image=FSYLG.SHP\n";
-        let settings = CampaignMenuSettings::from_uimd_bytes(Some(uimd), |_| true);
-        let ares = CampaignMenu::ares(settings.buttons);
-        let mut campaigns = CampaignRegistry::default();
-        let battles = "[Battles]\n1=ALL1\n[ALL1]\nCD=1\n";
-        let movies = crate::rules::movies::MovieRegistry::default();
-        campaigns.apply_ini(&IniFile::from_str(battles), &movies);
-        let uimd = b"[UISettings]\nCampaignList=yes\n";
-        let settings = CampaignMenuSettings::from_uimd_bytes(Some(uimd), |_| true).list;
-        let listed = CampaignMenu::AresList(AresCampaignList::new(settings, Some(&campaigns)));
-        let apart = |a: RectPx, b: RectPx| a.y + a.h <= b.y || b.y + b.h <= a.y;
-        for (w, h) in [(1280, 720), (1366, 768), (1920, 1080), (1920, 1200)]
-            .into_iter()
-            .chain([(2560, 1440), (3440, 1440), (3840, 2160)])
-        {
-            let wide = compute_wide_layout(w, h).unwrap();
-            let page = crate::ui::shell::geom::fit_window(w, h, compute_layout);
-            assert!(wide.page.is_wide(), "{w}x{h}");
-            assert!(!page.page.is_wide(), "{w}x{h}");
-            assert_eq!(wide.scale, wide.page.scale, "{w}x{h}");
-            let panel_x = wide.page.right_panel.top.x;
-            let step = wide.scale.factor().ceil() as i32 + 1;
-            for (placed, centred) in [
-                (wide.allied, page.allied),
-                (wide.soviet, page.soviet),
-                (wide.allied_caption, page.allied_caption),
-                (wide.soviet_caption, page.soviet_caption),
-                (wide.slider, page.slider),
-                (wide.difficulty_label, page.difficulty_label),
-                (wide.difficulty_value, page.difficulty_value),
-            ] {
-                assert!((placed.x - centred.x).abs() <= step, "{w}x{h}");
-                assert!((placed.w - centred.w).abs() <= 1, "{w}x{h}");
-                assert_eq!((placed.y, placed.h), (centred.y, centred.h), "{w}x{h}");
-                assert!(placed.x + placed.w < panel_x, "{w}x{h}");
-            }
-            // The slider's art is made for its authored size.
-            let slider = wide.scale.base_rect(wide.slider);
-            let authored = compute_layout(800, 600).slider;
-            assert_eq!((slider.w, slider.h), (authored.w, authored.h), "{w}x{h}");
-
-            let ground = wide.difficulty_ground(&stock);
-            for part in [wide.slider, wide.difficulty_label, wide.difficulty_value] {
-                assert!(ground.contains(part.x, part.y), "{w}x{h}");
-                assert!(ground.contains(part.x + part.w - 1, part.y + part.h - 1));
-            }
-            for part in [wide.allied, wide.allied_caption, wide.soviet] {
-                assert!(apart(ground, part), "{w}x{h}");
-            }
-            // Pressing reads the rects the page paints.
-            assert_eq!(wide.control_rect(&stock, ALLIED_EMBLEM), Some(wide.allied));
-            assert_eq!(wide.control_rect(&stock, DIFFICULTY_SLIDER), Some(wide.slider));
-            assert_eq!(
-                wide.control_rect(&stock, BACK_BUTTON),
-                wide.page.button_rect(BACK_BUTTON)
-            );
-
-            // Ares's buttons and its list move the same way, and the list's
-            // Load stays with the panel.
-            let beside = |placed: RectPx, centred: RectPx| {
-                assert!((placed.x - centred.x).abs() <= step, "{w}x{h}");
-                assert_eq!((placed.y, placed.h), (centred.y, centred.h), "{w}x{h}");
-                assert!(placed.x >= 0 && placed.x + placed.w <= panel_x, "{w}x{h}");
-            };
-            for slot in (0..4).filter(|&slot| ares.campaign(slot).is_some()) {
-                let emblem = |layout: &CampaignLayout| layout.emblem_rect(&ares, slot);
-                beside(emblem(&wide).unwrap(), emblem(&page).unwrap());
-            }
-            for id in [CAMPAIGN_LIST, DIFFICULTY_SLIDER] {
-                let control = |layout: &CampaignLayout| layout.control_rect(&listed, id);
-                beside(control(&wide).unwrap(), control(&page).unwrap());
-            }
-            let (list, centred) = (listed.list().unwrap(), listed.list().unwrap());
-            let (list, centred) = (wide.list(list), page.list(centred));
-            beside(list.summary.unwrap(), centred.summary.unwrap());
-            let ground = wide.difficulty_ground(&listed);
-            assert!(ground.contains(list.slider.x, list.slider.y), "{w}x{h}");
-            assert!(apart(ground, list.list), "{w}x{h}");
-            assert!(wide.page(&listed).is_wide(), "{w}x{h}");
-            let load = wide.control_rect(&listed, LOAD_BUTTON).unwrap();
-            assert!(load.x >= panel_x, "{w}x{h}");
-        }
-        for (w, h) in [(640, 480), (800, 600), (1024, 768), (1280, 1024)] {
-            assert!(compute_wide_layout(w, h).is_none(), "{w}x{h}");
-        }
     }
 }

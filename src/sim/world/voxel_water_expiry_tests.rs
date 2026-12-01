@@ -48,11 +48,11 @@ fn shoreline_runtime(loaded: &crate::headless_scenario::HeadlessScenario) -> Sim
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         terrain.clone(),
     );
     intern_rule_type_ids(&mut sim.interner, rules);
@@ -67,12 +67,12 @@ fn shoreline_runtime(loaded: &crate::headless_scenario::HeadlessScenario) -> Sim
         sim.playfield_bounds(),
         &sim.substrate.entities,
         &sim.interner,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         rules
     ));
     SimRuntime {
@@ -92,6 +92,7 @@ fn ordinary_frame(runtime: &mut SimRuntime) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_tsunami_harv_tire_water_expiry_constructs_wake_then_first_splash() {
     let Some((root, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
@@ -377,8 +378,8 @@ fn retail_gastank_natural_dry_expiry_constructs_twlt036_damages_and_retires() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &sim.resolved_terrain,
-        sim.smudge_grid.as_ref(),
+        &sim.map.resolved_terrain,
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         kind_id,
         kind,

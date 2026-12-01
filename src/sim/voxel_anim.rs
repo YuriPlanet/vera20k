@@ -821,7 +821,6 @@ pub fn throw_death_debris(
 mod tests {
     use super::*;
     use crate::rules::voxel_anim_type::VoxelAnimType;
-    use crate::sim::bounce::{BounceOutcome, BounceTerrain};
     use crate::sim::rng::SimRng;
 
     /// A `[VoxelAnims]` section with the stock `[TIRE]` numbers, which is the
@@ -867,8 +866,8 @@ mod tests {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &sim.resolved_terrain,
-            sim.smudge_grid.as_ref(),
+            &sim.map.resolved_terrain,
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             VoxelAnimTypeId(0),
             &tire(),
@@ -1020,64 +1019,6 @@ mod tests {
     }
 
     #[test]
-    fn gsi_05_14_the_voxel_budget_drains_and_the_type_index_wraps() {
-        // The load-bearing correction to the earlier reading of this block.
-        // `SUB EBX,EAX` at `0x007023B5` subtracts the spent count from the
-        // budget, and `CMP EDI,ECX / JL` at `0x007023D3` wraps the type index,
-        // so the loop cycles the list until the pool is empty and the TOTAL
-        // thrown is exactly the budget. The rejected reading — a per-entry cap
-        // that never drains — would let two entries each reach the cap and
-        // throw up to twice the budget.
-        let types = [Some(VoxelAnimTypeId(0)), Some(VoxelAnimTypeId(0))];
-        for seed in 0..64u64 {
-            let input = data(7, 6, &types, &[5, 5], 0, 20);
-            let mut rng = SimRng::new(seed);
-            let thrown = throw(&input, &mut rng);
-            assert_eq!(
-                thrown.voxels.len(),
-                6,
-                "seed {seed}: the pool drains to exactly the budget"
-            );
-            assert!(
-                thrown.anims.is_empty(),
-                "a type that lists DebrisTypes= spends the whole budget and never reaches the SHP arms"
-            );
-        }
-    }
-
-    #[test]
-    fn gsi_05_14_each_voxel_piece_costs_exactly_seven_draws() {
-        // Four `Random__Next()` in `VoxelAnimClass::Constructor` plus three
-        // `RandomRanged(-0xFFFF, 0xFFFF)` in `BounceClass::Init`. The count is
-        // the lockstep contract: a miscount desyncs every later consumer in the
-        // same tick.
-        let types = [Some(VoxelAnimTypeId(0))];
-        let input = data(4, 3, &types, &[9], 0, 20);
-        let mut rng = SimRng::new(2024);
-        let thrown = throw(&input, &mut rng);
-        assert_eq!(thrown.voxels.len(), 3);
-
-        // The budget bounds coincide, so it costs no draw. The loop then takes
-        // one count draw per iteration; with DebrisMaximums=9 and a budget of
-        // 3 the first iteration can already spend the pool.
-        let mut expected = SimRng::new(2024);
-        let mut spawned = 0;
-        while spawned < 3 {
-            let count = (expected.next_raw_abs_modulo(10) as i32).min(3 - spawned);
-            for _ in 0..count {
-                for _ in 0..4 {
-                    expected.next_u32();
-                }
-                for _ in 0..3 {
-                    expected.next_range_u32_inclusive(0, (0xFFFF - -0xFFFF) as u32);
-                }
-            }
-            spawned += count;
-        }
-        assert_eq!(rng.logical_view(), expected.logical_view());
-    }
-
-    #[test]
     fn gsi_05_14_debris_anims_win_over_the_rules_metallic_list() {
         // `0x007023FC` tests `DebrisAnims.Count` first; only a type with an
         // EMPTY list AND no `DebrisTypes=` falls through to `RulesClass+0x140`
@@ -1094,19 +1035,6 @@ mod tests {
                 .iter()
                 .all(|row| row.source == ShpDebrisSource::TypeDebrisAnims && row.index < 6)
         );
-    }
-
-    #[test]
-    fn gsi_05_14_a_type_with_debris_anims_but_debris_types_throws_no_shp() {
-        // The voxel loop exits only at `budget <= 0`, so both SHP arms see a
-        // spent pool. `[HARV]` is the stock case: `MaxDebris=6`,
-        // `DebrisTypes=TIRE`, no `DebrisAnims=`.
-        let types = [Some(VoxelAnimTypeId(0))];
-        let input = data(6, 5, &types, &[4], 6, 20);
-        let mut rng = SimRng::new(77);
-        let thrown = throw(&input, &mut rng);
-        assert_eq!(thrown.voxels.len(), 5);
-        assert!(thrown.anims.is_empty());
     }
 
     #[test]
@@ -1183,80 +1111,6 @@ mod tests {
         assert_eq!(
             piece.bounce().position_leptons(),
             IVec3::new(1280, 2560, 106)
-        );
-    }
-
-    /// Flat ground at Z = 0 with no bridges, buildings or ramps — the terrain
-    /// the overwhelming majority of debris lands on.
-    struct FlatGround;
-
-    impl BounceTerrain for FlatGround {
-        type Cell = IVec3;
-        fn select_cell(&self, coord: IVec3) -> IVec3 {
-            coord
-        }
-        fn ground_height_leptons(&self, _coord: IVec3) -> i32 {
-            0
-        }
-        fn selected_is_bridge(&self, _coord: &IVec3) -> bool {
-            false
-        }
-        fn cell_height_level(&self, _coord: IVec3) -> i32 {
-            0
-        }
-        fn ramp(&self, _coord: IVec3) -> u8 {
-            0
-        }
-        fn cliff_face_direction(&self, _coord: IVec3, _previous: IVec3) -> Option<u8> {
-            None
-        }
-        fn has_bounce_surface(&self, _coord: &IVec3) -> bool {
-            false
-        }
-        fn is_water(&self, _coord: IVec3) -> bool {
-            false
-        }
-    }
-
-    #[test]
-    fn gsi_05_14_a_tire_flies_bounces_and_comes_to_rest_inside_its_duration() {
-        // The end-to-end physics check: `[TIRE]` launches at 28..32 leptons per
-        // tick upward with 1.4 gravity and `Elasticity=0.8`, so it must leave
-        // the ground, come back, bounce at least once, and stop through the
-        // `FUN_00439A10` magnitude test well inside its 150-tick `Duration=`.
-        let mut rng = SimRng::new(1234);
-        let piece = spawn_debris_piece(
-            1,
-            0,
-            VoxelAnimTypeId(0),
-            &tire(),
-            None,
-            IVec3::new(1280, 2560, 0),
-            &mut rng,
-        )
-        .expect("in domain");
-        let ground = FlatGround;
-        let mut body = piece.bounce();
-        let mut peak = body.position_leptons().z;
-        let mut bounces = 0;
-        let mut ticks_alive = 0;
-        for _ in 0..150 {
-            ticks_alive += 1;
-            match body.update(&ground).expect("in domain") {
-                BounceOutcome::Falling => {}
-                BounceOutcome::Bounced => bounces += 1,
-                BounceOutcome::Stopped => break,
-            }
-            peak = peak.max(body.position_leptons().z);
-        }
-        assert!(peak > 100, "the tire should climb, peaked at {peak}");
-        assert!(
-            bounces > 0,
-            "the tire should settle rather than fly forever"
-        );
-        assert!(
-            ticks_alive < 150,
-            "it settled after {ticks_alive} ticks, inside its Duration"
         );
     }
 

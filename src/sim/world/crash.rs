@@ -55,6 +55,7 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
@@ -62,6 +63,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::logic_objects::destroy_unfired_projectile;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::lifecycle::unmark_entity_remove;
 use crate::sim::world::sim_map_services::map_cell_in_bounds;
@@ -165,7 +167,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
-        if current_fly_height(entity, self.resolved_terrain.as_ref()) <= 0 {
+        if current_fly_height(entity, self.map.resolved_terrain.as_ref()) <= 0 {
             return false;
         }
         if entity.health.current() > 0 {
@@ -232,7 +234,7 @@ impl Simulation {
             &self.houses,
             &self.ares_tunnels,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             &mut self.lifecycle_test_events,
             id,
@@ -263,7 +265,7 @@ impl Simulation {
             .get(id)
             .is_some_and(|entity| entity.category() != EntityCategory::Infantry)
             && crash_spin
-            && !object_placement_scope_active(*self.object_placement_scope_depth)
+            && !object_placement_scope_active(self.object_placement_scope.depth())
         {
             let sideways = self.scenario_rng.next_range_i32_inclusive(0, 0x7FFF_FFFE);
             let sign = self.scenario_rng.next_range_i32_inclusive(0, 1);
@@ -315,7 +317,7 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let terrain = self.resolved_terrain.as_ref();
+        let terrain = self.map.resolved_terrain.as_ref();
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
@@ -347,12 +349,12 @@ impl Simulation {
                 &self.interner,
                 &self.session,
                 &mut self.lifecycle_test_events,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &mut self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                self.bridge_state.as_ref(),
-                &mut self.overlay_grid,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &mut self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                self.map.bridge_state.as_ref(),
+                &mut self.map.overlay_grid,
                 id,
                 context.reborrow(),
             );
@@ -371,7 +373,7 @@ impl Simulation {
             Self::submit_entity_display(
                 &self.interner,
                 &mut self.substrate,
-                &self.resolved_terrain,
+                &self.map.resolved_terrain,
                 id,
                 rules,
                 None,
@@ -380,7 +382,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
-        current_fly_height(entity, self.resolved_terrain.as_ref()) <= 0
+        current_fly_height(entity, self.map.resolved_terrain.as_ref()) <= 0
     }
 
     /// The dead Fly's impact, `0x004CD7AA..0x004CD8A8` in the same function:
@@ -411,13 +413,13 @@ impl Simulation {
             &self.fog,
             &mut self.lifecycle_test_events,
             &mut self.houses,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            self.bridge_state.as_ref(),
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            self.map.bridge_state.as_ref(),
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -432,7 +434,7 @@ impl Simulation {
             &self.interner,
             &self.substrate,
             &mut self.sound_events,
-            &self.resolved_terrain,
+            &self.map.resolved_terrain,
             id,
             rules,
         );
@@ -461,8 +463,8 @@ impl Simulation {
     /// or the Crush warhead of Unit's first falling impact.
     ///
     /// An Infantry owner's notice (the Rocketeer's) keeps the infantryman
-    /// instead: [`Simulation::infantry_crash_impact`]. Returns whether the
-    /// death weapon changed a bridge.
+    /// instead: [`crate::sim::movement::infantry_action::infantry_crash_impact`].
+    /// Returns whether the death weapon changed a bridge.
     pub(crate) fn jumpjet_crash_impact(
         &mut self,
         id: u64,
@@ -508,13 +510,13 @@ impl Simulation {
                 &self.fog,
                 &mut self.lifecycle_test_events,
                 &mut self.houses,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &mut self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                self.bridge_state.as_ref(),
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &mut self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                self.map.bridge_state.as_ref(),
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.power_states,
                 &self.trigger_runtime,
@@ -621,11 +623,11 @@ impl Simulation {
         let attacker = entity.seldom.drop_credit.manipulated_by().unwrap_or(id);
         let coords = crate::sim::movement::ground_pose::object_get_coords(
             entity,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         let height = crate::sim::movement::air_movement::current_fly_height(
             entity,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         let weapon = combat
             .death_weapon
@@ -694,7 +696,14 @@ impl Simulation {
                 );
                 // Release7462E2/74637A destroys this Bullet before the next
                 // constructor, including its common pointer-expiry broadcast.
-                self.destroy_unfired_projectile(bullet_id, rules, effects);
+                destroy_unfired_projectile(
+                    &self.substrate.display,
+                    &mut self.substrate.call_follow_ups,
+                    &mut self.substrate.pending_delete,
+                    &self.projectiles,
+                    bullet_id,
+                );
+                self.apply_call_follow_ups(rules, effects);
             }
         }
         if self.substrate.entities.contains(id) {
@@ -716,7 +725,7 @@ impl Simulation {
         crate::sim::combat::death_weapon_detonation(
             &mut self.interner,
             &self.substrate,
-            &self.resolved_terrain,
+            &self.map.resolved_terrain,
             id,
             rules,
             None,
@@ -1009,7 +1018,18 @@ impl Simulation {
             };
             // `0x00707CE0`: `TeamClass::Remove_Member` (in limbo, so no idle
             // order).
-            self.leave_team(passenger, false, context.rules(), context.effects());
+            leave_team(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                passenger,
+                false,
+            );
+            self.apply_call_follow_ups(context.rules(), context.effects());
             if let Some(entity) = self.substrate.entities.get_mut(passenger)
                 && entity.passenger_role().inside_transport_id() == Some(transport)
             {

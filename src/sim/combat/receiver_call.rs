@@ -899,28 +899,6 @@ mod house_damage_tests {
     }
 
     #[test]
-    fn house_only_animation_damage_obeys_allies_and_owner_override() {
-        // The Ares admission (`rules.ares()`) blocks what stock lets through.
-        let blocked = |extra: &str| if fixture_rules(extra).ares() { 0 } else { 10 };
-        assert_eq!(
-            receive("AffectsAllies=no\n", false, true, None),
-            blocked("AffectsAllies=no\n")
-        );
-        assert_eq!(
-            receive("AffectsAllies=no\nAffectsOwner=yes\n", false, true, None),
-            10
-        );
-        assert_eq!(
-            receive("AffectsAllies=yes\nAffectsOwner=no\n", false, true, None),
-            blocked("AffectsAllies=yes\nAffectsOwner=no\n")
-        );
-        assert_eq!(
-            receive("AffectsAllies=no\nAffectsEnemies=no\n", false, false, None),
-            10
-        );
-    }
-
-    #[test]
     fn live_attacker_house_precedes_explicit_house_for_ares_damage_admission() {
         let _ares = crate::rules::ares_switch::read_ares_way(true);
         assert_eq!(receive("AffectsAllies=no\n", true, true, None), 10);

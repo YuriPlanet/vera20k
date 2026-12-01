@@ -82,7 +82,7 @@ fn a_latch_left_by_a_restore_clears_at_the_next_ai_head() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         plane,
         &rules
@@ -99,7 +99,7 @@ fn a_latch_left_by_a_restore_clears_at_the_next_ai_head() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         plane,
         &rules

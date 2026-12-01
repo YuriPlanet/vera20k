@@ -525,7 +525,7 @@ fn replay(row: &Value) {
                         &mut scene.sim.substrate.entities,
                         &scene.sim.interner,
                         &scene.sim.houses,
-                        scene.sim.resolved_terrain.as_ref(),
+                        scene.sim.map.resolved_terrain.as_ref(),
                         scene.sim.session.binary_frame(),
                         scene.miner,
                         crate::rules::ruleset::RuleSet::empty_for_test()

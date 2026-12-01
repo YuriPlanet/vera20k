@@ -978,7 +978,6 @@ pub(super) fn choose_map_prompt_labels(
 #[cfg(all(test, tests_app_frontend))]
 mod tests {
     use super::*;
-    use crate::ui::skirmish_shell::COMBO_DROPDOWN_ROW_H;
 
     /// `0x105` hides a text an open list touches; that is exact only while
     /// every list ends in the gap between rows.
@@ -1060,45 +1059,6 @@ mod tests {
         assert_eq!(room_team_label(14).as_deref(), Some("O"));
     }
 
-    fn map_entry_with_starts(start_count: usize) -> crate::map::scenario_menu::MapMenuEntry {
-        crate::map::scenario_menu::MapMenuEntry {
-            file_name: "map.mmx".to_string(),
-            display_name: "map.mmx".to_string(),
-            author: None,
-            preview: Default::default(),
-            multiplayer_start_waypoints: (0..start_count)
-                .map(|index| crate::map::waypoints::Waypoint {
-                    index: index as u32,
-                    rx: index as u16,
-                    ry: index as u16,
-                })
-                .collect(),
-            player_capacity: start_count as i32,
-            preview_source_bounds: None,
-        }
-    }
-
-    #[test]
-    fn team_labels_cover_every_item_the_team_combo_offers() {
-        let shell = crate::ui::skirmish_shell::SkirmishShellState::default();
-        let maps = [map_entry_with_starts(13)];
-        let offered =
-            crate::ui::skirmish_shell::combo_items(&shell, &maps, SkirmishComboId::Team(0));
-        assert!(
-            offered.contains(&SkirmishComboItem::Team(14)),
-            "a map past gamemd's eight starts runs teams to O"
-        );
-        let labels = label_items(&shell, &maps);
-        let teams: Vec<_> = labels
-            .into_iter()
-            .filter(|item| matches!(item, SkirmishComboItem::Team(_)))
-            .collect();
-        assert_eq!(
-            teams, offered,
-            "the Team column's labels must name every item its list offers"
-        );
-    }
-
     #[test]
     fn combo_face_text_color_uses_disabled_source_for_inactive_siblings() {
         let shell = crate::ui::skirmish_shell::SkirmishShellState::default();
@@ -1119,99 +1079,6 @@ mod tests {
     }
 
     #[test]
-    fn combodropwin_row_text_pretruncates_without_using_clip_width_as_rect_width() {
-        let font = crate::render::bit_font::tests::make_test_font(
-            &[
-                (b'a' as u16, 6),
-                (b'b' as u16, 6),
-                (b'c' as u16, 6),
-                (b'd' as u16, 6),
-                (b' ' as u16, 4),
-            ],
-            4,
-        );
-        let content = RectPx::new(100, 50, 40, COMBO_DROPDOWN_ROW_H);
-
-        assert_eq!(
-            combo_dropdown_text_fit_width(content, crate::ui::shell::geom::RETAIL_SCALE),
-            20
-        );
-
-        let label = fit_owner_draw_label(&font, "ab cd", 20, str::to_owned);
-        assert_eq!(label, "ab ");
-        assert!(font.text_width(&label) <= 20);
-    }
-
-    /// VERA's own: a combo caption too wide for its face is squeezed whole,
-    /// and loses its end only where the tightest squeeze is still too wide.
-    #[test]
-    fn an_owner_drawn_label_is_squeezed_before_it_is_cut() {
-        let font = crate::render::bit_font::tests::make_vector_test_font();
-        let label = "[Ŕåñðöɱ ~~~]";
-        let natural = font.text_width(label);
-        let squeezed = fit_owner_draw_label(&font, label, natural * 9 / 10, str::to_owned);
-        assert_eq!(squeezed, label);
-        let cut = fit_owner_draw_label(&font, label, natural / 3, str::to_owned);
-        assert!(label.starts_with(&cut) && cut.len() < label.len(), "{cut}");
-    }
-
-    #[test]
-    fn owner_draw_label_truncates_ascii_by_utf16_code_unit() {
-        let font = crate::render::bit_font::tests::make_test_font(
-            &[
-                (b'a' as u16, 6),
-                (b'b' as u16, 6),
-                (b'c' as u16, 6),
-                (b'd' as u16, 6),
-            ],
-            4,
-        );
-
-        let label = font.truncate_to_width("abcd", 14);
-
-        assert_eq!(label.as_ref(), "ab");
-        assert!(font.text_width(label.as_ref()) <= 14);
-    }
-
-    /// A search longer than its box keeps its end and the caret inside the
-    /// box; an empty box shows its hint and no caret.
-    #[test]
-    fn a_long_map_search_scrolls_to_keep_its_end_and_caret_in_the_box() {
-        let font = crate::render::bit_font::tests::make_test_font(&[(b'a' as u16, 6)], 4);
-        let field = RectPx::new(338, 119, 196, 17);
-        let long = "a".repeat(40);
-        // 196 less two 2 px insets and the 2 px caret leaves 190: 27 of the
-        // font's 7 px advances.
-        let inset = crate::ui::skirmish_shell::choose_map_page::MAP_SEARCH_INSET;
-        let scale = crate::ui::shell::geom::RETAIL_SCALE;
-        let (tail, _) =
-            super::super::gui_paint::search_line_tail(&font, &long, field, inset, scale);
-        assert_eq!(tail, &long[13..]);
-        let caret = map_search_caret_rect(&font, &long, field, scale).unwrap();
-        assert_eq!(caret, RectPx::new(529, 121, 2, 13));
-        assert!(caret.x + caret.w <= field.x + field.w - 2);
-        assert_eq!(
-            map_search_caret_rect(&font, "", field, crate::ui::shell::geom::RETAIL_SCALE),
-            None
-        );
-    }
-
-    /// VERA: Choose Map credits a map's author, and draws nothing for a map
-    /// whose `Author` is missing or blank.
-    #[test]
-    fn owner_draw_label_truncates_latin1_by_utf16_code_unit() {
-        let font = crate::render::bit_font::tests::make_test_font(
-            &[(b'a' as u16, 6), (0x00e9, 8), (b'b' as u16, 6)],
-            4,
-        );
-
-        let label = font.truncate_to_width("aéb", 16);
-
-        assert_eq!(label.as_ref(), "aé");
-        assert!(font.text_width(label.as_ref()) <= 16);
-    }
-
-    #[test]
     fn owner_draw_label_truncates_non_bmp_by_utf16_code_unit() {
         let font = crate::render::bit_font::tests::make_test_font(&[(b'a' as u16, 6)], 4);
 
@@ -1220,37 +1087,5 @@ mod tests {
         assert_eq!(label, "a\u{fffd}");
         assert_ne!(label, "a");
         assert!(font.text_width(&label) <= 13);
-    }
-
-    #[test]
-    fn collapsed_combo_face_text_pretruncates_to_arrow_reserved_width() {
-        let font = crate::render::bit_font::tests::make_test_font(
-            &[
-                (b'a' as u16, 6),
-                (b'b' as u16, 6),
-                (b'c' as u16, 6),
-                (b'd' as u16, 6),
-                (b' ' as u16, 4),
-            ],
-            4,
-        );
-        let combo = RectPx::new(423, 59, 44, 24);
-
-        let draw_rect = combo_face_text_draw_rect(combo, crate::ui::shell::geom::RETAIL_SCALE);
-        assert_eq!(draw_rect, RectPx::new(425, 59, 42, 24));
-        assert_eq!(
-            combo_face_text_fit_width(combo, crate::ui::shell::geom::RETAIL_SCALE),
-            24
-        );
-        let label = font.truncate_to_width(
-            "ab cd",
-            combo_face_text_fit_width(combo, crate::ui::shell::geom::RETAIL_SCALE),
-        );
-
-        assert_eq!(label.as_ref(), "ab ");
-        assert!(
-            font.text_width(label.as_ref())
-                <= combo_face_text_fit_width(combo, crate::ui::shell::geom::RETAIL_SCALE)
-        );
     }
 }

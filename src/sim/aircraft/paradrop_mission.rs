@@ -139,7 +139,7 @@ pub(super) fn overfly(
         &sim.substrate.entities,
         &sim.terrain_objects,
         &sim.projectiles,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         id,
         Some(target),
     ) > rules.general.paradrop_radius
@@ -166,12 +166,12 @@ pub(super) fn overfly(
     let over_playfield = sim.substrate.entities.get(id).is_some_and(|plane| {
         let location = crate::sim::movement::ground_pose::object_location(
             plane,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         );
         crate::sim::cell_rect::cell_is_in_playfield_leptons(
             (location.x, location.y, location.z),
             sim.playfield_bounds(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         )
     });
     if over_playfield {

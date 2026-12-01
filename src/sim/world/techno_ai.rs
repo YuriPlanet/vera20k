@@ -26,26 +26,12 @@ pub(crate) use building_missions::PendingBuildingFire;
 pub(crate) use building_missions::PrismSupport;
 pub(crate) use building_missions::queue_and_commence;
 pub use building_missions::{BuildingDelayedFire, DelayedFire};
-#[cfg(test)]
-pub(crate) use common_body::BracketReach;
 pub(crate) use common_body::ai_alive;
-#[cfg(all(test, tests_sim_world_techno))]
-use common_body::allied_target_drop_step;
-#[cfg(all(test, tests_sim_world_techno))]
-use common_body::behind_indicator_step;
-#[cfg(all(test, tests_sim_world_techno))]
-use common_body::berserk_step;
 use common_body::clear_passive_target_off_mission;
 use common_body::drop_airborne_target_step;
 use common_body::drop_unsensed_cloaked_target_step;
 #[cfg(all(test, tests_sim_world_techno))]
-use common_body::healer_target_drop_step;
-#[cfg(all(test, tests_sim_world_techno))]
 use common_body::house_self_heal_step;
-#[cfg(all(test, tests_sim_world_techno))]
-use common_body::illegal_target_drop_step;
-#[cfg(all(test, tests_sim_world_techno))]
-use common_body::iron_tint_step;
 use common_body::mission_counter_step;
 #[cfg(all(test, tests_sim_world_techno))]
 use common_body::self_heal_step;
@@ -368,68 +354,32 @@ impl Simulation {
     pub(crate) fn object_ai_stage(&mut self, rules: Option<&RuleSet>) {
         self.object_ai_stage_with(rules, &mut ObjectAiCtx::default());
     }
-
-    /// The post-movement Ready→Commence checkpoint.
-    ///
-    /// `InfantryClass::AI` and `UnitClass::AI` each gate twice per tick, once on
-    /// either side of the object's own locomotion, and both checkpoints are the
-    /// same pair of virtuals — the readiness predicate at self-vtable `+0x200`
-    /// followed by `Commence` at `+0x1ec` when it returns true. Our object-AI
-    /// stage is the first checkpoint (it runs immediately before the object's
-    /// own ground movement); this is the second.
-    ///
-    /// Without it a unit that came to rest during its own movement step could
-    /// not commence until the next tick, so every mission commencement that
-    /// depends on having stopped was one tick late. That compounds through
-    /// chained handoffs — harvest dock/unload/exit, guard→attack — at one extra
-    /// tick per stage.
-    ///
-    /// Unit and Infantry reach this as their second checkpoint. Aircraft reach
-    /// it as their sole checkpoint: `AircraftClass::AI @ 0x00414BB0` calls
-    /// `FootClass::AI` (which processes the locomotor) at `0x00414DA3`, then
-    /// calls ReadyToCommence/Commence at `0x0041504A`/`0x00415058`. Buildings
-    /// gate inside their own update, which is not this movement bracket.
-    ///
-    /// The AI counter is NOT ticked here. Native increments it once per AI pass,
-    /// and the pre-movement mission step already did so for every category.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn object_ai_post_movement_promote(&mut self, rules: &RuleSet) {
-        let now = self.session.binary_frame();
-        self.for_each_live_object(|sim, id| {
-            if sim.substrate.anims.contains_key(id) {
-                return;
-            }
-            let Some(entity) = sim.substrate.entities.get(id) else {
-                return;
-            };
-            if entity.death.is_dying() {
-                return;
-            }
-            if !matches!(
-                entity.category(),
-                EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-            ) {
-                return;
-            }
-            mission_host_promote(
-                &sim.substrate.occupancy,
-                &mut sim.substrate.entities,
-                &sim.interner,
-                &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.session.binary_frame(),
-                id,
-                now,
-                rules,
-            );
-            sim.substrate.aircraft_ammo_after_commence(id);
-        });
-    }
 }
 
 /// The post-movement Ready-to-Commence checkpoint for one object, called
 /// immediately after that object's own locomotion. This is the second
 /// checkpoint for Unit/Infantry and the sole checkpoint for Aircraft.
+///
+/// `InfantryClass::AI` and `UnitClass::AI` each gate twice per tick, once on
+/// either side of the object's own locomotion, and both checkpoints are the
+/// same pair of virtuals — the readiness predicate at self-vtable `+0x200`
+/// followed by `Commence` at `+0x1ec` when it returns true. Our object-AI
+/// stage is the first checkpoint (it runs immediately before the object's
+/// own ground movement); this is the second.
+///
+/// Without it a unit that came to rest during its own movement step could
+/// not commence until the next tick, so every mission commencement that
+/// depends on having stopped was one tick late. That compounds through
+/// chained handoffs — harvest dock/unload/exit, guard→attack — at one extra
+/// tick per stage.
+///
+/// Aircraft reach it as their sole checkpoint: `AircraftClass::AI @ 0x00414BB0`
+/// calls `FootClass::AI` (which processes the locomotor) at `0x00414DA3`, then
+/// calls ReadyToCommence/Commence at `0x0041504A`/`0x00415058`. Buildings
+/// gate inside their own update, which is not this movement bracket.
+///
+/// The AI counter is NOT ticked here. Native increments it once per AI pass,
+/// and the pre-movement mission step already did so for every category.
 pub(crate) fn object_ai_post_movement_promote_one(
     substrate: &mut crate::sim::world::ObjectSubstrate,
     interner: &StringInterner,
@@ -532,7 +482,7 @@ impl Simulation {
                 &self.interner,
                 &self.terrain_objects,
                 &self.projectiles,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 &self.power_states,
                 &mut self.alpha_shapes,
                 self.session.binary_frame(),
@@ -553,12 +503,12 @@ impl Simulation {
             && let Some(at) = anim_absolute_coord(
                 &self.substrate.entities,
                 &self.substrate.anims,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 anim,
             )
         {
             let target = crate::sim::projectile::ProjectileTarget::looked_up_cell(
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 (at.x / 256) as u16,
                 (at.y / 256) as u16,
             );
@@ -599,10 +549,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
@@ -623,19 +573,19 @@ impl Simulation {
         // handler only reads, so nothing moves between this and the flight.
         let module_motion = if module_flight_active(&self.trigger_runtime, &self.ext_modules) {
             let shared_cell_dummy = effective_shared_cell_dummy(
-                self.resolved_terrain.as_ref(),
-                &self.shared_cell_dummy,
+                self.map.resolved_terrain.as_ref(),
+                &self.map.shared_cell_dummy,
             );
             let reaches = {
                 let world = super::projectile_collision::ProjectileCollisionWorld {
-                    terrain: self.resolved_terrain.as_ref(),
+                    terrain: self.map.resolved_terrain.as_ref(),
                     dummy: &shared_cell_dummy,
                     occupancy: &self.substrate.occupancy,
                     entities: &self.substrate.entities,
                     terrain_objects: self.terrain_objects.objects(),
                     interner: &self.interner,
                     alliances: &self.house_alliances,
-                    overlays: self.overlay_grid.as_ref(),
+                    overlays: self.map.overlay_grid.as_ref(),
                     rules,
                     map_size: map_size_diamond(
                         self.playfield_bounds(),
@@ -683,10 +633,12 @@ impl Simulation {
             _ => false,
         };
         let binary_frame = self.session.binary_frame();
-        let shared_cell_dummy =
-            effective_shared_cell_dummy(self.resolved_terrain.as_ref(), &self.shared_cell_dummy);
-        let terrain = self.resolved_terrain.as_ref();
-        let overlay_grid = self.overlay_grid.as_ref();
+        let shared_cell_dummy = effective_shared_cell_dummy(
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
+        );
+        let terrain = self.map.resolved_terrain.as_ref();
+        let overlay_grid = self.map.overlay_grid.as_ref();
         let occupancy = &self.substrate.occupancy;
         let entities = &self.substrate.entities;
         let interner = &self.interner;
@@ -753,10 +705,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 id,
@@ -782,10 +734,10 @@ impl Simulation {
                 &mut self.waves,
                 &self.houses,
                 &self.effect_anims,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &self.lightning_storm,
                 &self.psychic_dominator,
@@ -849,9 +801,9 @@ impl Simulation {
             &self.house_alliances,
             &self.active_wave_links,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.power_states,
             self.waves.get(id).expect("represented Wave"),
             rules,
@@ -874,7 +826,7 @@ impl Simulation {
             .waves
             .get(id)
             .is_some_and(|wave| wave.active_geometry());
-        let terrain = self.resolved_terrain.as_ref();
+        let terrain = self.map.resolved_terrain.as_ref();
         let (request, result) = self
             .waves
             .advance_one(id, context, terrain)
@@ -943,7 +895,7 @@ impl Simulation {
             &self.terrain_objects,
             &self.projectiles,
             &self.waves,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
             id,
         );
         // These kinds' whole turn is this dispatch.
@@ -1020,7 +972,7 @@ impl Simulation {
                         &self.interner,
                         &self.terrain_objects,
                         &self.projectiles,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         &self.power_states,
                         &mut self.alpha_shapes,
                         self.session.binary_frame(),
@@ -1039,14 +991,35 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.object_custom_sounds,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     &self.super_weapons,
                     id,
                     rules,
                     &mut ctx.effects,
                 );
                 if let Err(error) = crate::sim::terrain_spawn::tick_terrain_object_ai(
-                    self,
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.load_objects,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.lighting_sources,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &self.houses,
+                    &mut self.map,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
                     id,
                     rules,
                     ctx.overlay_registry,
@@ -1109,8 +1082,8 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.smudge_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.smudge_grid.as_ref(),
                 &mut self.alpha_shapes,
                 self.session.binary_frame(),
                 id,
@@ -1140,10 +1113,10 @@ impl Simulation {
                     &mut self.waves,
                     &self.houses,
                     &mut self.expiry_listeners,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.power_states,
                     &mut self.alpha_shapes,
@@ -1348,10 +1321,10 @@ fn techno_ai_shell(
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.expiry_listeners,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &sim.power_states,
             &mut sim.alpha_shapes,
@@ -1405,7 +1378,7 @@ fn techno_ai_shell(
                 &sim.interner,
                 &sim.session,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.ext_modules,
                 id,
                 rules,
@@ -1525,10 +1498,10 @@ fn techno_ai_shell(
                 &mut sim.projectiles,
                 &mut sim.waves,
                 &mut sim.expiry_listeners,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
                 &mut sim.dirty_cells,
                 &sim.power_states,
                 &mut sim.alpha_shapes,
@@ -1552,10 +1525,10 @@ fn techno_ai_shell(
                 &mut sim.projectiles,
                 &mut sim.waves,
                 &mut sim.expiry_listeners,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
                 &mut sim.dirty_cells,
                 &sim.power_states,
                 &mut sim.alpha_shapes,
@@ -1580,10 +1553,10 @@ fn techno_ai_shell(
                 &mut sim.waves,
                 &sim.houses,
                 &mut sim.expiry_listeners,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
                 &mut sim.dirty_cells,
                 &sim.power_states,
                 &mut sim.alpha_shapes,
@@ -1593,7 +1566,32 @@ fn techno_ai_shell(
             // UpdateAnimation's slot-anim light (`0x00450A47..0x00450A77`).
             sim.substrate
                 .relight_building_anims(id, sim.session.binary_frame());
-            building_missions::update_animation(sim, id, rules);
+            building_missions::update_animation(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &sim.houses,
+                &mut sim.expiry_listeners,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &sim.super_weapons,
+                &mut sim.alpha_shapes,
+                id,
+                rules,
+            );
             // The ready check after UpdateAnimation (`0x0043FE27`).
             building_missions::ready_commence(&sim.session, &mut sim.substrate, id, true);
             if !techno_common_steps(
@@ -1633,7 +1631,21 @@ fn techno_ai_shell(
             // Ares BuildingClass_Update_SensorArray10016E30 (hook43FE69),
             // after Update's IsAlive test.
             if rules.ares() && ai_alive(&sim.substrate, id) {
-                sim.update_ares_sensor_array(id, rules, ctx.overlay_registry);
+                update_ares_sensor_array(
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_outputs,
+                    &sim.houses,
+                    &sim.power_states,
+                    id,
+                    rules,
+                    ctx.overlay_registry,
+                );
+                sim.apply_call_follow_ups(rules, &mut ctx.effects);
             }
             building_missions::gattling_idle(
                 &sim.interner,
@@ -1695,10 +1707,10 @@ fn techno_ai_shell(
                     &mut sim.projectiles,
                     &mut sim.waves,
                     &mut sim.expiry_listeners,
-                    &mut sim.resolved_terrain,
-                    &sim.shared_cell_dummy,
-                    &mut sim.overlay_grid,
-                    &mut sim.smudge_grid,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
                     &mut sim.dirty_cells,
                     &sim.power_states,
                     &mut sim.alpha_shapes,
@@ -1724,14 +1736,31 @@ fn techno_ai_shell(
                         ctx.overlay_registry,
                         id,
                         |sim, (cell_rx, cell_ry)| {
-                            sim.commit_smudge_request_inline(
+                            super::commit_smudge_request_inline(
+                                sim.object_placement_scope_depth(),
+                                &mut sim.substrate.next_stable_object_id,
+                                &sim.substrate.occupancy,
+                                &sim.substrate.raw_cell_occupation,
+                                &sim.substrate.entities,
+                                &mut sim.substrate.call_follow_ups,
+                                &sim.terrain_objects,
+                                &sim.ore_growth_config,
+                                &mut sim.ore_growth_state,
+                                &mut sim.scenario_rng,
+                                &mut sim.native_unique_ids,
+                                &mut sim.map.resolved_terrain,
+                                &mut sim.map.overlay_grid,
+                                &mut sim.map.smudge_grid,
+                                &mut sim.dirty_cells,
+                                sim.session.binary_frame(),
                                 rules,
                                 ctx.overlay_registry,
                                 crate::sim::combat::SmudgeSpawnRequest::BuildingSurvivor {
                                     cell_rx,
                                     cell_ry,
                                 },
-                            )
+                            );
+                            sim.apply_call_follow_ups(rules, &mut super::FrameEffects::default());
                         },
                         context.effects(),
                     );
@@ -1837,8 +1866,8 @@ fn techno_ai_shell(
                 &sim.house_alliances,
                 &sim.active_wave_links,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.power_states,
                 id,
                 rules,
@@ -1874,8 +1903,8 @@ fn techno_ai_shell(
                     &sim.session,
                     &sim.house_alliances,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     id,
                     rules,
                 );
@@ -1891,8 +1920,8 @@ fn techno_ai_shell(
                     &sim.fog,
                     &sim.house_alliances,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     id,
                     rules,
                 );
@@ -1978,6 +2007,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::powered_unit::deactivated_unit_sparks;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::sensor_lifecycle::update_ares_sensor_array;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;

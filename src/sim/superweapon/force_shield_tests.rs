@@ -161,7 +161,7 @@ fn the_launch_matches_native() {
         let (world_rules, mut sim, _) = world_with(rules, 64, &[(cell, level as u8)]);
         rules = world_rules;
         if row["bridge"].as_bool().unwrap()
-            && let Some(terrain) = sim.resolved_terrain.as_mut()
+            && let Some(terrain) = sim.map.resolved_terrain.as_mut()
         {
             let index = terrain.index(cell.0, cell.1).unwrap();
             terrain.cells_mut_for_test()[index].bridge_facts.raw_flags =
@@ -187,10 +187,10 @@ fn the_launch_matches_native() {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.power_states,
             &mut sim.super_weapons,
@@ -247,6 +247,7 @@ fn the_launch_matches_native() {
 /// `ForceShieldFading` plays at the cell on the 425th frame after the launch
 /// frame, once.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_force_shield_shields_allied_buildings_and_fades() {
     let Some(mut rules) = retail_rules_binding(&[("FORCSHLD", 20)]) else {
         return;
@@ -349,7 +350,11 @@ fn a_bridge_cell_walks_from_the_ground_centre() {
         return;
     };
     let (rules, mut sim, _) = world_with(rules, 64, &[]);
-    let terrain = sim.resolved_terrain.as_mut().expect("the world has a map");
+    let terrain = sim
+        .map
+        .resolved_terrain
+        .as_mut()
+        .expect("the world has a map");
     let index = terrain.index(40, 40).unwrap();
     terrain.cells_mut_for_test()[index].bridge_facts.raw_flags =
         crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
@@ -418,10 +423,10 @@ fn a_grant_keeps_the_countdown_and_releases_the_anim() {
         &mut sim.sound_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         &rules,

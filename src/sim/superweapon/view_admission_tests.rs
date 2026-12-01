@@ -462,8 +462,8 @@ fn initial_unknown_type_keeps_provider_trigger_and_saved_click_lifecycle() {
         &mut loaded.session,
         &mut loaded.main_rng,
         &mut loaded.mapgen_rng,
-        &mut loaded.resolved_terrain,
-        &mut loaded.shared_cell_dummy,
+        &mut loaded.map.resolved_terrain,
+        &mut loaded.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
     crate::sim::arena_fixture::flat_ground(&mut loaded, &restored_rules);

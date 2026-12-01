@@ -58,7 +58,7 @@ fn selling_visits_refund_one_upgrade_each_before_the_host_sale_tail() {
         &sim.interner,
         &mut sim.sound_events,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         &rules,
         1,
@@ -152,7 +152,7 @@ fn selling_a_sparse_top_slot_stays_safe_without_compacting_or_refunding() {
         &sim.interner,
         &mut sim.sound_events,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         &rules,
         1,
@@ -194,7 +194,7 @@ fn ares_pack_up_starts_at_the_bound_sale_rate() {
         &sim.interner,
         &mut sim.sound_events,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         &rules,
         1,
@@ -213,6 +213,7 @@ fn ares_pack_up_starts_at_the_bound_sale_rate() {
 /// Building451690's turret arm terminates the counted stack. Use two actual
 /// ReadScenarioBuildings -> Unlimbo installations, rather than seeding slots.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn selling_installed_turret_upgrade_drops_the_counted_stack_after_one_refund() {
     let map = IniFile::from_str(
         "[GAPILL]\nPowersUpBuilding=GAPOWR\nTurret=yes\n[Structures]\n\

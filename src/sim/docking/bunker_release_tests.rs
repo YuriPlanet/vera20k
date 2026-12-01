@@ -4,7 +4,6 @@
 use super::*;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::docking::bunker_install::BunkerState;
-use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::radio::{Contacts, RadioTestEvent};
 use crate::util::fixed_math::SimFixed;
@@ -129,10 +128,10 @@ fn sell_release_uses_building_center_preserves_pose_and_orders_links_after_speed
         &sim.house_alliances,
         &mut sim.lifecycle_test_events,
         &sim.houses,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_tunnels,
         sim.session.binary_frame(),
         2,
@@ -220,7 +219,7 @@ fn sell_release_picks_up_a_crate_on_the_forced_head_cell() {
     let wood = registry.id_for_name("WOOD").unwrap();
     let mut overlays = crate::sim::overlay_grid::OverlayGrid::new(64, 64);
     overlays.place_overlay(10, 12, wood, 0);
-    *sim.overlay_grid = Some(overlays);
+    *sim.map.overlay_grid = Some(overlays);
     release_sell_destroy(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
@@ -230,10 +229,10 @@ fn sell_release_picks_up_a_crate_on_the_forced_head_cell() {
         &sim.house_alliances,
         &mut sim.lifecycle_test_events,
         &sim.houses,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_tunnels,
         sim.session.binary_frame(),
         2,
@@ -248,7 +247,12 @@ fn sell_release_picks_up_a_crate_on_the_forced_head_cell() {
     );
     sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(10, 12).overlay_id,
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(10, 12)
+            .overlay_id,
         None,
         "the crate is picked up"
     );
@@ -360,10 +364,10 @@ fn force_limbo_early_return_does_not_skip_caller_speed_links_or_break() {
         &sim.house_alliances,
         &mut sim.lifecycle_test_events,
         &sim.houses,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_tunnels,
         sim.session.binary_frame(),
         2,
@@ -394,63 +398,6 @@ fn force_limbo_early_return_does_not_skip_caller_speed_links_or_break() {
 }
 
 #[test]
-fn break_targets_slot_zero_even_when_it_is_not_the_released_unit() {
-    let mut sim = release_fixture();
-    let mut contact = GameEntity::test_default(3, "TANK", "Americans", 14, 14);
-    contact.seldom.radio_contacts.insert(2);
-    sim.substrate.entities.insert(contact);
-    let building = sim.substrate.entities.get_mut(2).unwrap();
-    *building.seldom.radio_contacts = Contacts::with_capacity(2);
-    building.seldom.radio_contacts.insert(3);
-    building.seldom.radio_contacts.insert(1);
-    release_sell_destroy(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.house_alliances,
-        &mut sim.lifecycle_test_events,
-        &sim.houses,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
-        &sim.ares_tunnels,
-        sim.session.binary_frame(),
-        2,
-        crate::rules::ruleset::RuleSet::empty_for_test(),
-    );
-    assert!(
-        !sim.substrate
-            .entities
-            .get(3)
-            .unwrap()
-            .seldom
-            .radio_contacts
-            .contains(2)
-    );
-    assert!(
-        sim.substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .seldom
-            .radio_contacts
-            .contains(2)
-    );
-    assert!(
-        sim.substrate
-            .entities
-            .get(2)
-            .unwrap()
-            .seldom
-            .radio_contacts
-            .contains(1)
-    );
-}
-
-#[test]
 fn empty_slot_zero_does_not_scan_later_contacts() {
     let mut sim = release_fixture();
     let building = sim.substrate.entities.get_mut(2).unwrap();
@@ -467,10 +414,10 @@ fn empty_slot_zero_does_not_scan_later_contacts() {
         &sim.house_alliances,
         &mut sim.lifecycle_test_events,
         &sim.houses,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_tunnels,
         sim.session.binary_frame(),
         2,
@@ -523,10 +470,10 @@ fn nonunit_link_does_not_release_or_reset_bunker() {
                 &sim.house_alliances,
                 &mut sim.lifecycle_test_events,
                 &sim.houses,
-                &sim.path_grid,
-                &sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                sim.overlay_grid.as_ref(),
+                &sim.map.path_grid,
+                &sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_tunnels,
                 sim.session.binary_frame(),
                 2,

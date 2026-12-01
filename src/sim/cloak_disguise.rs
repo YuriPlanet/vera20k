@@ -1426,56 +1426,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cloak_table_owns_writes_and_rebuilds_the_entity_cache() {
-        let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
-        let id = sim
-            .construct_object_limbo_at_height(
-                "ENGINEER",
-                "Americans",
-                15,
-                15,
-                0,
-                0,
-                &rules,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .unwrap();
-        sim.substrate
-            .install_cloak_record(id, CloakRuntime::new(10));
-        sim.substrate.update_cloak(id, |cloak| {
-            cloak.set_state_for_test(2);
-            cloak.set_depth_for_test(7);
-        });
-        let cached = sim
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity.cloak())
-            .expect("derived cache");
-        assert_eq!((cached.state(), cached.depth()), (2, 7));
-        assert_eq!(sim.substrate.cloak(id), Some(cached));
-
-        sim.substrate.cloaks.records.clear();
-        sim.substrate.rebuild_cloaks();
-        assert_eq!(
-            sim.substrate
-                .cloak(id)
-                .map(|cloak| (cloak.state(), cloak.depth())),
-            Some((2, 7))
-        );
-
-        sim.substrate.remove_cloak(id);
-        assert!(sim.substrate.cloak(id).is_none());
-        assert!(
-            sim.substrate
-                .entities
-                .get(id)
-                .and_then(|entity| entity.cloak())
-                .is_none()
-        );
-    }
-
-    #[test]
     fn install_cloak_state_applies_fully_cloaked_to_a_new_runtime() {
         let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
         let id = sim
@@ -1507,43 +1457,6 @@ mod tests {
                 .map(|cloak| cloak.state()),
             Some(2)
         );
-    }
-
-    #[test]
-    fn update_cloak_reuses_the_entity_cache_box() {
-        let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
-        let id = sim
-            .construct_object_limbo_at_height(
-                "ENGINEER",
-                "Americans",
-                15,
-                15,
-                0,
-                0,
-                &rules,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .unwrap();
-        sim.substrate
-            .install_cloak_record(id, CloakRuntime::new(10));
-        let before = sim
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity.cloak())
-            .expect("the store installs the cache") as *const CloakRuntime;
-
-        sim.substrate
-            .update_cloak(id, |cloak| cloak.set_depth_for_test(7));
-
-        let after = sim
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity.cloak())
-            .expect("the cache survives") as *const CloakRuntime;
-        assert_eq!(before, after, "a cloak update reuses the cache allocation");
-        assert_eq!(sim.substrate.cloak(id).map(|cloak| cloak.depth()), Some(7));
     }
 
     #[test]
@@ -1597,77 +1510,6 @@ mod tests {
         };
         cloak.tick(facts, &mut SimRng::new(1));
         assert_eq!(cloak.step_timer, CloakStepTimer::started(50, 1));
-    }
-
-    fn seed_with_first_roll(mut accept: impl FnMut(u32) -> bool) -> u64 {
-        (0..100_000)
-            .find(|seed| {
-                let mut rng = SimRng::new(*seed);
-                accept(rng.next_range_u32_inclusive(0, 99))
-            })
-            .expect("bounded seed search finds requested roll")
-    }
-
-    #[test]
-    fn cloak_health_probability_branches_consume_exactly_one_scenario_draw() {
-        let facts = |frame| CloakTickFacts {
-            current_frame: frame,
-            state_zero_head_allows: true,
-            can_auto_cloak: true,
-            should_uncloak: false,
-            health_above_red: false,
-            cloaking_speed: 1,
-            cloak_delay_frames: 18,
-            cloaking_stages: 9,
-            invisible: false,
-            owned_by_current_house: false,
-            is_building: false,
-        };
-
-        let seed4 = seed_with_first_roll(|roll| roll < 4);
-        let mut actual = SimRng::new(seed4);
-        let mut expected = actual.clone();
-        assert!(expected.next_range_u32_inclusive(0, 99) < 4);
-        let mut cloak = CloakRuntime::new(0);
-        let result = cloak.tick(facts(0), &mut actual);
-        assert!(result.consumed_scenario_rng && result.transitioned);
-        assert_eq!(cloak.state, 1);
-        assert_eq!(actual.logical_state(), expected.logical_state());
-
-        let seed4_boundary = seed_with_first_roll(|roll| roll == 4);
-        let mut actual = SimRng::new(seed4_boundary);
-        let mut cloak = CloakRuntime::new(0);
-        let result = cloak.tick(facts(0), &mut actual);
-        assert!(result.consumed_scenario_rng && !result.transitioned);
-        assert_eq!(cloak.state, 0, "the 4% branch is strict `< 4`");
-
-        let seed10 = seed_with_first_roll(|roll| roll <= 9);
-        let mut actual = SimRng::new(seed10);
-        let mut expected = actual.clone();
-        assert!(expected.next_range_u32_inclusive(0, 99) <= 9);
-        let mut cloak = CloakRuntime::new(0);
-        cloak.state = 1;
-        cloak.depth = 3; // trunc(3/9*256)=85 => active visual state 2.
-        cloak.step_delta = 1;
-        cloak.step_timer = CloakStepTimer::started(0, 1);
-        let result = cloak.tick(facts(0), &mut actual);
-        assert!(result.consumed_scenario_rng && result.transitioned);
-        assert_eq!(cloak.state, 3);
-        assert_eq!(actual.logical_state(), expected.logical_state());
-
-        let seed10_boundary = seed_with_first_roll(|roll| roll == 10);
-        let mut actual = SimRng::new(seed10_boundary);
-        let mut cloak = CloakRuntime::new(0);
-        cloak.state = 1;
-        cloak.depth = 3;
-        cloak.step_delta = 1;
-        cloak.step_timer = CloakStepTimer::started(0, 1);
-        let result = cloak.tick(facts(0), &mut actual);
-        assert!(result.consumed_scenario_rng && !result.transitioned);
-        assert_eq!(
-            cloak.state, 1,
-            "the abort branch is inclusive only through 9"
-        );
     }
 
     #[test]

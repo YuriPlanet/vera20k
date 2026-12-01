@@ -397,6 +397,7 @@ fn typed_duplicate_paid_start_place_and_promotion_preserve_constructor_type() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identity() {
     use crate::sim::snapshot::GameSnapshot;
     use crate::sim::world::SnapshotProcessState;
@@ -473,14 +474,19 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             SnapshotProcessState::Live(&live.simulation),
         );
         restored.restore_after_snapshot_load().unwrap();
         restored.resolve_type_handles(rules);
         restored.rebuild_caches_after_load(
-            live.simulation.resolved_terrain.as_ref().unwrap().clone(),
+            live.simulation
+                .map
+                .resolved_terrain
+                .as_ref()
+                .unwrap()
+                .clone(),
             live.simulation.terrain_speed_config().clone(),
             rules,
         );
@@ -793,10 +799,10 @@ fn name_only_compatibility_and_shared_creators_keep_their_native_type_families()
         &mut runtime.simulation.sound_events,
         &mut runtime.simulation.projectiles,
         &mut runtime.simulation.waves,
-        &mut runtime.simulation.resolved_terrain,
-        &runtime.simulation.shared_cell_dummy,
-        &mut runtime.simulation.overlay_grid,
-        &mut runtime.simulation.smudge_grid,
+        &mut runtime.simulation.map.resolved_terrain,
+        &runtime.simulation.map.shared_cell_dummy,
+        &mut runtime.simulation.map.overlay_grid,
+        &mut runtime.simulation.map.smudge_grid,
         &mut runtime.simulation.dirty_cells,
         &mut runtime.simulation.alpha_shapes,
         &runtime.resources.rules,

@@ -284,6 +284,7 @@ fn powering_off_keeps_the_supercharge_without_its_drain() {
 /// `SuperGapRadiusInCells=15`; with no reactor its House is in low power.
 /// Once powered, the same arm caches 15 and charges.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_unpowered_gap_generator_unload_keeps_the_normal_radius_and_no_charge() {
     let patch = crate::rules::ini_parser::IniFile::from_str("[GAGAP]\nSuperGapRadiusInCells=15\n");
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(&patch)
@@ -317,7 +318,7 @@ fn an_unpowered_gap_generator_unload_keeps_the_normal_radius_and_no_charge() {
         &sim.house_alliances,
         &sim.houses,
         &sim.reveal_viewers,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         &mut sim.power_states,
         gap,
         rules,
@@ -353,7 +354,7 @@ fn an_unpowered_gap_generator_unload_keeps_the_normal_radius_and_no_charge() {
         &sim.house_alliances,
         &sim.houses,
         &sim.reveal_viewers,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         &mut sim.power_states,
         gap,
         rules,
@@ -460,9 +461,9 @@ fn an_allied_current_house_without_the_gap_keeps_the_charge_through_the_outage()
         &sim.house_alliances,
         &mut sim.houses,
         &sim.reveal_viewers,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &mut sim.native_allocated_cell_cursor,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &mut sim.map.native_allocated_cell_cursor,
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -480,9 +481,9 @@ fn an_allied_current_house_without_the_gap_keeps_the_charge_through_the_outage()
         &sim.house_alliances,
         &mut sim.houses,
         &sim.reveal_viewers,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &mut sim.native_allocated_cell_cursor,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &mut sim.map.native_allocated_cell_cursor,
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,

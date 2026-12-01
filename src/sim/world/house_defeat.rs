@@ -100,6 +100,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
+use crate::sim::temporal::temporal_release_chain_no_idle;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
@@ -186,11 +187,6 @@ impl CivilianSideHouse {
     pub(crate) fn end(&mut self) {
         self.remembering = false;
         self.answer = None;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn walks(&self) -> u32 {
-        self.walks
     }
 }
 
@@ -479,10 +475,10 @@ impl Simulation {
                 &mut self.scenario_rng,
                 &self.team_script_vm,
                 &mut self.houses,
-                self.zone_grid.as_ref(),
-                self.path_grid.as_deref(),
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                self.map.path_grid.as_deref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 &self.power_states,
                 &self.trigger_runtime,
                 &self.ext_modules,
@@ -505,8 +501,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.houses,
                 &self.reveal_viewers,
-                &self.path_grid,
-                &self.resolved_terrain,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
                 &mut self.dirty_cells,
                 &mut self.power_states,
                 &self.trigger_runtime,
@@ -762,8 +758,8 @@ impl Simulation {
                 &self.session,
                 &mut self.fog,
                 &mut self.houses,
-                self.resolved_terrain.as_ref(),
-                &mut self.native_allocated_cell_cursor,
+                self.map.resolved_terrain.as_ref(),
+                &mut self.map.native_allocated_cell_cursor,
                 &mut self.dirty_cells,
                 &mut self.power_states,
                 &self.trigger_runtime,
@@ -798,7 +794,7 @@ impl Simulation {
             &mut self.trigger_effects,
             &mut self.sound_events,
             &mut self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &self.super_weapons,
             context.rules(),
             context.effects(),
@@ -1280,7 +1276,7 @@ impl Simulation {
             &mut self.trigger_effects,
             &mut self.sound_events,
             &mut self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &self.super_weapons,
             rules,
             kind,
@@ -1414,7 +1410,8 @@ impl Simulation {
                 .get(id)
                 .and_then(|entity| entity.temporal.chain_head())
             {
-                self.temporal_release_chain_no_idle(head, rules, frame_effects);
+                temporal_release_chain_no_idle(&mut self.substrate, head, rules, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             let event = EntityDamageEvent::direct_receiver(
                 id,
@@ -1503,6 +1500,7 @@ impl Simulation {
             return false;
         }
         self.reset_orders_to_guard(id, rules, frame_effects);
+        self.apply_call_follow_ups(rules, frame_effects);
         if needs_engineer {
             disable_returned_tech_building(
                 &mut self.substrate.entities,

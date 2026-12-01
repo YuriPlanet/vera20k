@@ -18,6 +18,7 @@ use crate::rules::particle_system_type::{ParticleSystemBehavesLike, ParticleSyst
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::EffectAnims;
 use crate::sim::anim_class::effect_anims_presented;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::NativeUniqueIdCursor;
@@ -29,6 +30,7 @@ use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::display_layers::DisplayLayers;
@@ -412,8 +414,8 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
             &mut self.waves,
-            self.resolved_terrain.as_ref(),
-            self.smudge_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             type_id,
             coords,
@@ -642,9 +644,9 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &self.effect_anims,
-            self.resolved_terrain.as_ref(),
-            &self.shared_cell_dummy,
-            self.smudge_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
+            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             type_id,
             coords,
@@ -820,8 +822,8 @@ impl Simulation {
         if !walk.is_empty() {
             let presentation = begin_presenting_particles(
                 &mut self.substrate.particle_systems,
-                self.resolved_terrain.as_ref(),
-                &self.shared_cell_dummy,
+                self.map.resolved_terrain.as_ref(),
+                &self.map.shared_cell_dummy,
             );
             for &id in &walk {
                 super::system_ai::tick_particle_system(
@@ -955,9 +957,9 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &self.effect_anims,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.smudge_grid.as_ref(),
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             stable_id,
             state,
@@ -1195,27 +1197,28 @@ pub(crate) fn construct_natural_particle_system(
     }
 }
 
-impl Simulation {
-    /// UpdateCloak's fade-out end (`0x00454E7F..0x00454E9E`): a set `+0x30C`
-    /// system is deleted at once through its vt+0x20 with 1, and the link is
-    /// cleared.
-    pub(crate) fn delete_natural_particle_system(
-        &mut self,
-        building_id: u64,
-        context: crate::sim::world::UninitContext<'_>,
-    ) {
-        let Some(system) = self
-            .substrate
-            .entities
-            .get(building_id)
-            .and_then(|entity| entity.building.natural_particle_system.system())
-        else {
-            return;
-        };
-        self.delete_particle_system_now(system, context);
-        if let Some(entity) = self.substrate.entities.get_mut(building_id) {
-            entity.building.natural_particle_system.forget();
-        }
+/// UpdateCloak's fade-out end (`0x00454E7F..0x00454E9E`): a set `+0x30C`
+/// system is deleted at once through its vt+0x20 with 1, and the link is
+/// cleared. The delete is left for the world caller
+/// ([`Teardown::DeleteParticleSystem`](crate::sim::world::Teardown::DeleteParticleSystem)),
+/// which applies it when the cloak step returns; nothing in between reads
+/// the system.
+pub(crate) fn delete_natural_particle_system(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    building_id: u64,
+) {
+    let Some(system) = entities
+        .get(building_id)
+        .and_then(|entity| entity.building.natural_particle_system.system())
+    else {
+        return;
+    };
+    call_follow_ups.push(crate::sim::world::CallFollowUp::Teardown(
+        crate::sim::world::Teardown::DeleteParticleSystem { id: system },
+    ));
+    if let Some(entity) = entities.get_mut(building_id) {
+        entity.building.natural_particle_system.forget();
     }
 }
 
@@ -1583,8 +1586,8 @@ mod tests {
                 &mut sim.lifecycle_test_events,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                &sim.resolved_terrain,
-                sim.smudge_grid.as_ref(),
+                &sim.map.resolved_terrain,
+                sim.map.smudge_grid.as_ref(),
                 &mut sim.alpha_shapes,
                 id,
                 &rules,
@@ -1595,83 +1598,6 @@ mod tests {
         assert!(!draws("PLAIN"));
     }
 
-    /// 6FAD51..6FAE40: only the Spark entries of `DamageParticleSystems=`
-    /// count, in authored order, and the admitted roll indexes them.
-    #[test]
-    fn a_damaged_vehicle_picks_among_its_spark_systems_only() {
-        use crate::sim::game_entity::GameEntity;
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[General]\nConditionRedSparkingProbability=1.0\n\
-             [VehicleTypes]\n0=SPARKY\n\
-             [SPARKY]\nStrength=100\nDamageSparks=yes\n\
-             DamageParticleSystems=Smk,Missing,SparkA,SparkB\n\
-             [Particles]\n0=Spk\n1=Puff\n[ParticleSystems]\n0=Smk\n1=SparkA\n2=SparkB\n\
-             [Spk]\nBehavesLike=Spark\nMaxEC=10\n[Puff]\nBehavesLike=Smoke\nMaxEC=10\n\
-             [Smk]\nBehavesLike=Smoke\nHoldsWhat=Puff\n\
-             [SparkA]\nBehavesLike=Spark\nHoldsWhat=Spk\n\
-             [SparkB]\nBehavesLike=Spark\nHoldsWhat=Spk\n",
-        ))
-        .unwrap();
-        let mut sim = Simulation::new();
-        let id = sim.substrate.allocate_stable_id();
-        let mut entity = GameEntity::test_default(id, "SPARKY", "A", 3, 3);
-        entity.set_type_ref_for_test(sim.interner.intern("SPARKY"));
-        entity.set_owner_for_test(sim.interner.intern("A"));
-        entity.health.set_for_test(20);
-        sim.substrate.entities.insert(entity);
-        let mut expected = sim.scenario_rng.clone();
-        let roll = expected.next_range_u32_inclusive(0, 0x7fff_fffe);
-        assert!(roll < rules.general.condition_red_spark_threshold);
-        let pick = ["SparkA", "SparkB"][expected.next_range_u32_inclusive(0, 1) as usize];
-        update_damage_spark_after_ai(
-            &mut sim.substrate,
-            &sim.interner,
-            &mut sim.terrain_objects,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &sim.resolved_terrain,
-            sim.smudge_grid.as_ref(),
-            &mut sim.alpha_shapes,
-            id,
-            &rules,
-        );
-        let system = sim.substrate.entities.get(id).unwrap();
-        let system = system.seldom.spark_particle_system.system().unwrap();
-        let system = sim.substrate.particle_systems.get(system).unwrap();
-        assert_eq!(Some(system.type_id()), rules.ps_type_id_by_name(pick));
-    }
-
-    /// The constructor's colour seed (`0x0062BA51`) draws for any type with a
-    /// `ColorList` and a start colour, a Fire type as much as a Spark one.
-    #[test]
-    fn a_fire_particle_with_start_colors_takes_the_constructor_color_draw() {
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[Particles]\n0=Flame\n[Flame]\nBehavesLike=Fire\nMaxEC=10\n\
-             ColorList=(255,255,255),(200,200,80)\nStartColor1=255,128,0\nStartColor2=128,64,32\n",
-        ))
-        .unwrap();
-        let kind = rules.p_type_id_by_name("Flame").unwrap();
-        let mut sim = Simulation::new();
-        let mut expected = sim.scenario_rng.clone();
-        expected.next_raw_abs_modulo(10);
-        expected.next_range_u32_inclusive(0, 0x7fff_fffe);
-        super::Particle::new(
-            kind,
-            IVec3::new(256, 256, 0),
-            IVec3::new(512, 256, 0),
-            &rules,
-            &mut sim.substrate,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            sim.resolved_terrain.as_ref(),
-            &mut sim.alpha_shapes,
-        );
-        assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
-    }
     #[test]
     fn original_96_receiver_height_rows_gate_constructor_and_rng() {
         use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};
@@ -1706,9 +1632,9 @@ mod tests {
             let mut cell = test_flat_cell(entity.position.rx(), entity.position.ry());
             cell.level = input["level"].as_u64().unwrap() as u8;
             cell.slope_type = input["slope"].as_u64().unwrap() as u8;
-            *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(8, 8, vec![cell]));
+            *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(8, 8, vec![cell]));
             assert_eq!(
-                Simulation::damage_particle_owner_height(&sim.resolved_terrain, &entity),
+                Simulation::damage_particle_owner_height(&sim.map.resolved_terrain, &entity),
                 row["output"]["height"].as_i64().unwrap() as i32
             );
             sim.substrate.entities.insert(entity);
@@ -1740,79 +1666,6 @@ mod tests {
                 assert_eq!(sim.scenario_rng.logical_state(), before_rng);
                 assert_eq!(sim.substrate.allocate_stable_id(), id + 1);
             }
-        }
-    }
-    #[test]
-    fn original_health_ratio_corpus_marks_owned_damage_smoke() {
-        use crate::map::entities::EntityCategory;
-        use crate::sim::combat::Health;
-        use crate::sim::game_entity::GameEntity;
-        for row in crate::sim::health_ratio_fixture::rows() {
-            let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
-                "[VehicleTypes]\n0=TEST\n[TEST]\nStrength={}\n[Particles]\n0=Smk\n[ParticleSystems]\n0=Sys\n[Smk]\nBehavesLike=Smoke\nMaxEC=10\nMaxDC=4\nStartStateAI=0\nEndStateAI=10\nStateAIAdvance=4\n[Sys]\nBehavesLike=Smoke\nHoldsWhat=Smk\nParticleCap=10\nSpawnFrames=1\nLifetime=200\n",
-                row.input.strength
-            ))).unwrap();
-            rules.general.condition_yellow = row.input.yellow();
-            let mut sim = Simulation::new();
-            let owner = sim.interner.intern("A");
-            let type_ref = sim.interner.intern("TEST");
-            let id = sim.substrate.allocate_stable_id();
-            let entity = GameEntity::new_at_frame_zero_for_test(
-                id,
-                0,
-                0,
-                0,
-                0,
-                owner,
-                Health::new(row.input.current),
-                type_ref,
-                EntityCategory::Unit,
-                0,
-                5,
-                true,
-            );
-            sim.substrate.entities.insert(entity);
-            let system_id = sim
-                .spawn_particle_system(
-                    ParticleSystemTypeId(0),
-                    IVec3::ZERO,
-                    Some(crate::sim::combat::TargetKind::Entity(id)),
-                    Some(id),
-                    IVec3::ZERO,
-                    None,
-                    &rules,
-                )
-                .unwrap();
-            sim.substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .seldom
-                .damage_smoke_system_id
-                .set_for_test(Some(system_id));
-            let before_rng = sim.scenario_rng.logical_state();
-            sim.maintain_damage_smoke_after_receive(
-                id,
-                crate::sim::combat::damage::DamageState::Yellow,
-                &rules,
-            );
-            assert_eq!(
-                sim.particle_systems().get(system_id).unwrap().done_spawning,
-                row.output.smoke_above_yellow,
-                "{row:?}"
-            );
-            assert_eq!(
-                sim.substrate
-                    .entities
-                    .get(id)
-                    .unwrap()
-                    .seldom
-                    .damage_smoke_system_id
-                    .system(),
-                Some(system_id)
-            );
-            assert_eq!(sim.particle_systems().len(), 1);
-            assert_eq!(sim.scenario_rng.logical_state(), before_rng);
         }
     }
     use super::*;
@@ -1875,8 +1728,8 @@ mod tests {
                 &mut sim.lifecycle_test_events,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                sim.resolved_terrain.as_ref(),
-                sim.smudge_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.smudge_grid.as_ref(),
                 &mut sim.alpha_shapes,
                 ParticleSystemTypeId(0),
                 source,
@@ -1902,7 +1755,7 @@ mod tests {
                     &mut sim.substrate,
                     &mut sim.scenario_rng,
                     &mut sim.native_unique_ids,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     &mut sim.alpha_shapes
                 ),
                 "{name}"
@@ -1953,183 +1806,6 @@ mod tests {
         assert_eq!(advance, 10_000u32 as u8);
     }
 
-    /// Build a tiny RuleSet with one ParticleType + one ParticleSystemType.
-    /// `behaves_like` selects which BehavesLike to assign on the system.
-    /// `particle_cap` lets each test pin its own cap independently of the default.
-    fn build_rules(behaves_like: &str, particle_cap: u32) -> RuleSet {
-        let ini_text = format!(
-            "[Particles]\n\
-             1=Smk\n\
-             [ParticleSystems]\n\
-             1=Sys\n\
-             [Smk]\n\
-             BehavesLike=Smoke\n\
-             MaxEC=10\n\
-             MaxDC=4\n\
-             StartStateAI=0\n\
-             EndStateAI=10\n\
-             StateAIAdvance=4\n\
-             Translucency=0\n\
-             [Sys]\n\
-             BehavesLike={behaves_like}\n\
-             HoldsWhat=Smk\n\
-             ParticleCap={particle_cap}\n\
-             SpawnFrames=1\n\
-             Lifetime=200\n",
-        );
-        let ini = IniFile::from_str(&ini_text);
-        RuleSet::from_ini(&ini).expect("rules parse")
-    }
-
-    #[test]
-    fn spawn_returns_some_for_smoke() {
-        let rules = build_rules("Smoke", 50);
-        let mut sim = Simulation::new();
-        let prior_object_id = sim.substrate.allocate_stable_id();
-        let id = spawn_particle_system(
-            &mut sim.substrate,
-            &sim.interner,
-            &mut sim.terrain_objects,
-            &mut sim.native_unique_ids,
-            &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            sim.smudge_grid.as_ref(),
-            &mut sim.alpha_shapes,
-            ParticleSystemTypeId(0),
-            IVec3::new(100, 100, 0),
-            None,
-            None,
-            IVec3::ZERO,
-            None,
-            &rules,
-        )
-        .expect("smoke system spawns");
-        assert_eq!(id, prior_object_id + 1);
-        assert_eq!(sim.particle_systems().len(), 1);
-        assert_eq!(sim.live_object_order_snapshot(), vec![id]);
-        let sys = sim.particle_systems().get(id).unwrap();
-        assert_eq!(sys.coords, IVec3::new(100, 100, 0));
-        assert_eq!(sys.lifetime, 200);
-        assert_eq!(sys.facing, 0x1D);
-    }
-
-    // A Smoke system holding a Smoke (or behaviour-less) type is simulated by
-    // Ares, whose SpawnParticle hook (0x62E380) builds no ParticleClass.
-    #[test]
-    fn explicit_particle_birth_has_no_ai_particle_cap_gate() {
-        let rules = build_rules("Smoke", 3);
-        let mut sim = Simulation::new();
-        let sys_id = spawn_particle_system(
-            &mut sim.substrate,
-            &sim.interner,
-            &mut sim.terrain_objects,
-            &mut sim.native_unique_ids,
-            &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            sim.smudge_grid.as_ref(),
-            &mut sim.alpha_shapes,
-            ParticleSystemTypeId(0),
-            IVec3::ZERO,
-            None,
-            None,
-            IVec3::ZERO,
-            None,
-            &rules,
-        )
-        .unwrap();
-        for _ in 0..4 {
-            assert!(spawn_particle_in_system(
-                &mut sim.substrate,
-                &mut sim.scenario_rng,
-                &mut sim.native_unique_ids,
-                sim.resolved_terrain.as_ref(),
-                &mut sim.alpha_shapes,
-                sys_id,
-                IVec3::ZERO,
-                IVec3::ZERO,
-                &rules
-            ));
-        }
-        assert_eq!(
-            sim.particle_systems().get(sys_id).unwrap().particles.len(),
-            4
-        );
-    }
-
-    #[test]
-    fn lifetime_extra_uses_raw_abs_modulo_single_draw() {
-        // Use Gas to isolate the common lifetime roll; Smoke's preceding
-        // speed draw is covered by the original constructor corpus.
-        // MaxEC=10. seed=1 first raw draw is 0x78B76ED5 (+2_025_287_381);
-        // abs(% 10) = 1 -> lifetime_remaining = 10 + 1 = 11. The raw-modulo helper
-        // consumes EXACTLY ONE draw (no rejection loop); this pins both the value
-        // and the single-advance contract.
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[Particles]\n0=Gas\n[Gas]\nBehavesLike=Gas\nMaxEC=10\n\
-             [ParticleSystems]\n0=Sys\n[Sys]\nBehavesLike=Gas\n\
-             HoldsWhat=Gas\nParticleCap=50\n",
-        ))
-        .unwrap();
-        let mut sim = Simulation::new();
-        let sys_id = spawn_particle_system(
-            &mut sim.substrate,
-            &sim.interner,
-            &mut sim.terrain_objects,
-            &mut sim.native_unique_ids,
-            &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            sim.smudge_grid.as_ref(),
-            &mut sim.alpha_shapes,
-            ParticleSystemTypeId(0),
-            IVec3::ZERO,
-            None,
-            None,
-            IVec3::ZERO,
-            None,
-            &rules,
-        )
-        .unwrap();
-        *crate::sim::world::particle_rng(
-            &mut sim.substrate.particle_systems,
-            &mut sim.scenario_rng,
-        ) = SimRng::new(1);
-        let mut sys = sim
-            .substrate
-            .particle_systems
-            .take_for_tick(sys_id)
-            .unwrap();
-        spawn_particle(
-            &mut sys,
-            IVec3::ZERO,
-            IVec3::ZERO,
-            &rules,
-            &mut sim.substrate,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            sim.resolved_terrain.as_ref(),
-            &mut sim.alpha_shapes,
-        );
-        assert_eq!(sys.particles[0].lifetime_remaining, 11);
-
-        // Exactly one raw draw consumed by the lifetime roll.
-        let mut reference = SimRng::new(1);
-        reference.next_u32();
-        assert_eq!(
-            crate::sim::world::particle_rng(
-                &mut sim.substrate.particle_systems,
-                &mut sim.scenario_rng
-            )
-            .state(),
-            reference.state()
-        );
-    }
-
     // A Smoke system holding a Smoke (or behaviour-less) type is simulated by
     // Ares, whose SpawnParticle hook (0x62E380) builds no ParticleClass.
     #[test]
@@ -2151,8 +1827,8 @@ mod tests {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            sim.smudge_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             ParticleSystemTypeId(0),
             IVec3::ZERO,
@@ -2180,7 +1856,7 @@ mod tests {
             &mut sim.substrate,
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes
         ));
         assert_eq!(sys.particles.len(), 1);

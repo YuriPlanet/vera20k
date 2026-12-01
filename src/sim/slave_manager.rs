@@ -227,7 +227,7 @@ impl SlaveNode {
 /// `SlaveManagerClass`, held by its master (Techno+0x2D8). Its owner (`+0x24`)
 /// is the entity holding it; FreeSlaves takes it off the master, which stands
 /// for the owner's release (`0x006B0C67`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SlaveManager {
     /// `+0x28`: the `Enslaves=` type.
     slave_type: InternedId,
@@ -243,6 +243,24 @@ pub struct SlaveManager {
     state: ManagerState,
     /// `+0x60`: the frame stamp the unit-owner states keep.
     frame: i32,
+}
+
+// `clone_from` keeps the target's node buffer: an AI pass restarts the AI
+// timer and steps every node, and the entity cache copy
+// (`ObjectSubstrate::update_slave_manager`) follows each of those writes.
+impl Clone for SlaveManager {
+    fn clone(&self) -> Self {
+        Self {
+            nodes: self.nodes.clone(),
+            ..*self
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        let mut nodes = std::mem::take(&mut self.nodes);
+        nodes.clone_from(&source.nodes);
+        *self = Self { nodes, ..*source };
+    }
 }
 
 impl SlaveManager {
@@ -667,8 +685,8 @@ impl Simulation {
                 let driving = entity.navigation.nav_com().is_some();
                 // 0x006AF7F8: Tiberium land under the slave (0x00487DF0).
                 if crate::sim::miner::ore_scan::cell_is_tiberium_land(
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     registry,
                     cell,
                 ) {
@@ -701,8 +719,8 @@ impl Simulation {
                     }
                     node.state = SlaveState::Returning;
                 } else if !crate::sim::miner::ore_scan::cell_is_tiberium_land(
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     registry,
                     cell,
                 ) {
@@ -720,6 +738,7 @@ impl Simulation {
                     return Ok(());
                 };
                 self.slave_returning_step(master, slave, node, rules, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             SlaveState::Reloading => {
                 if !node.timer.expired(now) {
@@ -746,6 +765,7 @@ impl Simulation {
             SlaveState::Dead => {
                 if node.timer.expired(now) {
                     self.regrow_slave(master, node, rules, frame_effects);
+                    self.apply_call_follow_ups(rules, frame_effects);
                 }
             }
         }
@@ -779,7 +799,7 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.substrate.voxel_anims,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 Some((rules, &self.interner)),
             ) else {
                 return false;
@@ -802,15 +822,17 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &mut self.houses,
-                self.resolved_terrain.as_ref(),
-                self.smudge_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.smudge_grid.as_ref(),
                 &mut self.alpha_shapes,
                 slave,
                 master,
                 rules,
             );
+            // Sim-scale deviation (notes wait for the world caller): the
+            // Limbo (0x006AFBCC on) applies after the node's Reloading state
+            // and timer, which only the manager reads.
             limbo_slave(&mut self.substrate.call_follow_ups, slave);
-            self.apply_call_follow_ups(rules, frame_effects);
             let reload = self
                 .substrate
                 .slave_manager(master)
@@ -890,10 +912,10 @@ impl Simulation {
                         &self.substrate.entities,
                         &self.interner,
                         &self.terrain_objects,
-                        self.zone_grid.as_ref(),
-                        self.path_grid.as_deref(),
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.zone_grid.as_ref(),
+                        self.map.path_grid.as_deref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         self.session.binary_frame(),
                         master,
                         field,
@@ -987,7 +1009,7 @@ impl Simulation {
                         &mut self.substrate,
                         &self.interner,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         self.session.binary_frame(),
                         master,
                         rules,
@@ -1068,10 +1090,10 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             &self.terrain_objects,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            self.map.path_grid.as_deref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
             master,
             field,
@@ -1231,8 +1253,8 @@ impl Simulation {
             return Ok(true);
         }
         if crate::sim::miner::ore_scan::cell_is_tiberium_land(
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             registry,
             cell,
         ) {
@@ -1280,8 +1302,8 @@ pub(crate) fn begin_slave_hunt(substrate: &mut ObjectSubstrate, master: u64) {
     }
     substrate.set_manager_state(master, ManagerState::Scanning, i32::MAX);
     // The reset is this state change's last act: left for the world
-    // caller ([`CallFollowUp::ResetSlaves`]), which makes it right after
-    // this returns.
+    // caller ([`CallFollowUp::ResetSlaves`]), which makes it when its
+    // call returns.
     substrate
         .call_follow_ups
         .push(CallFollowUp::ResetSlaves { master });
@@ -1345,7 +1367,7 @@ impl Simulation {
                     &self.substrate.entities,
                     &self.substrate.voxel_anims,
                     &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     Some((rules, &self.interner)),
                 )
                 .ok()
@@ -1370,10 +1392,10 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             &self.terrain_objects,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            self.map.path_grid.as_deref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
             master,
             field,
@@ -1502,7 +1524,6 @@ impl Simulation {
         mission: MissionType,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<Option<i32>, TiberiumImageError> {
         let Some(entity) = self.substrate.entities.get(id) else {
             return Ok(None);
@@ -1532,7 +1553,10 @@ impl Simulation {
             return Ok(None);
         }
         begin_slave_hunt(&mut self.substrate, id);
-        self.apply_call_follow_ups(rules, frame_effects);
+        // Sim-scale deviation (notes wait for the world caller): the slaves'
+        // Guard resets apply after the master's epilogue draw; a slave whose null
+        // destination draws (a Jumpjet stop's failed search, mods only) takes its
+        // draw after the master's.
         Ok(Some(Self::mission_rate_epilogue_for(
             &mut self.scenario_rng,
             &self.substrate,
@@ -1643,13 +1667,14 @@ impl Simulation {
             let coords = crate::sim::movement::target_cell_coord(
                 drop.0,
                 drop.1,
-                self.resolved_terrain
+                self.map
+                    .resolved_terrain
                     .as_ref()
                     .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
                     .as_ref(),
             );
             let Some((spot, _)) = bump_crush::pick_infantry_sublocation(
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 &self.substrate.raw_cell_occupation,
                 &self.substrate.occupancy,
                 &self.substrate.entities,
@@ -1712,7 +1737,7 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let z = terrain_cell_level(self.resolved_terrain.as_ref(), cell.0, cell.1).unwrap_or(0);
+        let z = terrain_cell_level(self.map.resolved_terrain.as_ref(), cell.0, cell.1).unwrap_or(0);
         // DeploySlaves6B04C0's Map4ACA10 caller placement remains in
         // deploy_slaves; Infantry51DFF0 owns this second placement.
         let Some((position, placement)) = unlimbo_class_entry(
@@ -1730,9 +1755,9 @@ impl Simulation {
             &self.house_alliances,
             &self.team_script_vm,
             &self.houses,
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.path_grid.as_deref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             slave,
             RevealPosition::new(cell.0, cell.1, z, None, request.0, request.1),
@@ -1758,7 +1783,7 @@ impl Simulation {
 
 /// The slave's Limbo (`vt+0xD4`, `InfantryClass::Limbo @ 0x0051DF10`).
 /// Left for the world caller ([`CallFollowUp::Limbo`]), which makes it
-/// right after this returns.
+/// when its call returns.
 fn limbo_slave(call_follow_ups: &mut CallFollowUps, slave: u64) {
     call_follow_ups.push(CallFollowUp::Limbo { id: slave });
 }
@@ -1805,8 +1830,10 @@ impl Simulation {
         let Some(slave) = slave else {
             return;
         };
+        // Sim-scale deviation (notes wait for the world caller): the new
+        // slave's Limbo (0x006AF650) applies after its SlaveOwner and the
+        // node's state are written.
         limbo_slave(&mut self.substrate.call_follow_ups, slave);
-        self.apply_call_follow_ups(rules, frame_effects);
         if let Some(entity) = self.substrate.entities.get_mut(slave) {
             entity.seldom.slave.owner = Some(master);
         }
@@ -1840,8 +1867,8 @@ impl Simulation {
         let doing = entity.mission_leaf.as_infantry().map(|leaf| leaf.doing());
         if storage != 0
             && crate::sim::miner::ore_scan::cell_is_tiberium_land(
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 registry,
                 cell,
             )
@@ -1864,11 +1891,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.trigger_runtime,
                     slave,
@@ -1885,8 +1912,8 @@ impl Simulation {
                 &self.session,
                 &mut self.scenario_rng,
                 &self.substrate,
-                &mut self.resolved_terrain,
-                &mut self.overlay_grid,
+                &mut self.map.resolved_terrain,
+                &mut self.map.overlay_grid,
                 &mut self.dirty_cells,
                 rules,
                 registry,
@@ -1913,11 +1940,11 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &self.trigger_runtime,
             slave,
@@ -2176,6 +2203,7 @@ impl Simulation {
             };
             self.change_owner_with_rules(slave, new_house, rules, registry, frame_effects);
             self.reset_orders_to_guard(slave, rules, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
             infantry_cheer(
                 self.playfield_bounds(),
                 self.playfield_size_height(),
@@ -2192,11 +2220,11 @@ impl Simulation {
                 &mut self.sound_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 &self.trigger_runtime,
                 slave,
@@ -2670,6 +2698,60 @@ mod tests {
                 .get(master)
                 .and_then(|entity| entity.slave_manager())
                 .is_none()
+        );
+    }
+
+    /// An AI pass restarts the AI timer and steps every node, and the entity
+    /// cache copy follows each of those writes; it writes into the cached
+    /// node buffer.
+    #[test]
+    fn a_manager_write_copies_into_the_cached_node_buffer() {
+        let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
+        let master = sim
+            .construct_object_limbo_at_height(
+                "ENGINEER",
+                "Americans",
+                15,
+                15,
+                0,
+                0,
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .unwrap();
+        let slave_type = sim.interner.intern("ENGINEER");
+        sim.substrate.install_slave_manager_record(
+            master,
+            SlaveManager::new(slave_type, [None, None], 10, 20, 30),
+        );
+        let cached_nodes = |sim: &crate::sim::world::Simulation| {
+            sim.substrate
+                .entities
+                .get(master)
+                .and_then(|entity| entity.slave_manager())
+                .expect("derived cache")
+                .nodes
+                .as_ptr()
+        };
+        let before = cached_nodes(&sim);
+
+        sim.substrate
+            .update_slave_manager(master, |manager| manager.ai_timer.start(40, 10));
+
+        let cached = sim
+            .substrate
+            .entities
+            .get(master)
+            .and_then(|entity| entity.slave_manager());
+        assert_eq!(
+            cached.map(|manager| manager.ai_timer),
+            Some(CdTimer::started(40, 10))
+        );
+        assert_eq!(sim.substrate.slave_manager(master), cached);
+        assert_eq!(
+            cached_nodes(&sim),
+            before,
+            "the copy reuses the node buffer"
         );
     }
 }

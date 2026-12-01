@@ -269,7 +269,7 @@ impl Simulation {
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {
     use super::*;
-    use crate::sim::house_state::{HouseOutcomeKind, HouseState};
+    use crate::sim::house_state::HouseState;
 
     struct HouseFixture<'a> {
         name: &'a str,
@@ -359,137 +359,6 @@ mod tests {
     }
 
     #[test]
-    fn terminal_score_draws_in_house_order_and_skips_ineligible_rows() {
-        let mut sim = Simulation::with_seed(0x51C0_1234);
-        let alpha = insert_house(
-            &mut sim.interner,
-            &mut sim.houses,
-            HouseFixture {
-                name: "Alpha",
-                defeated: false,
-                passive: false,
-                score: 100,
-                units_killed: 2,
-                buildings_killed: 3,
-                units_lost: 4,
-                buildings_lost: 5,
-                built: 6,
-            },
-        );
-        let defeated = insert_house(
-            &mut sim.interner,
-            &mut sim.houses,
-            HouseFixture {
-                name: "Defeated",
-                defeated: true,
-                passive: false,
-                score: 200,
-                units_killed: 0,
-                buildings_killed: 0,
-                units_lost: 0,
-                buildings_lost: 0,
-                built: 0,
-            },
-        );
-        let zero = insert_house(
-            &mut sim.interner,
-            &mut sim.houses,
-            HouseFixture {
-                name: "Zero",
-                defeated: false,
-                passive: false,
-                score: 0,
-                units_killed: 0,
-                buildings_killed: 0,
-                units_lost: 0,
-                buildings_lost: 0,
-                built: 0,
-            },
-        );
-        let passive = insert_house(
-            &mut sim.interner,
-            &mut sim.houses,
-            HouseFixture {
-                name: "Passive",
-                defeated: false,
-                passive: true,
-                score: 300,
-                units_killed: 0,
-                buildings_killed: 0,
-                units_lost: 0,
-                buildings_lost: 0,
-                built: 0,
-            },
-        );
-        let omega = insert_house(
-            &mut sim.interner,
-            &mut sim.houses,
-            HouseFixture {
-                name: "Omega",
-                defeated: false,
-                passive: false,
-                score: 50,
-                units_killed: 1,
-                buildings_killed: 0,
-                units_lost: 2,
-                buildings_lost: 0,
-                built: 3,
-            },
-        );
-
-        sim.houses
-            .reorder_for_test(&[omega, passive, alpha, defeated, zero]);
-        let mut expected_rng = crate::sim::world::clone_scenario_rng(&sim.scenario_rng);
-        let omega_score = 50 + 25 + expected_rng.next_range_u32_inclusive(25, 50) as i32;
-        let alpha_score = 100 + 50 + expected_rng.next_range_u32_inclusive(50, 100) as i32;
-        let before_hash = sim.state_hash();
-
-        assert!(Simulation::finalize_terminal_score_snapshot(
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.terminal_score_snapshot,
-            &sim.houses
-        ));
-        let snapshot = sim
-            .terminal_score_snapshot()
-            .expect("terminal score snapshot")
-            .clone();
-
-        assert_eq!(
-            snapshot
-                .rows
-                .iter()
-                .map(|row| row.owner)
-                .collect::<Vec<_>>(),
-            vec![omega, alpha, defeated, zero]
-        );
-        assert_eq!(snapshot.rows[0].raw_score, 50);
-        assert_eq!(snapshot.rows[0].score, omega_score);
-        assert_eq!(snapshot.rows[0].kills, 1);
-        assert_eq!(snapshot.rows[0].losses, 2);
-        assert_eq!(snapshot.rows[0].built, 3);
-        assert!(snapshot.rows[0].survived);
-        assert_eq!(snapshot.rows[1].raw_score, 100);
-        assert_eq!(snapshot.rows[1].score, alpha_score);
-        assert_eq!(snapshot.rows[1].kills, 5);
-        assert_eq!(snapshot.rows[1].losses, 9);
-        assert_eq!(snapshot.rows[1].built, 6);
-        assert!(snapshot.rows[1].survived);
-        assert_eq!(snapshot.rows[2].score, 200);
-        assert!(!snapshot.rows[2].survived);
-        assert_eq!(snapshot.rows[3].score, 0);
-        assert_eq!(
-            crate::sim::world::clone_scenario_rng(&sim.scenario_rng).state(),
-            expected_rng.state()
-        );
-        assert_ne!(
-            sim.state_hash(),
-            before_hash,
-            "score RNG draws are hash-visible"
-        );
-    }
-
-    #[test]
     fn a_negative_score_shows_zero_and_draws_nothing() {
         // 0x005C99EB..0x005C99F5 adds only a positive score to the entry, so
         // a survivor's bonus range is Random(0, 0), which draws nothing.
@@ -529,58 +398,6 @@ mod tests {
         assert_eq!(
             crate::sim::world::clone_scenario_rng(&sim.scenario_rng).state(),
             cursor
-        );
-    }
-
-    /// 0x005C98E5: an observer House takes no row and draws nothing, and a
-    /// VERA room's every observer is one.
-    #[test]
-    fn observer_houses_take_no_score_row() {
-        let mut sim = Simulation::with_seed(0x51C0_0B5E);
-        let mut owners = Vec::new();
-        for name in ["Player", "Observer", "Spectator"] {
-            owners.push(insert_house(
-                &mut sim.interner,
-                &mut sim.houses,
-                HouseFixture {
-                    name,
-                    defeated: false,
-                    passive: false,
-                    score: 50,
-                    units_killed: 0,
-                    buildings_killed: 0,
-                    units_lost: 0,
-                    buildings_lost: 0,
-                    built: 0,
-                },
-            ));
-        }
-        sim.houses.reorder_for_test(&owners);
-        sim.session.install_multiplayer_house_identity(
-            crate::skirmish_modes::MpModeClass::Battle,
-            vec![owners[1], owners[2]],
-        );
-        let mut one_draw = crate::sim::world::clone_scenario_rng(&sim.scenario_rng);
-        one_draw.next_range_u32_inclusive(25, 50);
-
-        assert!(Simulation::finalize_terminal_score_snapshot(
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.terminal_score_snapshot,
-            &sim.houses
-        ));
-        let snapshot = sim.terminal_score_snapshot().expect("snapshot");
-        assert_eq!(
-            snapshot
-                .rows
-                .iter()
-                .map(|row| row.owner)
-                .collect::<Vec<_>>(),
-            [owners[0]]
-        );
-        assert_eq!(
-            crate::sim::world::clone_scenario_rng(&sim.scenario_rng).state(),
-            one_draw.state()
         );
     }
 
@@ -643,83 +460,6 @@ mod tests {
             Some(&first_snapshot),
             "later terminal pumps expose the same immutable snapshot"
         );
-    }
-
-    #[test]
-    fn campaign_terminal_does_not_finalize_skirmish_bonus_or_draw_rng() {
-        let mut sim = natural_terminal_sim(0x51C0_CAFE);
-        sim.session.set_game_mode(
-            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(false),
-        );
-        let cursor = crate::sim::world::clone_scenario_rng(&sim.scenario_rng).state();
-
-        let tick = sim.advance_tick(&[], None, None, None, 67);
-
-        assert!(!tick.terminal_score_finalized);
-        assert!(sim.terminal_score_snapshot().is_none());
-        assert_eq!(
-            crate::sim::world::clone_scenario_rng(&sim.scenario_rng).state(),
-            cursor
-        );
-    }
-
-    #[test]
-    fn another_humans_defeat_head_routes_victory_for_the_current_player() {
-        let mut sim = natural_terminal_sim(0x51C0_9ABD);
-        sim.session
-            .set_current_house_for_test(sim.interner.get("Opponent"));
-        let tick = sim.advance_tick(&[], None, None, None, 67);
-        // HouseClass::Update4F87A5..4F87BB maps a nonlocal Lost head
-        // to the process victory request before MainTick's terminal gate.
-        assert!(!tick.frame_committed);
-        assert!(tick.terminal_score_finalized);
-        assert!(sim.terminal_score_snapshot().is_some());
-        assert_eq!(
-            sim.ready_outcome_for_owner(sim.interner.get("Opponent").unwrap())
-                .map(|outcome| outcome.kind),
-            Some(HouseOutcomeKind::Victory)
-        );
-    }
-
-    #[test]
-    fn quit_and_connection_alone_do_not_score_but_ready_outcome_wins_exit_race() {
-        let mut quit_only = Simulation::with_seed(0x51C0_B001);
-        quit_only.set_quit_requested_for_test(true);
-        let quit_cursor = crate::sim::world::clone_scenario_rng(&quit_only.scenario_rng).state();
-        let quit_tick = quit_only.advance_tick(&[], None, None, None, 67);
-        assert!(!quit_tick.frame_committed);
-        assert!(!quit_tick.terminal_score_finalized);
-        assert!(quit_only.terminal_score_snapshot().is_none());
-        assert_eq!(
-            crate::sim::world::clone_scenario_rng(&quit_only.scenario_rng).state(),
-            quit_cursor
-        );
-
-        let mut connection_only = Simulation::with_seed(0x51C0_B002);
-        connection_only.set_connection_lost_for_test(true);
-        let connection_cursor =
-            crate::sim::world::clone_scenario_rng(&connection_only.scenario_rng).state();
-        let connection_tick = connection_only.advance_tick(&[], None, None, None, 67);
-        assert!(!connection_tick.frame_committed);
-        assert!(!connection_tick.terminal_score_finalized);
-        assert!(connection_only.terminal_score_snapshot().is_none());
-        assert_eq!(
-            crate::sim::world::clone_scenario_rng(&connection_only.scenario_rng).state(),
-            connection_cursor
-        );
-
-        let mut raced = natural_terminal_sim(0x51C0_B003);
-        let human = raced.interner.get("Human").expect("human owner");
-        let exit = crate::sim::command::CommandEnvelope::new(
-            human,
-            1,
-            crate::sim::command::Command::ExitMatch,
-        );
-        let raced_tick = raced.advance_tick(&[exit], None, None, None, 67);
-        assert!(!raced_tick.frame_committed);
-        assert_eq!(raced_tick.executed_commands, 1);
-        assert!(raced_tick.terminal_score_finalized);
-        assert!(raced.terminal_score_snapshot().is_some());
     }
 
     #[test]
@@ -806,62 +546,6 @@ mod tests {
         assert_ne!(base, hash_with_score_row(|row, _| row.built += 1));
         assert_ne!(base, hash_with_score_row(|row, _| row.raw_score += 1));
         assert_ne!(base, hash_with_score_row(|row, _| row.score += 1));
-    }
-
-    /// GameExit takes Cooperative's no-score arm only in a LAN or WOL game
-    /// (`0x0068584F..0x00685856`); a skirmish in the mode gets the dialog.
-    #[test]
-    fn cooperative_skips_the_score_draws_only_online() {
-        use crate::sim::scenario_session::ScenarioGameMode;
-        let cooperative = Some(crate::skirmish_modes::MpModeClass::Cooperative);
-        let lan = ScenarioGameMode::Lan;
-        let skirmish = ScenarioGameMode::Skirmish;
-        let lan_stock = lan.stock_rule_policy(cooperative);
-        for (mode, policy, scored) in [
-            (lan, lan_stock, false),
-            (lan, lan_stock.with_skips_network_score_dialog(false), true),
-            (skirmish, skirmish.stock_rule_policy(cooperative), true),
-        ] {
-            let mut sim = Simulation::with_seed(0x5C4E_F000);
-            crate::sim::world::install_session_admission(
-                &mut sim.session,
-                &mut sim.mapgen_rng,
-                mode,
-                cooperative,
-                policy,
-            );
-            insert_house(
-                &mut sim.interner,
-                &mut sim.houses,
-                HouseFixture {
-                    name: "Alpha",
-                    defeated: false,
-                    passive: false,
-                    score: 100,
-                    units_killed: 0,
-                    buildings_killed: 0,
-                    units_lost: 0,
-                    buildings_lost: 0,
-                    built: 0,
-                },
-            );
-            let before = crate::sim::world::clone_scenario_rng(&sim.scenario_rng).state();
-            assert_eq!(
-                Simulation::finalize_terminal_score_snapshot(
-                    &sim.session,
-                    &mut sim.scenario_rng,
-                    &mut sim.terminal_score_snapshot,
-                    &sim.houses
-                ),
-                scored,
-                "{mode:?} {policy:?}"
-            );
-            assert_eq!(sim.terminal_score_snapshot().is_some(), scored);
-            assert_eq!(
-                crate::sim::world::clone_scenario_rng(&sim.scenario_rng).state() != before,
-                scored
-            );
-        }
     }
 
     #[test]

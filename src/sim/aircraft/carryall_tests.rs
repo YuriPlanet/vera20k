@@ -71,7 +71,7 @@ impl Fixture {
 
     /// Ticks until `done`, at most `frames`; whether it got there.
     fn run_until(&mut self, frames: u32, done: impl Fn(&Simulation) -> bool) -> bool {
-        let grid = self.sim.path_grid.clone();
+        let grid = self.sim.map.path_grid.clone();
         for _ in 0..frames {
             if done(&self.sim) {
                 return true;

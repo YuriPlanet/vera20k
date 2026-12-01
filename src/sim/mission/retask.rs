@@ -22,6 +22,7 @@ use crate::sim::movement::assign_null_destination;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::radio::RadioMessage;
 use crate::sim::slave_manager::reset_slave_manager;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
@@ -77,7 +78,7 @@ impl Simulation {
                 &self.houses,
                 &self.ares_tunnels,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 self.session.binary_frame(),
                 &mut self.lifecycle_test_events,
                 id,
@@ -96,13 +97,24 @@ impl Simulation {
         // Native4C735D..4C7380: Foot membership removal without an idle
         // order, except Unload. The existing Team owner checks membership.
         if foot && mission != MissionType::Unload {
-            self.leave_team(id, true, rules, frame_effects);
+            leave_team(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                id,
+                true,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         foot_assign_target_command(
             &mut self.substrate,
             &self.interner,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
             mission,
             target,
@@ -142,18 +154,21 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &self.ares_tunnels,
             &self.trigger_runtime,
             id,
             rules,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
+        // Sim-scale deviation (notes wait for the world caller): the null
+        // setter's notes (a Fly stop's re-target, a Wasm deploy) apply after the
+        // Target and ArchiveTarget clears and Guard (0x0070F865..0x0070F87B),
+        // where gamemd makes them first.
         let _ = self.assign_target_represented(id, None, rules, frame_effects);
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.set_archive_target(None);
@@ -181,7 +196,7 @@ impl Simulation {
             &mut self.substrate.entities,
             &self.interner,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             id,
             mission,
@@ -289,7 +304,7 @@ impl Simulation {
             &mut self.substrate.entities,
             &self.interner,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             id,
             queued,

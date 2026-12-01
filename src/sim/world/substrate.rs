@@ -539,7 +539,7 @@ pub struct ObjectSubstrate {
     pub(crate) pending_delete: Forked<DeferredDeleteQueue>,
     /// Buildings whose Temporal online latch changed since the last factory
     /// sweep, in order, for the Ares factory queue refresh
-    /// (`Simulation::ares_refresh_temporal_factories`). Empty in a game
+    /// (`building_power::ares_refresh_temporal_factories`). Empty in a game
     /// without Ares.
     #[serde(default)]
     ares_temporal_factory_refresh: Forked<Vec<u64>>,

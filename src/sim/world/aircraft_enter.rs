@@ -65,7 +65,7 @@ impl WorldEnter<'_> {
 
 impl EnterHost for WorldEnter<'_> {
     fn height(&mut self) -> i32 {
-        air_movement::current_fly_height(self.entity(), self.sim.resolved_terrain.as_ref())
+        air_movement::current_fly_height(self.entity(), self.sim.map.resolved_terrain.as_ref())
     }
 
     fn airport_bound(&mut self) -> bool {
@@ -127,7 +127,7 @@ impl EnterHost for WorldEnter<'_> {
             &mut self.sim.substrate.entities,
             &self.sim.interner,
             &self.sim.houses,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             self.sim.session.binary_frame(),
             self.id,
             MissionId::from_known(mission),
@@ -141,7 +141,7 @@ impl EnterHost for WorldEnter<'_> {
         entity_display_layer(
             &self.sim.substrate.entities,
             &self.sim.interner,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             self.id,
             self.rules,
         ) == Some(DisplayLayer::GROUND)
@@ -165,10 +165,10 @@ impl EnterHost for WorldEnter<'_> {
             &self.sim.session,
             &self.sim.house_alliances,
             &self.sim.houses,
-            self.sim.zone_grid.as_ref(),
-            self.sim.path_grid.as_deref(),
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
+            self.sim.map.zone_grid.as_ref(),
+            self.sim.map.path_grid.as_deref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
             self.rules,
             self.id,
         );
@@ -231,7 +231,7 @@ impl EnterHost for WorldEnter<'_> {
             EnterNav::Building(id) => Some(id),
             EnterNav::None | EnterNav::Other => None,
         };
-        let terrain = self.sim.resolved_terrain.as_ref();
+        let terrain = self.sim.map.resolved_terrain.as_ref();
         let target = match building {
             Some(building) => crate::sim::movement::building_dock_coordinate(
                 &self.sim.substrate.entities,
@@ -271,11 +271,11 @@ impl EnterHost for WorldEnter<'_> {
             &self.sim.fog,
             &mut self.sim.lifecycle_test_events,
             &mut self.sim.houses,
-            &mut self.sim.zone_grid,
-            &mut self.sim.path_grid,
-            &self.sim.structure_navigation_cells,
-            &mut self.sim.resolved_terrain,
-            &mut self.sim.overlay_grid,
+            &mut self.sim.map.zone_grid,
+            &mut self.sim.map.path_grid,
+            &self.sim.map.structure_navigation_cells,
+            &mut self.sim.map.resolved_terrain,
+            &mut self.sim.map.overlay_grid,
             &mut self.sim.power_states,
             &self.sim.trigger_runtime,
             self.id,
@@ -340,7 +340,7 @@ impl EnterHost for WorldEnter<'_> {
                 &self.sim.houses,
                 &self.sim.ares_tunnels,
                 &self.sim.terrain_objects,
-                self.sim.resolved_terrain.as_ref(),
+                self.sim.map.resolved_terrain.as_ref(),
                 self.sim.session.binary_frame(),
                 &mut self.sim.lifecycle_test_events,
                 cargo,
@@ -361,11 +361,11 @@ impl EnterHost for WorldEnter<'_> {
                 &mut self.sim.substrate,
                 &self.sim.interner,
                 &mut self.sim.lifecycle_test_events,
-                &mut self.sim.zone_grid,
-                &mut self.sim.path_grid,
-                &self.sim.structure_navigation_cells,
-                &mut self.sim.resolved_terrain,
-                &mut self.sim.overlay_grid,
+                &mut self.sim.map.zone_grid,
+                &mut self.sim.map.path_grid,
+                &self.sim.map.structure_navigation_cells,
+                &mut self.sim.map.resolved_terrain,
+                &mut self.sim.map.overlay_grid,
                 self.id,
                 self.rules,
                 Some(self.rules.overlay_registry()),
@@ -385,11 +385,11 @@ impl EnterHost for WorldEnter<'_> {
                 &self.sim.fog,
                 &mut self.sim.lifecycle_test_events,
                 &mut self.sim.houses,
-                &mut self.sim.zone_grid,
-                &mut self.sim.path_grid,
-                &self.sim.structure_navigation_cells,
-                &mut self.sim.resolved_terrain,
-                &mut self.sim.overlay_grid,
+                &mut self.sim.map.zone_grid,
+                &mut self.sim.map.path_grid,
+                &self.sim.map.structure_navigation_cells,
+                &mut self.sim.map.resolved_terrain,
+                &mut self.sim.map.overlay_grid,
                 &mut self.sim.power_states,
                 &self.sim.trigger_runtime,
                 self.id,
@@ -406,10 +406,10 @@ impl EnterHost for WorldEnter<'_> {
                 &self.sim.interner,
                 &self.sim.terrain_objects,
                 &self.sim.houses,
-                self.sim.zone_grid.as_ref(),
-                self.sim.path_grid.as_deref(),
-                self.sim.resolved_terrain.as_ref(),
-                self.sim.overlay_grid.as_ref(),
+                self.sim.map.zone_grid.as_ref(),
+                self.sim.map.path_grid.as_deref(),
+                self.sim.map.resolved_terrain.as_ref(),
+                self.sim.map.overlay_grid.as_ref(),
                 self.sim.session.binary_frame(),
                 self.id,
                 self.rules,

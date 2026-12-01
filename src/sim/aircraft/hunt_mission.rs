@@ -41,6 +41,7 @@ use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{ScanMission, TargetKind};
 use crate::sim::mission::MissionType;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::world::{ObjectAiCtx, Simulation};
 
 #[cfg(all(test, tests_sim_a_b))]
@@ -180,10 +181,10 @@ impl HuntHost for WorldHunt<'_> {
             &self.sim.team_script_vm,
             &self.sim.houses,
             &mut self.sim.scan_batch,
-            self.sim.zone_grid.as_ref(),
-            self.sim.path_grid.as_deref(),
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
+            self.sim.map.zone_grid.as_ref(),
+            self.sim.map.path_grid.as_deref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
             &self.sim.power_states,
             self.rules,
             self.ctx.overlay_registry,
@@ -216,8 +217,19 @@ impl HuntHost for WorldHunt<'_> {
     }
 
     fn leave_team(&mut self) {
+        leave_team(
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate.entities,
+            &mut self.sim.substrate.call_follow_ups,
+            &self.sim.session,
+            &mut self.sim.team_script_vm,
+            &self.sim.houses,
+            &mut self.sim.trigger_runtime,
+            self.id,
+            false,
+        );
         self.sim
-            .leave_team(self.id, false, self.rules, &mut self.ctx.effects);
+            .apply_call_follow_ups(self.rules, &mut self.ctx.effects);
     }
 
     fn epilogue(&mut self) -> i32 {

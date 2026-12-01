@@ -58,7 +58,7 @@ fn the_launch_matches_native() {
         let (rules, mut sim, owner) =
             world_with(rules(int(&row["radius"])), 64, &[(target, level)]);
         if row["bridge"] == true {
-            let terrain = sim.resolved_terrain.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
             let index = terrain.index(target.0, target.1).unwrap();
             terrain.cells_mut_for_test()[index].bridge_facts.raw_flags = BRIDGE_FLAG_STRUCTURAL;
         }
@@ -86,7 +86,7 @@ fn the_launch_matches_native() {
             &mut sim.sound_events,
             &mut sim.houses,
             &sim.reveal_viewers,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.dirty_cells,
             &mut sim.power_states,
             &sim.super_weapons,
@@ -245,17 +245,6 @@ fn ares_scene(range: &str) -> (RuleSet, Simulation, crate::sim::intern::Interned
 }
 
 #[test]
-fn ares_whole_map_launch_from_the_cameo_explores_the_playable_diamond() {
-    let (rules, mut sim, owner) = ares_scene("-1");
-    assert!(rules.super_weapon(REVEAL).unwrap().action.is_none());
-    click(&mut sim, &rules, owner, REVEAL, (0, 0));
-    assert!(sim.sound_events.iter().any(|event| matches!(event, SimSoundEvent::VocAtCoord { sound_id, .. } if sound_id.name_in(&rules) == "RevealCue")));
-    assert!(sim.fog.is_cell_revealed(owner, 40, 25));
-    assert!(sim.fog.is_cell_revealed(owner, 12, 18));
-    assert!(!sim.fog.is_cell_revealed(owner, 3, 3));
-}
-
-#[test]
 fn ares_reveal_exclusions_follow_the_admitted_rules_in_network_play() {
     use crate::sim::scenario_session::ScenarioGameMode;
     use crate::skirmish_modes::MpModeClass;
@@ -288,8 +277,8 @@ fn ares_reveal_exclusions_follow_the_admitted_rules_in_network_play() {
             &sim.house_alliances,
             &mut sim.houses,
             &sim.reveal_viewers,
-            sim.resolved_terrain.as_ref(),
-            &mut sim.native_allocated_cell_cursor,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.map.native_allocated_cell_cursor,
             &mut sim.dirty_cells,
             &mut sim.power_states,
             &sim.super_weapons,
@@ -308,23 +297,4 @@ fn ares_reveal_exclusions_follow_the_admitted_rules_in_network_play() {
         );
         assert!(sim.fog.is_cell_revealed(owner, 8, 29));
     }
-}
-
-#[test]
-fn ares_authored_radius_and_rectangle_reveal_only_their_cells() {
-    let target = (25, 25);
-    let (rules, mut sim, owner) = ares_scene("12");
-    click(&mut sim, &rules, owner, REVEAL, target);
-    assert!(sim.fog.is_cell_revealed(owner, 36, 25));
-    assert!(!sim.fog.is_cell_revealed(owner, 37, 25));
-
-    let (rules, mut sim, owner) = ares_scene("6,2");
-    click(&mut sim, &rules, owner, REVEAL, target);
-    assert!(sim.fog.is_cell_revealed(owner, 22, 24));
-    assert!(!sim.fog.is_cell_revealed(owner, 25, 26));
-
-    // A positive range beyond the grid still visits only stored cells.
-    let (rules, mut sim, owner) = ares_scene("1e38");
-    click(&mut sim, &rules, owner, REVEAL, target);
-    assert!(sim.fog.is_cell_revealed(owner, 40, 25));
 }

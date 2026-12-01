@@ -480,8 +480,8 @@ pub(crate) fn respond_to_base_attack(
     // scan cannot be exact without both authorities; fail atomically before the
     // native Team suspension point instead of partially mutating the response.
     if budget > 0
-        && (world.zone_grid.is_none()
-            || world.resolved_terrain.is_none()
+        && (world.map.zone_grid.is_none()
+            || world.map.resolved_terrain.is_none()
             || world.playfield_bounds().is_none()
             || world.playfield_size_height().is_none())
     {
@@ -507,7 +507,8 @@ pub(crate) fn respond_to_base_attack(
     else {
         return;
     };
-    let attacker_coord = ground_pose::object_get_coords(attacker, sim.resolved_terrain.as_ref());
+    let attacker_coord =
+        ground_pose::object_get_coords(attacker, sim.map.resolved_terrain.as_ref());
     let attacker_coord = [attacker_coord.x, attacker_coord.y, attacker_coord.z];
     let victim_is_self_anchor = victim.archive_target() == Some(TargetKind::Entity(victim_id));
     for class in [ResponderClass::Infantry, ResponderClass::Unit] {
@@ -542,8 +543,8 @@ pub(crate) fn respond_to_base_attack(
                 &sim.active_wave_links,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.power_states,
                 rules,
                 candidate,
@@ -556,6 +557,7 @@ pub(crate) fn respond_to_base_attack(
             }
 
             let terrain = sim
+                .map
                 .resolved_terrain
                 .as_ref()
                 .expect("positive scan validated terrain");
@@ -588,7 +590,7 @@ pub(crate) fn respond_to_base_attack(
             // Foot4DDC40 short-circuits before virtual+4C in a Tube.
             let Ok(source_should_be_on_bridge) = foot_should_be_on_bridge(
                 &sim.substrate.entities,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 candidate_id,
             ) else {
                 continue;
@@ -602,6 +604,7 @@ pub(crate) fn respond_to_base_attack(
                     .expect("positive scan validated Size"),
             );
             if !sim
+                .map
                 .zone_grid
                 .as_ref()
                 .expect("positive scan validated zone grid")

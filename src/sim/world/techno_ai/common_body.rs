@@ -557,7 +557,7 @@ pub(super) fn mission_counter_step(
         &mut sim.sound_events,
         &sim.object_custom_sounds,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.super_weapons,
         id,
         rules,
@@ -666,10 +666,10 @@ pub(super) fn techno_common_steps(
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.expiry_listeners,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &sim.power_states,
             &mut sim.alpha_shapes,
@@ -687,7 +687,7 @@ pub(super) fn techno_common_steps(
             &sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             id,
             rules,
         );
@@ -707,11 +707,12 @@ pub(super) fn techno_common_steps(
         // Ares1004B320 then stops a deactivated Unit's driving and unjams a
         // deactivated jammer or updates an active one.
         sim.stop_ares_deactivated_unit_driving(id, rules, effects);
+        sim.apply_call_follow_ups(rules, effects);
         update_ares_radar_jammer(
             &mut sim.substrate.entities,
             &sim.interner,
             &sim.house_alliances,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.power_states,
             sim.session.binary_frame(),
             id,
@@ -728,7 +729,7 @@ pub(super) fn techno_common_steps(
             &sim.house_alliances,
             &sim.sound_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.super_weapons,
             id,
             rules,
@@ -765,8 +766,8 @@ pub(super) fn techno_common_steps(
         &sim.session,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         id,
         rules,
     );
@@ -785,7 +786,7 @@ pub(super) fn techno_common_steps(
             &sim.house_alliances,
             &mut sim.sound_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.super_weapons,
             id,
             sample,
@@ -816,7 +817,7 @@ pub(super) fn techno_common_steps(
         && let Some(promotion) = veterancy_promotion_step(
             &mut sim.interner,
             &mut sim.substrate,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.sound_events,
             id,
             rules,
@@ -830,7 +831,32 @@ pub(super) fn techno_common_steps(
         sim.raise_module_promoted(rules, effects, id, rank);
     }
     if !quiet {
-        crate::sim::credit_income::drain_common_step(sim, id, rules);
+        crate::sim::credit_income::drain_common_step(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.houses,
+            &mut sim.expiry_listeners,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            rules,
+        );
     }
     // Techno6FA224..6FA244: only a valid loaded main VXL reaches
     // RockingUpdate70B570 and its immediate Alive guard. This precedes
@@ -901,10 +927,10 @@ pub(super) fn techno_common_steps(
         &mut sim.projectiles,
         &mut sim.waves,
         &mut sim.expiry_listeners,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &sim.power_states,
         &mut sim.alpha_shapes,
@@ -922,8 +948,8 @@ pub(super) fn techno_common_steps(
         &sim.session,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         id,
         rules,
     );
@@ -940,8 +966,8 @@ pub(super) fn techno_common_steps(
         &sim.house_alliances,
         &sim.active_wave_links,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         id,
         rules,
@@ -1280,7 +1306,7 @@ pub(super) fn target_reach_step(
             &target,
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         )
         .is_none()
     {
@@ -1300,8 +1326,8 @@ pub(super) fn target_reach_step(
         &sim.terrain_objects,
         &sim.session,
         &sim.team_script_vm,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         id,
         target,
         rules,
@@ -1330,8 +1356,8 @@ pub(super) fn target_reach_step(
         &sim.interner,
         &sim.terrain_objects,
         &sim.house_alliances,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         sim.session.binary_frame(),
         rules,
         id,
@@ -1348,8 +1374,8 @@ pub(super) fn target_reach_step(
         &sim.house_alliances,
         &sim.active_wave_links,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         rules,
         id,
@@ -1604,7 +1630,7 @@ pub(super) fn techno_after_acquisition(
             &sim.interner,
             &sim.session,
             &mut sim.substrate,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             id,
             rules,
         );
@@ -1613,7 +1639,7 @@ pub(super) fn techno_after_acquisition(
             &sim.session,
             &mut sim.substrate,
             &sim.houses,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             id,
             rules,
         );
@@ -1629,7 +1655,17 @@ pub(super) fn techno_after_acquisition(
         // A target the Unit's later Fire_At_Target hands its manager waits
         // until the next visit (Unit73647B/7365E1).
         crate::sim::spawn_manager::spawn_manager_ai(sim, rules, id, &mut ctx.effects);
-        super::techno_ai_cloak::cloak_field_ai_step(sim, id, rules, ctx.overlay_registry);
+        super::techno_ai_cloak::cloak_field_ai_step(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_outputs,
+            &sim.houses,
+            id,
+            ctx.overlay_registry,
+        );
+        sim.apply_call_follow_ups(rules, &mut ctx.effects);
     }
     healer_target_drop_step(sim, id, rules);
     true
@@ -2028,7 +2064,7 @@ pub(super) fn healer_target_drop_step(sim: &mut Simulation, id: u64, rules: &Rul
     }
     let airborne = crate::sim::movement::air_movement::current_fly_height(
         aircraft,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     ) > 0;
     let padded = sim
         .substrate
@@ -2083,8 +2119,8 @@ pub(super) fn techno_common_post(
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &sim.resolved_terrain,
-        sim.smudge_grid.as_ref(),
+        &sim.map.resolved_terrain,
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         id,
         rules,
@@ -2096,7 +2132,7 @@ pub(super) fn techno_common_post(
         &mut sim.substrate.entities,
         &sim.session,
         &sim.fog,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         id,
     );
     // Installed Ares6FAF0D ->10053DF0, after the ordinary Techno tail.

@@ -69,7 +69,7 @@ fn nuke_maker_matches_native() {
         let owner = sim.interner.intern("Russians");
         sim.houses
             .register(HouseState::new(owner, 1, None, true, 0, 10));
-        *sim.resolved_terrain = Some(test_grid(80, 80, |x, y| ResolvedTerrainCell {
+        *sim.map.resolved_terrain = Some(test_grid(80, 80, |x, y| ResolvedTerrainCell {
             level: if (x, y) == cell { level } else { 0 },
             ..test_flat_cell(x, y)
         }));
@@ -120,8 +120,8 @@ fn nuke_maker_matches_native() {
             &sim.terrain_objects,
             &mut sim.native_unique_ids,
             &sim.projectiles,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             &rules,
             &detonation,
         );

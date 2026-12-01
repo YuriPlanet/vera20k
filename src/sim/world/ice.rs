@@ -408,7 +408,7 @@ impl Simulation {
         }
         let tiles = run.tiles;
         let coord = (cell.0 as i16, cell.1 as i16);
-        let tile = ice_tile(self.resolved_terrain.as_ref(), coord);
+        let tile = ice_tile(self.map.resolved_terrain.as_ref(), coord);
         if tiles.is_cracked(tile) {
             return self.break_ice(run, rules, effects, cell, breaker);
         }
@@ -416,17 +416,17 @@ impl Simulation {
             return false;
         }
         let draw = random_ice_set(&mut self.scenario_rng, tiles);
-        stamp_ice(&mut self.resolved_terrain, run, coord, draw + 0x10);
+        stamp_ice(&mut self.map.resolved_terrain, run, coord, draw + 0x10);
         update_ice(
             &mut self.scenario_rng,
-            &mut self.resolved_terrain,
+            &mut self.map.resolved_terrain,
             run,
             coord,
         );
-        recalc_ice_at(&mut self.resolved_terrain, run, coord);
+        recalc_ice_at(&mut self.map.resolved_terrain, run, coord);
         let frame = (self.session.binary_frame() as i32)
             .wrapping_add(rules.general.ice.solidify_frame_time);
-        self.ice_cracks.push(CrackedIce { cell: coord, frame });
+        self.map.ice_cracks.push(CrackedIce { cell: coord, frame });
         let sounds = &rules.general.ice.crack_sounds;
         if !sounds.is_empty() {
             let pick = self.scenario_rng.next_u32() % sounds.len() as u32;
@@ -476,20 +476,20 @@ impl Simulation {
             .collect();
         if !footprint.iter().all(|&coord| {
             run.tiles
-                .breakable(ice_tile(self.resolved_terrain.as_ref(), coord))
+                .breakable(ice_tile(self.map.resolved_terrain.as_ref(), coord))
         }) {
             return false;
         }
         for &coord in &footprint {
             let draw = random_ice_set(&mut self.scenario_rng, run.tiles);
-            stamp_ice(&mut self.resolved_terrain, run, coord, draw + 0x12);
+            stamp_ice(&mut self.map.resolved_terrain, run, coord, draw + 0x12);
             update_ice(
                 &mut self.scenario_rng,
-                &mut self.resolved_terrain,
+                &mut self.map.resolved_terrain,
                 run,
                 coord,
             );
-            recalc_ice_at(&mut self.resolved_terrain, run, coord);
+            recalc_ice_at(&mut self.map.resolved_terrain, run, coord);
         }
         for &coord in &footprint {
             self.sink_ice_occupants(rules, effects, coord);
@@ -511,6 +511,7 @@ impl Simulation {
     ) {
         // The Dummy's object list is empty.
         let Some(cell) = self
+            .map
             .resolved_terrain
             .as_ref()
             .and_then(|terrain| terrain.ice_cell_index(coord))
@@ -608,10 +609,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
@@ -833,7 +834,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(tiles) = ice_tiles(self.resolved_terrain.as_ref()) else {
+        let Some(tiles) = ice_tiles(self.map.resolved_terrain.as_ref()) else {
             return;
         };
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -847,7 +848,7 @@ impl Simulation {
         };
         let cell = (entity.position.rx(), entity.position.ry());
         if !tiles.is_smoothed_family(ice_tile(
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             (cell.0 as i16, cell.1 as i16),
         )) {
             return;
@@ -868,20 +869,20 @@ impl Simulation {
                 id,
             );
             self.apply_call_follow_ups(rules, effects);
-            recalc_ice(&mut self.resolved_terrain, &mut run);
+            recalc_ice(&mut self.map.resolved_terrain, &mut run);
         }
         publish_ice_run(
             self.playfield_bounds(),
             &self.substrate.entities,
             &self.interner,
             &mut self.navigation_requests,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.dynamic_terrain_cells,
-            self.bridge_state.as_ref(),
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &mut self.map.dynamic_terrain_cells,
+            self.map.bridge_state.as_ref(),
+            &mut self.map.overlay_grid,
             &mut self.dirty_cells,
             run,
             rules,
@@ -903,7 +904,7 @@ impl Simulation {
         impact: ProjectileCoord,
         cell: (u16, u16),
     ) {
-        let Some(tiles) = ice_tiles(self.resolved_terrain.as_ref()) else {
+        let Some(tiles) = ice_tiles(self.map.resolved_terrain.as_ref()) else {
             return;
         };
         if !warhead.wall && !warhead.fire {
@@ -911,8 +912,8 @@ impl Simulation {
         }
         // RESIDUAL: Firestorm tests its cell flag 0x1000 (0x4601d7); the
         // bridge head flag stands in for it.
-        if cell_has_bridge_head(self.resolved_terrain.as_ref(), cell) {
-            let ground = self.resolved_terrain.as_ref().and_then(|terrain| {
+        if cell_has_bridge_head(self.map.resolved_terrain.as_ref(), cell) {
+            let ground = self.map.resolved_terrain.as_ref().and_then(|terrain| {
                 let cell = terrain.cell(cell.0, cell.1)?;
                 crate::util::lepton::ground_height_leptons(
                     cell.level,
@@ -930,20 +931,20 @@ impl Simulation {
         }
         let mut run = IceRun::new(tiles);
         if self.crack_ice(&mut run, rules, effects, cell, None) {
-            recalc_ice(&mut self.resolved_terrain, &mut run);
+            recalc_ice(&mut self.map.resolved_terrain, &mut run);
         }
         publish_ice_run(
             self.playfield_bounds(),
             &self.substrate.entities,
             &self.interner,
             &mut self.navigation_requests,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.dynamic_terrain_cells,
-            self.bridge_state.as_ref(),
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &mut self.map.dynamic_terrain_cells,
+            self.map.bridge_state.as_ref(),
+            &mut self.map.overlay_grid,
             &mut self.dirty_cells,
             run,
             rules,

@@ -855,8 +855,8 @@ impl Simulation {
             &self.house_alliances,
             &self.team_script_vm,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             id,
             cell,
@@ -1671,7 +1671,7 @@ fn full_foot_entry<'a>(
         //73F5B5..73F5DB: a small visceroid enters the cell of a small
         //visceroid Unit (0), past the contacted-Building skip and before the
         //Building branches. The two then share a cell; Ares merges them
-        //(`Simulation::ares_visceroid_merge`).
+        //(`crate::sim::visceroid::ares_visceroid_merge`).
         if !infantry
             && obj.small_visceroid
             && b.category() == EntityCategory::Unit
@@ -2367,8 +2367,8 @@ mod tests {
                         alliances: &sim.house_alliances,
                         teams: &sim.team_script_vm,
                         houses: &sim.houses,
-                        terrain: sim.resolved_terrain.as_ref(),
-                        overlays: sim.overlay_grid.as_ref(),
+                        terrain: sim.map.resolved_terrain.as_ref(),
+                        overlays: sim.map.overlay_grid.as_ref(),
                         ares_firestorm: &sim.ares_firestorm,
                         rules: &rules,
                         facts: None,
@@ -2388,7 +2388,7 @@ mod tests {
                     &sim.session,
                     &sim.fog,
                     &sim.team_script_vm,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     id,
                     Cell::Dummy
                 ))
@@ -2418,7 +2418,7 @@ mod tests {
                     sim.playfield_bounds(),
                     &sim.session,
                     &sim.team_script_vm,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     id
                 )
             );
@@ -2433,7 +2433,7 @@ mod tests {
                 crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(false),
             );
 
-            let terrain = sim.resolved_terrain.as_ref().unwrap();
+            let terrain = sim.map.resolved_terrain.as_ref().unwrap();
             let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
             let valid = cells.lookup((15, 15));
             assert!(crate::sim::cell_rect::retained_cell_is_in_playfield(
@@ -2469,7 +2469,7 @@ mod tests {
             sim.session
                 .set_game_mode(ScenarioGameMode::from_game_mode(0));
             let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(
-                sim.resolved_terrain.as_ref().unwrap(),
+                sim.map.resolved_terrain.as_ref().unwrap(),
             );
 
             let outside = cells.lookup((0, 0));
@@ -2504,11 +2504,13 @@ mod tests {
         let infantry = sim
             .spawn_object("ENGINEER", "Americans", 15, 16, 0, &rules)
             .unwrap();
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_mut()
             .unwrap()
             .place_overlay(16, 15, 37, u8::MAX);
         let cell = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -2528,8 +2530,8 @@ mod tests {
                 &sim.house_alliances,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 id,
                 cell,
@@ -2571,6 +2573,7 @@ mod tests {
             crate::map::playfield::PlayfieldBounds::from_normalized_local_size(16, 0, 0, 1, 1),
         );
         let cell = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -2590,8 +2593,8 @@ mod tests {
                 &sim.house_alliances,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 90,
                 &rules,
@@ -2679,8 +2682,8 @@ mod tests {
                 alliances: &sim.house_alliances,
                 teams: &sim.team_script_vm,
                 houses: &sim.houses,
-                terrain: sim.resolved_terrain.as_ref(),
-                overlays: sim.overlay_grid.as_ref(),
+                terrain: sim.map.resolved_terrain.as_ref(),
+                overlays: sim.map.overlay_grid.as_ref(),
                 ares_firestorm: &sim.ares_firestorm,
                 rules: &rules,
                 facts: None,
@@ -2696,7 +2699,8 @@ mod tests {
             .unwrap()
                 == InfantryTargetAdmission::DirectTarget
         };
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .stamp_dummy_cell_requested_coord(7, 8);
@@ -2709,7 +2713,8 @@ mod tests {
             .unwrap();
         assert!(!probe(&mut sim));
         assert_eq!(
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .dummy_cell_requested_coord(),
@@ -2730,7 +2735,8 @@ mod tests {
             .set_nav_com_for_test(Some(NavTargetRef::Object { id: hut }));
         assert!(probe(&mut sim));
         assert_eq!(
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .dummy_cell_requested_coord(),
@@ -2748,7 +2754,8 @@ mod tests {
             "two absent coordinates denote the same retained native Dummy Cell"
         );
         assert_eq!(
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .dummy_cell_requested_coord(),
@@ -2766,13 +2773,15 @@ mod tests {
             .unwrap()
             .attack_target
             .set_for_test(Some(crate::sim::combat::TargetKind::Entity(hut)));
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .stamp_dummy_cell_requested_coord(7, 8);
         assert!(probe(&mut sim));
         assert_eq!(
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .dummy_cell_requested_coord(),
@@ -2809,6 +2818,7 @@ mod tests {
             .install_slave_manager(manager(&[slave]));
         sim.substrate.raw_cell_occupation.mark_ground(16, 15, 0x20);
         let cell = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -2828,8 +2838,8 @@ mod tests {
                 alliances: &sim.house_alliances,
                 teams: &sim.team_script_vm,
                 houses: &sim.houses,
-                terrain: sim.resolved_terrain.as_ref(),
-                overlays: sim.overlay_grid.as_ref(),
+                terrain: sim.map.resolved_terrain.as_ref(),
+                overlays: sim.map.overlay_grid.as_ref(),
                 ares_firestorm: &sim.ares_firestorm,
                 rules: &rules,
                 facts: None,
@@ -2913,6 +2923,7 @@ mod tests {
         let frame = sim.session.binary_frame();
         let probe = |sim: &Simulation, mover: u64, at: (i16, i16)| {
             let cell = sim
+                .map
                 .resolved_terrain
                 .as_ref()
                 .unwrap()
@@ -2931,8 +2942,8 @@ mod tests {
                 &sim.house_alliances,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 mover,
                 cell,

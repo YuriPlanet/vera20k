@@ -65,7 +65,7 @@ fn original_selfheal_tail_and_192_height_rows_retain_art_and_mark_smoke() {
             let mut cell = test_flat_cell(entity.position.rx(), entity.position.ry());
             cell.level = input["level"].as_u64().unwrap() as u8;
             cell.slope_type = input["slope"].as_u64().unwrap() as u8;
-            *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(8, 8, vec![cell]));
+            *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(8, 8, vec![cell]));
         }
         sim.substrate.entities.insert(entity);
         sim.session.set_binary_frame_for_test(900);
@@ -92,7 +92,7 @@ fn original_selfheal_tail_and_192_height_rows_retain_art_and_mark_smoke() {
             &sim.interner,
             &sim.session,
             &mut sim.substrate,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             1,
             &rules,
         );
@@ -168,7 +168,7 @@ fn fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         vec![1],
     );
     (sim, rules)
@@ -201,7 +201,7 @@ fn production_self_heal_matches_original_signed_cadence_and_increment() {
             &sim.interner,
             &sim.session,
             &mut sim.substrate,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             1,
             &rules,
         );
@@ -226,7 +226,7 @@ fn production_self_heal_matches_original_signed_cadence_and_increment() {
                 &sim.interner,
                 &sim.session,
                 &mut sim.substrate,
-                &sim.resolved_terrain,
+                &sim.map.resolved_terrain,
                 1,
                 &rules,
             )

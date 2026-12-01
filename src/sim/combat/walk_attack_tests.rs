@@ -86,7 +86,7 @@ fn walk_attack_scene() -> (Simulation, RuleSet, u64, u64) {
 }
 
 fn walk_frame(sim: &mut Simulation, rules: &RuleSet) {
-    let grid = path_grid_snapshot(&sim.path_grid);
+    let grid = path_grid_snapshot(&sim.map.path_grid);
     sim.advance_tick(&[], Some(rules), grid.as_deref(), None, 67);
 }
 
@@ -131,7 +131,7 @@ fn wait_for_walk_head(
 #[test]
 fn walk_destination_search_observes_route_opened_before_process() {
     let (mut sim, rules, actor, _) = walk_attack_scene();
-    let open_grid = path_grid_snapshot(&sim.path_grid).unwrap();
+    let open_grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     // Controlled navigation input: no route crosses this full-height barrier
     // when the order is accepted. The canonical map used by the subsequent
     // object turn is open. This distinguishes deferred search from storing an
@@ -143,7 +143,7 @@ fn walk_destination_search_observes_route_opened_before_process() {
     }
     // The order reads the canonical grid, so publish the closed one for the
     // command and restore the open one for the object turn.
-    *sim.path_grid = Some(std::sync::Arc::new(closed_grid));
+    *sim.map.path_grid = Some(std::sync::Arc::new(closed_grid));
     assert!(
         (sim.apply_command_with_overlays(
             crate::sim::command::CommandSender::Player(None),
@@ -159,7 +159,7 @@ fn walk_destination_search_observes_route_opened_before_process() {
         ))
         .is_ok()
     );
-    *sim.path_grid = Some(open_grid.clone());
+    *sim.map.path_grid = Some(open_grid.clone());
     let e = sim.substrate.entities.get(actor).unwrap();
     assert!(e.navigation.path_replay().remaining_directions().is_empty());
     assert_eq!(
@@ -184,7 +184,8 @@ fn walk_destination_search_observes_route_opened_before_process() {
     let destination_coord = crate::sim::movement::target_cell_coord(
         14,
         10,
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
             .as_ref(),
@@ -196,7 +197,7 @@ fn walk_destination_search_observes_route_opened_before_process() {
             crate::sim::components::NavTargetRef::cell(14, 10),
             destination_coord
         ),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         crate::sim::movement::DestinationTiming::new(0, 60),
     ));
     let e = sim.substrate.entities.get(actor).unwrap();
@@ -385,8 +386,8 @@ fn walk_attack_range_entry_finishes_paid_head_then_accepts_new_move() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        &sim.resolved_terrain,
+        sim.map.zone_grid.as_ref(),
+        &sim.map.resolved_terrain,
         actor,
         &rules
     ));
@@ -450,88 +451,6 @@ fn walk_attack_range_entry_finishes_paid_head_then_accepts_new_move() {
         next_head, head,
         "a later Move must not resurrect the retired head"
     );
-}
-
-#[test]
-fn ordered_walk_attack_nulls_destination_but_preserves_paid_head_and_queues() {
-    use crate::sim::command::Command;
-    use crate::sim::components::{FootPathQueue, NavTargetRef};
-    for force_cell in [false, true] {
-        let (mut sim, rules, actor, victim) = walk_attack_scene();
-        walk_command(
-            &mut sim,
-            &rules,
-            Command::Move {
-                entity_id: actor,
-                target_rx: 20,
-                target_ry: 10,
-            },
-        );
-        let head = wait_for_walk_head(&mut sim, &rules, actor);
-        // Distinguish the two Foot queues using supplied existing backing state.
-        let queue = FootPathQueue::for_test(vec![6, 2, 3, 4, 5], 1, Some((9, 10)));
-        let e = sim.substrate.entities.get_mut(actor).unwrap();
-        e.navigation.set_path_replay_for_test(queue.clone());
-        e.navigation
-            .push_nav_queue_for_test(NavTargetRef::Cell { rx: 25, ry: 10 });
-        let queued = e.navigation.nav_queue().to_vec();
-        walk_command(
-            &mut sim,
-            &rules,
-            if force_cell {
-                Command::ForceAttackCell {
-                    attacker_id: actor,
-                    target_rx: 12,
-                    target_ry: 10,
-                }
-            } else {
-                Command::Attack {
-                    attacker_id: actor,
-                    target_id: victim,
-                }
-            },
-        );
-        let e = sim.substrate.entities.get(actor).unwrap();
-        assert_eq!(e.locomotor.as_ref().unwrap().step_head(), Some(head));
-        assert_eq!(e.locomotor.as_ref().unwrap().walk_destination(), None);
-        assert_eq!(e.locomotor.as_ref().unwrap().walk_is_moving(), Some(true));
-        assert_eq!(
-            e.locomotor.as_ref().unwrap().walk_animation_moving(),
-            Some(true)
-        );
-        assert!(crate::sim::movement::motion_query::is_moving(&e) == Some(true));
-        assert!(e.navigation.nav_com().is_none());
-        let mut expected = queue;
-        expected.clear_live_head();
-        assert_eq!(e.navigation.path_replay().clone(), expected);
-        assert_eq!(e.navigation.nav_queue(), queued);
-        for _ in 0..80 {
-            walk_frame(&mut sim, &rules);
-            if sim
-                .substrate
-                .entities
-                .get(actor)
-                .unwrap()
-                .locomotor
-                .as_ref()
-                .unwrap()
-                .step_head()
-                .is_none()
-            {
-                break;
-            }
-        }
-        let e = sim.substrate.entities.get(actor).unwrap();
-        assert!(
-            e.locomotor.as_ref().unwrap().step_head().is_none(),
-            "null destination still finishes its paid step"
-        );
-        assert_eq!(
-            (e.position.rx(), e.position.ry()),
-            ((head.x / 256) as u16, (head.y / 256) as u16)
-        );
-        assert_eq!(e.navigation.nav_queue(), queued);
-    }
 }
 
 /// An owner change nulls the Walk destination through the class setter

@@ -18,8 +18,6 @@ use crate::app::types::HoverTargetKind;
 #[cfg(test)]
 use crate::app::types::OrderMode;
 #[cfg(test)]
-use crate::map::entities::EntityCategory;
-#[cfg(test)]
 use crate::sim::combat::TargetKind;
 #[cfg(test)]
 use crate::sim::command::Command;
@@ -139,8 +137,6 @@ pub(super) use building::ares_trench_enter;
 pub(super) use building::building_cell_orders;
 use building::building_click_orders;
 use building::building_selection_click;
-#[cfg(test)]
-use building::selected_rally_producer_ids;
 pub(super) use click_command::ObjectKeyAction;
 use click_command::attack_support_command;
 use click_command::healer_terrain_key_order;
@@ -206,8 +202,6 @@ use queue::LeftRelease;
 use queue::ReleaseAction;
 #[cfg(test)]
 use queue::berserk_selection_click;
-#[cfg(test)]
-use queue::{HeadRelease, head_release};
 use queue::left_release;
 pub(crate) use queue::{ContextClick, try_queue_context_order};
 pub(super) use self_click::AresDeactivatedAction;

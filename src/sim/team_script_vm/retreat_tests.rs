@@ -20,6 +20,7 @@ fn retail_base_guard_survivors_retreat_toward_a_friendly_building() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_base_guard_keeps_centre_when_native_entry_refuses_flat_ground() {
     retail_guard_retreat(false);
 }
@@ -79,7 +80,7 @@ fn retail_guard_retreat(ramp: bool) {
         &mut sim.scenario_rng,
         &mut sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.trigger_runtime,
         definition,
         Some(owner),
@@ -113,7 +114,7 @@ fn retail_guard_retreat(ramp: bool) {
     }
     // Exercise the production restore seam on its documented seed-zero
     // Scenario cursor and freshly published map hierarchy (native load rebuilds it).
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     sim.restore_map_authority_after_snapshot_load(&rules, &overlays, None)
         .unwrap();
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
@@ -188,13 +189,13 @@ fn snapshot_copy(
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(sim),
     );
     restored.restore_after_snapshot_load().unwrap();
     restored.rebuild_caches_after_load(
-        sim.resolved_terrain.as_ref().unwrap().clone(),
+        sim.map.resolved_terrain.as_ref().unwrap().clone(),
         sim.terrain_speed_config().clone(),
         rules,
     );
@@ -224,7 +225,7 @@ fn rng(sim: &Simulation) -> [String; 3] {
 }
 
 fn set_slopes(sim: &mut Simulation, slope: u8) {
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     for y in 0..32 {
         for x in 0..32 {
             terrain.cell_mut_for_test(x, y).unwrap().slope_type = slope;
@@ -286,8 +287,8 @@ fn foot_nearby_matches_original_whole_infantry_and_unit_admission() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             member,
             pair(&row["source"]),
@@ -384,7 +385,7 @@ fn retreat_building_selection_matches_original_controls() {
                 &sim.substrate.entities,
                 &sim.substrate.voxel_anims,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 TeamTarget::Object(id),
             )
             .unwrap();
@@ -410,6 +411,7 @@ fn retreat_building_selection_matches_original_controls() {
         for blocked in row["blocked"].as_array().unwrap() {
             let (x, y) = pair(blocked);
             let cell = sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .unwrap()

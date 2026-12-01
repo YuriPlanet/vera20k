@@ -118,8 +118,8 @@ pub(crate) fn trigger_chemical_strike(
         velocity,
     ) {
         // Fire is this strike's last act: left for the world caller
-        // ([`CallFollowUp::AdmitBullet`]), which makes it right after this
-        // returns.
+        // ([`CallFollowUp::AdmitBullet`]), which makes it when its
+        // call returns.
         substrate
             .call_follow_ups
             .admit_bullet(interner, weapon, stable_id, bullet);
@@ -307,8 +307,8 @@ pub(crate) fn launch_nuke_payload_at_cell(
         velocity,
     ) {
         // Fire is this drop's last act: left for the world caller
-        // ([`CallFollowUp::AdmitBullet`]), which makes it right after
-        // this returns.
+        // ([`CallFollowUp::AdmitBullet`]), which makes it when its
+        // call returns.
         substrate
             .call_follow_ups
             .admit_bullet(interner, weapon, stable_id, bullet);

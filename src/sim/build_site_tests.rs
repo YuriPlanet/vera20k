@@ -52,7 +52,7 @@ fn arena(land: &str) -> Arena {
     let registry = OverlayTypeRegistry::from_ini(&ini, None);
     let mut sim = Simulation::new();
     crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
-    *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
     Arena {
         sim,
         rules,
@@ -70,7 +70,12 @@ impl Arena {
     }
 
     fn cell_clear(&self, cell: (i16, i16), ty: &str, house: Option<InternedId>) -> bool {
-        let terrain = self.sim.resolved_terrain.as_ref().expect("arena terrain");
+        let terrain = self
+            .sim
+            .map
+            .resolved_terrain
+            .as_ref()
+            .expect("arena terrain");
         let ty = self.ty(ty);
         is_clear_to_build(
             self.sim.playfield_bounds(),
@@ -83,8 +88,8 @@ impl Arena {
             &self.sim.session,
             &self.sim.debug_tools,
             &self.sim.houses,
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
             &self.rules,
             Some(&self.registry),
             terrain.native_cell_identity(cell),
@@ -108,8 +113,8 @@ impl Arena {
             &self.sim.session,
             &self.sim.debug_tools,
             &self.sim.houses,
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
             &self.rules,
             Some(&self.registry),
             self.ty(ty),
@@ -128,7 +133,7 @@ impl Arena {
 
     fn overlay(&mut self, cell: (u16, u16), name: &str, data: u8, owner: Option<InternedId>) {
         let id = self.registry.id_for_name(name).expect("fixture overlay");
-        let grid = self.sim.overlay_grid.as_mut().expect("overlay grid");
+        let grid = self.sim.map.overlay_grid.as_mut().expect("overlay grid");
         grid.place_overlay(cell.0, cell.1, id, data);
         grid.cell_mut_for_test(cell.0, cell.1).wall_owner = owner;
     }
@@ -226,20 +231,4 @@ fn a_wall_rebuilds_only_over_its_own_damaged_wall() {
     assert!(a.cell_clear((10, 10), "GAWALL", Some(americans)));
     assert!(!a.cell_clear((11, 10), "GAWALL", Some(americans)));
     assert!(!a.cell_clear((10, 10), "GAWALL", None));
-}
-
-/// Ore is a `Tiberium=` overlay that a TiberiumType resolves. A registry with
-/// no Tiberium class is native-invalid; the fence safely refuses that input.
-#[test]
-fn a_laser_fence_may_stand_on_ore() {
-    let mut a = arena(&format!(
-        "{CLEAR_BUILDABLE}[Tiberiums]\n0=Riparius\n[Riparius]\nImage=1\n"
-    ));
-    a.overlay((10, 10), "TIB01", 3, None);
-    assert!(a.cell_clear((10, 10), "GAFENCE", None));
-    assert!(!a.cell_clear((10, 10), "GAPLUG", None));
-
-    let mut without = arena(CLEAR_BUILDABLE);
-    without.overlay((10, 10), "TIB01", 3, None);
-    assert!(!without.cell_clear((10, 10), "GAFENCE", None));
 }

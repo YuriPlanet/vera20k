@@ -132,6 +132,7 @@ impl BombScene {
 /// Detonate over itself, and the click's DETONATE event sets the bomb off at
 /// once, long before its 450-frame fuse: IvanDamage 450 destroys it.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_player_detonates_a_timed_bomb_on_click() {
     let Some(mut scene) = own_bombed_tank("[CombatDamage]\nCanDetonateTimeBomb=yes\n") else {
         return;
@@ -153,6 +154,7 @@ fn a_player_detonates_a_timed_bomb_on_click() {
 /// Retail's `CanDetonateTimeBomb=no` offers no Detonate, so the bomb waits
 /// for its fuse.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_rules_offer_no_detonate() {
     let Some(scene) = own_bombed_tank("") else {
         return;
@@ -172,6 +174,7 @@ fn retail_rules_offer_no_detonate() {
 /// the planting weapon's `IvanBomb.CanDetonateTimeBomb=yes` offers Detonate
 /// over retail's Rules `no`.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn the_planting_weapons_key_offers_detonate() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let Some(mut scene) = own_bombed_tank("[IvanBomber]\nIvanBomb.CanDetonateTimeBomb=yes\n")
