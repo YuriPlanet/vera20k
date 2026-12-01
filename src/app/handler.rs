@@ -1220,9 +1220,10 @@ impl App {
                 }
             }
             ScreenPage::Wol => {
-                // The lobby's Create Game and password boxes take BACK as their
-                // Cancel; the lobby page itself uses its Escape.
-                if crate::app::shell_wol::cancel_popup(state) {
+                // The lobby and its pages answer BACK as their own Back:
+                // popups cancel, Options and Quick Match close, the chat view
+                // returns to the games, the games leave to the welcome page.
+                if Self::back_pressed(state) {
                     return;
                 }
                 Self::handle_wol_key(state, Some(KeyCode::Escape), true, None)

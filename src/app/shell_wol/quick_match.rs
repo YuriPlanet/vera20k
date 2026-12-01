@@ -1726,7 +1726,7 @@ pub(super) fn exit(state: &mut AppState) {
 /// a guest's search takes it ([`QuickMatchGlobals::cancel_search`]);
 /// otherwise event 0 ends the runner without a box, the returned step.
 #[must_use]
-fn cancel(
+pub(super) fn cancel(
     frontend: &mut FrontendState,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,

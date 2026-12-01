@@ -1074,6 +1074,73 @@ impl App {
             }
     }
 
+    /// Android: BACK on the WOL lobby and its pages, which is the page's own
+    /// Back: a popup cancels first, the Options and Quick Match pages close as
+    /// their backs do, the chat view returns to the games, and the games leave
+    /// to the welcome page.
+    pub(crate) fn back_pressed(state: &mut AppState) -> bool {
+        if cancel_popup(state) {
+            return true;
+        }
+        let page = match state.frontend.wol.as_ref().map(|visit| &visit.page) {
+            Some(WolPage::Options(_)) => 1,
+            Some(WolPage::QuickMatch(_)) => 2,
+            Some(WolPage::Lobby) => 3,
+            _ => return false,
+        };
+        match page {
+            // The Options page's Cancel: it slides out and the lobby comes back.
+            1 => {
+                use crate::app::frontend::shell_transition::ShellSlideKind;
+                let step = crate::app::shell_main_menu::ClientStep::Leave(
+                    ShellSlideKind::WolOptions,
+                    Box::new(|state: &mut AppState| {
+                        options::commit_close(
+                            &mut state.frontend,
+                            state.platform.game_config.as_ref(),
+                            &mut state.persistence.options_profile,
+                            &mut state.audio,
+                            None,
+                        )
+                    }),
+                );
+                App::apply_step(state, step);
+            }
+            // Quick Match's Cancel: its runner leaves the search.
+            2 => {
+                let step = quick_match::cancel(
+                    &mut state.frontend,
+                    state.platform.game_config.as_ref(),
+                    &state.match_state,
+                    &state.process_assets,
+                    &state.renderer,
+                    &state.persistence.options_profile,
+                );
+                if let Some(step) = step {
+                    App::apply_step(state, step);
+                }
+            }
+            // The lobby's Back button: the chat view returns to the games, and
+            // the games leave to the welcome page.
+            _ => {
+                let Some(action) = state
+                    .frontend
+                    .wol
+                    .as_mut()
+                    .and_then(|visit| visit.lobby_mut())
+                    .and_then(|lobby| lobby.ui.activate(crate::ui::wol_lobby::BACK))
+                else {
+                    return false;
+                };
+                let step = lobby::dispatch(state, action);
+                if let Some(step) = step {
+                    App::apply_step(state, step);
+                }
+            }
+        }
+        true
+    }
+
     /// Keys while a WOL page shows. `0x10E` ignores IDOK/IDCANCEL
     /// (`0x007988C0`); the boxes' loop (`0x007759E0`) and the hidden or shown
     /// `0xC4` take none. `0x10F`'s and `0x113`'s NewEdits read keys.
