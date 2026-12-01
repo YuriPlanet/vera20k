@@ -496,7 +496,7 @@ impl Simulation {
     pub(crate) fn shorten_passive_scan_timer(&mut self, id: u64) -> bool {
         shorten_passive_scan_timer(
             &mut self.substrate.entities,
-            *self.object_placement_scope_depth,
+            self.object_placement_scope.depth(),
             &mut self.scenario_rng,
             self.session.binary_frame(),
             id,
@@ -632,7 +632,7 @@ impl Simulation {
         if clears_current_target {
             shorten_passive_scan_timer(
                 &mut self.substrate.entities,
-                *self.object_placement_scope_depth,
+                self.object_placement_scope.depth(),
                 &mut self.scenario_rng,
                 self.session.binary_frame(),
                 listener_id,
@@ -780,7 +780,7 @@ impl Simulation {
         // this zero test. VERA's carrier relation follows the same test.
         let hull_gone = !expired_object_alive
             || expired_health == 0
-            || object_placement_scope_active(*self.object_placement_scope_depth);
+            || object_placement_scope_active(self.object_placement_scope.depth());
         let clear_transporter =
             hull_gone && listener.passenger_role().transporter() == Some(expired_id);
         let clear_passenger_role =
@@ -806,7 +806,7 @@ impl Simulation {
         // only inside ScenarioInit(A8E7AC), after inherited Techno cleanup.
         // It neither depends on removed/control nor rewrites the fire cursor.
         let clear_occupant = listener.category() == EntityCategory::Structure
-            && object_placement_scope_active(*self.object_placement_scope_depth)
+            && object_placement_scope_active(self.object_placement_scope.depth())
             && listener
                 .passenger_role()
                 .occupants()
@@ -1046,7 +1046,7 @@ impl Simulation {
             &self.substrate.particle_systems,
             &self.interner,
             &self.terrain_objects,
-            *self.object_placement_scope_depth,
+            self.object_placement_scope.depth(),
             &mut self.projectiles,
             self.map.resolved_terrain.as_ref(),
             self.map.smudge_grid.as_ref(),
@@ -1859,7 +1859,7 @@ impl Simulation {
                         &self.substrate.particle_systems,
                         &self.interner,
                         &self.terrain_objects,
-                        *self.object_placement_scope_depth,
+                        self.object_placement_scope.depth(),
                         self.map.resolved_terrain.as_ref(),
                         self.map.smudge_grid.as_ref(),
                         expired_id,

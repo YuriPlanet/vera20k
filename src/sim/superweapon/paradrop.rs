@@ -508,9 +508,10 @@ pub(super) fn send_planes(
     {
         return false;
     }
-    let plane = sim.with_object_placement_scope(|sim| {
-        sim.construct_object_limbo_at_height(plane_type, owner, 0, 0, 0, 0, rules, frame_effects)
-    });
+    let placement_bracket = sim.object_placement_scope.open();
+    let plane =
+        sim.construct_object_limbo_at_height(plane_type, owner, 0, 0, 0, 0, rules, frame_effects);
+    sim.object_placement_scope.close(placement_bracket);
     let Some(plane) = plane else {
         return false;
     };
@@ -554,18 +555,18 @@ pub(super) fn send_planes(
     } else {
         0
     };
-    let placed = sim.with_object_placement_scope(|sim| {
-        sim.reveal_constructed_object_at_height(
-            plane,
-            cell.0,
-            cell.1,
-            facing as u8,
-            0,
-            PlacementEvidence::MarkSucceeded,
-            rules,
-            frame_effects,
-        )
-    });
+    let bracket = sim.object_placement_scope.open();
+    let placed = sim.reveal_constructed_object_at_height(
+        plane,
+        cell.0,
+        cell.1,
+        facing as u8,
+        0,
+        PlacementEvidence::MarkSucceeded,
+        rules,
+        frame_effects,
+    );
+    sim.object_placement_scope.close(bracket);
     if placed.is_none() && !payload.is_ares() {
         let _ = sim.discard_constructed_limbo(plane, rules, frame_effects);
         return false;

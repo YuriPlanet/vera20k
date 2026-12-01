@@ -893,7 +893,7 @@ fn fly_stop_matches_native_rows() {
             &sim.interner,
             &sim.terrain_objects,
             &sim.session,
-            *sim.object_placement_scope_depth,
+            sim.object_placement_scope.depth(),
             &mut sim.scenario_rng,
             &sim.team_script_vm,
             &sim.houses,

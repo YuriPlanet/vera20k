@@ -403,10 +403,13 @@ fn solo_money_pays_saved_current_house_for_foreign_controlled_collector() {
         &mut sim.houses,
         &IniFile::from_str("[Basic]\nPlayer=Americans\n"),
     );
-    assert!(
-        super::super::place_crate(&mut sim, &rules, rules.overlay_registry(), CELL, Some(0))
-            .unwrap()
-    );
+    assert!(crate::sim::crates::tests::place_crate(
+        &mut sim,
+        &rules,
+        rules.overlay_registry(),
+        CELL,
+        Some(0)
+    ));
     let actor = sim
         .spawn_object("MTNK", "Russians", 9, 10, 0, &rules)
         .unwrap();
@@ -1748,10 +1751,13 @@ fn retail_cash_pickup_does_not_rebind_a_failed_animation_until_reread() {
             .spawn_object("MTNK", "Americans", 20, 22, 0, rules)
             .unwrap();
         let owner = sim.interner.intern("Americans");
-        assert!(
-            super::super::place_crate(&mut sim, rules, rules.overlay_registry(), (21, 22), Some(0))
-                .unwrap()
-        );
+        assert!(crate::sim::crates::tests::place_crate(
+            &mut sim,
+            rules,
+            rules.overlay_registry(),
+            (21, 22),
+            Some(0)
+        ));
         assert!(pickup_crate(
             &mut sim,
             rules,
@@ -1911,18 +1917,15 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
         *sim.scenario_rng = SimRng::new(placement_seed);
         *sim.main_rng = SimRng::new(placement_seed);
         *sim.mapgen_rng = SimRng::new(placement_seed);
-        assert!(
-            super::super::place_crate(
-                &mut sim,
-                &rules,
-                &registry,
-                cell,
-                input
-                    .get("scalar")
-                    .map(|value| value.as_u64().unwrap() as u8)
-            )
-            .unwrap()
-        );
+        assert!(crate::sim::crates::tests::place_crate(
+            &mut sim,
+            &rules,
+            &registry,
+            cell,
+            input
+                .get("scalar")
+                .map(|value| value.as_u64().unwrap() as u8)
+        ));
         let slot_values = |sim: &Simulation| {
             json!(
                 sim.crate_authority()

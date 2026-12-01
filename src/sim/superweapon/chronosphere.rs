@@ -1523,7 +1523,8 @@ fn ares_chrono_warp_put_back(
     }
     if !success {
         let [x, y, z] = item.origin;
-        sim.with_object_placement_scope(|sim| {
+        let bracket = sim.object_placement_scope.open();
+        {
             let _ = sim.reveal_constructed_object_at_coord_with_overlay_context(
                 id,
                 DriveCoord { x, y, z },
@@ -1542,7 +1543,8 @@ fn ares_chrono_warp_put_back(
                 overlay_registry,
                 frame_effects,
             );
-        });
+        }
+        sim.object_placement_scope.close(bracket);
     }
     let Some(entity) = sim.substrate.entities.get_mut(id) else {
         return;

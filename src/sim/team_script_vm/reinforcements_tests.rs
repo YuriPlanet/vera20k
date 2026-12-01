@@ -2525,14 +2525,19 @@ fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners
         .is_none(),
         "Max=0 rejects ordinary CreateTeam"
     );
-    let team = sim
-        .trigger_create_team(
-            team_type,
-            &rules,
-            Some(&overlay),
-            &mut FrameEffects::default(),
-        )
-        .expect("original Trigger4 creation scope bypasses Max=0");
+    let team = trigger_create_team(
+        &sim.interner,
+        &sim.session,
+        &mut sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        &sim.map,
+        &mut sim.trigger_runtime,
+        team_type,
+        &rules,
+    )
+    .expect("original Trigger4 creation scope bypasses Max=0");
     assert!(
         !sim.object_placement_scope_active(),
         "Trigger4 balances its shared scope"

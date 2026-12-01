@@ -78,9 +78,10 @@ impl Simulation {
             return result;
         };
         for _ in 0..count {
-            let plane = self.with_object_placement_scope(|sim| {
-                sim.construct_object_limbo_at_height(type_id, house_id, 0, 0, 0, 0, rules, effects)
-            });
+            let placement_bracket = self.object_placement_scope.open();
+            let plane = self
+                .construct_object_limbo_at_height(type_id, house_id, 0, 0, 0, 0, rules, effects);
+            self.object_placement_scope.close(placement_bracket);
             let Some(plane) = plane else {
                 break;
             };
@@ -124,18 +125,18 @@ impl Simulation {
             );
             self.assign_target_represented(plane, Some(target), rules, effects)
                 .expect("constructed aircraft target setter");
-            let placed = self.with_object_placement_scope(|sim| {
-                sim.reveal_constructed_object_at_height(
-                    plane,
-                    cell.0,
-                    cell.1,
-                    0,
-                    0,
-                    PlacementEvidence::MarkSucceeded,
-                    rules,
-                    effects,
-                )
-            });
+            let bracket = self.object_placement_scope.open();
+            let placed = self.reveal_constructed_object_at_height(
+                plane,
+                cell.0,
+                cell.1,
+                0,
+                0,
+                PlacementEvidence::MarkSucceeded,
+                rules,
+                effects,
+            );
+            self.object_placement_scope.close(bracket);
             if placed.is_none() {
                 let _ = self.discard_constructed_limbo(plane, rules, effects);
                 result.count -= 1;

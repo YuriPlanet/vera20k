@@ -515,12 +515,13 @@ impl Simulation {
             return;
         };
         let order = self.houses.order().to_vec();
-        self.with_object_placement_scope(|sim| {
+        let bracket = self.object_placement_scope.open();
+        {
             for owner in order {
                 if owner == special {
                     continue;
                 }
-                sim.make_ally(
+                self.make_ally(
                     owner,
                     special,
                     input.rules,
@@ -528,7 +529,7 @@ impl Simulation {
                     &mut FrameEffects::default(),
                     false,
                 );
-                sim.make_ally(
+                self.make_ally(
                     special,
                     owner,
                     input.rules,
@@ -537,7 +538,8 @@ impl Simulation {
                     false,
                 );
             }
-        });
+        }
+        self.object_placement_scope.close(bracket);
     }
 }
 

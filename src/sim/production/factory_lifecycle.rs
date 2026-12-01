@@ -574,7 +574,8 @@ pub(crate) fn settle_abandoned(
     //4CA0E3..4CA109 brackets the scalar destructor AND final held=NULL.
     // The authoritative Factory remains registered/held through the nested
     // CanBuild/expiry callbacks; no constructor or RNG rewind occurs here.
-    sim.with_object_placement_scope(|sim| {
+    let bracket = sim.object_placement_scope.open();
+    {
         if let Some(entity_id) = abandoned.entity_id {
             let discarded = sim.discard_constructed_limbo(entity_id, rules, effects);
             debug_assert!(
@@ -583,7 +584,8 @@ pub(crate) fn settle_abandoned(
             );
         }
         sim.production.edit_factories().finish_abandon(holder);
-    });
+    }
+    sim.object_placement_scope.close(bracket);
 }
 
 /// `HouseClass::AI_Manage_Build_Queue`'s factory loop (`0x004FE04F..

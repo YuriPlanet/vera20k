@@ -129,17 +129,17 @@ impl Simulation {
                         entity.health.set(strength.min(full));
                     }
                 }
-                let _ = self.with_object_placement_scope(|sim| {
-                    sim.reveal_constructed_object_at_coord_with_overlay_context(
-                        new_id,
-                        location,
-                        facing,
-                        PlacementEvidence::EvaluateMark,
-                        rules,
-                        registry,
-                        effects,
-                    )
-                });
+                let bracket = self.object_placement_scope.open();
+                let _ = self.reveal_constructed_object_at_coord_with_overlay_context(
+                    new_id,
+                    location,
+                    facing,
+                    PlacementEvidence::EvaluateMark,
+                    rules,
+                    registry,
+                    effects,
+                );
+                self.object_placement_scope.close(bracket);
             }
         }
         if let Some(anim) = switch.anim.as_deref() {

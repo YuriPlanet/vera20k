@@ -627,7 +627,7 @@ impl Simulation {
                 &sim.substrate.particle_systems,
                 &sim.interner,
                 &sim.terrain_objects,
-                *sim.object_placement_scope_depth,
+                sim.object_placement_scope.depth(),
                 &mut sim.projectiles,
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.smudge_grid.as_ref(),

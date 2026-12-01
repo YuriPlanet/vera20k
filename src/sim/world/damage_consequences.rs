@@ -255,7 +255,7 @@ impl DamageConsequences {
             world.playfield_bounds(),
             &world.substrate.entities,
             &world.interner,
-            *world.object_placement_scope_depth,
+            world.object_placement_scope.depth(),
             &mut world.map.zone_grid,
             &mut world.map.path_grid,
             &mut world.map.structure_navigation_cells,

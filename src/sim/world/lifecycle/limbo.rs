@@ -235,7 +235,7 @@ impl Simulation {
         // The Foot prelude leaves the object's team before Limbo is set, so
         // the object still takes its idle mode. It skips that inside an
         // object-placement scope (`[0x00A8E7AC]`, `0x004D9736..0x004D9744`).
-        if !object_placement_scope_active(*self.object_placement_scope_depth) {
+        if !object_placement_scope_active(self.object_placement_scope.depth()) {
             leave_team(
                 self.object_placement_scope_depth(),
                 &mut self.substrate.entities,
@@ -612,7 +612,7 @@ impl Simulation {
         //Unit/Aircraft4D55C0 calls the active locomotor Stop_Moving. This
         //includes Hover/Jumpjet Script37 returns, before occupation release.
         let rules = context.rules();
-        if !object_placement_scope_active(*self.object_placement_scope_depth)
+        if !object_placement_scope_active(self.object_placement_scope.depth())
             && self
                 .substrate
                 .entities

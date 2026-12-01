@@ -661,7 +661,7 @@ fn test_structural_bridge_collapse_preserves_dynamic_navigation_and_snapshot() {
             sim.playfield_bounds(),
             &sim.substrate.entities,
             &sim.interner,
-            *sim.object_placement_scope_depth,
+            sim.object_placement_scope.depth(),
             &mut sim.map.zone_grid,
             &mut sim.map.path_grid,
             &mut sim.map.structure_navigation_cells,

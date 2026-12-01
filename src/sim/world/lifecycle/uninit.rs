@@ -526,7 +526,7 @@ impl Simulation {
         mut context: UninitContext<'_>,
         game_state: i32,
     ) {
-        if object_placement_scope_active(*self.object_placement_scope_depth) {
+        if object_placement_scope_active(self.object_placement_scope.depth()) {
             return;
         }
         // CargoClass::RemoveFirstPassenger (0x00473430) pops one head.
@@ -965,7 +965,7 @@ impl Simulation {
         // use FootRemoveFirst4DE710's gunner reset on this raw Cargo pop.
         // Source: Steam gamemd, Unit destructor735780 body.
         if (game_state as u8) != 0
-            && !object_placement_scope_active(*self.object_placement_scope_depth)
+            && !object_placement_scope_active(self.object_placement_scope.depth())
             && self
                 .substrate
                 .entities

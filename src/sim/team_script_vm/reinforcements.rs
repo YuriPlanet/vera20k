@@ -45,6 +45,8 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::attach_team_trigger_tag;
 #[cfg(any(test, feature = "dev-overlays"))]
 use crate::sim::trigger_runtime::trace_placement_refused;
+use crate::sim::world::ObjectPlacementScope;
+use crate::sim::world::WorldMap;
 use crate::sim::world::aircraft_edge_cell;
 use crate::sim::world::house_by_country_index;
 use crate::sim::world::house_by_trigger_selector;
@@ -206,33 +208,39 @@ pub(crate) fn construct_team_unlimited(
     Some(team)
 }
 
-impl Simulation {
-    /// Trigger4 original6DEB6B brackets CreateTeam with A8E7AC. Recruiting
-    /// remains in TeamAI's normal same-frame visit, using real class arrays.
-    pub(crate) fn trigger_create_team(
-        &mut self,
-        team_type: InternedId,
-        rules: &RuleSet,
-        _registry: Option<&OverlayTypeRegistry>,
-        _effects: &mut FrameEffects<'_>,
-    ) -> Option<u64> {
-        self.with_object_placement_scope(|sim| {
-            create_team(
-                sim.object_placement_scope_depth(),
-                &sim.interner,
-                &sim.session,
-                &mut sim.scenario_rng,
-                &mut sim.team_script_vm,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                &mut sim.trigger_runtime,
-                team_type,
-                None,
-                rules,
-            )
-        })
-    }
+/// Trigger4 original6DEB6B brackets CreateTeam with A8E7AC. Recruiting
+/// remains in TeamAI's normal same-frame visit, using real class arrays.
+pub(crate) fn trigger_create_team(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    object_placement_scope: &mut ObjectPlacementScope,
+    rng: &mut SimRng,
+    teams: &mut TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    triggers: &mut TriggerRuntime,
+    team_type: InternedId,
+    rules: &RuleSet,
+) -> Option<u64> {
+    let bracket = object_placement_scope.open();
+    let result = create_team(
+        object_placement_scope.depth(),
+        interner,
+        session,
+        &mut *rng,
+        &mut *teams,
+        houses,
+        map.resolved_terrain.as_ref(),
+        &mut *triggers,
+        team_type,
+        None,
+        rules,
+    );
+    object_placement_scope.close(bracket);
+    result
+}
 
+impl Simulation {
     /// Normal SpawnReinforcements65D8E0. The action's native override is -1;
     /// a valid explicit override inside the playfield asks shared FNPC first.
     /// All members are constructed before any placement, preserving concrete
@@ -640,8 +648,9 @@ impl Simulation {
                 landing = None;
             }
             let coord = landing.unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
-            let placed = self.with_object_placement_scope(|sim| {
-                sim.reveal_constructed_object_at_coord_with_overlay_context(
+            let bracket = self.object_placement_scope.open();
+            let placed = self
+                .reveal_constructed_object_at_coord_with_overlay_context(
                     member,
                     coord,
                     0,
@@ -650,8 +659,8 @@ impl Simulation {
                     registry,
                     effects,
                 )
-                .is_some()
-            });
+                .is_some();
+            self.object_placement_scope.close(bracket);
             if !placed {
                 //65F016 decrements A8E7AC before the scalar deleting destructor.
                 self.discard_constructed_limbo(member, rules, effects);
@@ -830,9 +839,10 @@ impl Simulation {
             log::warn!("Droppod reinforcement requires native aircraft type {plane_type}");
             return false;
         }
-        let plane = self.with_object_placement_scope(|sim| {
-            sim.construct_object_limbo_at_height(plane_type, owner, 0, 0, 0, 0, rules, effects)
-        });
+        let bracket = self.object_placement_scope.open();
+        let plane =
+            self.construct_object_limbo_at_height(plane_type, owner, 0, 0, 0, 0, rules, effects);
+        self.object_placement_scope.close(bracket);
         let Some(plane) = plane else {
             return false;
         };
@@ -933,8 +943,9 @@ impl Simulation {
             y: i32::from(spawn_cell.1).wrapping_shl(8).wrapping_add(128),
             z: 0,
         };
-        let placed = self.with_object_placement_scope(|sim| {
-            sim.reveal_constructed_object_at_coord_with_overlay_context(
+        let bracket = self.object_placement_scope.open();
+        let placed = self
+            .reveal_constructed_object_at_coord_with_overlay_context(
                 plane,
                 coord,
                 0,
@@ -943,8 +954,8 @@ impl Simulation {
                 registry,
                 effects,
             )
-            .is_some()
-        });
+            .is_some();
+        self.object_placement_scope.close(bracket);
         if !placed {
             //65DD08 deletes only the carrier. The already constructed Team
             //members remain held; no additional UnInit/kill is invented.
@@ -1104,11 +1115,11 @@ impl Simulation {
             for _ in 0..entry.count.min(REINFORCEMENT_ENTRY_LIMIT) {
                 // CreateMembers65DE36 calls the retained TaskForce Type's
                 // CreateObject virtual, shared with the existing typed ctor.
-                let member = self.with_object_placement_scope(|sim| {
-                    sim.construct_resolved_object_limbo_at_height(
-                        object, owner, 0, 0, 0, 0, rules, effects,
-                    )
-                });
+                let placement_bracket = self.object_placement_scope.open();
+                let member = self.construct_resolved_object_limbo_at_height(
+                    object, owner, 0, 0, 0, 0, rules, effects,
+                );
+                self.object_placement_scope.close(placement_bracket);
                 let Some(member) = member else {
                     continue;
                 };
@@ -1134,9 +1145,9 @@ impl Simulation {
                     3 => entity.veterancy.set_elite(),
                     _ => {}
                 }
-                self.with_object_placement_scope(|sim| {
-                    sim.team_add_member(team, member, false, rules, effects)
-                });
+                let bracket = self.object_placement_scope.open();
+                self.team_add_member(team, member, false, rules, effects);
+                self.object_placement_scope.close(bracket);
                 //65DEE4 explicitly initiates each new member, even when it
                 //was not the first one AddMember prepended.
                 if let Some(link) = self
@@ -1338,13 +1349,14 @@ impl Simulation {
                 //CanEnter and the final refusal's scalarF8 still observe it;
                 //a retry decrements before restarting. Unit's destructor
                 //uses this same byte to retain cargo on that refusal path.
-                let (placed, next) = self.with_object_placement_scope(|sim| {
+                let bracket = self.object_placement_scope.open();
+                let (placed, next) = 'placement: {
                     let placed = if all_tunnel {
-                        sim.place_tunnel_reinforcement(
+                        self.place_tunnel_reinforcement(
                             member, cell, target, coord, facing, rules, registry, effects,
                         )
                     } else {
-                        sim.reveal_constructed_object_at_coord_with_overlay_context(
+                        self.reveal_constructed_object_at_coord_with_overlay_context(
                             member,
                             coord,
                             facing,
@@ -1358,23 +1370,23 @@ impl Simulation {
                     if placed {
                         if !aircraft {
                             team_member_queue_mission(
-                                &sim.substrate.occupancy,
-                                &mut sim.substrate.entities,
-                                &sim.interner,
-                                &sim.houses,
-                                sim.map.resolved_terrain.as_ref(),
-                                sim.session.binary_frame(),
+                                &self.substrate.occupancy,
+                                &mut self.substrate.entities,
+                                &self.interner,
+                                &self.houses,
+                                self.map.resolved_terrain.as_ref(),
+                                self.session.binary_frame(),
                                 member,
                                 MissionType::Guard,
                                 rules,
                             );
                             // TeamTypeClass::Place_Reinforcement_Members at 0x0065E46B
                             // commences Guard immediately, even at a War Factory exit.
-                            let _ = sim
+                            let _ = self
                                 .substrate
-                                .mission_commence_exact(member, sim.session.binary_frame());
+                                .mission_commence_exact(member, self.session.binary_frame());
                         }
-                        return (true, None);
+                        break 'placement (true, None);
                     }
                     let next = crate::util::direction::DIRECTION_DELTAS
                         .iter()
@@ -1385,29 +1397,29 @@ impl Simulation {
                                 cell.1.wrapping_add(dy as i16),
                             );
                             if map_cell_in_bounds(
-                                sim.playfield_bounds(),
-                                sim.playfield_size_height(),
+                                self.playfield_bounds(),
+                                self.playfield_size_height(),
                                 candidate,
                             ) {
                                 return None;
                             }
                             (mover_can_enter(
-                                sim.playfield_bounds(),
-                                sim.object_placement_scope_depth(),
-                                &sim.substrate.occupancy,
-                                &sim.substrate.raw_cell_occupation,
-                                &sim.substrate.entities,
-                                &sim.interner,
-                                &sim.terrain_objects,
-                                &sim.session,
-                                &sim.debug_tools,
-                                &sim.fog,
-                                &sim.house_alliances,
-                                &sim.team_script_vm,
-                                &sim.houses,
-                                sim.map.resolved_terrain.as_ref(),
-                                sim.map.overlay_grid.as_ref(),
-                                &sim.ares_firestorm,
+                                self.playfield_bounds(),
+                                self.object_placement_scope_depth(),
+                                &self.substrate.occupancy,
+                                &self.substrate.raw_cell_occupation,
+                                &self.substrate.entities,
+                                &self.interner,
+                                &self.terrain_objects,
+                                &self.session,
+                                &self.debug_tools,
+                                &self.fog,
+                                &self.house_alliances,
+                                &self.team_script_vm,
+                                &self.houses,
+                                self.map.resolved_terrain.as_ref(),
+                                self.map.overlay_grid.as_ref(),
+                                &self.ares_firestorm,
                                 member,
                                 candidate,
                                 InfantryEntryArgs {
@@ -1425,14 +1437,15 @@ impl Simulation {
                     if next.is_none() {
                         #[cfg(any(test, feature = "dev-overlays"))]
                         trace_placement_refused(
-                            &mut sim.trigger_runtime,
-                            sim.session.binary_frame(),
+                            &mut self.trigger_runtime,
+                            self.session.binary_frame(),
                             cell,
                         );
-                        sim.discard_constructed_limbo(member, rules, effects);
+                        self.discard_constructed_limbo(member, rules, effects);
                     }
                     (false, next)
-                });
+                };
+                self.object_placement_scope.close(bracket);
                 if placed {
                     // Wasm module `Birth` (RFC 0001 appendix 4.3), after
                     // 65E010 placed the member (outside the A8E7AC scope).
