@@ -2844,6 +2844,225 @@ mod tests {
             fairness: None,
         }
     }
+
+    fn complete_process_preview(
+        retention: &mut RandomMapGenerationRetention,
+        resident: Option<&mut crate::sim::world::Simulation>,
+        seed: u16,
+    ) -> crate::sim::rng::SimRngLogicalState {
+        let mut rng = crate::map::rmg::RmgRng::new(seed);
+        for _ in 0..353 {
+            let _ = rng.next_u32();
+        }
+        let expected =
+            crate::sim::rng::SimRng::from_mapgen_continuation(rng.clone().into_continuation())
+                .logical_state();
+        let run = crate::map::rmg::GeneratedMapRun::from_parts_for_test(
+            generated_preview(i32::from(seed), 10),
+            rng.into_continuation(),
+        );
+        let options = crate::map::rmg::RmgOptions {
+            seed: i32::from(seed),
+            ..Default::default()
+        };
+        let mut modal =
+            crate::ui::skirmish_shell::RandomMapSetupModalState::open(options, None, false);
+        modal.begin_generate();
+        let mut runtime =
+            crate::app::frontend::skirmish_session::MultiplayerShellRuntime::initialize(
+                0x52FC_594C,
+                &mut crate::app::process_assets::ProcessAssets::new(
+                    crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
+                    false,
+                ),
+                None,
+                None,
+                None,
+                crate::app::frontend::skirmish_session::skirmish_global_defaults(
+                    &crate::ui::skirmish_shell::SkirmishShellState::default(),
+                ),
+            );
+        assert!(!finish_random_map_generation_owners(
+            resident,
+            &mut runtime,
+            retention,
+            &mut modal,
+            run,
+            None,
+            false,
+        ));
+        assert_eq!(
+            retention
+                .candidate()
+                .expect("completed preview retained")
+                .start_waypoints,
+            [(0, 10, 20)],
+        );
+        expected
+    }
+
+    #[test]
+    fn completed_preview_publishes_only_mapgen_to_resident_simulation() {
+        let mut simulation = crate::sim::world::Simulation::from_descriptor(
+            &crate::sim::scenario_session::ScenarioDescriptor {
+                seed: 0x52FC_1000,
+                ..Default::default()
+            },
+        );
+        let before = simulation.rng_state();
+        let mut retention = RandomMapGenerationRetention::default();
+        let expected = complete_process_preview(&mut retention, Some(&mut simulation), 0xBEEF);
+        let after = simulation.rng_state();
+
+        assert_eq!(after.mapgen, expected);
+        assert_ne!(after.mapgen, before.mapgen);
+        assert_eq!(after.scenario, before.scenario);
+        assert_eq!(after.main, before.main);
+        assert!(retention.pending_process_mapgen.is_none());
+        let transported = retention
+            .snapshot_mapgen_continuation_for_fresh_load(Some(&simulation))
+            .expect("resident cursor snapshot");
+        assert_eq!(
+            crate::sim::rng::SimRng::from_mapgen_continuation(transported).logical_state(),
+            expected
+        );
+        assert_eq!(simulation.rng_state(), after, "snapshot cannot advance RNG");
+    }
+
+    #[test]
+    fn cold_completed_preview_cursor_survives_presentation_disposition() {
+        for disposition in 0..5 {
+            let mut retention = RandomMapGenerationRetention::default();
+            let expected = complete_process_preview(&mut retention, None, 0xC01D);
+            match disposition {
+                0 => retention.begin_generation(),
+                1 => retention.cancel_setup(),
+                2 => {
+                    retention.accept_setup(RANDMAP_SED);
+                    let _ = retention.take_acceptance_for_loading(Some(RANDMAP_SED));
+                }
+                3 => {
+                    retention.accept_setup(RANDMAP_SED);
+                    retention.select_map("OTHER.MAP");
+                }
+                4 => retention.destroy_map_storage(),
+                _ => unreachable!(),
+            }
+            let transported = retention
+                .snapshot_mapgen_continuation_for_fresh_load(None)
+                .expect("completed cold process cursor survives preview disposition");
+            assert_eq!(
+                crate::sim::rng::SimRng::from_mapgen_continuation(transported).logical_state(),
+                expected,
+                "disposition {disposition}"
+            );
+            let second_snapshot = retention
+                .snapshot_mapgen_continuation_for_fresh_load(None)
+                .expect("an inactive attempt cannot retire the process cursor");
+            assert_eq!(
+                crate::sim::rng::SimRng::from_mapgen_continuation(second_snapshot).logical_state(),
+                expected
+            );
+            retention.discard_pending_mapgen_on_simulation_install();
+            assert!(
+                retention
+                    .snapshot_mapgen_continuation_for_fresh_load(None)
+                    .is_none()
+            );
+        }
+
+        let mut retention = RandomMapGenerationRetention::default();
+        let first = complete_process_preview(&mut retention, None, 0xC01D);
+        retention.begin_generation();
+        let second = complete_process_preview(&mut retention, None, 0xC02D);
+        assert_ne!(first, second);
+        let transported = retention
+            .snapshot_mapgen_continuation_for_fresh_load(None)
+            .expect("latest completed run wins");
+        assert_eq!(
+            crate::sim::rng::SimRng::from_mapgen_continuation(transported).logical_state(),
+            second
+        );
+    }
+
+    #[test]
+    fn cold_mapgen_survives_failed_staging_and_retires_only_on_successful_install() {
+        let mut retention = RandomMapGenerationRetention::default();
+        let first = complete_process_preview(&mut retention, None, 0xC01D);
+        let descriptor = crate::sim::scenario_session::ScenarioDescriptor {
+            seed: 123,
+            ..Default::default()
+        };
+        let stage_attempt = |retention: &RandomMapGenerationRetention| {
+            let mut bootstrap = crate::sim::scenario_bootstrap::ScenarioBootstrapRng::new(123);
+            bootstrap.install_process_mapgen_continuation(
+                retention
+                    .snapshot_mapgen_continuation_for_fresh_load(None)
+                    .expect("retained process receipt"),
+            );
+            bootstrap.into_simulation(&descriptor)
+        };
+
+        let failed_staging = stage_attempt(&retention);
+        assert_eq!(failed_staging.rng_state().mapgen, first);
+        // Loading cancellation, request replacement and any later authored
+        // loader error discard inactive staging. None retires this owner.
+        drop(failed_staging);
+        retention.cancel_setup();
+        retention.select_map("all01umd.map");
+        let retry = stage_attempt(&retention);
+        assert_eq!(retry.rng_state().mapgen, first);
+        drop(retry);
+
+        // Launch-time .SED generation publishes through the same seam before
+        // fallible admission. Its newer native cursor survives another error.
+        let second = complete_process_preview(&mut retention, None, 0xC02D);
+        assert_ne!(first, second);
+        let failed_regenerated_load = stage_attempt(&retention);
+        assert_eq!(failed_regenerated_load.rng_state().mapgen, second);
+        drop(failed_regenerated_load);
+        let installed = stage_attempt(&retention);
+        retention.discard_pending_mapgen_on_simulation_install();
+        assert!(
+            retention
+                .snapshot_mapgen_continuation_for_fresh_load(None)
+                .is_none()
+        );
+        let live_snapshot = retention
+            .snapshot_mapgen_continuation_for_fresh_load(Some(&installed))
+            .expect("success leaves the resident Simulation authoritative");
+        assert_eq!(
+            crate::sim::rng::SimRng::from_mapgen_continuation(live_snapshot).logical_state(),
+            second
+        );
+    }
+
+    #[test]
+    fn resident_and_unconsumed_cold_mapgen_are_rejected_before_mutation() {
+        let mut retention = RandomMapGenerationRetention::default();
+        let cold = complete_process_preview(&mut retention, None, 0xC01D);
+        let mut simulation = crate::sim::world::Simulation::from_descriptor(
+            &crate::sim::scenario_session::ScenarioDescriptor::default(),
+        );
+        let before = simulation.rng_state();
+        let completion = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            complete_process_preview(&mut retention, Some(&mut simulation), 0xBEEF)
+        }));
+        assert!(completion.is_err());
+        assert_eq!(simulation.rng_state(), before);
+
+        let load = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            retention.snapshot_mapgen_continuation_for_fresh_load(Some(&simulation))
+        }));
+        assert!(load.is_err());
+        let transported = retention
+            .snapshot_mapgen_continuation_for_fresh_load(None)
+            .expect("rejected duplicate owner cannot drop cold transport");
+        assert_eq!(
+            crate::sim::rng::SimRng::from_mapgen_continuation(transported).logical_state(),
+            cold
+        );
+    }
 }
 
 #[cfg(all(test, tests_app))]

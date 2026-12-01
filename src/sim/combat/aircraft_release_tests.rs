@@ -358,6 +358,82 @@ fn a_strafers_bomb_leaves_at_its_weapon_speed_toward_the_target() {
     );
 }
 
+/// `0x00415EEE..0x00415F05`: an aircraft carrying a passenger drops it
+/// (`Drop_Payload`) where it would fire, and its strike carries on as after
+/// a shot. VERA used to hold such an aircraft in state 4 with no shot.
+#[test]
+fn an_aircraft_carrying_a_passenger_drops_it_instead_of_firing() {
+    let (mut sim, rules) = fixture(&serde_json::json!({"burst": 1, "passenger": true}));
+    let result = dispatch(&mut sim, &rules);
+    assert!(result.is_empty(), "no shot");
+    assert!(sim.projectiles.is_empty(), "no bullet");
+    let aircraft = sim.substrate.entities.get(1).unwrap();
+    assert!(aircraft.passenger_role().cargo().unwrap().is_empty());
+    assert_eq!(crate::sim::aircraft::attack_state(aircraft), Some(5));
+    let dropped = sim.substrate.entities.get(2).unwrap();
+    assert!(!dropped.passenger_role().is_inside_transport(), "dropped");
+}
+
+/// `0x00418506`: state 4 reads Ammo again after the release, so a fighter
+/// whose last Ammo went with its passenger (Drop_Payload spends one) leaves
+/// for state 10 instead of coming round again.
+#[test]
+fn a_fighter_that_drops_its_last_ammo_with_a_passenger_leaves() {
+    let (mut sim, rules) = fixture(&serde_json::json!({
+        "burst": 1,
+        "passenger": true,
+        "fighter": true,
+        "ammo": 1,
+    }));
+    dispatch(&mut sim, &rules);
+    let aircraft = sim.substrate.entities.get(1).unwrap();
+    assert!(
+        aircraft.passenger_role().cargo().unwrap().is_empty(),
+        "dropped"
+    );
+    assert_eq!(aircraft.ammo().unwrap().current(), 0);
+    assert_eq!(crate::sim::aircraft::attack_state(aircraft), Some(10));
+}
+
+/// `0x0041631F..0x00416595`: a shot by a human player's aircraft flying at
+/// 1500 leptons over shrouded flat ground. IsShrouded (`0x00586360`) asks
+/// the Cell its height raises the Location onto, 7 cells up the map, and
+/// RevealArea maps `AttackingAircraftSightRange=` cells around that raised
+/// centre on that player's map, not around the ground under the aircraft.
+/// A computer's shot maps nothing.
+#[test]
+fn a_human_aircraft_shooting_over_shroud_maps_the_cells_around_it() {
+    for human in [false, true] {
+        let (mut sim, mut rules) = fixture(&serde_json::json!({"burst": 1}));
+        rules.general.attacking_aircraft_sight_range = 2;
+        *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+            64,
+            64,
+            crate::map::resolved_terrain::test_flat_cell,
+        ));
+        sim.fog.set_width_for_test(64);
+        sim.fog.set_height_for_test(64);
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .position
+            .set_exact_z_leptons_for_test(Some(1500));
+        let americans = sim.interner.intern("Americans");
+        sim.houses
+            .register(crate::sim::house_state::HouseState::new(
+                americans, 0, None, human, 0, 10,
+            ));
+        let result = dispatch(&mut sim, &rules);
+        assert_eq!(result.len(), 1, "one shot");
+        let mapped = |rx, ry| sim.fog.is_ground_unshrouded(americans, rx, ry);
+        assert_eq!(mapped(3, 3), human, "the raised centre, human {human}");
+        assert_eq!(mapped(5, 3), human, "radius 2, human {human}");
+        assert!(!mapped(6, 3), "radius 2, human {human}");
+        assert!(!mapped(10, 10), "not the ground under it, human {human}");
+    }
+}
+
 /// `0x0041659E..0x004165AC`: a missile on the kamikaze tracker (`+0x6CA`,
 /// set by its Push) that fires is removed (UnInit) after the shot.
 #[test]
@@ -375,4 +451,47 @@ fn a_kamikaze_missile_is_removed_after_its_shot() {
     let missile = sim.substrate.entities.get(1).unwrap();
     assert!(!missile.lifecycle.object_alive(), "UnInit");
     assert!(sim.substrate.pending_delete.contains_object(&1));
+}
+
+/// Mission_Attack's strike: after the state-4 burst, Scatter_Objects on the
+/// target's cell (Map[Target vt+0x48]) from the aircraft's Location, forced
+/// and not no-kidding. A computer tank on the struck cell, north of the
+/// aircraft, heads further north with a queued Move.
+#[test]
+fn an_aircraft_strike_scatters_the_target_cell_away_from_the_aircraft() {
+    use crate::sim::mission::{MissionId, MissionType};
+    let (mut sim, rules) = fixture(&serde_json::json!({
+        "burst": 1,
+        "extra_ini": "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=200\nSpeed=6\n\
+                      SpeedType=Track\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
+    }));
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    let russians = sim.interner.intern("Russians");
+    let mut house = crate::sim::house_state::HouseState::new(russians, 0, None, false, 0, 10);
+    house.set_current_iq_for_test(5);
+    sim.houses.register(house);
+    let tank = sim
+        .spawn_object("MTNK", "Russians", 10, 9, 0, &rules)
+        .unwrap();
+    sim.substrate
+        .entities
+        .get_mut(tank)
+        .unwrap()
+        .mission
+        .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
+    let result = dispatch(&mut sim, &rules);
+    assert_eq!(result.len(), 1, "one shot");
+    let tank = sim.substrate.entities.get(tank).unwrap();
+    assert!(
+        matches!(
+            tank.navigation.nav_com(),
+            Some(crate::sim::components::NavTargetRef::Cell { ry: 8, .. })
+        ),
+        "{:?}",
+        tank.navigation.nav_com()
+    );
+    assert_eq!(
+        tank.mission.queued(),
+        MissionId::from_known(MissionType::Move)
+    );
 }

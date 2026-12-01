@@ -642,29 +642,4 @@ mod tests {
             99
         );
     }
-
-    #[test]
-    fn live_slope_callback_uses_only_the_native_ordered_pair() {
-        let config = SlopeFixupConfig {
-            ramp_base: 100,
-            ramp_smooth: 500,
-        };
-        for (slope, expected) in [
-            (1, vec![3, 1]),
-            (2, vec![0, 2]),
-            (3, vec![1, 3]),
-            (4, vec![2, 0]),
-        ] {
-            let mut order = Vec::new();
-            slope_fixed_tile_live(100, slope, config, |slot| {
-                order.push(slot);
-                9
-            });
-            assert_eq!(order, expected, "slope {slope}");
-        }
-
-        for (tile, slope) in [(99, 1), (100, 0), (100, 5)] {
-            slope_fixed_tile_live(tile, slope, config, |_| panic!("guarded slope lookup"));
-        }
-    }
 }

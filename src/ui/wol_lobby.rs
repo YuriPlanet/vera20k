@@ -1474,6 +1474,18 @@ impl WolLobbyState {
 mod tests {
     use super::*;
 
+    fn corpus() -> serde_json::Value {
+        serde_json::from_str(crate::test_fixture::text(
+            "tools/storage_oracle/wol_shell.json",
+        ))
+        .unwrap()
+    }
+
+    fn rect(value: &serde_json::Value) -> RectPx {
+        let a: Vec<i32> = serde_json::from_value(value.clone()).unwrap();
+        RectPx::new(a[0], a[1], a[2], a[3])
+    }
+
     /// The child the pointer at `(x, y)` is over, on `layout`.
     fn control_at(
         lobby: &mut WolLobbyState,
@@ -1484,6 +1496,46 @@ mod tests {
         lobby.sync(layout);
         lobby.pointer(x, y, None);
         lobby.hovered()
+    }
+
+    #[test]
+    fn layout_and_help_follow_the_executed_0x113_table() {
+        let corpus = corpus();
+        let mut checked = 0;
+        for (size, case) in corpus["layouts"]["0x113"]["sizes"].as_object().unwrap() {
+            let (width, height) = size.split_once('x').unwrap();
+            let layout = WolLobbyLayout::new(
+                width.parse().unwrap(),
+                height.parse().unwrap(),
+                crate::ui::shell::geom::RETAIL_SCALE,
+                &PAGE,
+            );
+            for (key, child) in case["controls"].as_object().unwrap() {
+                let mut native = rect(&child["rect"]);
+                let actual = match key.as_str() {
+                    "0xFFFF" => layout.control_rect(LABELS[0].0).unwrap(),
+                    "0xFFFF#1" => layout.control_rect(LABELS[1].0).unwrap(),
+                    "0x694" => layout.page.title,
+                    "0x695" => layout.page.status_help,
+                    _ => {
+                        let id = u16::from_str_radix(&key[2..], 16).unwrap();
+                        if id == CHAT {
+                            native =
+                                RectPx::new(native.x + 1, native.y + 1, native.w - 2, native.h - 2);
+                        }
+                        layout.control_rect(id).unwrap_or_else(|| panic!("{key}"))
+                    }
+                };
+                assert_eq!(actual, native, "{size} {key}");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 90);
+        for (key, help) in corpus["help"]["0x113"].as_object().unwrap() {
+            let id = u16::from_str_radix(&key[2..], 16).unwrap();
+            // The lists' null help is answered through 0x4E9 instead.
+            assert_eq!(tooltip_key(id, &PAGE), help.as_str(), "{key}");
+        }
     }
 
     #[test]

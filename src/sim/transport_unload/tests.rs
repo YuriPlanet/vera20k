@@ -272,6 +272,34 @@ impl Fixture {
         let e = self.sim.substrate.entities.get(id).expect("entity");
         (e.position.rx(), e.position.ry())
     }
+
+    fn run_until_revealed_with_missions(
+        &mut self,
+        ids: &[u64],
+        max_ticks: usize,
+    ) -> Vec<(u64, u32, MissionId)> {
+        let mut order = Vec::new();
+        for _ in 0..max_ticks {
+            self.tick();
+            for &id in ids {
+                if self.revealed(id) && !order.iter().any(|(seen, _, _)| *seen == id) {
+                    let mission = self
+                        .sim
+                        .substrate
+                        .entities
+                        .get(id)
+                        .expect("passenger")
+                        .mission
+                        .effective();
+                    order.push((id, self.frame(), mission));
+                }
+            }
+            if order.len() == ids.len() {
+                break;
+            }
+        }
+        order
+    }
 }
 
 /// Techno6F6ED2 and Foot4D72F4 are required inside the admitted Unlimbo,
@@ -475,6 +503,43 @@ fn vehicle_unload_republishes_threat_and_foot_coefficient_before_movement() {
         ),
         (native_coefficient, Some(7), native_slots),
         "admitted departure must publish Foot+530, cached threat and all nine House slots before movement"
+    );
+}
+
+/// The water-to-land pre-move pushes no height gate (`0x0073D782`): a bank
+/// two levels above the water still answers Find_Nearby_Passable_Cell, so the
+/// landing craft is sent to it instead of waiting on the water.
+#[test]
+fn hover_transport_on_water_is_sent_to_a_raised_bank() {
+    let mut fx = Fixture::new(|rx, _| rx < 25);
+    let terrain = fx.sim.map.resolved_terrain.as_mut().unwrap();
+    for y in 0..MAP {
+        for x in 25..MAP {
+            terrain.cell_mut_for_test(x, y).unwrap().level = 2;
+        }
+    }
+    let lcrf = fx.spawn("LCRF", 20, 20, 0x40);
+    fx.board(lcrf, 2);
+    assert!(fx.apply(Command::UnloadPassengers { transport_id: lcrf }));
+
+    let mut sent = None;
+    for _ in 0..10 {
+        fx.tick();
+        sent = fx
+            .sim
+            .substrate
+            .entities
+            .get(lcrf)
+            .unwrap()
+            .navigation
+            .nav_com();
+        if sent.is_some() {
+            break;
+        }
+    }
+    assert!(
+        matches!(sent, Some(crate::sim::components::NavTargetRef::Cell { rx, .. }) if rx >= 25),
+        "sent to the raised bank: {sent:?}"
     );
 }
 
@@ -830,6 +895,67 @@ fn aircraft_unload_keeps_the_transporter_until_the_aircraft_goes() {
     assert_eq!(transporter(&fx), Some(shad), "a live hull's Limbo keeps it");
     fx.tick();
     assert_eq!(transporter(&fx), None, "the aircraft's removal clears it");
+}
+
+/// The vehicle passenger's Find_Nearby_Passable_Cell (`0x0073DA96..0x0073DADD`)
+/// runs the playfield anchor gate with no height gate. The passenger never
+/// entered the playfield (`+0x3D5` clear, as a reinforcement's cargo), so its
+/// `Can_Enter_Cell` does not refuse cells outside it (`0x0073F34C`), and the
+/// strict pass takes octant 5, exit (19, 21), which lies outside this playfield
+/// diamond (`y - x < 2`). Ring 0 fails and ring 1 answers. Its only in-diamond
+/// cells besides the transport's own are (19, 20) and (20, 21), raised two
+/// levels.
+#[test]
+fn vehicle_passenger_off_the_playfield_exit_lands_on_raised_in_playfield_ground() {
+    let mut fx = Fixture::new(|_, _| false);
+    fx.sim
+        .set_playfield_bounds_for_test(Some(crate::map::playfield::PlayfieldBounds {
+            base: 0,
+            off_fc: -1,
+            off_100: -100,
+            off_104: 100,
+            off_108: 200,
+        }));
+    let terrain = fx.sim.map.resolved_terrain.as_mut().unwrap();
+    for (x, y) in [(19, 20), (20, 21)] {
+        terrain.cell_mut_for_test(x, y).unwrap().level = 2;
+    }
+    let bfrt = fx.spawn("BFRT", 20, 20, 0);
+    let bggy = fx.spawn("BGGY", 24, 24, 0);
+    assert_eq!(
+        fx.sim.techno_limbo_with_rules(bggy, &fx.rules),
+        ConcealOutcome::Concealed
+    );
+    let cargo = fx
+        .sim
+        .substrate
+        .entities
+        .get_mut(bfrt)
+        .and_then(|t| t.passenger_role_mut_for_test().cargo_mut())
+        .expect("transport cargo");
+    assert!(cargo.can_accept(1.0), "cargo accepts the vehicle");
+    cargo.board_forced_chain(&[(bggy, 1.0)]);
+    fx.sim
+        .substrate
+        .entities
+        .get_mut(bggy)
+        .expect("passenger")
+        .set_passenger_role_for_test(PassengerRole::inside_for_test(bfrt, true));
+    fx.sim
+        .substrate
+        .entities
+        .get_mut(bggy)
+        .expect("passenger")
+        .set_in_playfield(false);
+    assert!(fx.apply(Command::UnloadPassengers { transport_id: bfrt }));
+
+    let order = fx.run_until_revealed_with_missions(&[bggy], 200);
+    assert_eq!(order.len(), 1, "the vehicle left: {order:?}");
+    let cell = fx.cell(bggy);
+    assert!(
+        [(19, 20), (20, 21)].contains(&cell),
+        "placed on raised in-playfield ground, not the exit: {cell:?}"
+    );
 }
 
 /// Original 73D630/736990 controls: state 1 reads Unit+6AF, independently

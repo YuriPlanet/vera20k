@@ -3713,6 +3713,13 @@ mod tests {
         assert!(widened_strip("Player", "Player", true, false));
     }
 
+    #[test]
+    fn passive_houses_have_no_automatic_widened_strips() {
+        assert!(!widened_strip("Neutral", "Player", true, true));
+        assert!(!widened_strip("Special", "Player", true, true));
+        assert!(widened_strip("Enemy", "Player", true, false));
+    }
+
     /// The clause the old damage gate broke: an unselected, unhovered object
     /// draws no health bar at all, whatever its health is. The overlay pass
     /// reaches the health-bar slot only through the selected and hover arms.

@@ -1755,6 +1755,17 @@ mod tests {
         visit
     }
 
+    fn servers(count: usize, selected: usize) -> WolServerList {
+        WolServerList {
+            servers: (0..count)
+                .map(|index| WolServer {
+                    name: format!("irc:Server{index}"),
+                })
+                .collect(),
+            selected,
+        }
+    }
+
     #[test]
     fn native_login_saves_the_connected_server() {
         use crate::app::persistence::wol_profile::WOLINFO_INI;
@@ -1811,11 +1822,93 @@ mod tests {
         assert!(visit.requests.is_empty());
     }
 
+    #[test]
+    fn server_list_needs_both_events_in_either_order() {
+        let mut visit = visit();
+        assert!(!visit.api);
+        assert_eq!(
+            visit.reduce(WolServiceEvent::Api(WolApiStatus::Available)),
+            WolStep::Wait("TXT_FETCHING_SERVLIST")
+        );
+        // [0xAC116C] stays set for the rest of the visit (0x0077E110's gate).
+        assert!(visit.api);
+        assert_eq!(
+            visit.take_service_requests(),
+            [
+                WolServiceRequest::ListCredentials,
+                WolServiceRequest::FetchServers { flags: 0x2900 }
+            ]
+        );
+        assert_eq!(
+            visit.reduce(WolServiceEvent::ServerList(Ok(servers(3, 2)))),
+            WolStep::Stay
+        );
+        // Other statuses are ignored.
+        assert_eq!(
+            visit.reduce(WolServiceEvent::NetStatus(0x8004_0066)),
+            WolStep::Stay
+        );
+        assert_eq!(
+            visit.reduce(WolServiceEvent::NetStatus(SERVER_STATUS_READY)),
+            WolStep::ServersReady
+        );
+        assert_eq!(visit.dialog_server("").unwrap().name, "irc:Server2");
+
+        let mut visit = visit_waiting_servers();
+        assert_eq!(
+            visit.reduce(WolServiceEvent::NetStatus(SERVER_STATUS_READY)),
+            WolStep::Stay
+        );
+        assert_eq!(
+            visit.reduce(WolServiceEvent::ServerList(Ok(servers(2, 0)))),
+            WolStep::ServersReady
+        );
+        // Record 0 is never the connect target (0x007875ED): the dialog path
+        // fails rather than falling back.
+        assert_eq!(visit.dialog_server(""), None);
+    }
+
     fn visit_waiting_servers() -> WolVisit {
         let mut visit = visit();
         visit.reduce(WolServiceEvent::Api(WolApiStatus::Available));
         visit.take_service_requests();
         visit
+    }
+
+    #[test]
+    fn server_list_failures_leave_wol() {
+        let mut visit = visit_waiting_servers();
+        assert_eq!(
+            visit.reduce(WolServiceEvent::ServerList(Err(()))),
+            WolStep::Leave(-2)
+        );
+        let mut visit = visit_waiting_servers();
+        assert_eq!(
+            visit.reduce(WolServiceEvent::NetStatus(0x8004_0068)),
+            WolStep::Message {
+                key: "TXT_CANT_CONNECT",
+                yes_no: false,
+                then: WolBoxThen::Leave(-2)
+            }
+        );
+        let mut visit = visit_waiting_servers();
+        assert_eq!(visit.disconnect(), WolStep::Leave(-2));
+        assert!(visit.take_service_requests().is_empty());
+        // A late list after the cancel is stale.
+        assert_eq!(
+            visit.reduce(WolServiceEvent::ServerList(Ok(servers(2, 1)))),
+            WolStep::Stay
+        );
+    }
+
+    #[test]
+    fn a_single_record_list_cannot_connect() {
+        let mut visit = visit_waiting_servers();
+        visit.reduce(WolServiceEvent::ServerList(Ok(servers(1, 0))));
+        visit.reduce(WolServiceEvent::NetStatus(SERVER_STATUS_READY));
+        assert_eq!(visit.dialog_server(""), None);
+        // [0xB77AD0] is empty after 0x00780110: no box, the welcome again.
+        assert_eq!(visit.failed_login_box(), WolStep::Welcome);
     }
 
     #[test]
@@ -1866,6 +1959,78 @@ mod tests {
         assert_eq!(
             visit.reduce(WolServiceEvent::Login(Err(0x8004_0065))),
             WolStep::Stay
+        );
+    }
+
+    #[test]
+    fn the_dialog_path_prefers_the_persona_server_then_falls_back() {
+        let mut visit = visit_waiting_servers();
+        visit.reduce(WolServiceEvent::ServerList(Ok(servers(4, 2))));
+        visit.reduce(WolServiceEvent::NetStatus(SERVER_STATUS_READY));
+        // The persona's server matches the text after the first ':'.
+        assert_eq!(visit.dialog_server("Server3").unwrap().name, "irc:Server3");
+        assert_eq!(visit.selected_server, 3);
+        // Record 0 is never matched; an unlisted name keeps [0xB76468].
+        assert_eq!(visit.dialog_server("Server0").unwrap().name, "irc:Server3");
+        // An index past the list becomes -1, which falls back to record 1.
+        visit.selected_server = 9;
+        assert_eq!(visit.dialog_server("").unwrap().name, "irc:Server1");
+        assert_eq!(visit.selected_server, 1);
+    }
+
+    #[test]
+    fn the_silent_path_skips_an_unlisted_persona_server() {
+        let mut visit = visit_waiting_servers();
+        visit.reduce(WolServiceEvent::ServerList(Ok(servers(3, 1))));
+        visit.reduce(WolServiceEvent::NetStatus(SERVER_STATUS_READY));
+        assert_eq!(visit.auto_login_server(""), 1);
+        assert_eq!(visit.auto_login_server("Server2"), 2);
+        assert_eq!(visit.auto_login_server("Nowhere"), -1);
+        // Quick Match and Quick Co-op keep [0xB76468] instead.
+        visit.mode = Some(WolMode::QuickMatch);
+        assert_eq!(visit.auto_login_server("Nowhere"), 1);
+        assert_eq!(visit.auto_login_server("Server2"), 2);
+        let display = WolServer {
+            name: "irc:USA East:6667".into(),
+        };
+        assert_eq!(display.display_name(), Some("USA East:6667"));
+        assert_eq!(display.persona_server(), "USA East:6667");
+        let bare = WolServer {
+            name: "Bare".into(),
+        };
+        assert_eq!((bare.display_name(), bare.persona_server()), (None, "Bare"));
+    }
+
+    #[test]
+    fn a_failed_silent_connect_goes_on_to_the_login_dialog() {
+        let mut visit = visit_waiting_servers();
+        visit.flow = Some(LoginFlow {
+            auto: true,
+            server: WolServer {
+                name: "irc:Server1".into(),
+            },
+            remember_locale: 0,
+            persona: None,
+        });
+        visit.awaiting = Awaiting::Connect {
+            deadline: Instant::now() + WAIT_LIMIT,
+        };
+        assert_eq!(
+            visit.reduce(WolServiceEvent::Login(Err(0x8004_0065))),
+            WolStep::AutoLoginFailed
+        );
+        assert!(visit.flow.is_none());
+        // The dialog path shows the box and returns to the welcome.
+        visit.awaiting = Awaiting::Connect {
+            deadline: Instant::now() + WAIT_LIMIT,
+        };
+        assert_eq!(
+            visit.reduce(WolServiceEvent::Login(Err(0x8004_0065))),
+            WolStep::Message {
+                key: "TXT_BADPASS",
+                yes_no: false,
+                then: WolBoxThen::Welcome
+            }
         );
     }
 

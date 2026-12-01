@@ -257,6 +257,36 @@ fn unarmed_plain_infantryman_returns_before_the_foot_scan() {
     );
 }
 
+#[test]
+fn an_armed_scanner_keeps_its_pick() {
+    let (mut sim, rules, registry) = unarmed_scene();
+    let gunman = sim
+        .spawn_object("GUNMAN", "Americans", 15, 15, 0, &rules)
+        .unwrap();
+    let car = sim
+        .spawn_object("SCOUTCAR", "Russians", 17, 15, 0, &rules)
+        .unwrap();
+    let actor = sim.substrate.entities.get(gunman).unwrap();
+    let object = rules.object("GUNMAN").unwrap();
+    assert!(is_armed(
+        actor,
+        object,
+        &sim.substrate.entities,
+        &rules,
+        &sim.interner
+    ));
+    assert_eq!(
+        pick(
+            &mut sim,
+            &rules,
+            &registry,
+            gunman,
+            super::super::ScanMission::Hunt
+        ),
+        Some(car)
+    );
+}
+
 /// The base fixture's ENGINEER carries no weapon, unlike retail's DefuseKit
 /// engineer. A computer `Engineer=` answers House+0x54E0's building before
 /// the unarmed test turns it away (`0x0051E16E..0x0051E216`): the early
@@ -356,5 +386,85 @@ fn unarmed_engineer_scans_holds_nothing_and_clears_the_latch() {
             .unwrap()
             .foot_retarget_after_stop(),
         "the implied-infiltrate scan entered Foot; its empty result cleared +0x688"
+    );
+}
+
+/// The `#1477` remainder: an unarmed computer `Engineer=` with a
+/// `GuardRange=` takes a critically damaged own-house building through the
+/// null-weapon ladder — verses skipped (`0x006F7D1B`), the mask's `0x200`
+/// taking a `Capturable=` building (`0x006F8551..0x006F8589`), the allied
+/// engineer arm `0x006F860C..0x006F8667` admitting it, the zero range never
+/// asked because the mask-2 radius `Threat_Range` is positive. Retail
+/// engineers carry DefuseKit and reach the same arm armed (`engineer_tests`).
+#[test]
+fn unarmed_engineer_takes_a_damaged_own_building_in_guard_range() {
+    let (mut sim, rules, registry) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+        "[ENGINEER]\nGuardRange=5\n[CABHUT]\nCapturable=yes\nCost=800\n",
+    );
+    let owner = sim.intern("Americans");
+    sim.houses
+        .get_or_register_for_test(owner, || HouseState::new(owner, 0, None, false, 0, 10));
+    let building = sim
+        .spawn_object("CABHUT", "Americans", 17, 15, 0, &rules)
+        .unwrap();
+    let engineer = sim
+        .spawn_object("ENGINEER", "Americans", 14, 15, 0, &rules)
+        .unwrap();
+    sim.substrate
+        .entities
+        .get_mut(building)
+        .unwrap()
+        .health
+        .set_for_test(1);
+    assert_eq!(
+        pick(
+            &mut sim,
+            &rules,
+            &registry,
+            engineer,
+            super::super::ScanMission::AreaGuard
+        ),
+        Some(building)
+    );
+}
+
+/// House+0x54E0's arm is the computer's (`0x0051E16E` reads
+/// IsControlledByHuman): a human-owned engineer never takes it. It scans —
+/// the implied infiltrate flag keeps the unarmed break away — but without the
+/// computer's `0x200` its flags word holds no class bit, so the walk holds
+/// nothing. The Area Guard *mission's* CanAcquireTarget
+/// (`0x004D6ED9` → `0x007091D0`) refuses the human engineer earlier still —
+/// a separate admission owner with its own tests.
+#[test]
+fn human_engineer_scans_nothing_even_with_a_lost_building() {
+    let (mut sim, rules, registry) = crate::sim::world::entry_test_fixture::fixture();
+    let owner = sim.intern("Russians");
+    sim.houses
+        .get_or_register_for_test(owner, || HouseState::new(owner, 1, None, true, 0, 10));
+    let building = sim
+        .spawn_object("CABHUT", "Russians", 17, 15, 0, &rules)
+        .unwrap();
+    let engineer = sim
+        .spawn_object("ENGINEER", "Russians", 14, 15, 0, &rules)
+        .unwrap();
+    sim.substrate
+        .entities
+        .get_mut(building)
+        .unwrap()
+        .health
+        .set_for_test(1);
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .record_lost_building(building);
+    assert_eq!(
+        pick(
+            &mut sim,
+            &rules,
+            &registry,
+            engineer,
+            super::super::ScanMission::AreaGuard
+        ),
+        None
     );
 }

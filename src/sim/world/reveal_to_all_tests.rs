@@ -7,6 +7,7 @@ use crate::sim::house_diplomacy::make_enemy;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
+use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::sim_frame_upkeep::refresh_fog;
 use crate::sim::world::sim_map_services::install_playfield_from_map_header;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
@@ -106,6 +107,109 @@ fn counter(sim: &Simulation, viewer: InternedId, (x, y): (u16, u16)) -> i32 {
     sim.fog.by_owner()[&viewer].shroud_knowledge_raw()
         [usize::from(y) * usize::from(sim.fog.width()) + usize::from(x)]
     .counter()
+}
+
+#[test]
+fn a_computer_houses_opening_shows_the_current_house_its_sight_until_it_dies() {
+    let Some((rules, mut sim, americans)) = world() else {
+        return;
+    };
+    let id = sim
+        .spawn_object("NAIRON", "Russians", SITE.0, SITE.1, 0, &rules)
+        .unwrap();
+    // Its Unlimbo's DiscoveredBy(owner) opened it.
+    assert!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .building_art
+            .actually_placed()
+    );
+    assert_eq!(radar_events(&sim), [OPENED]);
+    let keys: Vec<_> = sim
+        .fog
+        .alternate_sight_admissions_for_test()
+        .keys()
+        .copied()
+        .collect();
+    assert_eq!(keys, [(id, americans)]);
+    // `Sight=4`, on flat ground with no veterancy.
+    assert_eq!(
+        sim.fog.alternate_sight_admissions_for_test()[&(id, americans)].radius,
+        4
+    );
+    let cells = alternate_cells(&sim, id, americans);
+    assert!(cells.contains(&SITE));
+    for &(x, y) in &cells {
+        assert!(sim.fog.is_cell_visible(americans, x, y), "{x},{y}");
+    }
+    assert!(!sim.fog.is_cell_revealed(americans, FAR.0, FAR.1));
+
+    // The frame pass leaves this one in place. The computer owner is no
+    // client, so its Unlimbo opened no map of its own (`0x005678E0`'s gate).
+    let russians = sim.interner.get("Russians").unwrap();
+    let config = sight_reveal_config(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.houses,
+        &rules,
+    );
+    refresh_fog(
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &config,
+        &rules,
+    );
+    assert!(!sim.fog.sight_is_latched(id, russians));
+    assert!(!sim.fog.by_owner().contains_key(&russians));
+    for &(x, y) in &cells {
+        assert!(sim.fog.is_cell_visible(americans, x, y), "{x},{y}");
+    }
+
+    // A save keeps it, and the lockstep hash covers it.
+    let loaded = GameSnapshot::load(&GameSnapshot::save(&sim, 0, 0, "reveal_to_all", 0))
+        .unwrap()
+        .sim;
+    assert_eq!(
+        loaded.fog.alternate_sight_admissions_for_test(),
+        sim.fog.alternate_sight_admissions_for_test()
+    );
+    let hash = sim.state_hash();
+    let admitted = std::mem::take(sim.fog.alternate_sight_admissions_mut_for_test());
+    assert_ne!(sim.state_hash(), hash);
+    *sim.fog.alternate_sight_admissions_mut_for_test() = admitted;
+    assert_eq!(sim.state_hash(), hash);
+
+    // DestructionEffects step 5 takes the sight back; the cells stay explored.
+    sim.building_destruction_effects(
+        &rules,
+        id,
+        false,
+        &mut Vec::new(),
+        |_, _| {},
+        &mut FrameEffects::empty(),
+    );
+    assert!(sim.fog.alternate_sight_admissions_for_test().is_empty());
+    for &(x, y) in &cells {
+        assert!(sim.fog.is_cell_revealed(americans, x, y), "{x},{y}");
+        assert!(!sim.fog.is_cell_visible(americans, x, y), "{x},{y}");
+    }
+    sim.techno_limbo_with_context(id, UninitContext::new(&rules));
+    assert!(sim.fog.alternate_sight_admissions_for_test().is_empty());
 }
 
 #[test]

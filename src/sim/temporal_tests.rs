@@ -691,6 +691,61 @@ fn native_open_topped_boundary_is_distance_3d() {
     assert_eq!(checked, 16);
 }
 
+/// The erase's two experience awards price their costs by different Houses:
+/// the Update's `Add` takes each type's Cost_Of for its own object's House
+/// (`0x0071A952`, `0x0071A968`), Record_The_Kill's takes both for the
+/// victim's House (`0x00702D61`), which also prices the kill's score.
+#[test]
+fn erase_awards_price_each_cost_by_its_house() {
+    let rules = rules_from(
+        &format!(
+            "{RULES}[Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nCostUnitsMult=.5\n[Russians]\nCostInfantryMult=.5\n"
+        ),
+        ART,
+    );
+    let mut sim = sim(9);
+    for house in sim.houses.values_mut() {
+        house.project_country_mults(&rules, &sim.interner);
+    }
+    let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
+    let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
+    chain(&mut sim, &rules, tank, &[cleg], 1);
+    let mut expected = entity(&sim, cleg).clone();
+    // (legionnaire cost, tank cost): Russian and American Houses, then both
+    // American. Ares 1004BBC0 drops the first (the Update's), and its
+    // RegisterDestruction AddExperience (1004EE30) prices the recipient by
+    // its own House, so the remaining award is again Russian and American.
+    let awards = if rules.ares_form() {
+        &[(750, 450)][..]
+    } else {
+        &[(750, 450), (1500, 450)][..]
+    };
+    assert_eq!(awards.len(), erase_awards(&rules));
+    for &(owner_cost, target_cost) in awards {
+        expected.veterancy.award_kill(
+            owner_cost,
+            target_cost,
+            true,
+            rules.general.veteran_ratio,
+            rules.general.veteran_cap,
+        );
+    }
+    sim.temporal_update_head(
+        cleg,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert!(erased(&sim, tank));
+    assert_eq!(
+        veterancy(&sim, cleg),
+        f32::from_bits(expected.veterancy.raw().bits())
+    );
+    let russians = sim.interner.get("Russians").unwrap();
+    assert_eq!(sim.houses[&russians].economy().score(), 450);
+}
+
 /// LetGo: a departing head hands the chain and its progress to the next
 /// attacker; a middle attacker unlinks; a lone head frees the target.
 #[test]
@@ -812,6 +867,110 @@ fn trigger_online_is_independent_of_temporal_and_corrupt_chain_clear_does_not_re
     sim.temporal_update_head(cleg, &rules, None, &mut effects);
     assert!(!entity(&sim, building).is_warped_out());
     assert!(!entity(&sim, building).building_online());
+}
+
+/// Issue #2231. `TemporalClass::Update`'s erase clears a bunkered target's
+/// bunker: `0x0071AA90` calls `BuildingClass::ClearBunker` (`0x00459470`)
+/// when the erased object's bunker link (`+0x2E4`) names a building, before
+/// FreeSlaves (`0x0071AA95`). A stock warp never holds an installed unit —
+/// the Temporal arm of the detonation (`0x0046946B..0x004694A5`) retargets
+/// the firer at its bunker — so the chain is admitted by fixture ([`chain`]);
+/// the erase itself is the production head update. After it the walls are
+/// down (one walls-down anim and sound), both links clear and the bunker
+/// runtime idles; without the call the UnInit safety net clears the links
+/// but leaves the walls up.
+#[test]
+fn erasing_a_bunkered_tank_clears_its_bunker() {
+    use crate::sim::docking::bunker_install::{BunkerRuntime, BunkerState};
+
+    let rules = rules();
+    let (mut sim, _grid) = arena(11, &rules);
+    let bunker = spawn(&mut sim, &rules, "NATBNK", "Americans", 10, 10);
+    let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 11, 10);
+    let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 12, 10);
+    if let Some(building) = sim.substrate.entities.get_mut(bunker) {
+        building.building.bunker_runtime = Some(BunkerRuntime::idle());
+    }
+    // Occupied walls, as UpdateBunker's install leaves them.
+    crate::sim::docking::bunker_link::install_bunker_link(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.lifecycle_outputs,
+        &mut sim.sound_events,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        bunker,
+        tank,
+        &rules,
+    );
+    crate::sim::docking::bunker_link::emit_bunker_wall_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.bunker_wall_events,
+        &mut sim.expiry_listeners,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        bunker,
+        true,
+        &rules,
+    );
+    assert_eq!(entity(&sim, bunker).bunker.occupant(), Some(tank));
+    assert_eq!(
+        entity(&sim, tank).bunker.link(),
+        crate::sim::docking::bunker_link::BunkerLink::Installed(bunker)
+    );
+    sim.sound_events.clear_for_test();
+
+    // One step of Damage 8 erases (Strength is not consulted; the chain's
+    // remaining warp is the fixture's).
+    chain(&mut sim, &rules, tank, &[cleg], 8);
+    sim.temporal_update_head(cleg, &rules, None, &mut FrameEffects::default());
+
+    assert!(erased(&sim, tank), "the bunkered tank is erased");
+    let building = entity(&sim, bunker);
+    assert_eq!(building.bunker.occupant(), None);
+    assert_eq!(
+        building
+            .building
+            .bunker_runtime
+            .map(|runtime| runtime.state()),
+        Some(BunkerState::Idle)
+    );
+    assert_eq!(
+        sim.bunker_wall_events
+            .iter()
+            .filter(|event| !event.up && event.building_id == bunker)
+            .count(),
+        1,
+        "one walls-down anim on the erase"
+    );
+    assert_eq!(
+        sim.sound_events
+            .iter()
+            .filter(|event| matches!(event, SimSoundEvent::BunkerWallsDown { .. }))
+            .count(),
+        1,
+        "ClearBunker plays the walls-down sound once"
+    );
 }
 
 /// GetFireError `0x006FC5D5`: only Temporal shots may hit a warped target.

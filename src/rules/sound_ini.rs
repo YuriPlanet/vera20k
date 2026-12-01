@@ -1439,6 +1439,26 @@ mod tests {
         assert_eq!(entry.sounds, vec!["sound1", "sound2"]);
     }
 
+    #[test]
+    fn eva_registry_preserves_physical_dialog_order_and_one_name_index() {
+        let ini = IniFile::from_str(
+            "[DialogList]\n9=FIRST\n2=SECOND\n3=first\n0=THIRD\n\
+             [FIRST]\nRussian=one\n[SECOND]\nRussian=two\n[THIRD]\nRussian=three\n",
+        );
+        let registry = EvaRegistry::from_ini(&ini);
+        assert_eq!(registry.len(), 3);
+        for (index, entry) in registry.entries.iter().enumerate() {
+            assert_eq!(registry.index_of(&entry.name), Some(index as i32));
+            assert_eq!(registry.entry(&entry.name), Some(entry));
+        }
+        assert_eq!(registry.entry_by_index(0).unwrap().name, "FIRST");
+        assert_eq!(registry.entry_by_index(1).unwrap().name, "SECOND");
+        assert_eq!(registry.entry_by_index(2).unwrap().name, "THIRD");
+        assert_eq!(registry.index_of("second"), Some(1));
+        assert!(registry.index_of(" SECOND").is_none());
+        assert!(registry.index_of("SECOND ").is_none());
+    }
+
     /// Original full Read753000 plus TAction6DD5B0/QueueVoice752480,
     /// executed against EVAMD470 by the retained oracle. This validates the
     /// production reader's ordinal, columns and admission metadata; it does

@@ -358,3 +358,19 @@ fn physical_retail_mgtk_disguise_rules_match_original_root_reader() {
     let rules = RuleSet::from_processed_rules(&processed).unwrap();
     assert_reader_state(&rules, &root["after"], "physical RULESMD.INI");
 }
+
+#[test]
+#[ignore = "slow; run when changing what it covers"]
+fn physical_retail_mgtk_disguise_rules_match_original_battle_scenario() {
+    let Some(retail) = super::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP") else {
+        return;
+    };
+    let native = corpus();
+    let scenario = native["retail"]["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["file"] == "XMP03T4.MAP")
+        .unwrap();
+    assert_reader_state(&retail.rules, &scenario["after"], "physical Battle/Anytown");
+}

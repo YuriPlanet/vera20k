@@ -646,6 +646,11 @@ impl ClientRadarEvents {
         self.last_cycle_at = Some(now);
         self.cycle_cells[index]
     }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.events.len()
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

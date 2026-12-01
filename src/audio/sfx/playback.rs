@@ -690,6 +690,17 @@ impl RingSource {
             "quarter_samples": state.quarter_samples,
         })
     }
+
+    #[cfg(test)]
+    pub(super) fn fill_capacity_for_test(&self, start: usize, capacity: usize) {
+        // Supplied component capacity in the native exact-end control.
+        // Execute the production fill; this adapter makes no selection.
+        self.shared
+            .state
+            .lock()
+            .expect("SFX boundary gate poisoned")
+            .fill(start, capacity);
+    }
 }
 
 impl Iterator for RingSource {

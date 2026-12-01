@@ -35,6 +35,129 @@ fn draw_state_world() -> (Simulation, RuleSet, InternedId, u64) {
     (sim, rules, owner, yard)
 }
 
+/// `StripClass::Draw`'s two queries are the drawn result; `Recalculate`'s
+/// retention test is a separate pass and a separate answer.
+#[test]
+fn cameo_draw_state_darkens_where_draw_does_not_decide_retention() {
+    let (mut sim, rules, owner, yard) = draw_state_world();
+    let needs = rules.object("Needs").unwrap();
+    let limit = rules.object("Limit").unwrap();
+    let plain = rules.object("Plain").unwrap();
+
+    // A missing `Prerequisite=` is Recalculate's refusal, not Draw's darkening:
+    // the entry keeps its brightness until the membership pass drops it.
+    assert_eq!(
+        strip_refusal(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            needs
+        ),
+        Some(BuildDisabledReason::CannotBuild)
+    );
+    assert!(cameo_draw_state(&sim, &rules, owner, needs).enabled);
+
+    assert!(cameo_draw_state(&sim, &rules, owner, limit).enabled);
+    assert!(cameo_draw_state(&sim, &rules, owner, plain).enabled);
+
+    // An offline factory keeps the entry and darkens it: Draw's
+    // `FindFactory(1, 1, 1)` requires `+660`, `Recalculate`'s does not.
+    sim.substrate
+        .entities
+        .get_mut(yard)
+        .unwrap()
+        .set_temporal_for_test(TemporalState::warped_by_for_test(yard));
+    assert!(!sim.entities().get(yard).unwrap().building_online());
+    assert!(
+        strip_refusal(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            plain
+        )
+        .is_none()
+    );
+    let offline = cameo_draw_state(&sim, &rules, owner, plain);
+    assert!(!offline.enabled);
+    // Ares hook 0x50B370 (10024F80) also answers at-limit without a usable
+    // factory.
+    assert_eq!(offline.at_build_limit, rules.ares_form());
+    // The same live query clears the overlay when the yard is back online.
+    sim.substrate
+        .entities
+        .get_mut(yard)
+        .unwrap()
+        .set_temporal_for_test(TemporalState::default());
+    assert!(cameo_draw_state(&sim, &rules, owner, plain).enabled);
+
+    // `BuildLimit=1` reached: still retained, drawn dark, and the press gate
+    // reports the limit independently.
+    sim.spawn_object("Limit", "H", 20, 8, 0, &rules).unwrap();
+    assert!(
+        strip_refusal(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            limit
+        )
+        .is_none()
+    );
+    let at_limit = cameo_draw_state(&sim, &rules, owner, limit);
+    assert!(!at_limit.enabled);
+    assert!(at_limit.at_build_limit);
+    // The ready-factory query asks the limit itself (`CanBuild(type, 1, 1)`),
+    // so its null answer comes first; both arms draw the same overlay.
+    let factories = FactoryRoster::of(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        &rules,
+        owner,
+    );
+    assert_eq!(
+        sidebar_state(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            factories.as_ref(),
+            limit
+        ),
+        Some(BuildDisabledReason::NoReadyFactory)
+    );
+}
+
 /// The sidebar's batch asks every type's FindFactory of one roster of the
 /// house's factories. Each answer is the one the type gets when asked alone,
 /// with the yard online and with it offline.

@@ -143,6 +143,70 @@ fn sonic_constructor_dead_pointer_link_lives_until_deferred_delete_at_239() {
     assert!(sim.waves.get(wave_id).is_none());
 }
 
+#[test]
+fn target_coord_offset_moves_initial_wave_endpoint_but_not_tracking() {
+    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = fixture.rules;
+    let mut sim = Simulation::new();
+    let dolphin = sim
+        .spawn_object("DLPH", "Americans", 2, 2, 0, &rules)
+        .unwrap();
+    let yard = sim
+        .spawn_object("GAYARD", "Russians", 10, 10, 0, &rules)
+        .unwrap();
+    let centre = crate::sim::movement::ground_pose::object_get_coords(
+        sim.substrate.entities.get(yard).unwrap(),
+        None,
+    );
+    let event = sonic_fire_event(&mut sim, &rules, dolphin, yard);
+    let wave = prepare_fired_wave(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        &rules,
+        &event,
+        0,
+    )
+    .unwrap();
+    // Ares CreateWave passes the launch source first instead.
+    if !rules.ares() {
+        assert_eq!(
+            wave.source(),
+            crate::sim::projectile::ProjectileCoord::new(centre.x + 300, centre.y + 200, centre.z,)
+        );
+    }
+    admit_test_wave(&mut sim, &rules, &event);
+    let id = sim.active_wave_links.wave_of(dolphin).unwrap();
+    assert_eq!(
+        wave_update_context(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
+            &sim.power_states,
+            sim.waves.get(id).unwrap(),
+            &rules
+        )
+        .target_position,
+        Some(crate::sim::projectile::ProjectileCoord::new(
+            centre.x, centre.y, centre.z
+        ))
+    );
+}
+
 /// Ares TechnoClass_Fire_OtherWaves (Ares.dll 10056E60, hook 0x6FF5F5) and
 /// WaveClass_Update (100571A0, hook 0x760F50): a `Wave.IsLaser` or
 /// `Wave.IsBigLaser` shot creates a TS laser wave of type 1 or 2, whose

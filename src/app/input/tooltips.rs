@@ -1275,6 +1275,104 @@ mod tests {
         }
     }
 
+    #[test]
+    fn mapped_nonlocal_objects_show_their_retail_names() {
+        for (kind, owner) in [
+            ("NAPOWR", "Russians"),
+            ("E2", "Russians"),
+            ("ORCA", "Russians"),
+            ("CAHOSP", "Neutral"),
+            ("CIV1", "Civilian"),
+        ] {
+            assert_mapped_tip_uses_retail_ui_name_and_clears_after_limbo(
+                kind,
+                owner,
+                "British",
+                "Display4AE66C virtual GetUIName",
+            );
+        }
+    }
+
+    #[test]
+    fn infantry_tip_uses_raw_disguise_and_the_owners_directional_alliance() {
+        let Some(mut fixture) = mapped_tip_fixture("SPY", "Russians", "British", None) else {
+            return;
+        };
+        let sim = &mut fixture.runtime.simulation;
+        let worn = sim.intern("E2");
+        let viewer = sim.intern("British");
+        sim.entity_mut_for_test(fixture.entity_id)
+            .unwrap()
+            .seldom
+            .disguise
+            .as_mut()
+            .unwrap()
+            .acquire(0, Some(worn), Some(viewer));
+        // Infantry51F2C0 asks raw +C4, not observer-sensitive +C8: neither
+        // disguise detectors nor a reverse-only alliance change its name.
+        sim.fog_mut_for_test()
+            .disguise_detect_add_at(viewer, (14, 14), 1);
+        sim.house_alliances_mut_for_test()
+            .insert("BRITISH".into(), ["RUSSIANS".into()].into());
+        for (owner_allied, label) in [(false, "Name:E2"), (true, "Name:SPY")] {
+            if owner_allied {
+                fixture
+                    .runtime
+                    .simulation
+                    .house_alliances_mut_for_test()
+                    .insert("RUSSIANS".into(), ["BRITISH".into()].into());
+            }
+            assert_eq!(
+                tactical_world_tip_text(
+                    fixture.runtime.view(),
+                    &fixture.runtime.resources.rules,
+                    Some(&fixture.csf),
+                    fixture.world,
+                    false,
+                ),
+                fixture.csf.text(label),
+            );
+        }
+    }
+
+    #[test]
+    fn unit_tip_distinguishes_a_missing_disguise_type_from_a_missing_house() {
+        let Some(mut fixture) = mapped_tip_fixture("HTNK", "Russians", "British", None) else {
+            return;
+        };
+        let sim = &mut fixture.runtime.simulation;
+        let viewer = sim.intern("British");
+        let worn = sim.intern("SREF");
+        for (kind, house, label) in [
+            (None, None, Some("Name:HTNK")),
+            (Some(worn), None, None),
+            (Some(worn), Some(viewer), Some("Name:SREF")),
+        ] {
+            fixture
+                .runtime
+                .simulation
+                .entity_mut_for_test(fixture.entity_id)
+                .unwrap()
+                .seldom
+                .disguise
+                .get_or_insert_with(|| crate::sim::cloak_disguise::DisguiseRuntime::new(0))
+                .acquire(0, kind, house);
+            let before = fixture.runtime.simulation.state_hash();
+            let text = tactical_world_tip_text(
+                fixture.runtime.view(),
+                &fixture.runtime.resources.rules,
+                Some(&fixture.csf),
+                fixture.world,
+                false,
+            );
+            assert_eq!(
+                text,
+                label.map_or_else(String::new, |key| fixture.csf.text(key).into_owned())
+            );
+            assert_eq!(fixture.runtime.simulation.state_hash(), before);
+        }
+    }
+
     /// Retail FV (`TurretCount=4`, `HasTurretTooltips=yes`) through Unit746B20's
     /// turret formatter, each passenger boarded through the production Enter
     /// order: E1 and ENGINEER select turrets 1 and 2, GHOST (`UseOwnName=true`)
@@ -1446,6 +1544,80 @@ mod tests {
             entity_id,
             world,
         }
+    }
+
+    fn assert_mapped_tip_uses_retail_ui_name_and_clears_after_limbo(
+        type_id: &str,
+        owner_name: &str,
+        viewer_name: &str,
+        native_name_body: &str,
+    ) {
+        use crate::sim::world::UninitContext;
+
+        let Some(MappedTipFixture {
+            mut runtime,
+
+            csf,
+            entity_id,
+            world,
+        }) = mapped_tip_fixture(type_id, owner_name, viewer_name, None)
+        else {
+            return;
+        };
+        let name_key = runtime
+            .resources
+            .rules
+            .object(type_id)
+            .unwrap()
+            .ui_name
+            .as_deref()
+            .unwrap();
+        let expected = csf.text(name_key).into_owned();
+        assert!(!expected.is_empty());
+        let prior_hash = runtime.simulation.state_hash();
+        let text = tactical_world_tip_text(
+            runtime.view(),
+            &runtime.resources.rules,
+            Some(&csf),
+            world,
+            false,
+        );
+        assert_eq!(
+            text, expected,
+            "mapped {type_id} owned by {owner_name}, viewed by {viewer_name}: {native_name_body} returns Type+60"
+        );
+        assert_eq!(
+            runtime.simulation.state_hash(),
+            prior_hash,
+            "text resolution preserves canonical state and Scenario RNG"
+        );
+
+        let mut tips = crate::ui::tooltips::TooltipService::new();
+        let region = |text| TipRegion {
+            id: ID_TACTICAL_TIP,
+            rect: TipRect::new(0, 0, 100, 100),
+            text,
+        };
+        tips.sync_regions(&[region(text)]);
+        tips.on_mouse_move(20, 20, 0);
+        tips.poll(1000);
+        assert_eq!(tips.active().unwrap().text, expected);
+        runtime
+            .simulation
+            .techno_limbo_with_context(entity_id, UninitContext::new(&runtime.resources.rules));
+        let text = tactical_world_tip_text(
+            runtime.view(),
+            &runtime.resources.rules,
+            Some(&csf),
+            world,
+            false,
+        );
+        assert!(text.is_empty(), "the live picker must drop a Limbo object");
+        tips.sync_regions(&[region(text)]);
+        assert!(
+            tips.active().is_none(),
+            "the existing region must discard the old name"
+        );
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Tests for SHP sprite atlas key collection and deduplication.
 
 use super::*;
+use crate::assets::asset_manager::MediaArchiveMode;
 use crate::util::save_codec;
 
 /// Whether `atlas` covers every live anim's colour remap, asked as the atlas
@@ -213,6 +214,278 @@ fn ordinary_building_atlas_retains_native_completed_health_frames() {
         compared > 0,
         "ordinary native frame controls must be compared"
     );
+}
+
+#[test]
+#[ignore = "requires the retail archives and a headless wgpu adapter"]
+fn retail_gapowr_atlas_registers_native_embedded_shadow_frames() {
+    let root = std::path::PathBuf::from(
+        std::env::var("RA2_DIR").expect("set RA2_DIR to the retail game directory"),
+    );
+    let scenario = crate::headless_scenario::load(&root, "Dustbowl.mmx", 0x0B21_D6E5)
+        .expect("retail TEMPERATE scenario loads");
+    let mut assets =
+        AssetManager::new(&root, MediaArchiveMode::STOCK_DIGITAL).expect("retail archives load");
+    let theater_name = scenario.map.header.theater.clone();
+    let theater = crate::map::theater::load_theater(&mut assets, &theater_name)
+        .expect("retail theater loads");
+    let rules = &scenario.runtime.resources.rules;
+    let art = rules.art();
+    let source = load_shp_source(
+        &assets,
+        "GAPOWR",
+        None,
+        theater.extension,
+        &theater_name,
+        Some(rules),
+        Some(art),
+        ShpImageKind::Object,
+    )
+    .expect("retail GAPOWR SHP resolves through its rules and theater image");
+    assert_eq!(source.found_name, "GGPOWR.SHP");
+    assert_eq!(source.shp.frames.len(), 6);
+
+    let gpu = crate::render::terrain_draw_gpu_tests::Gpu::new();
+    let batch = BatchRenderer::new_with_device(
+        &gpu.device,
+        &gpu.queue,
+        wgpu::TextureFormat::Bgra8UnormSrgb,
+    );
+    let house_colors = HouseColorMap::from([("Americans".to_string(), HouseColorIndex(2))]);
+    let remaps = HashSet::new();
+    let cell_drawers = HashSet::new();
+    let extra_building_types = ["GAPOWR"];
+    let frozen_body = ShpSpriteKey {
+        palette_context: ShpPaletteContext::SelectedScheme,
+        type_id: "GAPOWR".into(),
+        facing: 0,
+        frame: 1,
+        house_color: HouseColorIndex(2),
+    };
+    let frozen_keys = HashSet::from([frozen_body.clone()]);
+    let sprites = build_sprite_atlas(
+        &gpu.device,
+        &gpu.queue,
+        &batch,
+        scenario.runtime.simulation.entities(),
+        &assets,
+        &theater.unit_palette,
+        theater.extension,
+        &theater_name,
+        Some(rules),
+        Some(art),
+        &house_colors,
+        &extra_building_types,
+        &remaps,
+        &cell_drawers,
+        &frozen_keys,
+        Some(&theater.iso_palette),
+        None,
+        Some(scenario.runtime.simulation.interner()),
+    )
+    .expect("the production object atlas builds from retail rules, ART, theater and SHPs");
+    assert_eq!(sprites.object_shp_frame_count("GAPOWR"), Some(6));
+
+    let key = |frame| ShpSpriteKey {
+        palette_context: ShpPaletteContext::Legacy,
+        type_id: "GAPOWR".into(),
+        facing: 0,
+        frame,
+        house_color: HouseColorIndex(2),
+    };
+    assert!(
+        sprites.get(&key(0)).is_some(),
+        "retail body frame 0 is resident"
+    );
+    assert!(
+        sprites.get(&key(1)).is_some(),
+        "retail body frame 1 is resident"
+    );
+    for (body_frame, shadow_frame) in [(0, 3), (1, 4)] {
+        assert!(
+            sprites.get(&key(shadow_frame)).is_some(),
+            "native body frame {body_frame} requires retail GGPOWR shadow frame {shadow_frame}"
+        );
+    }
+    assert!(sprites.get(&frozen_body).is_some());
+    assert!(
+        sprites
+            .get(&ShpSpriteKey {
+                frame: 4,
+                ..frozen_body
+            })
+            .is_some()
+    );
+    assert!(atlas_covers_sprite_keys(
+        Some(&sprites),
+        &frozen_keys,
+        Some(rules)
+    ));
+}
+
+#[test]
+fn registered_underscore_building_requests_make_frames_from_buildup_asset() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::object_type::ObjectCategory;
+
+    let art_ini = IniFile::from_str(
+        "[GAGATE_A]\nImage=GAGATE_A\nBuildup=GAGATE_A\nGateStages=9\n\
+         [YAMOBILE]\nImage=YAMOBILE\nBuildup=GAGATE_A\n",
+    );
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[BuildingTypes]\n0=GAGATE_A\n[VehicleTypes]\n0=YAMOBILE\n\
+             [GAGATE_A]\nStrength=1000\n[YAMOBILE]\nStrength=100\n",
+        ),
+        &art_ini,
+    )
+    .expect("make-atlas rules");
+    rules.install_art_data(ArtRegistry::from_ini(&art_ini));
+    assert_eq!(
+        rules.object("GAGATE_A").unwrap().category,
+        ObjectCategory::Building
+    );
+    assert_eq!(
+        rules.object("YAMOBILE").unwrap().category,
+        ObjectCategory::Vehicle
+    );
+
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target");
+    std::fs::create_dir_all(&root).expect("create workspace SHP fixture root");
+    let directory = StoredFrameTestDirectory(root.join(format!(
+        "gagate-make-{}-{}",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed),
+    )));
+    std::fs::create_dir(&directory.0).expect("create workspace SHP fixture directory");
+    let frames: Vec<_> = (0..20).map(|frame| ([2, 2], (frame + 1) as u8)).collect();
+    std::fs::write(directory.0.join("GTGATE_A.SHP"), raw_shp(&frames))
+        .expect("write make SHP fixture");
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    let colors = HouseColorMap::from([("Americans".to_string(), HouseColorIndex(2))]);
+    let (mut world, _) = one_object_world("GAGATE_A", EntityCategory::Structure);
+    let mut vehicle =
+        crate::sim::game_entity::GameEntity::test_default(2, "YAMOBILE", "Americans", 6, 5);
+    vehicle.set_category_for_test(EntityCategory::Unit);
+    vehicle.set_is_voxel_for_test(false);
+    world.insert(vehicle);
+    let interner = crate::sim::intern::test_interner();
+    let new_objects: HashSet<_> = object_pairs(&world, &colors, &[], Some(&interner))
+        .map(|(type_id, color)| (type_id.to_owned(), color))
+        .collect();
+
+    let mut needed = HashSet::new();
+    let mut make_frame_counts = HashMap::new();
+    let mut object_shp_frame_counts = HashMap::new();
+    let mut shp_files = HashMap::new();
+    collect_building_make_asset_requests(
+        &mut needed,
+        &mut make_frame_counts,
+        &mut object_shp_frame_counts,
+        &mut shp_files,
+        &new_objects,
+        &assets,
+        Some(&rules),
+        rules.art(),
+        "TEMPERATE",
+        None,
+    );
+
+    assert_eq!(make_frame_counts.get("GAGATE_A_MAKE"), Some(&10));
+    assert_eq!(object_shp_frame_counts.get("GAGATE_A_MAKE"), Some(&20));
+    assert_eq!(
+        shp_files
+            .get(&(ShpImageKind::Object, "GAGATE_A_MAKE".to_owned()))
+            .map(String::as_str),
+        Some("GTGATE_A.SHP")
+    );
+    for frame in 0..20 {
+        assert!(needed.contains(&ShpSpriteKey {
+            palette_context: ShpPaletteContext::Legacy,
+            type_id: "GAGATE_A_MAKE".into(),
+            facing: 0,
+            frame,
+            house_color: HouseColorIndex(2),
+        }));
+    }
+    assert!(!make_frame_counts.contains_key("YAMOBILE_MAKE"));
+}
+
+/// A completed `Gate=yes` body is frame 0 above ConditionYellow and
+/// `GateStages + 1` at or below it (`GetCurrentFrame @ 0x0043EF90`,
+/// `0x0043F0BD..0x0043F0F5`); DrawBody's Mission Open arm
+/// (`0x0043D546..0x0043D68F`) draws stages `0..GateStages - 1`, plus
+/// `GateStages + 1` when damaged. Every one of those frames, and its embedded
+/// shadow, must be admitted with the type: a key the atlas lacks draws
+/// nothing, which hid the whole retail GAGATE_A once its health dropped
+/// (#3592). Before this coverage only frames 0/1 and their shadows were.
+#[test]
+fn gate_structure_keys_cover_every_stage_and_damaged_stage_frame() {
+    use crate::rules::ini_parser::IniFile;
+
+    let art_ini = IniFile::from_str("[GAGATE_A]\nImage=GAGATE_A\nGateStages=9\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str("[BuildingTypes]\n0=GAGATE_A\n[GAGATE_A]\nStrength=100\nGate=yes\n"),
+        &art_ini,
+    )
+    .expect("gate atlas rules");
+    rules.install_art_data(ArtRegistry::from_ini(&art_ini));
+    assert!(rules.object("GAGATE_A").unwrap().gate);
+    assert_eq!(
+        rules
+            .art()
+            .resolve_metadata_entry("GAGATE_A", "GAGATE_A")
+            .unwrap()
+            .building_gate_stages,
+        9
+    );
+
+    // Retail G?GATE_A: 42 physical frames, 21 bodies then their 21 shadows.
+    let directory = StoredFrameTestDirectory::new();
+    let frames: Vec<_> = (0..42).map(|frame| ([2, 2], (frame + 1) as u8)).collect();
+    std::fs::write(directory.0.join("GTGATE_A.SHP"), raw_shp(&frames))
+        .expect("write gate body SHP fixture");
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    let (world, interner) = one_object_world("GAGATE_A", EntityCategory::Structure);
+    let color = HouseColorIndex(2);
+    let pairs = HashSet::from([("GAGATE_A".to_string(), color)]);
+    let mut needed = HashSet::new();
+    let sources = insert_new_object_keys(
+        &mut needed,
+        &pairs,
+        &world,
+        Some(&interner),
+        &assets,
+        "tem",
+        "TEMPERATE",
+        Some(&rules),
+        Some(rules.art()),
+        None,
+    );
+    assert_eq!(
+        sources[&(ShpImageKind::Object, "GAGATE_A".to_owned())]
+            .as_ref()
+            .expect("gate body SHP is the shadow half's owner")
+            .shp
+            .frames
+            .len(),
+        42
+    );
+
+    let frames: HashSet<u16> = needed
+        .iter()
+        .filter(|key| key.type_id == "GAGATE_A" && key.house_color == color)
+        .map(|key| key.frame)
+        .collect();
+    // Bodies: stages 0..=8 and their damaged counterparts 10..=18; frame 9
+    // is never selected. Shadows: each body plus half the physical count.
+    let expected: HashSet<u16> = (0..=8)
+        .chain(10..=18)
+        .flat_map(|frame| [frame, frame + 21])
+        .collect();
+    assert_eq!(frames, expected);
 }
 
 #[test]

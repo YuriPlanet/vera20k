@@ -270,6 +270,63 @@ fn ares_start_with_const_places_a_construction_yard_for_the_base_unit() {
 }
 
 #[test]
+fn registered_nonstock_country_reaches_house_without_stock_remapping() {
+    let mut ini = String::from(CONTROLLED_STOCK_COUNTRIES);
+    // A second physical Countries section is not a registry extension;
+    // append the new ID inside the original master list instead.
+    ini = ini.replace("[Sides]", "10=Allocated\n[Sides]");
+    let rules = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();
+    let mut session = one_player_battle_launch("allocated.map").session().clone();
+    session.local_slot_mut().country = LaunchCountry::from_country_index(10);
+    let launch = MatchLaunchDescriptor::from_resolved(session).unwrap();
+    let mut sim = Simulation::new();
+    initialize_skirmish_launch_houses(&mut sim, &HouseRoster::default(), &rules, &launch);
+    let local = sim.session.current_house().unwrap();
+    let house = &sim.houses[&local];
+    assert_eq!(sim.interner.resolve(house.country().unwrap()), "Allocated");
+    assert_eq!(
+        house.side_index(),
+        -1,
+        "Country ctor's absent Side remains native-1"
+    );
+}
+
+#[test]
+fn multiple_humans_including_observer_apply_layered_comp_easy_bonus_before_house_biases() {
+    let mut session = one_player_battle_launch("bonus.map").session().clone();
+    let mut observer = session.humans[0].clone();
+    observer.name = "Observer".into();
+    observer.raw_slot_index = Some(1);
+    observer.set_observer(true);
+    observer.slot.color_index = 8;
+    session.humans.push(observer);
+    session
+        .opponents
+        .push(crate::skirmish_launch::SkirmishAiSlot {
+            raw_slot_index: 2,
+            country: LaunchCountry::Russia,
+            country_random: false,
+            color_index: 1,
+            color_random: false,
+            start_position: LaunchStartPosition::Auto,
+            team: LaunchTeam::None,
+            difficulty: crate::skirmish_launch::AiDifficulty::Normal,
+        });
+
+    let descriptor = MatchLaunchDescriptor::from_resolved(session).unwrap();
+    for (setting, expected) in [
+        ("", HouseDifficulty::Hard),
+        ("[AI]\nCompEasyBonus=no\n", HouseDifficulty::Normal),
+    ] {
+        let rules = RuleSet::from_ini(&launch_fixture_ini(setting)).unwrap();
+        let mut sim = Simulation::new();
+        initialize_skirmish_launch_houses(&mut sim, &HouseRoster::default(), &rules, &descriptor);
+        let ai = sim.interner.get("Computer1").unwrap();
+        assert_eq!(sim.houses[&ai].difficulty(), expected);
+    }
+}
+
+#[test]
 fn observer_start_views_match_executed_native_chooser_and_rng() {
     let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
         "tools/storage_oracle/lan_lobby.json",
@@ -743,6 +800,79 @@ fn network_hash_omits_local_control_but_preserves_sight_fog_credits_and_timer() 
     assert_ne!(left.simulation.state_hash(), right.simulation.state_hash());
 }
 
+#[test]
+fn ordered_humans_keep_local_identity_after_color_sort_and_observer_viewpoint() {
+    let mut session = one_player_battle_launch("multiplayer.map")
+        .session()
+        .clone();
+    session.humans[0].name = "Host".into();
+    session.humans[0].slot.color_index = 6;
+    session.humans[0].slot.start_position = LaunchStartPosition::Position(0);
+    let mut local = session.humans[0].clone();
+    local.name = "Guest".into();
+    local.raw_slot_index = Some(1);
+    local.slot.color_index = 1;
+    local.slot.start_position = LaunchStartPosition::Position(1);
+    session.humans.push(local);
+    let mut observer = session.humans[0].clone();
+    observer.name = "Observer".into();
+    observer.raw_slot_index = Some(2);
+    observer.set_observer(true);
+    observer.slot.color_index = 8;
+    observer.slot.start_position = LaunchStartPosition::Auto;
+    session.humans.push(observer);
+    session.local_player_index = 1;
+
+    assert!(session.house_roster_is_consistent());
+    assert_eq!(session.required_start_count(), 2);
+    assert_eq!(session.pre_fill_house_roster().created_house_count(), 5);
+    let descriptor = MatchLaunchDescriptor::from_resolved(session.clone()).unwrap();
+    let rules = techno_constructor_start_rules();
+    let mut sim = Simulation::new();
+    initialize_skirmish_launch_houses(&mut sim, &HouseRoster::default(), &rules, &descriptor);
+    let guest = sim.interner.get("Guest").unwrap();
+    let host = sim.interner.get("Host").unwrap();
+    assert_eq!(sim.session.current_house(), Some(guest));
+    assert_eq!(sim.houses.order()[0], guest);
+    assert!(sim.houses[&guest].is_human() && sim.houses[&guest].player_control());
+    assert!(sim.houses[&host].is_human() && !sim.houses[&host].player_control());
+    let starts = [
+        Waypoint {
+            index: 0,
+            rx: 20,
+            ry: 20,
+        },
+        Waypoint {
+            index: 1,
+            rx: 40,
+            ry: 40,
+        },
+    ];
+    let map = prefix_map_with_starts(&starts);
+    let full_prefix =
+        prepare_stock_offline_scenario_prefix_plan(&descriptor, &map, &map.waypoints, 73)
+            .expect("ordered multi-human launch enters the real pre-Fill prefix");
+    assert_eq!(full_prefix.first_house_timers.len(), 5);
+    assert_eq!(full_prefix.second_house_timers.len(), 5);
+    assert_eq!(full_prefix.projection.assignment.placements.len(), 3);
+    let mut rng = SimRng::new(73);
+    let before = rng.logical_state();
+    let assigned = native_assign_launch_starts(&session, &starts, &mut rng);
+    assert_eq!(assigned.start_table, vec![Some(1), Some(0)]);
+    assert_eq!(
+        assigned.placements,
+        vec![(0, starts[1]), (1, starts[0]), (2, starts[0])]
+    );
+    assert_eq!(
+        rng.logical_state(),
+        before,
+        "observer shares an occupied view without a draw"
+    );
+    let mut unresolved_remote = session;
+    unresolved_remote.humans[0].slot.country_random = true;
+    assert!(MatchLaunchDescriptor::from_resolved(unresolved_remote).is_err());
+}
+
 use crate::map::resolved_terrain::ResolvedTerrainCell;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::world::encode_destruct_record;
@@ -808,6 +938,84 @@ fn one_start_prefix_map(start: Waypoint) -> MapFile {
     prefix_map_with_starts(&[start])
 }
 
+#[test]
+fn shell_allocated_country_is_readmitted_against_post_reset_process_rules() {
+    use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
+    let root = "[Countries]\n0=Alpha\n[Alpha]\nName=Alpha\n[Orphan]\nName=Orphan\n";
+    for replacement in [None, Some("Replacement")] {
+        let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
+            IniFile::from_str(root),
+            None,
+            IniFile::empty(),
+            std::sync::Arc::default(),
+            Default::default(),
+        )
+        .unwrap();
+        let index =
+            owner.read_multiplayer_country(&IniFile::from_str("[MultiPlayer]\nSide=Orphan\n"), -1);
+        assert_eq!(index, 1);
+        owner.refresh_multiplayer_country_bodies();
+        let mut shell_rules = RuleSet::from_ini(&IniFile::from_str(root)).unwrap();
+        owner.project_multiplayer_countries(&mut shell_rules);
+        let mut launch = one_player_battle_launch("country-reset.map");
+        launch.session.local_slot_mut().country = LaunchCountry::from_country_index(index as u32);
+        launch.validate_countries(&shell_rules).unwrap();
+        let mut map = one_start_prefix_map(Waypoint {
+            index: 0,
+            rx: 40,
+            ry: 40,
+        });
+        if let Some(name) = replacement {
+            map.ini = IniFile::from_str(&format!("[Countries]\n1={name}\n[{name}]\nName={name}\n"));
+        }
+        let plan = prepare_stock_offline_scenario_prefix_plan(&launch, &map, &map.waypoints, 1234)
+            .unwrap();
+        let (rules, _, _, receipt) = owner
+            .load_scenario(NativeScenarioRulesPrefix::NonCampaign(None), &map.ini)
+            .unwrap()
+            .into_parts();
+        assert!(rules.country_index("Orphan").is_none());
+        let admitted = plan.bind_native_rules_receipt(receipt, &launch, &rules);
+        if replacement.is_none() {
+            assert!(matches!(
+                admitted,
+                Err(PreFillScenarioPrefixPlanError::MissingLaunchCountry { index: 1 })
+            ));
+            continue;
+        }
+        let (mut sim, _) = ScenarioBootstrapRng::new(1234)
+            .into_stock_offline_staged_simulation(
+                &crate::sim::scenario_session::ScenarioDescriptor {
+                    seed: 1234,
+                    ..Default::default()
+                },
+                admitted.unwrap(),
+            )
+            .unwrap();
+        initialize_skirmish_launch_houses(&mut sim, &HouseRoster::default(), &rules, &launch);
+        let house = sim
+            .houses
+            .get(&sim.session.current_house().unwrap())
+            .unwrap();
+        assert_eq!(
+            house.country().map(|id| sim.interner.resolve(id)),
+            Some("Replacement")
+        );
+    }
+}
+
+fn techno_constructor_start_rules() -> RuleSet {
+    RuleSet::from_ini(&launch_fixture_ini(
+        "[InfantryTypes]\n\n\
+         [VehicleTypes]\n0=MTNK\n1=HTNK\n\n\
+         [AircraftTypes]\n\n\
+         [BuildingTypes]\n\n\
+         [MTNK]\nStrength=300\nSpeed=6\nCost=100\nTechLevel=1\nOwner=Americans\nAllowedToStartInMultiplayer=yes\n\n\
+         [HTNK]\nStrength=400\nSpeed=5\nCost=100\nTechLevel=1\nOwner=Americans\nAllowedToStartInMultiplayer=yes\n",
+    ))
+    .expect("starting-object constructor rules")
+}
+
 fn techno_constructor_flat_start_terrain(size: u16) -> ResolvedTerrainGrid {
     crate::map::resolved_terrain::test_grid(size, size, |rx, ry| ResolvedTerrainCell {
         speed_costs: crate::map::resolved_terrain::TEST_OPEN_SPEED_COSTS,
@@ -828,6 +1036,37 @@ fn techno_constructor_start_sim(seed: u64, size: u16) -> Simulation {
         off_108: i32::from(size),
     }));
     sim
+}
+
+/// Retail starts sit outside `[Map] Size=`: Dustbowl's Size is 70x76 and
+/// its starts are at rx 70 and 79. Start bounds and the session's cell
+/// extent therefore come from the Resize cell array, which must hold every
+/// authored start without the fallback clamp moving it.
+#[test]
+fn retail_dustbowl_starts_need_the_cell_array_not_the_size_rect() {
+    let Some((root, _assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+        return;
+    };
+    let map = crate::map::map_file::load_from_path(&root.join("Dustbowl.mmx"))
+        .expect("retail Dustbowl.mmx parses");
+    let bounds = NativeStartBounds::from_map_header(&map.header).expect("valid Size=");
+    let starts = crate::map::waypoints::multiplayer_start_waypoints(&map.waypoints);
+    assert!(!starts.is_empty());
+    for start in &starts {
+        assert_eq!(
+            bounds.clamp(i32::from(start.rx), i32::from(start.ry)),
+            (start.rx, start.ry),
+            "start {}",
+            start.index
+        );
+    }
+    assert!(
+        starts
+            .iter()
+            .any(|start| u32::from(start.rx) >= map.header.width
+                || u32::from(start.ry) >= map.header.height),
+        "some authored start lies outside the Size= rect"
+    );
 }
 
 #[test]
@@ -1063,6 +1302,88 @@ fn scenario_prefix_declared_thirty_starts_preserves_two_player_start29() {
     assert_eq!(
         plan.rng_checkpoints().after_first_house_pass,
         plan.rng_checkpoints().after_second_gather_and_chooser
+    );
+}
+
+#[test]
+fn map_houses_take_a_ui_name_key_or_keep_the_type_name() {
+    use crate::sim::house_state::HouseUiName;
+    let ini = crate::rules::ini_parser::IniFile::from_str(
+        "[Houses]\n0=Allies\n1=Soviets\n\
+         [Allies]\nUIName=Name:AlliedHouse\n[Soviets]\nUIName=\n",
+    );
+    let roster = crate::map::houses::parse_house_roster(&ini, &[], None);
+    let mut sim = Simulation::new();
+    initialize_map_roster_houses(
+        &mut sim,
+        &roster,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+        Some(&ini),
+    );
+    let name = |house: &str| {
+        let id = sim.interner.get(house).unwrap();
+        sim.houses[&id].ui_name().clone()
+    };
+    assert_eq!(name("Allies"), HouseUiName::Csf("Name:AlliedHouse".into()));
+    assert_eq!(name("Soviets"), HouseUiName::TypeName);
+}
+
+#[test]
+fn launch_houses_take_each_humans_handle_and_computer_ui_names() {
+    use crate::sim::house_state::HouseUiName;
+    // CreateHouses 688092..6880A4: each human its own node's handle (at
+    // most 20 wide chars), even a duplicate; 688252..688270: computers
+    // TXT_COMPUTER. Owner keys stay distinct.
+    let mut session = one_player_battle_launch("names.mmx").session().clone();
+    session.humans[0].name = "Twentyone-characters".to_string() + "X";
+    let mut peer = session.humans[0].clone();
+    peer.raw_slot_index = Some(1);
+    peer.slot.color_index = 1;
+    peer.name = "Remote".to_string();
+    let mut twin = peer.clone();
+    twin.raw_slot_index = Some(2);
+    twin.slot.color_index = 2;
+    session.humans.push(peer);
+    session.humans.push(twin);
+
+    let launch = MatchLaunchDescriptor::from_resolved(session).unwrap();
+    let mut sim = Simulation::new();
+    initialize_skirmish_launch_houses(
+        &mut sim,
+        &HouseRoster::default(),
+        &techno_constructor_start_rules(),
+        &launch,
+    );
+    let names: Vec<_> = normalized_launch_slots(launch.session())
+        .iter()
+        .map(|slot| {
+            let owner = sim.interner.get(&slot.owner_name).unwrap();
+            (
+                slot.owner_name.clone(),
+                sim.houses[&owner].ui_name().clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        names[0].1,
+        HouseUiName::Handle("Twentyone-characters".into())
+    );
+    assert_eq!(
+        names[1],
+        ("Remote".into(), HouseUiName::Handle("Remote".into()))
+    );
+    assert_eq!(names[2].1, HouseUiName::Handle("Remote".into()));
+    assert_ne!(names[2].0, "Remote");
+    assert!(
+        names[3..]
+            .iter()
+            .all(|(_, name)| *name == HouseUiName::Computer)
+    );
+    assert_eq!(
+        HouseUiName::bounded("\u{1F600}".repeat(11).as_str())
+            .chars()
+            .count(),
+        10
     );
 }
 

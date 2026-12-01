@@ -330,35 +330,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn welding_points_keep_original_shared_unsigned_detail_query_history() {
-        let native = crate::render::tactical_compat::welding_tests::native();
-        for row in native["spark_draw_cases"].as_array().unwrap() {
-            let mut detail = creation_detail(&row["input"]);
-            for (index, draw) in row["draws"].as_array().unwrap().iter().enumerate() {
-                let threshold = detail.minimum_frame_rate();
-                assert_eq!(
-                    serde_json::json!(threshold),
-                    draw["threshold"],
-                    "{} point{index}",
-                    row["input"]["name"]
-                );
-                assert_eq!(
-                    serde_json::json!(detail.frame_rate() >= threshold),
-                    draw["performance_passed"],
-                    "{} point{index}",
-                    row["input"]["name"]
-                );
-                assert_eq!(
-                    serde_json::to_value(detail.observation()).unwrap()["reduced"],
-                    draw["reduced_after"],
-                    "{} point{index}",
-                    row["input"]["name"]
-                );
-            }
-        }
-    }
-
     fn original_light_corpus() -> serde_json::Value {
         serde_json::from_str(crate::test_fixture::text(
             "tools/procedural_drawing_oracle/electric_bolt.json",

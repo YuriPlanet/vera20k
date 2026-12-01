@@ -4,6 +4,89 @@
 
 use super::*;
 use crate::sim::world::playfield_membership::promote_entity_playfield_membership_after_move;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+
+/// CellPUT47E96E..47E9DC calls Player discovery for an unshrouded campaign
+/// cell; IsFogged5865E0 always returns false in active YR. The original
+/// foreign-owner entry/PUT contrast retains41C and changes41B only in the
+/// admitted cases. This protects the shared gate used by Foot and Building.
+#[test]
+fn native_trigger_reveal_cell_put_discovers_unshrouded_campaign_resident() {
+    use crate::sim::vision::{FogState, OwnerVisibility};
+    use crate::sim::world::TechnoDiscoveryHistory;
+
+    for (game_mode_nonzero, revealed, discovered) in [
+        (false, false, false),
+        (false, true, true),
+        (true, false, true),
+    ] {
+        let mut sim = Simulation::with_seed(31);
+        let player = sim.interner.intern("Player");
+        let owner = sim.interner.intern("Other");
+        sim.session.set_current_house_for_test(Some(player));
+        sim.session.set_game_mode(
+            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(game_mode_nonzero),
+        );
+        for house in [player, owner] {
+            sim.houses
+                .register(HouseState::new(house, 0, None, true, 0, 10));
+        }
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
+            crate::map::resolved_terrain::test_grid(
+                24,
+                24,
+                crate::map::resolved_terrain::test_clear_cell,
+            ),
+        );
+        *sim.fog = FogState::new(24, 24);
+        let mut plane = OwnerVisibility::new(24, 24);
+        if revealed {
+            plane.mark_visible(10, 10);
+        }
+        sim.fog.by_owner_mut_for_test().insert(player, plane);
+        let typ = sim.interner.intern("E1");
+        let mut actor = GameEntity::new_at_frame_for_test(
+            1,
+            10,
+            10,
+            0,
+            0,
+            owner,
+            Health::new(100),
+            typ,
+            EntityCategory::Infantry,
+            0,
+            0,
+            false,
+            0,
+        );
+        actor.seldom.discovery = TechnoDiscoveryHistory::for_test(false, false, true);
+        let id = sim.substrate.entities.insert(actor);
+        let scenario = sim.scenario_rng.native_state_hex();
+        let main = sim.main_rng.native_state_hex();
+        let mapgen = sim.mapgen_rng.native_state_hex();
+        sim.discover_by_player(id, Some((10, 10)), super::UninitContext::default());
+        let history = sim.substrate.entities.get(id).unwrap().seldom.discovery;
+        assert_eq!(
+            history.discovered_by_current_house(),
+            discovered,
+            "mode_nonzero={game_mode_nonzero}, revealed={revealed}"
+        );
+        assert!(!history.owned_by_current_house() && history.discovered_by_other_house());
+        assert_eq!(sim.houses[&owner].discovered_by_current_house(), discovered);
+        assert_eq!(sim.scenario_rng.native_state_hex(), scenario);
+        assert_eq!(sim.main_rng.native_state_hex(), main);
+        assert_eq!(sim.mapgen_rng.native_state_hex(), mapgen);
+    }
+}
 
 fn drive_ship_slope_rules() -> crate::rules::ruleset::RuleSet {
     let ini = crate::rules::ini_parser::IniFile::from_str(

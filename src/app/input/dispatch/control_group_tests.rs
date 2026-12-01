@@ -375,6 +375,342 @@ fn team_assign_and_command_bar_clear_match_original_assignment_controls() {
 }
 
 #[test]
+fn registered_group_assignment_projects_a_selected_building_status_badge() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::combat::Health;
+    use crate::sim::game_entity::GameEntity;
+    use crate::sim::world::Simulation;
+
+    let mut sim = Simulation::new();
+    let owner = house(&mut sim, "Americans", false, true);
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(owner));
+    let building_type = sim.intern("YAPOWR");
+    let mut building = GameEntity::new_at_frame_zero_for_test(
+        27,
+        12,
+        10,
+        0,
+        0,
+        owner,
+        Health::new(1000),
+        building_type,
+        EntityCategory::Structure,
+        0,
+        5,
+        false,
+    );
+    building.seldom.selection.set_selected_for_test(true);
+    sim.entities_mut_for_test().insert(building);
+    assert!(matches!(
+        sim.reveal(27),
+        crate::sim::world::RevealOutcome::Revealed { .. }
+    ));
+    assert!(
+        crate::app::presentation::instances::tactical_entity_encounter_order(&sim, None)
+            .contains(&27)
+    );
+
+    let create_one_slot = crate::app::input::hotkeys::catalog::registered_commands()
+        .iter()
+        .find(|metadata| metadata.ini_name == "TeamCreate_1")
+        .map(|metadata| metadata.command)
+        .expect("registered TeamCreate_1 command");
+    let crate::app::input::hotkeys::HotkeyCommand::TeamCreate(slot) = create_one_slot else {
+        panic!("TeamCreate_1 must remain the existing group assignment command");
+    };
+    schedule_control_group_assignment(&mut sim, "Americans", slot, vec![27]).unwrap();
+    assert_eq!(sim.entities().get(27).unwrap().object_group(), -1);
+    let groups = sim.projected_control_groups();
+
+    assert_eq!(
+        crate::app::presentation::ui_overlays::control_group_status_labels(
+            &sim,
+            &frame_for(&sim, Some(owner)),
+            &groups,
+            None,
+            Some(owner),
+            false,
+            None,
+        ),
+        vec![(27, '1')],
+        "a retained, selected YAPOWR follows the same live group projection"
+    );
+}
+
+#[test]
+fn registered_aircraft_group_badge_uses_shared_screen_height_and_visibility() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::combat::Health;
+    use crate::sim::game_entity::GameEntity;
+    use crate::sim::world::Simulation;
+
+    let mut sim = Simulation::new();
+    let owner = sim.intern("Americans");
+    let mut aircraft = GameEntity::new_at_frame_zero_for_test(
+        27,
+        12,
+        10,
+        0,
+        0,
+        owner,
+        Health::new(100),
+        sim.intern("ORCA"),
+        EntityCategory::Aircraft,
+        0,
+        5,
+        true,
+    );
+    aircraft.position.set_exact_z_leptons_for_test(Some(0));
+    aircraft.seldom.selection.set_selected_for_test(true);
+    sim.entities_mut_for_test().insert(aircraft);
+    assert!(matches!(
+        sim.reveal(27),
+        crate::sim::world::RevealOutcome::Revealed { .. }
+    ));
+    assert!(
+        crate::app::presentation::instances::tactical_entity_encounter_order(&sim, None)
+            .contains(&27)
+    );
+
+    let registered_slot = |name: &str| {
+        let command = crate::app::input::hotkeys::catalog::registered_commands()
+            .iter()
+            .find(|metadata| metadata.ini_name == name)
+            .unwrap_or_else(|| panic!("missing registered hotkey {name}"))
+            .command;
+        match command {
+            crate::app::input::hotkeys::HotkeyCommand::TeamCreate(slot) => slot,
+            command => panic!("unexpected command for {name}: {command:?}"),
+        }
+    };
+    let mut groups = vec![Vec::new(); 10];
+    groups[registered_slot("TeamCreate_1")] = vec![27];
+
+    let font =
+        crate::render::bit_font::tests::make_test_font(&[(b'0' as u16, 6), (b'1' as u16, 5)], 4);
+    let house_colors = crate::map::houses::HouseColorMap::new();
+    let house_color_ramps = crate::rules::house_colors::HouseColorRamps::default();
+    let render = |sim: &Simulation, groups: &[Vec<u64>], hovered| {
+        crate::app::presentation::ui_overlays::build_control_group_status_render_instances(
+            sim,
+            &frame_for(sim, Some(owner)),
+            groups,
+            hovered,
+            Some(owner),
+            false,
+            &house_colors,
+            &house_color_ramps,
+            &font,
+            [0.0, 0.0],
+            1600.0,
+            1200.0,
+            [0, 0, 1600, 1200],
+            None,
+        )
+    };
+
+    let ground_anchor = crate::render::locomotor_visual::screen_position(
+        sim.entities().get(27).expect("retained ORCA"),
+    );
+    let selected_ground = render(&sim, &groups, None);
+    assert_eq!(selected_ground.len(), 1);
+    let selected_ground = selected_ground.get(&27).expect("ORCA's admitted label");
+    assert_eq!(selected_ground.text.len(), 1);
+    assert_eq!(selected_ground.rectangles.len(), 5);
+    assert_eq!(selected_ground.rectangles[0].tint, [0.0; 3]);
+    let ground_text_position = selected_ground.text[0].position;
+
+    {
+        let aircraft = sim.entity_mut_for_test(27).expect("retained ORCA");
+        aircraft.seldom.selection.set_selected_for_test(false);
+        aircraft.position.set_exact_z_leptons_for_test(Some(1500));
+    }
+    let airborne_anchor = crate::render::locomotor_visual::screen_position(
+        sim.entities().get(27).expect("retained ORCA"),
+    );
+    let hovered_airborne = render(&sim, &groups, Some(27));
+    assert_eq!(hovered_airborne.len(), 1);
+    let hovered_airborne = hovered_airborne.get(&27).expect("hovered ORCA's label");
+    assert_eq!(hovered_airborne.text.len(), 1);
+    let airborne_text_position = hovered_airborne.text[0].position;
+    assert_eq!(airborne_text_position[0], ground_text_position[0]);
+    assert!(airborne_text_position[1] < ground_text_position[1]);
+    assert!(
+        ((airborne_text_position[1] - ground_text_position[1])
+            - (airborne_anchor.1 - ground_anchor.1))
+            .abs()
+            < 0.001,
+        "Aircraft badge follows the shared exact-Z screen-position lift"
+    );
+
+    groups[1].clear();
+    groups[registered_slot("TeamCreate_10")] = vec![27];
+    assert_eq!(
+        crate::app::presentation::ui_overlays::control_group_status_labels(
+            &sim,
+            &frame_for(&sim, Some(owner)),
+            &groups,
+            Some(27),
+            Some(owner),
+            false,
+            None,
+        ),
+        vec![(27, '0')]
+    );
+    assert_eq!(render(&sim, &groups, Some(27))[&27].text.len(), 1);
+
+    sim.entity_mut_for_test(27)
+        .expect("retained ORCA")
+        .seldom
+        .selection
+        .set_selected_for_test(false);
+    assert!(render(&sim, &groups, None).is_empty());
+    groups[registered_slot("TeamCreate_10")].clear();
+    sim.entity_mut_for_test(27)
+        .expect("retained ORCA")
+        .seldom
+        .selection
+        .set_selected_for_test(true);
+    assert!(render(&sim, &groups, None).is_empty());
+}
+
+#[test]
+fn building_group_badges_follow_registered_slots_visibility_and_removal() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::combat::Health;
+    use crate::sim::game_entity::GameEntity;
+    use crate::sim::world::Simulation;
+
+    let mut sim = Simulation::new();
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
+    let current_house = sim.intern("Americans");
+    let allied_house = sim.intern("French");
+    let gap_house = sim.intern("Russians");
+    let alliances = crate::map::houses::HouseAllianceMap::from([
+        (
+            "AMERICANS".to_owned(),
+            std::collections::BTreeSet::from(["FRENCH".to_owned()]),
+        ),
+        (
+            "FRENCH".to_owned(),
+            std::collections::BTreeSet::from(["AMERICANS".to_owned()]),
+        ),
+    ]);
+    *sim.house_alliances_mut_for_test() = alliances;
+
+    // Body/status admission is the fixture subject. Supply no sustained
+    // sight source: mark_visible below intentionally tests transient
+    // visibility that a hostile Gap can conceal while Display is retained.
+    let mut building = GameEntity::new_at_frame_zero_for_test(
+        27,
+        12,
+        10,
+        0,
+        0,
+        allied_house,
+        Health::new(1000),
+        sim.intern("YAPOWR"),
+        EntityCategory::Structure,
+        0,
+        0,
+        false,
+    );
+    building
+        .seldom
+        .type_facts
+        .set_foundation_for_test("2x2".to_owned().into());
+    building.seldom.selection.set_selected_for_test(true);
+    sim.entities_mut_for_test().insert(building);
+    assert!(matches!(
+        sim.reveal(27),
+        crate::sim::world::RevealOutcome::Revealed { .. }
+    ));
+
+    let registered_slot = |name: &str| {
+        let command = crate::app::input::hotkeys::catalog::registered_commands()
+            .iter()
+            .find(|metadata| metadata.ini_name == name)
+            .unwrap_or_else(|| panic!("missing registered hotkey {name}"))
+            .command;
+        match command {
+            crate::app::input::hotkeys::HotkeyCommand::TeamCreate(slot) => slot,
+            command => panic!("unexpected command for {name}: {command:?}"),
+        }
+    };
+    let mut groups = vec![Vec::new(); 10];
+    groups[registered_slot("TeamCreate_1")] = vec![27];
+
+    fn labels(
+        sim: &Simulation,
+        groups: &[Vec<u64>],
+        current_house: crate::sim::intern::InternedId,
+        hovered: Option<u64>,
+        ignore_visibility: bool,
+    ) -> Vec<(u64, char)> {
+        crate::app::presentation::ui_overlays::control_group_status_labels(
+            sim,
+            &frame_for(sim, Some(current_house)),
+            groups,
+            hovered,
+            Some(current_house),
+            ignore_visibility,
+            None,
+        )
+    }
+    assert!(labels(&sim, &groups, current_house, None, false).is_empty());
+    sim.fog_mut_for_test()
+        .mark_visible_for_owner(current_house, 12, 10);
+    assert_eq!(
+        labels(&sim, &groups, current_house, None, false),
+        vec![(27, '1')]
+    );
+
+    sim.entity_mut_for_test(27)
+        .expect("retained building")
+        .seldom
+        .selection
+        .set_selected_for_test(false);
+    assert!(labels(&sim, &groups, current_house, None, false).is_empty());
+    assert_eq!(
+        labels(&sim, &groups, current_house, Some(27), false),
+        vec![(27, '1')]
+    );
+
+    let (alliances, interner) = (sim.house_alliances().clone(), sim.interner().clone());
+
+    crate::sim::vision::apply_gap_generators(
+        sim.fog_mut_for_test(),
+        &alliances,
+        &[(gap_house, 12, 10, 5)],
+        &interner,
+    );
+    assert!(labels(&sim, &groups, current_house, Some(27), false).is_empty());
+    assert_eq!(
+        labels(&sim, &groups, current_house, Some(27), true),
+        vec![(27, '1')]
+    );
+
+    sim.entity_mut_for_test(27)
+        .expect("retained building")
+        .seldom
+        .selection
+        .set_selected_for_test(true);
+    groups[1].clear();
+    groups[registered_slot("TeamCreate_10")] = vec![27];
+    assert_eq!(
+        labels(&sim, &groups, current_house, None, true),
+        vec![(27, '0')]
+    );
+    groups[0].clear();
+    assert!(labels(&sim, &groups, current_house, None, true).is_empty());
+
+    groups[1] = vec![27];
+    sim.entities_mut_for_test().remove(27);
+    assert!(labels(&sim, &groups, current_house, None, true).is_empty());
+}
+
+#[test]
 fn native_tail_corpus_matches_control_group_production_text_builder() {
     use crate::map::entities::EntityCategory;
     use crate::sim::combat::Health;

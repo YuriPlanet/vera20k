@@ -3640,6 +3640,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn occupied_scan_bound_matches_original_override_slice() {
+        super::super::garrison_oracle_tests::for_each_native_case(
+            |case, scanner, object, entities, rules, interner| {
+                let previous = case["input"]["previous_ring"].as_i64().unwrap() as i32;
+                assert_eq!(
+                    i64::from(scan_radius_cells(
+                        scanner,
+                        object,
+                        rules,
+                        ScanRange::Hard(previous * 256),
+                        [0, 0],
+                        entities,
+                        interner,
+                    )),
+                    case["ring_bound_cells"].as_i64().unwrap(),
+                    "{}",
+                    case["input"]["name"],
+                );
+            },
+        );
+    }
+
     /// Executes the bound selected by the native Greatest_Threat interior
     /// slice, with supplied type/weapon/cargo state. This corpus does not
     /// execute the later cell walk or the occupied-building override.

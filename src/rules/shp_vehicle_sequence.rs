@@ -357,11 +357,116 @@ pub(crate) fn build_shp_vehicle_sequences(
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
+    use crate::rules::mirage_disguise_tests::cached_sections;
+    use crate::rules::native_processing::RulesLayerKind;
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::ruleset::RuleSet;
 
     const TEST_CADENCE: FootBodyCadence = FootBodyCadence {
         walk_rate: 3,
         idle_rate: 1,
     };
+
+    fn native_corpus() -> &'static serde_json::Value {
+        crate::test_fixture::json("tools/spatial_oracle/mirage_disguise.json")
+    }
+
+    #[test]
+    fn mirage_unit_art_reader_matches_original_retained_controls() {
+        let corpus = native_corpus();
+        let controls = corpus["unit_art_controls"].as_array().unwrap();
+        assert_eq!(controls.len(), 17);
+        for row in controls {
+            let prior = &row["input"]["prior"];
+            assert_eq!(prior, &row["before"], "declared native supplied boundary");
+            let mut state: UnitShpReadState = serde_json::from_value(prior.clone()).unwrap();
+            let art = cached_sections(&row["input"]["sections"]);
+            state.read_pass(
+                art.section_or_empty("RTNK"),
+                prior["turret"].as_i64().unwrap() != 0,
+            );
+            let expected: UnitShpReadState = serde_json::from_value(row["after"].clone()).unwrap();
+            assert_eq!(state, expected, "{}", row["name"]);
+        }
+    }
+
+    #[test]
+    fn mirage_unit_art_constructor_and_ordered_layers_match_original() {
+        let corpus = native_corpus();
+        let initialization = &corpus["initialization"];
+        let expected: UnitShpReadState =
+            serde_json::from_value(initialization["unit_art_constructor"].clone()).unwrap();
+        assert_eq!(UnitShpReadState::default(), expected);
+        let art = cached_sections(&initialization["art_input"]["sections"]);
+        // The original fixture constructed MGTK before its recorded reads.
+        // A registry-only pass produces that same no-body boundary in VERA.
+        let mut layers = RulesLayerStack::new(IniFile::from_str("[VehicleTypes]\n0=MGTK\n"));
+        for source in initialization["layers"].as_array().unwrap() {
+            if source["absent"] == true {
+                continue;
+            }
+            let kind = match source["file"].as_str().unwrap() {
+                "RULESMD.INI" => RulesLayerKind::RulesMd,
+                "LANGRULE.INI" => RulesLayerKind::LangRule,
+                "MPBattleMD.ini" => RulesLayerKind::GameMode,
+                "XMP03T4.MAP" => RulesLayerKind::Scenario,
+                other => panic!("unknown recorded Unit rules source {other}"),
+            };
+            layers.push(kind, cached_sections(&source["sections"]));
+            let processed = layers.process_with_fixed_art(&art).unwrap();
+            let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+            let expected: UnitShpReadState =
+                serde_json::from_value(source["unit_art"].clone()).unwrap();
+            assert_eq!(
+                rules.unit_shp_read_state("MGTK"),
+                Some(&expected),
+                "{}",
+                source["file"]
+            );
+            rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+            assert_eq!(
+                rules.unit_shp_read_state("MGTK"),
+                Some(&expected),
+                "asset installation cannot execute another Unit ART read"
+            );
+            assert_eq!(
+                i32::from(
+                    rules
+                        .animation_sequence("MGTK")
+                        .unwrap()
+                        .get(&SequenceKind::Stand)
+                        .unwrap()
+                        .facings
+                ),
+                expected.facings,
+                "catalog uses retained type layout"
+            );
+        }
+    }
+
+    #[test]
+    fn mirage_unit_art_retains_defaults_across_turret_image_and_absent_body_passes() {
+        let art = IniFile::from_str("[FIRST]\nVoxel=yes\n[SECOND]\nVoxel=yes\n");
+        let mut layers = RulesLayerStack::new(IniFile::from_str(
+            "[VehicleTypes]\n0=UNIT\n[UNIT]\nImage=FIRST\nTurret=no\n",
+        ));
+        let first = layers.process_with_fixed_art(&art).unwrap();
+        let first_state = *first.unit_shp_read_states().next().unwrap().1;
+        layers.push(
+            RulesLayerKind::GameMode,
+            IniFile::from_str("[UNIT]\nImage=SECOND\nTurret=yes\n"),
+        );
+        layers.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str("[Other]\nKey=1\n"),
+        );
+        let final_pass = layers.process_with_fixed_art(&art).unwrap();
+        assert_eq!(
+            final_pass.unit_shp_read_states().next().unwrap().1,
+            &first_state,
+            "later turret and omitted ART keys retain current defaults; absent Rules body skips ART"
+        );
+    }
 
     fn build_test(art: &ArtEntry) -> SequenceSet {
         build_test_with_turret(art, false)

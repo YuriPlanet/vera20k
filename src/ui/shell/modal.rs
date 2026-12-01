@@ -935,6 +935,22 @@ mod tests {
     }
 
     #[test]
+    fn wol_wait_box_matches_the_template_arithmetic_at_800x600() {
+        // RT_DIALOG 0xC4 through the shared 300x200 DLU modal policy (the
+        // relayout tool's MulDiv; the popup was not executed).
+        let wait = ShellBox::new(DialogResourceId(0xC4), "")
+            .button(0x58D, "D")
+            .button(0x58E, "C")
+            .template(WAIT_TEMPLATE)
+            .parts(800, 600, geom::RETAIL_SCALE);
+        assert_eq!(wait.dialog, RectPx::new(91, 121, 451, 326));
+        assert_eq!(wait.button(0), RectPx::new(255, 292, 126, 25));
+        assert_eq!(wait.body, RectPx::new(168, 144, 297, 89));
+        assert_eq!(wait.button(1), RectPx::new(255, 332, 126, 25));
+        assert!(wait.centred);
+    }
+
+    #[test]
     fn wol_lobby_popups_follow_the_executed_0xc3_0xe1_tables() {
         let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/storage_oracle/wol_shell.json",

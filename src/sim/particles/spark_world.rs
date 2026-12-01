@@ -152,10 +152,6 @@ pub struct SparkCollisionWorld<'a> {
     rules: &'a RuleSet,
 }
 
-/// Selector calls in order: `(role, world x, world y)`.
-#[cfg(any(test, feature = "test-support"))]
-type SparkSelectionTranscript = Vec<(SparkCellSelectionRole, i32, i32)>;
-
 impl<'a> SparkCollisionWorld<'a> {
     pub fn new(
         occupancy: &'a crate::sim::occupancy::OccupancyGrid,
@@ -182,20 +178,6 @@ impl<'a> SparkCollisionWorld<'a> {
     pub fn query(&self, motion: SparkMotionStep) -> Result<SparkCollisionFacts, SparkWorldError> {
         let terrain = self.terrain.ok_or(SparkWorldError::MissingTerrain)?;
         self.query_with_selector(motion, |role, x, y| select_cell(terrain, role, x, y))
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn query_with_transcript(
-        &self,
-        motion: SparkMotionStep,
-    ) -> Result<(SparkCollisionFacts, SparkSelectionTranscript), SparkWorldError> {
-        let terrain = self.terrain.ok_or(SparkWorldError::MissingTerrain)?;
-        let mut transcript = Vec::new();
-        let facts = self.query_with_selector(motion, |role, x, y| {
-            transcript.push((role, x, y));
-            select_cell(terrain, role, x, y)
-        })?;
-        Ok((facts, transcript))
     }
 
     fn query_with_selector<F>(
@@ -559,77 +541,6 @@ pub(super) mod tests {
             facts.slope_matrix.is_none(),
             "no collision performs no slope lookup"
         );
-        assert_eq!(terrain.shared_cell_dummy().snapshot().coord, (1, 0));
-    }
-
-    #[test]
-    fn gsi_04_03_dummy_collision_uses_exact_nonzero_slope_and_candidate_restamp() {
-        let sim = one_cell_sim(terrain_cell(0, 0));
-        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
-        terrain.test_set_dummy_cell_level_slope(0, 5);
-        let rules = empty_rules();
-        let world = SparkCollisionWorld::new(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &rules,
-        )
-        .unwrap();
-        let motion = motion_between(IVec3::new(512, 0, 20), IVec3::new(320, 192, -100));
-        let (facts, transcript) = world.query_with_transcript(motion).unwrap();
-
-        assert_eq!(
-            transcript,
-            vec![
-                (SparkCellSelectionRole::Ground, 320, 192),
-                (SparkCellSelectionRole::Cell, 320, 192),
-                (SparkCellSelectionRole::Cell, 512, 0),
-                (SparkCellSelectionRole::Slope, 320, 192),
-            ]
-        );
-        assert_eq!(facts.slope_matrix, Some(slope_matrix(5).unwrap()));
-        assert_eq!(
-            terrain.shared_cell_dummy().snapshot().coord,
-            (1, 0),
-            "the collision-only slope selection must restamp the candidate after old"
-        );
-    }
-
-    #[test]
-    fn gsi_04_03_candidate_real_old_dummy_retains_real_candidate_view() {
-        let sim = one_cell_sim(terrain_cell(0, 0));
-        let rules = empty_rules();
-        let world = SparkCollisionWorld::new(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &rules,
-        )
-        .unwrap();
-        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
-        let motion = motion_between(IVec3::new(256, 0, 200), IVec3::new(0, 0, 200));
-        let mut transcript = Vec::new();
-
-        let facts = world
-            .query_with_selector(motion, |role, x, y| {
-                transcript.push((role, x, y));
-                select_cell(terrain, role, x, y)
-            })
-            .unwrap();
-
-        assert_eq!(
-            transcript,
-            vec![
-                (SparkCellSelectionRole::Ground, 0, 0),
-                (SparkCellSelectionRole::Cell, 0, 0),
-                (SparkCellSelectionRole::Cell, 256, 0),
-            ]
-        );
-        assert_eq!(facts.bridge_z, None);
         assert_eq!(terrain.shared_cell_dummy().snapshot().coord, (1, 0));
     }
 

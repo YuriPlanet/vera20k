@@ -2660,6 +2660,94 @@ mod tests {
             .expect("original action11 MessageDelay/color/CSF controls")
     }
 
+    fn original_delay_bits(row: &serde_json::Value) -> u64 {
+        let hex = row["delay_f64_le_hex"].as_str().unwrap();
+        assert_eq!(hex.len(), 16);
+        u64::from_le_bytes(std::array::from_fn(|index| {
+            u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).unwrap()
+        }))
+    }
+
+    #[test]
+    fn trigger_message_rules_reader_and_bucket_conversion_match_original_binary64_controls() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+
+        let native = original_trigger_messages();
+        let rows = native["histories"].as_array().unwrap();
+        assert_eq!(rows.len(), 21);
+        for row in rows {
+            let ini = if let Some(delay) = row["input_delay"].as_str() {
+                IniFile::from_str(&format!("[AudioVisual]\nMessageDelay={delay}\n"))
+            } else {
+                IniFile::from_str("[AudioVisual]\n")
+            };
+            // GeneralRules::from_ini is private to its existing owner. Use
+            // its production RuleSet entry, without exposing another reader.
+            let rules = RuleSet::from_ini(&ini).unwrap();
+            let delay = rules.general.message_delay_minutes;
+            assert_eq!(delay.bits(), original_delay_bits(row), "{row} parsed bits");
+            let message = row["calls"].as_array().unwrap().last().unwrap();
+            assert_eq!(message["call"], "message_add");
+            assert_eq!(
+                i64::from(message_delay_buckets(delay)),
+                message["duration"].as_i64().unwrap(),
+                "{row} native ftol duration"
+            );
+            let buckets = message["duration"].as_i64().unwrap();
+            assert_eq!(
+                HudMessage::LowPower.timeout_ms(&rules),
+                (buckets != -1).then(|| u64::try_from(buckets).unwrap_or(0) * 16),
+                "House and Action11 share the native conversion"
+            );
+        }
+        // The stock `.6` spelling and the native control's `0.6` both pass
+        // through the same production ReadDouble owner. Constructor omission
+        // has distinct observed bits and is covered above.
+        let Some(stock) = crate::rules::retail_ini_fixture::retail_rulesmd_rules() else {
+            return;
+        };
+        let recorded = rows.iter().find(|row| row["input_delay"] == "0.6").unwrap();
+        assert_eq!(
+            stock.general.message_delay_minutes.bits(),
+            original_delay_bits(recorded)
+        );
+        assert_eq!(
+            i64::from(message_delay_buckets(stock.general.message_delay_minutes)),
+            recorded["calls"].as_array().unwrap().last().unwrap()["duration"]
+                .as_i64()
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn trigger_message_scenario_side_selects_original_runtime_scheme_in_stock_colors() {
+        let Some(rules) = crate::rules::retail_ini_fixture::retail_rulesmd_rules() else {
+            return;
+        };
+        let native = original_trigger_messages();
+        for row in native["histories"].as_array().unwrap() {
+            let color = row["calls"].as_array().unwrap().last().unwrap()["color"]
+                .as_u64()
+                .unwrap() as usize;
+            // Original69A310's output indexes the doubled runtime scheme
+            // list. The shared color owner handles HSV conversion; this
+            // comparison establishes priority selection, not GPU pixels.
+            let scheme = &rules.color_schemes[color / 2];
+            let expected = crate::rules::color_scheme::hsv_to_rgb(scheme.hsv)
+                .map(|channel| f32::from(channel) / 255.0);
+            assert_eq!(
+                trigger_message_rgb(
+                    &rules.color_schemes,
+                    row["side"].as_i64().unwrap() as i32,
+                    crate::rules::skirmish_colors::SkirmishColorMode::VANILLA,
+                ),
+                expected,
+                "{row}"
+            );
+        }
+    }
+
     #[test]
     fn trigger_message_csf_labels_match_original_lookup_through_retail_archive_reader() {
         let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {

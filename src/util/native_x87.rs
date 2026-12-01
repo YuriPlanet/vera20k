@@ -714,6 +714,47 @@ fn shift_right_jam_u128(value: u128, distance: u32) -> u64 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn host_binary32_sum_truncates_as_the_x87_does() {
+        // Every exponent gap up to and past the binary64 limit, with full,
+        // empty and pseudo-random significands; `chop_sum_f32` asserts each
+        // result against `X87Chop53` itself.
+        let mut seed = 0x9E37_79B9_u32;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed & 0x007f_ffff
+        };
+        for exponent in [1_u32, 100, 127, 150, 200, 253] {
+            for gap in 0..=40_u32 {
+                // Down to zero exponents: subnormal operands.
+                let low_exponent = exponent.saturating_sub(gap);
+                for (high, low) in [
+                    (0x007f_ffff, 0x007f_ffff),
+                    (0, 0),
+                    (0x007f_ffff, 0),
+                    (next(), next()),
+                    (next(), next()),
+                ] {
+                    let a = f32::from_bits(exponent << 23 | high);
+                    let b = f32::from_bits(low_exponent << 23 | low);
+                    super::chop_sum_f32(a, b);
+                    super::chop_sum_f32(b, a);
+                }
+            }
+        }
+        assert_eq!(super::chop_sum_f32(0.0, 0.0).to_bits(), 0);
+        assert_eq!(super::chop_sum_f32(0.0, 1.5), 1.5);
+        assert_eq!(super::chop_sum_f32(f32::from_bits(1), 0.0).to_bits(), 1);
+        assert_eq!(super::chop_sum_f32(f32::MAX, f32::MAX), f32::MAX);
+        // Round to nearest would give 0x3F8020C5 here.
+        assert_eq!(
+            super::chop_sum_f32(1.0, f32::from_bits(0x3a83_126f)).to_bits(),
+            0x3f80_20c4
+        );
+    }
+
     fn f32_value(bits: u32) -> X87Value {
         X87Chop53::load_f32(NativeF32Bits::from_bits(bits)).unwrap()
     }

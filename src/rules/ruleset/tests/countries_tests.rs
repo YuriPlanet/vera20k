@@ -69,6 +69,29 @@ fn cost_of_matches_the_original_cost_virtuals() {
 }
 
 #[test]
+fn country_cost_mults_read_doubles_into_floats() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Americans\n1=Russians\n\
+             [Americans]\nCostInfantryMult=.8\nCostUnitsMult=85%\n",
+    ))
+    .unwrap();
+    let one = NativeF32Bits::ONE;
+    assert_eq!(
+        rules.country_cost_mults("americans"),
+        [
+            NativeF32Bits::from_bits(0.8_f32.to_bits()),
+            // 0.85000000000000009 stored under the chop control word.
+            NativeF32Bits::from_bits(0x3F59_9999),
+            one,
+            one,
+            one,
+        ]
+    );
+    assert_eq!(rules.country_cost_mults("Russians"), [one; 5]);
+    assert_eq!(rules.country_cost_mults("Nowhere"), [one; 5]);
+}
+
+#[test]
 fn native_income_and_purifier_field_readers_preserve_observed_bits() {
     let corpus = crate::test_fixture::json("tools/spatial_oracle/refinery_income.json");
     let rows = corpus["reader_rows"].as_array().unwrap();
@@ -156,6 +179,91 @@ fn sidebar_gdi_positions_default_the_first_side_and_read_side_sections() {
     .expect("default side positions parse");
     assert!(defaults.side_gdi_positions(0));
     assert!(!defaults.side_gdi_positions(1));
+}
+
+#[test]
+fn country_color_catalog_survives_handoff_and_is_cleared_by_type_reset() {
+    let first = RulesLayerStack::new(IniFile::from_str(
+        "[Colors]\nLightGold=25,255,255\nGold=43,239,255\n\
+             [Countries]\n0=Americans\n[Americans]\nColor=Gold\n",
+    ))
+    .process()
+    .unwrap();
+    let (_, trace) = first.into_ini_and_native_type_construction_trace();
+    let second = RulesLayerStack::new(IniFile::from_str("[Americans]\nColor=UnknownName\n"))
+        .process_with_fixed_art_and_registry_state(
+            &IniFile::empty(),
+            trace.into_registry_state_discarding_events(),
+        )
+        .unwrap();
+    let rules = RuleSet::from_processed_rules(&second).unwrap();
+    assert_eq!(rules.country_color_scheme("Americans"), 3);
+    assert_eq!(
+        rules
+            .color_schemes
+            .iter()
+            .map(|scheme| scheme.name.as_str())
+            .collect::<Vec<_>>(),
+        ["LightGold", "Gold"]
+    );
+    let (_, trace) = second.into_ini_and_native_type_construction_trace();
+    let after_reset = RulesLayerStack::new(IniFile::from_str(
+        "[Colors]\nNewAccent=0,0,0\n[Countries]\n0=Americans\n\
+             [Americans]\nColor=UnknownName\n",
+    ))
+    .process_with_fixed_art_and_registry_state(
+        &IniFile::empty(),
+        trace
+            .into_registry_state_discarding_events()
+            .destructive_reset(),
+    )
+    .unwrap();
+    let rules = RuleSet::from_processed_rules(&after_reset).unwrap();
+    assert_eq!(rules.country_color_scheme("Americans"), 0);
+    assert_eq!(
+        rules
+            .color_schemes
+            .iter()
+            .map(|scheme| scheme.name.as_str())
+            .collect::<Vec<_>>(),
+        ["NewAccent"]
+    );
+}
+
+#[test]
+fn trigger_house_type_owner_uses_alias_then_id_and_native_signed_special() {
+    let ini = IniFile::from_str(
+        "[Countries]\n0=First\n1=Second\n2=Third\n\
+             [First]\nName=Shared Alias\n\
+             [Second]\nName=Shared Alias\n\
+             [Third]\nName=Third Alias\n",
+    );
+    let rules = RuleSet::from_ini(&ini).expect("country aliases parse");
+
+    assert_eq!(
+        rules.trigger_house_type_index("shared alias"),
+        Some(CountryIdx(0)),
+        "duplicate aliases keep first registration order"
+    );
+    assert_eq!(
+        rules.trigger_house_type_index("second"),
+        Some(CountryIdx(1))
+    );
+    assert_eq!(
+        rules.trigger_house_type_index("THIRD ALIAS"),
+        Some(CountryIdx(2))
+    );
+    assert_eq!(
+        rules.trigger_house_type_index("<none>"),
+        Some(CountryIdx(0))
+    );
+    assert_eq!(rules.trigger_house_type_index("<random>"), None);
+    assert_eq!(rules.trigger_house_type_index("missing"), None);
+    assert_eq!(
+        rules.scenario_country_name(Some("shared alias")),
+        Some("First")
+    );
+    assert_eq!(rules.scenario_country_name(Some("second")), Some("Second"));
 }
 
 #[test]

@@ -3,6 +3,7 @@
 //! authored-map regressions exercise the Rust production chain; they are not
 //! a comparison with an executed native movement history.
 
+use super::tests::event_ingress_fixture_with_rules;
 use super::tests::{event_ingress_fixture, install_event_ingress_map, spawn_event_ingress_unit};
 use super::*;
 use crate::sim::movement::PerCellReason;
@@ -77,6 +78,24 @@ fn zone_entry_arrival_runs_same_zone_action_and_retires_one_shot_tag() {
         ),
         rng
     );
+}
+
+#[test]
+fn zone_entry_infantry_arrival_reaches_the_same_live_tag_owner() {
+    let (mut sim, rules, overlays, _) = event_ingress_fixture();
+    let actor = sim
+        .spawn_object_at_height("ENGINEER", "House0", 15, 15, 0, 0, &rules)
+        .unwrap();
+    install_zone_event(&mut sim, &rules, 2, -1);
+    sim.per_cell_process(
+        actor,
+        PerCellReason::Arrival,
+        &rules,
+        Some(&overlays),
+        &mut FrameEffects::default(),
+    )
+    .unwrap();
+    assert!(sim.trigger_runtime.globals_set.contains(&7));
 }
 
 #[test]
@@ -255,6 +274,52 @@ fn zone_entry_live_removal_skips_shifted_tag_until_the_next_arrival() {
     )
     .unwrap();
     assert_eq!(sim.trigger_runtime.globals_set, BTreeSet::from([7, 9]));
+}
+
+#[test]
+fn zone_entry_from_an_ordinary_move_publishes_the_authored_camera_action() {
+    use crate::sim::command::{Command, CommandEnvelope};
+    let (mut sim, rules, overlays, houses) = event_ingress_fixture_with_rules("[TAGUNIT]\nROT=5\n");
+    // Ordinary player orders require a human/player-controlled House at
+    // DoList admission, and this authored Drive unit must be able to turn.
+    let owner = sim.houses.get_mut(&houses[0]).unwrap();
+    owner.set_is_human_for_test(true);
+    owner.set_player_control_for_test(true);
+    let actor = spawn_event_ingress_unit(&mut sim, &rules, houses[0], (15, 15));
+    let map = install_event_ingress_map(
+        &mut sim,
+        &rules,
+        "[Triggers]\nZONE=Country0,<none>,Zone,0,1,1,1,0\n\
+         [Events]\nZONE=1,24,0,-1\n\
+         [Actions]\nZONE=1,112,0,0,0,0,0,0,A\n\
+         [Tags]\nTAG=0,Zone,ZONE\n[CellTags]\n15017=TAG\n\
+         [Waypoints]\n0=17017\n",
+    );
+    sim.session.install_waypoints(&map.waypoints);
+    sim.queue_command(CommandEnvelope::new(
+        houses[0],
+        sim.session.tick() + 1,
+        Command::Move {
+            entity_id: actor,
+            target_rx: 17,
+            target_ry: 15,
+        },
+    ));
+    let mut camera = Vec::new();
+    for _ in 0..120 {
+        let commands = sim.take_due_commands();
+        sim.advance_tick(&commands, Some(&rules), None, Some(&overlays), 33);
+        camera.extend(sim.drain_trigger_effects());
+    }
+    assert_eq!(
+        camera,
+        vec![TriggerEffect::CameraAtCoord {
+            coord: [4480, 4480, 0],
+            velocity: None
+        }]
+    );
+    assert_eq!(sim.substrate.entities.get(actor).unwrap().position.rx(), 17);
+    assert!(sim.trigger_runtime.map_tags.is_empty());
 }
 
 #[test]

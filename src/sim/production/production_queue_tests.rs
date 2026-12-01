@@ -19,6 +19,7 @@ use crate::sim::world::{SimSoundEvent, Simulation};
 use super::tests::{arm_build_via, spawn_structure};
 use crate::sim::world::cost_of;
 use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::rng_state;
 
 fn factory_constructor_rules() -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(
@@ -1248,6 +1249,143 @@ fn a_held_build_at_its_build_limit_resumes_on_produce() {
     assert!(sim.sound_events.iter().any(|event| {
         matches!(event, SimSoundEvent::ProductionRefused { owner: refused } if *refused == owner)
     }));
+}
+
+/// ExitObject's generic arm (`0x00444638..0x00444984`), here for retail
+/// GAWEAP without its `WeaponsFactory=` key. The object leaves inside the
+/// producer at its dock Cell, queues Move and takes that Cell as its
+/// destination. The arm never reads the producer's rally (`+0x218`) and
+/// makes no radio contact. A computer owner also queues Area_Guard, and its
+/// House500200 post draws Scenario RNG and becomes the archive.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn a_producer_without_weapons_factory_takes_the_generic_exit_arm() {
+    use super::production_spawn::{ExitArm, exit_arm};
+    use crate::sim::combat::TargetKind;
+    use crate::sim::components::NavTargetRef;
+    use crate::sim::mission::MissionType;
+
+    let Some((ini, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
+        return;
+    };
+    let ini = ini.without_entry_for_test("GAWEAP", "WeaponsFactory");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    rules.install_art_data(crate::rules::retail_ini_fixture::art_registry(&art));
+    let gaweap = rules.object("GAWEAP").unwrap();
+    assert_eq!(exit_arm(gaweap), ExitArm::Generic);
+    let (width, height) = gaweap.foundation.dimensions();
+    for human in [true, false] {
+        let mut sim = Simulation::with_seed(0x4446_3800);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.intern("Americans");
+        let mut house = crate::sim::house_state::HouseState::new(owner, 0, None, human, 50_000, 10);
+        house.set_base_center_for_test(Some((20, 20)));
+        sim.houses.register(house);
+        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+        spawn_structure(&mut sim, &rules, 1, "Americans", "GAWEAP", 12, 12);
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .set_archive_target(Some(TargetKind::Cell(24, 24)));
+        arm_build_via(
+            &mut sim,
+            &rules,
+            "Americans",
+            "MTNK",
+            ProductionCategory::Vehicle,
+            70,
+        );
+        assert!(
+            sim.production
+                .factories_mut()
+                .test_arm_ready(owner, ProductionCategory::Vehicle)
+        );
+        let product = super::factory_lifecycle::active_entity_id(
+            &sim.substrate.entities,
+            &sim.production,
+            owner,
+            ProductionCategory::Vehicle,
+        )
+        .unwrap();
+        let dock = crate::sim::docking::building_dock::building_dock_cell(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            1,
+            product,
+            (0, 0),
+            &rules,
+        )
+        .expect("a free dock Cell");
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
+        assert_eq!(
+            super::production_queue::exit_produced_object(
+                &mut sim,
+                &rules,
+                1,
+                product,
+                (0, 0),
+                None,
+                &mut crate::sim::world::FrameEffects::default(),
+            ),
+            crate::sim::ai_base_building::BuildingExit::Placed,
+            "human {human}"
+        );
+        let unit = sim.substrate.entities.get(product).unwrap();
+        assert!(!unit.lifecycle.in_limbo());
+        let at = (unit.position.rx(), unit.position.ry());
+        assert!(
+            (12..12 + width).contains(&at.0) && (12..12 + height).contains(&at.1),
+            "{at:?} lies inside the producer"
+        );
+        assert_eq!(
+            unit.navigation.nav_com(),
+            Some(NavTargetRef::cell(dock.0, dock.1))
+        );
+        assert!(!unit.has_live_contact_with(1));
+        assert_eq!(unit.seldom.tether.partner(), None);
+        if human {
+            assert_eq!(unit.mission.queued().known(), Some(MissionType::Move));
+            assert_eq!(unit.archive_target(), None);
+            assert_eq!(
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                rng
+            );
+        } else {
+            assert_eq!(unit.mission.queued().known(), Some(MissionType::AreaGuard));
+            assert!(
+                matches!(unit.archive_target(), Some(TargetKind::Cell(..))),
+                "{:?}",
+                unit.archive_target()
+            );
+            assert_ne!(
+                unit.archive_target(),
+                Some(TargetKind::Cell(24, 24)),
+                "the post, not the producer's rally"
+            );
+            assert_ne!(
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                rng,
+                "House500200 draws its post"
+            );
+        }
+    }
 }
 
 /// Local Strip6A8DC6 consumes only its validated Factory references. Actual

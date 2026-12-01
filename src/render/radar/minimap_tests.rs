@@ -273,6 +273,49 @@ fn radar_pixel_radar_invisible_precedes_radar_visible_but_alliance_restores() {
 }
 
 #[test]
+fn radar_disguise_house_preserves_owner_alliance_and_spy_null_fallback() {
+    let mut entity =
+        crate::sim::game_entity::GameEntity::test_default(1, "MGTK", "Americans", 0, 0);
+    let observer = test_intern("Soviet");
+    // Snapshot the fixture interner after every identity the draw can resolve.
+    let interner = crate::sim::intern::test_interner();
+    let colors = HouseColorMap::from([
+        ("Americans".to_owned(), HouseColorIndex(1)),
+        ("Soviet".to_owned(), HouseColorIndex(2)),
+    ]);
+    let ramps = test_ramps();
+    entity
+        .seldom
+        .disguise
+        .as_mut()
+        .unwrap()
+        .acquire(0, None, None);
+    assert_eq!(
+        radar_entity_owner_color(
+            &radar_record(&entity, &interner, Some(observer), 0),
+            Some(&interner),
+            &colors,
+            &ramps,
+            true
+        ),
+        owner_dot_color("Americans", &colors, &ramps),
+        "owner considers viewer allied: actual house, independent of shimmer/sensors",
+    );
+    entity.set_category_for_test(crate::map::entities::EntityCategory::Infantry);
+    assert_eq!(
+        radar_entity_owner_color(
+            &radar_record(&entity, &interner, Some(observer), 0),
+            Some(&interner),
+            &colors,
+            &ramps,
+            false
+        ),
+        owner_dot_color("Soviet", &colors, &ramps),
+        "Infantry5226C0 NULL disguise house falls back to CurrentHouse",
+    );
+}
+
+#[test]
 fn mirage_radar_house_and_null_pixel_match_original_executable() {
     let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/mirage_disguise.json",

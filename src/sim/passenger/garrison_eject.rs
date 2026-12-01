@@ -1292,6 +1292,58 @@ pub(crate) mod tests {
         );
     }
 
+    /// Every occupant's Unlimbo gets the exit Cell's GetCoords
+    /// (`0x0045806A..0x00458078`; the native corpus records (3200, 3200, 0)
+    /// for Cell (12, 12)). Inside the `0x00A8E7AC` bracket InfantryClass::
+    /// Unlimbo's PlaceInfantryInCell takes the priority arm, which keeps the
+    /// spot of that coordinate, whatever sub-cell each man held inside.
+    #[test]
+    fn garrison_occupants_unlimbo_at_the_exit_cells_coords() {
+        let rules = garrison_edge_rules();
+        let mut sim = garrison_map(&rules);
+        let building_id = 10;
+        insert_garrison_building(&mut sim.substrate.entities, &mut sim.interner, building_id);
+        assert!(matches!(
+            sim.reveal_entity_with_rules(building_id, &rules),
+            RevealOutcome::Revealed { .. }
+        ));
+        let ids: Vec<u64> = (11..)
+            .zip([4, 3, 2])
+            .map(|(id, sub)| {
+                insert_hidden_passenger_with_subcell(
+                    &mut sim.substrate.entities,
+                    &mut sim.interner,
+                    id,
+                    building_id,
+                    "Neutral",
+                    Some(sub),
+                )
+            })
+            .collect();
+        assert_eq!(
+            sell_building_occupants(
+                &mut sim,
+                &rules,
+                building_id,
+                GarrisonEjectMode::Release,
+                &mut FrameEffects::default(),
+            ),
+            3
+        );
+        for id in ids {
+            let position = sim.substrate.entities.get(id).unwrap().position;
+            assert_eq!(
+                crate::sim::movement::ground_pose::position_world_coord(&position),
+                crate::sim::components::DriveCoord {
+                    x: 3200,
+                    y: 3200,
+                    z: 0
+                },
+                "occupant {id}"
+            );
+        }
+    }
+
     /// Native442230 ->701900 ->457DE0 ->51D0D0, stopped before4415F0.
     /// The production receiver continues through destruction/UnInit; only
     /// the two native RNG phases and surviving occupant state are compared.

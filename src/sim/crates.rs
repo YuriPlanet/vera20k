@@ -1355,6 +1355,7 @@ pub(crate) mod tests {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::overlay_types::OverlayTypeRegistry;
     use crate::sim::cell_rect::PlayfieldBounds;
+    use crate::sim::occupancy::OBJECT_OCCUPATION_BIT;
     use crate::sim::overlay_grid::OverlayGrid;
     use crate::sim::pathfinding::PathGrid;
 
@@ -1921,6 +1922,113 @@ pub(crate) mod tests {
                 "OverlayMark5FD1F4 copies light to FC independently of depth100"
             );
         }
+    }
+
+    #[test]
+    fn ordinary_cell_anim_spawns_after_visible_or_failed_ordinary_mark() {
+        let (rules, registry) = cell_anim_crate_rules_and_registry();
+        let cell = (12, 13);
+
+        let mut visible = sim_with_grid(0x14090005);
+        assert_eq!(
+            validate_and_stamp_candidate_with_rules(
+                &mut visible,
+                &rules,
+                &registry,
+                cell,
+                ForcedPostPrecheckFailure::None,
+            ),
+            AcceptedCellResult::Visible
+        );
+        let visible_anim = visible.substrate.anims.iter().next().unwrap().1;
+        assert_eq!(
+            visible_anim.world_coord(),
+            crate::sim::anim_class::AnimWorldCoord {
+                x: i32::from(cell.0) * 256 + 128 + 0x180,
+                y: i32::from(cell.1) * 256 + 128 + 0x180,
+                z: 0,
+            }
+        );
+        assert_eq!(visible_anim.draw_flags(), 0x600);
+        assert_eq!(
+            visible_anim.remap(),
+            Some(crate::sim::anim_class::AnimRemap::ColorScheme(
+                crate::rules::house_colors::HouseColorIndex(1)
+            )),
+            "the constructed CellAnim uses the live tiberium Color scheme"
+        );
+        assert_eq!(
+            visible_anim.z_adjust(),
+            0,
+            "OverlayMark5FD1F4 copies light to FC independently of depth100"
+        );
+        let encoded =
+            crate::util::save_codec::serialize(&visible).expect("serialize CellAnim remap state");
+        let restored: Simulation =
+            crate::util::save_codec::deserialize(&encoded).expect("restore CellAnim remap state");
+        let restored_anim = restored.substrate.anims.iter().next().unwrap().1;
+        assert_eq!(restored_anim.remap(), visible_anim.remap());
+        assert_eq!(restored_anim.z_adjust(), visible_anim.z_adjust());
+
+        let mut ghost = sim_with_grid(0x14090006);
+        ghost
+            .substrate
+            .raw_cell_occupation
+            .mark_ground(cell.0, cell.1, OBJECT_OCCUPATION_BIT);
+        assert_eq!(
+            validate_and_stamp_candidate_with_rules(
+                &mut ghost,
+                &rules,
+                &registry,
+                cell,
+                ForcedPostPrecheckFailure::None,
+            ),
+            AcceptedCellResult::Ghost
+        );
+        let ghost_anim = ghost.substrate.anims.iter().next().unwrap().1;
+        assert_eq!(ghost_anim.remap(), None);
+        assert_eq!(
+            ghost_anim.z_adjust(),
+            0,
+            "failed Mark leaves the Cell without tiberium, so native skips both post-writes"
+        );
+        assert_eq!(
+            ghost
+                .map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(cell.0, cell.1)
+                .overlay_id,
+            None
+        );
+
+        let mut terrain_object = sim_with_grid(0x14090007);
+        terrain_object
+            .terrain_objects
+            .cell_index_mut_for_test()
+            .insert(cell, 99);
+        assert_eq!(
+            validate_and_stamp_candidate_with_rules(
+                &mut terrain_object,
+                &rules,
+                &registry,
+                cell,
+                ForcedPostPrecheckFailure::None,
+            ),
+            AcceptedCellResult::Ghost
+        );
+        assert_eq!(terrain_object.substrate.anims.iter().count(), 0);
+        assert_eq!(
+            terrain_object
+                .map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(cell.0, cell.1)
+                .overlay_id,
+            None
+        );
     }
 
     /// `OverlayClass::Mark` (`0x005FC570`) ends in its Recalc (`0x005FD200`),

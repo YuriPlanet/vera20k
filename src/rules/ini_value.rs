@@ -2200,6 +2200,13 @@ mod tests {
     }
 
     #[test]
+    fn read_edge_maps_air_to_the_fifth_table_name() {
+        let mut section = IniSection::new("Control".to_string());
+        section.set("Edge", "air");
+        assert_eq!(section.read_edge("Edge", -1), 4);
+    }
+
+    #[test]
     fn read_edge_matches_original_campaign_controls() {
         let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/input_oracle/campaign_start_houses.json",
@@ -2266,6 +2273,23 @@ mod tests {
                 "original474A90 {row}",
             );
         }
+    }
+
+    #[test]
+    fn read_int_value_preserves_deferred_default_and_successful_prior_pass() {
+        let mut section = IniSection::new("Header".to_owned());
+        assert_eq!(section.read_int_value("NumCoopHumanStartSpots"), None);
+        section.set("NumCoopHumanStartSpots", "$invalid");
+        assert_eq!(section.read_int_value("NumCoopHumanStartSpots"), None);
+        section.set("NumCoopHumanStartSpots", "garbage");
+        assert_eq!(section.read_int_value("NumCoopHumanStartSpots"), Some(0));
+        let mut patch = IniSection::new("Header".to_owned());
+        patch.set("NumCoopHumanStartSpots", "2");
+        section.overlay_rules_pass(&patch);
+        patch.set("NumCoopHumanStartSpots", "$invalid");
+        section.overlay_rules_pass(&patch);
+        assert_eq!(section.read_int_value("NumCoopHumanStartSpots"), Some(2));
+        assert_eq!(section.read_int("NumCoopHumanStartSpots", 4), 2);
     }
 
     #[test]

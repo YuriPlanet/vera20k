@@ -1652,6 +1652,23 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_pointer_capture_cannot_fire_a_delayed_release() {
+        let (mut gui, nodes) = test_layer();
+        place(&mut gui, nodes.repair, Some(r(0, 0, 20, 20)), true);
+        assert!(edge(&mut gui, 8, 8, GuiButton::Left, true).1.is_empty());
+        assert_eq!(gui.pressed_in(nodes.layer), Some(nodes.repair));
+        gui.drop_pointer_in(nodes.layer);
+        assert_eq!(gui.pressed_in(nodes.layer), None);
+        assert!(!gui.shows_pressed_in(nodes.layer, nodes.repair));
+        assert!(edge(&mut gui, 8, 8, GuiButton::Left, false).1.is_empty());
+        edge(&mut gui, 8, 8, GuiButton::Left, true);
+        assert_eq!(
+            edge(&mut gui, 8, 8, GuiButton::Left, false).1,
+            [(ID_REPAIR, false)]
+        );
+    }
+
+    #[test]
     fn the_cameo_pool_keeps_its_tail_off_the_pointer() {
         let (mut gui, mut nodes) = test_layer();
         write_cameos(&mut gui, &mut nodes, &[r(0, 0, 60, 48), r(60, 0, 60, 48)]);

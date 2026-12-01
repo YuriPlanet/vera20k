@@ -90,6 +90,14 @@ fn rules(force_color: i32) -> RuleSet {
     RuleSet::from_ini(&ini).unwrap()
 }
 
+/// The same for each `draw_curtain_arm` row (TechnoClass::Draw `0x00706776..
+/// 0x007067E4`, the voxel draw's arm, run natively) for an aircraft and a
+/// building: the intensity the voxel draw takes.
+#[test]
+fn the_voxel_draw_curtain_arm_matches_native() {
+    assert_curtain_arm_matches("draw_curtain_arm");
+}
+
 /// Phobos TechnoClass_DrawVoxel_TintColor (0x706786) adds a shield's custom
 /// intensity once before the curtain, including for building turret voxels.
 /// SHP bodies keep their separate after-curtain hook (0x706389).
@@ -129,6 +137,42 @@ fn building_voxel_shield_intensity_precedes_the_curtain_without_changing_shp() {
         draw(TechnoDraw::Shape),
         int(&original["out_intensity"]) + custom
     );
+}
+
+fn assert_curtain_arm_matches(section: &str) {
+    let oracle = oracle();
+    let rows = oracle[section].as_array().unwrap();
+    assert_eq!(rows.len(), 92);
+    let mut sim = Simulation::new();
+    let mut compared = 0;
+    for row in rows {
+        let intensity = int(&row["intensity"]);
+        sim.session_mut_for_test()
+            .set_binary_frame_for_test(int(&row["frame"]) as u32);
+        let (tint, light) = techno_effect_light_at(
+            &ObjectRecord::of_test(&curtained(row)),
+            TINT,
+            PaletteLight::color_scheme([1000; 3], intensity),
+            sim.session().binary_frame(),
+            row["airstrike"] == "self",
+            0,
+            0,
+            if section == "draw_curtain_arm" {
+                TechnoDraw::Voxel
+            } else {
+                TechnoDraw::Shape
+            },
+        );
+        let out = int(&row["out_intensity"]);
+        assert_eq!(light.brightness(), out, "{row}");
+        assert_eq!(
+            tint,
+            TINT.map(|c| c * (out as f32 / intensity as f32)),
+            "{row}"
+        );
+        compared += 1;
+    }
+    assert_eq!(compared, 92);
 }
 
 /// Each `building_colour_word` row (BuildingClass_DrawBody

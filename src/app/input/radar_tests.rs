@@ -46,10 +46,39 @@ fn planning<'a>(sim: &'a Simulation, rules: &'a RuleSet, selected: &'a [u64]) ->
     }
 }
 
+/// A tracked object's pick: its Cell and the Techno What_Action sees.
+fn dot(sim: &Simulation, id: u64) -> ((u16, u16), Option<HoverObject>) {
+    let entity = sim.entities().get(id).expect("tracked object");
+    (
+        (entity.position.rx(), entity.position.ry()),
+        crate::app::input::entity_pick::hover_object_by_id(sim, id, "Local"),
+    )
+}
+
 /// Open ground inside the scene's playfield, beside the tanks.
 const GROUND: (u16, u16) = (11, 5);
 /// A river Cell, which a tank cannot enter.
 const RIVER: (u16, u16) = (9, 5);
+
+/// With a selection, a radar click is the selection's order at the radar
+/// Cell: the best object's What_Action there (`0x00653C88..0x00653CA1`) is
+/// Move, which the keep table keeps, so the press leaves the view where it is
+/// and the release hands Move to BandBox_LeftUp (`0x00653D58`).
+#[test]
+fn a_selected_tank_moves_to_the_radar_cell() {
+    let Some((mut sim, rules)) = scene() else {
+        return;
+    };
+    let tank = spawn(&mut sim, &rules, "MTNK", (12, 5));
+    assert_eq!(
+        action(&query(&sim, &rules, &[tank]), None, GROUND, None),
+        Some(RadarAction::Move)
+    );
+    assert_eq!(
+        RadarAction::Move.cursor(false, false),
+        CursorId::MinimapMove
+    );
+}
 
 /// The radar asks the Cell's What_Action without mouse-over
 /// (`0x00653C9A`), so Can_Enter_Cell answers it (`0x00700B51..0x00700B7E`):
@@ -78,6 +107,82 @@ fn the_radar_asks_can_enter_cell() {
     assert_eq!(
         tactical.selection_action(RIVER, None).0,
         Some(CursorFeedbackKind::Move)
+    );
+}
+
+/// With nothing selected and nothing armed there is no action
+/// (`0x00653B91..0x00653BD3` exits to `0x00653D62`): the cursor is the plain
+/// arrow mini and the press recentres.
+#[test]
+fn without_a_selection_the_radar_only_recentres() {
+    let Some((mut sim, rules)) = scene() else {
+        return;
+    };
+    let tank = spawn(&mut sim, &rules, "MTNK", (12, 5));
+    assert_eq!(action(&query(&sim, &rules, &[]), None, GROUND, None), None);
+    let (cell, object) = dot(&sim, tank);
+    assert_eq!(action(&query(&sim, &rules, &[]), None, cell, object), None);
+}
+
+/// Over a tracked object the radar asks the object's What_Action
+/// (`0x00653C72..0x00653C83`). The lone selected tank over its own dot
+/// answers NoMove — its Self arm leaves 0, which the Unit tail turns into
+/// NoMove for an object its player orders (`0x007403EB..0x00740414`) — and
+/// the keep table keeps it, so that press does not recentre. Another own
+/// tank's dot answers Select, which it drops: that press recentres.
+#[test]
+fn own_dots_split_on_the_keep_table() {
+    let Some((mut sim, rules)) = scene() else {
+        return;
+    };
+    let tank = spawn(&mut sim, &rules, "MTNK", (12, 5));
+    let other = spawn(&mut sim, &rules, "MTNK", (4, 6));
+    let selected = [tank];
+    let (cell, object) = dot(&sim, tank);
+    assert_eq!(
+        action(&query(&sim, &rules, &selected), None, cell, object),
+        Some(RadarAction::NoMove)
+    );
+    let (cell, object) = dot(&sim, other);
+    assert_eq!(
+        action(&query(&sim, &rules, &selected), None, cell, object),
+        None
+    );
+}
+
+/// A Crazy Ivan's forced Attack over a bombed object is NoIvanBomb
+/// (`0x0051EB24..0x0051EB75`; `ivan_already_bombed` in
+/// `tools/spatial_oracle/allied_object_action.json`). It shares NoMove's
+/// cursor row, not its keep: the radar drops it, where it keeps the
+/// unforced answer over the same dot, NoMove.
+#[test]
+fn a_forced_ivan_over_a_bombed_dot_has_no_radar_action() {
+    let Some((mut sim, rules)) = scene() else {
+        return;
+    };
+    let ivan = spawn(&mut sim, &rules, "IVAN", (12, 5));
+    let tank = sim
+        .spawn_object("HTNK", "Enemy", 13, 7, 0, &rules)
+        .expect("HTNK");
+    sim.resolve_type_handles(&rules);
+    sim.bomb_attach_for_test(ivan, Some(tank), &rules);
+    sim.bomb_list_update_for_test(&rules);
+    sim.bomb_list_update_for_test(&rules);
+    let selected = [ivan];
+    let forced = ActionQuery {
+        modifier: OrderModifier::ForceFire,
+        force_fire_key: true,
+        ..query(&sim, &rules, &selected)
+    };
+    let (cell, object) = dot(&sim, tank);
+    assert_eq!(
+        forced.selection_action(cell, object).0,
+        Some(CursorFeedbackKind::NoIvanBomb)
+    );
+    assert_eq!(action(&forced, None, cell, object), None);
+    assert_eq!(
+        action(&query(&sim, &rules, &selected), None, cell, object),
+        Some(RadarAction::NoMove)
     );
 }
 
@@ -175,6 +280,40 @@ fn the_keep_table_reads_the_action_not_its_row() {
     assert_eq!(
         RadarAction::NoMove.cursor(true, false),
         CursorId::MinimapNoMove
+    );
+}
+
+/// The armed superweapon's index answers before the selection
+/// (`0x00653B3A..0x00653C63`): Nuke (index 0) with nothing selected; Iron
+/// Curtain (index 1) maps to an action the keep table drops, even with a
+/// selection; the Chronosphere's index 3 is not listed, so the selection
+/// answers, and with none there is no action.
+#[test]
+fn the_armed_superweapon_index_answers_first() {
+    let Some((mut sim, rules)) = scene() else {
+        return;
+    };
+    let tank = spawn(&mut sim, &rules, "MTNK", (12, 5));
+    let none = query(&sim, &rules, &[]);
+    let selected = [tank];
+    let some = query(&sim, &rules, &selected);
+    assert_eq!(
+        action(&none, Some(0), GROUND, None),
+        Some(RadarAction::SuperWeapon(RadarSuperWeapon::Nuke))
+    );
+    assert_eq!(
+        RadarAction::SuperWeapon(RadarSuperWeapon::Nuke).cursor(false, false),
+        CursorId::NukeMini
+    );
+    assert_eq!(action(&some, Some(1), GROUND, None), None);
+    assert_eq!(action(&none, Some(3), GROUND, None), None);
+    // Installed Ares asks the redirected Chronosphere first (hook 0x653B3A):
+    // its Chronosphere cursor has no radar frames, so `0x653CA6` leaves no
+    // action, selection or not. That holds in a game read the Ares way
+    // (`RuleSet::ares_form`).
+    assert_eq!(
+        action(&some, Some(3), GROUND, None),
+        (!rules.ares_form()).then_some(RadarAction::Move)
     );
 }
 

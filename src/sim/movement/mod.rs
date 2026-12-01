@@ -175,7 +175,6 @@ pub(crate) use foot_coordinate::foot_should_be_on_bridge;
 #[cfg(test)]
 pub(crate) use foot_path::estimate_zone_cost;
 pub(crate) use foot_path::estimate_zone_cost_in_query;
-pub(crate) use foot_path::find_path_failure_tail;
 #[cfg(test)]
 pub(crate) use foot_path::find_path_goal_for_answer;
 pub(crate) use foot_path::foot_allows_outside_playfield;

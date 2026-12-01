@@ -51,6 +51,20 @@ mod record;
 mod world;
 #[cfg(test)]
 use input::MapBuildingPlacementObservation;
+#[cfg(test)]
+use input::MapLocalInputObservation;
+#[cfg(test)]
+use input::MapSelectionScopeObservation;
+#[cfg(test)]
+use input::MapSelectionVoiceRequest;
+#[cfg(test)]
+use input::MapSidebarControl;
+#[cfg(test)]
+use input::MapSidebarItem;
+#[cfg(test)]
+use input::MapSidebarTab;
+#[cfg(test)]
+use input::MapSidebarToggle;
 use input::{MapCommandBarGestureReceipt, MapCommandBarThumbEdge};
 use input::{MapCommandBarThumbState, MapCommandReceipt, MapGestureCommandReceipt};
 use input::{MapGestureReceipt, MapHeldCursorReceipt, MapInputObservation, MapKeyboardBinding};

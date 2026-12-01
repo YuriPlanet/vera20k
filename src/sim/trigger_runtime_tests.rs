@@ -11,7 +11,9 @@ use crate::sim::projectile::{
 };
 use crate::sim::replay::{ReplayHeader, ReplayLog, ReplayRunner};
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::trigger_runtime::dispatch::trigger_action_context;
 use crate::sim::trigger_runtime::events::has_occurred;
+use crate::sim::trigger_runtime::lifecycle::construct_trigger_tag;
 use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::rebuild_zone_grid;
@@ -1430,6 +1432,57 @@ fn trigger_runtime_latches_participate_in_state_hash() {
     assert_ne!(sim.state_hash(), before);
 }
 
+/// Exercise the existing action dispatcher with the production TAction reader.
+/// The original Read6DD5B0 puts a type2 token3 reference at +50; token2 is
+/// metadata, even when a TriggerType named "2" happens to exist.
+fn dispatch_typed_trigger_reference(kind: i32, target_enabled: bool) -> Simulation {
+    let disabled = u8::from(!target_enabled);
+    let map = trigger_fixture_map(&format!(
+        "[Triggers]\nSOURCE=Neutral,<none>,Source,0,1,1,1,0\n\
+         0DD8E18C=Neutral,<none>,Intro,{disabled},1,1,1,0\n\
+         2=Neutral,<none>,Metadata decoy,{disabled},1,1,1,0\n\
+         [Actions]\nSOURCE=1,{kind},2,0DD8E18C,0,0,0,0,A\n\
+         0DD8E18C=1,28,0,7,0,0,0,0,A\n2=1,28,0,8,0,0,0,0,A\n\
+         [Tags]\nSOURCE_TAG=0,Source,SOURCE\n0DD8E18C_TAG=0,Intro,0DD8E18C\n\
+         2_TAG=0,Metadata decoy,2\n"
+    ));
+    let mut sim = Simulation::new();
+    install_map_triggers(&mut sim, &map);
+    for tag in 0..sim.trigger_runtime.definitions.tag_types.len() {
+        construct_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            tag,
+        );
+    }
+    let source = trigger_type_index(&sim, "SOURCE");
+    let action = sim.trigger_runtime.definitions.trigger_types[source].actions[0].clone();
+    sim.apply_live_trigger_action(
+        &action,
+        trigger_action_context(
+            &sim.interner,
+            &sim.houses,
+            &sim.trigger_runtime,
+            source,
+            None,
+            TagEventInput::default(),
+            crate::rules::ruleset::RuleSet::empty_for_test(),
+        ),
+        &mut Vec::new(),
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+        None,
+        &mut FrameEffects::default(),
+    );
+    sim
+}
+
+#[test]
+fn typed_trigger_reference_force_uses_operand_instead_of_metadata() {
+    let sim = dispatch_typed_trigger_reference(22, true);
+    assert_eq!(sim.trigger_runtime.globals_set, [7].into_iter().collect());
+}
+
 /// HouseClass::Update's Tag raise against the original block executed in
 /// `tools/spatial_oracle/house_tag_raise.json`: every eighth signed frame,
 /// event 8 with no object, the zero Cell, no force and no source, last Tag
@@ -1488,3 +1541,71 @@ fn house_tag_raise_matches_original_cadence_and_order() {
 
 const READER_MAP_PREFIX: &str = "[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n\
     [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n";
+
+// ALL02S puts its Chapel failure (57) and French capture (32) on House tags.
+// Neither may hear event 23 when the just-consumed Engineer's empty Team dissolves.
+// Their state predicates otherwise accept *any* raised kind once the owner has changed.
+#[test]
+fn all02_empty_team_only_notifies_logic_tags() {
+    for order in [TeamTagOrder::Forward, TeamTagOrder::Reverse] {
+        let (mut sim, rules, overlay, houses) = event_ingress_fixture_with_rules(
+            "[BuildingTypes]\n1=CACOLO01\n[CACOLO01]\nStrength=500\nCapturable=yes\n",
+        );
+        let neutral = sim.interner.intern("Country2");
+        sim.houses
+            .get_mut(&houses[2])
+            .unwrap()
+            .set_country_for_test(Some(neutral));
+        let building = sim
+            .spawn_object("CACOLO01", "House2", 16, 16, 0, &rules)
+            .unwrap();
+        let b = rules
+            .building_ids
+            .iter()
+            .position(|s| s == "CACOLO01")
+            .unwrap();
+        let body = format!(
+            "[Triggers]\nCAP=Country7,<none>,Chapel Captured,0,1,1,1,0\nLOSE=Country2,<none>,Chapel Destroyed,0,1,1,1,0\nAM=Country0,CAP,American Captures 1st,0,1,1,1,0\nLOGIC=Country0,<none>,Any event control,0,1,1,1,0\n[Events]\nCAP=1,32,0,{b}\nLOSE=1,57,0,{b}\nAM=1,1,0,0\nLOGIC=1,8,0,0\n[Actions]\nCAP=2,12,2,LOSE,0,0,0,0,A,28,0,7,0,0,0,0,A\nLOSE=1,28,0,8,0,0,0,0,A\nAM=1,12,2,LOSE,0,0,0,0,A\nLOGIC=1,28,0,9,0,0,0,0,A\n[Tags]\nCAPTAG=0,Capture,AM\nLOSETAG=0,Destroyed,LOSE\nLOGICTAG=0,Control,LOGIC\n"
+        );
+        install_event_ingress_map(&mut sim, &rules, &body);
+        attach_object_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            building,
+            Some("CAPTAG"),
+        );
+        sim.change_owner_with_rules(
+            building,
+            houses[1],
+            &rules,
+            Some(&overlay),
+            &mut FrameEffects::default(),
+        );
+        sim.raise_team_left_map_tags(order, &rules, Some(&overlay), &mut FrameEffects::default());
+        assert!(
+            global_variables(&sim.trigger_runtime)[9],
+            "the registered Logic Tag must receive the broadcast"
+        );
+        assert!(
+            !global_variables(&sim.trigger_runtime)[8],
+            "event 23 wrongly reached the Chapel's House-only lose Tag"
+        );
+        assert!(
+            !global_variables(&sim.trigger_runtime)[7],
+            "event 23 wrongly reached the House/object capture Tag"
+        );
+        sim.session.set_binary_frame_for_test(8);
+        for house in houses {
+            sim.raise_house_tags(house, &rules, Some(&overlay), &mut FrameEffects::default());
+        }
+        assert!(
+            global_variables(&sim.trigger_runtime)[7],
+            "French capture guard must delete lose on the real House poll"
+        );
+        assert!(
+            !global_variables(&sim.trigger_runtime)[8],
+            "capturing the living Chapel must not lose"
+        );
+    }
+}

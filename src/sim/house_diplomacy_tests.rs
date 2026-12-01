@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use crate::map::houses::HouseAllianceMap;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::combat::TargetKind;
 use crate::sim::house_diplomacy::computer_paranoid;
 use crate::sim::house_diplomacy::make_ally;
 use crate::sim::house_diplomacy::make_enemy;
@@ -208,6 +209,52 @@ fn computer_paranoid_needs_allies_allowed_and_no_computer_team() {
             "human team {human_team:?}, computer team {computer_team:?}"
         );
     }
+}
+
+/// MakeAlly's Logic walk (`0x004F9C7F..0x004F9D48`): a house's objects drop
+/// a target its house now allies; others keep theirs.
+#[test]
+fn make_ally_drops_the_targets_on_the_new_ally() {
+    let rules = rules();
+    let (mut sim, _) = sim_with(
+        &rules,
+        &[
+            ("Player", "Americans", true),
+            ("Computer1", "Russians", false),
+            ("Computer2", "Russians", false),
+        ],
+    );
+    let spawn = |sim: &mut Simulation, owner: &str, rx| {
+        sim.spawn_object_at_height("TANK", owner, rx, 10, 0, 0, &rules)
+            .expect("tank spawns")
+    };
+    let first = spawn(&mut sim, "Computer1", 10);
+    let second = spawn(&mut sim, "Computer2", 12);
+    let player = spawn(&mut sim, "Player", 14);
+    let aim = |sim: &mut Simulation, id, target| {
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .attack_target
+            .set_for_test(Some(TargetKind::Entity(target)));
+    };
+    aim(&mut sim, first, second);
+    aim(&mut sim, second, player);
+    paranoid(&mut sim, &rules);
+    let target = |id| {
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .attack_target
+            .target()
+    };
+    assert_eq!(target(first), None);
+    assert_eq!(
+        target(second),
+        Some(crate::sim::combat::TargetKind::Entity(player))
+    );
 }
 
 /// Within a pass the remembered reveal viewers (`vision::RevealViewers`),
@@ -465,6 +512,245 @@ fn a_detached_copy_keeps_the_built_matrix() {
     assert!(
         copy.is_allied(&interner, ids[1], ids[2]) && !copy.is_allied(&interner, ids[2], ids[1])
     );
+}
+
+/// MakeEnemy adds the anger first (`0x004F9FDD`), while the house is still
+/// an ally the rescan skips, then breaks both sides (`0x004FA020`,
+/// `0x004FA094`). The next call finds no alliance and names the enemy.
+#[test]
+fn make_enemy_angers_before_it_breaks_both_sides() {
+    let rules = rules();
+    let (mut sim, ids) = sim_with(
+        &rules,
+        &[
+            ("Player", "Americans", true),
+            ("Computer1", "Russians", false),
+            ("Computer2", "Russians", false),
+        ],
+    );
+    let both = HouseAllianceMap::from([
+        ("COMPUTER1".to_string(), set(&["Computer2"])),
+        ("COMPUTER2".to_string(), set(&["Computer1"])),
+    ]);
+    sim.install_house_alliances(
+        crate::sim::house_diplomacy::HouseAllianceAdmission::Admitted(both),
+        &rules,
+    );
+    let (first, second) = (ids[1], ids[2]);
+    make_enemy(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        first,
+        second,
+        &rules,
+        &mut FrameEffects::default(),
+        false,
+    );
+    assert_eq!(allies(&sim, "Computer1"), set(&[]));
+    assert_eq!(allies(&sim, "Computer2"), set(&[]));
+    assert_eq!(sim.houses[&first].grudge_scores().get(&second), Some(&1));
+    assert_eq!(sim.houses[&first].enemy_house(), None);
+    assert!(sim.houses[&second].grudge_scores().is_empty());
+
+    make_enemy(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        first,
+        second,
+        &rules,
+        &mut FrameEffects::default(),
+        false,
+    );
+    assert_eq!(sim.houses[&first].grudge_scores().get(&second), Some(&2));
+    assert_eq!(sim.houses[&first].enemy_house(), Some(second));
+}
+
+/// The ALLY event (`EventClass::Execute 0x004C6DEE`) toggles on the sender's
+/// mask with the announcement: MakeAlly sets one side, the reply makes it
+/// mutual, and a second toggle breaks both. Every step is a human line; the
+/// voice follows the local House (`0x004F9E01..0x004F9F35`,
+/// `0x004FA186..0x004FA1D5`).
+#[test]
+fn the_ally_event_toggles_and_announces_for_the_local_house() {
+    use crate::sim::world::{AllianceEva, SimSoundEvent};
+    let rules = rules();
+    let (mut sim, ids) = sim_with(
+        &rules,
+        &[
+            ("A", "Americans", true),
+            ("B", "Russians", true),
+            ("C", "Russians", true),
+        ],
+    );
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Lan);
+    let announced = |sim: &mut Simulation, local: usize, sender: &str, index: i32| {
+        sim.session.set_current_house_for_test(Some(ids[local]));
+        sim.sound_events.clear_for_test();
+        assert!(sim.apply_command(
+            sender,
+            &crate::sim::command::Command::Ally { house_index: index },
+            Some(&rules),
+        ));
+        sim.sound_events
+            .iter()
+            .filter_map(|event| match event {
+                SimSoundEvent::AllianceChanged {
+                    owner,
+                    other,
+                    formed,
+                    line,
+                    eva,
+                } => Some((*owner, *other, *formed, *line, *eva)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let (a, b) = (ids[0], ids[1]);
+    assert_eq!(
+        announced(&mut sim, 0, "A", 1),
+        [(a, b, true, true, Some(AllianceEva::Requesting))]
+    );
+    assert_eq!(allies(&sim, "A"), set(&["B"]));
+    assert_eq!(allies(&sim, "B"), set(&[]));
+    // C, a third party, hears the mutual alliance as an enemy one.
+    assert_eq!(
+        announced(&mut sim, 2, "B", 0),
+        [(b, a, true, true, Some(AllianceEva::EnemyFormed))]
+    );
+    assert_eq!(allies(&sim, "B"), set(&["A"]));
+    assert_eq!(
+        announced(&mut sim, 1, "A", 1),
+        [(a, b, false, true, Some(AllianceEva::Broken))],
+        "breaking clears both sides"
+    );
+    assert_eq!(allies(&sim, "A"), set(&[]));
+    assert_eq!(allies(&sim, "B"), set(&[]));
+    // Asked by B, A hears the request; a mutual reply is Formed for A.
+    assert_eq!(
+        announced(&mut sim, 0, "B", 0),
+        [(b, a, true, true, Some(AllianceEva::Requested))]
+    );
+    assert_eq!(
+        announced(&mut sim, 0, "A", 1),
+        [(a, b, true, true, Some(AllianceEva::Formed))]
+    );
+}
+
+/// Without the announcement (Paranoid, triggers) a human sender still gets
+/// the line and no voice; a computer sender gets neither.
+#[test]
+fn only_a_human_sender_prints_the_alliance_line() {
+    use crate::sim::world::SimSoundEvent;
+    let rules = rules();
+    let (mut sim, ids) = sim_with(
+        &rules,
+        &[
+            ("Player", "Americans", true),
+            ("Computer1", "Russians", false),
+            ("Computer2", "Russians", false),
+        ],
+    );
+    sim.session.set_current_house_for_test(Some(ids[0]));
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        ids[0],
+        ids[1],
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+        false,
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        ids[1],
+        ids[2],
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+        false,
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
+    let lines: Vec<_> = sim
+        .sound_events
+        .iter()
+        .filter_map(|event| match event {
+            SimSoundEvent::AllianceChanged {
+                owner, line, eva, ..
+            } => Some((*owner, *line, *eva)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines, [(ids[0], true, None)]);
 }
 
 #[test]

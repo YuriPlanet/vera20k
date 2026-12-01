@@ -22,6 +22,9 @@ use crate::sim::world::Simulation;
 use super::tests::{
     build_catalog_rules, placement_radius_rules, spawn_structure, stamp_type_foundation,
 };
+use crate::rules::art_data::ArtRegistry;
+use crate::sim::mission::MissionType;
+use crate::sim::world::cost_of;
 
 fn stock_refinery_completion_rules() -> RuleSet {
     let ini = IniFile::from_str(
@@ -160,6 +163,50 @@ fn unit_ids(sim: &Simulation, owner: &str, type_id: &str) -> Vec<u64> {
         })
         .map(|entity| entity.stable_id())
         .collect()
+}
+
+/// The nearby-cell search's candidate pool for the stock 4x3 refinery fixture
+/// below, in the search's own visit order.
+///
+/// The search is seeded from the building's NORTH-WEST footprint cell — (20,20)
+/// here — and walks square Chebyshev rings: segment 1 emits North then South for
+/// `d = -r..=r`, segment 2 emits West then East for the interior rows. Ring 0 is
+/// the seed itself, which the refinery occupies. On ring 1 the three cells that
+/// fall on the 4x3 footprint — (20,21), (21,21) and (21,20) — are refused for the
+/// same reason, leaving these five in this order. The fixture grid is flat, so
+/// every survivor classifies as a direct candidate and the per-ring early-out
+/// stops collection at ring 1: this list IS the pool the frame-counter modulo
+/// indexes, not merely a subset of it.
+///
+/// Not parity: the search takes the arguments OnConstructionComplete pushes
+/// (instruction reading) through the shared search port, but no native run of
+/// this scene has derived the landing cell. These tests ratchet the mechanism
+/// (seed, ring order, occupancy, frame-counter selection), not gamemd's cell.
+const STOCK_4X3_FALLBACK_POOL: [(u16, u16); 5] = [(19, 19), (19, 21), (20, 19), (21, 19), (19, 20)];
+
+/// [`complete_stock_allied_refinery`] on clear ground that `override_cell`
+/// edits; also returns whether the completion tick reported a spawn.
+fn complete_stock_allied_refinery_on(
+    start_frame: u32,
+    extra_blockers: &[(u16, u16)],
+    override_cell: impl FnMut(&mut ResolvedTerrainCell),
+) -> (Simulation, u64, bool) {
+    let mut sim = placement_sim();
+    sim.session.set_binary_frame_for_test(start_frame);
+    let rules = stock_refinery_completion_rules();
+    let mut grid = PathGrid::new(64, 64);
+    spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 14, 20);
+    let refinery_id = ready_and_place(&mut sim, &rules, "Americans", "GAREFN", 20, 20);
+    block_building_foundation(&mut grid, &rules, "GAREFN", 20, 20);
+    for &(rx, ry) in extra_blockers {
+        sim.spawn_object("BLOCKER", "Russians", rx, ry, 0, &rules)
+            .expect("fixture blocker should spawn");
+    }
+    install_refinery_test_terrain_on(&mut sim, override_cell);
+    set_ticks_until_completion(&mut sim, refinery_id, 1);
+
+    let completion = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+    (sim, refinery_id, completion.spawned_entities)
 }
 
 fn resolved_clear_grid_with_override(
@@ -533,6 +580,44 @@ fn ares_free_unit_comes_from_the_first_opening_only() {
     assert_eq!(unit_ids(&sim, "Americans", "CMIN").len(), 1);
 }
 
+/// OnConstructionComplete's searches push SpeedType 2, Wheel (`0x00446CC0`,
+/// `0x00446E03`), not the free unit's own. Ground a Wheel unit crosses but a
+/// Track unit cannot therefore stays a candidate: when the frame modulo
+/// picks it, the Track CMIN's own Can_Enter_Cell refuses it on both
+/// searches and the house is refunded (`0x00446E71..0x00446E8F`); on every
+/// other frame the CMIN lands on the stock pool as before.
+#[test]
+fn free_unit_search_asks_wheel_ground_whatever_the_free_units_speed_type() {
+    const WHEEL_ONLY: (u16, u16) = (19, 19);
+    for frame in 0..(STOCK_4X3_FALLBACK_POOL.len() as u32 * 2) {
+        let (sim, _, spawned) = complete_stock_allied_refinery_on(frame, &[], |cell| {
+            if (cell.rx, cell.ry) == WHEEL_ONLY {
+                cell.speed_costs.track =
+                    Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO);
+                cell.base_speed_costs.track =
+                    Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO);
+            }
+        });
+        let pick = STOCK_4X3_FALLBACK_POOL[(frame as usize) % STOCK_4X3_FALLBACK_POOL.len()];
+        let cmin_ids = unit_ids(&sim, "Americans", "CMIN");
+        if pick == WHEEL_ONLY {
+            assert!(
+                !spawned && cmin_ids.is_empty(),
+                "frame {frame}: the Wheel-only pick is refused and refunded"
+            );
+            continue;
+        }
+        assert!(spawned, "frame {frame}");
+        assert_eq!(cmin_ids.len(), 1, "frame {frame}: the FreeUnit is placed");
+        let miner = sim.substrate.entities.get(cmin_ids[0]).unwrap();
+        assert_eq!(
+            (miner.position.rx(), miner.position.ry()),
+            pick,
+            "frame {frame}"
+        );
+    }
+}
+
 #[test]
 fn place_ready_building_requires_base_normal_provider_within_adjacent_range() {
     let rules = placement_radius_rules();
@@ -655,5 +740,97 @@ fn build_off_ally_asks_the_providers_house_about_the_placer() {
 
         let placed = place_building(&mut sim, &rules, "Americans", "GAPOWR", (12, 10), None);
         assert_eq!(placed, admitted, "{asker} allies {other}");
+    }
+}
+
+/// ExitObject's aircraft arm (`BuildingClass::ExitObject_Main @ 0x00443CB4`):
+/// the airfield unlimboes each aircraft it builds at the dock coordinate for
+/// it, a contact it does not hold yet answering the centre (`0x00447B20`);
+/// HELLO links the next free slot (TETHER leaves an `AirportBound=` aircraft
+/// untethered, `0x006F4B4B`), and the aircraft steps onto that slot's
+/// `DockingOffset` and takes the airfield as its dock (`+0x6CC`).
+#[test]
+fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
+    use crate::sim::movement::ground_pose;
+    let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[Countries]\n0=Americans\n[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n0=ORCA\n\
+         [BuildingTypes]\n0=GAAIRC\n\
+         [ORCA]\nCost=1200\nStrength=150\nSpeed=14\nTechLevel=1\nOwner=Americans\nAmmo=1\n\
+         Landable=yes\nAirportBound=yes\nFighter=yes\nPrimary=TestGun\nDock=GAAIRC\n\
+         Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n\
+         [GAAIRC]\nOwner=Americans\nStrength=1000\nFactory=AircraftType\nHelipad=yes\n\
+         UnitReload=yes\nNumberOfDocks=4\n\
+         [TestGun]\nDamage=10\nRange=6\nROF=60\nProjectile=TestShot\nWarhead=TestWH\n\
+         [TestShot]\nROT=0\n[TestWH]\nVerses=100%\n",
+    ))
+    .expect("airfield rules");
+    rules.install_art_data(ArtRegistry::from_ini(&IniFile::from_str(
+        "[GAAIRC]\nFoundation=3x2\nDockingOffset0=0,-128,0\nDockingOffset1=0,128,0\n\
+         DockingOffset2=256,-128,0\nDockingOffset3=256,128,0\n",
+    )));
+    let mut sim = placement_sim();
+    let owner = sim.interner.intern("Americans");
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            owner, 0, None, true, 50_000, 10,
+        ));
+    let airfield = sim
+        .spawn_object("GAAIRC", "Americans", 20, 20, 0, &rules)
+        .expect("airfield");
+    let centre = ground_pose::object_get_coords(
+        sim.substrate.entities.get(airfield).unwrap(),
+        sim.map.resolved_terrain.as_ref(),
+    );
+    for (slot, [dx, dy]) in [[0, -128], [0, 128]].into_iter().enumerate() {
+        assert!(
+            super::enqueue_by_type(
+                &mut sim,
+                &rules,
+                "Americans",
+                "ORCA",
+                &mut crate::sim::world::FrameEffects::default(),
+                false,
+            )
+            .is_ok()
+        );
+        let built = super::lifecycle_tests::held_id(&sim, owner, ProductionCategory::Aircraft);
+        let cost = cost_of(
+            &sim.interner,
+            &sim.houses,
+            owner,
+            rules.object("ORCA").unwrap(),
+            &rules,
+        );
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .economy_mut()
+            .spend_money(cost);
+        assert!(
+            sim.production
+                .factories_mut()
+                .test_arm_ready(owner, ProductionCategory::Aircraft)
+        );
+        assert!(super::dispatch_production_changes_for_tests(
+            &mut sim, &rules
+        ));
+        let plane = sim.substrate.entities.get(built).unwrap();
+        assert!(!plane.lifecycle.in_limbo(), "slot {slot}: placed");
+        let at = ground_pose::position_world_coord(&plane.position);
+        assert_eq!(
+            [at.x, at.y],
+            [centre.x + dx, centre.y + dy],
+            "slot {slot}: on its pad"
+        );
+        assert_eq!(plane.seldom.radio_contacts.slot(0), Some(airfield));
+        assert_eq!(plane.seldom.tether.partner(), None, "TETHER");
+        assert_eq!(
+            plane.ammo().and_then(|ammo| ammo.dock()),
+            Some(airfield),
+            "+0x6CC"
+        );
+        assert_eq!(plane.mission.current().known(), Some(MissionType::Guard));
+        let pad = sim.substrate.entities.get(airfield).unwrap();
+        assert_eq!(pad.seldom.radio_contacts.slot(slot), Some(built));
     }
 }

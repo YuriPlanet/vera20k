@@ -31,6 +31,49 @@ fn short_game_defeat_test_rules() -> RuleSet {
     .expect("short game defeat test rules should parse")
 }
 
+/// HouseClass::Update's gate calls Blowup_All (`0x004F8F7B`) before
+/// MPlayer_Defeated: the straggler dies to its own Health in C4 damage, with
+/// no attacker, so no house is credited.
+#[test]
+fn defeated_house_is_flagged_has_lost_and_its_stragglers_die() {
+    for local_loser in [false, true] {
+        let rules = short_game_defeat_test_rules();
+        let mut sim = Simulation::new();
+        sim.session.game_options_mut_for_test().short_game = true;
+        let defeated = insert_house_with_counts(&mut sim, "Americans", 0, 1);
+        let survivor = insert_house_with_counts(&mut sim, "Russians", 1, 0);
+        sim.session
+            .set_current_house_for_test(Some(if local_loser { defeated } else { survivor }));
+        // A straggler vehicle owned by the losing house.
+        insert_test_entity_for_owner(&mut sim, 1, defeated, "MTNK", EntityCategory::Unit);
+
+        check_defeat_now(&mut sim, Some(&rules));
+
+        // Original4FC5AA..4FC6B7 flags only PlayerPtr's result. Defeated
+        // membership is shared, while each process owns its local result timer.
+        assert!(sim.houses[&defeated].is_defeated());
+        assert_eq!(sim.houses[&defeated].has_lost(), local_loser);
+        assert!(!sim.houses[&survivor].has_lost());
+        assert_eq!(sim.houses[&survivor].has_won(), !local_loser);
+        let remote = if local_loser { survivor } else { defeated };
+        assert!(sim.houses[&remote].outcome().is_none());
+        let straggler = sim
+            .entities()
+            .get(1)
+            .expect("dead objects wait for the drain");
+        assert_eq!(
+            straggler.health.current(),
+            0,
+            "Blowup_All killed the straggler"
+        );
+        assert!(
+            straggler.seldom.kill_record.killer().is_none(),
+            "no house is credited"
+        );
+        assert_eq!(sim.houses[&survivor].stats().units_killed(), 0);
+    }
+}
+
 /// Insert a `MultiplayPassive=true` house — the stock `Neutral` (Civilian) and
 /// `Special` (JP) shape, which every skirmish creates and which owns civilian
 /// map objects for the whole match.

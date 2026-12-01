@@ -3,6 +3,8 @@
 //! duplicate uninit handling.
 
 use super::*;
+use crate::sim::particles::spawn::spawn_particle_system;
+use crate::sim::world::lifecycle::reveal_particle_system;
 
 #[test]
 fn lifecycle_authority_transport_uninits_passengers_in_cargo_order_before_carrier_notify() {
@@ -253,6 +255,246 @@ fn techno_spark_pointer_expiry_is_exact_and_independent_of_control() {
         );
         assert_eq!(row["rng_unchanged"], true);
     }
+}
+
+#[test]
+fn completed_empty_smoke_limbo_clears_every_matching_techno_before_late_drain() {
+    let mut sim = Simulation::new();
+    for id in [1, 2, 3] {
+        insert_entity(&mut sim, id, EntityCategory::Structure);
+    }
+    for id in [4, 5] {
+        insert_particle_system(&mut sim, id);
+        assert!(reveal_particle_system(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.map.smudge_grid.as_ref(),
+            id
+        ));
+    }
+    sim.substrate
+        .particle_systems
+        .get_mut(4)
+        .unwrap()
+        .set_owner_entity_for_test(Some(1));
+    for (id, smoke_id) in [(1, 4), (2, 4), (3, 5)] {
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .seldom
+            .damage_smoke_system_id
+            .set_for_test(Some(smoke_id));
+    }
+    let rng = [
+        sim.scenario_rng.native_state_hex(),
+        sim.main_rng.native_state_hex(),
+        sim.mapgen_rng.native_state_hex(),
+    ];
+
+    sim.retire_particle_system(4, super::UninitContext::default());
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(1)
+            .unwrap()
+            .seldom
+            .damage_smoke_system_id
+            .system(),
+        Some(4)
+    );
+    assert!(sim.substrate.pending_delete.is_empty());
+
+    let system = sim.substrate.particle_systems.get_mut(4).unwrap();
+    system.set_done_spawning_for_test(true);
+    system
+        .particles_mut_for_test()
+        .push(crate::sim::particles::Particle::test_fixture(
+            crate::rules::particle_type::ParticleTypeId(0),
+            IVec3::ZERO,
+        ));
+    sim.retire_particle_system(4, super::UninitContext::default());
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(1)
+            .unwrap()
+            .seldom
+            .damage_smoke_system_id
+            .system(),
+        Some(4)
+    );
+    assert!(sim.substrate.pending_delete.is_empty());
+
+    sim.substrate
+        .particle_systems
+        .get_mut(4)
+        .unwrap()
+        .particles_mut_for_test()
+        .clear();
+    sim.lifecycle_test_events.clear();
+    sim.retire_particle_system(4, super::UninitContext::default());
+
+    for id in [1, 2] {
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(id)
+                .unwrap()
+                .seldom
+                .damage_smoke_system_id
+                .system(),
+            None,
+            "the expiry callback clears every exact match, not only the producer"
+        );
+    }
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(3)
+            .unwrap()
+            .seldom
+            .damage_smoke_system_id
+            .system(),
+        Some(5)
+    );
+    let system = sim.substrate.particle_systems.get(4).unwrap();
+    assert!(!system.alive());
+    assert!(system.in_limbo());
+    assert!(!system.in_logic_vector());
+    assert_eq!(sim.substrate.pending_delete.object_ids(), vec![4]);
+    assert_eq!(sim.substrate.display.layer_of(4), None);
+    let visited = sim
+        .lifecycle_test_events
+        .iter()
+        .filter_map(|event| match event {
+            LifecycleTestEvent::UninitRemovalListenerVisited {
+                expired_id: 4,
+                listener_id,
+                target_alive,
+                target_in_limbo,
+            } => Some((*listener_id, *target_alive, *target_in_limbo)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        visited,
+        vec![
+            (1, true, false),
+            (2, true, false),
+            (3, true, false),
+            (4, true, false),
+            (5, true, false)
+        ]
+    );
+
+    sim.retire_particle_system(4, super::UninitContext::default());
+    assert_eq!(
+        sim.substrate.pending_delete.object_ids(),
+        vec![4],
+        "the Alive gate prevents repeat AI retirement"
+    );
+    sim.lifecycle_test_events.clear();
+    sim.process_pending_delete();
+    assert!(sim.substrate.particle_systems.get(4).is_none());
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(3)
+            .unwrap()
+            .seldom
+            .damage_smoke_system_id
+            .system(),
+        Some(5)
+    );
+    assert!(
+        sim.lifecycle_test_events.iter().any(|event| matches!(
+            event,
+            LifecycleTestEvent::UninitRemovalListenerVisited {
+                expired_id: 4,
+                target_alive: false,
+                target_in_limbo: true,
+                ..
+            }
+        )),
+        "the physical destructor repeats the shared expiry callback after Limbo"
+    );
+    assert_eq!(
+        [
+            sim.scenario_rng.native_state_hex(),
+            sim.main_rng.native_state_hex(),
+            sim.mapgen_rng.native_state_hex(),
+        ],
+        rng,
+    );
+}
+
+// Ares simulates this Smoke system itself (hooks 0x62DF05, 0x62FD60) and
+// builds no ParticleClass children.
+#[test]
+fn particle_system_physical_disposal_removes_retained_child_air_entries() {
+    let rules =
+        crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            "[Particles]\n0=Smoke\n[Smoke]\nBehavesLike=Smoke\nMaxEC=80\n\
+             [ParticleSystems]\n0=SmokeSys\n[SmokeSys]\nBehavesLike=Smoke\nHoldsWhat=Smoke\n",
+        ))
+        .unwrap();
+    let mut sim = Simulation::new();
+    let system_id = spawn_particle_system(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        crate::rules::particle_system_type::ParticleSystemTypeId(0),
+        IVec3::new(500, 700, 90),
+        None,
+        None,
+        IVec3::ZERO,
+        None,
+        &rules,
+    )
+    .unwrap();
+    assert!(crate::sim::particles::system_ai::tick_particle_system(
+        &mut sim,
+        &rules,
+        system_id,
+        crate::sim::world::UninitContext::new(&rules)
+    ));
+    let child_id = sim.particle_systems().get(system_id).unwrap().particles()[0].stable_id();
+    assert_eq!(
+        sim.substrate.display.layer_of(child_id),
+        Some(super::display_layers::DisplayLayer::AIR)
+    );
+    assert!(!sim.live_object_order_snapshot().contains(&child_id));
+    let rng = [
+        sim.scenario_rng.native_state_hex(),
+        sim.main_rng.native_state_hex(),
+        sim.mapgen_rng.native_state_hex(),
+    ];
+
+    sim.finalize_and_remove_common(system_id, super::UninitContext::new(&rules), 1);
+
+    assert!(sim.substrate.particle_systems.get(system_id).is_none());
+    assert_eq!(sim.substrate.display.layer_of(system_id), None);
+    assert_eq!(sim.substrate.display.layer_of(child_id), None);
+    assert!(!sim.live_object_order_snapshot().contains(&system_id));
+    assert_eq!(
+        [
+            sim.scenario_rng.native_state_hex(),
+            sim.main_rng.native_state_hex(),
+            sim.mapgen_rng.native_state_hex(),
+        ],
+        rng
+    );
 }
 
 #[test]

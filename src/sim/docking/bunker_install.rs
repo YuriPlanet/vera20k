@@ -634,6 +634,453 @@ mod tests {
         assert_eq!(unit.body_facing.destination(), 0x6000);
     }
 
+    /// Issue #2235: a Rocketeer hovering over the bunker must not keep the
+    /// tank out. The air unit takes off, flies to the bunker's cell and holds
+    /// there (BalloonHover); the tank's Enter order follows.
+    #[test]
+    fn retail_tank_bunker_entry_with_a_rocketeer_over_the_bunker() {
+        use crate::sim::command::{Command, CommandEnvelope};
+
+        let Some(mut rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art()
+        else {
+            return;
+        };
+        let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        crate::map::theater::load_theater(&mut assets, "TEMPERATE").unwrap();
+        let wall_names = ["NATBNK_A", "NATBNK_B", "NATBNK_AD", "NATBNK_BD"].map(str::to_owned);
+        assert_eq!(
+            rules.bind_anim_class_assets(&wall_names, &assets, "TEM", "TEMPERATE"),
+            0
+        );
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x458E50);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        sim.set_input_delay_ticks(0);
+        sim.session.set_binary_frame_for_test(1);
+        let bunker = sim
+            .spawn_object("NATBNK", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let rocketeer = sim
+            .spawn_object("JUMPJET", "Americans", 14, 10, 0, &rules)
+            .unwrap();
+        let owner = sim.interner.intern("Americans");
+        sim.queue_command(CommandEnvelope::new(
+            owner,
+            sim.session.tick() + 1,
+            Command::Move {
+                entity_id: rocketeer,
+                target_rx: 10,
+                target_ry: 10,
+            },
+        ));
+        let mut airborne = false;
+        for _ in 0..400 {
+            let commands = sim.take_due_commands();
+            let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid);
+            sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
+            let Some(flyer) = sim.substrate.entities.get(rocketeer) else {
+                break;
+            };
+            airborne |= flyer.position.rx().abs_diff(10) <= 1
+                && flyer.position.ry().abs_diff(10) <= 1
+                && crate::sim::movement::air_movement::current_fly_height(
+                    flyer,
+                    sim.map.resolved_terrain.as_ref(),
+                ) > 0;
+            if airborne
+                && sim.substrate.occupancy.get(10, 10).is_none_or(|cell| {
+                    cell.iter_layer(movement::locomotor::MovementLayer::Ground)
+                        .all(|entry| entry.entity_id != rocketeer)
+                })
+            {
+                break;
+            }
+        }
+        let flyer_over = sim.substrate.entities.get(rocketeer).is_some_and(|flyer| {
+            flyer.position.rx().abs_diff(10) <= 1 && flyer.position.ry().abs_diff(10) <= 1
+        });
+        assert!(
+            airborne && flyer_over,
+            "the Rocketeer must hold over the bunker before the tank is ordered in"
+        );
+
+        let tank = sim
+            .spawn_object("LTNK", "Americans", 6, 10, 0, &rules)
+            .unwrap();
+        sim.queue_command(CommandEnvelope::new(
+            owner,
+            sim.session.tick() + 1,
+            Command::clicked_mission(
+                tank,
+                crate::sim::mission::MissionType::Enter,
+                crate::sim::combat::TargetKind::Entity(bunker),
+            ),
+        ));
+        let mut trace = Vec::new();
+        let mut previous = None;
+        for _ in 0..600 {
+            let commands = sim.take_due_commands();
+            let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid);
+            sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
+            let state = rt(&sim.substrate.entities, bunker).state();
+            if previous != Some(state) {
+                let unit = sim.substrate.entities.get(tank).unwrap();
+                let flyer = sim.substrate.entities.get(rocketeer).unwrap();
+                trace.push(format!(
+                    "frame={} state={state:?} tank=({},{}) mission={:?} moving={:?} nav={:?} \
+                     flyer=({},{}) z={:?} listed={:?}",
+                    sim.session.binary_frame(),
+                    unit.position.rx(),
+                    unit.position.ry(),
+                    unit.mission.current(),
+                    movement::motion_query::is_moving(unit),
+                    unit.navigation.nav_com(),
+                    flyer.position.rx(),
+                    flyer.position.ry(),
+                    flyer.position.exact_z_leptons(),
+                    sim.substrate.occupancy.get(10, 10).map(|cell| cell
+                        .iter_layer(movement::locomotor::MovementLayer::Ground)
+                        .map(|entry| entry.entity_id)
+                        .collect::<Vec<_>>()),
+                ));
+                previous = Some(state);
+            }
+            if state == BunkerState::Occupied {
+                break;
+            }
+        }
+        assert_eq!(
+            rt(&sim.substrate.entities, bunker).state(),
+            BunkerState::Occupied,
+            "entry under a hovering Rocketeer stalled: {trace:#?}"
+        );
+        assert_eq!(
+            sim.substrate.entities.get(tank).unwrap().bunker.link(),
+            BunkerLink::Installed(bunker)
+        );
+    }
+
+    /// Issue #2235 matrix driver: the air unit owned by `air_owner` flies to
+    /// the bunker's cell and hovers there (BalloonHover); once it holds, the
+    /// American tank is ordered in. A hovering jumpjet is off every cell's
+    /// Ground list (it delists through its climb and arrival, see
+    /// `src/sim/occupancy.rs`), so neither the install scans nor the tank's
+    /// cell-entry walk may see it — whatever the air unit's house or
+    /// infantry/vehicle category.
+    fn assert_entry_completes_under_hovering_air(air_type: &str, air_owner: &str) {
+        use crate::sim::command::{Command, CommandEnvelope};
+
+        let Some(mut rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art()
+        else {
+            return;
+        };
+        let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        crate::map::theater::load_theater(&mut assets, "TEMPERATE").unwrap();
+        let wall_names = ["NATBNK_A", "NATBNK_B", "NATBNK_AD", "NATBNK_BD"].map(str::to_owned);
+        assert_eq!(
+            rules.bind_anim_class_assets(&wall_names, &assets, "TEM", "TEMPERATE"),
+            0
+        );
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x458E50);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        sim.set_input_delay_ticks(0);
+        sim.session.set_binary_frame_for_test(1);
+        let bunker = sim
+            .spawn_object("NATBNK", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let flyer_id = sim
+            .spawn_object(air_type, air_owner, 14, 10, 0, &rules)
+            .unwrap();
+        // The human Americans send the flyer's Move: the DoList skips computer Houses' events
+        // (0x0064C4FB..0x0064C50D), and MegaMission never compares sender and actor
+        // (0x004C71F6..0x004C721F).
+        let sender = sim.interner.intern("Americans");
+        sim.queue_command(CommandEnvelope::new(
+            sender,
+            sim.session.tick() + 1,
+            Command::Move {
+                entity_id: flyer_id,
+                target_rx: 10,
+                target_ry: 10,
+            },
+        ));
+        let mut airborne = false;
+        for _ in 0..400 {
+            let commands = sim.take_due_commands();
+            let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid);
+            sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
+            let Some(flyer) = sim.substrate.entities.get(flyer_id) else {
+                break;
+            };
+            airborne |= flyer.position.rx().abs_diff(10) <= 1
+                && flyer.position.ry().abs_diff(10) <= 1
+                && crate::sim::movement::air_movement::current_fly_height(
+                    flyer,
+                    sim.map.resolved_terrain.as_ref(),
+                ) > 0;
+            if airborne
+                && sim.substrate.occupancy.get(10, 10).is_none_or(|cell| {
+                    cell.iter_layer(movement::locomotor::MovementLayer::Ground)
+                        .all(|entry| entry.entity_id != flyer_id)
+                })
+            {
+                break;
+            }
+        }
+        let flyer_over = sim.substrate.entities.get(flyer_id).is_some_and(|flyer| {
+            flyer.position.rx().abs_diff(10) <= 1 && flyer.position.ry().abs_diff(10) <= 1
+        });
+        assert!(
+            airborne && flyer_over,
+            "the {air_type} must hold over the bunker before the tank is ordered in"
+        );
+
+        let owner = sim.interner.intern("Americans");
+        let tank = sim
+            .spawn_object("LTNK", "Americans", 6, 10, 0, &rules)
+            .unwrap();
+        sim.queue_command(CommandEnvelope::new(
+            owner,
+            sim.session.tick() + 1,
+            Command::clicked_mission(
+                tank,
+                crate::sim::mission::MissionType::Enter,
+                crate::sim::combat::TargetKind::Entity(bunker),
+            ),
+        ));
+        let mut trace = Vec::new();
+        let mut previous = None;
+        for _ in 0..600 {
+            let commands = sim.take_due_commands();
+            let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid);
+            sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
+            let state = rt(&sim.substrate.entities, bunker).state();
+            if previous != Some(state) {
+                let unit = sim.substrate.entities.get(tank).unwrap();
+                let flyer = sim
+                    .substrate
+                    .entities
+                    .get(flyer_id)
+                    .map(|flyer| {
+                        format!(
+                            "flyer=({},{}) z={:?} moving={:?}",
+                            flyer.position.rx(),
+                            flyer.position.ry(),
+                            flyer.position.exact_z_leptons(),
+                            movement::motion_query::is_moving(flyer),
+                        )
+                    })
+                    .unwrap_or_else(|| "flyer=retired".to_owned());
+                trace.push(format!(
+                    "frame={} state={state:?} tank=({},{}) mission={:?} moving={:?} nav={:?} {flyer}",
+                    sim.session.binary_frame(),
+                    unit.position.rx(),
+                    unit.position.ry(),
+                    unit.mission.current(),
+                    movement::motion_query::is_moving(unit),
+                    unit.navigation.nav_com(),
+                ));
+                previous = Some(state);
+            }
+            if state == BunkerState::Occupied {
+                break;
+            }
+        }
+        assert_eq!(
+            rt(&sim.substrate.entities, bunker).state(),
+            BunkerState::Occupied,
+            "entry under a hovering {air_type} stalled: {trace:#?}"
+        );
+        assert_eq!(
+            sim.substrate.entities.get(tank).unwrap().bunker.link(),
+            BunkerLink::Installed(bunker)
+        );
+    }
+
+    /// Issue #2235: an enemy Rocketeer hovering over the bunker must not keep
+    /// the tank out (the walk's non-allied arm may only see listed objects).
+    #[test]
+    fn retail_tank_bunker_entry_with_an_enemy_rocketeer_over_the_bunker() {
+        assert_entry_completes_under_hovering_air("JUMPJET", "Russians");
+    }
+
+    /// Issue #2235: a Floating Disc — the issue's second reporter unit, an air
+    /// unit in the Unit category — hovering over the bunker must not keep the
+    /// tank out.
+    #[test]
+    fn retail_tank_bunker_entry_with_a_floating_disc_over_the_bunker() {
+        assert_entry_completes_under_hovering_air("DISK", "Americans");
+    }
+
+    /// Issue #2231. `UnitClass::ReceiveDamage`'s death arm (result 4,
+    /// `0x00737D69`) clears the dying occupant's bunker before anything else
+    /// in the arm: the unit's bunker link (`+0x2E4`) names a building →
+    /// `BuildingClass::ClearBunker @ 0x00459470`, call site `0x00737D97`,
+    /// ahead of the death-explosion gates (`0x00737DA7`) and the kill-site
+    /// `Death_Announcement` calls (`0x00737DC9`/`0x00737E39`/`0x00737E68`).
+    /// The kill reaches the installed tank through retail `[Super]`
+    /// (`PenetratesBunker=yes`) over the receiver's bunker gate; at the kill
+    /// instant the walls must fall (slots 10/11 cleared, the closing 12/13
+    /// set), the down sound play, both links clear and the bunker runtime
+    /// idle — the despawn safety net alone clears the links but keeps the
+    /// walls up.
+    #[test]
+    fn retail_bunkered_tank_killed_in_place_clears_the_bunkers_walls() {
+        use crate::sim::combat::world_receiver::{ReceiverRun, commit_entities};
+        use crate::sim::combat::{EntityDamageEvent, ReceiverCallFlags};
+        use crate::sim::command::{Command, CommandEnvelope};
+        use crate::sim::world::SimSoundEvent;
+
+        let Some(mut rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art()
+        else {
+            return;
+        };
+        let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        crate::map::theater::load_theater(&mut assets, "TEMPERATE").unwrap();
+        let wall_names = [
+            "NATBNK_A",
+            "NATBNK_B",
+            "NATBNK_AD",
+            "NATBNK_BD",
+            "NATBNK_A2",
+            "NATBNK_B2",
+            "NATBNK_A2D",
+            "NATBNK_B2D",
+        ]
+        .map(str::to_owned);
+        assert_eq!(
+            rules.bind_anim_class_assets(&wall_names, &assets, "TEM", "TEMPERATE"),
+            0
+        );
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x459470);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        sim.set_input_delay_ticks(0);
+        sim.session.set_binary_frame_for_test(1);
+        let bunker = sim
+            .spawn_object("NATBNK", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let tank = sim
+            .spawn_object("LTNK", "Americans", 6, 10, 0, &rules)
+            .unwrap();
+        let owner = sim.interner.intern("Americans");
+        sim.queue_command(CommandEnvelope::new(
+            owner,
+            sim.session.tick() + 1,
+            Command::clicked_mission(
+                tank,
+                crate::sim::mission::MissionType::Enter,
+                crate::sim::combat::TargetKind::Entity(bunker),
+            ),
+        ));
+        for _ in 0..600 {
+            let commands = sim.take_due_commands();
+            let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid);
+            sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
+            if rt(&sim.substrate.entities, bunker).state() == BunkerState::Occupied {
+                break;
+            }
+        }
+        {
+            let building = sim.substrate.entities.get(bunker).unwrap();
+            assert_eq!(
+                rt(&sim.substrate.entities, bunker).state(),
+                BunkerState::Occupied
+            );
+            assert_eq!(building.bunker.occupant(), Some(tank));
+            assert!(
+                building.building_art.anim_slots()[10].is_some(),
+                "front wall up"
+            );
+            assert!(
+                building.building_art.anim_slots()[11].is_some(),
+                "rear wall up"
+            );
+        }
+        sim.sound_events.clear_for_test();
+
+        // The killing blow: retail [Super] penetrates the receiver's bunker
+        // gate (the installed-target arm of TechnoClass::ReceiveDamage).
+        let attacker = sim.spawn_object("E1", "Russians", 9, 9, 0, &rules).unwrap();
+        let source_house = sim
+            .substrate
+            .entities
+            .get(attacker)
+            .map(|entity| entity.owner());
+        let warhead = sim.interner.intern("Super");
+        let event = EntityDamageEvent::direct_receiver(
+            tank,
+            600,
+            0,
+            attacker,
+            source_house,
+            warhead,
+            ReceiverCallFlags {
+                ignore_defenses: false,
+                arg6: false,
+            },
+        );
+        let _ = commit_entities(
+            &mut sim,
+            &mut ReceiverRun::default(),
+            &[event],
+            None,
+            &rules,
+            None,
+            &mut Vec::new(),
+        );
+
+        let building = sim.substrate.entities.get(bunker).unwrap();
+        assert_eq!(
+            building.bunker.occupant(),
+            None,
+            "occupant cleared at the kill instant"
+        );
+        assert_eq!(
+            rt(&sim.substrate.entities, bunker).state(),
+            BunkerState::Idle
+        );
+        assert!(
+            building.building_art.anim_slots()[10].is_none(),
+            "front wall down"
+        );
+        assert!(
+            building.building_art.anim_slots()[11].is_none(),
+            "rear wall down"
+        );
+        assert!(
+            building.building_art.anim_slots()[12].is_some(),
+            "front wall closing anim"
+        );
+        assert!(
+            building.building_art.anim_slots()[13].is_some(),
+            "rear wall closing anim"
+        );
+        assert_eq!(
+            sim.substrate.entities.get(tank).unwrap().bunker.link(),
+            BunkerLink::None,
+            "the dying unit's link clears before its death frame"
+        );
+        assert_eq!(
+            sim.sound_events
+                .iter()
+                .filter(|event| matches!(event, SimSoundEvent::BunkerWallsDown { .. }))
+                .count(),
+            1,
+            "ClearBunker plays the walls-down sound once"
+        );
+        assert_eq!(sim.bunker_wall_events.len(), 1);
+        assert!(!sim.bunker_wall_events[0].up);
+        assert_eq!(sim.bunker_wall_events[0].building_id, bunker);
+    }
+
     #[test]
     fn install_coordinates_facing_timer_and_selector_match_native_execution() {
         use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};

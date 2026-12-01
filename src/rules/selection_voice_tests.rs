@@ -221,6 +221,63 @@ fn catalog() -> Arc<SoundRegistry> {
 }
 
 #[test]
+fn voice_select_keeps_the_full_ordered_resolved_list_across_reached_passes() {
+    let ini = IniFile::from_str;
+    let root = ini(
+        "[InfantryTypes]\n0=KEEP\n1=REPLACE\n2=CLEAR\n3=DELIMITERS\n4=DEFAULT\n\
+         [KEEP]\nVoiceSelect=First,Unknown,Second,First\n\
+         [REPLACE]\nVoiceSelect=First\n\
+         [CLEAR]\nVoiceSelect=First\n\
+         [DELIMITERS]\nVoiceSelect=First\n\
+         [DEFAULT]\nVoiceSelectWrong=First\n\
+         [LATE]\nVoiceSelect=First\n",
+    );
+    let lang = ini("[KEEP]\nVoiceSelect=\nvoiceselect=Third\n\
+         [REPLACE]\nVoiceSelect=Second\n\
+         [LATE]\nVoiceSelect=Second\n");
+    let mode = ini("[InfantryTypes]\n5=LATE\n\
+         [KEEP]\nVoiceSelect= \n\
+         [REPLACE]\nVoiceSelect=Third,sEcOnD,Third\n\
+         [CLEAR]\nVoiceSelect=Unknown,NotRegistered\n\
+         [DELIMITERS]\nVoiceSelect=,,,\n");
+    let map = ini("[KEEP]\nvoiceselect=Third\n\
+         [REPLACE]\nVoiceSelect=\n\
+         [CLEAR]\nVoiceSelect=\n\
+         [DELIMITERS]\nVoiceSelect=\n");
+    let sounds = catalog();
+    let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
+        root,
+        Some(lang),
+        ini(""),
+        Arc::clone(&sounds),
+        Default::default(),
+    )
+    .unwrap();
+    let (rules, _, _, _) = owner
+        .load_scenario(
+            crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(Some(&mode)),
+            &map,
+        )
+        .unwrap()
+        .into_parts();
+    assert!(Arc::ptr_eq(owner.fixed_sounds(), &sounds));
+    assert_eq!(
+        rules.object("KEEP").unwrap().voice_select,
+        ["First", "Second", "First"]
+    );
+    assert_eq!(
+        rules.object("REPLACE").unwrap().voice_select,
+        ["Third", "Second", "Third"]
+    );
+    for name in ["CLEAR", "DELIMITERS", "DEFAULT", "LATE"] {
+        assert!(
+            rules.object(name).unwrap().voice_select.is_empty(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn voice_select_readstring128_and_untrimmed_tokens_precede_sound_lookup() {
     let sounds = catalog();
     let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
@@ -386,6 +443,197 @@ fn selection_voice_catalog(native: &Value) -> Arc<SoundRegistry> {
     )))
 }
 
+fn assert_selection_voice_bindings(
+    rules: &RuleSet,
+    type_id: &str,
+    normal: &Value,
+    enslaved: &Value,
+    label: &str,
+) {
+    let object = rules.object(type_id).unwrap();
+    for (key, actual, expected) in [
+        ("VoiceSelect", &object.voice_select, normal),
+        (
+            "VoiceSelectEnslaved",
+            &object.voice_select_enslaved,
+            enslaved,
+        ),
+    ] {
+        assert_eq!(
+            json!(actual.len()),
+            expected["count"],
+            "{label}: {key} count"
+        );
+        assert_eq!(json!(actual), expected["names"], "{label}: {key} slots");
+        assert_eq!(
+            expected["ids"].as_array().unwrap().len(),
+            actual.len(),
+            "{label}: each executed native sound index retains its named slot"
+        );
+    }
+}
+
+#[test]
+fn enslaved_selection_voice_constructor_vectors_match_original_type_constructors() {
+    let native = selection_voice_native();
+    let root = IniFile::from_str(
+        "[InfantryTypes]\n0=E1\n1=SLAV\n[VehicleTypes]\n0=MTNK\n1=VOICE_CONTROL\n",
+    );
+    let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
+        root,
+        None,
+        IniFile::empty(),
+        selection_voice_catalog(&native),
+        Default::default(),
+    )
+    .unwrap();
+    let rules = owner
+        .load_scenario(
+            crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(None),
+            &IniFile::empty(),
+        )
+        .unwrap()
+        .into_parts()
+        .0;
+    let constructors = native["constructors"].as_array().unwrap();
+    assert_eq!(constructors.len(), 4);
+    for row in constructors {
+        let type_id = row["type_id"].as_str().unwrap();
+        assert_selection_voice_bindings(
+            &rules,
+            type_id,
+            &row["normal"],
+            &row["enslaved"],
+            &format!(
+                "{type_id}: original{} supplied poisoned storage",
+                row["entry"]
+            ),
+        );
+    }
+}
+
+#[test]
+fn enslaved_selection_voice_readers_match_original_retained_passes_and_fixed_lookup() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+
+    let native = selection_voice_native();
+    let root = IniFile::from_str("[VehicleTypes]\n0=VOICE_CONTROL\n");
+    let sounds = selection_voice_catalog(&native);
+    let owner = NativeRulesProcessOwner::from_cold_start_sources(
+        root.clone(),
+        None,
+        IniFile::empty(),
+        Arc::clone(&sounds),
+        Default::default(),
+    )
+    .unwrap();
+    let mut layers = RulesLayerStack::new(root);
+    let project = |layers: &RulesLayerStack| {
+        let processed = layers.process().unwrap();
+        let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+        owner.bind_type_audio_references(&mut rules, &processed);
+        rules
+    };
+    let rows = native["authored"].as_array().unwrap();
+    assert_eq!(rows.len(), 15, "all executed retained reader controls");
+    for row in rows {
+        let label = row["name"].as_str().unwrap();
+        assert_selection_voice_bindings(
+            &project(&layers),
+            "VOICE_CONTROL",
+            &row["normal_before"],
+            &row["before"],
+            &format!("{label}: before"),
+        );
+        layers.push(RulesLayerKind::Scenario, ini_sections(&row["sections"]));
+        assert_selection_voice_bindings(
+            &project(&layers),
+            "VOICE_CONTROL",
+            &row["normal_after"],
+            &row["after"],
+            &format!("{label}: after"),
+        );
+    }
+    assert!(Arc::ptr_eq(owner.fixed_sounds(), &sounds));
+}
+
+#[test]
+fn enslaved_selection_voice_reaches_registered_types_and_retains_process_catalog() {
+    let native = selection_voice_native();
+    let rows = native["authored"].as_array().unwrap();
+    let row = |name: &str| rows.iter().find(|row| row["name"] == name).unwrap();
+    let initial = row("both_registered");
+    let duplicates = row("duplicates_case");
+    let constructor = native["constructors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["type_id"] == "VOICE_CONTROL")
+        .unwrap();
+    let raw = initial["sections"]["VOICE_CONTROL"]["VoiceSelectEnslaved"]
+        .as_str()
+        .unwrap();
+    let mut root = IniFile::from_str(&format!(
+        "[VehicleTypes]\n0=VOICE_CONTROL\n[LATE]\nVoiceSelectEnslaved={raw}\n"
+    ));
+    root.merge(&ini_sections(&initial["sections"]));
+    let lang = ini_sections(&row("empty_retains")["sections"]);
+    // Scenario Rules cannot replace the startup-selected SOUNDMD registry.
+    let mode = IniFile::from_str("[VehicleTypes]\n1=LATE\n[SoundList]\n0=AbsentEnslavedVoice\n");
+    let map = ini_sections(&row("wrong_key_case_retains")["sections"]);
+    let sounds = selection_voice_catalog(&native);
+    let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
+        root,
+        Some(lang),
+        IniFile::empty(),
+        Arc::clone(&sounds),
+        Default::default(),
+    )
+    .unwrap();
+    let first = owner
+        .load_scenario(
+            crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(Some(&mode)),
+            &map,
+        )
+        .unwrap()
+        .into_parts()
+        .0;
+    assert_selection_voice_bindings(
+        &first,
+        "VOICE_CONTROL",
+        &initial["normal_after"],
+        &initial["after"],
+        "root/LANG/mode/map reached reads",
+    );
+    assert_selection_voice_bindings(
+        &first,
+        "LATE",
+        &constructor["normal"],
+        &constructor["enslaved"],
+        "unregistered earlier section is not inherited",
+    );
+    let late_map = IniFile::from_str(&format!(
+        "[LATE]\nVoiceSelectEnslaved={}\n",
+        duplicates["raw"].as_str().unwrap()
+    ));
+    let second = owner
+        .load_scenario(
+            crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(Some(&mode)),
+            &late_map,
+        )
+        .unwrap()
+        .into_parts()
+        .0;
+    assert_selection_voice_bindings(
+        &second,
+        "LATE",
+        &constructor["normal"],
+        &duplicates["after"],
+        "registered type receives the reached map vector",
+    );
+    assert!(Arc::ptr_eq(owner.fixed_sounds(), &sounds));
+}
+
 #[test]
 fn resolved_enslaved_selection_voice_changes_configuration_under_identical_rules() {
     let native = selection_voice_native();
@@ -451,4 +699,76 @@ fn resolved_enslaved_selection_voice_changes_configuration_under_identical_rules
         unresolved.simulation_config_hash(),
         "the newly resolved list changes Main draw admission under identical Rules text"
     );
+}
+
+// The test-only retail fixture owns its upward map-loader calls.
+#[cfg(test)]
+#[test]
+#[ignore = "slow; run when changing what it covers"]
+fn enslaved_selection_voice_matches_physical_anytown_battle_rules_and_sound_inputs() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+    let native = selection_voice_native();
+    let rows = native["retail"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    for row in rows {
+        let type_id = row["type_id"].as_str().unwrap();
+        assert_eq!(
+            row["layers"].as_array().unwrap().last().unwrap()["file"],
+            "XMP03T4.MAP"
+        );
+        assert_selection_voice_bindings(
+            &retail.rules,
+            type_id,
+            &row["normal"],
+            &row["enslaved"],
+            "physical AnyTown/Battle production process owner",
+        );
+    }
+    let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+        return;
+    };
+    let layers = rows[0]["layers"].as_array().unwrap();
+    for source in &layers[..3] {
+        let name = source["file"].as_str().unwrap();
+        if source["absent"].as_bool().unwrap_or(false) {
+            assert_eq!(name, "LANGRULE.INI");
+            assert!(
+                assets.resolve_ref(name).is_none(),
+                "the declared optional source is absent"
+            );
+        } else {
+            let selected = crate::rules::retail_sources::select_ini(&assets, name).unwrap();
+            assert_eq!(
+                selected.source.source_sha256,
+                source["sha256"].as_str().unwrap(),
+                "{name}"
+            );
+        }
+    }
+    let (root, assets) = crate::rules::retail_ini_fixture::retail_scenario_assets().unwrap();
+    let map =
+        crate::map::source::load_map_by_name_or_path_with_assets(&root, "XMP03T4.MAP", &assets)
+            .unwrap();
+    let map_hash = match map.source {
+        crate::map::source::LoadedMapSource::Loose { source_sha256, .. }
+        | crate::map::source::LoadedMapSource::Mix { source_sha256, .. } => source_sha256,
+        other => panic!("unexpected physical native map source {other:?}"),
+    };
+    assert_eq!(map_hash, layers[3]["sha256"].as_str().unwrap());
+    let sound = crate::rules::retail_sources::select_ini(&assets, "SOUNDMD.INI").unwrap();
+    assert_eq!(
+        sound.source.source_sha256,
+        native["sound_registry"]["sha256"].as_str().unwrap()
+    );
+    let audio = crate::rules::audio_sources::AudioDefinitions::select(&assets);
+    for original in native["sound_registry"]["rows"].as_array().unwrap() {
+        let sound = audio
+            .sounds()
+            .get(original["name"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(json!(sound.sounds), original["samples"]);
+    }
 }

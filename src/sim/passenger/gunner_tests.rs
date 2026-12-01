@@ -365,6 +365,53 @@ fn retail_loaded_ifv_survives_transport_snapshot_unload_and_reentry() {
 }
 
 #[test]
+fn retail_ifv_boarding_and_departure_retry_keep_one_selection_owner() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    // Original physical RULESMD readers plus ReceiveGunner 746420 establish
+    // these values. The final production Battle/Hills rules remain the inputs.
+    for (passenger_type, expected, weapon) in [
+        ("E1", (2, 1), "CRM60"),
+        ("ENGINEER", (1, 2), "RepairBullet"),
+        ("SHK", (6, 3), "CRElectricBolt"),
+        ("GGI", (16, 3), "CRMissileLauncher"),
+    ] {
+        let (mut sim, _) = arena(rules);
+        let (ifv, passenger) = spawn_and_board(&mut sim, rules, passenger_type);
+        assert_selection(&sim, ifv, expected);
+        assert_current_weapon(&sim, rules, ifv, weapon);
+        let before_cargo =
+            serde_json::to_value(entity(&sim, ifv).passenger_role().cargo().unwrap()).unwrap();
+        assert_eq!(
+            depart_cargo_head(
+                &mut sim,
+                rules,
+                ifv,
+                DepartureRoute::Vehicle,
+                |sim, departing, _| {
+                    assert_eq!(departing, passenger);
+                    assert_selection(sim, ifv, (0, 0));
+                    Err(DepartureFailure::Placement)
+                },
+                &mut crate::sim::world::FrameEffects::default(),
+            ),
+            Err(DepartureFailure::Placement)
+        );
+        assert_selection(&sim, ifv, expected);
+        assert_current_weapon(&sim, rules, ifv, weapon);
+        assert_boarded(&sim, ifv, passenger);
+        assert_eq!(
+            serde_json::to_value(entity(&sim, ifv).passenger_role().cargo().unwrap()).unwrap(),
+            before_cargo,
+            "{passenger_type}: a refused exit restores exact cargo bookkeeping"
+        );
+        unload_at_clear_exit(&mut sim, rules, ifv, passenger);
+    }
+}
+
+#[test]
 fn retail_empty_ifv_departure_resets_selection_without_a_passenger() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
@@ -436,6 +483,48 @@ fn retail_boarded_ifv_snapshot_restores_selection_and_cargo_then_unloads() {
         cargo
     );
     unload_at_clear_exit(&mut restored, rules, ifv, passenger);
+}
+
+#[test]
+fn retail_gi_ifv_fires_its_selected_weapon_without_changing_the_turret() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let (mut sim, grid) = arena(rules);
+    let (ifv, passenger) = spawn_and_board(&mut sim, rules, "E1");
+    assert_selection(&sim, ifv, (2, 1));
+    assert_current_weapon(&sim, rules, ifv, "CRM60");
+    let target = sim
+        .spawn_object("HTNK", "Russians", 20, 16, 192, rules)
+        .expect("spawn target");
+    assert!(sim.apply_command(
+        OWNER,
+        &Command::Attack {
+            attacker_id: ifv,
+            target_id: target,
+        },
+        Some(rules),
+    ));
+    let mut fired = false;
+    for _ in 0..120 {
+        sim.fire_events.clear_for_test();
+        sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
+        assert_selection(&sim, ifv, (2, 1));
+        if let Some(event) = sim
+            .fire_events
+            .iter()
+            .find(|event| event.attacker_id == ifv)
+        {
+            assert_eq!(sim.interner.resolve(event.weapon_id), "CRM60");
+            assert!(entity(&sim, ifv).seldom.rearm_timer.duration() > 0);
+            fired = true;
+            break;
+        }
+    }
+    assert!(fired, "the boarded GI IFV never fired its retail weapon");
+    assert_boarded(&sim, ifv, passenger);
+    assert_current_weapon(&sim, rules, ifv, "CRM60");
 }
 
 #[test]

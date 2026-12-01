@@ -1,7 +1,7 @@
 //! Production rules/admission -> retained strip -> displayed/clicked identity.
 //! Native ordering goldens are separate from the bounded admission fixture.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use serde_json::Value;
@@ -16,8 +16,8 @@ use crate::sim::world::{LifecycleOutput, Simulation};
 use crate::ui::sidebar::cameo_order::{Cameo, CameoId, CameoReconcile};
 use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
 use crate::ui::sidebar::{
-    SidebarAction, SidebarChromeLayoutSpec, SidebarTab, SidebarView, build_sidebar_view_with_spec,
-    hit_test_item,
+    ArmedSidebarEntry, SidebarAction, SidebarChromeLayoutSpec, SidebarTab, SidebarView,
+    build_sidebar_view_with_spec, hit_test_item,
 };
 use crate::util::save_codec;
 
@@ -305,6 +305,20 @@ fn native_context_world(context: &Value) -> (Simulation, RuleSet, InternedId, Cs
     (sim, rules, owner, csf)
 }
 
+fn native_history_world() -> (Simulation, RuleSet, InternedId, CsfFile, Value) {
+    let corpus: Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/sidebar_oracle/cameo_order.json",
+    ))
+    .unwrap();
+    let history = &corpus["histories"][0];
+    let (sim, rules, owner, csf) = native_context_world(history);
+    // The tenth accepted ordinary insertion is the native complete roster
+    // before supers, repricing or removals. Expected order is never computed
+    // from the Rust comparator or an independent test sorting function.
+    let expected = history["steps"][9]["order"].clone();
+    (sim, rules, owner, csf, expected)
+}
+
 // The native insertion order and top row: Ares 3.0 inserts at its own
 // lower bound (1002C2D0, hook 0x6A8710) and keeps the top cameo row after
 // a removal (1002C660, hook 0x6AA600); see docs/ares-sidebar-ui-hooks.md.
@@ -520,6 +534,363 @@ fn production_projection_uses_rule_side_category_flags_and_csf_utf16_inputs() {
     assert_eq!(compared, 26 * 26);
 }
 
+// The native insertion order and top row: Ares 3.0 inserts at its own
+// lower bound (1002C2D0, hook 0x6A8710) and keeps the top cameo row after
+// a removal (1002C660, hook 0x6AA600); see docs/ares-sidebar-ui-hooks.md.
+#[test]
+fn native_order_reaches_localized_views_scrolling_and_click_identity() {
+    let (sim, rules, owner, csf, expected) = native_history_world();
+    let options = all_build_options_for_owner(&sim, &rules, "Americans");
+    assert_eq!(
+        options
+            .iter()
+            .filter(|item| item.visible_in_sidebar())
+            .count(),
+        10
+    );
+    let candidates = cameo_candidates(&sim, &rules, Some(&csf), owner, &options, &[]);
+    let mut projection = SidebarProjectionState::default();
+    assert!(
+        !projection
+            .model.reconcile_fixture(owner, &candidates, 3, false)
+            .build_inserted(),
+        "scenario seeding is silent"
+    );
+    assert!(
+        !projection
+            .model.reconcile_fixture(owner, &candidates, 3, false)
+            .build_inserted(),
+        "retained identities are not insertions"
+    );
+
+    for tab in SidebarTab::all() {
+        let expected = expected[tab.tab_index()].as_array().unwrap();
+        projection.model.set_scroll_row(tab, 0);
+        let first = view(&sim, &options, &projection, tab, 360.0);
+        for scroll in 0..=first.max_scroll_rows {
+            projection.model.set_scroll_row(tab, scroll);
+            let view = view(&sim, &options, &projection, tab, 360.0);
+            let names: Vec<_> = view
+                .items
+                .iter()
+                .map(|item| item.type_id.as_str())
+                .collect();
+            let expected_names: Vec<_> = expected
+                .iter()
+                .skip(scroll * 2)
+                .take(view.layout.side2_tile_count * 2)
+                .map(|name| name.as_str().unwrap())
+                .collect();
+            assert_eq!(names, expected_names, "{tab:?}, row {scroll}");
+            for item in &view.items {
+                let object = rules.object(&item.type_id).unwrap();
+                assert_eq!(
+                    item.display_name,
+                    csf.get(object.ui_name.as_deref().unwrap()).unwrap()
+                );
+                assert_ne!(item.display_name, object.name.as_deref().unwrap());
+                assert_eq!(
+                    hit_test_item(item, false, false),
+                    SidebarAction::CameoPress {
+                        type_id: item.type_id.clone(),
+                        right: false,
+                        shift: false,
+                        at_build_limit: item.at_build_limit,
+                    },
+                );
+                let option = options
+                    .iter()
+                    .find(|option| sim.interner().resolve(option.type_id) == item.type_id)
+                    .unwrap();
+                assert_eq!(item.cost, Some(option.cost));
+                assert_eq!(item.queue_category, option.queue_category);
+            }
+        }
+    }
+    projection.model.set_scroll_row(SidebarTab::Vehicle, 1);
+    let scrolled = view(&sim, &options, &projection, SidebarTab::Vehicle, 360.0);
+    assert_eq!(
+        scrolled.scroll_rows, 1,
+        "fixture must exercise an actual second page"
+    );
+}
+
+#[test]
+fn only_an_accepted_new_object_in_the_same_house_announces_construction_options() {
+    for ares_way in [false, true] {
+        let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
+        let (sim, rules, owner, csf, _) = native_history_world();
+        let options = all_build_options_for_owner(&sim, &rules, "Americans");
+        let candidates = cameo_candidates(&sim, &rules, Some(&csf), owner, &options, &[]);
+        let mut initial = candidates.clone();
+        let tank = CameoId::Object(sim.interner().get("tank").unwrap());
+        initial
+            .iter_mut()
+            .find(|item| item.id == tank)
+            .unwrap()
+            .available = false;
+        let mut projection = SidebarProjectionState::default();
+        assert!(
+            !projection
+                .model.reconcile_fixture(owner, &initial, 3, false)
+                .build_inserted()
+        );
+        assert!(
+            !projection
+                .model.reconcile_fixture(owner, &candidates, 3, false)
+                .build_inserted(),
+            "a refresh does not add ordinary entries without a House pass"
+        );
+        projection.model.apply_lifecycle_output(
+            &LifecycleOutput::SidebarRecalculated { owner },
+            Some(owner),
+            ares_way,
+        );
+        assert!(
+            projection
+                .model.reconcile_fixture(owner, &candidates, 3, false)
+                .build_inserted()
+        );
+        assert!(
+            !projection
+                .model.reconcile_fixture(owner, &candidates, 3, false)
+                .build_inserted()
+        );
+        projection.model.apply_lifecycle_output(
+            &LifecycleOutput::SidebarRecalculated { owner },
+            Some(owner),
+            ares_way,
+        );
+        assert!(
+            !projection
+                .model.reconcile_fixture(owner, &initial, 3, false)
+                .build_inserted(),
+            "removal is silent"
+        );
+        projection.model.apply_lifecycle_output(
+            &LifecycleOutput::SidebarRecalculated { owner },
+            Some(owner),
+            ares_way,
+        );
+        assert!(
+            projection
+                .model.reconcile_fixture(owner, &candidates, 3, false)
+                .build_inserted(),
+            "a later accepted reinsertion announces again"
+        );
+        let other = sim.interner().get("TESTBUILD").unwrap();
+        assert!(
+            !projection
+                .model.reconcile_fixture(other, &candidates, 3, false)
+                .build_inserted(),
+            "local-house replacement seeds silently"
+        );
+    }
+}
+
+#[test]
+fn a_house_recheck_stays_pending_until_the_projection_runs_it() {
+    for ares_way in [false, true] {
+        let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
+        // House4F92E2 is event-driven, so the strip pass it requested must run in
+        // the frame that produced it rather than wait for the next player input.
+        let mut projection = SidebarProjectionState::default();
+        let owner = InternedId::default();
+        assert!(!projection.model.cameo_recheck_pending());
+        projection.model.apply_lifecycle_output(
+            &LifecycleOutput::SidebarRecalculated { owner },
+            Some(owner),
+            ares_way,
+        );
+        assert!(projection.model.cameo_recheck_pending());
+        projection.model.reconcile_cameos(owner, &[], 3, &[], false);
+        assert!(!projection.model.cameo_recheck_pending());
+    }
+}
+
+#[test]
+#[ignore = "slow; CI runs it"]
+fn building_production_darkens_other_cameos_until_cancelled() {
+    for ares_way in [false, true] {
+        let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
+        let Some(rules) =
+            crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+                .map(|retail| retail.rules)
+        else {
+            return;
+        };
+        let (mut sim, owner) = world(&rules, &["GACNST", "GAPOWR", "GAPILE"]);
+        let options = all_build_options_for_owner(&sim, &rules, "Americans");
+        let candidates = cameo_candidates(&sim, &rules, None, owner, &options, &[]);
+        let mut projection = SidebarProjectionState::default();
+        projection.model.reconcile_fixture(owner, &candidates, 12, false);
+        let drawn = view(&sim, &options, &projection, SidebarTab::Building, 1200.0);
+        projection.replace_view(Some(drawn));
+        assert!(
+            crate::sim::production::enqueue_by_type(
+                &mut sim,
+                &rules,
+                "Americans",
+                "GAPOWR",
+                &mut crate::sim::world::FrameEffects::default(),
+                false,
+            )
+            .is_ok()
+        );
+        for output in sim.take_lifecycle_outputs_for_test() {
+            projection.model.apply_lifecycle_output(&output, Some(owner), ares_way);
+        }
+        projection.model.reconcile_factory_links(&sim, owner);
+        projection.refresh_cameo_draw_state(
+            &sim,
+            &frame_for(&sim, &rules, owner),
+            &rules,
+            owner,
+            None,
+        );
+        let items = &projection.view().unwrap().items;
+        assert!(
+            items
+                .iter()
+                .find(|item| item.type_id == "GAPOWR")
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            !items
+                .iter()
+                .find(|item| item.type_id == "GAPILE")
+                .unwrap()
+                .enabled,
+            "StripDraw6A95C8..6A95E9 sees an active request anywhere in the strip"
+        );
+        assert!(sim.suspend_production_for_test(
+            "Americans",
+            crate::sim::production::ProductionCategory::Building,
+        ));
+        projection.refresh_cameo_draw_state(
+            &sim,
+            &frame_for(&sim, &rules, owner),
+            &rules,
+            owner,
+            None,
+        );
+        assert!(
+            projection
+                .view()
+                .unwrap()
+                .items
+                .iter()
+                .find(|item| item.type_id == "GAPOWR")
+                .unwrap()
+                .is_on_hold
+        );
+        assert!(
+            !projection
+                .view()
+                .unwrap()
+                .items
+                .iter()
+                .find(|item| item.type_id == "GAPILE")
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            crate::sim::production::enqueue_by_type(
+                &mut sim,
+                &rules,
+                "Americans",
+                "GAPOWR",
+                &mut crate::sim::world::FrameEffects::default(),
+                false,
+            )
+            .is_ok()
+        );
+        for _ in 0..4096 {
+            let frame = sim
+                .advance_app_frame(
+                    &[],
+                    &rules,
+                    67,
+                    crate::sim::world::TickLane::Ordinary,
+                    &mut crate::sim::world::FrameEffects::default(),
+                )
+                .unwrap();
+            for output in &frame.lifecycle_outputs {
+                projection.model.apply_lifecycle_output(output, Some(owner), ares_way);
+            }
+            projection.refresh_cameo_draw_state(
+                &sim,
+                &frame_for(&sim, &rules, owner),
+                &rules,
+                owner,
+                None,
+            );
+            if projection
+                .view()
+                .unwrap()
+                .items
+                .iter()
+                .any(|item| item.type_id == "GAPOWR" && item.is_ready)
+            {
+                break;
+            }
+        }
+        let items = &projection.view().unwrap().items;
+        let power = items.iter().find(|item| item.type_id == "GAPOWR").unwrap();
+        assert!(power.enabled && power.is_ready && power.progress == 1.0);
+        assert!(
+            !items
+                .iter()
+                .find(|item| item.type_id == "GAPILE")
+                .unwrap()
+                .enabled,
+            "ready-to-place still owns the strip"
+        );
+        assert!(crate::sim::production::cancel_production_for_owner(
+            &mut sim,
+            &rules,
+            "Americans",
+            crate::sim::production::ProductionCancellation::Type {
+                type_id: "GAPOWR".into(),
+                naval: false
+            },
+            false,
+            &mut crate::sim::world::FrameEffects::default(),
+        ));
+        for output in sim.take_lifecycle_outputs_for_test() {
+            projection.model.apply_lifecycle_output(&output, Some(owner), ares_way);
+        }
+        projection.model.reconcile_factory_links(&sim, owner);
+        projection.refresh_cameo_draw_state(
+            &sim,
+            &frame_for(&sim, &rules, owner),
+            &rules,
+            owner,
+            None,
+        );
+        assert!(
+            projection
+                .view()
+                .unwrap()
+                .items
+                .iter()
+                .find(|item| item.type_id == "GAPILE")
+                .unwrap()
+                .enabled,
+            "cancellation releases the strip without another input"
+        );
+        let power = projection
+            .view()
+            .unwrap()
+            .items
+            .iter()
+            .find(|item| item.type_id == "GAPOWR")
+            .unwrap();
+        assert!(!power.is_ready && !power.is_on_hold && power.progress == 0.0);
+    }
+}
+
 #[test]
 #[ignore = "slow; CI runs it"]
 fn busy_strip_draw_matches_native_pending_and_linked_controls() {
@@ -678,4 +1049,385 @@ fn busy_strip_draw_matches_native_pending_and_linked_controls() {
             }
         }
     }
+}
+
+#[test]
+fn a_retained_cameo_darkens_on_the_frame_its_restriction_appears() {
+    // `StripClass::Draw @ 0x006A9540` re-asks `FindFactory(1, 1, 1)`,
+    // `CanBuild(type, 0, 0)` and `CheckBuildLimit` for every entry it draws.
+    // A BuildLimit reached between two House passes must darken the retained
+    // cameo without another projection rebuild or an unrelated input.
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art() else {
+        return;
+    };
+    let (mut sim, owner) = world(
+        &rules,
+        &[
+            "GACNST", "GAPOWR", "GAPILE", "GAREFN", "GAWEAP", "GAAIRC", "GATECH",
+        ],
+    );
+    let options = all_build_options_for_owner(&sim, &rules, "Americans");
+    let candidates = cameo_candidates(&sim, &rules, None, owner, &options, &[]);
+    let mut projection = SidebarProjectionState::default();
+    projection.model.reconcile_fixture(owner, &candidates, 12, false);
+    // Retail `BuildLimit=1` types on both factory kinds: the Chronosphere on
+    // the Buildings factory and Tanya on the house's Infantry factory.
+    let drawn_state = |projection: &SidebarProjectionState, type_id: &str| {
+        let item = projection
+            .view()
+            .expect("reviewed projection")
+            .items
+            .iter()
+            .find(|item| item.type_id == type_id)
+            .unwrap_or_else(|| panic!("the base admits the {type_id} cameo"));
+        (item.enabled, item.at_build_limit)
+    };
+    let drawn = view(&sim, &options, &projection, SidebarTab::Defense, 2400.0);
+    projection.replace_view(Some(drawn));
+    projection.refresh_cameo_draw_state(&sim, &frame_for(&sim, &rules, owner), &rules, owner, None);
+    assert_eq!(drawn_state(&projection, "GACSPH"), (true, false));
+
+    // The house builds the one Chronosphere its `BuildLimit=1` allows.
+    sim.spawn_object("GACSPH", "Americans", 30, 4, 0, &rules)
+        .expect("place the Chronosphere");
+    projection.refresh_cameo_draw_state(&sim, &frame_for(&sim, &rules, owner), &rules, owner, None);
+    assert_eq!(
+        drawn_state(&projection, "GACSPH"),
+        (false, true),
+        "the retained cameo draws the unavailable overlay and gates the press"
+    );
+
+    let drawn = view(&sim, &options, &projection, SidebarTab::Infantry, 2400.0);
+    projection.replace_view(Some(drawn));
+    projection.refresh_cameo_draw_state(&sim, &frame_for(&sim, &rules, owner), &rules, owner, None);
+    assert_eq!(drawn_state(&projection, "TANY"), (true, false));
+    sim.spawn_object("TANY", "Americans", 4, 20, 0, &rules)
+        .expect("place Tanya");
+    projection.refresh_cameo_draw_state(&sim, &frame_for(&sim, &rules, owner), &rules, owner, None);
+    assert_eq!(
+        drawn_state(&projection, "TANY"),
+        (false, true),
+        "the same Draw queries cover a house factory's retained infantry cameo"
+    );
+}
+
+#[test]
+fn retail_rules_admission_and_csf_names_keep_the_same_identity_in_every_view() {
+    // Extracted RULESMD/ARTMD are an explicit base-rules fixture, not a claim
+    // about all mode/map layers. The separate native replay supplies order.
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art() else {
+        return;
+    };
+    let (sim, owner) = world(
+        &rules,
+        &[
+            "GACNST", "GAPOWR", "GAPILE", "GAREFN", "GAWEAP", "GAAIRC", "GATECH",
+        ],
+    );
+    let options = all_build_options_for_owner(&sim, &rules, "Americans");
+    let csf = crate::rules::retail_ini_fixture::retail_assets().map(|(_, assets)| {
+        let selected = assets
+            .load_file_from_mix("ra2md.csf")
+            .expect("retail active-YR string table");
+        CsfFile::from_bytes(&selected.bytes).unwrap()
+    });
+    let candidates = cameo_candidates(&sim, &rules, csf.as_ref(), owner, &options, &[]);
+    let mut projection = SidebarProjectionState::default();
+    assert!(
+        !projection
+            .model.reconcile_fixture(owner, &candidates, 3, false)
+            .build_inserted()
+    );
+    let visible: HashSet<_> = options
+        .iter()
+        .filter(|item| item.visible_in_sidebar())
+        .map(|item| item.type_id)
+        .collect();
+    assert!(
+        visible.contains(&sim.interner().get("E1").unwrap()),
+        "placed Allied barracks exposes the GI"
+    );
+    assert!(
+        !visible.contains(&sim.interner().get("E2").unwrap()),
+        "foreign infantry is not admitted by the Allied factory"
+    );
+    let mut observed = HashSet::new();
+    for tab in SidebarTab::all() {
+        let view = view(&sim, &options, &projection, tab, 2400.0);
+        for item in &view.items {
+            let id = sim.interner().get(&item.type_id).unwrap();
+            assert!(
+                observed.insert(id),
+                "no duplicate projected identity: {}",
+                item.type_id
+            );
+            assert!(visible.contains(&id));
+            let kind = rules.object(&item.type_id).unwrap();
+            let label = kind.ui_name.as_deref().unwrap();
+            let expected_name = csf
+                .as_ref()
+                .map_or_else(|| label.to_string(), |csf| csf.text(label).into_owned());
+            assert_eq!(item.display_name, expected_name);
+            assert_eq!(item.cost, Some(sim.cost_of(owner, kind, &rules)));
+            assert!(
+                matches!(hit_test_item(item, false, false), SidebarAction::CameoPress { type_id, .. } if type_id == item.type_id)
+            );
+        }
+    }
+    assert_eq!(observed, visible);
+}
+
+/// Supplied charge/hold flags isolate retained membership from the live click
+/// decision. Native CanFire/Select controls and real retail power transitions
+/// are covered separately by the superweapon cameo tests.
+#[test]
+fn superweapon_retained_cameo_keeps_identity_through_hold_and_recovery() {
+    use crate::app::input::state::MatchInputState;
+    use crate::app::input::superweapon_cameo::{self, SuperWeaponClick};
+    use crate::app::types::TargetingMode;
+    use crate::sim::superweapon::{SuperWeaponInstance, superweapon_views_for_owner};
+
+    fn sw_cameo(
+        sim: &Simulation,
+        rules: &RuleSet,
+        owner: InternedId,
+        projection: &mut SidebarProjectionState,
+        armed: Option<&ArmedSidebarEntry>,
+    ) -> (crate::ui::sidebar::SidebarItem, CameoReconcile) {
+        let sw_views = superweapon_views_for_owner(sim, rules, &owner);
+        let candidates = cameo_candidates(sim, rules, None, owner, &[], &sw_views);
+        let change = projection.model.reconcile_cameos(owner, &candidates, 3, &[], false);
+        let ids: Vec<_> = projection
+            .model.cameo_strips()
+            .items(SidebarTab::Defense)
+            .iter()
+            .map(|entry| entry.id)
+            .collect();
+        assert_eq!(ids, vec![CameoId::SuperWeapon(sw_views[0].type_id)]);
+        let mut sidebar = build_sidebar_view_with_spec(
+            SidebarChromeLayoutSpec::stock(),
+            crate::ui::sidebar::SidebarFrame::native(800, 430),
+            SidebarTab::Defense,
+            50_000,
+            1_000,
+            0,
+            None,
+            &[],
+            &[],
+            &[],
+            armed,
+            Some(sim.interner()),
+            &sw_views,
+            &SidebarGadgetState::new(),
+            None,
+            None,
+            None,
+            None,
+            [None; 2],
+            projection.model.cameo_strips(),
+        );
+        assert_eq!(
+            sidebar.items.len(),
+            1,
+            "one retained Super, without duplicates"
+        );
+        // The per-frame receiver must restore the live Super display without
+        // rebuilding membership; drain transitions use this same receiver.
+        sidebar.items[0].super_weapon_display = None;
+        projection.model.apply_cameo_draw_state(
+            &mut sidebar,
+            sim,
+            &frame_for(sim, rules, owner),
+            rules,
+            owner,
+            None,
+        );
+        assert_eq!(
+            sidebar.items[0].super_weapon_display,
+            Some(sw_views[0].display)
+        );
+        (sidebar.items[0].clone(), change)
+    }
+
+    fn click(
+        sim: &Simulation,
+        rules: &RuleSet,
+        owner: InternedId,
+        item: &crate::ui::sidebar::SidebarItem,
+        right: bool,
+        input: &mut MatchInputState,
+        gadgets: &mut SidebarGadgetState,
+    ) -> SuperWeaponClick {
+        let SidebarAction::SuperWeaponPress {
+            section,
+            right: routed_right,
+        } = hit_test_item(item, right, false)
+        else {
+            panic!("held and charging cameos must still forward their press");
+        };
+        assert_eq!(section, "NukeSpecial");
+        assert_eq!(routed_right, right);
+        let views = superweapon_views_for_owner(sim, rules, &owner);
+        superweapon_cameo::press(
+            input,
+            gadgets,
+            views.iter().find(|view| view.display_name == section),
+            rules.super_weapon(&section).unwrap().action.as_deref(),
+            right,
+        )
+    }
+
+    let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
+         [SuperWeaponTypes]\n0=NukeSpecial\n\
+         [NukeSpecial]\nType=MultiMissile\nAction=Nuke\nRechargeTime=10\nIsPowered=yes\n",
+    ))
+    .unwrap();
+    let mut sim = Simulation::with_seed(0);
+    let owner = sim.intern("Americans");
+    sim.houses_mut_for_test()
+        .register(HouseState::new(owner, 0, None, true, 0, 10));
+    let sw_type = sim.intern("NukeSpecial");
+    let mut instance = SuperWeaponInstance::new(sw_type, owner, 0);
+    instance.set_is_active_for_test(true);
+    instance.set_is_ready_for_test(true);
+    sim.super_weapons_mut_for_test()
+        .entry(owner)
+        .or_default()
+        .insert(sw_type, instance);
+    let mut projection = SidebarProjectionState::default();
+    let (online, initial) = sw_cameo(&sim, &rules, owner, &mut projection, None);
+    assert!(online.enabled && online.is_ready);
+    assert_eq!(
+        initial
+            .transitions()
+            .tab_button_disabled(SidebarTab::Defense),
+        Some(false)
+    );
+
+    sim.super_weapons_mut_for_test()
+        .get_mut(&owner)
+        .unwrap()
+        .get_mut(&sw_type)
+        .unwrap()
+        .set_is_suspended_for_test(true);
+    let (held, change) = sw_cameo(&sim, &rules, owner, &mut projection, None);
+    assert_eq!(
+        change,
+        CameoReconcile::default(),
+        "hold keeps the retained entry"
+    );
+    // A held Super cannot fire, so StripDraw never darkens it (6A99B5).
+    assert!(held.enabled && held.is_ready);
+    let mut input = MatchInputState::new(Default::default());
+    let mut gadgets = SidebarGadgetState::new();
+    input.begin_building_placement("BUILDING", 0, owner);
+    gadgets.repair_mode_on = true;
+    // Cached online draw flags cannot admit the newly held live Super.
+    assert_eq!(
+        click(
+            &sim,
+            &rules,
+            owner,
+            &online,
+            false,
+            &mut input,
+            &mut gadgets
+        ),
+        SuperWeaponClick::Refused
+    );
+    assert!(
+        input
+            .targeting_mode
+            .as_ref()
+            .unwrap()
+            .as_building_placement()
+            .is_some()
+    );
+    assert!(gadgets.repair_mode_on);
+
+    input.targeting_mode = Some(TargetingMode::SuperWeapon("NukeSpecial".into()));
+    let (armed_held, change) = sw_cameo(
+        &sim,
+        &rules,
+        owner,
+        &mut projection,
+        Some(&ArmedSidebarEntry::SuperWeapon("NukeSpecial".into())),
+    );
+    assert_eq!(change, CameoReconcile::default());
+    assert!(armed_held.is_armed);
+    assert_eq!(
+        click(
+            &sim,
+            &rules,
+            owner,
+            &armed_held,
+            false,
+            &mut input,
+            &mut gadgets
+        ),
+        SuperWeaponClick::Refused
+    );
+    assert_eq!(
+        input.targeting_mode.as_ref().unwrap().as_super_weapon(),
+        Some("NukeSpecial")
+    );
+    assert_eq!(
+        click(&sim, &rules, owner, &held, true, &mut input, &mut gadgets),
+        SuperWeaponClick::None
+    );
+    assert!(
+        input.targeting_mode.is_none(),
+        "held right-click cancels targeting"
+    );
+
+    sim.super_weapons_mut_for_test()
+        .get_mut(&owner)
+        .unwrap()
+        .get_mut(&sw_type)
+        .unwrap()
+        .set_is_suspended_for_test(false);
+    let (recovered, change) = sw_cameo(&sim, &rules, owner, &mut projection, None);
+    assert_eq!(
+        change,
+        CameoReconcile::default(),
+        "recovery does not reinsert the cameo"
+    );
+    assert!(recovered.enabled && recovered.is_ready);
+    // Cached offline draw flags cannot veto the now-admitted live Super.
+    assert_eq!(
+        click(&sim, &rules, owner, &held, false, &mut input, &mut gadgets),
+        SuperWeaponClick::Target
+    );
+    assert!(!gadgets.repair_mode_on);
+    assert_eq!(
+        input.targeting_mode.as_ref().unwrap().as_super_weapon(),
+        Some("NukeSpecial")
+    );
+
+    sim.super_weapons_mut_for_test()
+        .get_mut(&owner)
+        .unwrap()
+        .get_mut(&sw_type)
+        .unwrap()
+        .set_is_ready_for_test(false);
+    let (charging, change) = sw_cameo(&sim, &rules, owner, &mut projection, None);
+    assert_eq!(
+        change,
+        CameoReconcile::default(),
+        "charging keeps membership too"
+    );
+    assert!(!charging.is_ready);
+    assert_eq!(
+        click(
+            &sim,
+            &rules,
+            owner,
+            &charging,
+            false,
+            &mut input,
+            &mut gadgets
+        ),
+        SuperWeaponClick::Refused
+    );
 }

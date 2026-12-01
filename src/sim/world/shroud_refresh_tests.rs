@@ -8,8 +8,11 @@ use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellListInsertion;
+use crate::sim::vision::discovery_corpus;
 use crate::sim::vision::{assert_native_cell_history, native_map_cell_fixture};
 use crate::sim::world::FrameEffects;
+use crate::sim::world::TechnoDiscoveryHistory;
+use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
 use crate::sim::world::sim_map_services::install_playfield_from_map_header;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::util::save_codec;
@@ -133,6 +136,41 @@ fn rng_hashes(sim: &Simulation) -> Value {
         crate::util::sha256::sha256_hex(&bytes)
     };
     json!({"scenario":hash(sim.scenario_rng.native_state_hex()),"main":hash(sim.main_rng.native_state_hex()),"mapgen":hash(sim.mapgen_rng.native_state_hex())})
+}
+
+fn reveal_cell(sim: &mut Simulation, viewer: InternedId, cell: (u16, u16), final_pass: bool) {
+    let notification = {
+        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(
+            sim.map.resolved_terrain.as_ref().unwrap(),
+        );
+        sim.fog.reveal_map_cell(
+            viewer,
+            cell,
+            final_pass,
+            Some(&cells),
+            crate::sim::vision::MapRevealProjection::Transient,
+        )
+    };
+    if let Some(notification) = notification {
+        notify_cell_change(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            notification.cell,
+            viewer,
+            notification.fresh,
+            UninitContext::default(),
+        );
+    }
 }
 
 fn conceal_topology(corpus: &Value, input: &Value) -> Value {
@@ -365,6 +403,578 @@ fn periodic_conceal_shares_the_full_sweep_and_preserves_viewer_planes() {
     let (_, ordered) =
         trace_reveal_calls(|| sim.tick_pending_shroud_conceal(UninitContext::default()));
     assert_eq!(ordered.notifications, vec![((7, 5), true), ((1, 4), true)]);
+}
+
+#[test]
+fn native_trigger_reveal_cell_put_then_discovery_matches_original_owner_histories() {
+    let corpus = discovery_corpus();
+    for row in corpus["cell_put_controls"].as_array().unwrap() {
+        let input = &row["input"];
+        let (mut sim, player, other) = fixture(&input["topology"]);
+        sim.session.set_game_mode(
+            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(input["mode"] != 0),
+        );
+        let owner = if input["foreign"] == true {
+            other
+        } else {
+            player
+        };
+        let id = actor(
+            &mut sim,
+            owner,
+            (9, 10),
+            (192, 64),
+            EntityCategory::Infantry,
+        );
+        sim.discover_techno(id, owner, UninitContext::default());
+        let compare = |sim: &Simulation, expected: &Value| {
+            assert_eq!(discovery(sim, id), expected["object"], "{}", input["name"]);
+            for (index, owner) in [player, other].into_iter().enumerate() {
+                let power = serde_json::to_value(&sim.power_states[&owner]).unwrap();
+                assert_eq!(
+                    power["power_dirty"],
+                    expected["houses"][index]["power_dirty"]
+                );
+                assert_eq!(
+                    power["radar_dirty"],
+                    expected["houses"][index]["radar_dirty"]
+                );
+                assert_eq!(
+                    json!(sim.houses[&owner].discovered_by_current_house()),
+                    expected["houses"][index]["byte_1f4"]
+                );
+            }
+        };
+        compare(&sim, &row["after_entry"]);
+        if input["open_before_put"] == true {
+            reveal_cell(&mut sim, player, (9, 10), false);
+        }
+        assert_eq!(rng_hashes(&sim), row["rng_before"]);
+        let (_, draws) = crate::sim::rng::trace_draws(|| {
+            put(&mut sim, id, (9, 10), false);
+            compare(&sim, &row["after_put"]);
+            reveal_cell(&mut sim, player, (9, 10), false);
+            compare(&sim, &row["after_reveal"]);
+            reveal_cell(&mut sim, player, (9, 10), false);
+        });
+        assert!(draws.is_empty());
+        assert_eq!(rng_hashes(&sim), row["rng_after"]);
+        assert_native_cell_history(
+            &sim.fog,
+            player,
+            &row["cell"],
+            sim.map.resolved_terrain.as_ref().unwrap(),
+            false,
+        );
+        let restored: TechnoDiscoveryHistory = save_codec::deserialize(
+            &save_codec::serialize(&sim.substrate.entities.get(id).unwrap().seldom.discovery)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            restored,
+            sim.substrate.entities.get(id).unwrap().seldom.discovery
+        );
+    }
+}
+
+#[test]
+fn native_trigger_reveal_nearest_resident_and_diagonal_height_consumers_match_original() {
+    let corpus = discovery_corpus();
+    for row in corpus["nearest_controls"].as_array().unwrap() {
+        let input = &row["input"];
+        let (mut sim, player, other) = fixture(&input["topology"]);
+        let mut actors = BTreeMap::new();
+        for input in input["actors"].as_array().unwrap() {
+            let offset = &input["offset"];
+            let id = actor(
+                &mut sim,
+                other,
+                (9, 10),
+                (
+                    offset[0].as_i64().unwrap() as i32,
+                    offset[1].as_i64().unwrap() as i32,
+                ),
+                EntityCategory::Infantry,
+            );
+            put(&mut sim, id, (9, 10), input["upper"] == true);
+            actors.insert(input["name"].as_str().unwrap(), id);
+        }
+        notify_cell_change(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            (9, 10),
+            player,
+            true,
+            UninitContext::default(),
+        );
+        for expected in row["actors"].as_array().unwrap() {
+            assert_eq!(
+                discovery(&sim, actors[expected["name"].as_str().unwrap()]),
+                expected["discovery"],
+                "{}",
+                input["name"]
+            );
+        }
+        assert_eq!(rng_hashes(&sim), row["rng_after"]);
+    }
+    for row in corpus["diagonal_controls"].as_array().unwrap() {
+        let input = &row["input"];
+        let (mut sim, player, other) = fixture(&input["topology"]);
+        let source = if input["source"].is_null() {
+            (9, 10)
+        } else {
+            pair(&input["source"])
+        };
+        let mut actors = BTreeMap::new();
+        for expected in row["actors"].as_array().unwrap() {
+            let name = expected["name"].as_str().unwrap();
+            let rung = name.strip_prefix("object").unwrap().parse::<i16>().unwrap();
+            let cell = (
+                (source.0 as i16).wrapping_add(rung) as u16,
+                (source.1 as i16).wrapping_add(rung) as u16,
+            );
+            let id = actor(&mut sim, other, cell, (128, 128), EntityCategory::Infantry);
+            put(&mut sim, id, cell, false);
+            actors.insert(name, id);
+        }
+        notify_cell_change(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            source,
+            player,
+            input["fresh"] != 0,
+            UninitContext::default(),
+        );
+        for expected in row["actors"].as_array().unwrap() {
+            assert_eq!(
+                discovery(&sim, actors[expected["name"].as_str().unwrap()]),
+                expected["discovery"],
+                "{}",
+                input["name"]
+            );
+        }
+        assert_eq!(rng_hashes(&sim), row["rng_after"]);
+        if input["fresh"] == 0 {
+            assert!(sim.dirty_cells.radar().is_empty());
+        }
+    }
+}
+
+#[test]
+fn native_trigger_reveal_canonical_dummy_and_passed_viewer_match_original() {
+    let corpus = discovery_corpus();
+    let row = &corpus["dummy_controls"];
+    let (mut sim, player, _) = fixture(&row["input"]["topology"]);
+    assert_eq!(rng_hashes(&sim), row["rng_before"]);
+    for history in row["histories"].as_array().unwrap() {
+        reveal_cell(
+            &mut sim,
+            player,
+            pair(&history["cell"]),
+            history["final"] == 1,
+        );
+        assert_native_cell_history(
+            &sim.fog,
+            player,
+            &history["dummy"],
+            sim.map.resolved_terrain.as_ref().unwrap(),
+            true,
+        );
+        for state in history["states"].as_array().unwrap() {
+            assert_native_cell_history(
+                &sim.fog,
+                player,
+                state,
+                sim.map.resolved_terrain.as_ref().unwrap(),
+                false,
+            );
+        }
+        let restored: crate::sim::vision::FogState =
+            save_codec::deserialize(&save_codec::serialize(&sim.fog).unwrap()).unwrap();
+        assert_native_cell_history(
+            &restored,
+            player,
+            &history["dummy"],
+            sim.map.resolved_terrain.as_ref().unwrap(),
+            true,
+        );
+    }
+    assert_eq!(rng_hashes(&sim), row["rng_after"]);
+    for row in corpus["viewer_controls"].as_array().unwrap() {
+        let (mut sim, player, other) = fixture(&row["input"]["topology"]);
+        let id = actor(
+            &mut sim,
+            other,
+            (9, 10),
+            (128, 128),
+            EntityCategory::Infantry,
+        );
+        put(&mut sim, id, (9, 10), false);
+        let viewer = if row["viewer_current"] == true {
+            player
+        } else {
+            other
+        };
+        // The direct native MapCell contrast uses one physical map plane.
+        // Seed that supplied plane under its passed viewer for this API.
+        if viewer != player {
+            let plane = sim.fog.by_owner()[&player].clone();
+            sim.fog.by_owner_mut_for_test().insert(viewer, plane);
+        }
+        reveal_cell(&mut sim, viewer, (9, 10), false);
+        assert_eq!(discovery(&sim, id), row["discovery"]);
+        assert_eq!(rng_hashes(&sim), row["rng_after"]);
+    }
+}
+
+#[test]
+fn native_trigger_reveal_whole_area_histories_match_original_cache_and_residents() {
+    let corpus = discovery_corpus();
+    for row in corpus["area_histories"].as_array().unwrap() {
+        let input = &row["input"];
+        let (mut sim, player, other) = fixture(&input["topology"]);
+        let mut actors = BTreeMap::new();
+        for (name, cell, offset) in [
+            ("near", (68, 91), (16, 16)),
+            ("far", (68, 91), (192, 192)),
+            ("overlap", (69, 91), (64, 64)),
+            ("diagonal", (70, 93), (128, 128)),
+        ] {
+            let id = actor(&mut sim, other, cell, offset, EntityCategory::Infantry);
+            put(&mut sim, id, cell, false);
+            actors.insert(name, id);
+        }
+        let config = vision::VisionConfig::new(
+            crate::rules::ruleset::RuleSet::empty_for_test(),
+            Some((
+                input["size"][0].as_i64().unwrap() as i32,
+                input["size"][1].as_i64().unwrap() as i32,
+            )),
+            false,
+            Vec::new(),
+        );
+        for (pass, history) in row["passes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(row["histories"].as_array().unwrap())
+        {
+            let _ = sim.reveal_area(
+                &[player],
+                pair(&pass["center"]),
+                0,
+                pass["radius"].as_u64().unwrap() as u16,
+                None,
+                pass["final"] == 1,
+                &config,
+                UninitContext::default(),
+                crate::sim::vision::MapRevealProjection::Transient,
+                sim.session.current_house(),
+            );
+            for state in history["states"].as_array().unwrap() {
+                assert_native_cell_history(
+                    &sim.fog,
+                    player,
+                    state,
+                    sim.map.resolved_terrain.as_ref().unwrap(),
+                    false,
+                );
+            }
+        }
+        for expected in row["actors"].as_array().unwrap() {
+            assert_eq!(
+                discovery(&sim, actors[expected["name"].as_str().unwrap()]),
+                expected["discovery"]
+            );
+        }
+        assert_eq!(rng_hashes(&sim), row["rng_after"]);
+        sim.fog
+            .by_owner_mut_for_test()
+            .get_mut(&player)
+            .unwrap()
+            .clear_all_visible();
+        for state in row["histories"].as_array().unwrap().last().unwrap()["states"]
+            .as_array()
+            .unwrap()
+        {
+            assert_native_cell_history(
+                &sim.fog,
+                player,
+                state,
+                sim.map.resolved_terrain.as_ref().unwrap(),
+                false,
+            );
+        }
+    }
+}
+
+fn discovery_building(sim: &mut Simulation, owner: InternedId, input: &Value) -> u64 {
+    let id = actor(sim, owner, (9, 10), (128, 128), EntityCategory::Structure);
+    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    entity
+        .building_art
+        .set_actually_placed_for_test(input["actually_placed"] == 1);
+    let mission = &entity.mission;
+    let fixture = crate::sim::mission::state::MissionTestFixture {
+        current: crate::sim::mission::MissionId::from_raw(
+            input["mission"].as_i64().unwrap_or(0) as i32
+        ),
+        queued: crate::sim::mission::MissionId::from_raw(
+            input["queued"].as_i64().unwrap_or(-1) as i32
+        ),
+        suspended: mission.suspended(),
+        movement_bypass_latch: mission.movement_bypass_latch(),
+        handler_state: mission.handler_state(),
+        mission_start_frame: mission.mission_start_frame(),
+        ai_counter: mission.ai_counter(),
+        dispatch_timer: mission.dispatch_timer(),
+    };
+    entity.mission.apply_test_fixture(fixture);
+    if let Some(contacts) = input["contacts"].as_array() {
+        entity.seldom.radio_contacts.set_capacity(contacts.len());
+        for (slot, contact) in contacts.iter().enumerate() {
+            if contact != &json!(0) {
+                entity.seldom.radio_contacts.set_slot(slot, 99);
+            }
+        }
+    }
+    id
+}
+
+fn expected_grand_calls(row: &Value, id: u64) -> Vec<(u64, bool)> {
+    row["trace"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["pc"] == "00445F80")
+        .map(|_| (id, false))
+        .collect()
+}
+
+#[test]
+fn native_trigger_reveal_building_owner_entry_and_virtual_override_match_original() {
+    let corpus = discovery_corpus();
+    // Already-opened6E4 selects the original Grand_Opening early return,
+    // so this comparison bounds the shared virtual admission and discovery
+    // rather than supplying a second first-opening implementation.
+    let rules =
+        crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            "[BuildingTypes]\n0=GTGCAN\n[GTGCAN]\nStrength=100\n",
+        ))
+        .unwrap();
+    let mut context = UninitContext::new(&rules);
+    for row in corpus["building_placement_controls"].as_array().unwrap() {
+        let input = &row["input"];
+        let (mut sim, _, owner) = fixture(&input["topology"]);
+        if input["player_null"] == true {
+            sim.session.set_current_house_for_test(None);
+        }
+        sim.session.set_game_mode(
+            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(
+                input["mode"].as_i64().unwrap_or(0) != 0,
+            ),
+        );
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_is_human_for_test(input["human"].as_i64().unwrap_or(0) != 0);
+        house.set_player_control_for_test(input["player_control"].as_i64().unwrap_or(0) != 0);
+        let id = discovery_building(&mut sim, owner, input);
+        assert_eq!(rng_hashes(&sim), row["rng_before"]);
+        let ((_, calls), draws) = crate::sim::rng::trace_draws(|| {
+            crate::sim::building_art::trace_grand_opening_calls(|| {
+                sim.with_object_placement_scope(|sim| {
+                    sim.with_object_placement_scope(|sim| {
+                        sim.discover_building_owner_after_unlimbo(id, context.reborrow());
+                    })
+                });
+            })
+        });
+        assert_eq!(discovery(&sim, id), row["discovery"], "{}", input["name"]);
+        assert_eq!(calls, expected_grand_calls(row, id), "{}", input["name"]);
+        assert!(draws.is_empty());
+        assert_eq!(rng_hashes(&sim), row["rng_after"]);
+    }
+    let row = &corpus["building_override"];
+    let (mut sim, player, owner) = fixture(&row["input"]["topology"]);
+    let id = discovery_building(&mut sim, owner, &row["input"]);
+    assert_eq!(rng_hashes(&sim), row["rng_before"]);
+    for history in row["histories"].as_array().unwrap() {
+        let ((returned, calls), draws) = crate::sim::rng::trace_draws(|| {
+            crate::sim::building_art::trace_grand_opening_calls(|| {
+                if history["stage"] == "ai_unlimbo_owner" {
+                    sim.with_object_placement_scope(|sim| {
+                        sim.with_object_placement_scope(|sim| {
+                            sim.discover_building_owner_after_unlimbo(id, context.reborrow());
+                        })
+                    });
+                    None
+                } else {
+                    Some(sim.discover_techno(id, player, context.reborrow()))
+                }
+            })
+        });
+        if let Some(returned) = returned {
+            assert_eq!(returned, history["returned"] == 1);
+        }
+        assert_eq!(discovery(&sim, id), history["discovery"]);
+        assert_eq!(
+            calls,
+            expected_grand_calls(history, id),
+            "{}",
+            history["stage"]
+        );
+        assert_eq!(
+            json!(u8::from(
+                sim.substrate
+                    .entities
+                    .get(id)
+                    .unwrap()
+                    .building_art
+                    .actually_placed()
+            )),
+            history["actually_placed"]
+        );
+        assert!(draws.is_empty());
+    }
+    assert_eq!(rng_hashes(&sim), row["rng_after"]);
+}
+
+#[test]
+fn native_trigger_reveal_all_fifty_five_startup_actions_match_original_empty_resident_footprint() {
+    let corpus = discovery_corpus();
+    let row = &corpus["full_startup_footprint"];
+    let (mut sim, player, _) = fixture(&row["input"]["topology"]);
+    let rules =
+        crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            "[General]\nRevealTriggerRadius=9\nRevealByHeight=yes\n",
+        ))
+        .unwrap();
+    assert_eq!(json!(rules.reveal_trigger_radius()), row["input"]["radius"]);
+    let size = &row["input"]["size"];
+    install_playfield_from_map_header(
+        &mut sim.playfield_bounds,
+        &mut sim.playfield_size_height,
+        &mut sim.playfield_revision,
+        &crate::map::map_file::MapHeader {
+            theater: "TEMPERATE".into(),
+            fill: "Clear".into(),
+            level: 0,
+            width: size[0].as_u64().unwrap() as u32,
+            height: size[1].as_u64().unwrap() as u32,
+            local_left: 0,
+            local_top: 0,
+            local_width: size[0].as_u64().unwrap() as u32,
+            local_height: size[1].as_u64().unwrap() as u32,
+        },
+    );
+    let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(
+        sim.map.resolved_terrain.as_ref().unwrap(),
+    );
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&path));
+    let controls = row["controls"].as_array().unwrap();
+    assert_eq!(controls.len(), 55);
+    let waypoints = controls
+        .iter()
+        .map(|control| {
+            let index = control["value"].as_u64().unwrap() as u32;
+            let cell = pair(&control["cell"]);
+            (
+                index,
+                crate::map::waypoints::Waypoint {
+                    index,
+                    rx: cell.0,
+                    ry: cell.1,
+                },
+            )
+        })
+        .collect();
+    sim.session.install_waypoints(&waypoints);
+    assert_eq!(rng_hashes(&sim), row["rng_before"]);
+    let ((_, calls), draws) = crate::sim::rng::trace_draws(|| {
+        trace_reveal_calls(|| {
+            for control in controls {
+                let returned = trigger_reveal_at_waypoint(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.discovery_follow_ups,
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.fog,
+                    &mut sim.houses,
+                    &sim.map.path_grid,
+                    sim.map.resolved_terrain.as_ref(),
+                    &mut sim.dirty_cells,
+                    &mut sim.power_states,
+                    &sim.trigger_runtime,
+                    control["value"].as_i64().unwrap() as i32,
+                    UninitContext::new(&rules),
+                );
+                assert_eq!(returned, control["returned"] == 1);
+            }
+        })
+    });
+    let passes = row["passes"].as_array().unwrap();
+    assert_eq!(calls.walks.len(), passes.len());
+    for (actual, expected) in calls.walks.iter().zip(passes) {
+        let native: Vec<_> = expected["walk"]
+            .as_str()
+            .unwrap()
+            .split_whitespace()
+            .map(|cell| {
+                let (x, y) = cell.split_once(',').unwrap();
+                (
+                    x.parse::<i16>().unwrap() as u16,
+                    y.parse::<i16>().unwrap() as u16,
+                )
+            })
+            .collect();
+        assert_eq!(
+            *actual, native,
+            "source{} final{}",
+            expected["source"], expected["final"]
+        );
+    }
+    let native: std::collections::BTreeSet<_> = row["admitted_cells"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(pair)
+        .collect();
+    assert_eq!(calls.discovery_queries, native);
+    assert!(draws.is_empty());
+    assert_eq!(rng_hashes(&sim), row["rng_after"]);
+    // Source registry order and empty lists are declared fixture inputs.
+    // This establishes their geometry/callback reach, not whole native Fill
+    // or the later live Tag poll order/resident membership.
+    assert!(
+        sim.fog.by_owner()[&player]
+            .ground_flags_raw()
+            .iter()
+            .any(|flags| flags & 8 != 0)
+    );
 }
 
 /// `MapClass::RevealEntireMap @ 0x00577F30` on a map Size: the CellIterator

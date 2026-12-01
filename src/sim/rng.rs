@@ -807,7 +807,60 @@ impl SimRng {
 
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {
+    use super::MainRng;
     use super::SimRng;
+
+    #[test]
+    fn retained_mapgen_transport_preserves_all_logical_fields() {
+        for disabled in [0, 7] {
+            let mut resident = SimRng::new(0xC041_52FC);
+            for _ in 0..353 {
+                let _ = resident.next_u32();
+            }
+            resident.disabled = disabled;
+            let before = resident.logical_state();
+            let mut resumed = SimRng::from_mapgen_continuation(resident.mapgen_continuation());
+
+            assert_eq!(resumed.logical_state(), before);
+            assert_eq!(resident.logical_state(), before, "snapshot cannot draw");
+            assert_eq!(resumed.next_u32(), resident.next_u32());
+            assert_eq!(resumed.logical_state(), resident.logical_state());
+        }
+    }
+
+    #[test]
+    fn cloned_main_capabilities_interleave_callback_and_owner_draws() {
+        let owner = MainRng::new(1);
+        let local = owner.draws();
+        let callback = local.clone();
+        let (requests, pending) = std::sync::mpsc::sync_channel::<()>(0);
+        let (answers, completed) = std::sync::mpsc::sync_channel(0);
+        let worker = std::thread::spawn(move || {
+            while pending.recv().is_ok() {
+                answers
+                    .send((callback.next_u32(), callback.ranged(0, 4)))
+                    .unwrap();
+            }
+        });
+        let mut reference = SimRng::new(1);
+        for _ in 0..32 {
+            let frozen = owner.logical_state();
+            let before = reference.logical_state();
+            assert_eq!(owner.next_u32(), reference.next_u32());
+            requests.send(()).unwrap();
+            let (raw, ranged) = completed.recv().unwrap();
+            assert_eq!(raw, reference.next_u32());
+            assert_eq!(ranged, reference.next_range_i32_inclusive(0, 4));
+            assert_eq!(local.next_u32(), reference.next_u32());
+            assert_eq!(owner.logical_state(), reference.logical_state());
+            assert_eq!(
+                frozen, before,
+                "owned evidence survives later callback draws"
+            );
+        }
+        drop(requests);
+        worker.join().unwrap();
+    }
 
     #[test]
     fn high_two_bits_match_original_mapgen_range_and_all_retained_words() {

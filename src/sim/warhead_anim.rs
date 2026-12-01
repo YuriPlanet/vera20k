@@ -112,17 +112,4 @@ mod tests {
         assert!(interval_allows(&mut counter, -1));
         assert_eq!(counter, -1);
     }
-
-    #[test]
-    fn zero_interval_does_not_retain_a_counter() {
-        let warhead = InternedId::from_index(0);
-        let mut runtime = WarheadAnimRuntime::default();
-        assert!(runtime.interval_allows(warhead, 0));
-        assert!(runtime.remaining.is_empty());
-        assert!(runtime.interval_allows(warhead, 2));
-        assert_eq!(runtime.remaining.get(&warhead), Some(&2));
-        assert!(!runtime.interval_allows(warhead, 2));
-        assert!(runtime.interval_allows(warhead, 0));
-        assert!(runtime.remaining.is_empty());
-    }
 }

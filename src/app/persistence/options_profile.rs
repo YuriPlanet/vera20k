@@ -1424,6 +1424,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn network_settings_read_native_defaults_and_narrow_socket_only() {
+        let defaults = load_snapshot(&RetailStartupOptions::default(), b"").retained_profile;
+        assert_eq!((defaults.network_socket, defaults.network_card), (65535, 0));
+        assert!(defaults.network_destination.is_empty());
+        let loaded = load_snapshot(
+            &RetailStartupOptions::default(),
+            b"[Network]\nSocket=65536\nNetCard=-2\nDestNet=  aa.bb.cc.dd  \n",
+        )
+        .retained_profile;
+        assert_eq!((loaded.network_socket, loaded.network_card), (0, -2));
+        assert_eq!(loaded.network_destination, "aa.bb.cc.dd");
+    }
+
+    #[test]
     fn destination_round_trips_native_bytes_without_utf8_encoding() {
         let loaded = load_snapshot(
             &RetailStartupOptions::default(),

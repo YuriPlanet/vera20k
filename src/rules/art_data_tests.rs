@@ -202,6 +202,68 @@ impl Drop for AnimDimTestRoot {
     }
 }
 
+/// A theater `Tile%02dAnim=` name that no AnimType holds and no ART section
+/// reads is built by `AnimTypeClass::FindOrAllocate` (`0x00546538`) after the
+/// ART read, with the constructor's values: the map loads, and its terrain anim
+/// spawns and draws nothing (issue 4493). Its name folds as `_strcmpi` does,
+/// ASCII letters only, so a Latin-1 `ä` keeps its case.
+#[test]
+fn a_theater_only_tile_anim_binds_as_an_unread_type_and_spawns() {
+    use crate::rules::{native_processing::RulesLayerStack, ruleset::RuleSet};
+
+    let root = AnimDimTestRoot::new();
+    let assets = crate::assets::asset_manager::AssetManager::from_loose_root_for_test(root.path());
+    let art_ini = IniFile::from_str("");
+    let processed = RulesLayerStack::new(IniFile::from_str("[General]\n"))
+        .process_with_fixed_art(&art_ini)
+        .unwrap();
+    let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+    rules.install_art_data(ArtRegistry::from_ini(&art_ini));
+    rules.bind_scheduler_anim_assets(
+        &["CUSTOM_FALLS".into(), "CUSTOM_F\u{e4}LLS".into()],
+        &assets,
+        "TEM",
+        "TEMPERATE",
+    );
+    let config = rules.art().anim_runtime_config("CUSTOM_FALLS").unwrap();
+    assert!(!config.art_body_read);
+    assert_eq!(config.raw_shp_frame_count, None, "no image");
+
+    let mut sim = crate::sim::world::Simulation::new();
+    let tile = |anim_name: &str| crate::map::resolved_terrain::TerrainTileAnimation {
+        rx: 1,
+        ry: 1,
+        anim_name: anim_name.to_string(),
+        world_x: 384,
+        world_y: 384,
+        world_z: 0,
+        z_adjust: 0,
+    };
+    let ids = crate::sim::runtime::spawn_terrain_tile_animations(
+        &mut sim,
+        &rules,
+        &[tile("custom_falls"), tile("custom_f\u{e4}lls")],
+    );
+    assert!(ids.iter().all(|&id| sim.anim(id).is_some()));
+}
+
+/// A `DamageFireOffset%d=` far past any building converts through the one
+/// `IsometricPixelToWorld` port (`0x0043C152` calls `0x006D2070`), so it no
+/// longer stops the map's animations binding (issue 4493).
+#[test]
+fn a_huge_damage_fire_offset_does_not_stop_animation_binding() {
+    let root = AnimDimTestRoot::new();
+    let assets = crate::assets::asset_manager::AssetManager::from_loose_root_for_test(root.path());
+    let mut art = ArtRegistry::from_ini(&IniFile::from_str(
+        "[GAPOWR]\nDamageFireOffset0=99999999,0\nDamageFireOffset1=-24,-1\n[FIRE01]\nRate=1\n",
+    ));
+    art.bind_scheduler_anim_assets(&["FIRE01".into()], &assets, "TEM", "TEMPERATE");
+    let offsets = &art.exact_entry("GAPOWR").unwrap().damage_fire_offsets;
+    assert_eq!(offsets.len(), 2);
+    assert_eq!((offsets[1].world_dx, offsets[1].world_dy), (-110, 93));
+    assert!(art.scheduler_anim_types().contains("FIRE01"));
+}
+
 #[test]
 fn animation_theater_flags_match_original_fresh_read_and_postpass() {
     let corpus = crate::test_fixture::json("tools/rules_oracle/anim_theater_flags.json");

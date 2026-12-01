@@ -80,6 +80,29 @@ fn example() -> MapCaptureProfile {
 }
 
 #[test]
+fn ordinary_capture_admission_uses_canonical_color_and_source_roster() {
+    let mut profile = example();
+    profile.launch.use_live_house_rows();
+    profile.launch.local_slot_mut().color_index = 6;
+    profile.validate().unwrap();
+    let baseline = profile;
+    let mut profile = baseline.clone();
+    profile.launch.humans[0].raw_slot_index = Some(2);
+    assert!(profile.validate().is_err());
+    let mut profile = baseline.clone();
+    profile.launch.humans[0].role = crate::skirmish_launch::LaunchHumanRole::Observer;
+    assert!(profile.validate().is_err());
+    let mut profile = baseline.clone();
+    profile.launch.opponents[0].raw_slot_index = 3;
+    assert!(profile.validate().is_err());
+    let mut profile = baseline;
+    let mut remote = profile.launch.humans[0].clone();
+    remote.raw_slot_index = Some(2);
+    profile.launch.humans.push(remote);
+    assert!(profile.validate().is_err());
+}
+
+#[test]
 fn bomb_and_fire_snapshots_read_retained_owners_without_advancing_state() {
     use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
     use crate::sim::{timer::CdTimer, world::Simulation};
@@ -659,6 +682,194 @@ fn building_placement_projection_reads_actual_issuer_and_independent_saved_targe
     let reset = MapBuildingPlacementObservation::capture(&input, &interner);
     assert_eq!(reset.sample_count(), 1);
     assert_eq!(serde_json::to_value(reset).unwrap(), empty);
+}
+
+#[test]
+fn selection_scope_projection_and_hud_rows_serialize_and_charge_samples() {
+    let mut scope = crate::app::types::TypeSelectInputState::default();
+    let navigation =
+        crate::app::input::dispatch::selection_navigation::CategoryNavigation::default();
+    assert_eq!(
+        serde_json::to_value(MapSelectionScopeObservation::capture(&scope, &navigation)).unwrap(),
+        json!({"mode": "ordinary", "across_map": false, "last_outcome_key": null,
+            "retained_navigation": [], "health_category": -1, "veterancy_category": -1})
+    );
+    scope.finish_tap(crate::app::types::TypeSelectOutcome::Map, true);
+    let mut observed_scope = MapSelectionScopeObservation::capture(&scope, &navigation);
+    // The sample limit counts every retained entry, including duplicates
+    // that native733160 erases one at a time.
+    observed_scope.retained_navigation = vec![7, 9, 7];
+    let input = MapInputObservation {
+        selected_ids: vec![7, 9],
+        selection_pending: true,
+        target_line_remaining: 0,
+        target_line_active: false,
+        planning_active: false,
+        planning_paths: Vec::new(),
+        local_input: Some(MapLocalInputObservation {
+            camera_top_left: [0.0, 0.0],
+            camera_zoom: 1.0,
+            follow_target: None,
+            repair_mode: false,
+            sell_mode: false,
+            targeting: None,
+            building_placement: None,
+            main_rng_cursor: [0, 103],
+            selection_voice_enabled: true,
+            selection_voice_requests: vec![MapSelectionVoiceRequest {
+                speaker_id: 7,
+                sound_id: "SelectVoice".into(),
+            }],
+            selection_scope: observed_scope,
+            hud_messages: vec![
+                "Units selected across SCREEN.".into(),
+                "Units selected across MAP.".into(),
+            ],
+        }),
+    };
+    assert_eq!(
+        input.sample_count(),
+        9,
+        "two selections, one voice, one scope, three retained entries and two HUD rows"
+    );
+    let observed = serde_json::to_value(&input).unwrap();
+    assert!(observed["local_input"].get("building_placement").is_none());
+    assert_eq!(
+        observed["local_input"]["selection_scope"],
+        json!({"mode": "type", "across_map": true, "last_outcome_key": "MSG:SelAcrossMap",
+            "retained_navigation": [7, 9, 7], "health_category": -1, "veterancy_category": -1})
+    );
+    assert_eq!(
+        observed["local_input"]["hud_messages"],
+        json!([
+            "Units selected across SCREEN.",
+            "Units selected across MAP."
+        ])
+    );
+    assert_eq!(
+        scope.selection_scope_view(),
+        ("type", true, Some("MSG:SelAcrossMap")),
+        "read-only observation preserves the shared owner"
+    );
+}
+
+#[test]
+fn effect_step_whitelist_preserves_selected_boundaries_and_rejects_bad_schedules() {
+    let mut profile = example();
+    profile.schema_version = PROFILE_V2.to_owned();
+    profile.ticks = 3;
+    profile.observe_electric_bolts = Some(true);
+    profile.validate().unwrap();
+    assert!((0..=3).all(|step| profile.observes_electric_step(step)));
+    profile.observe_electric_bolt_steps = Some(vec![0, 2]);
+    profile.validate().unwrap();
+    assert!(profile.observes_electric_step(0));
+    assert!(!profile.observes_electric_step(1));
+    assert!(profile.observes_electric_step(2));
+    assert!(!profile.observes_electric_step(3));
+    for steps in [vec![], vec![0, 0], vec![2, 1], vec![4]] {
+        profile.observe_electric_bolt_steps = Some(steps);
+        assert!(profile.validate().is_err());
+    }
+    profile.observe_electric_bolt_steps = Some(vec![0]);
+    profile.observe_electric_bolts = Some(false);
+    assert!(profile.validate().is_err());
+    profile.observe_electric_bolts = None;
+    assert!(profile.validate().is_err());
+}
+
+#[test]
+fn sidebar_target_resolution_reads_current_visible_slots_and_rejects_absent_controls() {
+    let mut view = MapSidebarObservation {
+        active_tab: "building",
+        scroll_rows: 0,
+        max_scroll_rows: 0,
+        tabs: vec![MapSidebarTab {
+            tab: "building",
+            rect: [660.0, 170.0, 30.0, 20.0],
+            active: true,
+            disabled: false,
+        }],
+        items: vec![MapSidebarItem {
+            slot: 3,
+            type_id: "GAPOWR".to_owned(),
+            super_weapon_section: None,
+            display_name: "Grizzly Battle Tank".into(),
+            rect: [720.0, 220.0, 60.0, 48.0],
+            cost: Some(800),
+            queue_category: "Building".to_owned(),
+            enabled: false,
+            progress: 0.0,
+            queued_count: 0,
+            is_building_this_type: false,
+            is_ready: false,
+            is_on_hold: false,
+            is_armed: false,
+            is_superweapon: false,
+        }],
+        scroll_up: MapSidebarControl {
+            rect: [660.0, 570.0, 20.0, 20.0],
+            disabled: true,
+        },
+        scroll_down: MapSidebarControl {
+            rect: [690.0, 570.0, 20.0, 20.0],
+            disabled: true,
+        },
+        mode_buttons: [
+            MapSidebarToggle {
+                rect: [660.0, 158.0, 20.0, 20.0],
+                disabled: false,
+                active: false,
+            },
+            MapSidebarToggle {
+                rect: [700.0, 158.0, 20.0, 20.0],
+                disabled: false,
+                active: false,
+            },
+        ],
+    };
+    let target = MapSidebarTarget::Cameo {
+        type_id: "GAPOWR".to_owned(),
+    };
+    // Build-limit grey is still a live cameo; its current visible slot is authoritative.
+    assert_eq!(view.resolve(&target, [800, 600]).unwrap(), ([750, 244], 3));
+    view.items[0].slot = 1;
+    view.items[0].rect[1] = 180.0;
+    assert_eq!(view.resolve(&target, [800, 600]).unwrap(), ([750, 204], 1));
+    view.items[0].type_id = "GAPILE".to_owned();
+    assert!(view.resolve(&target, [800, 600]).is_err());
+    assert!(
+        view.resolve(&MapSidebarTarget::ScrollDown {}, [800, 600])
+            .is_err()
+    );
+    view.scroll_down.disabled = false;
+    assert_eq!(
+        view.resolve(&MapSidebarTarget::ScrollDown {}, [800, 600])
+            .unwrap()
+            .0,
+        [700, 580]
+    );
+    assert!(
+        view.resolve(&MapSidebarTarget::ScrollDown {}, [640, 480])
+            .is_err()
+    );
+    assert_eq!(
+        view.resolve(&MapSidebarTarget::Repair {}, [800, 600])
+            .unwrap()
+            .0,
+        [670, 168]
+    );
+    assert_eq!(
+        view.resolve(&MapSidebarTarget::Sell {}, [800, 600])
+            .unwrap()
+            .0,
+        [710, 168]
+    );
+    view.mode_buttons[1].disabled = true;
+    assert!(
+        view.resolve(&MapSidebarTarget::Sell {}, [800, 600])
+            .is_err()
+    );
 }
 
 #[test]

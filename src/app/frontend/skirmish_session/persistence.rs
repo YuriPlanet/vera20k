@@ -312,6 +312,43 @@ mod tests {
     }
 
     #[test]
+    fn lan_profile_has_distinct_open_defaults_and_preserves_skirmish_bytes() {
+        let input = b"[Skirmish]\nSlot01=6,2,3\nCredits=7500\n[LAN]\nSlot02=3,8,7\n";
+        let snapshot = read_setup_snapshot(input, defaults(), SetupProfile::Lan).unwrap();
+        assert_eq!(
+            snapshot.slots[0],
+            SkirmishPersistedSlot {
+                row_type: 2,
+                country: -2,
+                colour: -2
+            }
+        );
+        assert_eq!(
+            snapshot.slots[1],
+            SkirmishPersistedSlot {
+                row_type: 3,
+                country: 8,
+                colour: 7
+            }
+        );
+        let updated = snapshot.update_ini_bytes(input);
+        let offline = read_setup_snapshot(&updated, defaults(), SetupProfile::Skirmish).unwrap();
+        assert_eq!(offline.credits, 7500);
+        assert_eq!(
+            offline.slots[0],
+            SkirmishPersistedSlot {
+                row_type: 6,
+                country: 2,
+                colour: 3
+            }
+        );
+        assert_eq!(
+            read_setup_snapshot(&updated, defaults(), SetupProfile::Lan).unwrap(),
+            snapshot
+        );
+    }
+
+    #[test]
     fn reads_all_globals_and_slot_triples_with_native_scalar_rules() {
         let input = br#"[Skirmish]
 GameMode=$03

@@ -1059,6 +1059,45 @@ mod tests {
         assert_eq!(room_team_label(14).as_deref(), Some("O"));
     }
 
+    fn map_entry_with_starts(start_count: usize) -> crate::map::scenario_menu::MapMenuEntry {
+        crate::map::scenario_menu::MapMenuEntry {
+            file_name: "map.mmx".to_string(),
+            display_name: "map.mmx".to_string(),
+            author: None,
+            preview: Default::default(),
+            multiplayer_start_waypoints: (0..start_count)
+                .map(|index| crate::map::waypoints::Waypoint {
+                    index: index as u32,
+                    rx: index as u16,
+                    ry: index as u16,
+                })
+                .collect(),
+            player_capacity: start_count as i32,
+            preview_source_bounds: None,
+        }
+    }
+
+    #[test]
+    fn team_labels_cover_every_item_the_team_combo_offers() {
+        let shell = crate::ui::skirmish_shell::SkirmishShellState::default();
+        let maps = [map_entry_with_starts(13)];
+        let offered =
+            crate::ui::skirmish_shell::combo_items(&shell, &maps, SkirmishComboId::Team(0));
+        assert!(
+            offered.contains(&SkirmishComboItem::Team(14)),
+            "a map past gamemd's eight starts runs teams to O"
+        );
+        let labels = label_items(&shell, &maps);
+        let teams: Vec<_> = labels
+            .into_iter()
+            .filter(|item| matches!(item, SkirmishComboItem::Team(_)))
+            .collect();
+        assert_eq!(
+            teams, offered,
+            "the Team column's labels must name every item its list offers"
+        );
+    }
+
     #[test]
     fn combo_face_text_color_uses_disabled_source_for_inactive_siblings() {
         let shell = crate::ui::skirmish_shell::SkirmishShellState::default();

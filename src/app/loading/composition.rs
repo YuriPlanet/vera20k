@@ -913,6 +913,25 @@ mod tests {
     }
 
     #[test]
+    fn allocated_country_has_no_stock_text_identity() {
+        let csf = test_csf(&[
+            ("Name:YuriCountry", "Yuri"),
+            ("Name:YURI", "Yuri Clone"),
+            ("LoadBrief:YuriCountry", "A stock briefing"),
+            ("GUI:LoadingEx", "Loading..."),
+        ]);
+        for index in [10, 13, 14] {
+            let country = LaunchCountry::from_country_index(index);
+            let text = localize_loading_text(&csf, country);
+            assert!(text.keys.is_none());
+            assert!(text.country_name.is_none());
+            assert!(text.special_unit.is_none());
+            assert!(text.load_brief.is_none());
+            assert_eq!(text.loading.as_deref(), Some("Loading..."));
+        }
+    }
+
+    #[test]
     fn localized_snapshot_uses_csf_and_uppercases_only_special_unit() {
         let csf = test_csf(&[
             ("Name:Americans", "America"),
@@ -963,6 +982,48 @@ mod tests {
         assert_eq!(loading_base_origin([1024, 768]), [112, 84]);
         assert_eq!(loading_base_origin([1920, 1080]), [560, 240]);
         assert_eq!(loading_base_origin([640, 800]), [0, 160]);
+    }
+
+    #[test]
+    fn start_staging_counts_the_leading_starts_and_keeps_every_cell() {
+        use crate::map::map_file::MapCell;
+
+        let mut map = crate::map::rmg::emit::empty_map_file(
+            &crate::map::rmg::RmgOptions::default(),
+            100,
+            100,
+        );
+        let empty = scenario_start_staging(&map, &[(0, 70, 70)]);
+        assert_eq!(
+            (empty.start_x, empty.start_y, empty.width, empty.height),
+            (10_000, 10_000, -10_000, -10_000)
+        );
+        let cell = |rx, ry| MapCell {
+            legacy_ice_byte: 0,
+            rx,
+            ry,
+            tile_index: 0,
+            sub_tile: 0,
+            z: 0,
+        };
+        map.cells = vec![cell(60, 60), cell(60, 140), cell(140, 60)];
+        // Slot 2 is undefined: the count and pairs stop there, the cells do not.
+        let staging = scenario_start_staging(&map, &[(3, 100, 100), (0, 70, 70), (1, 90, 80)]);
+        assert_eq!(staging.count, 2);
+        assert_eq!(staging.pairs[0], (256, 70));
+        assert_eq!(staging.pairs[2], (0, 0));
+        assert_eq!(staging.pairs[3], (0, 0));
+        assert_eq!(staging.cells[..4], [(70, 70), (90, 80), (0, 0), (100, 100)]);
+        let bounds = projected_playfield_bounds(&map).expect("inside cells");
+        assert_eq!(
+            (
+                staging.start_x,
+                staging.start_y,
+                staging.width,
+                staging.height
+            ),
+            (bounds.min_x, bounds.min_y, bounds.extent_x, bounds.extent_y)
+        );
     }
 
     #[test]

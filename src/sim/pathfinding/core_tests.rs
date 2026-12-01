@@ -37,6 +37,57 @@ fn the_held_child_gives_way_to_an_equal_open_root() {
     );
 }
 
+/// Admits the goal only from one neighbour, at class 5 (base 20), and refuses
+/// it from every other.
+struct OneDoorGoal {
+    goal: (u16, u16),
+    door: (u16, u16),
+}
+
+impl SearchFootEntry for OneDoorGoal {
+    fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+        let SearchEntryCandidate::CopiedCoord(candidate) = query.candidate else {
+            panic!("A* asks copied coordinates");
+        };
+        Ok(if candidate != self.goal {
+            0
+        } else if query.from == Some(self.door) {
+            5
+        } else {
+            7
+        })
+    }
+}
+
+/// A closed goal is asked about again from a neighbour whose g is at least
+/// 1.009 below the goal node's (`0x00429EE2..0x00429F31`). Refused there, the
+/// search ends at that neighbour (`0x0042A17D`) and never expands the goal's
+/// node.
+#[test]
+fn a_closed_goal_refused_from_a_cheaper_neighbor_ends_the_route_there() {
+    let grid = PathGrid::new(3, 2);
+    let entry = OneDoorGoal {
+        goal: (2, 0),
+        door: (1, 0),
+    };
+    let path = astar_search(
+        &grid,
+        (0, 0),
+        MovementLayer::Ground,
+        (2, 0),
+        &AStarOptions::new(&entry),
+    )
+    .unwrap();
+    // The goal's node came from the door at g about 21; the diagonal (1, 1)
+    // is expanded first at g about 1 and finds it refused.
+    assert_eq!(
+        path.iter()
+            .map(|step| (step.rx, step.ry))
+            .collect::<Vec<_>>(),
+        [(0, 0), (1, 1)]
+    );
+}
+
 /// 0x00429BF3..0x00429C0A: AStar has no route for a goal in its start cell.
 #[test]
 fn test_find_path_same_cell_has_no_route() {
