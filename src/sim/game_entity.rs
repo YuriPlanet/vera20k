@@ -405,12 +405,11 @@ pub struct GameEntity {
     /// `movement::tube_movement` owns the payload.
     #[serde(default)]
     pub low_bridge_tube_state: Option<LowBridgeTubeMovementState>,
-    /// Controller-owned reversible mind-control manager (`TechnoClass+0x2BC`),
-    /// owned by `capture_manager`. Capacity and ordered victim links are
-    /// authoritative runtime state; they cannot be reconstructed from the
-    /// victims' back-links.
+    /// Derived read/save cache for the reversible mind-control manager.
+    /// `ObjectSubstrate::capture_managers` owns the authoritative record; this
+    /// cache preserves the existing save wire layout and is rebuilt on load.
     #[serde(default)]
-    pub capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
+    pub(crate) capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
     /// Spawn-manager pool carried by a `Spawns=` parent (V3 Launcher,
     /// Dreadnought, Boomer, Aircraft Carrier, Destroyer). Mirrors the native
     /// `TechnoClass+0x2D0` manager pointer: present iff `Spawns=` resolved.
@@ -2246,7 +2245,6 @@ impl GameEntity {
         self.install_capture_manager(manager);
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn clear_capture_manager(&mut self) {
         let _ = self.note_names();
         self.capture_manager = None;

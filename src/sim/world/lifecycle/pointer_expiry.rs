@@ -1735,17 +1735,13 @@ impl Simulation {
                 if control == PointerExpiryControl::Uninit
                     && self
                         .substrate
-                        .entities
-                        .get(listener_id)
-                        .and_then(|entity| entity.capture_manager())
+                        .capture_manager(listener_id)
                         .is_some_and(|manager| manager.victims().any(|victim| victim == expired_id))
-                    && let Some(manager) = self
-                        .substrate
-                        .entities
-                        .get_mut(listener_id)
-                        .and_then(|entity| entity.capture_manager_mut())
                 {
-                    manager.pointer_expired(expired_id);
+                    self.substrate
+                        .update_capture_manager(listener_id, |manager| {
+                            manager.pointer_expired(expired_id);
+                        });
                 }
                 // The TemporalClass forward (`0x00707B34` -> `0x0071AB60`)
                 // follows, outside the control test like the SpawnManager's.

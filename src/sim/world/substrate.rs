@@ -481,6 +481,10 @@ pub struct ObjectSubstrate {
     /// Plain-struct entity storage (dense, in stable_id order, + infantry registry).
     /// The authoritative object store — serialized verbatim (NOT skipped).
     pub(in crate::sim) entities: Forked<EntityStore>,
+    /// Authoritative controller→CaptureManagerClass records. Entity manager
+    /// boxes are derived read/save caches; a load rebuilds this table.
+    #[serde(skip)]
+    pub(crate) capture_managers: Forked<crate::sim::capture_manager::CaptureManagerStore>,
     /// Authoritative entity→Miner records (harvester hold and latches). Entity
     /// miner boxes are derived read/save caches; a load rebuilds this table.
     #[serde(skip)]
@@ -562,6 +566,7 @@ impl ObjectSubstrate {
             air_slots: Forked::new(AirSlotGrid::default()),
             base_reservations: Forked::new(CellReservationGrid::new()),
             entities: Forked::new(EntityStore::new()),
+            capture_managers: Default::default(),
             miners: Default::default(),
             phobos_limbo_control: Default::default(),
             anims: Forked::new(AnimStore::default()),
@@ -746,6 +751,7 @@ super::fork::fork_helpers! {
     air_slots,
     base_reservations,
     entities,
+    capture_managers,
     miners,
     phobos_limbo_control,
     anims,

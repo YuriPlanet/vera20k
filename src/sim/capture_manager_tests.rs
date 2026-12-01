@@ -1423,6 +1423,7 @@ fn native_overload_update_corpus() {
         }
         let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
         let location = glam::IVec3::new(location.x, location.y, location.z);
+        sim.substrate.import_capture_manager_cache(mind);
         *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
         let native_location = ints(
             &input
@@ -1442,12 +1443,9 @@ fn native_overload_update_corpus() {
                 .get("captives_at")
                 .and_then(|changes| changes.get(frame.to_string()))
             {
-                sim.substrate
-                    .entities
-                    .get_mut(mind)
-                    .and_then(|entity| entity.capture_manager_mut())
-                    .unwrap()
-                    .nodes = nodes(count.as_i64().unwrap());
+                sim.substrate.update_capture_manager(mind, |manager| {
+                    manager.nodes = nodes(count.as_i64().unwrap());
+                });
             }
             let health = sim.substrate.entities.get(mind).unwrap().health.current();
             let systems: Vec<u64> = sim.particle_systems().iter().map(|(&id, _)| id).collect();
@@ -1896,16 +1894,10 @@ fn overload_pip_counter_obeys_finite_and_non_damaging_update_gates() {
     ] {
         let mut sim = sim(20);
         let controller = spawn(&mut sim, &rules, kind, "YuriCountry", 10, 10);
-        let manager = sim
-            .substrate
-            .entities
-            .get_mut(controller)
-            .unwrap()
-            .capture_manager
-            .as_mut()
-            .unwrap();
-        manager.overload_pip_countdown = counter;
-        manager.overload_countdown = countdown;
+        sim.substrate.update_capture_manager(controller, |manager| {
+            manager.overload_pip_countdown = counter;
+            manager.overload_countdown = countdown;
+        });
         let before = (
             sim.main_rng.native_state_hex(),
             sim.scenario_rng.native_state_hex(),
@@ -1964,19 +1956,13 @@ fn mind_control_state_round_trips_and_is_hashed() {
         None,
         &mut crate::sim::world::FrameEffects::default()
     ));
-    {
-        let manager = sim
-            .substrate
-            .entities
-            .get_mut(yuri)
-            .and_then(|entity| entity.capture_manager_mut())
-            .unwrap();
+    sim.substrate.update_capture_manager(yuri, |manager| {
         manager.overload_countdown = 7;
         manager.overload_sound_played = true;
         // Declared nonzero persistence input; the real pulse above owns
         // natural initialization and expiry of this field.
         manager.overload_pip_countdown = 5;
-    }
+    });
 
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "mind_control", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
@@ -3666,4 +3652,44 @@ fn npatch_the_mind_clear_sound_names_only_the_involved_parties() {
     );
     assert!(audiences[0].contains(&"YuriCountry".to_string()));
     assert!(audiences[0].contains(&"Americans".to_string()));
+}
+
+#[test]
+fn capture_manager_store_owns_mutations_and_clears_both_copies() {
+    let rules = rules();
+    let mut sim = sim(20);
+    let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
+    assert!(sim.substrate.capture_manager(yuri).is_some());
+
+    sim.substrate.update_capture_manager(yuri, |manager| {
+        manager.overload_countdown = 7;
+    });
+    assert_eq!(
+        sim.substrate
+            .capture_manager(yuri)
+            .unwrap()
+            .overload_countdown,
+        7
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(yuri)
+            .unwrap()
+            .capture_manager()
+            .unwrap()
+            .overload_countdown,
+        7
+    );
+
+    sim.substrate.remove_capture_manager(yuri);
+    assert!(sim.substrate.capture_manager(yuri).is_none());
+    assert!(
+        sim.substrate
+            .entities
+            .get(yuri)
+            .unwrap()
+            .capture_manager()
+            .is_none()
+    );
 }
