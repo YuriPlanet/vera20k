@@ -38,6 +38,7 @@ use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::CallFollowUp;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::techno_ai::target_scan::greatest_threat_represented;
@@ -246,7 +247,7 @@ pub(super) fn mission_patrol(
                 if actor.navigation.nav_com().is_none()
                     || crate::sim::movement::motion_query::is_moving(actor) != Some(true)
                 {
-                    let delay = idle(sim, id);
+                    let delay = idle(&mut sim.substrate.call_follow_ups, id);
                     sim.apply_call_follow_ups(rules, &mut ctx.effects);
                     return delay;
                 }
@@ -418,7 +419,7 @@ pub(super) fn mission_patrol(
             let _ = sim.assign_target_represented(id, None, rules, &mut ctx.effects);
             let Some(archive) = sim.substrate.entities.get(id).unwrap().archive_target() else {
                 set_state(&mut sim.substrate.entities, id, 0);
-                let delay = idle(sim, id);
+                let delay = idle(&mut sim.substrate.call_follow_ups, id);
                 sim.apply_call_follow_ups(rules, &mut ctx.effects);
                 return delay;
             };
@@ -575,7 +576,7 @@ pub(super) fn mission_patrol(
                 let _ = sim.assign_target_represented(id, None, rules, &mut ctx.effects);
                 let Some(archive) = sim.substrate.entities.get(id).unwrap().archive_target() else {
                     set_state(&mut sim.substrate.entities, id, 0);
-                    let delay = idle(sim, id);
+                    let delay = idle(&mut sim.substrate.call_follow_ups, id);
                     sim.apply_call_follow_ups(rules, &mut ctx.effects);
                     return delay;
                 };
@@ -1051,8 +1052,8 @@ fn set_state(entities: &mut EntityStore, id: u64, state: u32) {
 /// Enter_Idle_Mode, then state 3 on whatever mission it leaves, left for
 /// the world caller in that order ([`CallFollowUp::Idle`],
 /// [`CallFollowUp::MissionState`]).
-fn idle(sim: &mut Simulation, id: u64) -> i32 {
-    let notes = &mut sim.substrate.call_follow_ups;
+fn idle(call_follow_ups: &mut CallFollowUps, id: u64) -> i32 {
+    let notes = &mut *call_follow_ups;
     notes.idle(id);
     notes.push(CallFollowUp::MissionState { id, state: 3 });
     1

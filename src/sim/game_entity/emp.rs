@@ -45,6 +45,7 @@ pub(crate) use receiver::ares_cell_spread_items;
 pub(crate) use receiver::ares_cell_spread_technos;
 pub(crate) use receiver::copy_ares_emp_to_undeployed;
 pub(crate) use receiver::recover_ares_emp_foot_mission;
+pub(crate) use receiver::update_ares_emp_operability;
 use std::hash::{Hash, Hasher};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -1097,40 +1098,49 @@ mod receiver {
             .is_some_and(|object| object.radar || object.spy_sat)
     }
 
-    impl Simulation {
-        /// Installed common TechnoUpdate1004B528..575, before original tint:
-        /// an offline Building of any type recovers on its next reached head
-        /// after power returns. This is not EnableStuff and does not restore
-        /// saved Focus. The Reactivate, which neither reads nor clears the
-        /// house's tech recheck, is left for the world caller after it
-        /// ([`CallFollowUp::Reactivate`](crate::sim::world::CallFollowUp::Reactivate)).
-        pub(crate) fn update_ares_emp_operability(&mut self, target: u64, rules: &RuleSet) {
-            let Some(entity) = self.substrate.entities.get(target) else {
-                return;
-            };
-            if entity.category() != EntityCategory::Structure
-                || !entity.deactivated.is_offline()
-                || entity.emp_remaining() > 0
-                || crate::sim::world::building_operational_state(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.power_states,
-                    self.session.binary_frame(),
-                    target,
-                    rules,
-                ) != Some(true)
-            {
-                return;
-            }
-            let owner = entity.owner();
-            if let Some(house) = self.houses.get_mut(&owner) {
-                house.request_tech_recheck();
-            }
-            self.substrate
-                .call_follow_ups
-                .push(crate::sim::world::CallFollowUp::Reactivate { id: target });
+    impl Simulation {}
+
+    /// Installed common TechnoUpdate1004B528..575, before original tint:
+    /// an offline Building of any type recovers on its next reached head
+    /// after power returns. This is not EnableStuff and does not restore
+    /// saved Focus. The Reactivate, which neither reads nor clears the
+    /// house's tech recheck, is left for the world caller after it
+    /// ([`CallFollowUp::Reactivate`](crate::sim::world::CallFollowUp::Reactivate)).
+    pub(crate) fn update_ares_emp_operability(
+        entities: &EntityStore,
+        call_follow_ups: &mut CallFollowUps,
+        interner: &StringInterner,
+        houses: &mut Houses,
+        power_states: &crate::sim::power_system::PowerStates,
+        binary_frame: u32,
+        target: u64,
+        rules: &RuleSet,
+    ) {
+        let Some(entity) = entities.get(target) else {
+            return;
+        };
+        if entity.category() != EntityCategory::Structure
+            || !entity.deactivated.is_offline()
+            || entity.emp_remaining() > 0
+            || crate::sim::world::building_operational_state(
+                entities,
+                interner,
+                power_states,
+                binary_frame,
+                target,
+                rules,
+            ) != Some(true)
+        {
+            return;
         }
+        let owner = entity.owner();
+        if let Some(house) = houses.get_mut(&owner) {
+            house.request_tech_recheck();
+        }
+        call_follow_ups.push(crate::sim::world::CallFollowUp::Reactivate { id: target });
     }
+
+    impl Simulation {}
 
     /// The Foot tail of disable100627F0 (100628B2..10062972), after the
     /// Reactivate/manager/Anim owners, which PoweredBy's DisableEMPEffect2
@@ -2453,7 +2463,16 @@ mod receiver {
                     match step["action"].as_str().unwrap() {
                         "prepared" => {}
                         "head" => {
-                            sim.update_ares_emp_operability(target, &rules);
+                            update_ares_emp_operability(
+                                &sim.substrate.entities,
+                                &mut sim.substrate.call_follow_ups,
+                                &sim.interner,
+                                &mut sim.houses,
+                                &sim.power_states,
+                                sim.session.binary_frame(),
+                                target,
+                                &rules,
+                            );
                             sim.apply_call_follow_ups_for_test(&rules);
                         }
                         "hit" => assert_eq!(

@@ -21,6 +21,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::movement::DestinationTiming;
 use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::slave_manager::reset_live_slaves;
 use crate::sim::world::sim_combat_commit::receive_own_health_c4;
 use crate::sim::world::techno_ai::building_hit_retaliation;
 use crate::sim::world::world_commands::techno_select_voice;
@@ -790,7 +791,7 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::ResetSlaves { master } => {
-                    self.reset_live_slaves(master);
+                    reset_live_slaves(&mut self.substrate, master);
                 }
                 CallFollowUp::Limbo { id } => {
                     let _ = self.techno_limbo_with_context(

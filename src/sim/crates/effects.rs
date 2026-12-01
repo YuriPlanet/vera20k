@@ -37,6 +37,7 @@ use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::DamageNote;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
@@ -361,7 +362,9 @@ fn magnitude_amount(magnitude: NativeF64Bits) -> i32 {
 /// ([`DamageNote::Area`]): the centres are listed first, and each one reads
 /// only its cell's coordinates, which no damage writes.
 pub(super) fn apply_gas_crate(
-    sim: &mut Simulation,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     cell: (i16, i16),
     magnitude: NativeF64Bits,
@@ -377,7 +380,7 @@ pub(super) fn apply_gas_crate(
         // nine calls are inert; the anim tail still runs.
         return;
     };
-    let warhead_ref = sim.interner.intern(&warhead.id);
+    let warhead_ref = interner.intern(&warhead.id);
     let amount = magnitude_amount(magnitude);
     // The nine-cell centres go through the same retained-Cell centre owner as
     // the dispatcher (`crate_center`); the direction adds are native WORD adds.
@@ -390,13 +393,13 @@ pub(super) fn apply_gas_crate(
         ));
     }
     for target in targets {
-        let receiver = sim.resolved_terrain.as_ref().map(|terrain| {
+        let receiver = resolved_terrain.map(|terrain| {
             crate::map::resolved_terrain::NativeCellQuery::canonical(terrain).lookup(target)
         });
-        let centre = super::pickup::crate_center(sim.resolved_terrain.as_ref(), target, receiver);
+        let centre = super::pickup::crate_center(resolved_terrain, target, receiver);
         // CellClass::PickupCrate481A00 passes affectsTiberium=false at
         // 481E19/481E71 (original gamemd.exe); ordinary receivers still run.
-        sim.substrate.call_follow_ups.damage(DamageNote::Area {
+        call_follow_ups.damage(DamageNote::Area {
             impact: crate::sim::projectile::ProjectileCoord::new(centre.x, centre.y, centre.z),
             damage: amount,
             affects_tiberium: false,

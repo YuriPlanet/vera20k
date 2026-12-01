@@ -97,17 +97,23 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::client_world;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_is_human_player;
+use crate::sim::world::lifecycle::logic_objects::register_open_topped_passenger;
 use crate::sim::world::{ConcealOutcome, FrameEffects, SimSoundEvent, Simulation, UninitContext};
 
 /// The cargo hold of a type that holds passengers: CargoClass `Passengers`
@@ -625,7 +631,15 @@ impl Simulation {
             });
         }
         if rider {
-            let _ = self.enter_open_topped(passenger);
+            let _ = enter_open_topped(
+                &mut self.substrate,
+                &mut self.terrain_objects,
+                &mut self.lifecycle_test_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                self.smudge_grid.as_ref(),
+                passenger,
+            );
             self.apply_call_follow_ups(context.rules(), context.effects());
         }
         self.add_passenger_voiced(carrier, &[(passenger, size)], voices, context)
@@ -649,30 +663,56 @@ impl Simulation {
             });
         }
         if open_topped {
-            let registered = self.enter_open_topped(passenger);
+            let registered = enter_open_topped(
+                &mut self.substrate,
+                &mut self.terrain_objects,
+                &mut self.lifecycle_test_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                self.smudge_grid.as_ref(),
+                passenger,
+            );
             self.apply_call_follow_ups(rules, effects);
             debug_assert!(registered, "accepted open-topped passenger remains active");
         }
     }
+}
 
-    /// TechnoClass::SetInOpenTransport (`0x00710470`, Ares' EnteredOpenTopped)
-    /// for a rider whose carrier link already marks it open-topped (`+0x82`,
-    /// `0x0071047D`): ResetOrdersToGuard (vt+0x3D0, `0x00710484`), then
-    /// LogicClass::AddObject(rider, false) (`0x00710492`), so its AI stays in
-    /// the logic order. Answers whether the rider is in that order.
-    ///
-    /// Sim-scale deviation: the reset is left for the world caller
-    /// ([`CallFollowUp::GuardOrders`]), so it runs after the AddObject. The
-    /// reset changes the rider's orders and the AddObject its logic
-    /// membership, and neither reads what the other writes.
-    fn enter_open_topped(&mut self, passenger: u64) -> bool {
-        let registered = self.register_open_topped_passenger(passenger);
-        self.substrate
-            .call_follow_ups
-            .push(CallFollowUp::GuardOrders { id: passenger });
-        registered
-    }
+/// TechnoClass::SetInOpenTransport (`0x00710470`, Ares' EnteredOpenTopped)
+/// for a rider whose carrier link already marks it open-topped (`+0x82`,
+/// `0x0071047D`): ResetOrdersToGuard (vt+0x3D0, `0x00710484`), then
+/// LogicClass::AddObject(rider, false) (`0x00710492`), so its AI stays in
+/// the logic order. Answers whether the rider is in that order.
+///
+/// Sim-scale deviation: the reset is left for the world caller
+/// ([`CallFollowUp::GuardOrders`]), so it runs after the AddObject. The
+/// reset changes the rider's orders and the AddObject its logic
+/// membership, and neither reads what the other writes.
+fn enter_open_topped(
+    substrate: &mut ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    passenger: u64,
+) -> bool {
+    let registered = register_open_topped_passenger(
+        &mut *substrate,
+        &mut *terrain_objects,
+        &mut *lifecycle_test_events,
+        &mut *projectiles,
+        &mut *waves,
+        smudge_grid,
+        passenger,
+    );
+    substrate
+        .call_follow_ups
+        .push(CallFollowUp::GuardOrders { id: passenger });
+    registered
+}
 
+impl Simulation {
     /// CargoClass::AddPassenger4733A0: Limbo the supplied head, then attach
     /// its existing member chain without count/size admission. The caller
     /// owns transport/rider policy; this native leaf does not write +11C or

@@ -440,7 +440,21 @@ fn emp_cannon(
             delay
         }
         2 => {
-            let delay = emp_shot(sim, rules, id, cell);
+            let delay = emp_shot(
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.main_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                rules,
+                id,
+                cell,
+            );
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             delay
         }
@@ -711,62 +725,76 @@ fn emp_barrel_pitch(
 /// ([`CallFollowUp::AdmitBullet`](crate::sim::world::CallFollowUp::AdmitBullet)),
 /// which reads none of what follows it here: the recoil, the Main draw, the
 /// sound and the status.
-fn emp_shot(sim: &mut Simulation, rules: &RuleSet, id: u64, cell: (u16, u16)) -> i32 {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+fn emp_shot(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    main_rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    rules: &RuleSet,
+    id: u64,
+    cell: (u16, u16),
+) -> i32 {
+    let Some(entity) = substrate.entities.get(id) else {
         return 1;
     };
     let (Some(weapon), Some(object)) = (
-        weapon_zero(&sim.substrate.entities, &sim.interner, rules, entity),
-        sim.object_type(entity.type_ref(), rules),
+        weapon_zero(&substrate.entities, &*interner, rules, entity),
+        interner.object_type(entity.type_ref(), rules),
     ) else {
         // Native dereferences the missing WeaponType (`0x0044D08A`).
         return park(
-            &sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &sim.interner,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
+            &substrate.occupancy,
+            &mut substrate.entities,
+            &*interner,
+            houses,
+            terrain,
+            session.binary_frame(),
             id,
             rules,
         );
     };
     if cell == (0, 0) {
         return park(
-            &sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &sim.interner,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
+            &substrate.occupancy,
+            &mut substrate.entities,
+            &*interner,
+            houses,
+            terrain,
+            session.binary_frame(),
             id,
             rules,
         );
     }
-    let now = sim.session.binary_frame();
+    let now = session.binary_frame();
     if let Some(barrel) = emp_barrel_pitch(
-        &sim.substrate.entities,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        sim.resolved_terrain.as_ref(),
+        &substrate.entities,
+        &substrate.voxel_anims,
+        &*interner,
+        terrain_objects,
+        session,
+        terrain,
         rules,
         id,
         cell,
-    ) && let Some(entity) = sim.substrate.entities.get_mut(id)
+    ) && let Some(entity) = substrate.entities.get_mut(id)
     {
         entity.set_barrel_elevation(barrel, now);
     }
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = substrate.entities.get(id) else {
         return 1;
     };
     let flh = fire_coordinate(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        sim.session.binary_frame(),
+        &substrate.entities,
+        &*interner,
+        terrain_objects,
+        terrain,
+        session.binary_frame(),
         rules,
         &FireSource::of_entity(entity),
         object,
@@ -780,42 +808,42 @@ fn emp_shot(sim: &mut Simulation, rules: &RuleSet, id: u64, cell: (u16, u16)) ->
         i32::from(cell.1 as i16) * 256 + 128,
     );
     let speed = emp_launch_speed(
-        &sim.substrate.entities,
-        &sim.substrate.voxel_anims,
-        &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        &substrate.entities,
+        &substrate.voxel_anims,
+        terrain_objects,
+        terrain,
         rules,
         id,
         cell,
     );
     let Some(source) = fire_coord::turret_pivot_coordinate(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        sim.session.binary_frame(),
+        &substrate.entities,
+        &*interner,
+        terrain_objects,
+        terrain,
+        session.binary_frame(),
         rules,
         entity,
         0,
     ) else {
         return park(
-            &sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &sim.interner,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
+            &substrate.occupancy,
+            &mut substrate.entities,
+            &*interner,
+            houses,
+            terrain,
+            session.binary_frame(),
             id,
             rules,
         );
     };
     let pitch = emp_arc_pitch(
-        &sim.substrate.entities,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        sim.resolved_terrain.as_ref(),
+        &substrate.entities,
+        &substrate.voxel_anims,
+        &*interner,
+        terrain_objects,
+        session,
+        terrain,
         rules,
         id,
         source,
@@ -835,35 +863,32 @@ fn emp_shot(sim: &mut Simulation, rules: &RuleSet, id: u64, cell: (u16, u16)) ->
     else {
         // Native constructs the bullet with a null warhead.
         return park(
-            &sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &sim.interner,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
+            &substrate.occupancy,
+            &mut substrate.entities,
+            &*interner,
+            houses,
+            terrain,
+            session.binary_frame(),
             id,
             rules,
         );
     };
-    let bullet_id = sim.substrate.allocate_stable_id();
-    let native_unique_id = next_native_runtime_id(&mut sim.native_unique_ids);
+    let bullet_id = substrate.allocate_stable_id();
+    let native_unique_id = next_native_runtime_id(&mut *native_unique_ids_slot);
     let payload = ProjectilePayload::new(
         weapon.damage,
-        sim.interner.intern(&warhead.id),
-        weapon
-            .projectile
-            .as_deref()
-            .map(|id| sim.interner.intern(id)),
+        interner.intern(&warhead.id),
+        weapon.projectile.as_deref().map(|id| interner.intern(id)),
         weapon.bright,
     )
-    .with_installed_weapon(Some(sim.interner.intern(&weapon.id)));
-    let target = ProjectileTarget::looked_up_cell(sim.resolved_terrain.as_ref(), cell.0, cell.1);
+    .with_installed_weapon(Some(interner.intern(&weapon.id)));
+    let target = ProjectileTarget::looked_up_cell(terrain, cell.0, cell.1);
     let Some(bullet) = FiredBullet::launched(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        &substrate.entities,
+        &*interner,
+        terrain_objects,
+        terrain,
+        shared_cell_dummy,
         rules,
         native_unique_id,
         id,
@@ -874,29 +899,29 @@ fn emp_shot(sim: &mut Simulation, rules: &RuleSet, id: u64, cell: (u16, u16)) ->
         velocity,
     ) else {
         return park(
-            &sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &sim.interner,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
+            &substrate.occupancy,
+            &mut substrate.entities,
+            &*interner,
+            houses,
+            terrain,
+            session.binary_frame(),
             id,
             rules,
         );
     };
-    sim.substrate
+    substrate
         .call_follow_ups
-        .admit_bullet(&mut sim.interner, weapon, bullet_id, bullet);
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
+        .admit_bullet(&mut *interner, weapon, bullet_id, bullet);
+    if let Some(entity) = substrate.entities.get_mut(id) {
         entity.fire_voxel_recoil(object.has_turret);
     }
     // Native divides by a zero Report count; Ares hook 44D4CA (10014130)
     // skips the sound then.
     let count = weapon.report_count();
     if !object.is_gattling && count > 0 {
-        let pick = sim.main_rng.next_u32() % count as u32;
+        let pick = main_rng.next_u32() % count as u32;
         if let Some(sound) = weapon.report_item(pick as usize) {
-            sim.sound_events.emit(SimSoundEvent::voc_at_world_coord(
+            sounds.emit(SimSoundEvent::voc_at_world_coord(
                 rules.sound_name(sound),
                 crate::sim::anim_class::AnimWorldCoord {
                     x: flh.x,
@@ -906,7 +931,7 @@ fn emp_shot(sim: &mut Simulation, rules: &RuleSet, id: u64, cell: (u16, u16)) ->
             ));
         }
     }
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
+    if let Some(entity) = substrate.entities.get_mut(id) {
         entity.mission.set_handler_state(3);
     }
     1

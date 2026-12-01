@@ -175,7 +175,15 @@ pub(super) fn tick_system(
             }
             // A web's hits run in this system's frame, as Gas's do.
             ParticleBehavesLike::Web => {
-                super::web::tick_particle(&mut p, sim, rules);
+                super::web::tick_particle(
+                    &mut p,
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &mut sim.interner,
+                    &sim.terrain_objects,
+                    rules,
+                );
                 sim.apply_call_follow_ups(rules, context.effects());
                 super::system_ai::finish_lifetime(&mut p);
             }

@@ -1000,7 +1000,7 @@ impl Simulation {
                 // 0x006B020F..0x006B022A: a Slave Miner recalls its idle
                 // slaves and hunts.
                 if unit {
-                    self.reset_live_slaves(master);
+                    reset_live_slaves(&mut self.substrate, master);
                     self.apply_call_follow_ups(rules, frame_effects);
                     self.substrate
                         .set_manager_state(master, ManagerState::Scanning, i32::MAX);
@@ -1172,33 +1172,34 @@ impl Simulation {
         self.substrate
             .queue_slave_mission(master, MissionType::Move);
     }
+}
 
-    /// Every live node's slave (not state 6, not empty), last first, reset
-    /// to Guard (`vt+0x3D0`, `TechnoClass::ResetOrdersToGuard`): the loop
-    /// 0x006B0490, 0x006B0C80, 0x006B0CC0, 0x006B0D10 and
-    /// HandleReturnedSlaves each run. Each reset is a Guard note for the
-    /// world caller ([`CallFollowUp::GuardOrders`]), in the loop's order: the
-    /// slaves are listed before the first reset, and nothing follows the last.
-    pub(crate) fn reset_live_slaves(&mut self, master: u64) {
-        let slaves: Vec<u64> =
-            self.substrate
-                .slave_manager(master)
-                .map_or_else(Vec::new, |manager| {
-                    manager
-                        .nodes
-                        .iter()
-                        .rev()
-                        .filter(|node| node.state != SlaveState::Dead)
-                        .filter_map(|node| node.slave)
-                        .collect()
-                });
-        for slave in slaves {
-            self.substrate
-                .call_follow_ups
-                .push(CallFollowUp::GuardOrders { id: slave });
-        }
+/// Every live node's slave (not state 6, not empty), last first, reset
+/// to Guard (`vt+0x3D0`, `TechnoClass::ResetOrdersToGuard`): the loop
+/// 0x006B0490, 0x006B0C80, 0x006B0CC0, 0x006B0D10 and
+/// HandleReturnedSlaves each run. Each reset is a Guard note for the
+/// world caller ([`CallFollowUp::GuardOrders`]), in the loop's order: the
+/// slaves are listed before the first reset, and nothing follows the last.
+pub(crate) fn reset_live_slaves(substrate: &mut ObjectSubstrate, master: u64) {
+    let slaves: Vec<u64> = substrate
+        .slave_manager(master)
+        .map_or_else(Vec::new, |manager| {
+            manager
+                .nodes
+                .iter()
+                .rev()
+                .filter(|node| node.state != SlaveState::Dead)
+                .filter_map(|node| node.slave)
+                .collect()
+        });
+    for slave in slaves {
+        substrate
+            .call_follow_ups
+            .push(CallFollowUp::GuardOrders { id: slave });
     }
+}
 
+impl Simulation {
     /// `SlaveManagerClass::ShouldRecallSlaves @ 0x006B1020`: an idle manager
     /// (state 0) sends its owner out when the owner's house is not human
     /// (`House+0x1EC`), when the owner stands on Tiberium land (its cell's
@@ -1397,7 +1398,7 @@ impl Simulation {
                     self.substrate
                         .set_manager_state(master, ManagerState::Travelling, i32::MAX);
                 }
-                self.reset_live_slaves(master);
+                reset_live_slaves(&mut self.substrate, master);
                 self.apply_call_follow_ups(rules, frame_effects);
             }
         }
