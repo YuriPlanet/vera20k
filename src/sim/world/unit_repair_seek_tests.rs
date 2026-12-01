@@ -23,7 +23,7 @@ fn scene() -> Option<(Simulation, RuleSet, PathGrid)> {
     sim.session
         .set_current_house_for_test(sim.interner.get("Americans"));
     sim.session.set_binary_frame_for_test(160);
-    let grid = path_grid_snapshot(&sim.path_grid)
+    let grid = path_grid_snapshot(&sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     Some((sim, rules, grid))
@@ -58,7 +58,7 @@ fn useless_harvester_contact() -> Option<(Simulation, RuleSet, PathGrid, u64, u6
         .unwrap()
         .economy_mut()
         .set_credits_for_test(10_000);
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(48, 48));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(48, 48));
     let targeter = spawn(&mut sim, &rules, "GAPOWR", "Americans", 40, 40);
     spawn(&mut sim, &rules, "NAPOWR", "Russians", 43, 43);
     spawn(&mut sim, &rules, "GAREFN", "Americans", 10, 10);
@@ -459,7 +459,7 @@ fn an_archive_destination_clears_a_stale_useless_latch_after_a_scan_miss() {
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         harvester,
         MissionId::from_known(MissionType::Harvest),
@@ -945,7 +945,7 @@ fn only_a_damaged_idle_computer_vehicle_seeks_repair() {
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         busy,
         move_,
@@ -1052,7 +1052,7 @@ fn a_refusing_naval_yard_nearer_than_the_depot_is_the_pick() {
             &sim.house_alliances,
             &mut sim.lifecycle_test_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.ares_tunnels,
             sim.session.binary_frame(),
             tank,
@@ -1079,7 +1079,7 @@ fn a_refusing_naval_yard_nearer_than_the_depot_is_the_pick() {
             &sim.house_alliances,
             &mut sim.lifecycle_test_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.ares_tunnels,
             sim.session.binary_frame(),
             far,

@@ -51,11 +51,11 @@ fn fixture(topology: &Value) -> (Simulation, InternedId, InternedId) {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         terrain,
     );
     *sim.fog = fog;
@@ -146,7 +146,7 @@ fn rng_hashes(sim: &Simulation) -> Value {
 fn reveal_cell(sim: &mut Simulation, viewer: InternedId, cell: (u16, u16), final_pass: bool) {
     let notification = {
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(
-            sim.resolved_terrain.as_ref().unwrap(),
+            sim.map.resolved_terrain.as_ref().unwrap(),
         );
         sim.fog.reveal_map_cell(
             viewer,
@@ -166,7 +166,7 @@ fn reveal_cell(sim: &mut Simulation, viewer: InternedId, cell: (u16, u16), final
             &sim.session,
             &mut sim.fog,
             &mut sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.dirty_cells,
             &mut sim.power_states,
             &sim.trigger_runtime,
@@ -322,7 +322,7 @@ fn native_trigger_conceal_circle_and_immediate_two_pass_sweep_match_original() {
                 &sim.fog,
                 player,
                 state,
-                sim.resolved_terrain.as_ref().unwrap(),
+                sim.map.resolved_terrain.as_ref().unwrap(),
                 false,
             );
         }
@@ -335,7 +335,7 @@ fn native_trigger_conceal_circle_and_immediate_two_pass_sweep_match_original() {
                 &restored,
                 player,
                 state,
-                sim.resolved_terrain.as_ref().unwrap(),
+                sim.map.resolved_terrain.as_ref().unwrap(),
                 false,
             );
         }
@@ -468,7 +468,7 @@ fn native_trigger_reveal_cell_put_then_discovery_matches_original_owner_historie
             &sim.fog,
             player,
             &row["cell"],
-            sim.resolved_terrain.as_ref().unwrap(),
+            sim.map.resolved_terrain.as_ref().unwrap(),
             false,
         );
         let restored: TechnoDiscoveryHistory = save_codec::deserialize(
@@ -514,7 +514,7 @@ fn native_trigger_reveal_nearest_resident_and_diagonal_height_consumers_match_or
             &sim.session,
             &mut sim.fog,
             &mut sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.dirty_cells,
             &mut sim.power_states,
             &sim.trigger_runtime,
@@ -562,7 +562,7 @@ fn native_trigger_reveal_nearest_resident_and_diagonal_height_consumers_match_or
             &sim.session,
             &mut sim.fog,
             &mut sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.dirty_cells,
             &mut sim.power_states,
             &sim.trigger_runtime,
@@ -603,7 +603,7 @@ fn native_trigger_reveal_canonical_dummy_and_passed_viewer_match_original() {
             &sim.fog,
             player,
             &history["dummy"],
-            sim.resolved_terrain.as_ref().unwrap(),
+            sim.map.resolved_terrain.as_ref().unwrap(),
             true,
         );
         for state in history["states"].as_array().unwrap() {
@@ -611,7 +611,7 @@ fn native_trigger_reveal_canonical_dummy_and_passed_viewer_match_original() {
                 &sim.fog,
                 player,
                 state,
-                sim.resolved_terrain.as_ref().unwrap(),
+                sim.map.resolved_terrain.as_ref().unwrap(),
                 false,
             );
         }
@@ -621,7 +621,7 @@ fn native_trigger_reveal_canonical_dummy_and_passed_viewer_match_original() {
             &restored,
             player,
             &history["dummy"],
-            sim.resolved_terrain.as_ref().unwrap(),
+            sim.map.resolved_terrain.as_ref().unwrap(),
             true,
         );
     }
@@ -702,7 +702,7 @@ fn native_trigger_reveal_whole_area_histories_match_original_cache_and_residents
                     &sim.fog,
                     player,
                     state,
-                    sim.resolved_terrain.as_ref().unwrap(),
+                    sim.map.resolved_terrain.as_ref().unwrap(),
                     false,
                 );
             }
@@ -727,7 +727,7 @@ fn native_trigger_reveal_whole_area_histories_match_original_cache_and_residents
                 &sim.fog,
                 player,
                 state,
-                sim.resolved_terrain.as_ref().unwrap(),
+                sim.map.resolved_terrain.as_ref().unwrap(),
                 false,
             );
         }
@@ -893,9 +893,9 @@ fn native_trigger_reveal_all_fifty_five_startup_actions_match_original_empty_res
         },
     );
     let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(
-        sim.resolved_terrain.as_ref().unwrap(),
+        sim.map.resolved_terrain.as_ref().unwrap(),
     );
-    install_fixture_path_grid(&mut sim.path_grid, Some(&path));
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&path));
     let controls = row["controls"].as_array().unwrap();
     assert_eq!(controls.len(), 55);
     let waypoints = controls
@@ -929,8 +929,8 @@ fn native_trigger_reveal_all_fifty_five_startup_actions_match_original_empty_res
                     &sim.session,
                     &mut sim.fog,
                     &mut sim.houses,
-                    &sim.path_grid,
-                    sim.resolved_terrain.as_ref(),
+                    &sim.map.path_grid,
+                    sim.map.resolved_terrain.as_ref(),
                     &mut sim.dirty_cells,
                     &mut sim.power_states,
                     &sim.trigger_runtime,
@@ -1008,11 +1008,11 @@ fn reveal_entire_map_walks_the_size_diamond_and_notifies_each_cell() {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         crate::map::resolved_terrain::test_grid(
             side,
             side,
@@ -1037,6 +1037,7 @@ fn reveal_entire_map_walks_the_size_diamond_and_notifies_each_cell() {
         },
     );
     let walk: Vec<(u16, u16)> = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -1067,8 +1068,8 @@ fn reveal_entire_map_walks_the_size_diamond_and_notifies_each_cell() {
             &sim.session,
             &mut sim.fog,
             &mut sim.houses,
-            sim.resolved_terrain.as_ref(),
-            &mut sim.native_allocated_cell_cursor,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.map.native_allocated_cell_cursor,
             &mut sim.dirty_cells,
             &mut sim.power_states,
             &sim.trigger_runtime,
@@ -1112,8 +1113,8 @@ fn edge_update_record(sim: &Simulation, calls: &RevealCalls, residents: &[u64]) 
         .collect();
     json!({
         "planes": planes,
-        "dummy": format!("{:?}", sim.resolved_terrain.as_ref().unwrap().shared_cell_dummy().snapshot()),
-        "cursor": format!("{:?}", sim.native_allocated_cell_cursor),
+        "dummy": format!("{:?}", sim.map.resolved_terrain.as_ref().unwrap().shared_cell_dummy().snapshot()),
+        "cursor": format!("{:?}", sim.map.native_allocated_cell_cursor),
         "notifications": calls.notifications,
         "queries": calls.discovery_queries,
         "radar": sim.dirty_cells.radar(),
@@ -1189,11 +1190,11 @@ impl EdgeScript {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             terrain,
         );
         *sim.fog = crate::sim::vision::FogState::new(side, side);
@@ -1288,7 +1289,7 @@ impl EdgeScript {
 
 fn conceal(sim: &mut Simulation, viewer: InternedId, cell: (u16, u16)) {
     let query = crate::map::resolved_terrain::NativeCellQuery::canonical(
-        sim.resolved_terrain.as_ref().unwrap(),
+        sim.map.resolved_terrain.as_ref().unwrap(),
     );
     sim.fog.conceal_map_cell(viewer, cell, Some(&query));
 }
@@ -1334,6 +1335,7 @@ fn scripted_edge_updates() -> Vec<Value> {
     assert!(
         script
             .sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -1397,10 +1399,11 @@ fn edge_updates_with_callbacks() -> Vec<Value> {
                         change.cell,
                         change.fresh,
                         nested,
-                        format!("{:?}", sim.native_allocated_cell_cursor),
+                        format!("{:?}", sim.map.native_allocated_cell_cursor),
                         format!(
                             "{:?}",
-                            sim.resolved_terrain
+                            sim.map
+                                .resolved_terrain
                                 .as_ref()
                                 .unwrap()
                                 .shared_cell_dummy()
@@ -1418,7 +1421,7 @@ fn edge_updates_with_callbacks() -> Vec<Value> {
                     &sim.session,
                     &mut sim.fog,
                     &mut sim.houses,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     &mut sim.dirty_cells,
                     &mut sim.power_states,
                     &sim.trigger_runtime,
@@ -1451,7 +1454,7 @@ fn edge_updates_with_callbacks() -> Vec<Value> {
                                     &sim.session,
                                     &mut sim.fog,
                                     &mut sim.houses,
-                                    sim.resolved_terrain.as_ref(),
+                                    sim.map.resolved_terrain.as_ref(),
                                     &mut sim.dirty_cells,
                                     &mut sim.power_states,
                                     &sim.trigger_runtime,
@@ -1625,15 +1628,17 @@ fn a_network_shroud_deselect_probe_leaves_the_shared_dummy_alone() {
         entity.position.set_exact_z_leptons_for_test(Some(
             6 * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS,
         ));
-        let dummy =
-            effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy);
+        let dummy = effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
         dummy.stamp_coord(7, 9);
         deselect_over_player_shroud(
             &mut sim.substrate.entities,
             &sim.session,
             &sim.fog,
             &mut sim.lifecycle_outputs,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             enemy,
             |_, _, _, _, _, _| false,
         );
@@ -1667,7 +1672,7 @@ fn a_campaign_enemy_jumpjet_is_discovered_flying_over_mapped_ground() {
         !discovered(&sim),
         "put down in the shroud, it is undiscovered"
     );
-    let grid = sim.path_grid.clone();
+    let grid = sim.map.path_grid.clone();
     let order = CommandEnvelope::new(
         enemy_house,
         sim.session.tick(),
@@ -1681,7 +1686,7 @@ fn a_campaign_enemy_jumpjet_is_discovered_flying_over_mapped_ground() {
     // MapClass::IsShrouded at the jumpjet's Location, height-projected.
     let over_shroud = |sim: &Simulation| {
         let entity = sim.substrate.entities.get(enemy).unwrap();
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         crate::sim::vision::point_is_shrouded(
             &sim.fog,
             &crate::map::resolved_terrain::NativeCellQuery::canonical(terrain),
@@ -1705,7 +1710,7 @@ fn a_campaign_enemy_jumpjet_is_discovered_flying_over_mapped_ground() {
         let entity = sim.substrate.entities.get(enemy).unwrap();
         discovered_in_flight = crate::sim::movement::air_movement::current_fly_height(
             entity,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         ) > 0
             && !over_shroud(&sim);
         break;
@@ -1792,7 +1797,7 @@ fn a_campaign_enemy_walking_onto_mapped_ground_runs_its_discovered_tag_that_fram
         !discovered(&sim),
         "put down in the shroud, he is undiscovered"
     );
-    let grid = sim.path_grid.clone();
+    let grid = sim.map.path_grid.clone();
     let order = CommandEnvelope::new(
         enemy_house,
         sim.session.tick(),
@@ -1835,7 +1840,7 @@ fn a_sight_discovery_runs_the_discovered_tags_create_crate_action() {
     let rules = retail.rules;
     let mut sim = Simulation::with_seed(0x143);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     sim.fog.set_width_for_test(32);
     sim.fog.set_height_for_test(32);
     // A campaign: a noncampaign CellPUT discovers every object as it is placed.
@@ -1899,7 +1904,7 @@ fn a_sight_discovery_runs_the_discovered_tags_create_crate_action() {
         Some("TAG"),
     );
     let crates = |sim: &Simulation| {
-        let grid = sim.overlay_grid.as_ref().unwrap();
+        let grid = sim.map.overlay_grid.as_ref().unwrap();
         (0..32u16)
             .flat_map(|y| (0..32u16).map(move |x| (x, y)))
             .filter(|&(x, y)| {
@@ -1936,8 +1941,8 @@ fn a_sight_discovery_runs_the_discovered_tags_create_crate_action() {
         &sim.house_alliances,
         &mut sim.houses,
         &sim.reveal_viewers,
-        &sim.path_grid,
-        sim.resolved_terrain.as_ref(),
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -2066,7 +2071,7 @@ fn move_east_selected(
             )
         })
         .collect();
-    let grid = sim.path_grid.clone();
+    let grid = sim.map.path_grid.clone();
     sim.advance_tick(&orders, Some(rules), grid.as_deref(), Some(registry), 67);
     let mut tracks: Vec<_> = flights
         .iter()
@@ -2163,9 +2168,9 @@ fn no_edge_make_enemy_matches_native_human_source_controls() {
                 &sim.team_script_vm,
                 &mut sim.houses,
                 &mut sim.reveal_viewers,
-                &sim.path_grid,
-                &sim.resolved_terrain,
-                &sim.shared_cell_dummy,
+                &sim.map.path_grid,
+                &sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
                 &mut sim.dirty_cells,
                 &mut sim.power_states,
                 &sim.trigger_runtime,
@@ -2259,8 +2264,8 @@ fn initial_house_sight_matches_original_update_tail() {
             &sim.house_alliances,
             &mut sim.houses,
             &sim.reveal_viewers,
-            &sim.path_grid,
-            sim.resolved_terrain.as_ref(),
+            &sim.map.path_grid,
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.dirty_cells,
             &mut sim.power_states,
             &sim.trigger_runtime,
@@ -2417,8 +2422,8 @@ fn initial_house_sight_pending_survives_snapshot_and_current_house_change() {
                 &sim.house_alliances,
                 &mut sim.houses,
                 &sim.reveal_viewers,
-                &sim.path_grid,
-                &sim.resolved_terrain,
+                &sim.map.path_grid,
+                &sim.map.resolved_terrain,
                 &mut sim.dirty_cells,
                 &mut sim.power_states,
                 &sim.trigger_runtime,
@@ -2446,8 +2451,8 @@ fn initial_house_sight_pending_survives_snapshot_and_current_house_change() {
             &restored.house_alliances,
             &mut restored.houses,
             &restored.reveal_viewers,
-            &restored.path_grid,
-            &restored.resolved_terrain,
+            &restored.map.path_grid,
+            &restored.map.resolved_terrain,
             &mut restored.dirty_cells,
             &mut restored.power_states,
             &restored.trigger_runtime,
@@ -2470,8 +2475,8 @@ fn initial_house_sight_pending_survives_snapshot_and_current_house_change() {
             &restored.house_alliances,
             &mut restored.houses,
             &restored.reveal_viewers,
-            &restored.path_grid,
-            &restored.resolved_terrain,
+            &restored.map.path_grid,
+            &restored.map.resolved_terrain,
             &mut restored.dirty_cells,
             &mut restored.power_states,
             &restored.trigger_runtime,
@@ -2493,8 +2498,8 @@ fn initial_house_sight_pending_survives_snapshot_and_current_house_change() {
             &restored.house_alliances,
             &mut restored.houses,
             &restored.reveal_viewers,
-            &restored.path_grid,
-            &restored.resolved_terrain,
+            &restored.map.path_grid,
+            &restored.map.resolved_terrain,
             &mut restored.dirty_cells,
             &mut restored.power_states,
             &restored.trigger_runtime,
@@ -2514,8 +2519,8 @@ fn initial_house_sight_pending_survives_snapshot_and_current_house_change() {
             &restored.house_alliances,
             &mut restored.houses,
             &restored.reveal_viewers,
-            &restored.path_grid,
-            &restored.resolved_terrain,
+            &restored.map.path_grid,
+            &restored.map.resolved_terrain,
             &mut restored.dirty_cells,
             &mut restored.power_states,
             &restored.trigger_runtime,
@@ -2565,8 +2570,8 @@ fn a_rejected_owner_still_enters_the_client_map_once() {
             &sim.house_alliances,
             &mut sim.houses,
             &mut sim.reveal_viewers,
-            &sim.path_grid,
-            &sim.resolved_terrain,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
             &mut sim.dirty_cells,
             &mut sim.power_states,
             &sim.trigger_runtime,
@@ -2639,8 +2644,8 @@ fn an_arrival_reads_the_reveal_settings_once() {
                 &sim.house_alliances,
                 &mut sim.houses,
                 &sim.reveal_viewers,
-                &sim.path_grid,
-                sim.resolved_terrain.as_ref(),
+                &sim.map.path_grid,
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.dirty_cells,
                 &mut sim.power_states,
                 &sim.trigger_runtime,
@@ -2675,8 +2680,8 @@ fn an_arrival_derives_a_footprint_only_for_an_admitting_map() {
                 &sim.house_alliances,
                 &mut sim.houses,
                 &sim.reveal_viewers,
-                &sim.path_grid,
-                sim.resolved_terrain.as_ref(),
+                &sim.map.path_grid,
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.dirty_cells,
                 &mut sim.power_states,
                 &sim.trigger_runtime,

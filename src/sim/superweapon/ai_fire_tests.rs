@@ -145,7 +145,7 @@ fn scripted_rally_preference_and_clear_match_original_targets_and_rng() {
             .set_preferred_super_weapon_target(wide(cell(&input["initial_other_preferred"])));
         sim.session
             .set_binary_frame_for_test(int(&control["frame"]) as u32);
-        *sim.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
+        *sim.map.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
         // These are the five admitted MapClass predicate inputs in the
         // generator, not a terrain-height fit to a captured target.
         sim.set_playfield_bounds_for_test(Some(PlayfieldBounds {
@@ -210,10 +210,10 @@ fn scripted_rally_preference_and_clear_match_original_targets_and_rng() {
                             &sim.active_wave_links,
                             &sim.team_script_vm,
                             &sim.houses,
-                            sim.zone_grid.as_ref(),
-                            sim.path_grid.as_deref(),
-                            sim.resolved_terrain.as_ref(),
-                            sim.overlay_grid.as_ref(),
+                            sim.map.zone_grid.as_ref(),
+                            sim.map.path_grid.as_deref(),
+                            sim.map.resolved_terrain.as_ref(),
+                            sim.map.overlay_grid.as_ref(),
                             &sim.power_states,
                             &rules,
                             computer,
@@ -245,10 +245,10 @@ fn scripted_rally_preference_and_clear_match_original_targets_and_rng() {
                         &sim.active_wave_links,
                         &sim.team_script_vm,
                         &sim.houses,
-                        sim.zone_grid.as_ref(),
-                        sim.path_grid.as_deref(),
-                        sim.resolved_terrain.as_ref(),
-                        sim.overlay_grid.as_ref(),
+                        sim.map.zone_grid.as_ref(),
+                        sim.map.path_grid.as_deref(),
+                        sim.map.resolved_terrain.as_ref(),
+                        sim.map.overlay_grid.as_ref(),
                         &sim.power_states,
                         &rules,
                         computer,
@@ -587,7 +587,7 @@ fn the_try_fire_arms_match_native() {
         );
         sim.session
             .set_binary_frame_for_test(int(&row["frame"]) as u32);
-        *sim.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
+        *sim.map.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
         sim.set_playfield_bounds_for_test(Some(test_playfield_bounds()));
         crate::sim::arena_fixture::supply_native_map_keyed(&mut sim, "ai fire flat 64");
         let rally = cell(&row["rally"]);
@@ -732,7 +732,7 @@ fn the_genetic_mutator_target_matches_native() {
             .entry(COMPUTER.to_ascii_uppercase())
             .or_default()
             .insert(ALLY.to_ascii_uppercase());
-        *sim.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
+        *sim.map.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
         sim.set_playfield_bounds_for_test(Some(playfield(&oracle)));
         crate::sim::arena_fixture::supply_native_map_keyed(&mut sim, "ai fire flat 64");
         // Each listed object and its cell, in arrival order; the cells that
@@ -790,11 +790,11 @@ fn the_genetic_mutator_target_matches_native() {
                     &sim.fog,
                     &mut sim.lifecycle_test_events,
                     &mut sim.houses,
-                    &mut sim.zone_grid,
-                    &mut sim.path_grid,
-                    &sim.structure_navigation_cells,
-                    &mut sim.resolved_terrain,
-                    &mut sim.overlay_grid,
+                    &mut sim.map.zone_grid,
+                    &mut sim.map.path_grid,
+                    &sim.map.structure_navigation_cells,
+                    &mut sim.map.resolved_terrain,
+                    &mut sim.map.overlay_grid,
                     &mut sim.power_states,
                     &sim.trigger_runtime,
                     id,
@@ -854,7 +854,7 @@ fn the_genetic_mutator_target_matches_native() {
                 &sim.terrain_objects,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &rules,
                 computer
             ),
@@ -877,7 +877,7 @@ fn the_genetic_mutator_target_matches_native() {
                 &sim.terrain_objects,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &rules,
                 computer
             ),
@@ -896,7 +896,7 @@ fn the_genetic_mutator_target_matches_native() {
                 &sim.terrain_objects,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &rules,
                 computer
             ),
@@ -912,7 +912,7 @@ fn air_movement_high(
 ) -> bool {
     crate::sim::movement::air_movement::is_high_flying(
         entity,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         Some((rules, &sim.interner)),
     )
 }
@@ -1006,7 +1006,7 @@ fn retail_skirmish() -> Option<(RuleSet, Simulation, InternedId, InternedId)> {
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     sim.session.game_options_mut_for_test().super_weapons = true;
-    *sim.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
+    *sim.map.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
     sim.set_playfield_bounds_for_test(Some(test_playfield_bounds()));
     crate::sim::arena_fixture::supply_native_map_keyed(&mut sim, "ai fire flat 64");
     Some((rules, sim, americans, russians))
@@ -1048,7 +1048,7 @@ fn retail_walk_reads_each_object() {
         entity_display_layer(
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             flying,
             &rules
         ),
@@ -1071,7 +1071,7 @@ fn retail_walk_reads_each_object() {
             &sim.substrate.entities,
             &sim.interner,
             &sim.production,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &rules,
             &sim.houses[&americans],
             Some(russians),
@@ -1179,7 +1179,7 @@ fn retail_computer_house_nukes_the_enemy_construction_yard() {
         assert!(crate::sim::cell_rect::cell_is_in_playfield_height_aware(
             (i32::from(cell.0), i32::from(cell.1)),
             sim.playfield_bounds(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         ));
     }
     let silo = sim
@@ -1306,7 +1306,7 @@ fn the_psychic_dominator_target_matches_native() {
             .entry(COMPUTER.to_ascii_uppercase())
             .or_default()
             .insert(ALLY.to_ascii_uppercase());
-        *sim.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
+        *sim.map.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
         sim.set_playfield_bounds_for_test(Some(playfield(&oracle)));
         crate::sim::arena_fixture::supply_native_map_keyed(&mut sim, "ai fire flat 64");
         let status = u8::try_from(int(&row["psydom"])).unwrap();
@@ -1407,11 +1407,11 @@ fn the_psychic_dominator_target_matches_native() {
                     &sim.fog,
                     &mut sim.lifecycle_test_events,
                     &mut sim.houses,
-                    &mut sim.zone_grid,
-                    &mut sim.path_grid,
-                    &sim.structure_navigation_cells,
-                    &mut sim.resolved_terrain,
-                    &mut sim.overlay_grid,
+                    &mut sim.map.zone_grid,
+                    &mut sim.map.path_grid,
+                    &sim.map.structure_navigation_cells,
+                    &mut sim.map.resolved_terrain,
+                    &mut sim.map.overlay_grid,
                     &mut sim.power_states,
                     &sim.trigger_runtime,
                     id,
@@ -1468,7 +1468,7 @@ fn the_psychic_dominator_target_matches_native() {
                 &sim.terrain_objects,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.psychic_dominator,
                 sim.session.binary_frame(),
                 &rules,
@@ -1490,7 +1490,7 @@ fn the_psychic_dominator_target_matches_native() {
                 &sim.terrain_objects,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.psychic_dominator,
                 sim.session.binary_frame(),
                 &rules,
@@ -1511,7 +1511,7 @@ fn the_psychic_dominator_target_matches_native() {
                 &sim.terrain_objects,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.psychic_dominator,
                 sim.session.binary_frame(),
                 &rules,

@@ -149,8 +149,14 @@ fn paid_snapshot(
         "residual":drive.track().residual(),
         "target_speed_fixed_bits":drive.target_speed_fraction().to_bits(),
     });
-    let cell = sim.resolved_terrain.as_ref().unwrap().cell(87, 54).unwrap();
-    let live = sim.overlay_grid.as_ref().unwrap().cell(87, 54);
+    let cell = sim
+        .map
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .cell(87, 54)
+        .unwrap();
+    let live = sim.map.overlay_grid.as_ref().unwrap().cell(87, 54);
     let bullets: Vec<_> = sim
         .projectiles
         .iter()
@@ -414,7 +420,7 @@ fn retail_fv_paid_pursuit_fire_impacts_and_cleanup_match_native() {
             &mut scene.runtime.simulation.terrain_objects,
             &mut scene.runtime.simulation.projectiles,
             &mut scene.runtime.simulation.waves,
-            scene.runtime.simulation.smudge_grid.as_ref(),
+            scene.runtime.simulation.map.smudge_grid.as_ref(),
             vec![id],
         );
         let mut actual_frames = Vec::new();

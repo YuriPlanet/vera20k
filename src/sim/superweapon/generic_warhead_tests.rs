@@ -6,6 +6,8 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 use crate::rules::superweapon_targeting::AiTargetingMode;
 use crate::rules::superweapon_type::SuperWeaponKind;
+use crate::sim::building_art::open_super_weapon_anims;
+use crate::sim::building_art::update_super_weapon_anims;
 use crate::sim::command::Command;
 use crate::sim::superweapon::SuperWeaponInstance;
 use crate::sim::superweapon::targeting::super_weapon_target_check;
@@ -72,7 +74,7 @@ fn ares_common_launch_constructs_hidden_anim_and_sound_only_on_admitted_fire() {
             .any(|name| name == "INVOKE")
     );
     let (mut sim, rules, owner, typ, _) = fixture_with_rules(rules, "Russians");
-    let ground = crate::sim::superweapon::deck_coords(sim.resolved_terrain.as_ref(), (15, 15));
+    let ground = crate::sim::superweapon::deck_coords(sim.map.resolved_terrain.as_ref(), (15, 15));
     assert!(fire(&mut sim, &rules, owner, typ, (15, 15)));
     let animations: Vec<_> = sim
         .anims()
@@ -401,7 +403,7 @@ fn designation_requires_own_unit_and_includes_the_range_boundary() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             &rules,
@@ -430,7 +432,7 @@ fn designation_requires_own_unit_and_includes_the_range_boundary() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             &rules,
@@ -450,7 +452,7 @@ fn designation_requires_own_unit_and_includes_the_range_boundary() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             &rules,
@@ -499,7 +501,7 @@ fn hostile_building_inhibits_only_while_powered_and_within_range() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             &rules,
@@ -519,7 +521,7 @@ fn hostile_building_inhibits_only_while_powered_and_within_range() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             &rules,
@@ -556,7 +558,7 @@ fn hostile_building_inhibits_only_while_powered_and_within_range() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             &rules,
@@ -773,7 +775,7 @@ fn mono_invalid_preflight_preserves_charge_health_and_observable_effects() {
                 &sim.fog,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
                 &sim.super_weapons,
                 &rules,
@@ -820,7 +822,7 @@ fn generic_warhead_range_requires_the_existing_provider_prerequisites() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             &rules,
@@ -845,7 +847,7 @@ fn generic_warhead_range_requires_the_existing_provider_prerequisites() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             &rules,
@@ -891,7 +893,7 @@ fn mono_player_and_ai_queries_keep_independent_requirements() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             &rules,
@@ -1088,7 +1090,34 @@ fn successful_ares_launch_history_limits_commands_survives_save_and_keeps_fallba
     rules.bind_anim_frame_count_for_test("RESTING", 1);
     intern_rule_type_ids(&mut restored.interner, &rules);
     let building = restored.houses[&owner].base_projection().buildings()[0];
-    restored.open_super_weapon_anims(building, false, false, &rules);
+    open_super_weapon_anims(
+        restored.object_placement_scope_depth(),
+        &mut restored.substrate,
+        &mut restored.interner,
+        &restored.building_upgrade_art_names,
+        &mut restored.terrain_objects,
+        &restored.ore_growth_config,
+        &mut restored.ore_growth_state,
+        &restored.session,
+        &mut restored.scenario_rng,
+        &mut restored.native_unique_ids,
+        &mut restored.fog,
+        &mut restored.lifecycle_test_events,
+        &mut restored.sound_events,
+        &mut restored.projectiles,
+        &mut restored.waves,
+        &restored.houses,
+        &mut restored.expiry_listeners,
+        &mut restored.map,
+        &mut restored.dirty_cells,
+        &restored.power_states,
+        &restored.super_weapons,
+        &mut restored.alpha_shapes,
+        building,
+        false,
+        false,
+        &rules,
+    );
     let id = restored
         .entities()
         .get(building)
@@ -1102,7 +1131,32 @@ fn successful_ares_launch_history_limits_commands_survives_save_and_keeps_fallba
             .resolve(restored.anim(id).unwrap().type_id()),
         "RESTING"
     );
-    restored.update_super_weapon_anims(building, &rules);
+    update_super_weapon_anims(
+        restored.object_placement_scope_depth(),
+        &mut restored.substrate,
+        &mut restored.interner,
+        &restored.building_upgrade_art_names,
+        &mut restored.terrain_objects,
+        &restored.ore_growth_config,
+        &mut restored.ore_growth_state,
+        &restored.session,
+        &mut restored.scenario_rng,
+        &mut restored.native_unique_ids,
+        &mut restored.fog,
+        &mut restored.lifecycle_test_events,
+        &mut restored.sound_events,
+        &mut restored.projectiles,
+        &mut restored.waves,
+        &restored.houses,
+        &mut restored.expiry_listeners,
+        &mut restored.map,
+        &mut restored.dirty_cells,
+        &restored.power_states,
+        &restored.super_weapons,
+        &mut restored.alpha_shapes,
+        building,
+        &rules,
+    );
     assert_eq!(
         restored
             .entities()

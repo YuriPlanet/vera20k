@@ -129,7 +129,7 @@ impl Arena {
         }));
         sim.set_playfield_size_height_for_test(Some(20));
         assert!(sim.rebuild_dynamic_navigation(rules));
-        let grid = path_grid_snapshot(&sim.path_grid)
+        let grid = path_grid_snapshot(&sim.map.path_grid)
             .map(|grid| (*grid).clone())
             .expect("navigation grid");
         Self { sim, grid }
@@ -455,7 +455,7 @@ fn infected_landing_craft_at_shore() -> Option<(RuleSet, Arena, u64, u64)> {
     let host_entity = arena.sim.substrate.entities.get_mut(host).unwrap();
     host_entity.body_facing.snap(0, frame);
     host_entity.health.set_for_test(1);
-    let terrain = arena.sim.resolved_terrain.as_mut().unwrap();
+    let terrain = arena.sim.map.resolved_terrain.as_mut().unwrap();
     terrain.cell_mut_for_test(11, 10).unwrap().land_type =
         crate::rules::terrain_rules::LandType::Water.as_index();
     Some((rules, arena, drone, host))
@@ -482,7 +482,7 @@ fn a_drone_uses_the_lower_bridge_ground_to_choose_its_release_deck() {
     let Some((rules, mut arena, drone, host)) = infected_landing_craft_at_shore() else {
         return;
     };
-    let terrain = arena.sim.resolved_terrain.as_mut().unwrap();
+    let terrain = arena.sim.map.resolved_terrain.as_mut().unwrap();
     terrain.cell_mut_for_test(11, 10).unwrap().level = 4;
     let shore = terrain.cell_mut_for_test(11, 9).unwrap();
     shore.bridge_facts.raw_flags = crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL
@@ -882,7 +882,7 @@ fn a_teleport_warp_drops_the_drone_onto_ore() {
     let tank = arena.spawn(&rules, "MTNK", "Americans", (11, 10));
     arena.infect(&rules, drone, tank);
     // The overlay grid matches the arena's 32x32 map.
-    *arena.sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    *arena.sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     for y in 9..=11 {
         for x in 10..=12 {
             place_tiberium_on_map(
@@ -894,7 +894,7 @@ fn a_teleport_warp_drops_the_drone_onto_ore() {
         }
     }
     assert!(arena.sim.rebuild_dynamic_navigation(&rules));
-    arena.grid = (*path_grid_snapshot(&arena.sim.path_grid).unwrap()).clone();
+    arena.grid = (*path_grid_snapshot(&arena.sim.map.path_grid).unwrap()).clone();
     let host = arena.sim.substrate.entities.get_mut(tank).unwrap();
     host.locomotor = Some(
         crate::sim::movement::locomotor::LocomotorState::for_test_kind(
@@ -1022,7 +1022,7 @@ fn an_attached_parasite_may_enter_its_victims_cell_and_no_other_held_cell() {
     let tank = arena.spawn(&rules, "MTNK", "Americans", (11, 10));
     arena.spawn(&rules, "MCV", "Russians", (10, 12));
     let can_enter = |arena: &Arena, cell: (i16, i16)| {
-        let terrain = arena.sim.resolved_terrain.as_ref().unwrap();
+        let terrain = arena.sim.map.resolved_terrain.as_ref().unwrap();
         let cell = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain).lookup(cell);
         foot_can_enter(
             arena.sim.playfield_bounds(),
@@ -1038,8 +1038,8 @@ fn an_attached_parasite_may_enter_its_victims_cell_and_no_other_held_cell() {
             &arena.sim.house_alliances,
             &arena.sim.team_script_vm,
             &arena.sim.houses,
-            arena.sim.resolved_terrain.as_ref(),
-            arena.sim.overlay_grid.as_ref(),
+            arena.sim.map.resolved_terrain.as_ref(),
+            arena.sim.map.overlay_grid.as_ref(),
             &arena.sim.ares_firestorm,
             drone,
             cell,
@@ -1096,7 +1096,7 @@ fn an_infected_unit_cannot_load_bunker_or_deploy() {
             &sim.type_tech_levels,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.ares_tunnels,
             &rules,
             tank,
@@ -1302,6 +1302,7 @@ fn a_dog_released_on_a_bridge_deck_stays_on_the_deck() {
     for (x, y) in [(10, 10), (11, 10)] {
         let cell = arena
             .sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -1313,7 +1314,7 @@ fn a_dog_released_on_a_bridge_deck_stays_on_the_deck() {
         cell.bridge_deck_level = 4;
     }
     assert!(arena.sim.rebuild_dynamic_navigation(&rules));
-    arena.grid = (*path_grid_snapshot(&arena.sim.path_grid).unwrap()).clone();
+    arena.grid = (*path_grid_snapshot(&arena.sim.map.path_grid).unwrap()).clone();
     let dog = arena.spawn(&rules, "DOG", "Russians", (10, 10));
     let gi = arena.spawn(&rules, "E1", "Americans", (11, 10));
     // Both stand on a deck four levels up.
@@ -1398,8 +1399,8 @@ fn a_parasite_is_placed_at_a_falling_victim_below_the_air_line() {
             &arena.sim.substrate.entities,
             &arena.sim.interner,
             &arena.sim.terrain_objects,
-            arena.sim.resolved_terrain.as_ref(),
-            arena.sim.overlay_grid.as_ref(),
+            arena.sim.map.resolved_terrain.as_ref(),
+            arena.sim.map.overlay_grid.as_ref(),
             drone,
             victim,
             &rules,
@@ -1439,7 +1440,7 @@ fn naval_owner_water_gate_matches_original_can_infect() {
             (true, false) => arena.spawn(&rules, "DRON", "Russians", (9, 9)),
             (false, _) => u64::MAX,
         };
-        let terrain = arena.sim.resolved_terrain.as_mut().unwrap();
+        let terrain = arena.sim.map.resolved_terrain.as_mut().unwrap();
         terrain.set_projectile_water_set_base(row["water_set"].as_i64().unwrap() as i32);
         terrain.cell_mut_for_test(5, 2).unwrap().final_tile_index =
             row["tile"].as_i64().unwrap() as i32;
@@ -1457,7 +1458,7 @@ fn naval_owner_water_gate_matches_original_can_infect() {
             parasite_can_infect(
                 &arena.sim.substrate.entities,
                 &arena.sim.interner,
-                arena.sim.resolved_terrain.as_ref(),
+                arena.sim.map.resolved_terrain.as_ref(),
                 owner,
                 Some(victim),
                 &rules

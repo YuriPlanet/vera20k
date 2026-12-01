@@ -150,7 +150,7 @@ fn spy_house_event_reads_forced_display_owner_and_first_country_house() {
                 &sim.session,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
                 &mut sim.trigger_runtime,
                 0,
@@ -218,7 +218,7 @@ fn network_spy_house_event_has_no_current_player_fallback() {
             &sim.session,
             &sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &mut sim.trigger_runtime,
             0,
@@ -365,13 +365,13 @@ fn retail_spy_house_entry_survives_restore_and_reaches_the_message_consumer() {
     reconstruct_cellclass_dummy_for_map_resize(
         &mut loaded.substrate.raw_cell_occupation,
         &mut loaded.substrate.base_reservations,
-        loaded.resolved_terrain.as_ref(),
-        &loaded.shared_cell_dummy,
+        loaded.map.resolved_terrain.as_ref(),
+        &loaded.map.shared_cell_dummy,
         &mut loaded.trigger_runtime,
     );
     loaded.restore_after_snapshot_load().unwrap();
     loaded.rebuild_caches_after_load(
-        sim.resolved_terrain.as_ref().unwrap().clone(),
+        sim.map.resolved_terrain.as_ref().unwrap().clone(),
         crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
         &rules,
     );
@@ -666,7 +666,7 @@ fn spy_type_event_uses_forced_identity_side_fallback_and_native_persistence_gate
                 &sim.session,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
                 &mut sim.trigger_runtime,
                 0,
@@ -701,7 +701,7 @@ fn spy_type_event_uses_forced_identity_side_fallback_and_native_persistence_gate
             &sim.session,
             &sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &mut sim.trigger_runtime,
             0,
@@ -725,7 +725,7 @@ fn spy_type_event_uses_forced_identity_side_fallback_and_native_persistence_gate
             &sim.session,
             &sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &mut sim.trigger_runtime,
             0,
@@ -763,13 +763,13 @@ fn agent_arrival_delivers_cell_spy_event_after_snapshot_and_cleans_up_one_shot()
     reconstruct_cellclass_dummy_for_map_resize(
         &mut loaded.substrate.raw_cell_occupation,
         &mut loaded.substrate.base_reservations,
-        loaded.resolved_terrain.as_ref(),
-        &loaded.shared_cell_dummy,
+        loaded.map.resolved_terrain.as_ref(),
+        &loaded.map.shared_cell_dummy,
         &mut loaded.trigger_runtime,
     );
     loaded.restore_after_snapshot_load().unwrap();
     loaded.rebuild_caches_after_load(
-        sim.resolved_terrain.as_ref().unwrap().clone(),
+        sim.map.resolved_terrain.as_ref().unwrap().clone(),
         crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
         &rules,
     );
@@ -872,8 +872,8 @@ fn grow_action_uses_current_map_then_known_objects_without_resetting_house_flags
         &sim.house_alliances,
         &mut sim.houses,
         &mut sim.reveal_viewers,
-        &sim.path_grid,
-        &sim.resolved_terrain,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,

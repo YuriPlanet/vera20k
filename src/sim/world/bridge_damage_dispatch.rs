@@ -171,17 +171,18 @@ impl<'a> BridgeDamageDrivers<'a> {
     /// boundaries, including no-driver calls. Recursive damage uses this same
     /// owner: never take/copy the vector into a private activation's drain.
     pub(crate) fn apply_damage_to_cell(&mut self, input: (i16, i16)) -> bool {
-        self.sim.pending_bridge_collapses.clear();
+        self.sim.map.pending_bridge_collapses.clear();
         let cell = self
             .sim
+            .map
             .resolved_terrain
             .as_ref()
             .expect("bridge damage terrain")
             .native_cell_identity(input);
         let returned = damage_dispatch::select_driver(
             &mut LiveCells::new(
-                self.sim.resolved_terrain.as_ref(),
-                self.sim.overlay_grid.as_ref(),
+                self.sim.map.resolved_terrain.as_ref(),
+                self.sim.map.overlay_grid.as_ref(),
             ),
             cell,
         )
@@ -189,7 +190,7 @@ impl<'a> BridgeDamageDrivers<'a> {
         //587394 reloads the data and5873D4 reloads the live count after each
         //receiver: nested calls can clear this vector; callbacks can append.
         let mut index = 0;
-        while let Some(collapse) = self.sim.pending_bridge_collapses.at(index) {
+        while let Some(collapse) = self.sim.map.pending_bridge_collapses.at(index) {
             moving_collapse::apply(
                 self.sim,
                 self.rules,
@@ -199,7 +200,7 @@ impl<'a> BridgeDamageDrivers<'a> {
             );
             index += 1;
         }
-        self.sim.pending_bridge_collapses.clear();
+        self.sim.map.pending_bridge_collapses.clear();
         returned
     }
 
@@ -253,8 +254,8 @@ struct LiveDamage<'a> {
 impl LiveDamage<'_> {
     fn cells(&self) -> LiveCells<'_> {
         LiveCells::new(
-            self.drivers.sim.resolved_terrain.as_ref(),
-            self.drivers.sim.overlay_grid.as_ref(),
+            self.drivers.sim.map.resolved_terrain.as_ref(),
+            self.drivers.sim.map.overlay_grid.as_ref(),
         )
     }
 }
@@ -328,12 +329,13 @@ pub(super) fn run(
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
-    if sim.resolved_terrain.is_none() || sim.bridge_state.is_none() {
+    if sim.map.resolved_terrain.is_none() || sim.map.bridge_state.is_none() {
         return false;
     }
     let mut collapsed = false;
     for event in events {
         let cell = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()

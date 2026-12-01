@@ -829,17 +829,18 @@ fn real_wall_routing_still_reaches_the_area_rocker_continuation() {
         .overlays
         .id_for_name("GAWALL")
         .expect("retail concrete wall");
-    *scene.sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(64, 64));
+    *scene.sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(64, 64));
     scene
         .sim
+        .map
         .overlay_grid
         .as_mut()
         .unwrap()
         .place_overlay(19, 20, wall, 0);
     let impact = crate::sim::projectile::ProjectileCoord::new(19 * 256 + 128, 20 * 256 + 128, 0);
     assert!(crate::sim::combat::world_receiver::area_routes_to_wall(
-        scene.sim.resolved_terrain.as_ref(),
-        scene.sim.overlay_grid.as_ref(),
+        scene.sim.map.resolved_terrain.as_ref(),
+        scene.sim.map.overlay_grid.as_ref(),
         Some(&scene.overlays),
         (19, 20),
         scene.rules.warhead("BlimpHE").unwrap()
@@ -907,9 +908,10 @@ fn primary_wall_route_reads_the_fixed_stride_alias_before_the_real_wall_is_remov
         return;
     };
     let wall = scene.overlays.id_for_name("GAWALL").unwrap();
-    *scene.sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(64, 64));
+    *scene.sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(64, 64));
     scene
         .sim
+        .map
         .overlay_grid
         .as_mut()
         .unwrap()
@@ -918,8 +920,8 @@ fn primary_wall_route_reads_the_fixed_stride_alias_before_the_real_wall_is_remov
     // rectangular out-of-bounds nor the shared Dummy. The primary route must
     // read that same Cell before the collector's real WAD removal mutates it.
     let route_before = crate::sim::combat::world_receiver::area_routes_to_wall(
-        scene.sim.resolved_terrain.as_ref(),
-        scene.sim.overlay_grid.as_ref(),
+        scene.sim.map.resolved_terrain.as_ref(),
+        scene.sim.map.overlay_grid.as_ref(),
         Some(&scene.overlays),
         (517, 19),
         scene.rules.warhead("BlimpHE").unwrap(),
@@ -938,6 +940,7 @@ fn primary_wall_route_reads_the_fixed_stride_alias_before_the_real_wall_is_remov
     assert_eq!(
         scene
             .sim
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -948,8 +951,8 @@ fn primary_wall_route_reads_the_fixed_stride_alias_before_the_real_wall_is_remov
     );
     assert!(
         !crate::sim::combat::world_receiver::area_routes_to_wall(
-            scene.sim.resolved_terrain.as_ref(),
-            scene.sim.overlay_grid.as_ref(),
+            scene.sim.map.resolved_terrain.as_ref(),
+            scene.sim.map.overlay_grid.as_ref(),
             Some(&scene.overlays),
             (517, 19),
             scene.rules.warhead("BlimpHE").unwrap(),

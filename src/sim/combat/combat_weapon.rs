@@ -1912,7 +1912,7 @@ mod tests {
                 Some(&TargetKind::Entity(99)),
                 &sim.substrate.entities,
                 &sim.terrain_objects,
-                sim.overlay_grid.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 sim.session.binary_frame(),
                 &interner,
                 None,

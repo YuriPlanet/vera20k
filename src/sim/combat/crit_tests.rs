@@ -68,7 +68,7 @@ fn detonation(
 ) -> ProjectileDetonation {
     let coords = {
         let target = sim.entities().get(target).expect("target");
-        object_get_coords(target, sim.resolved_terrain.as_ref())
+        object_get_coords(target, sim.map.resolved_terrain.as_ref())
     };
     ProjectileDetonation {
         projectile_id: target,
@@ -291,8 +291,8 @@ AnimList=NORMAL
         super::detonation_anim::select(
             &mut sim.interner,
             &mut sim.scenario_rng,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             &sim.lightning_storm,
             &rules,
             warhead,
@@ -453,8 +453,8 @@ fn crit_anim_list_shows_without_an_anim_list() {
         super::detonation_anim::select(
             &mut sim.interner,
             &mut sim.scenario_rng,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             &sim.lightning_storm,
             &rules,
             warhead,
@@ -693,8 +693,8 @@ fn crit_affected_target_anims_keep_the_ordinary_damage_animation() {
         super::detonation_anim::select(
             &mut sim.interner,
             &mut sim.scenario_rng,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             &sim.lightning_storm,
             &rules,
             warhead,

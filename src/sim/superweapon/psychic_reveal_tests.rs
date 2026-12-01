@@ -58,7 +58,7 @@ fn the_launch_matches_native() {
         let (rules, mut sim, owner) =
             world_with(rules(int(&row["radius"])), 64, &[(target, level)]);
         if row["bridge"] == true {
-            let terrain = sim.resolved_terrain.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
             let index = terrain.index(target.0, target.1).unwrap();
             terrain.cells_mut_for_test()[index].bridge_facts.raw_flags = BRIDGE_FLAG_STRUCTURAL;
         }
@@ -86,7 +86,7 @@ fn the_launch_matches_native() {
             &mut sim.sound_events,
             &mut sim.houses,
             &sim.reveal_viewers,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.dirty_cells,
             &mut sim.power_states,
             &sim.super_weapons,
@@ -288,8 +288,8 @@ fn ares_reveal_exclusions_follow_the_admitted_rules_in_network_play() {
             &sim.house_alliances,
             &mut sim.houses,
             &sim.reveal_viewers,
-            sim.resolved_terrain.as_ref(),
-            &mut sim.native_allocated_cell_cursor,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.map.native_allocated_cell_cursor,
             &mut sim.dirty_cells,
             &mut sim.power_states,
             &sim.super_weapons,

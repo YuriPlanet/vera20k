@@ -206,8 +206,8 @@ pub(super) fn tick_system(
     let mut index = count;
     while let Some(p) = super::system_ai::next_marked_child(
         &mut sim.substrate.particle_systems,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         sim.session.binary_frame(),
         rules,
         system,
@@ -224,7 +224,7 @@ pub(super) fn tick_system(
                 &mut sim.substrate,
                 &mut sim.scenario_rng,
                 &mut sim.native_unique_ids,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.alpha_shapes,
             );
             //62E7EB..62E811 copies E4 and C0/C4/C8, not translucency
@@ -294,7 +294,7 @@ pub(super) fn tick_particle(
                 X87::load_i32(rules.general.gravity),
             )),
         ];
-        if sim.resolved_terrain.is_some() {
+        if sim.map.resolved_terrain.is_some() {
             let old = p
                 .coords
                 .to_array()
@@ -317,8 +317,8 @@ pub(super) fn tick_particle(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
                 &sim.interner,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 rules,
             )?
             .query(motion)?;
@@ -330,7 +330,7 @@ pub(super) fn tick_particle(
         let height = p
             .coords
             .z
-            .wrapping_sub(ground(sim.resolved_terrain.as_ref(), p.coords)?);
+            .wrapping_sub(ground(sim.map.resolved_terrain.as_ref(), p.coords)?);
         p.drift_z = if height > 5 {
             p.drift_z.wrapping_sub(1).max(-5)
         } else {
@@ -530,6 +530,7 @@ fn damage_in_range(
             continue;
         };
         if sim
+            .map
             .resolved_terrain
             .as_ref()
             .is_none_or(|terrain| terrain.cell(rx, ry).is_none())

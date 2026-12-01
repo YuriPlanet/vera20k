@@ -68,10 +68,10 @@ fn a_landed_rocketeer_holding_a_target_re_anchors_on_guard_and_attack() {
             &sim.substrate.entities,
             &sim.interner,
             &sim.terrain_objects,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             rocketeer,
             Some(rocketeer),
@@ -108,7 +108,7 @@ fn a_landed_rocketeer_holding_a_target_re_anchors_on_guard_and_attack() {
     assert_ne!(
         crate::sim::movement::air_movement::current_fly_height(
             sim.substrate.entities.get(aloft).unwrap(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         ),
         0
     );
@@ -155,7 +155,7 @@ fn boxed_landed_unit(
         rock.speed_costs.hover,
         Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO)
     );
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     for y in 0..96 {
         for x in 0..96 {
             if [(48, 48), (84, 84)].contains(&(x, y)) {
@@ -189,12 +189,12 @@ fn boxed_landed_unit(
         sim.playfield_bounds(),
         &sim.substrate.entities,
         &sim.interner,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         rules
     ));
     sim.session.set_binary_frame_for_test(100);
@@ -236,10 +236,10 @@ fn failed_hover_attack_reanchor_keeps_the_original_jumpjet_handoff() {
                     &sim.substrate.entities,
                     &sim.interner,
                     &sim.terrain_objects,
-                    sim.zone_grid.as_ref(),
-                    sim.path_grid.as_deref(),
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     sim.session.binary_frame(),
                     actor,
                     Some(actor),
@@ -323,21 +323,21 @@ fn failed_reanchor_on_guard_lifts_the_stock_unit_and_survives_save() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         SnapshotProcessState::Live(&sim),
     );
-    *restored.resolved_terrain = (*sim.resolved_terrain).clone();
+    *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     rebuild_caches_after_load(
         &mut restored.interner,
         &restored.terrain_objects,
-        &mut restored.resolved_terrain,
-        &restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &restored.map.shared_cell_dummy,
         &mut restored.bridge_explosions,
         &mut restored.metallic_debris,
         &mut restored.terrain_speed_config,
-        sim.resolved_terrain.as_ref().unwrap().clone(),
+        sim.map.resolved_terrain.as_ref().unwrap().clone(),
         sim.terrain_speed_config().clone(),
         &rules,
     );
@@ -345,21 +345,23 @@ fn failed_reanchor_on_guard_lifts_the_stock_unit_and_survives_save() {
         restored.playfield_bounds(),
         &restored.substrate.entities,
         &restored.interner,
-        &mut restored.zone_grid,
-        &mut restored.path_grid,
-        &mut restored.structure_navigation_cells,
-        restored.resolved_terrain.as_ref(),
-        restored.bridge_state.as_ref(),
-        restored.overlay_grid.as_ref(),
+        &mut restored.map.zone_grid,
+        &mut restored.map.path_grid,
+        &mut restored.map.structure_navigation_cells,
+        restored.map.resolved_terrain.as_ref(),
+        restored.map.bridge_state.as_ref(),
+        restored.map.overlay_grid.as_ref(),
         &rules
     ));
-    let control_dummy =
-        effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy);
+    let control_dummy = effective_shared_cell_dummy(
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+    );
     restored.bind_shared_cell_dummy(control_dummy.fork_query_identity());
     assert!(
         !effective_shared_cell_dummy(
-            restored.resolved_terrain.as_ref(),
-            &restored.shared_cell_dummy
+            restored.map.resolved_terrain.as_ref(),
+            &restored.map.shared_cell_dummy
         )
         .same_identity(&control_dummy)
     );
@@ -381,7 +383,7 @@ fn failed_reanchor_on_guard_lifts_the_stock_unit_and_survives_save() {
     assert!(
         crate::sim::movement::air_movement::current_fly_height(
             entity,
-            sim.resolved_terrain.as_ref()
+            sim.map.resolved_terrain.as_ref()
         ) > 0,
         "failed relocation still starts the Jumpjet lift"
     );

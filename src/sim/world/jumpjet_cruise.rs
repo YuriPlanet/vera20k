@@ -96,11 +96,11 @@ impl CruiseHost<'_> {
             &mut self.sim.sound_events,
             &self.sim.team_script_vm,
             &self.sim.houses,
-            self.sim.zone_grid.as_ref(),
-            &self.sim.path_grid,
-            &self.sim.resolved_terrain,
-            &self.sim.shared_cell_dummy,
-            self.sim.overlay_grid.as_ref(),
+            self.sim.map.zone_grid.as_ref(),
+            &self.sim.map.path_grid,
+            &self.sim.map.resolved_terrain,
+            &self.sim.map.shared_cell_dummy,
+            self.sim.map.overlay_grid.as_ref(),
             &self.sim.ares_firestorm,
             &self.sim.trigger_runtime,
             self.stable_id,
@@ -122,7 +122,7 @@ impl CruiseHost<'_> {
     }
 
     fn terrain(&self) -> Option<&ResolvedTerrainGrid> {
-        self.sim.resolved_terrain.as_ref()
+        self.sim.map.resolved_terrain.as_ref()
     }
 
     fn object_type(&self) -> Option<&crate::rules::object_type::ObjectType> {
@@ -186,7 +186,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             &self.sim.session,
             &self.sim.fog,
             &mut self.sim.lifecycle_outputs,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             id,
             |_, session, _, _, _, owner| session.current_house() == Some(owner),
         );
@@ -195,7 +195,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             &self.sim.session,
             &self.sim.fog,
             &self.sim.houses,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             id,
         ) {
             let context =
@@ -256,11 +256,11 @@ impl JumpjetFlightHost for CruiseHost<'_> {
                 self.sim.playfield_bounds(),
                 &mut self.sim.substrate,
                 &mut self.sim.lifecycle_test_events,
-                &mut self.sim.zone_grid,
-                &mut self.sim.path_grid,
-                &self.sim.structure_navigation_cells,
-                &mut self.sim.resolved_terrain,
-                &mut self.sim.overlay_grid,
+                &mut self.sim.map.zone_grid,
+                &mut self.sim.map.path_grid,
+                &self.sim.map.structure_navigation_cells,
+                &mut self.sim.map.resolved_terrain,
+                &mut self.sim.map.overlay_grid,
                 self.stable_id,
                 self.rules,
                 Some(self.rules.overlay_registry()),
@@ -301,11 +301,11 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             &self.sim.fog,
             &mut self.sim.lifecycle_test_events,
             &mut self.sim.houses,
-            &mut self.sim.zone_grid,
-            &mut self.sim.path_grid,
-            &self.sim.structure_navigation_cells,
-            &mut self.sim.resolved_terrain,
-            &mut self.sim.overlay_grid,
+            &mut self.sim.map.zone_grid,
+            &mut self.sim.map.path_grid,
+            &self.sim.map.structure_navigation_cells,
+            &mut self.sim.map.resolved_terrain,
+            &mut self.sim.map.overlay_grid,
             &mut self.sim.power_states,
             &self.sim.trigger_runtime,
             self.stable_id,
@@ -326,8 +326,8 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         let location = self.location();
         Simulation::object_raw_receiver_at(
             &mut self.sim.substrate,
-            &self.sim.path_grid,
-            &self.sim.resolved_terrain,
+            &self.sim.map.path_grid,
+            &self.sim.map.resolved_terrain,
             self.stable_id,
             DriveCoord {
                 x: location[0],
@@ -459,7 +459,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             &self.sim.interner,
             &self.sim.session,
             &self.sim.houses,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             &mut self.sim.planning,
             self.stable_id,
             self.rules,
@@ -499,7 +499,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             &owner.attack_target.target()?,
             &self.sim.substrate.entities,
             &self.sim.terrain_objects,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
         )
     }
     fn cell_of(&self, xy: [i32; 2]) -> (i16, i16) {
@@ -578,8 +578,8 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             &self.sim.house_alliances,
             &self.sim.team_script_vm,
             &self.sim.houses,
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
             &self.sim.ares_firestorm,
             self.stable_id,
             cell,
@@ -626,10 +626,10 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             &sim.terrain_objects,
             &mut sim.scenario_rng,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            &sim.path_grid,
-            &sim.resolved_terrain,
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             id,
             rules,
@@ -675,8 +675,8 @@ impl JumpjetFlightHost for CruiseHost<'_> {
     fn begin_landing(&mut self, destination: [i32; 3]) {
         Simulation::object_raw_receiver_at(
             &mut self.sim.substrate,
-            &self.sim.path_grid,
-            &self.sim.resolved_terrain,
+            &self.sim.map.path_grid,
+            &self.sim.map.resolved_terrain,
             self.stable_id,
             DriveCoord {
                 x: destination[0],
@@ -737,11 +737,11 @@ impl JumpjetFlightHost for CruiseHost<'_> {
                 &mut self.sim.sound_events,
                 &self.sim.team_script_vm,
                 &self.sim.houses,
-                self.sim.zone_grid.as_ref(),
-                &self.sim.path_grid,
-                &self.sim.resolved_terrain,
-                &self.sim.shared_cell_dummy,
-                self.sim.overlay_grid.as_ref(),
+                self.sim.map.zone_grid.as_ref(),
+                &self.sim.map.path_grid,
+                &self.sim.map.resolved_terrain,
+                &self.sim.map.shared_cell_dummy,
+                self.sim.map.overlay_grid.as_ref(),
                 &self.sim.ares_firestorm,
                 &self.sim.ares_tunnels,
                 &self.sim.trigger_runtime,
@@ -781,8 +781,8 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             &self.sim.house_alliances,
             &mut self.sim.houses,
             &self.sim.reveal_viewers,
-            &self.sim.path_grid,
-            self.sim.resolved_terrain.as_ref(),
+            &self.sim.map.path_grid,
+            self.sim.map.resolved_terrain.as_ref(),
             &mut self.sim.dirty_cells,
             &mut self.sim.power_states,
             &self.sim.trigger_runtime,
@@ -852,7 +852,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         Simulation::submit_entity_display(
             &self.sim.interner,
             &mut self.sim.substrate,
-            &self.sim.resolved_terrain,
+            &self.sim.map.resolved_terrain,
             self.stable_id,
             self.rules,
             None,
@@ -869,11 +869,11 @@ impl JumpjetFlightHost for CruiseHost<'_> {
                 &self.sim.fog,
                 &mut self.sim.lifecycle_test_events,
                 &mut self.sim.houses,
-                &mut self.sim.zone_grid,
-                &mut self.sim.path_grid,
-                &self.sim.structure_navigation_cells,
-                &mut self.sim.resolved_terrain,
-                &mut self.sim.overlay_grid,
+                &mut self.sim.map.zone_grid,
+                &mut self.sim.map.path_grid,
+                &self.sim.map.structure_navigation_cells,
+                &mut self.sim.map.resolved_terrain,
+                &mut self.sim.map.overlay_grid,
                 &mut self.sim.power_states,
                 &self.sim.trigger_runtime,
                 self.stable_id,
@@ -886,11 +886,11 @@ impl JumpjetFlightHost for CruiseHost<'_> {
                 &mut self.sim.substrate,
                 &self.sim.interner,
                 &mut self.sim.lifecycle_test_events,
-                &mut self.sim.zone_grid,
-                &mut self.sim.path_grid,
-                &self.sim.structure_navigation_cells,
-                &mut self.sim.resolved_terrain,
-                &mut self.sim.overlay_grid,
+                &mut self.sim.map.zone_grid,
+                &mut self.sim.map.path_grid,
+                &self.sim.map.structure_navigation_cells,
+                &mut self.sim.map.resolved_terrain,
+                &mut self.sim.map.overlay_grid,
                 self.stable_id,
                 self.rules,
                 Some(self.rules.overlay_registry()),
@@ -951,9 +951,9 @@ impl JumpjetFlightHost for CruiseHost<'_> {
                 },
                 &cell_passability_map(
                     &self.sim.substrate.raw_cell_occupation,
-                    self.sim.zone_grid.as_ref(),
-                    self.sim.resolved_terrain.as_ref(),
-                    self.sim.overlay_grid.as_ref(),
+                    self.sim.map.zone_grid.as_ref(),
+                    self.sim.map.resolved_terrain.as_ref(),
+                    self.sim.map.overlay_grid.as_ref(),
                 ),
             )
             .admits()
@@ -989,11 +989,11 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             &mut self.sim.sound_events,
             &self.sim.team_script_vm,
             &self.sim.houses,
-            self.sim.zone_grid.as_ref(),
-            &self.sim.path_grid,
-            &self.sim.resolved_terrain,
-            &self.sim.shared_cell_dummy,
-            self.sim.overlay_grid.as_ref(),
+            self.sim.map.zone_grid.as_ref(),
+            &self.sim.map.path_grid,
+            &self.sim.map.resolved_terrain,
+            &self.sim.map.shared_cell_dummy,
+            self.sim.map.overlay_grid.as_ref(),
             &self.sim.ares_firestorm,
             &self.sim.ares_tunnels,
             &self.sim.trigger_runtime,
@@ -1097,7 +1097,7 @@ impl Simulation {
             &self.houses,
             &self.ares_tunnels,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             &mut self.lifecycle_test_events,
             id,
@@ -1299,6 +1299,7 @@ mod tests {
         *sim.playfield_size_height = Some(16);
         {
             let cell = sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .and_then(|terrain| terrain.cell_mut_for_test(9, 10))
@@ -1344,7 +1345,12 @@ mod tests {
         entity.locomotor = Some(locomotor);
         sim.substrate.entities.insert(entity);
         *sim.interner = crate::sim::intern::test_interner();
-        Simulation::set_object_height_unmarked(&mut sim.substrate, &sim.resolved_terrain, 1, 500);
+        Simulation::set_object_height_unmarked(
+            &mut sim.substrate,
+            &sim.map.resolved_terrain,
+            1,
+            500,
+        );
         sim
     }
 
@@ -1356,7 +1362,8 @@ mod tests {
         let request = crate::sim::movement::target_cell_coord(
             16,
             10,
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
                 .as_ref(),
@@ -1375,10 +1382,10 @@ mod tests {
             &sim.terrain_objects,
             &mut sim.scenario_rng,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            &sim.path_grid,
-            &sim.resolved_terrain,
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             1,
             request,
@@ -1391,9 +1398,10 @@ mod tests {
         let mut sim = hovering_jumpjet(0x40);
         let rules = crate::sim::crates::tests::crate_ruleset("");
         let registry = rules.overlay_registry();
-        *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(24, 16));
+        *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(24, 16));
         let wood = registry.id_for_name("WOOD").unwrap();
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_mut()
             .unwrap()
             .place_overlay(10, 10, wood, 0);
@@ -1449,8 +1457,8 @@ mod tests {
     #[test]
     fn a_jumpjet_touches_down_at_the_fixed_deck_above_a_depression() {
         let (mut sim, rules) = touchdown_crate_fixture();
-        *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(24, 16));
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(24, 16));
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         let cell = terrain.native_cell_identity((10, 10));
         terrain
             .cell_mut_for_test(10, 10)
@@ -1500,7 +1508,12 @@ mod tests {
             "the actual PerCell callback started a fall"
         );
         assert_eq!(
-            sim.overlay_grid.as_ref().unwrap().cell(10, 10).overlay_id,
+            sim.map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(10, 10)
+                .overlay_id,
             rules.overlay_registry().id_for_name("WOOD"),
             "aborted touchdown must not collect its crate"
         );
@@ -1581,7 +1594,8 @@ mod tests {
                 "{name}: slot"
             );
             assert_eq!(
-                sim.overlay_grid
+                sim.map
+                    .overlay_grid
                     .as_ref()
                     .unwrap()
                     .cell(10, 10)
@@ -1624,7 +1638,8 @@ mod tests {
             .spawn_object("JUMPJET", "Americans", 13, 15, 0, &rules)
             .unwrap();
         let wood = registry.id_for_name("WOOD").unwrap();
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_mut()
             .unwrap()
             .place_overlay(15, 15, wood, 0);
@@ -1659,7 +1674,12 @@ mod tests {
         );
         assert!(!e.lift.may_end());
         assert_eq!(
-            sim.overlay_grid.as_ref().unwrap().cell(15, 15).overlay_id,
+            sim.map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(15, 15)
+                .overlay_id,
             Some(wood)
         );
         assert_eq!(
@@ -1689,7 +1709,12 @@ mod tests {
                 .with_destination_for_test(JumpjetRuntime::NULL);
         }
         if state == jumpjet_flight::STATE_GROUND {
-            Simulation::set_object_height_unmarked(&mut sim.substrate, &sim.resolved_terrain, 1, 0);
+            Simulation::set_object_height_unmarked(
+                &mut sim.substrate,
+                &sim.map.resolved_terrain,
+                1,
+                0,
+            );
         }
         for frame in 0..frames {
             sim.session.set_binary_frame_for_test(1001 + frame);
@@ -1770,7 +1795,12 @@ mod tests {
             // Unlimbo's threat publication, which ChangeOwner withdraws.
             entity.cached_spatial_threat.publish(0);
         }
-        Simulation::set_object_height_unmarked(&mut sim.substrate, &sim.resolved_terrain, 1, 100);
+        Simulation::set_object_height_unmarked(
+            &mut sim.substrate,
+            &sim.map.resolved_terrain,
+            1,
+            100,
+        );
         assert!(!sim.substrate.occupancy.contains_entity(10, 10, 1));
 
         sim.change_owner(1, russians);
@@ -1809,7 +1839,7 @@ mod tests {
         assert_eq!(
             crate::sim::movement::air_movement::current_fly_height(
                 entity,
-                sim.resolved_terrain.as_ref()
+                sim.map.resolved_terrain.as_ref()
             ),
             0
         );
@@ -2374,7 +2404,7 @@ mod tests {
             let entity = sim.substrate.entities.get(id).unwrap();
             crate::sim::movement::ground_pose::object_get_coords(
                 entity,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             )
         };
         let goal = center(sim, reactor);
@@ -2468,8 +2498,8 @@ mod tests {
                         &sim.session,
                         &sim.debug_tools,
                         &sim.houses,
-                        sim.resolved_terrain.as_ref(),
-                        sim.overlay_grid.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
+                        sim.map.overlay_grid.as_ref(),
                         &resources.rules,
                         Some(resources.rules.overlay_registry()),
                         plant_type,
@@ -2508,7 +2538,7 @@ mod tests {
             let entity = sim.substrate.entities.get(id).unwrap();
             crate::sim::movement::ground_pose::object_get_coords(
                 entity,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             )
         };
         let goal = center(&scenario.runtime.simulation, plant);
@@ -2605,7 +2635,7 @@ mod tests {
             let entity = sim.substrate.entities.get(id).unwrap();
             crate::sim::movement::ground_pose::object_get_coords(
                 entity,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             )
         };
         let sim = &scenario.runtime.simulation;

@@ -239,7 +239,7 @@ fn the_effect_animation_is_created_attached_and_retired() {
         anim_absolute_coord(
             &sim.substrate.entities,
             &sim.substrate.anims,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             anim
         ),
         Some(crate::sim::anim_class::AnimWorldCoord {
@@ -460,10 +460,10 @@ fn restricted_armor_rolls_chance_gates_and_hit_animations() {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             target,
@@ -511,10 +511,10 @@ fn restricted_armor_rolls_chance_gates_and_hit_animations() {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             target,
@@ -552,10 +552,10 @@ fn restricted_armor_rolls_chance_gates_and_hit_animations() {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             target,
@@ -583,10 +583,10 @@ fn restricted_armor_rolls_chance_gates_and_hit_animations() {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             target,
@@ -619,10 +619,10 @@ fn restricted_armor_rolls_chance_gates_and_hit_animations() {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             target,
@@ -651,10 +651,10 @@ fn restricted_armor_rolls_chance_gates_and_hit_animations() {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             target,
@@ -688,10 +688,10 @@ fn restricted_armor_rolls_chance_gates_and_hit_animations() {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             target,
@@ -2800,8 +2800,8 @@ fn a_weapon_attach_effect_requirement_gates_the_fire_error() {
             alliances: &sim.house_alliances,
             active_wave_links: &sim.active_wave_links,
             houses: &sim.houses,
-            terrain: sim.resolved_terrain.as_ref(),
-            overlays: sim.overlay_grid.as_ref(),
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
             power_states: &sim.power_states,
             rules: &rules,
             fog: None,
@@ -2920,7 +2920,7 @@ fn warhead_removal_boundaries_follow_min_max_counts_and_groups() {
             let entity = sim.substrate.entities.get(target).unwrap();
             crate::sim::movement::ground_pose::object_get_coords(
                 entity,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             )
         };
         let detonation = crate::sim::projectile::ProjectileDetonation {
@@ -2994,7 +2994,10 @@ fn a_removed_effect_fires_its_remove_weapon() {
     let warhead_ref = sim.interner.intern("REMWH");
     let impact = {
         let entity = sim.substrate.entities.get(target).unwrap();
-        crate::sim::movement::ground_pose::object_get_coords(entity, sim.resolved_terrain.as_ref())
+        crate::sim::movement::ground_pose::object_get_coords(
+            entity,
+            sim.map.resolved_terrain.as_ref(),
+        )
     };
     let detonation = crate::sim::projectile::ProjectileDetonation {
         projectile_id: u64::MAX,
@@ -3078,7 +3081,7 @@ fn attach_effect_crit_modifiers_fold_into_the_warhead_chance() {
             let target = sim.entities().get(target).expect("target");
             crate::sim::movement::ground_pose::object_get_coords(
                 target,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             )
         };
         let detonation = crate::sim::projectile::ProjectileDetonation {

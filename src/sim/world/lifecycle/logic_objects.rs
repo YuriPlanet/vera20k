@@ -359,7 +359,7 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
             &mut self.waves,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
             stable_id,
         )
     }
@@ -422,8 +422,8 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
             &mut self.waves,
-            self.resolved_terrain.as_ref(),
-            self.smudge_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             stable_id,
             rules,
@@ -568,7 +568,7 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
             &mut self.waves,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
             stable_id,
         )
     }
@@ -617,7 +617,7 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
             &mut self.waves,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
             stable_id,
         )
     }
@@ -717,8 +717,8 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
             &mut self.waves,
-            self.resolved_terrain.as_ref(),
-            self.smudge_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             stable_id,
             rules,
@@ -816,7 +816,7 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
             &mut self.waves,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
             stable_id,
             flat,
         )
@@ -915,7 +915,7 @@ impl Simulation {
         if was_live {
             terrain.limbo_prefix(
                 &mut self.substrate.raw_cell_occupation,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
             );
             self.notify_pointer_expired(stable_id, context.reborrow());
             let occupied_offsets = terrain_occupied_offsets(
@@ -929,7 +929,7 @@ impl Simulation {
                 .begin_limbo(
                     stable_id,
                     &mut self.substrate.raw_cell_occupation,
-                    self.resolved_terrain.as_mut(),
+                    self.map.resolved_terrain.as_mut(),
                     &occupied_offsets,
                 )
                 .expect("live Terrain enters PickUp");
@@ -940,12 +940,12 @@ impl Simulation {
                 self.playfield_bounds(),
                 &self.substrate.entities,
                 &self.interner,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &mut self.structure_navigation_cells,
-                self.resolved_terrain.as_ref(),
-                self.bridge_state.as_ref(),
-                self.overlay_grid.as_ref(),
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &mut self.map.structure_navigation_cells,
+                self.map.resolved_terrain.as_ref(),
+                self.map.bridge_state.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 context.rules(),
                 &recalculated,
             );
@@ -966,7 +966,7 @@ impl Simulation {
                 &mut self.terrain_objects,
                 &mut self.projectiles,
                 &mut self.waves,
-                self.smudge_grid.as_ref(),
+                self.map.smudge_grid.as_ref(),
                 stable_id,
             );
             self.terrain_objects.finish_limbo(stable_id);
@@ -976,12 +976,12 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             *self.object_placement_scope_depth,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            self.resolved_terrain.as_ref(),
-            self.bridge_state.as_ref(),
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            self.map.resolved_terrain.as_ref(),
+            self.map.bridge_state.as_ref(),
+            &mut self.map.overlay_grid,
             &mut self.dirty_cells,
             context.rules(),
             &[cell],
@@ -1010,7 +1010,7 @@ impl Simulation {
                 &self.terrain_objects,
                 &self.projectiles,
                 &self.waves,
-                self.smudge_grid.as_ref(),
+                self.map.smudge_grid.as_ref(),
                 stable_id
             ),
             Some(ObjectKind::Terrain | ObjectKind::Projectile | ObjectKind::Wave)
@@ -1040,7 +1040,7 @@ impl Simulation {
             &self.terrain_objects,
             &self.projectiles,
             &self.waves,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
             stable_id,
         ) == Some(ObjectKind::Projectile)
         {
@@ -1062,7 +1062,7 @@ impl Simulation {
             &self.terrain_objects,
             &self.projectiles,
             &self.waves,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
             stable_id,
         ) != Some(ObjectKind::Terrain)
         {
@@ -1077,7 +1077,7 @@ impl Simulation {
             &mut self.terrain_objects,
             &mut self.projectiles,
             &mut self.waves,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
             stable_id,
         );
         self.substrate.pending_delete.queue_object(stable_id);

@@ -589,7 +589,7 @@ fn particle_frame_boundary_fixture(frame_count: u16) -> (Simulation, RuleSet) {
         &mut sim.substrate,
         &mut sim.scenario_rng,
         &mut sim.native_unique_ids,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.alpha_shapes,
     );
     sim.substrate.particle_systems.insert({
@@ -607,7 +607,7 @@ fn particle_frame_boundary_fixture(frame_count: u16) -> (Simulation, RuleSet) {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         stable_id
     ));
     (sim, rules)
@@ -819,22 +819,23 @@ fn app_frame_output_finalizes_overlay_navigation_and_delivers_updates_once() {
     let (rules, _) = gsi_04_07_wall_sell_rules(false, false);
     let mut sim = Simulation::new();
     hash_state_every(&mut sim.state_hash_interval, std::num::NonZeroU64::MIN);
-    *sim.resolved_terrain = Some(gsi_04_10_clear_terrain(4, 4));
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(4, 4));
+    *sim.map.resolved_terrain = Some(gsi_04_10_clear_terrain(4, 4));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(4, 4));
     assert!(rebuild_dynamic_navigation(
         sim.playfield_bounds(),
         &sim.substrate.entities,
         &sim.interner,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &rules
     ));
     let owner = sim.interner.intern("WallOwner");
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .expect("overlay grid")
         .place_owned_wall(2, 2, 2, 0x23, owner);
@@ -904,22 +905,22 @@ fn terminal_app_frame_finalizes_overlay_updates_before_hash() {
         .slope_type = 5;
 
     let mut sim = Simulation::new();
-    *sim.resolved_terrain = Some(terrain);
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(2, 1));
+    *sim.map.resolved_terrain = Some(terrain);
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(2, 1));
     assert!(rebuild_dynamic_navigation(
         sim.playfield_bounds(),
         &sim.substrate.entities,
         &sim.interner,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &rules
     ));
     {
-        let grid = sim.overlay_grid.as_mut().expect("overlay grid");
+        let grid = sim.map.overlay_grid.as_mut().expect("overlay grid");
         grid.place_overlay(0, 0, 0, 3);
         grid.place_overlay(1, 0, 1, 7);
     }
@@ -947,7 +948,8 @@ fn terminal_app_frame_finalizes_overlay_updates_before_hash() {
         (1, 0, 1, 7)
     );
     assert_eq!(
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_ref()
             .expect("overlay grid")
             .cell(0, 0)
@@ -1048,7 +1050,7 @@ fn mission_host_counter_changes_state_hash() {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         vec![1],
     );
     let before = sim.state_hash();

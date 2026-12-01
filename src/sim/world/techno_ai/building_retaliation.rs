@@ -181,7 +181,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.sound_events,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &self.super_weapons,
             id,
             source,

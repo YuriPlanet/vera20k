@@ -45,7 +45,7 @@ pub(super) fn launch(
     overlays: Option<&OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
-    if !can_launch(sim.resolved_terrain.as_ref(), rules, sw, cell) {
+    if !can_launch(sim.map.resolved_terrain.as_ref(), rules, sw, cell) {
         return false;
     }
     // ClickFire validates these before consuming readiness.
@@ -61,7 +61,7 @@ pub(super) fn launch(
         &sim.interner,
         &sim.session,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.power_states,
         &sim.super_weapons,
         rules,
@@ -80,7 +80,7 @@ pub(super) fn launch(
     })
     .map(|(id, _)| id)
     .unwrap_or(RAD_NO_ATTACKER);
-    let [x, y, z] = super::deck_coords(sim.resolved_terrain.as_ref(), cell);
+    let [x, y, z] = super::deck_coords(sim.map.resolved_terrain.as_ref(), cell);
     let impact = ProjectileCoord::new(x, y, z);
     let warhead_ref = sim.interner.intern(&warhead.id);
     let receipt = world_receiver::apply_area_damage(
@@ -97,15 +97,15 @@ pub(super) fn launch(
     // Ares selects its damage animation and flash after DamageArea (which
     // may synchronously destroy the source or change the target's land).
     let land = detonation_anim::land_at(
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         impact,
     );
     if let Some(effect) = detonation_anim::explosion_effect(
         &mut sim.interner,
         &mut sim.scenario_rng,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         &sim.lightning_storm,
         rules,
         warhead,
@@ -131,10 +131,10 @@ pub(super) fn launch(
             &mut sim.waves,
             &mut sim.houses,
             &sim.effect_anims,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             rules,

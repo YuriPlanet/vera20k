@@ -175,7 +175,7 @@ fn gap_operational_actual_placement_waits_for_build_up_and_next_building_turn() 
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         vec![1, id],
     );
     sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
@@ -341,11 +341,11 @@ fn resolved_clear_grid_with_override(
 /// entry test: a blocker the fixture models as present before the building
 /// around it.
 fn spawn_standing_blocker(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16)) -> u64 {
-    let terrain = sim.resolved_terrain.take();
+    let terrain = sim.map.resolved_terrain.take();
     let id = sim
         .spawn_object("BLOCKER", "Russians", cell.0, cell.1, 0, rules)
         .expect("fixture blocker spawns");
-    *sim.resolved_terrain = terrain;
+    *sim.map.resolved_terrain = terrain;
     id
 }
 
@@ -379,7 +379,7 @@ fn install_refinery_test_terrain_on(
     }));
     sim.set_playfield_size_height_for_test(Some(64));
     let terrain = resolved_clear_grid_with_override(64, 64, override_cell);
-    *sim.zone_grid = Some(
+    *sim.map.zone_grid = Some(
         crate::sim::pathfinding::zone_map::ZoneGrid::build_with_terrain(
             &PathGrid::from_resolved_terrain(&terrain),
             &terrain,
@@ -389,7 +389,7 @@ fn install_refinery_test_terrain_on(
         )
         .into(),
     );
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
 }
 
 fn naval_yard_placement_rules() -> RuleSet {
@@ -956,7 +956,7 @@ fn installed_upgrade_consumes_factory_product_but_keeps_host_and_placement_tail(
         "the per-cell upgrade preview admits its host"
     );
     let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(
-        sim.resolved_terrain.as_ref().unwrap(),
+        sim.map.resolved_terrain.as_ref().unwrap(),
     );
     let object = rules.object("UPGRADE").unwrap();
     assert!(
@@ -971,8 +971,8 @@ fn installed_upgrade_consumes_factory_product_but_keeps_host_and_placement_tail(
             &sim.session,
             &sim.debug_tools,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
             None,
             cells.lookup((40, 40)),
@@ -1418,7 +1418,8 @@ fn place_ready_building_accepts_clear_mixed_height_footprint() {
     spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
 
     for (cell, z) in [((12, 10), 0), ((13, 10), 1), ((12, 11), 2), ((13, 11), 3)] {
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .expect("placement fixture terrain")
             .cell_mut_for_test(cell.0, cell.1)
@@ -1805,6 +1806,7 @@ fn free_unit_total_placement_failure_refunds_once_and_leaves_no_entity() {
     for ry in 0..64 {
         for rx in 0..64 {
             let cell = sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .and_then(|terrain| terrain.cell_mut_for_test(rx, ry))
@@ -1899,7 +1901,7 @@ fn refinery_without_free_unit_spawns_nothing_on_completion() {
 fn place_ready_building_rejects_blocked_or_overlapping_cells() {
     let mut sim = placement_sim();
     let rules = build_catalog_rules();
-    *sim.resolved_terrain = Some(resolved_clear_grid_with_override(64, 64, |cell| {
+    *sim.map.resolved_terrain = Some(resolved_clear_grid_with_override(64, 64, |cell| {
         if (cell.rx, cell.ry) == (31, 31) {
             cell.land_type = LandType::Rock.as_index();
         }
@@ -2046,7 +2048,7 @@ fn placement_command_rejects_nonblocking_overlay_and_preserves_ready_building() 
 
     let mut overlay_grid = OverlayGrid::new(64, 64);
     overlay_grid.place_overlay(13, 11, 7, 4);
-    *sim.overlay_grid = Some(overlay_grid);
+    *sim.map.overlay_grid = Some(overlay_grid);
     ready_building(&mut sim, &rules, "Americans", "GAPOWR");
 
     let preview = preview_at(&sim, &rules, "Americans", "GAPOWR", (12, 10), None);
@@ -2082,13 +2084,15 @@ fn placement_command_rejects_nonblocking_overlay_and_preserves_ready_building() 
         "rejected overlay placement must preserve the ready building"
     );
     let overlay = sim
+        .map
         .overlay_grid
         .as_ref()
         .expect("overlay grid retained")
         .cell(13, 11);
     assert_eq!((overlay.overlay_id, overlay.overlay_data), (Some(7), 4));
 
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .expect("overlay grid retained")
         .clear_overlay(13, 11);
@@ -2112,7 +2116,7 @@ fn empty_cell_wall_placement_still_works_but_wall_on_overlay_rejects() {
 
     let mut clear_sim = placement_sim();
     spawn_structure(&mut clear_sim, &rules, 1, "Americans", "GACNST", 10, 10);
-    *clear_sim.overlay_grid = Some(OverlayGrid::new(64, 64));
+    *clear_sim.map.overlay_grid = Some(OverlayGrid::new(64, 64));
     ready_building(&mut clear_sim, &rules, "Americans", "GAWALL");
     let preview = preview_at(
         &clear_sim,
@@ -2142,10 +2146,10 @@ fn empty_cell_wall_placement_still_works_but_wall_on_overlay_rejects() {
 
     let mut overlay_sim = placement_sim();
     spawn_structure(&mut overlay_sim, &rules, 1, "Americans", "GACNST", 10, 10);
-    *overlay_sim.resolved_terrain = Some(resolved_clear_grid_with_override(64, 64, |_| {}));
+    *overlay_sim.map.resolved_terrain = Some(resolved_clear_grid_with_override(64, 64, |_| {}));
     let mut overlay_grid = OverlayGrid::new(64, 64);
     overlay_grid.place_overlay(12, 10, 7, 4);
-    *overlay_sim.overlay_grid = Some(overlay_grid);
+    *overlay_sim.map.overlay_grid = Some(overlay_grid);
     ready_building(&mut overlay_sim, &rules, "Americans", "GAWALL");
     let placement_credits = 1_337;
     super::house_for_test(
@@ -2192,11 +2196,12 @@ fn empty_cell_wall_placement_still_works_but_wall_on_overlay_rejects() {
         "the completed wall waits for placement"
     );
     let overlay_before = *overlay_sim
+        .map
         .overlay_grid
         .as_ref()
         .expect("overlay grid")
         .cell(12, 10);
-    let navigation_before = path_grid_snapshot(&overlay_sim.path_grid)
+    let navigation_before = path_grid_snapshot(&overlay_sim.map.path_grid)
         .expect("published navigation before rejected placement");
     let preview = preview_at(
         &overlay_sim,
@@ -2250,6 +2255,7 @@ fn empty_cell_wall_placement_still_works_but_wall_on_overlay_rejects() {
     );
     assert_eq!(
         overlay_sim
+            .map
             .overlay_grid
             .as_ref()
             .expect("overlay grid")
@@ -2258,7 +2264,7 @@ fn empty_cell_wall_placement_still_works_but_wall_on_overlay_rejects() {
         "rejection must preserve the occupied overlay cell"
     );
     assert_eq!(
-        path_grid_snapshot(&overlay_sim.path_grid).as_deref(),
+        path_grid_snapshot(&overlay_sim.map.path_grid).as_deref(),
         Some(navigation_before.as_ref()),
         "rejection must preserve the complete published navigation grid"
     );
@@ -2284,8 +2290,8 @@ fn gsi_04_07_command_places_authoritative_owned_wall_without_entity() {
         .economy_mut()
         .set_credits_for_test(50_000);
     spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
-    *sim.overlay_grid = Some(OverlayGrid::new(64, 64));
-    *sim.resolved_terrain = Some(resolved_clear_grid_with_override(64, 64, |_| {}));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(64, 64));
+    *sim.map.resolved_terrain = Some(resolved_clear_grid_with_override(64, 64, |_| {}));
     ready_building(&mut sim, &rules, "Americans", "GAWALL");
     let owner = sim.interner.get("Americans").expect("owner");
     let type_id = sim.interner.get("GAWALL").expect("wall type");
@@ -2370,7 +2376,7 @@ fn gsi_04_07_command_places_authoritative_owned_wall_without_entity() {
     assert!(
         ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Americans").is_empty()
     );
-    let cell = sim.overlay_grid.as_ref().unwrap().cell(12, 10);
+    let cell = sim.map.overlay_grid.as_ref().unwrap().cell(12, 10);
     assert_eq!(cell.overlay_id, Some(2));
     assert_eq!(cell.overlay_data, 0);
     assert_eq!(cell.wall_owner, Some(owner));
@@ -2456,8 +2462,8 @@ fn gsi_04_07_regular_wall_autofill_is_cardinal_ordered_bounded_and_consumes_once
     let (rules, registry) = gsi_04_07_wall_placement_contract();
     let mut sim = placement_sim();
     spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
-    *sim.overlay_grid = Some(OverlayGrid::new(64, 64));
-    *sim.resolved_terrain = Some(resolved_clear_grid_with_override(64, 64, |_| {}));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(64, 64));
+    *sim.map.resolved_terrain = Some(resolved_clear_grid_with_override(64, 64, |_| {}));
     ready_building(&mut sim, &rules, "Americans", "GAWALL");
     let placement_credits = 1_337;
     super::house_for_test(&mut sim.interner, &mut sim.houses, "Americans")
@@ -2487,7 +2493,8 @@ fn gsi_04_07_regular_wall_autofill_is_cardinal_ordered_bounded_and_consumes_once
     let origin = (18, 18);
     let endpoints = [(18, 13), (23, 18), (18, 23), (13, 18)];
     for (rx, ry) in endpoints {
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_mut()
             .expect("overlay grid")
             .place_owned_wall(rx, ry, overlay_id, 0x20, owner);
@@ -2560,7 +2567,7 @@ fn gsi_04_07_regular_wall_autofill_is_cardinal_ordered_bounded_and_consumes_once
         placement_credits,
         "the paid primary plus free fillers must not debit credits at placement time"
     );
-    let grid = sim.overlay_grid.as_ref().expect("overlay grid");
+    let grid = sim.map.overlay_grid.as_ref().expect("overlay grid");
     for (rx, ry) in std::iter::once(origin).chain(expected.iter().copied()) {
         let cell = grid.cell(rx, ry);
         assert_eq!(
@@ -2582,7 +2589,7 @@ fn gsi_04_07_regular_wall_autofill_is_cardinal_ordered_bounded_and_consumes_once
         );
     }
     assert!(
-        sim.zone_grid.is_some(),
+        sim.map.zone_grid.is_some(),
         "wall placement must publish navigation"
     );
     let mut expected_tactical = Vec::new();
@@ -2603,7 +2610,8 @@ fn gsi_04_07_regular_wall_autofill_is_cardinal_ordered_bounded_and_consumes_once
     );
     for (rx, ry) in std::iter::once(origin).chain(expected.iter().copied()) {
         assert!(
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .and_then(|terrain| terrain.cell(rx, ry))
                 .is_some_and(|cell| cell.overlay_blocks),
@@ -2619,10 +2627,11 @@ fn gsi_04_07_regular_wall_autofill_rejects_out_of_range_and_foreign_endpoints() 
 
     let mut out_of_range = placement_sim();
     spawn_structure(&mut out_of_range, &rules, 1, "Americans", "GACNST", 10, 10);
-    *out_of_range.overlay_grid = Some(OverlayGrid::new(64, 64));
+    *out_of_range.map.overlay_grid = Some(OverlayGrid::new(64, 64));
     ready_building(&mut out_of_range, &rules, "Americans", "GAWALL");
     let owner = out_of_range.interner.get("Americans").expect("owner");
     out_of_range
+        .map
         .overlay_grid
         .as_mut()
         .expect("overlay grid")
@@ -2650,11 +2659,15 @@ fn gsi_04_07_regular_wall_autofill_rejects_out_of_range_and_foreign_endpoints() 
         10,
         10,
     );
-    *foreign_blocker.overlay_grid = Some(OverlayGrid::new(64, 64));
+    *foreign_blocker.map.overlay_grid = Some(OverlayGrid::new(64, 64));
     ready_building(&mut foreign_blocker, &rules, "Americans", "GAWALL");
     let owner = foreign_blocker.interner.get("Americans").expect("owner");
     let enemy = foreign_blocker.interner.intern("Russians");
-    let grid = foreign_blocker.overlay_grid.as_mut().expect("overlay grid");
+    let grid = foreign_blocker
+        .map
+        .overlay_grid
+        .as_mut()
+        .expect("overlay grid");
     grid.place_owned_wall(20, 18, overlay_id, 0x20, enemy);
     grid.place_owned_wall(23, 18, overlay_id, 0x20, owner);
     let preview = preview_at(
@@ -2680,6 +2693,7 @@ fn gsi_04_07_regular_wall_autofill_rejects_out_of_range_and_foreign_endpoints() 
     assert!(placed);
     assert_eq!(
         foreign_blocker
+            .map
             .overlay_grid
             .as_ref()
             .expect("overlay grid")
@@ -2695,7 +2709,7 @@ fn gsi_04_07_wall_placement_resolves_art_tooverlay_not_building_id() {
     let (rules, registry) = gsi_04_07_wall_placement_contract();
     let mut sim = placement_sim();
     spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
-    *sim.overlay_grid = Some(OverlayGrid::new(64, 64));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(64, 64));
     ready_building(&mut sim, &rules, "Americans", "WALLKIT");
     assert!(registry.id_for_name("WALLKIT").is_none());
 
@@ -2709,6 +2723,7 @@ fn gsi_04_07_wall_placement_resolves_art_tooverlay_not_building_id() {
     );
     assert!(placed);
     let wall = sim
+        .map
         .overlay_grid
         .as_ref()
         .expect("overlay grid")
@@ -2722,11 +2737,12 @@ fn gsi_04_07_wall_execution_recomputes_preview_gap_after_a_blocker_appears() {
     let (rules, registry) = gsi_04_07_wall_placement_contract();
     let mut sim = placement_sim();
     spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
-    *sim.overlay_grid = Some(OverlayGrid::new(64, 64));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(64, 64));
     ready_building(&mut sim, &rules, "Americans", "GAWALL");
     let owner = sim.interner.get("Americans").expect("owner");
     let overlay_id = registry.id_for_name("GAWALL").expect("wall overlay");
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .expect("overlay grid")
         .place_owned_wall(23, 18, overlay_id, 0x20, owner);
@@ -2747,7 +2763,8 @@ fn gsi_04_07_wall_execution_recomputes_preview_gap_after_a_blocker_appears() {
         vec![(19, 18), (20, 18), (21, 18), (22, 18)]
     );
 
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .expect("overlay grid")
         .place_overlay(20, 18, 7, 4);
@@ -2761,7 +2778,8 @@ fn gsi_04_07_wall_execution_recomputes_preview_gap_after_a_blocker_appears() {
     );
     assert!(placed);
     assert_eq!(
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_ref()
             .expect("overlay grid")
             .cell(19, 18)
@@ -2776,17 +2794,18 @@ fn gsi_04_07_wall_placement_publishes_connectivity_neighbor_auto_destruction() {
     let (rules, registry) = gsi_04_07_wall_placement_contract();
     let mut sim = placement_sim();
     spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
-    *sim.overlay_grid = Some(OverlayGrid::new(64, 64));
-    *sim.resolved_terrain = Some(resolved_clear_grid_with_override(64, 64, |_| {}));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(64, 64));
+    *sim.map.resolved_terrain = Some(resolved_clear_grid_with_override(64, 64, |_| {}));
     ready_building(&mut sim, &rules, "Americans", "GAWALL");
     let owner = sim.interner.get("Americans").expect("owner");
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .expect("overlay grid")
         .place_owned_wall(13, 10, 0, 0x20, owner);
     assert!(recalc_overlay_passability(
-        sim.overlay_grid.as_mut().expect("overlay grid"),
-        sim.resolved_terrain.as_mut().expect("resolved terrain"),
+        sim.map.overlay_grid.as_mut().expect("overlay grid"),
+        sim.map.resolved_terrain.as_mut().expect("resolved terrain"),
         &registry,
         13,
         10,
@@ -2809,7 +2828,8 @@ fn gsi_04_07_wall_placement_publishes_connectivity_neighbor_auto_destruction() {
     );
     assert!(placed);
     assert_eq!(
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_ref()
             .expect("overlay grid")
             .cell(13, 10)
@@ -2818,14 +2838,15 @@ fn gsi_04_07_wall_placement_publishes_connectivity_neighbor_auto_destruction() {
         "placement connectivity refresh should auto-destroy the damaged isolated neighbor"
     );
     assert!(
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .and_then(|terrain| terrain.cell(13, 10))
             .is_some_and(|cell| !cell.overlay_blocks),
         "neighbor removal must be published to resolved passability immediately"
     );
     assert!(
-        sim.zone_grid.is_some(),
+        sim.map.zone_grid.is_some(),
         "neighbor removal must publish zones"
     );
     assert_eq!(
@@ -2850,7 +2871,8 @@ fn gsi_04_07_wall_placement_publishes_connectivity_neighbor_auto_destruction() {
         5,
         "each first-unique native radar callback is published at its inline visit"
     );
-    let live_path = path_grid_snapshot(&sim.path_grid).expect("hosted placement path authority");
+    let live_path =
+        path_grid_snapshot(&sim.map.path_grid).expect("hosted placement path authority");
     assert!(
         live_path.is_walkable(13, 10),
         "removed neighbor must be passable before placement returns"
@@ -2870,7 +2892,7 @@ fn gsi_04_07_placement_command_places_only_its_own_houses_production() {
     let mut sim = placement_sim();
     sim.hash_state_every(std::num::NonZeroU64::MIN);
     spawn_structure(&mut sim, &rules, 1, "Russians", "GACNST", 10, 10);
-    *sim.overlay_grid = Some(OverlayGrid::new(64, 64));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(64, 64));
     ready_building(&mut sim, &rules, "Russians", "GAWALL");
     let event_owner = sim.interner.intern("Americans");
     sim.houses
@@ -2899,7 +2921,8 @@ fn gsi_04_07_placement_command_places_only_its_own_houses_production() {
 
     assert_eq!(tick.executed_commands, 1, "the due event was dispatched");
     assert_eq!(
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_ref()
             .expect("overlay grid")
             .cell(12, 10)
@@ -2919,7 +2942,7 @@ fn gsi_04_07_wall_replacement_requires_damaged_same_type_and_owner_and_stays_loc
     let (rules, registry) = gsi_04_07_wall_placement_contract();
     let mut sim = placement_sim();
     spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
-    *sim.overlay_grid = Some(OverlayGrid::new(64, 64));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(64, 64));
     ready_building(&mut sim, &rules, "Americans", "GAWALL");
     let owner = sim.interner.get("Americans").expect("owner");
     let enemy = sim.interner.intern("Russians");
@@ -2936,17 +2959,20 @@ fn gsi_04_07_wall_replacement_requires_damaged_same_type_and_owner_and_stays_loc
         .valid
     };
 
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .unwrap()
         .place_overlay(12, 10, 2, 0x20);
     assert!(!preview(&sim), "unowned map wall is not replaceable");
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .unwrap()
         .place_owned_wall(12, 10, 2, 0x20, enemy);
     assert!(!preview(&sim), "enemy wall is not replaceable");
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .unwrap()
         .place_owned_wall(12, 10, 2, 0x0F, owner);
@@ -2955,7 +2981,7 @@ fn gsi_04_07_wall_replacement_requires_damaged_same_type_and_owner_and_stays_loc
         "pristine same-owner wall is not replaceable"
     );
 
-    let overlay_grid = sim.overlay_grid.as_mut().unwrap();
+    let overlay_grid = sim.map.overlay_grid.as_mut().unwrap();
     overlay_grid.place_owned_wall(12, 10, 2, 0x20, owner);
     overlay_grid.place_owned_wall(13, 10, 2, 0x2F, owner);
     overlay_grid.place_owned_wall(30, 30, 2, 0x1B, owner);
@@ -2970,7 +2996,7 @@ fn gsi_04_07_wall_replacement_requires_damaged_same_type_and_owner_and_stays_loc
     );
     assert!(placed);
 
-    let overlay_grid = sim.overlay_grid.as_ref().unwrap();
+    let overlay_grid = sim.map.overlay_grid.as_ref().unwrap();
     // House4FCFFB cleans the old anchor before replacement Mark. Removing
     //that connection isolates the stage-two neighbor;48089A..4808B8 removes
     //GAWALL data20 and preserves its stored owner. New Mark has no east link.
@@ -2998,12 +3024,13 @@ fn owned_wall_replacement_rechecks_building_admission_after_removal() {
             .terrain_rules;
     let mut sim = placement_sim();
     spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
-    *sim.overlay_grid = Some(OverlayGrid::new(64, 64));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(64, 64));
     ready_building(&mut sim, &rules, "Americans", "GAWALL");
     let owner = sim.interner.get("Americans").unwrap();
     let wall_type = sim.interner.get("GAWALL").unwrap();
     let product = ready_building_entity_for_owner(&sim, &rules, owner, wall_type).unwrap();
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .unwrap()
         .place_owned_wall(12, 10, 2, 0x20, owner);
@@ -3026,13 +3053,13 @@ fn owned_wall_replacement_rechecks_building_admission_after_removal() {
         (12, 10),
         Some(&registry)
     ));
-    let old_cell = sim.overlay_grid.as_ref().unwrap().cell(12, 10);
+    let old_cell = sim.map.overlay_grid.as_ref().unwrap().cell(12, 10);
     assert_eq!(
         old_cell.overlay_id, None,
         "old wall sale is not rolled back"
     );
     assert_eq!(old_cell.wall_owner, None);
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
     assert!(
         crate::sim::build_site::is_clear_to_build(
@@ -3046,8 +3073,8 @@ fn owned_wall_replacement_rechecks_building_admission_after_removal() {
             &sim.session,
             &sim.debug_tools,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
             Some(&registry),
             cells.lookup((12, 10)),
@@ -3203,7 +3230,7 @@ fn placement_preview_keeps_shared_dummy_unchanged_across_unallocated_foundation_
     let rules = placement_radius_rules();
     spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 60, 10);
     ready_building(&mut sim, &rules, "Americans", "GAPOWR");
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let dummy = terrain.shared_cell_dummy();
     dummy.stamp_coord(-17, 92);
     dummy.set_level_slope(-128, 7);
@@ -3240,8 +3267,8 @@ fn placement_preview_keeps_shared_dummy_unchanged_across_unallocated_foundation_
         &sim.session,
         &sim.debug_tools,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &rules,
         None,
         rules.object("GAPOWR").unwrap(),
@@ -3260,7 +3287,7 @@ fn place_ready_building_rejects_bridge_deck_cells() {
 
     spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
     ready_building(&mut sim, &rules, "Americans", "GAPOWR");
-    *sim.resolved_terrain = Some(resolved_clear_grid_with_override(64, 64, |cell| {
+    *sim.map.resolved_terrain = Some(resolved_clear_grid_with_override(64, 64, |cell| {
         if cell.rx == 12 && cell.ry == 10 {
             cell.has_bridge_deck = true;
             cell.bridge_walkable = true;
@@ -3297,8 +3324,8 @@ fn place_ready_building_rejects_native_gap_restamp_cells() {
         &sim.session,
         &sim.debug_tools,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &rules,
         None,
         rules.object("GAPOWR").unwrap(),
@@ -3313,9 +3340,9 @@ fn place_ready_building_rejects_native_gap_restamp_cells() {
         active: false,
         bridge_kind: crate::sim::bridge_state::BridgeRecordKind::High,
     }];
-    let flags = &mut sim.real_cell_bridge_flags_0x1180;
+    let flags = &mut sim.map.real_cell_bridge_flags_0x1180;
     crate::sim::bridge_state::gap_restamp::restamp_inactive_high_records(
-        sim.resolved_terrain.as_mut().unwrap(),
+        sim.map.resolved_terrain.as_mut().unwrap(),
         &records,
         |_, index, value| {
             if let Some(index) = index {
@@ -3324,7 +3351,8 @@ fn place_ready_building_rejects_native_gap_restamp_cells() {
         },
     );
     assert_eq!(
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .cell(12, 10)
@@ -3352,7 +3380,7 @@ fn place_ready_building_rejects_canonical_ramp_cells() {
 
     spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
     ready_building(&mut sim, &rules, "Americans", "GAPOWR");
-    *sim.resolved_terrain = Some(resolved_clear_grid_with_override(64, 64, |cell| {
+    *sim.map.resolved_terrain = Some(resolved_clear_grid_with_override(64, 64, |cell| {
         if cell.rx == 12 && cell.ry == 10 {
             cell.has_ramp = true;
             cell.canonical_ramp = Some(RampDirection::West);
@@ -3367,7 +3395,8 @@ fn place_ready_building_rejects_canonical_ramp_cells() {
     let preview = preview_at(&sim, &rules, "Americans", "GAPOWR", (12, 10), None);
     assert_eq!(preview.reason, Some(BuildingPlacementError::BlockedTerrain));
     assert!(
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .and_then(|terrain| terrain.cell(12, 10))
             .is_some_and(|cell| !cell.ground_walk_blocked),
@@ -3395,12 +3424,16 @@ fn place_ready_building_rejects_destroyed_bridge_over_blocked_ground() {
             cell.bridge_facts.raw_flags = crate::map::bridge_facts::BRIDGE_FLAG_DESTROYED_OR_RAMP;
         }
     });
-    *sim.bridge_state = Some(
+    *sim.map.bridge_state = Some(
         crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain(&resolved, true, 5),
     );
-    *sim.resolved_terrain = Some(resolved);
-    let deck =
-        overlay_cell_mut_for_test(sim.resolved_terrain.as_ref(), &mut sim.overlay_grid, 12, 10);
+    *sim.map.resolved_terrain = Some(resolved);
+    let deck = overlay_cell_mut_for_test(
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.map.overlay_grid,
+        12,
+        10,
+    );
     deck.overlay_id = Some(0x18);
     deck.overlay_data = 0;
 
@@ -3425,7 +3458,7 @@ fn gsi_04_04_water_bound_building_accepts_water_but_not_beach_zone() {
         let mut sim = placement_sim();
         spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
         ready_building(&mut sim, &rules, "Americans", "GAYARD");
-        *sim.resolved_terrain = Some(resolved_clear_grid_with_override(64, 64, |cell| {
+        *sim.map.resolved_terrain = Some(resolved_clear_grid_with_override(64, 64, |cell| {
             if cell.rx == 20 && cell.ry == 20 {
                 cell.land_type = land_type.as_index();
                 cell.zone_type = zone_type;
@@ -3518,7 +3551,7 @@ fn blocked_active_war_factory_does_not_spawn_from_second_factory() {
     sim.production.set_primary_factory_for_test(1);
 
     grid.set_blocked(12, 11, true);
-    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
 
     arm_build_via(
         &mut sim,
@@ -3563,7 +3596,7 @@ fn spawn_routing_prefers_active_producer_when_available() {
     let mut sim = placement_sim();
     let rules = factory_rules();
     let grid = PathGrid::new(64, 64);
-    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
 
     spawn_structure(&mut sim, &rules, 3, "Americans", "GAWEAP", 10, 10);
     spawn_structure(&mut sim, &rules, 5, "Americans", "GAWEAP", 30, 30);
@@ -3875,7 +3908,7 @@ fn sell_player_built_garrisoned_building_demolishes_and_ejects_alive() {
         &sim.interner,
         &sim.house_alliances,
         &mut sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         30,
         &rules,
         None,
@@ -3912,7 +3945,7 @@ fn wall_mark_rejects_buildable_ground_that_track_cannot_enter() {
         None,
     );
     let mut sim = placement_sim();
-    *sim.overlay_grid = Some(OverlayGrid::new(64, 64));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(64, 64));
     let before = sim.state_hash();
     assert_eq!(
         sim.mark_overlay_for_test(&rules, &registry, (12, 12), 0),
@@ -3937,14 +3970,14 @@ fn retained_wall_plane_runtime_placement_and_damage_update_once() {
     let registry = OverlayTypeRegistry::from_ini(&ini, Some(&art));
     let rules = RuleSet::from_ini(&IniFile::from_str("[Clear]\nTrack=100%\n")).unwrap();
     let mut sim = placement_sim();
-    *sim.resolved_terrain = Some(resolved_clear_grid_with_override(5, 5, |_| {}));
-    *sim.overlay_grid = Some(OverlayGrid::new(5, 5));
+    *sim.map.resolved_terrain = Some(resolved_clear_grid_with_override(5, 5, |_| {}));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(5, 5));
     assert_eq!(
         sim.mark_overlay_for_test(&rules, &registry, (2, 2), 0),
         OverlayMarkOutcome::Marked
     );
-    let mut grid = sim.overlay_grid.take().unwrap();
-    let mut terrain = sim.resolved_terrain.take().unwrap();
+    let mut grid = sim.map.overlay_grid.take().unwrap();
+    let mut terrain = sim.map.resolved_terrain.take().unwrap();
     let placed = grid.retained_neighbor_counts();
     for index in [6usize, 7, 8, 11, 13, 16, 17, 18] {
         assert_eq!(placed[index], 1);
@@ -4006,9 +4039,10 @@ fn retained_wall_plane_placement_reaches_fixed_stride_alias() {
     );
     let rules = RuleSet::from_ini(&IniFile::from_str("[Clear]\nTrack=100%\n")).unwrap();
     let mut sim = placement_sim();
-    *sim.resolved_terrain = Some(resolved_clear_grid_with_override(512, 2, |_| {}));
-    *sim.overlay_grid = Some(OverlayGrid::new(512, 2));
-    sim.overlay_grid
+    *sim.map.resolved_terrain = Some(resolved_clear_grid_with_override(512, 2, |_| {}));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(512, 2));
+    sim.map
+        .overlay_grid
         .as_mut()
         .unwrap()
         .place_overlay(511, 0, 0, 0);
@@ -4016,7 +4050,7 @@ fn retained_wall_plane_placement_reaches_fixed_stride_alias() {
         sim.mark_overlay_for_test(&rules, &registry, (0, 1), 0),
         OverlayMarkOutcome::Marked
     );
-    let alias_grid = sim.overlay_grid.as_ref().unwrap();
+    let alias_grid = sim.map.overlay_grid.as_ref().unwrap();
     assert_eq!(
         alias_grid.cell(0, 1).overlay_data & 0x0F,
         0x08,
@@ -4139,7 +4173,7 @@ fn stock_infantry_fallback_unit_ready_uses_producer_getcoords() {
     let producer_entity = sim.substrate.entities.get(producer).unwrap();
     let location = ground_pose::position_world_coord(&producer_entity.position);
     assert_eq!([location.x, location.y, location.z], [3712, 3712, 0]);
-    let center = ground_pose::object_get_coords(producer_entity, sim.resolved_terrain.as_ref());
+    let center = ground_pose::object_get_coords(producer_entity, sim.map.resolved_terrain.as_ref());
     assert_eq!([center.x, center.y, center.z], [3968, 3840, 0]);
 
     assert!(
@@ -4738,7 +4772,7 @@ fn successful_placement_requests_building_slam_once() {
     let (wall_rules, registry) = gsi_04_07_wall_placement_contract();
     let mut wall_sim = placement_sim();
     spawn_structure(&mut wall_sim, &rules, 1, "Americans", "GACNST", 10, 10);
-    *wall_sim.overlay_grid = Some(OverlayGrid::new(64, 64));
+    *wall_sim.map.overlay_grid = Some(OverlayGrid::new(64, 64));
     ready_building(&mut wall_sim, &wall_rules, "Americans", "GAWALL");
     let wall = place_building(
         &mut wall_sim,
@@ -4789,7 +4823,7 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
         .expect("airfield");
     let centre = ground_pose::object_get_coords(
         sim.substrate.entities.get(airfield).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     for (slot, [dx, dy]) in [[0, -128], [0, 128]].into_iter().enumerate() {
         assert!(

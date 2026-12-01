@@ -48,8 +48,8 @@ fn hunting_tank_scene(rules: &RuleSet) -> (Simulation, u64) {
         &sim.house_alliances,
         &mut sim.houses,
         &sim.reveal_viewers,
-        &sim.path_grid,
-        sim.resolved_terrain.as_ref(),
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -151,7 +151,7 @@ fn a_hunter_sees_a_hostile_admitted_during_the_pass_at_its_next_run() {
             .dispatch_timer()
             .remaining_if_pending(now)
             .expect("Hunt runs again later") as u32;
-    let grid = path_grid_snapshot(&batched.path_grid)
+    let grid = path_grid_snapshot(&batched.map.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     // Whole frames through the handler's next run; a frame commits its
@@ -273,8 +273,8 @@ fn a_deployed_gi_rescans_live_beside_its_slots_answer() {
         &sim.house_alliances,
         &mut sim.houses,
         &sim.reveal_viewers,
-        &sim.path_grid,
-        sim.resolved_terrain.as_ref(),
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -365,7 +365,7 @@ fn batched_frames(
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 626, size);
         sim.session.set_game_mode(ScenarioGameMode::Skirmish);
         sim.session.game_options_mut_for_test().short_game = false;
-        let grid = path_grid_snapshot(&sim.path_grid)
+        let grid = path_grid_snapshot(&sim.map.path_grid)
             .map(|grid| (*grid).clone())
             .unwrap();
         setup(&mut sim);

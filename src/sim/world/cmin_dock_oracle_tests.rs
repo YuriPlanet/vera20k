@@ -192,7 +192,7 @@ pub(super) fn dress_cmin(s: &mut Scene, input: &Value) {
         position.set_sub_y_for_test(crate::util::fixed_math::SimFixed::from_num(exact.y & 0xFF));
     }
     let nav = input.get("nav").filter(|n| !n.is_null()).map(cell);
-    let terrain = s.sim.resolved_terrain.clone();
+    let terrain = s.sim.map.resolved_terrain.clone();
     let entity = s.sim.substrate.entities.get_mut(s.miner).unwrap();
     if input["loco"] == "drive_piggy" {
         assert!(crate::sim::movement::locomotor_owner::begin_drive_for_teleporter(entity, frame));
@@ -562,8 +562,8 @@ fn compare_nearby(s: &Scene, events: &[Value], records: &[FreshCallRecord], cont
             [i64::from(movement_zone as i8), i64::from(bridge_aware_zone)],
             "{context}: GetZoneID MovementZone and deck"
         );
-        let scene_zone = s.sim.zone_grid.as_ref().unwrap().get_zone_id_native(
-            s.sim.resolved_terrain.as_ref().unwrap(),
+        let scene_zone = s.sim.map.zone_grid.as_ref().unwrap().get_zone_id_native(
+            s.sim.map.resolved_terrain.as_ref().unwrap(),
             zone_cell,
             movement_zone,
             bridge_aware_zone,
@@ -629,11 +629,11 @@ fn unit_setter_teleporter_arm_matches_the_original_assign_destination() {
                     &mut s.sim.sound_events,
                     &s.sim.team_script_vm,
                     &s.sim.houses,
-                    s.sim.zone_grid.as_ref(),
-                    &s.sim.path_grid,
-                    &s.sim.resolved_terrain,
-                    &s.sim.shared_cell_dummy,
-                    s.sim.overlay_grid.as_ref(),
+                    s.sim.map.zone_grid.as_ref(),
+                    &s.sim.map.path_grid,
+                    &s.sim.map.resolved_terrain,
+                    &s.sim.map.shared_cell_dummy,
+                    s.sim.map.overlay_grid.as_ref(),
                     &s.sim.ares_firestorm,
                     &s.sim.ares_tunnels,
                     &s.sim.trigger_runtime,
@@ -747,11 +747,11 @@ fn teleport_move_to_guards_match_the_original_refusals() {
                 &mut s.sim.sound_events,
                 &s.sim.team_script_vm,
                 &s.sim.houses,
-                s.sim.zone_grid.as_ref(),
-                &s.sim.path_grid,
-                &s.sim.resolved_terrain,
-                &s.sim.shared_cell_dummy,
-                s.sim.overlay_grid.as_ref(),
+                s.sim.map.zone_grid.as_ref(),
+                &s.sim.map.path_grid,
+                &s.sim.map.resolved_terrain,
+                &s.sim.map.shared_cell_dummy,
+                s.sim.map.overlay_grid.as_ref(),
                 &s.sim.ares_firestorm,
                 &s.sim.ares_tunnels,
                 &s.sim.trigger_runtime,
@@ -808,11 +808,11 @@ fn teleport_warp_matches_the_original_process() {
                 &mut s.sim.sound_events,
                 &s.sim.team_script_vm,
                 &s.sim.houses,
-                s.sim.zone_grid.as_ref(),
-                &s.sim.path_grid,
-                &s.sim.resolved_terrain,
-                &s.sim.shared_cell_dummy,
-                s.sim.overlay_grid.as_ref(),
+                s.sim.map.zone_grid.as_ref(),
+                &s.sim.map.path_grid,
+                &s.sim.map.resolved_terrain,
+                &s.sim.map.shared_cell_dummy,
+                s.sim.map.overlay_grid.as_ref(),
                 &s.sim.ares_firestorm,
                 &s.sim.ares_tunnels,
                 &s.sim.trigger_runtime,

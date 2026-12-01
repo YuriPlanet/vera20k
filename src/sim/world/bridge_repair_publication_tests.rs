@@ -16,7 +16,8 @@ use crate::sim::world::sim_state_access::retain_process_state_for_load;
 
 fn broken_strip(sim: &mut Simulation) {
     for (x, y) in [(17, 14), (17, 15), (17, 16)] {
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_mut()
             .unwrap()
             .write_bridge_overlay_identity(x, y, 231);
@@ -136,7 +137,7 @@ fn command_repair_fixture(with_aircraft: bool, with_team: bool) {
             }
             aircraft = Some(id);
         }
-        let grid = path_grid_snapshot(&sim.path_grid);
+        let grid = path_grid_snapshot(&sim.map.path_grid);
         let result = sim.advance_tick(&[], Some(&rules), grid.as_deref(), Some(&registry), 67);
         changed |= result.bridge_state_changed;
         if let Some(e) = sim.substrate.entities.get(engineer) {
@@ -215,7 +216,8 @@ fn command_repair_fixture(with_aircraft: bool, with_team: bool) {
     for (x, y) in [(17, 14), (17, 15), (17, 16)] {
         assert!(
             (205..=208).contains(
-                &sim.overlay_grid
+                &sim.map
+                    .overlay_grid
                     .as_ref()
                     .unwrap()
                     .cell(x, y)
@@ -225,7 +227,8 @@ fn command_repair_fixture(with_aircraft: bool, with_team: bool) {
         );
         assert_eq!(
             sim.path_grid().unwrap().cell(x, y).unwrap().ground_level,
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .cell(x, y)
@@ -233,7 +236,7 @@ fn command_repair_fixture(with_aircraft: bool, with_team: bool) {
                 .level
         );
     }
-    assert!(sim.zone_grid.is_some());
+    assert!(sim.map.zone_grid.is_some());
     if with_aircraft {
         let id = aircraft.expect("fixture must install the landed Fly before PerCell");
         assert!(
@@ -260,7 +263,7 @@ fn walk_boundary_relinks_current_xyz_and_leaves_the_raw_bit_on_the_head() {
     let id = sim
         .spawn_object("ENGINEER", "Americans", 15, 15, 0, &rules)
         .unwrap();
-    let grid = path_grid_snapshot(&sim.path_grid);
+    let grid = path_grid_snapshot(&sim.map.path_grid);
     assert!(sim.apply_command(
         "Americans",
         &Command::Move {
@@ -291,7 +294,7 @@ fn walk_boundary_relinks_current_xyz_and_leaves_the_raw_bit_on_the_head() {
         owner,
         head,
         true,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         None,
     );
     let crossing = DriveCoord {
@@ -308,11 +311,11 @@ fn walk_boundary_relinks_current_xyz_and_leaves_the_raw_bit_on_the_head() {
         &sim.fog,
         &mut sim.lifecycle_test_events,
         &mut sim.houses,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.overlay_grid,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.overlay_grid,
         &mut sim.power_states,
         &sim.trigger_runtime,
         id,
@@ -369,6 +372,7 @@ fn production_fresh_head_and_raw_history_match_original_walk_producer() {
             .unwrap();
         for x in [9, 10] {
             let c = sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .unwrap()
@@ -377,8 +381,8 @@ fn production_fresh_head_and_raw_history_match_original_walk_producer() {
             c.level = 2;
             c.slope_type = 1;
         }
-        *sim.path_grid = Some(Arc::new(PathGrid::from_resolved_terrain(
-            sim.resolved_terrain.as_ref().unwrap(),
+        *sim.map.path_grid = Some(Arc::new(PathGrid::from_resolved_terrain(
+            sim.map.resolved_terrain.as_ref().unwrap(),
         )));
         let owner = {
             let e = sim.substrate.entities.get_mut(id).unwrap();
@@ -398,7 +402,7 @@ fn production_fresh_head_and_raw_history_match_original_walk_producer() {
         sim.substrate
             .raw_cell_occupation
             .mark_ground_infantry(10, 10, ground, owner);
-        let grid = path_grid_snapshot(&sim.path_grid);
+        let grid = path_grid_snapshot(&sim.map.path_grid);
         assert!(sim.apply_command(
             "Americans",
             &Command::Move {
@@ -468,9 +472,15 @@ pub(in crate::sim::world) fn ready_repair_fixture(
         .unwrap();
     if let Some(overlay) = overlay {
         for (x, y) in [(17, 14), (17, 15), (17, 16)] {
-            overlay_cell_mut_for_test(sim.resolved_terrain.as_ref(), &mut sim.overlay_grid, x, y)
-                .overlay_id = Some(overlay);
-            sim.overlay_grid
+            overlay_cell_mut_for_test(
+                sim.map.resolved_terrain.as_ref(),
+                &mut sim.map.overlay_grid,
+                x,
+                y,
+            )
+            .overlay_id = Some(overlay);
+            sim.map
+                .overlay_grid
                 .as_mut()
                 .unwrap()
                 .write_bridge_overlay_identity(x, y, overlay);
@@ -516,11 +526,11 @@ pub(in crate::sim::world) fn ready_engineer(
         &sim.fog,
         &mut sim.lifecycle_test_events,
         &mut sim.houses,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.overlay_grid,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.overlay_grid,
         &mut sim.power_states,
         &sim.trigger_runtime,
         id,
@@ -925,7 +935,7 @@ fn walk_stop_and_retarget_finish_a_same_cell_committed_head() {
         let id = sim
             .spawn_object("ENGINEER", "Americans", 15, 15, 0, &rules)
             .unwrap();
-        let grid = path_grid_snapshot(&sim.path_grid);
+        let grid = path_grid_snapshot(&sim.map.path_grid);
         assert!(sim.apply_command(
             "Americans",
             &Command::Move {
@@ -958,7 +968,7 @@ fn walk_stop_and_retarget_finish_a_same_cell_committed_head() {
         let head = retained.expect("enter head cell before subcell completion");
         let before =
             ground_pose::position_world_coord(&sim.substrate.entities.get(id).unwrap().position);
-        let grid = path_grid_snapshot(&sim.path_grid);
+        let grid = path_grid_snapshot(&sim.map.path_grid);
         let order = if stop {
             Command::Stop { entity_id: id }
         } else {
@@ -976,18 +986,25 @@ fn walk_stop_and_retarget_finish_a_same_cell_committed_head() {
         assert!(e.navigation.path_replay().remaining_directions().is_empty());
         assert_eq!(e.navigation.nav_com().is_none(), stop);
         // Both instance-owned XYZ values survive the actual snapshot envelope.
-        let map_terrain = sim.resolved_terrain.as_ref().unwrap().clone();
+        let map_terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
         let bytes = GameSnapshot::save(&sim, 0, 0, "walk retained order", 0);
         let mut replay = GameSnapshot::load(&bytes).unwrap().sim;
         replay.restore_after_snapshot_load().unwrap();
         resolve_type_handles(&mut replay.interner, &mut replay.rule_handles, &rules);
-        assert!(replay.path_grid.is_none());
-        assert!(replay.zone_grid.as_ref().unwrap().is_native_load_pending());
+        assert!(replay.map.path_grid.is_none());
+        assert!(
+            replay
+                .map
+                .zone_grid
+                .as_ref()
+                .unwrap()
+                .is_native_load_pending()
+        );
         rebuild_caches_after_load(
             &mut replay.interner,
             &replay.terrain_objects,
-            &mut replay.resolved_terrain,
-            &replay.shared_cell_dummy,
+            &mut replay.map.resolved_terrain,
+            &replay.map.shared_cell_dummy,
             &mut replay.bridge_explosions,
             &mut replay.metallic_debris,
             &mut replay.terrain_speed_config,
@@ -998,8 +1015,8 @@ fn walk_stop_and_retarget_finish_a_same_cell_committed_head() {
         replay
             .restore_map_authority_after_snapshot_load(&rules, &registry, None)
             .unwrap();
-        assert!(replay.path_grid.is_some());
-        assert!(replay.zone_grid.is_some());
+        assert!(replay.map.path_grid.is_some());
+        assert!(replay.map.zone_grid.is_some());
         // Scenario reload applies native Seed(0); compare both continuations
         // under that established load rule, not uninterrupted RNG preservation.
         *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
@@ -1218,7 +1235,12 @@ fn repair_receiver_failure_stops_runtime_before_consumption_or_frame_commit() {
         "the live cursor must stop before the following object"
     );
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(17, 15).overlay_id,
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(17, 15)
+            .overlay_id,
         Some(206),
         "already-published repair writes are not rolled back"
     );
@@ -1266,6 +1288,7 @@ fn hut_queries_pending_uninit_and_active_tube_exit_before_other_gates() {
         .unwrap()
     );
     let dummy = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -1275,8 +1298,8 @@ fn hut_queries_pending_uninit_and_active_tube_exit_before_other_gates() {
         serde_json::json!([dummy.coord.0, dummy.coord.1]),
         row["output"]["dummy"]
     );
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
-    *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
         33,
         33,
         terrain.cells().to_vec(),
@@ -1289,9 +1312,12 @@ fn hut_queries_pending_uninit_and_active_tube_exit_before_other_gates() {
         DriveCoord::cell(7, 8, 999),
     ));
     e.locomotor = None;
-    let coord =
-        foot_navigation_coordinate(&sim.substrate.entities, sim.resolved_terrain.as_ref(), id)
-            .unwrap();
+    let coord = foot_navigation_coordinate(
+        &sim.substrate.entities,
+        sim.map.resolved_terrain.as_ref(),
+        id,
+    )
+    .unwrap();
     assert_eq!(
         serde_json::json!([coord.x, coord.y, coord.z]),
         rows[11]["output"]["coordinates"][0]
@@ -1315,7 +1341,7 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
         assert_eq!(
             foot_navigation_coordinate(
                 &sim.substrate.entities,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 rocketeer
             )
             .unwrap(),
@@ -1335,7 +1361,7 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
             path_runtime.set_blocked_timer_for_test(crate::sim::timer::CdTimer::from_raw(-1, 31));
             path_runtime.set_path_blocked_for_test(true);
             path_runtime.set_retries_left_for_test(256);
-            let grid = path_grid_snapshot(&sim.path_grid);
+            let grid = path_grid_snapshot(&sim.map.path_grid);
             assert!(
                 (sim.apply_command_with_overlays(
                     crate::sim::command::CommandSender::Player(None),
@@ -1424,14 +1450,14 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
             .clone();
         let coordinate = foot_navigation_coordinate(
             &sim.substrate.entities,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             rocketeer,
         )
         .unwrap();
         // Map assets are deliberately skipped by the snapshot envelope.
         // Supply the same map-load grid and run the production restore owners
         // before resuming repair; this fixture has no wall contributions.
-        let map_terrain = sim.resolved_terrain.as_ref().unwrap().clone();
+        let map_terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
         let saved = GameSnapshot::save(&sim, 0, 0, "jumpjet", 0);
         let mut restored = GameSnapshot::load(&saved).unwrap().sim;
         retain_process_state_for_load(
@@ -1439,8 +1465,8 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             crate::sim::world::SnapshotProcessState::Live(&sim),
         );
         restored.restore_after_snapshot_load().unwrap();
@@ -1448,8 +1474,8 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
         rebuild_caches_after_load(
             &mut restored.interner,
             &restored.terrain_objects,
-            &mut restored.resolved_terrain,
-            &restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &restored.map.shared_cell_dummy,
             &mut restored.bridge_explosions,
             &mut restored.metallic_debris,
             &mut restored.terrain_speed_config,
@@ -1463,7 +1489,7 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
         assert_eq!(
             foot_navigation_coordinate(
                 &restored.substrate.entities,
-                restored.resolved_terrain.as_ref(),
+                restored.map.resolved_terrain.as_ref(),
                 rocketeer
             )
             .unwrap(),
@@ -1520,12 +1546,14 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
                     crate::sim::movement::locomotor::MovementLayer::Ground
                 ),
                 [(17, 14), (17, 15), (17, 16)].map(|(x, y)| world
+                    .map
                     .overlay_grid
                     .as_ref()
                     .unwrap()
                     .cell(x, y)
                     .overlay_id),
                 world
+                    .map
                     .resolved_terrain
                     .as_ref()
                     .unwrap()
@@ -1735,7 +1763,8 @@ fn failed_jumpjet_stop_stock_fatal_receiver_precedes_cache_retirement() {
         // it is not a claim that every stock map can strand a Rocketeer.
         for y in 0..33 {
             for x in 0..33 {
-                sim.resolved_terrain
+                sim.map
+                    .resolved_terrain
                     .as_mut()
                     .unwrap()
                     .cell_mut_for_test(x, y)
@@ -1764,10 +1793,10 @@ fn failed_jumpjet_stop_stock_fatal_receiver_precedes_cache_retirement() {
             &sim.terrain_objects,
             &mut sim.scenario_rng,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            &sim.path_grid,
-            &sim.resolved_terrain,
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             id,
             &rules

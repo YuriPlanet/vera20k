@@ -363,8 +363,8 @@ impl Simulation {
             &self.interner,
             &self.session,
             &self.team_script_vm,
-            self.zone_grid.as_ref(),
-            self.resolved_terrain.as_ref(),
+            self.map.zone_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
             probe,
             rules,
@@ -385,11 +385,11 @@ impl Simulation {
                 &mut self.sound_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 &self.ares_tunnels,
                 &self.trigger_runtime,
@@ -526,8 +526,8 @@ impl Simulation {
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
             id,
             rules,
@@ -555,8 +555,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 team_id,
                 rules,
             );
@@ -614,11 +614,12 @@ impl Simulation {
         if !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
             cell,
             self.playfield_bounds(),
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         ) {
             return Ok(false);
         }
         let terrain = self
+            .map
             .resolved_terrain
             .as_ref()
             .ok_or("Drive/Ship cell answer requires map cells")?;
@@ -645,8 +646,8 @@ impl Simulation {
             &self.house_alliances,
             &self.team_script_vm,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             id,
             native_cell,
@@ -665,7 +666,7 @@ impl Simulation {
                     &self.interner,
                     &self.house_alliances,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     (cell.0 as u16, cell.1 as u16),
                     id,
@@ -691,6 +692,7 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
         let terrain = self
+            .map
             .resolved_terrain
             .as_ref()
             .ok_or("Drive/Ship ally arm requires map cells")?;
@@ -753,7 +755,7 @@ impl Simulation {
         ) < rules.general.close_enough;
         if close
             && actor.seldom.radio_contacts.is_empty()
-            && track_stop_band(self.resolved_terrain.as_ref(), location, destination)
+            && track_stop_band(self.map.resolved_terrain.as_ref(), location, destination)
         {
             //4B2CDD..4B2D65: clear the head, then stop or take the waypoint.
             self.stop_or_take_next_waypoint(id, rules, frame_effects);
@@ -766,7 +768,7 @@ impl Simulation {
             &mut self.substrate.call_follow_ups,
             &self.interner,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
             (cell.0 as i16, cell.1 as i16),
             rules,
@@ -806,11 +808,11 @@ impl Simulation {
                 &mut self.sound_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 &self.ares_tunnels,
                 &self.trigger_runtime,
@@ -1041,11 +1043,11 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &self.ares_tunnels,
             &self.trigger_runtime,
@@ -1290,7 +1292,7 @@ impl Simulation {
         if actor
             .navigation
             .nav_com()
-            .is_some_and(|held| held.same_pointer(requested, self.resolved_terrain.as_ref()))
+            .is_some_and(|held| held.same_pointer(requested, self.map.resolved_terrain.as_ref()))
             && !actor.seldom.setter_force_reassign.raised
         {
             return true;
@@ -1380,8 +1382,8 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &mut self.expiry_listeners,
-            self.resolved_terrain.as_ref(),
-            self.smudge_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             rules,
             id,
@@ -1585,10 +1587,10 @@ impl Simulation {
             &self.terrain_objects,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            self.map.path_grid.as_deref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
             id,
             destination,
@@ -1621,7 +1623,7 @@ impl Simulation {
             let note = unit.note_names();
             unit.navigation.push_nav_queue_front(requested, note);
             let location =
-                super::ground_pose::object_location(unit, self.resolved_terrain.as_ref());
+                super::ground_pose::object_location(unit, self.map.resolved_terrain.as_ref());
             destination = Some(NavTargetRef::Cell {
                 rx: (location.x / 256) as u16,
                 ry: (location.y / 256) as u16,
@@ -1732,11 +1734,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.trigger_runtime,
                     id,
@@ -1753,7 +1755,7 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     &self.ares_tunnels,
                     self.session.binary_frame(),
                     id,
@@ -1768,7 +1770,7 @@ impl Simulation {
                 &mut self.substrate.entities,
                 &self.interner,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 id,
                 rules,
             );
@@ -1788,11 +1790,11 @@ impl Simulation {
                 &mut self.sound_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 &self.trigger_runtime,
                 id,
@@ -1824,11 +1826,11 @@ impl Simulation {
                 &mut self.sound_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 &self.trigger_runtime,
                 id,
@@ -1846,8 +1848,8 @@ impl Simulation {
             &self.terrain_objects,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            self.resolved_terrain.as_ref(),
+            self.map.zone_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             id,
             requested,
@@ -1867,7 +1869,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 &self.ares_tunnels,
                 self.session.binary_frame(),
                 id,
@@ -1901,10 +1903,10 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    self.map.path_grid.as_deref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_tunnels,
                     self.session.binary_frame(),
                     id,
@@ -1920,7 +1922,7 @@ impl Simulation {
                             &mut self.substrate.entities,
                             &self.interner,
                             &self.terrain_objects,
-                            self.resolved_terrain.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
                             id,
                             rules,
                         );
@@ -1940,11 +1942,11 @@ impl Simulation {
                             &mut self.sound_events,
                             &self.team_script_vm,
                             &self.houses,
-                            self.zone_grid.as_ref(),
-                            &self.path_grid,
-                            &self.resolved_terrain,
-                            &self.shared_cell_dummy,
-                            self.overlay_grid.as_ref(),
+                            self.map.zone_grid.as_ref(),
+                            &self.map.path_grid,
+                            &self.map.resolved_terrain,
+                            &self.map.shared_cell_dummy,
+                            self.map.overlay_grid.as_ref(),
                             &self.ares_firestorm,
                             &self.trigger_runtime,
                             id,
@@ -1963,7 +1965,7 @@ impl Simulation {
                 &mut self.substrate.entities,
                 &self.interner,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 id,
                 rules,
             );
@@ -1990,7 +1992,7 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.substrate.voxel_anims,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 Some((rules, &self.interner)),
             )
             .unwrap_or_else(|cause| panic!("Unit destination for {id}: {cause}"))
@@ -2000,7 +2002,7 @@ impl Simulation {
         } else if jumpjet {
             let actor = self.substrate.entities.get_mut(id).expect("same Jumpjet");
             if super::air_movement::fly_coordinate_admitted(actor)
-                && self.resolved_terrain.is_some()
+                && self.map.resolved_terrain.is_some()
             {
                 super::navcom::publish_nav_com(actor, requested);
                 let accepted = jumpjet_move_to(
@@ -2011,10 +2013,10 @@ impl Simulation {
                     &self.terrain_objects,
                     &mut self.scenario_rng,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    self.map.overlay_grid.as_ref(),
                     self.session.binary_frame(),
                     id,
                     coord.expect("captured destination +4C"),
@@ -2063,11 +2065,11 @@ impl Simulation {
                         &mut self.substrate,
                         &self.interner,
                         &mut self.lifecycle_test_events,
-                        &mut self.zone_grid,
-                        &mut self.path_grid,
-                        &self.structure_navigation_cells,
-                        &mut self.resolved_terrain,
-                        &mut self.overlay_grid,
+                        &mut self.map.zone_grid,
+                        &mut self.map.path_grid,
+                        &self.map.structure_navigation_cells,
+                        &mut self.map.resolved_terrain,
+                        &mut self.map.overlay_grid,
                         self.session.binary_frame(),
                         id,
                         coord,
@@ -2098,11 +2100,11 @@ impl Simulation {
                         &mut self.sound_events,
                         &self.team_script_vm,
                         &self.houses,
-                        self.zone_grid.as_ref(),
-                        &self.path_grid,
-                        &self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        self.overlay_grid.as_ref(),
+                        self.map.zone_grid.as_ref(),
+                        &self.map.path_grid,
+                        &self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        self.map.overlay_grid.as_ref(),
                         &self.ares_firestorm,
                         &self.ares_tunnels,
                         &self.trigger_runtime,
@@ -2560,11 +2562,11 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &self.ares_tunnels,
             &self.trigger_runtime,

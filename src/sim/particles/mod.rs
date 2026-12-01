@@ -1620,7 +1620,7 @@ mod tests {
             &mut sim.substrate,
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
         );
         assert_eq!(particle.lifetime_remaining(), 0);
@@ -1656,9 +1656,9 @@ mod tests {
                 &mut sim.projectiles,
                 &mut sim.waves,
                 &sim.effect_anims,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
-                sim.smudge_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+                sim.map.smudge_grid.as_ref(),
                 &mut sim.alpha_shapes,
                 rules.ps_type_id_by_name(name).unwrap(),
                 IVec3::new(0x880, 0x880, 0),
@@ -1703,7 +1703,7 @@ mod tests {
             &mut sim.substrate,
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
         );
         *sim.scenario_rng = crate::sim::rng::SimRng::with_next_draws_for_test(&[0, 0, 0x8000_0000]);
@@ -1741,8 +1741,8 @@ mod tests {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            sim.smudge_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             &rules,
         )

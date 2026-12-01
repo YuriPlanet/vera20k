@@ -279,6 +279,7 @@ fn retail_comet_terrain_child_keeps_construction_height_through_first_logic() {
     };
     scene
         .world
+        .map
         .resolved_terrain
         .as_mut()
         .unwrap()
@@ -290,6 +291,7 @@ fn retail_comet_terrain_child_keeps_construction_height_through_first_logic() {
     assert_eq!(tree_coord.z, 624, "native Terrain construction on level6");
     scene
         .world
+        .map
         .resolved_terrain
         .as_mut()
         .unwrap()
@@ -311,8 +313,8 @@ fn retail_comet_terrain_child_keeps_construction_height_through_first_logic() {
             &scene.world.substrate.entities,
             &scene.world.interner,
             &scene.world.terrain_objects,
-            scene.world.resolved_terrain.as_ref(),
-            &scene.world.shared_cell_dummy,
+            scene.world.map.resolved_terrain.as_ref(),
+            &scene.world.map.shared_cell_dummy,
             &scene.rules,
             ProjectileTarget::Terrain(tree_id)
         ),
@@ -599,6 +601,7 @@ fn terrain_bullet_expiry_matches_original_live_observer() {
         *scene.world.scenario_rng = crate::sim::rng::SimRng::new(1);
         scene
             .world
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -638,8 +641,8 @@ fn terrain_bullet_expiry_matches_original_live_observer() {
             &scene.world.substrate.entities,
             &scene.world.interner,
             &scene.world.terrain_objects,
-            scene.world.resolved_terrain.as_ref(),
-            &scene.world.shared_cell_dummy,
+            scene.world.map.resolved_terrain.as_ref(),
+            &scene.world.map.shared_cell_dummy,
             &scene.rules,
             1,
             scene.source,
@@ -910,6 +913,7 @@ fn spawn_shrapnel_matches_the_original(ares_way: bool) {
         for y in 0..32 {
             for x in 0..32 {
                 world
+                    .map
                     .resolved_terrain
                     .as_mut()
                     .unwrap()
@@ -925,6 +929,7 @@ fn spawn_shrapnel_matches_the_original(ares_way: bool) {
             .flat_map(|y| (6..25).map(move |x| (x, y)))
             .collect();
         world
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -1005,6 +1010,7 @@ fn spawn_shrapnel_matches_the_original(ares_way: bool) {
                 );
                 if row["input"]["lower_tree_ground"] == true {
                     world
+                        .map
                         .resolved_terrain
                         .as_mut()
                         .unwrap()
@@ -1312,24 +1318,24 @@ fn building_bounce_places_child_at_get_coords_and_beam_at_target_offset() {
     let Some(mut scene) = PrismScene::new(false, false) else {
         return;
     };
-    let terrain = scene.world.resolved_terrain.take();
+    let terrain = scene.world.map.resolved_terrain.take();
     let yard = scene
         .world
         .spawn_object("GAYARD", "Russians", 18, 15, 0, &scene.rules)
         .unwrap();
-    *scene.world.resolved_terrain = terrain;
+    *scene.world.map.resolved_terrain = terrain;
     let target = scene.world.substrate.entities.get(yard).unwrap();
     let center = crate::sim::movement::ground_pose::object_get_coords(
         target,
-        scene.world.resolved_terrain.as_ref(),
+        scene.world.map.resolved_terrain.as_ref(),
     );
     let center = crate::sim::projectile::ProjectileCoord::new(center.x, center.y, center.z);
     let endpoint = super::fire_coord::effect_target_coordinate(
         &scene.world.substrate.entities,
         &scene.world.interner,
         &scene.world.terrain_objects,
-        scene.world.resolved_terrain.as_ref(),
-        &scene.world.shared_cell_dummy,
+        scene.world.map.resolved_terrain.as_ref(),
+        &scene.world.map.shared_cell_dummy,
         &scene.rules,
         ProjectileTarget::Entity(yard),
     )

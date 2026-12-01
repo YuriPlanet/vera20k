@@ -533,7 +533,34 @@ pub(super) fn process(
     if rules.ares_form()
         && let Some(storm) = ares::current(&sim.interner, &sim.lightning_storm, rules)
     {
-        ares::process(sim, rules, storm);
+        ares::process(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &mut sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &mut sim.lightning_storm,
+            &sim.psychic_dominator,
+            &mut sim.alpha_shapes,
+            rules,
+            storm,
+        );
         return bridge_changed;
     }
 
@@ -561,10 +588,10 @@ pub(super) fn process(
                 &mut sim.sound_events,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
                 &mut sim.dirty_cells,
                 &mut sim.lightning_storm,
                 &mut sim.alpha_shapes,
@@ -589,10 +616,10 @@ pub(super) fn process(
                 &mut sim.sound_events,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
                 &mut sim.dirty_cells,
                 &mut sim.lightning_storm,
                 &mut sim.alpha_shapes,
@@ -617,7 +644,7 @@ pub(super) fn process(
                 &mut sim.sound_events,
                 &mut sim.lighting_sources,
                 &mut sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.power_states,
                 &mut sim.lightning_storm,
                 &sim.psychic_dominator,
@@ -653,7 +680,7 @@ fn process_lists(
             &sim.substrate.entities,
             &sim.substrate.anims,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             rules,
             anim,
         ) {
@@ -695,7 +722,7 @@ fn process_lists(
                 &sim.substrate.entities,
                 &sim.substrate.anims,
                 &sim.interner,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 rules,
                 anim,
             )
@@ -1026,7 +1053,7 @@ pub(super) fn ground_strike(
     }
     let general = &rules.general;
     let (target, centre) = {
-        let terrain = sim.resolved_terrain.as_ref();
+        let terrain = sim.map.resolved_terrain.as_ref();
         let cell = get_cellclass_fallback_leptons(terrain, x, y);
         let target = StormCell::of(&cell);
         let centre = match &cell {
@@ -1057,10 +1084,10 @@ pub(super) fn ground_strike(
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             rules,
@@ -1070,7 +1097,7 @@ pub(super) fn ground_strike(
     }
 
     let ground = target.level.wrapping_mul(GROUND_LEVEL_HEIGHT_LEPTONS);
-    let strike = target.centre(target.surface_z(sim.resolved_terrain.as_ref(), ground));
+    let strike = target.centre(target.surface_z(sim.map.resolved_terrain.as_ref(), ground));
     let sounds = &general.lightning_sounds;
     if !sounds.is_empty() {
         let pick = sim.superweapon_rng().next_u32() % sounds.len() as u32;
@@ -1095,15 +1122,15 @@ pub(super) fn ground_strike(
     let warhead = rules.warhead(&general.lightning_warhead);
     if let Some(warhead) = warhead {
         let land = crate::sim::combat::detonation_anim::land_at(
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             coordinate,
         );
         if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
             &mut sim.interner,
             &mut sim.scenario_rng,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             &sim.lightning_storm,
             rules,
             warhead,
@@ -1129,10 +1156,10 @@ pub(super) fn ground_strike(
                 &mut sim.waves,
                 &mut sim.houses,
                 &sim.effect_anims,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
                 &mut sim.dirty_cells,
                 &mut sim.alpha_shapes,
                 rules,
@@ -1144,8 +1171,8 @@ pub(super) fn ground_strike(
     let before = StrikeCell::read(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         &target,
         coordinate,
     );
@@ -1181,12 +1208,12 @@ pub(super) fn ground_strike(
         );
     }
     let after = {
-        let cell = get_cellclass_fallback_leptons(sim.resolved_terrain.as_ref(), x, y);
+        let cell = get_cellclass_fallback_leptons(sim.map.resolved_terrain.as_ref(), x, y);
         StrikeCell::read(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             &StormCell::of(&cell),
             coordinate,
         )
@@ -1221,10 +1248,10 @@ pub(super) fn ground_strike(
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             rules,

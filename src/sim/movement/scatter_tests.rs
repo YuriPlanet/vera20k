@@ -556,10 +556,10 @@ fn unit_null_arm_moves_hover_and_jumpjet_units() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         sim.session.binary_frame(),
         hover,
         &rules,
@@ -594,10 +594,10 @@ fn unit_null_arm_moves_hover_and_jumpjet_units() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         sim.session.binary_frame(),
         jumpjet,
         &rules,
@@ -677,7 +677,7 @@ fn unit_null_arm_matches_original_execution() {
         };
         let nav = foot_navigation_coordinate(
             &sim.substrate.entities,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             unit,
         )
         .unwrap();
@@ -693,10 +693,10 @@ fn unit_null_arm_matches_original_execution() {
             &sim.substrate.entities,
             &sim.interner,
             &sim.terrain_objects,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             unit,
             &rules,
@@ -899,6 +899,7 @@ fn unit_source_arm_matches_original_execution() {
         for cell in input["cells"].as_array().into_iter().flatten() {
             let at = |i: usize| cell[i].as_u64().unwrap();
             let out = sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .unwrap()
@@ -1050,7 +1051,7 @@ fn an_idle_tank_behind_a_cliff_scatters_every_sixty_four_frames() {
         foot_idle_scatter(
             &sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             tank,
         );
@@ -1064,7 +1065,8 @@ fn an_idle_tank_behind_a_cliff_scatters_every_sixty_four_frames() {
     };
     assert_eq!(idle_scatter(&mut sim, 127), None, "no cliff");
 
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(11, 11)
@@ -1095,10 +1097,10 @@ fn an_idle_tank_behind_a_cliff_scatters_every_sixty_four_frames() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         sim.session.binary_frame(),
         tank,
         &rules,

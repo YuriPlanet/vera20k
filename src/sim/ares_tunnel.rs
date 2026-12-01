@@ -247,7 +247,7 @@ impl Simulation {
             &self.houses,
             &self.ares_tunnels,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             &mut self.lifecycle_test_events,
             foot,
@@ -306,7 +306,7 @@ impl Simulation {
                 .map(|name| rules.sound_name(name))?;
             let coords = crate::sim::movement::ground_pose::object_get_coords(
                 entity,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
             );
             Some((sound, coords))
         });

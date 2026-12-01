@@ -121,7 +121,7 @@ fn terminal_horizontal_gate_uses_installed_owner_and_retires_with_class() {
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             1,
             TrackFamily::Drive,
             crate::rules::ruleset::RuleSet::empty_for_test()
@@ -140,7 +140,7 @@ fn terminal_horizontal_gate_uses_installed_owner_and_retires_with_class() {
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             1,
             TrackFamily::Drive,
             crate::rules::ruleset::RuleSet::empty_for_test()
@@ -157,7 +157,7 @@ fn terminal_horizontal_gate_uses_installed_owner_and_retires_with_class() {
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             1,
             TrackFamily::Drive,
             crate::rules::ruleset::RuleSet::empty_for_test()
@@ -176,7 +176,7 @@ fn terminal_horizontal_gate_uses_installed_owner_and_retires_with_class() {
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             1,
             TrackFamily::Drive,
             crate::rules::ruleset::RuleSet::empty_for_test()
@@ -688,10 +688,10 @@ fn accepted_chain_preserves_call_budget_and_reloads_callback_queue_once() {
                 })
                 .collect(),
         );
-        *sim.path_grid = Some(std::sync::Arc::new(
+        *sim.map.path_grid = Some(std::sync::Arc::new(
             crate::sim::pathfinding::PathGrid::from_resolved_terrain(&terrain),
         ));
-        *sim.resolved_terrain = Some(terrain);
+        *sim.map.resolved_terrain = Some(terrain);
         // Supplied Passive=true exercises the admitted native arm; this is
         // not an assertion that stock MTNK can accept an in-call chain.
         let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
@@ -799,8 +799,8 @@ fn apply_one_marks_handoff_and_full_head_without_foot_enable() {
         );
         crate::sim::world::Simulation::track_apply_occupation(
             &mut sim.substrate,
-            &sim.path_grid,
-            &sim.resolved_terrain,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
             1,
             family,
             true,
@@ -917,7 +917,8 @@ fn drive_stops_on_the_deck_over_a_depressed_side_lane() {
     assert!(tank.on_bridge());
     assert_eq!(position_world_coord(&tank.position).z, 936);
     assert_eq!(
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .cell(10, 9)
@@ -947,7 +948,7 @@ fn a_terminal_point_over_a_dip_stores_the_decks_level() {
         BridgeStampFamily::Nesw,
     );
     assert_eq!(terrain.corrected_high_bridge_deck_level((10, 9)), Some(9));
-    *sim.path_grid = Some(std::sync::Arc::new(
+    *sim.map.path_grid = Some(std::sync::Arc::new(
         crate::sim::pathfinding::PathGrid::from_resolved_terrain(&terrain),
     ));
     sim.install_resolved_terrain_for_new_map(terrain);
@@ -975,8 +976,8 @@ fn a_terminal_point_over_a_dip_stores_the_decks_level() {
 #[test]
 fn bridge_placement_retains_selected_cell_but_reads_fresh_world_attributes() {
     let (mut sim, _, _) = fixture(TrackFamily::Drive, 0);
-    if sim.path_grid.is_none() {
-        *sim.path_grid = Some(std::sync::Arc::new(crate::sim::pathfinding::PathGrid::new(
+    if sim.map.path_grid.is_none() {
+        *sim.map.path_grid = Some(std::sync::Arc::new(crate::sim::pathfinding::PathGrid::new(
             32, 32,
         )));
     }
@@ -994,7 +995,7 @@ fn bridge_placement_retains_selected_cell_but_reads_fresh_world_attributes() {
                 let mut grid = crate::sim::pathfinding::PathGrid::new(32, 32);
                 grid.set_cell_for_test(10, 10, 4, false, false);
                 grid.set_cell_for_test(10, 9, 0, true, false);
-                *sim.path_grid = Some(std::sync::Arc::new(grid));
+                *sim.map.path_grid = Some(std::sync::Arc::new(grid));
                 sim.substrate
                     .entities
                     .get_mut(id)
@@ -1026,8 +1027,8 @@ fn ordinary_foot_limbo_releases_live_head_and_handoff_for_both_families() {
         assert!(loco.store_track_progress(family, state));
         crate::sim::world::Simulation::track_apply_occupation(
             &mut sim.substrate,
-            &sim.path_grid,
-            &sim.resolved_terrain,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
             1,
             family,
             true,
@@ -1107,8 +1108,8 @@ fn repeated_foot_limbo_does_not_clear_a_new_raw_head_claim() {
         let supplied = head(sim.substrate.entities.get(1).unwrap(), family);
         crate::sim::world::Simulation::track_apply_occupation(
             &mut sim.substrate,
-            &sim.path_grid,
-            &sim.resolved_terrain,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
             1,
             family,
             true,
@@ -1126,8 +1127,8 @@ fn repeated_foot_limbo_does_not_clear_a_new_raw_head_claim() {
         // raw bit another mover has since written at that old head.
         crate::sim::world::Simulation::track_raw_mark_at(
             &mut sim.substrate,
-            &sim.path_grid,
-            &sim.resolved_terrain,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
             1,
             supplied,
             true,
@@ -1805,10 +1806,10 @@ fn per_cell_factory_clearance_sends_a_computer_unit_to_its_post() {
         &twin.terrain_objects,
         &mut twin.scenario_rng,
         &twin.houses,
-        twin.zone_grid.as_ref(),
-        twin.path_grid.as_deref(),
-        twin.resolved_terrain.as_ref(),
-        twin.overlay_grid.as_ref(),
+        twin.map.zone_grid.as_ref(),
+        twin.map.path_grid.as_deref(),
+        twin.map.resolved_terrain.as_ref(),
+        twin.map.overlay_grid.as_ref(),
         twin.session.binary_frame(),
         owner,
         1,
@@ -2141,7 +2142,8 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
             Some(TargetKind::Cell(rx, ry)) => json!([rx, ry]),
             Some(TargetKind::Entity(id)) => name(Some(id)),
         };
-        let at = super::super::ground_pose::object_get_coords(unit, sim.resolved_terrain.as_ref());
+        let at =
+            super::super::ground_pose::object_get_coords(unit, sim.map.resolved_terrain.as_ref());
         let destination = unit
             .locomotor
             .as_ref()
@@ -2283,7 +2285,7 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
         sim.session.set_map_width_for_test(16);
         sim.session.set_map_height_for_test(16);
         let terrain = test_flat_ground_grid(32);
-        *sim.path_grid = Some(Arc::new(PathGrid::from_resolved_terrain(&terrain)));
+        *sim.map.path_grid = Some(Arc::new(PathGrid::from_resolved_terrain(&terrain)));
         sim.install_resolved_terrain_for_new_map(terrain);
         let owner = sim.intern("Russians");
         sim.houses
@@ -2452,8 +2454,10 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
             "{context}: admitted live Unit"
         );
         let building = sim.substrate.entities.get(depot).unwrap();
-        let center =
-            super::super::ground_pose::object_get_coords(building, sim.resolved_terrain.as_ref());
+        let center = super::super::ground_pose::object_get_coords(
+            building,
+            sim.map.resolved_terrain.as_ref(),
+        );
         assert_eq!(
             json!([center.x, center.y, center.z]),
             row["center_coordinate"],
@@ -2467,7 +2471,7 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
                 &sim.substrate.entities,
                 depot,
                 Some(tank),
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &rules,
                 &sim.interner,
             )
@@ -3372,7 +3376,7 @@ fn paid_drive_crossing_sets_wall_tilt_after_mark_put_before_per_cell() {
                 }
             }
         }
-        *sim.overlay_grid = Some(grid);
+        *sim.map.overlay_grid = Some(grid);
         let entity = sim.substrate.entities.get_mut(1).unwrap();
         let loco = entity.locomotor.as_mut().unwrap();
         assert!(loco.store_drive_straight(straight));
@@ -3409,7 +3413,8 @@ fn paid_drive_crossing_sets_wall_tilt_after_mark_put_before_per_cell() {
                     );
                     if remove_at_mark {
                         let entity = sim.substrate.entities.get(id).unwrap();
-                        sim.overlay_grid
+                        sim.map
+                            .overlay_grid
                             .as_mut()
                             .unwrap()
                             .clear_overlay(entity.position.rx(), entity.position.ry());
@@ -3480,7 +3485,7 @@ fn drive_crush_fixture(
             }
         }
     }
-    *sim.overlay_grid = Some(overlays);
+    *sim.map.overlay_grid = Some(overlays);
     let actor = sim.substrate.entities.get_mut(1).unwrap();
     actor.health = crate::sim::combat::Health::new(300);
     actor
@@ -3625,8 +3630,8 @@ fn crusher_all_paid_crossing_caps_the_next_track_speed_prefix() {
                 rules.object("MTNK"),
                 &rules,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.path_grid.as_deref(),
             );
         };
         advance_speed(&mut sim);
@@ -3652,7 +3657,8 @@ fn crusher_all_paid_crossing_caps_the_next_track_speed_prefix() {
         .unwrap();
         assert_crush_history_state(sim.substrate.entities.get(1).unwrap(), &row["per_cell"]);
         assert_eq!(
-            sim.overlay_grid
+            sim.map
+                .overlay_grid
                 .as_ref()
                 .unwrap()
                 .cell(at.0, at.1)
@@ -3670,8 +3676,8 @@ fn crusher_all_paid_crossing_caps_the_next_track_speed_prefix() {
             sim.substrate.entities.get_mut(1).unwrap(),
             300,
             &rules,
-            sim.resolved_terrain.as_ref().unwrap(),
-            sim.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref().unwrap(),
+            sim.map.path_grid.as_deref(),
             &crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
             (20, 10),
             false,
@@ -3767,8 +3773,8 @@ fn retail_battle_fortress_preserves_nonaccelerating_speed_during_crush() {
         Some(object),
         &rules,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.path_grid.as_deref(),
     );
     assert_eq!(actor.foot_speed.applied_fraction(), SIM_ONE);
 }
@@ -3992,11 +3998,11 @@ fn train_stop_reaches_the_linked_car_only_with_a_committed_head() {
             &mut sim.sound_events,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            &sim.path_grid,
-            &sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             &sim.trigger_runtime,
             1,
@@ -4085,7 +4091,7 @@ fn drive_arrival_commences_the_infantrys_queued_mission() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         1,
         &rules

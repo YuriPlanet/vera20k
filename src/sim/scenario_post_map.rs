@@ -181,8 +181,8 @@ impl Simulation {
                 &mut self.house_alliances,
                 &mut self.houses,
                 &mut self.reveal_viewers,
-                &self.path_grid,
-                &self.resolved_terrain,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
                 &mut self.dirty_cells,
                 &mut self.power_states,
                 &self.trigger_runtime,
@@ -204,8 +204,8 @@ impl Simulation {
                     &mut self.house_alliances,
                     &mut self.houses,
                     &mut self.reveal_viewers,
-                    &self.path_grid,
-                    &self.resolved_terrain,
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
                     &mut self.dirty_cells,
                     &mut self.power_states,
                     &self.trigger_runtime,
@@ -224,7 +224,7 @@ impl Simulation {
         // base query is PlayerPtr's, so a network game stamps no shared Dummy.
         let player_view = if uses_launch_houses {
             let network = self.session.execution_topology().is_lockstep();
-            let cells = self.resolved_terrain.as_ref().map(|terrain| {
+            let cells = self.map.resolved_terrain.as_ref().map(|terrain| {
                 crate::map::resolved_terrain::NativeCellQuery::for_local_input(terrain, network)
             });
             opening_view_on_player_technos(
@@ -307,8 +307,8 @@ impl Simulation {
             &self.house_alliances,
             &mut self.houses,
             &self.reveal_viewers,
-            &self.path_grid,
-            &self.resolved_terrain,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -319,15 +319,17 @@ impl Simulation {
         // Original684C30 performs586BF0 after the zone rebuilds and before its
         // particle/twinkle tail. This command is fresh-load-only: restore writes
         // saved real flags, and ordinary navigation rebuilds never rerun it.
-        if let (Some(terrain), Some(bridges)) =
-            (self.resolved_terrain.as_mut(), self.bridge_state.as_ref())
-        {
+        if let (Some(terrain), Some(bridges)) = (
+            self.map.resolved_terrain.as_mut(),
+            self.map.bridge_state.as_ref(),
+        ) {
             crate::sim::bridge_state::gap_restamp::restamp_inactive_high_records(
                 terrain,
                 bridges.endpoint_records(),
                 |_, index, flags| {
                     if let Some(index) = index {
-                        self.real_cell_bridge_flags_0x1180
+                        self.map
+                            .real_cell_bridge_flags_0x1180
                             .set_allocated_cell(index, flags);
                     }
                 },
@@ -1179,7 +1181,7 @@ mod tests {
         let mut sim = Simulation::with_seed(seed);
         sim.session.set_map_width_for_test(MAP_SIZE);
         sim.session.set_map_height_for_test(MAP_SIZE);
-        *sim.resolved_terrain = Some(flat_terrain());
+        *sim.map.resolved_terrain = Some(flat_terrain());
         let mut overlay_grid = OverlayGrid::new(MAP_SIZE, MAP_SIZE);
         // The (8,8) fixed-grid diamond admits only x+y > 8 here; the cells are
         // deliberately listed out of native order.
@@ -1189,7 +1191,7 @@ mod tests {
         }
         // Outside the native diamond: never visited, never rolled.
         overlay_grid.place_overlay(1, 1, 0, 3);
-        *sim.overlay_grid = Some(overlay_grid);
+        *sim.map.overlay_grid = Some(overlay_grid);
         *sim.native_unique_ids =
             Some(build_noncampaign_fresh_id_prefix(0, 0, 0, 0, 0, 0, 1, 1).into_cursor());
         let native_before = sim

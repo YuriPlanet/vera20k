@@ -56,7 +56,7 @@ pub(super) fn scene(rules: &RuleSet, water: bool) -> (Simulation, Arc<PathGrid>)
     }
     intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
-    let grid = path_grid_snapshot(&sim.path_grid).expect("arena path grid");
+    let grid = path_grid_snapshot(&sim.map.path_grid).expect("arena path grid");
     (sim, grid)
 }
 
@@ -136,7 +136,7 @@ pub(super) fn fire(
 fn location(sim: &Simulation, id: u64) -> crate::sim::components::DriveCoord {
     crate::sim::movement::ground_pose::object_location(
         sim.entities().get(id).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     )
 }
 
@@ -306,10 +306,10 @@ fn ares_emp_falling_paratrooper_lands_offline() {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             &rules,
@@ -501,7 +501,7 @@ fn ares_emp_downs_a_v3_rocket_on_its_launcher() {
     assert!(
         crate::sim::movement::air_movement::current_fly_height(
             rocket_entity,
-            sim.resolved_terrain.as_ref()
+            sim.map.resolved_terrain.as_ref()
         ) > 0
     );
     order(

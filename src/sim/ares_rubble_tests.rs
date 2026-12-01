@@ -88,11 +88,11 @@ fn arrive(sim: &mut Simulation, rules: &RuleSet, building: u64, selected: bool) 
         &sim.fog,
         &mut sim.lifecycle_test_events,
         &mut sim.houses,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.overlay_grid,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.overlay_grid,
         &mut sim.power_states,
         &sim.trigger_runtime,
         engineer,
@@ -343,7 +343,7 @@ fn an_is_passable_building_does_not_block_entry() {
         .spawn_object("ENGI", "Americans", 12, 12, 0, &rules)
         .unwrap();
     let entry = |sim: &Simulation, cell: (i16, i16)| {
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
         foot_can_enter(
             sim.playfield_bounds(),
@@ -359,8 +359,8 @@ fn an_is_passable_building_does_not_block_entry() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             engineer,
             cells.lookup(cell),

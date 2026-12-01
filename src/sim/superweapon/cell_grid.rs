@@ -158,13 +158,25 @@ mod tests {
                 vec![crate::map::resolved_terrain::test_flat_cell(0, 0)],
             ),
         );
-        assert!(!cell_has_bridge_flag(sim.resolved_terrain.as_ref(), 5, 5));
+        assert!(!cell_has_bridge_flag(
+            sim.map.resolved_terrain.as_ref(),
+            5,
+            5
+        ));
         crate::sim::world::effective_shared_cell_dummy(
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
         )
         .test_set_retained_bridge_flags(crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL);
-        assert!(cell_has_bridge_flag(sim.resolved_terrain.as_ref(), 5, 5));
-        assert!(!cell_has_bridge_flag(sim.resolved_terrain.as_ref(), 0, 0));
+        assert!(cell_has_bridge_flag(
+            sim.map.resolved_terrain.as_ref(),
+            5,
+            5
+        ));
+        assert!(!cell_has_bridge_flag(
+            sim.map.resolved_terrain.as_ref(),
+            0,
+            0
+        ));
     }
 }

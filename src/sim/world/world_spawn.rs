@@ -552,7 +552,7 @@ impl Simulation {
                 // Use the live span elevation for a corrected Cell. HIGH still
                 // admits the reader-owned pose independently of bridge flags.
                 let unit_high = map_ent.category == EntityCategory::Unit && map_ent.high;
-                let authored_terrain = resolved_terrain.or(sim.resolved_terrain.as_ref());
+                let authored_terrain = resolved_terrain.or(sim.map.resolved_terrain.as_ref());
                 let corrected_deck = if map_ent.high
                     && matches!(map_ent.category, EntityCategory::Unit | EntityCategory::Infantry)
                 {
@@ -595,7 +595,7 @@ impl Simulation {
                 }
                 let z: u8 = bridge_spawn.unwrap_or_else(|| {
                     resolved_terrain
-                        .or(sim.resolved_terrain.as_ref())
+                        .or(sim.map.resolved_terrain.as_ref())
                         .and_then(|terrain| terrain.cell(map_ent.cell_x, map_ent.cell_y))
                         .map_or(0, |cell| cell.level)
                 });
@@ -674,7 +674,7 @@ impl Simulation {
                     if unit_high {
                         requested.z = i32::from(z as i8)
                             .wrapping_mul(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS);
-                        if let Some(terrain) = resolved_terrain.or(sim.resolved_terrain.as_ref()) {
+                        if let Some(terrain) = resolved_terrain.or(sim.map.resolved_terrain.as_ref()) {
                             match crate::sim::movement::ground_pose::query_surface_z(
                                 &crate::map::resolved_terrain::NativeCellQuery::canonical(terrain),
                                 requested,
@@ -718,7 +718,7 @@ impl Simulation {
                 if map_ent.category == EntityCategory::Infantry
                     && bridge_spawn.is_some()
                     && corrected_deck.is_some()
-                    && let Some(terrain) = resolved_terrain.or(sim.resolved_terrain.as_ref())
+                    && let Some(terrain) = resolved_terrain.or(sim.map.resolved_terrain.as_ref())
                 {
                     // Infantry51E018 compares the incoming raw Z with ground.
                     // Present the deck Z so that placement retains the authored spot.
@@ -772,7 +772,7 @@ impl Simulation {
                     // Unlimbo already ran (0x00440D61 / 0x00440E76) passed
                     // Is_Operational.
                 }
-                commit_map_placement_mission(&mut sim.substrate, &sim.interner, &sim.houses, sim.resolved_terrain.as_ref(), sim.session.binary_frame(), stable_id, map_ent.mission, rules);
+                commit_map_placement_mission(&mut sim.substrate, &sim.interner, &sim.houses, sim.map.resolved_terrain.as_ref(), sim.session.binary_frame(), stable_id, map_ent.mission, rules);
                 // ReadINI44FC1B..44FD23: the factory callback is inside
                 // an admitted transition, not unconditional after Unlimbo.
                 if map_ent.category == EntityCategory::Structure {
@@ -785,7 +785,7 @@ impl Simulation {
                         .get(stable_id)
                         .and_then(|entity| entity.building.building_light.light())
                     {
-                        set_spotlight_behavior(&sim.substrate.occupancy, &sim.substrate.entities, &mut sim.substrate.spotlights, &sim.interner, &sim.house_alliances, sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy,
+                        set_spotlight_behavior(&sim.substrate.occupancy, &sim.substrate.entities, &mut sim.substrate.spotlights, &sim.interner, &sim.house_alliances, sim.map.resolved_terrain.as_ref(), &sim.map.shared_cell_dummy,
                             light,
                             map_ent.structure_columns.light_behaviour,
                         );
@@ -976,7 +976,7 @@ impl Simulation {
         // Building4405A5 always asks its class receiver. The ordinary upgrade
         // arm does not use that answer to reject, but the lookup must retain
         // its native shared-cell query order before4408C8 selects the host.
-        if let Some(terrain) = self.resolved_terrain.as_ref() {
+        if let Some(terrain) = self.map.resolved_terrain.as_ref() {
             let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
             let _ = super::object_entry::classify_object(
                 self.playfield_bounds(),
@@ -992,8 +992,8 @@ impl Simulation {
                 &self.house_alliances,
                 &self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 rules,
                 crate::sim::occupancy::CellObjectMember::Entity(temporary),
@@ -1001,7 +1001,7 @@ impl Simulation {
                 crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
             );
         }
-        let host = Self::map_coord_cell(&self.resolved_terrain, x, y).and_then(|cell| {
+        let host = Self::map_coord_cell(&self.map.resolved_terrain, x, y).and_then(|cell| {
             building_upgrade_host_at(
                 &self.substrate.occupancy,
                 &self.substrate.entities,
@@ -1166,7 +1166,7 @@ impl Simulation {
             *self.object_placement_scope_depth,
             *self.buildup_bypass,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             stable_id,
             initial,
@@ -1242,7 +1242,7 @@ impl Simulation {
         facing: u8,
         rules: &RuleSet,
     ) -> Option<u64> {
-        let z: u8 = terrain_cell_level(self.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
+        let z: u8 = terrain_cell_level(self.map.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
         self.spawn_object_at_height(type_id, owner, rx, ry, facing, z, rules)
     }
 
@@ -1257,7 +1257,7 @@ impl Simulation {
         facing: u8,
         rules: &RuleSet,
     ) -> Option<u64> {
-        let z = terrain_cell_level(self.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
+        let z = terrain_cell_level(self.map.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
         self.spawn_object_at_height_with_overlay_context(
             type_id,
             owner,
@@ -1282,7 +1282,7 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
     ) -> Option<u64> {
-        let z = terrain_cell_level(self.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
+        let z = terrain_cell_level(self.map.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
         self.spawn_object_at_height_with_overlay_registry(
             type_id,
             owner,
@@ -1848,9 +1848,9 @@ impl Simulation {
             &self.house_alliances,
             &self.team_script_vm,
             &self.houses,
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.path_grid.as_deref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             stable_id,
             requested_position,
@@ -1935,22 +1935,23 @@ impl Simulation {
         let mut context = super::lifecycle::UninitContext::new(rules).with_effects(frame_effects);
         let mut displaced = Vec::new();
         for (dx, dy) in foundation {
-            let terrain = self.resolved_terrain.as_ref()?;
+            let terrain = self.map.resolved_terrain.as_ref()?;
             let cell = terrain
                 .native_cell_identity((origin.0.wrapping_add(dx), origin.1.wrapping_add(dy)));
             let at = terrain.native_cell_coord(cell);
             match cell {
                 NativeCellIdentity::Real(_) => {
-                    if let (Some(grid), Some(terrain)) =
-                        (self.overlay_grid.as_mut(), self.resolved_terrain.as_mut())
-                    {
+                    if let (Some(grid), Some(terrain)) = (
+                        self.map.overlay_grid.as_mut(),
+                        self.map.resolved_terrain.as_mut(),
+                    ) {
                         grid.clear_building_placement_fields(terrain, at.0 as u16, at.1 as u16);
                     }
                 }
                 NativeCellIdentity::Dummy => {
                     // No stored Dummy rubble/object list exists in the current
                     // map model; allocated retail foundation cells take Real.
-                    let dummy = self.resolved_terrain.as_ref()?.shared_cell_dummy();
+                    let dummy = self.map.resolved_terrain.as_ref()?.shared_cell_dummy();
                     if dummy.overlay_identity_state().0 != -1 {
                         dummy.write_overlay_identity_state(-1, 0);
                     }
@@ -2017,7 +2018,7 @@ impl Simulation {
             crate::util::lepton::lepton_to_cell_packed(coord.x),
             crate::util::lepton::lepton_to_cell_packed(coord.y),
         );
-        let cell = self.resolved_terrain.as_ref()?.native_cell_identity(at);
+        let cell = self.map.resolved_terrain.as_ref()?.native_cell_identity(at);
         let mut context = super::lifecycle::UninitContext::new(rules).with_effects(frame_effects);
         let mut displaced = Vec::new();
         if !self.clear_mobile_placement_cell(cell, &mut displaced, context.reborrow()) {
@@ -2067,7 +2068,7 @@ impl Simulation {
         use crate::map::cell_index::NativeCellIdentity;
         use crate::sim::movement::locomotor::MovementLayer;
         use crate::sim::occupancy::CellObjectMember;
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
+        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return false;
         };
         let at = terrain.native_cell_coord(cell);
@@ -2142,10 +2143,10 @@ impl Simulation {
                     &self.substrate.raw_cell_occupation,
                     &self.substrate.entities,
                     &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    self.map.path_grid.as_deref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     self.session.binary_frame(),
                     (
                         i32::from(crate::util::lepton::lepton_to_cell_packed(location.x)),
@@ -2167,7 +2168,7 @@ impl Simulation {
                 // Original FNPC's failed output is Cell::Empty, and this
                 // caller still performs its Map lookup and Unlimbo.
                 .unwrap_or((0, 0));
-                self.resolved_terrain.as_ref().and_then(|terrain| {
+                self.map.resolved_terrain.as_ref().and_then(|terrain| {
                     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
                     crate::sim::cell_kernel::native_cell_own_coords(
                         cells.lookup((at.0 as i16, at.1 as i16)),
@@ -2222,8 +2223,8 @@ impl Simulation {
             &self.interner,
             *self.object_placement_scope_depth,
             &mut self.scenario_rng,
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
+            self.map.path_grid.as_deref(),
+            self.map.resolved_terrain.as_ref(),
             position,
             rules,
         )
@@ -2532,9 +2533,9 @@ impl Simulation {
             &self.house_alliances,
             &self.team_script_vm,
             &self.houses,
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.path_grid.as_deref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             stable_id,
             position,
@@ -3045,7 +3046,7 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             stable_id,
             rules,
@@ -3098,7 +3099,7 @@ impl Simulation {
                             sound,
                             crate::sim::movement::ground_pose::object_location(
                                 entity,
-                                self.resolved_terrain.as_ref(),
+                                self.map.resolved_terrain.as_ref(),
                             ),
                         )
                     }),
@@ -3134,11 +3135,11 @@ impl Simulation {
             &mut self.substrate,
             &self.interner,
             &mut self.lifecycle_test_events,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
             stable_id,
             rules,
             registry,
@@ -3146,8 +3147,8 @@ impl Simulation {
         locomotor_mark_all_occupation_bits(
             &mut self.substrate,
             &mut self.lifecycle_test_events,
-            &self.path_grid,
-            &self.resolved_terrain,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
             stable_id,
             false,
             rules.ares_form(),
@@ -3165,8 +3166,8 @@ impl Simulation {
                 &self.session,
                 &self.debug_tools,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 rules,
                 registry,
                 yard,
@@ -3194,7 +3195,7 @@ impl Simulation {
                 &self.terrain_objects,
                 &self.house_alliances,
                 &self.houses,
-                self.overlay_grid.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 rules,
                 yard,
                 origin,
@@ -3205,8 +3206,8 @@ impl Simulation {
         locomotor_mark_all_occupation_bits(
             &mut self.substrate,
             &mut self.lifecycle_test_events,
-            &self.path_grid,
-            &self.resolved_terrain,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
             stable_id,
             true,
             rules.ares_form(),
@@ -3220,11 +3221,11 @@ impl Simulation {
             &self.fog,
             &mut self.lifecycle_test_events,
             &mut self.houses,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
             &mut self.power_states,
             &self.trigger_runtime,
             stable_id,
@@ -3253,7 +3254,7 @@ impl Simulation {
                 &mut self.substrate.entities,
                 &self.interner,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 self.session.binary_frame(),
                 stable_id,
                 rules,
@@ -3283,7 +3284,7 @@ impl Simulation {
                 &self.houses,
                 &self.ares_tunnels,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 self.session.binary_frame(),
                 &mut self.lifecycle_test_events,
                 stable_id,
@@ -3307,7 +3308,7 @@ impl Simulation {
                 &mut self.substrate.entities,
                 &self.interner,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 self.session.binary_frame(),
                 stable_id,
                 rules,
@@ -3391,11 +3392,11 @@ impl Simulation {
             &mut self.substrate,
             &self.interner,
             &mut self.lifecycle_test_events,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
             stable_id,
             rules,
             registry,
@@ -3403,8 +3404,8 @@ impl Simulation {
         locomotor_mark_all_occupation_bits(
             &mut self.substrate,
             &mut self.lifecycle_test_events,
-            &self.path_grid,
-            &self.resolved_terrain,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
             stable_id,
             false,
             rules.ares_form(),
@@ -3431,8 +3432,8 @@ impl Simulation {
             locomotor_mark_all_occupation_bits(
                 &mut self.substrate,
                 &mut self.lifecycle_test_events,
-                &self.path_grid,
-                &self.resolved_terrain,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
                 stable_id,
                 true,
                 rules.ares_form(),
@@ -3446,11 +3447,11 @@ impl Simulation {
                 &self.fog,
                 &mut self.lifecycle_test_events,
                 &mut self.houses,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.overlay_grid,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.overlay_grid,
                 &mut self.power_states,
                 &self.trigger_runtime,
                 stable_id,
@@ -3508,8 +3509,8 @@ impl Simulation {
             locomotor_mark_all_occupation_bits(
                 &mut self.substrate,
                 &mut self.lifecycle_test_events,
-                &self.path_grid,
-                &self.resolved_terrain,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
                 stable_id,
                 true,
                 rules.ares_form(),
@@ -3523,11 +3524,11 @@ impl Simulation {
                 &self.fog,
                 &mut self.lifecycle_test_events,
                 &mut self.houses,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.overlay_grid,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.overlay_grid,
                 &mut self.power_states,
                 &self.trigger_runtime,
                 stable_id,
@@ -3548,7 +3549,7 @@ impl Simulation {
             &self.houses,
             &self.ares_tunnels,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             &mut self.lifecycle_test_events,
             stable_id,
@@ -3984,10 +3985,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 sid,

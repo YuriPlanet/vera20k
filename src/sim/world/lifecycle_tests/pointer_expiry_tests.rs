@@ -1010,7 +1010,7 @@ fn completed_empty_smoke_limbo_clears_every_matching_techno_before_late_drain() 
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             id
         ));
     }
@@ -1190,8 +1190,8 @@ fn particle_system_physical_disposal_removes_retained_child_air_entries() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         crate::rules::particle_system_type::ParticleSystemTypeId(0),
         IVec3::new(500, 700, 90),

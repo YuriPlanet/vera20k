@@ -66,7 +66,7 @@ fn scene(rules: &RuleSet, cursor: &Value) -> (Simulation, Roles) {
         64,
         crate::map::resolved_terrain::test_clear_cell,
     ));
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(64, 64));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(64, 64));
     let owner = sim.interner.intern("Americans");
     sim.houses
         .register(HouseState::new(owner, 0, None, true, 0, 10));
@@ -106,7 +106,7 @@ fn scene(rules: &RuleSet, cursor: &Value) -> (Simulation, Roles) {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         Vec::new(),
     );
     *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
@@ -293,7 +293,8 @@ fn original_particle_constructor_separates_supplied_coordinate_from_owner_target
             .attack_target
             .set_for_test(target(&roles, &input["tarcom"]));
         if input["cell_bridge"] == true {
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_mut()
                 .unwrap()
                 .cell_mut_for_test(44, 48)
@@ -310,8 +311,8 @@ fn original_particle_constructor_separates_supplied_coordinate_from_owner_target
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            sim.smudge_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             rules
                 .ps_type_id_by_name(input["system_type"].as_str().unwrap())
@@ -357,8 +358,8 @@ fn birth(rules: &RuleSet, row: &Value) -> (Simulation, Roles, u64) {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         rules.ps_type_id_by_name("WeldingSys").unwrap(),
         xyz(&row["supplied_muzzle"]),
@@ -431,7 +432,7 @@ fn original_fireat_live_spark_guard_refuses_a_direct_shot_without_launch_side_ef
             &target,
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         )
         .unwrap(),
         target_type_ref: sim.entities().get(roles["target"]).unwrap().type_ref(),

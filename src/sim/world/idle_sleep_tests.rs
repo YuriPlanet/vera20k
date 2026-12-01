@@ -325,9 +325,12 @@ fn a_building_in_a_sleeping_gis_cell_wakes_it() {
             Some(rules),
         );
         let gi = sim.substrate.entities.get(gi).unwrap();
-        let prop =
-            ground_building_in_cell(&sim.substrate.occupancy, sim.resolved_terrain.as_ref(), gi)
-                .expect("the prop stands over the GI");
+        let prop = ground_building_in_cell(
+            &sim.substrate.occupancy,
+            sim.map.resolved_terrain.as_ref(),
+            gi,
+        )
+        .expect("the prop stands over the GI");
         assert!(
             sim.substrate
                 .entities
@@ -430,7 +433,7 @@ fn radiation_in_a_sleeping_gis_cell_wakes_it() {
             now,
             &theater,
             rules,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.lighting_sources,
         );
     });

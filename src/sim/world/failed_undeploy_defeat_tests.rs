@@ -64,7 +64,7 @@ fn scene() -> (RuleSet, Simulation, InternedId, u64, i32) {
     sim.houses
         .register(HouseState::new(owner, 0, Some(country), true, 0, 10));
     sim.session.set_current_house_for_test(Some(owner));
-    *sim.resolved_terrain = Some(terrain());
+    *sim.map.resolved_terrain = Some(terrain());
     intern_rule_type_ids(&mut sim.interner, &rules);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     // The conversion runs through the Selling mission, which needs the

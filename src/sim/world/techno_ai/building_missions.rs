@@ -130,6 +130,7 @@ use crate::sim::ares_transports::ares_kick_out_hospital_armory;
 use crate::sim::building_art::aim_building_turret_anim;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::set_building_anim_slot;
+use crate::sim::building_art::update_super_weapon_anims;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::combat::gattling::gattling_increase;
@@ -160,6 +161,7 @@ use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gap_generator::building_operational_state;
 use crate::sim::world::gap_generator::toggle_gap_supercharge;
 use crate::sim::world::gated::LifecycleTestEvents;
@@ -286,23 +288,47 @@ const SPECIAL_ANIM_SLOT: u8 = 10;
 
 ///4509D0 runs once before Techno AI. The native type/control owner decides
 /// Stage/ready, including idle and sale; neither mission steps its own clock.
-pub(super) fn update_animation(sim: &mut Simulation, id: u64, rules: &RuleSet) {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+pub(super) fn update_animation(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    expiry_listeners: &mut ExpiryListeners,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
         return;
     };
-    let Some(object) = sim.object_type(entity.type_ref(), rules) else {
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return;
     };
     // UpdateAnimation451149 calls the same Building HasTurret query as firing.
     let has_turret = entity
         .building_upgrades()
-        .has_turret(object, rules, &sim.interner);
+        .has_turret(object, rules, &*interner);
     let archive_less_sale =
         crate::sim::production::archive_less_sale(rules.into(), &object.id, entity);
-    let now = sim.session.binary_frame() as i32;
-    let options = sim.session.game_options();
-    if let Some(entity) = sim
-        .substrate
+    let now = session.binary_frame() as i32;
+    let options = session.game_options();
+    if let Some(entity) = substrate
         .entities
         .get_mut_if(id, |entity| entity.building_body_advances(now, has_turret))
     {
@@ -310,13 +336,38 @@ pub(super) fn update_animation(sim: &mut Simulation, id: u64, rules: &RuleSet) {
     }
     // 450F9E..451145, between the step and the ready admission, which it
     // does not touch.
-    sim.update_super_weapon_anims(id, rules);
+    update_super_weapon_anims(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        houses,
+        expiry_listeners,
+        map,
+        dirty_cells,
+        power_states,
+        super_weapons,
+        alpha_shapes,
+        id,
+        rules,
+    );
     // 451234..45128C, the tail before the ready admission: the turret
     // animation in slot 9 takes its frame from the heading.
     aim_building_turret_anim(
-        &sim.substrate.entities,
-        &mut sim.substrate.anims,
-        sim.session.binary_frame(),
+        &substrate.entities,
+        &mut substrate.anims,
+        session.binary_frame(),
         id,
         has_turret,
     );
@@ -392,7 +443,7 @@ pub(super) fn dispatch(
             &mut sim.scenario_rng,
             &mut sim.sound_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             id,
             rules,
@@ -456,7 +507,7 @@ fn mission_construction(
             if let Some(world) = anim_owner_coords(
                 &sim.substrate.entities,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 id,
             ) {
                 sim.sound_events
@@ -594,7 +645,7 @@ fn mission_unload(
         &sim.house_alliances,
         &sim.houses,
         &sim.reveal_viewers,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         &mut sim.power_states,
         id,
         rules,
@@ -606,7 +657,7 @@ fn mission_unload(
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         id,
         MissionId::from_known(MissionType::Guard),
@@ -657,7 +708,7 @@ fn mission_factory_unload(
                     &mut sim.substrate,
                     &sim.interner,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     sim.session.binary_frame(),
                     product,
                     MissionType::Guard,
@@ -685,7 +736,7 @@ fn mission_factory_unload(
                 &mut sim.projectiles,
                 &mut sim.waves,
                 &mut sim.expiry_listeners,
-                sim.smudge_grid.as_ref(),
+                sim.map.smudge_grid.as_ref(),
                 &mut sim.alpha_shapes,
                 id,
                 18,
@@ -707,10 +758,10 @@ fn mission_factory_unload(
                 &mut sim.projectiles,
                 &mut sim.waves,
                 &mut sim.expiry_listeners,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
                 &mut sim.dirty_cells,
                 &sim.power_states,
                 &mut sim.alpha_shapes,
@@ -741,7 +792,7 @@ fn mission_factory_unload(
                     &mut sim.substrate.entities,
                     &sim.interner,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     sim.session.binary_frame(),
                     product,
                     MissionId::from_known(MissionType::Move),
@@ -792,10 +843,10 @@ fn mission_factory_unload(
                         sim.playfield_bounds(),
                         sim.playfield_size_height(),
                         &mut sim.substrate,
-                        &sim.path_grid,
-                        &sim.resolved_terrain,
-                        &sim.shared_cell_dummy,
-                        sim.overlay_grid.as_ref(),
+                        &sim.map.path_grid,
+                        &sim.map.resolved_terrain,
+                        &sim.map.shared_cell_dummy,
+                        sim.map.overlay_grid.as_ref(),
                         product,
                         0x42,
                         track,
@@ -848,7 +899,7 @@ fn mission_factory_unload(
                 *sim.object_placement_scope_depth,
                 *sim.buildup_bypass,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 id,
                 false,
@@ -994,7 +1045,7 @@ fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut Objec
         &sim.house_alliances,
         &mut sim.sound_events,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.super_weapons,
         id,
         rules,
@@ -1025,7 +1076,7 @@ fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut Objec
                 &mut sim.substrate,
                 &sim.interner,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 id,
                 MissionType::Attack,
@@ -1075,11 +1126,11 @@ fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut Objec
             };
             let center = crate::sim::movement::ground_pose::object_get_coords(
                 depot,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             );
             let position = crate::sim::movement::ground_pose::object_get_coords(
                 unit,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             );
             if crate::util::native_x87::distance_3d_leptons(
                 [center.x, center.z, center.y],
@@ -1095,7 +1146,7 @@ fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut Objec
                 &sim.houses,
                 &sim.ares_tunnels,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 &mut sim.lifecycle_test_events,
                 id,
@@ -1149,7 +1200,7 @@ fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut Objec
             &sim.houses,
             &sim.ares_tunnels,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             &mut sim.lifecycle_test_events,
             id,
@@ -1163,7 +1214,7 @@ fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut Objec
                 &sim.houses,
                 &sim.ares_tunnels,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 &mut sim.lifecycle_test_events,
                 id,
@@ -1211,8 +1262,8 @@ fn mission_attack(
         &sim.house_alliances,
         &sim.active_wave_links,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         rules,
         id,
@@ -1225,7 +1276,7 @@ fn mission_attack(
             &mut sim.substrate.entities,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             id,
             rules,
@@ -1243,8 +1294,8 @@ fn mission_attack(
             &sim.house_alliances,
             &sim.active_wave_links,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.power_states,
             rules,
             id,
@@ -1287,7 +1338,7 @@ fn attack_prelude(sim: &mut Simulation, id: u64, rules: &RuleSet) -> Option<(Tar
             &sim.interner,
             &sim.session,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.planning,
             id,
             rules,
@@ -1298,7 +1349,7 @@ fn attack_prelude(sim: &mut Simulation, id: u64, rules: &RuleSet) -> Option<(Tar
                 &mut sim.substrate,
                 &sim.interner,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 id,
                 MissionType::Guard,
@@ -1312,8 +1363,8 @@ fn attack_prelude(sim: &mut Simulation, id: u64, rules: &RuleSet) -> Option<(Tar
         &sim.interner,
         &sim.terrain_objects,
         &sim.house_alliances,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         sim.session.binary_frame(),
         rules,
         id,
@@ -1350,7 +1401,7 @@ fn attack_arm(
                 &sim.house_alliances,
                 &mut sim.sound_events,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.super_weapons,
                 id,
                 rules,
@@ -1372,7 +1423,7 @@ fn attack_arm(
                 &sim.interner,
                 &sim.session,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.planning,
                 id,
                 rules,
@@ -1391,7 +1442,7 @@ fn attack_arm(
                 &sim.house_alliances,
                 &mut sim.sound_events,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.super_weapons,
                 id,
                 rules,
@@ -1402,7 +1453,7 @@ fn attack_arm(
                 &mut sim.substrate,
                 &sim.interner,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 id,
                 MissionType::Guard,
@@ -1419,7 +1470,7 @@ fn attack_arm(
                 &mut sim.substrate.entities,
                 &sim.interner,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 id,
                 rules,
@@ -1434,7 +1485,7 @@ fn attack_arm(
                 &sim.house_alliances,
                 &mut sim.sound_events,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.super_weapons,
                 id,
                 rules,
@@ -1467,7 +1518,7 @@ fn attack_arm(
                 &sim.house_alliances,
                 &mut sim.sound_events,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.super_weapons,
                 id,
                 rules,
@@ -1478,7 +1529,7 @@ fn attack_arm(
                 &mut sim.substrate.entities,
                 &sim.interner,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 id,
                 rules,
@@ -1499,7 +1550,7 @@ fn attack_arm(
                 &sim.house_alliances,
                 &mut sim.sound_events,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.super_weapons,
                 id,
                 rules,
@@ -1514,7 +1565,7 @@ fn attack_arm(
                 &mut sim.substrate.entities,
                 &sim.interner,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 id,
                 rules,
@@ -1811,7 +1862,33 @@ fn fire_arm(
     if rules.ares() {
         // Ares BuildingClass_Mi_Attack_IsPrism (100167E0, hook 0x44B2FE) takes
         // the arm for a `PrismForwarding=` tower in place of the PrismType test.
-        if ares_prism_forwarding::mission_attack_prism(sim, id, rules, obj) {
+        if ares_prism_forwarding::mission_attack_prism(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.expiry_listeners,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            rules,
+            obj,
+        ) {
             return;
         }
     } else if rules.is_prism_type(obj) {
@@ -1833,10 +1910,10 @@ fn fire_arm(
             &mut sim.waves,
             &sim.houses,
             &mut sim.expiry_listeners,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &sim.power_states,
             &mut sim.alpha_shapes,
@@ -1874,10 +1951,10 @@ fn fire_arm(
                 &mut sim.projectiles,
                 &mut sim.waves,
                 &mut sim.expiry_listeners,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
                 &mut sim.dirty_cells,
                 &sim.power_states,
                 &mut sim.alpha_shapes,
@@ -2285,8 +2362,8 @@ fn stock_delayed_fire(
                 &sim.house_alliances,
                 &sim.active_wave_links,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.power_states,
                 rules,
                 id,
@@ -2315,7 +2392,7 @@ fn stock_delayed_fire(
                 &sim.terrain_objects,
                 &sim.session,
                 &mut sim.lifecycle_outputs,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 rules,
                 id,
                 to,

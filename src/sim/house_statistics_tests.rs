@@ -440,8 +440,8 @@ fn native_house_statistics_survive_snapshot_and_retained_ship_terminal_record() 
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             crate::sim::world::SnapshotProcessState::Live(&sim),
         );
         restored.restore_after_snapshot_load().unwrap();
@@ -527,8 +527,8 @@ fn saved_live_statistics_preserve_terminal_score_and_rng_continuation() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
     restored.restore_after_snapshot_load().unwrap();

@@ -16,16 +16,28 @@ use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
 use crate::rules::overlay_types::{OverlayTypeRegistry, TiberiumImageError};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::tiberium_type::{TiberiumTypeId, TiberiumTypeRegistry};
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::light_sources::LightingSources;
 use crate::sim::miner::ResourceType;
 use crate::sim::occupancy::{OccupancyGrid, RawCellOccupationGrid};
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::overlay_mark_host::{OverlayRecalc, RuntimeOverlayError};
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::world::Simulation;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::LoadObjectLifecycle;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 
 /// 8 adjacent directions for spread: N, NE, E, SE, S, SW, W, NW.
 pub(crate) const ADJACENT_OFFSETS: [(i32, i32); 8] = crate::util::direction::DIRECTION_DELTAS;
@@ -381,7 +393,28 @@ fn placement_admission<'a>(
 /// Overlay5FC380 -> Mark5FC570 -> CellAnim/Start callbacks before queue/data stores.
 /// The grid, queues, RNG and object lifecycle remain in their existing owners.
 pub(crate) fn place_tiberium(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &crate::sim::ore_growth::OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     registry: &OverlayTypeRegistry,
     cell: (u16, u16),
@@ -396,20 +429,48 @@ pub(crate) fn place_tiberium(
     if i32::from(amount) >= ty.image().density_levels() {
         return Ok(None);
     }
-    let Some(grid) = sim.overlay_grid.as_ref() else {
+    let Some(grid) = map.overlay_grid.as_ref() else {
         return Ok(None);
     };
     if cell.0 >= grid.width() || cell.1 >= grid.height() {
         return Ok(None);
     }
     if grid.cell(cell.0, cell.1).overlay_id.is_none() {
-        return place_new_tiberium(sim, rules, registry, cell, type_id, amount);
+        return place_new_tiberium(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            debug_tools,
+            rng,
+            native_unique_ids_slot,
+            load_objects,
+            lifecycle_test_events,
+            sounds,
+            lighting_sources,
+            projectiles,
+            waves,
+            houses,
+            map,
+            dirty_cells,
+            alpha_shapes,
+            rules,
+            registry,
+            cell,
+            type_id,
+            amount,
+        );
     }
     //48738A precedes the first OverlayToTiberiumIndex call at487390.
-    if !sim.ore_growth_config.grows() {
+    if !ore_growth_config.grows() {
         return Ok(None);
     }
-    let flat = sim.resolved_terrain.as_ref().is_none_or(|terrain| {
+    let flat = map.resolved_terrain.as_ref().is_none_or(|terrain| {
         terrain
             .cell(cell.0, cell.1)
             .is_some_and(|cell| cell.slope_type == 0)
@@ -426,24 +487,23 @@ pub(crate) fn place_tiberium(
         return Ok(None);
     }
     let data = i32::from(view.overlay_data.wrapping_add(amount)).min(limit) as u8;
-    let grid = sim.overlay_grid.as_mut().expect("read live overlay grid");
+    let grid = map.overlay_grid.as_mut().expect("read live overlay grid");
     grid.set_overlay_data(cell.0, cell.1, data);
-    sim.dirty_cells.mark_tactical_once(cell);
-    let objects =
-        NativeCellObjectView::new(&sim.substrate.occupancy, sim.terrain_objects.cell_index());
-    sim.ore_growth_state.add_native_spread_queue_cell(
+    dirty_cells.mark_tactical_once(cell);
+    let objects = NativeCellObjectView::new(&substrate.occupancy, terrain_objects.cell_index());
+    ore_growth_state.add_native_spread_queue_cell(
         type_id,
         grid,
         registry,
         &rules.tiberium_types,
-        sim.resolved_terrain.as_ref(),
-        sim.terrain_objects.spawning_cells(),
+        map.resolved_terrain.as_ref(),
+        terrain_objects.spawning_cells(),
         Some(objects),
         cell.0,
         cell.1,
-        sim.session.binary_frame(),
-        sim.ore_growth_config.spreads(),
-        &mut sim.scenario_rng,
+        session.binary_frame(),
+        ore_growth_config.spreads(),
+        &mut *rng,
     )?;
     Ok(Some(TiberiumPlacement { cell }))
 }
@@ -451,7 +511,28 @@ pub(crate) fn place_tiberium(
 /// The new-cell arm of PlaceTiberium487190, also inlined by VoxelAnim74A385/74A5F0.
 /// CanPlaceTiberium4839B6 rejects slopes before this arm; keep that admission.
 pub(crate) fn place_new_tiberium(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &crate::sim::ore_growth::OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     registry: &OverlayTypeRegistry,
     requested: (u16, u16),
@@ -462,18 +543,18 @@ pub(crate) fn place_new_tiberium(
         return Ok(None);
     };
     let admitted = placement_admission(
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        &substrate.occupancy,
+        &substrate.raw_cell_occupation,
+        &substrate.entities,
+        &*interner,
+        &*terrain_objects,
+        map.resolved_terrain.as_ref(),
         rules,
     )
     .and_then(|admission| {
         admit_new_tiberium_target(
-            sim.overlay_grid.as_ref()?,
-            sim.terrain_objects.spawning_cells(),
+            map.overlay_grid.as_ref()?,
+            terrain_objects.spawning_cells(),
             admission,
             requested,
         )
@@ -482,7 +563,7 @@ pub(crate) fn place_new_tiberium(
         return Ok(None);
     };
     //487252..487286: one literal flat draw before the selected pointer access.
-    let variant = sim.scenario_rng.next_range_u32(12);
+    let variant = rng.next_range_u32(12);
     // An `[OverlayTypes]` list shorter than the image run leaves the drawn
     // slot absent (gamemd reads past its array at 487286): keep the draw,
     // place nothing.
@@ -500,7 +581,28 @@ pub(crate) fn place_new_tiberium(
     // Reuse the sole runtime Overlay5FC380 owner, including the constructor ID
     // BEFORE a nested CellAnim's ID, all Mark arms, refusal and deferred cleanup.
     crate::sim::crates::construct_runtime_overlay(
-        sim,
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        debug_tools,
+        rng,
+        native_unique_ids_slot,
+        load_objects,
+        lifecycle_test_events,
+        sounds,
+        lighting_sources,
+        projectiles,
+        waves,
+        houses,
+        map,
+        dirty_cells,
+        alpha_shapes,
         &rules.crate_rules,
         rules,
         registry,
@@ -508,26 +610,26 @@ pub(crate) fn place_new_tiberium(
         overlay_id,
         OverlayRecalc::DeferOrdinary,
     )?;
-    let grid = sim
+    let grid = map
         .overlay_grid
         .as_mut()
         .expect("admitted live overlay grid");
-    sim.ore_growth_state.add_native_growth_queue_cell(
+    ore_growth_state.add_native_growth_queue_cell(
         grid,
         registry,
         &rules.tiberium_types,
-        sim.resolved_terrain.as_ref(),
-        sim.ore_growth_config.grows(),
+        map.resolved_terrain.as_ref(),
+        ore_growth_config.grows(),
         type_id,
         cell.0,
         cell.1,
-        sim.session.binary_frame(),
-        &mut sim.scenario_rng,
+        session.binary_frame(),
+        &mut *rng,
     )?;
     //4872A0 writes this byte even when the Overlay constructor refused Unlimbo.
     grid.write_cell_data(cell.0, cell.1, amount);
-    sim.dirty_cells.mark_tactical_once(cell);
-    sim.dirty_cells.mark_radar([cell]);
+    dirty_cells.mark_tactical_once(cell);
+    dirty_cells.mark_radar([cell]);
     Ok(Some(TiberiumPlacement { cell }))
 }
 
@@ -541,14 +643,35 @@ pub(crate) fn place_new_tiberium(
 /// ore spawner's own forced calls set it, and only then do the two hooks below
 /// fire. Every other caller passes `None` and keeps the stock scan.
 pub(crate) fn spread_tiberium(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &crate::sim::ore_growth::OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     registry: &OverlayTypeRegistry,
     source: (u16, u16),
     forced: bool,
     spawner: Option<SpawnerSpread>,
 ) -> Result<Option<TiberiumPlacement>, RuntimeOverlayError> {
-    let Some(grid) = sim.overlay_grid.as_ref() else {
+    let Some(grid) = map.overlay_grid.as_ref() else {
         return Ok(None);
     };
     let source_type = match (spawner, forced) {
@@ -561,7 +684,35 @@ pub(crate) fn spread_tiberium(
                     Err(_) => return Ok(None),
                 },
             };
-            return spawner_cell_spread(sim, rules, registry, source, source_type, spawner);
+            return spawner_cell_spread(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                debug_tools,
+                rng,
+                native_unique_ids_slot,
+                load_objects,
+                lifecycle_test_events,
+                sounds,
+                lighting_sources,
+                projectiles,
+                waves,
+                houses,
+                map,
+                dirty_cells,
+                alpha_shapes,
+                rules,
+                registry,
+                source,
+                source_type,
+                spawner,
+            );
         }
         (None, true) => tiberium_cell_view(grid, registry, &rules.tiberium_types, source)?
             .map_or(TiberiumTypeId(0), |view| view.tiberium_type),
@@ -570,18 +721,18 @@ pub(crate) fn spread_tiberium(
                 grid,
                 registry,
                 &rules.tiberium_types,
-                sim.resolved_terrain.as_ref(),
+                map.resolved_terrain.as_ref(),
                 crate::sim::ore_growth::cell_has_native_object(
-                    sim.terrain_objects.spawning_cells(),
+                    terrain_objects.spawning_cells(),
                     Some(NativeCellObjectView::new(
-                        &sim.substrate.occupancy,
-                        sim.terrain_objects.cell_index(),
+                        &substrate.occupancy,
+                        terrain_objects.cell_index(),
                     )),
                     source,
                 ),
                 source.0,
                 source.1,
-                sim.ore_growth_config.spreads(),
+                ore_growth_config.spreads(),
             )?
             else {
                 return Ok(None);
@@ -590,7 +741,7 @@ pub(crate) fn spread_tiberium(
         }
         (Some(_), false) => return Ok(None),
     };
-    let start = sim.scenario_rng.next_range_u32(8) as usize;
+    let start = rng.next_range_u32(8) as usize;
     for step in 0..8 {
         let (dx, dy) = ADJACENT_OFFSETS[(start + step) % 8];
         let requested = (
@@ -598,18 +749,18 @@ pub(crate) fn spread_tiberium(
             (source.1 as i16).wrapping_add(dy as i16) as u16,
         );
         let target = placement_admission(
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            &substrate.occupancy,
+            &substrate.raw_cell_occupation,
+            &substrate.entities,
+            &*interner,
+            &*terrain_objects,
+            map.resolved_terrain.as_ref(),
             rules,
         )
         .and_then(|admission| {
             admit_new_tiberium_target(
-                sim.overlay_grid.as_ref()?,
-                sim.terrain_objects.spawning_cells(),
+                map.overlay_grid.as_ref()?,
+                terrain_objects.spawning_cells(),
                 admission,
                 requested,
             )
@@ -618,7 +769,35 @@ pub(crate) fn spread_tiberium(
             continue;
         };
         //48385C returns the first admitted placement; no retry on refusal/error.
-        return place_tiberium(sim, rules, registry, target, source_type, 3);
+        return place_tiberium(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            debug_tools,
+            rng,
+            native_unique_ids_slot,
+            load_objects,
+            lifecycle_test_events,
+            sounds,
+            lighting_sources,
+            projectiles,
+            waves,
+            houses,
+            map,
+            dirty_cells,
+            alpha_shapes,
+            rules,
+            registry,
+            target,
+            source_type,
+            3,
+        );
     }
     Ok(None)
 }
@@ -647,7 +826,28 @@ pub(crate) struct SpawnerSpread {
 /// Like the stock scan it returns that first placement result and never retries
 /// another neighbour.
 fn spawner_cell_spread(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &crate::sim::ore_growth::OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     registry: &OverlayTypeRegistry,
     source: (u16, u16),
@@ -670,9 +870,7 @@ fn spawner_cell_spread(
     let max_stage = density - 1;
     let offsets = adjacent_cells_in_range(spawner.range);
     let size = offsets.len();
-    let start = sim
-        .scenario_rng
-        .next_range_i32_inclusive(0, size as i32 - 1) as usize;
+    let start = rng.next_range_i32_inclusive(0, size as i32 - 1) as usize;
     for step in 0..size {
         let (dx, dy) = offsets[(step + start) % size];
         let requested = (
@@ -680,18 +878,18 @@ fn spawner_cell_spread(
             (source.1 as i16).wrapping_add(dy) as u16,
         );
         let target = placement_admission(
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            &substrate.occupancy,
+            &substrate.raw_cell_occupation,
+            &substrate.entities,
+            &*interner,
+            &*terrain_objects,
+            map.resolved_terrain.as_ref(),
             rules,
         )
         .and_then(|admission| {
             admit_new_tiberium_target(
-                sim.overlay_grid.as_ref()?,
-                sim.terrain_objects.spawning_cells(),
+                map.overlay_grid.as_ref()?,
+                terrain_objects.spawning_cells(),
                 admission,
                 requested,
             )
@@ -702,29 +900,54 @@ fn spawner_cell_spread(
         let stage = if spawner.growth_stage.is_single() {
             spawner.growth_stage.low
         } else {
-            sim.scenario_rng
-                .next_range_i32_inclusive(spawner.growth_stage.low, spawner.growth_stage.high)
+            rng.next_range_i32_inclusive(spawner.growth_stage.low, spawner.growth_stage.high)
         }
         .clamp(0, max_stage);
-        let placed = place_tiberium(sim, rules, registry, target, type_id, stage as u8)?;
+        let placed = place_tiberium(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            debug_tools,
+            rng,
+            native_unique_ids_slot,
+            load_objects,
+            lifecycle_test_events,
+            sounds,
+            lighting_sources,
+            projectiles,
+            waves,
+            houses,
+            map,
+            dirty_cells,
+            alpha_shapes,
+            rules,
+            registry,
+            target,
+            type_id,
+            stage as u8,
+        )?;
         if placed.is_some() && stage >= max_stage {
-            let objects = NativeCellObjectView::new(
-                &sim.substrate.occupancy,
-                sim.terrain_objects.cell_index(),
-            );
-            sim.ore_growth_state.add_native_spread_queue_cell(
+            let objects =
+                NativeCellObjectView::new(&substrate.occupancy, terrain_objects.cell_index());
+            ore_growth_state.add_native_spread_queue_cell(
                 type_id,
-                sim.overlay_grid.as_ref().expect("placed overlay grid"),
+                map.overlay_grid.as_ref().expect("placed overlay grid"),
                 registry,
                 &rules.tiberium_types,
-                sim.resolved_terrain.as_ref(),
-                sim.terrain_objects.spawning_cells(),
+                map.resolved_terrain.as_ref(),
+                terrain_objects.spawning_cells(),
                 Some(objects),
                 target.0,
                 target.1,
-                sim.session.binary_frame(),
-                sim.ore_growth_config.spreads(),
-                &mut sim.scenario_rng,
+                session.binary_frame(),
+                ore_growth_config.spreads(),
+                &mut *rng,
             )?;
         }
         return Ok(placed);
@@ -910,7 +1133,35 @@ mod tests {
         amount: u8,
     ) -> Option<TiberiumPlacement> {
         test_support::with_placement_fixture(ctx, |sim, rules, registry| {
-            super::place_tiberium(sim, rules, registry, cell, id, amount)
+            super::place_tiberium(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.load_objects,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.lighting_sources,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &sim.houses,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
+                rules,
+                registry,
+                cell,
+                id,
+                amount,
+            )
         })
         .expect("valid placement fixture")
     }
@@ -921,7 +1172,35 @@ mod tests {
         spawner: Option<SpawnerSpread>,
     ) -> Option<TiberiumPlacement> {
         test_support::with_placement_fixture(ctx, |sim, rules, registry| {
-            super::spread_tiberium(sim, rules, registry, cell, forced, spawner)
+            super::spread_tiberium(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.load_objects,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.lighting_sources,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &sim.houses,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
+                rules,
+                registry,
+                cell,
+                forced,
+                spawner,
+            )
         })
         .expect("valid spread fixture")
     }
@@ -1040,17 +1319,45 @@ mod tests {
         let registry = rules.overlay_registry().clone();
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 31);
         sim.install_resolved_terrain_for_new_map(test_support::flat_terrain(32, 32));
-        *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+        *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
         *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(4000));
         *sim.ore_growth_config =
             crate::sim::ore_growth::OreGrowthConfig::for_test(true, true, false);
         *sim.ore_growth_state = crate::sim::ore_growth::OreGrowthState::new(32, 32);
         sim.ore_growth_state
             .reset_native_tiberium_classes(rules.tiberium_types.len(), 0);
-        super::place_tiberium(&mut sim, &rules, &registry, (10, 10), TiberiumTypeId(0), 3)
-            .unwrap()
-            .expect("admitted numeric overlay placement");
-        let stored = sim.overlay_grid.as_ref().unwrap().cell(10, 10);
+        super::place_tiberium(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.load_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            &registry,
+            (10, 10),
+            TiberiumTypeId(0),
+            3,
+        )
+        .unwrap()
+        .expect("admitted numeric overlay placement");
+        let stored = sim.map.overlay_grid.as_ref().unwrap().cell(10, 10);
         let selected = stored.overlay_id.unwrap();
         assert!(registry.name(selected).unwrap().starts_with("FOREIGN"));
         assert!(!registry.flags(selected).unwrap().tiberium);
@@ -1090,7 +1397,28 @@ mod tests {
         let before = empty.scenario_rng.native_state_hex();
         assert!(
             super::place_tiberium(
-                &mut empty,
+                empty.playfield_bounds(),
+                empty.playfield_size_height(),
+                empty.object_placement_scope_depth(),
+                &mut empty.substrate,
+                &mut empty.interner,
+                &mut empty.terrain_objects,
+                &empty.ore_growth_config,
+                &mut empty.ore_growth_state,
+                &empty.session,
+                &empty.debug_tools,
+                &mut empty.scenario_rng,
+                &mut empty.native_unique_ids,
+                &mut empty.load_objects,
+                &mut empty.lifecycle_test_events,
+                &mut empty.sound_events,
+                &mut empty.lighting_sources,
+                &mut empty.projectiles,
+                &mut empty.waves,
+                &empty.houses,
+                &mut empty.map,
+                &mut empty.dirty_cells,
+                &mut empty.alpha_shapes,
                 &cold_only,
                 cold_only.overlay_registry(),
                 (10, 10),
@@ -1128,19 +1456,41 @@ mod tests {
             0
         );
         let mut blocked = Simulation::new();
-        *blocked.overlay_grid = Some(OverlayGrid::new(32, 32));
+        *blocked.map.overlay_grid = Some(OverlayGrid::new(32, 32));
         blocked
+            .map
             .overlay_grid
             .as_mut()
             .unwrap()
             .place_overlay(10, 10, 0, 0);
-        *blocked.resolved_terrain = Some(test_support::flat_terrain(32, 32));
+        *blocked.map.resolved_terrain = Some(test_support::flat_terrain(32, 32));
         *blocked.ore_growth_config =
             crate::sim::ore_growth::OreGrowthConfig::for_test(false, true, false);
         let rng = blocked.scenario_rng.clone();
         assert!(
             super::place_tiberium(
-                &mut blocked,
+                blocked.playfield_bounds(),
+                blocked.playfield_size_height(),
+                blocked.object_placement_scope_depth(),
+                &mut blocked.substrate,
+                &mut blocked.interner,
+                &mut blocked.terrain_objects,
+                &blocked.ore_growth_config,
+                &mut blocked.ore_growth_state,
+                &blocked.session,
+                &blocked.debug_tools,
+                &mut blocked.scenario_rng,
+                &mut blocked.native_unique_ids,
+                &mut blocked.load_objects,
+                &mut blocked.lifecycle_test_events,
+                &mut blocked.sound_events,
+                &mut blocked.lighting_sources,
+                &mut blocked.projectiles,
+                &mut blocked.waves,
+                &blocked.houses,
+                &mut blocked.map,
+                &mut blocked.dirty_cells,
+                &mut blocked.alpha_shapes,
                 &cold,
                 cold.overlay_registry(),
                 (10, 10),
@@ -1158,7 +1508,28 @@ mod tests {
             crate::sim::ore_growth::OreGrowthConfig::for_test(true, true, false);
         assert!(
             super::place_tiberium(
-                &mut blocked,
+                blocked.playfield_bounds(),
+                blocked.playfield_size_height(),
+                blocked.object_placement_scope_depth(),
+                &mut blocked.substrate,
+                &mut blocked.interner,
+                &mut blocked.terrain_objects,
+                &blocked.ore_growth_config,
+                &mut blocked.ore_growth_state,
+                &blocked.session,
+                &blocked.debug_tools,
+                &mut blocked.scenario_rng,
+                &mut blocked.native_unique_ids,
+                &mut blocked.load_objects,
+                &mut blocked.lifecycle_test_events,
+                &mut blocked.sound_events,
+                &mut blocked.lighting_sources,
+                &mut blocked.projectiles,
+                &mut blocked.waves,
+                &blocked.houses,
+                &mut blocked.map,
+                &mut blocked.dirty_cells,
+                &mut blocked.alpha_shapes,
                 &cold,
                 cold.overlay_registry(),
                 (10, 10),
@@ -1177,7 +1548,28 @@ mod tests {
         *blocked.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(5000));
         assert!(
             crate::sim::crates::construct_runtime_overlay(
-                &mut blocked,
+                blocked.playfield_bounds(),
+                blocked.playfield_size_height(),
+                blocked.object_placement_scope_depth(),
+                &mut blocked.substrate,
+                &mut blocked.interner,
+                &mut blocked.terrain_objects,
+                &blocked.ore_growth_config,
+                &mut blocked.ore_growth_state,
+                &blocked.session,
+                &blocked.debug_tools,
+                &mut blocked.scenario_rng,
+                &mut blocked.native_unique_ids,
+                &mut blocked.load_objects,
+                &mut blocked.lifecycle_test_events,
+                &mut blocked.sound_events,
+                &mut blocked.lighting_sources,
+                &mut blocked.projectiles,
+                &mut blocked.waves,
+                &blocked.houses,
+                &mut blocked.map,
+                &mut blocked.dirty_cells,
+                &mut blocked.alpha_shapes,
                 &cold.crate_rules,
                 &cold,
                 cold.overlay_registry(),
@@ -1227,15 +1619,36 @@ mod tests {
         ));
         let rules = RuleSet::from_ini(&ini).unwrap();
         let mut sim = Simulation::new();
-        *sim.overlay_grid = Some(OverlayGrid::new(8, 8));
-        *sim.resolved_terrain = Some(test_support::flat_terrain(8, 8));
+        *sim.map.overlay_grid = Some(OverlayGrid::new(8, 8));
+        *sim.map.resolved_terrain = Some(test_support::flat_terrain(8, 8));
         let spawner = SpawnerSpread {
             tiberium_type: 1,
             range: 1,
             growth_stage: crate::rules::ini_value::PartialIntPair::single(3),
         };
         let placed = super::spread_tiberium(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.load_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
             &rules,
             rules.overlay_registry(),
             (4, 4),
@@ -1800,7 +2213,7 @@ SpreadPercentage=.06
         );
 
         let mut sim = Simulation::new();
-        *sim.overlay_grid = Some(grid);
+        *sim.map.overlay_grid = Some(grid);
         // Native in-scenario load restarts Scenario RNG from Seed0; isolate
         // packed-overlay persistence on that same post-load cursor.
         *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
@@ -1811,18 +2224,19 @@ SpreadPercentage=.06
             .sim;
         assert_eq!(restored.state_hash(), expected_hash);
         let restored_grid = restored
+            .map
             .overlay_grid
             .as_ref()
             .expect("restored overlay grid");
         for rx in 0..6 {
             assert_eq!(
                 restored_grid.cell(rx, 0),
-                sim.overlay_grid.as_ref().unwrap().cell(rx, 0)
+                sim.map.overlay_grid.as_ref().unwrap().cell(rx, 0)
             );
         }
 
         let mut raw_changed = restored;
-        *raw_changed.overlay_grid = Some(build_grid(0xA6));
+        *raw_changed.map.overlay_grid = Some(build_grid(0xA6));
         assert_ne!(
             raw_changed.state_hash(),
             expected_hash,
@@ -1985,10 +2399,10 @@ SpreadPercentage=.06
             0,
         ));
         overlay.take_dirty_cells();
-        *sim.overlay_grid = Some(overlay);
-        *sim.resolved_terrain = Some(terrain);
+        *sim.map.overlay_grid = Some(overlay);
+        *sim.map.resolved_terrain = Some(terrain);
         assert!(sim.rebuild_dynamic_navigation(&rules));
-        let before = crate::sim::world::path_grid_snapshot(&sim.path_grid).unwrap();
+        let before = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
 
         let outcome = crate::sim::world::Simulation::reduce_tiberium_at_with_native_context(
             &sim.terrain_objects,
@@ -1997,8 +2411,8 @@ SpreadPercentage=.06
             &sim.session,
             &mut sim.scenario_rng,
             &sim.substrate,
-            &mut sim.resolved_terrain,
-            &mut sim.overlay_grid,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.overlay_grid,
             &mut sim.dirty_cells,
             (0, 0),
             4,
@@ -2008,7 +2422,8 @@ SpreadPercentage=.06
         .unwrap();
         assert!(outcome.fully_removed);
         assert_eq!(
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .cell(0, 0)
@@ -2018,7 +2433,8 @@ SpreadPercentage=.06
             "full reduction projects terrain synchronously"
         );
         assert_eq!(
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .cell(0, 0)
@@ -2028,11 +2444,16 @@ SpreadPercentage=.06
             Some(crate::rules::terrain_rules::test_speed_percent(37)),
             "the restored land row is the cell's own, read without publication"
         );
-        let repeated = sim.overlay_grid.as_mut().unwrap().recalculate_runtime_cell(
-            sim.resolved_terrain.as_mut().unwrap(),
-            overlay_registry,
-            (0, 0),
-        );
+        let repeated = sim
+            .map
+            .overlay_grid
+            .as_mut()
+            .unwrap()
+            .recalculate_runtime_cell(
+                sim.map.resolved_terrain.as_mut().unwrap(),
+                overlay_registry,
+                (0, 0),
+            );
         assert!(!repeated.navigation_changed);
 
         let deferred = sim
@@ -2045,12 +2466,12 @@ SpreadPercentage=.06
             )
             .expect("fixture frame must complete");
         assert!(deferred.overlay_updates.is_empty());
-        let published = crate::sim::world::path_grid_snapshot(&sim.path_grid).unwrap();
+        let published = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
         assert!(
             Arc::ptr_eq(&before, &published),
             "the walkable path cell is current; only its land row changes"
         );
-        let mut pending = sim.overlay_grid.as_ref().unwrap().clone();
+        let mut pending = sim.map.overlay_grid.as_ref().unwrap().clone();
         assert_eq!(
             pending.take_dirty_cells(),
             vec![(0, 0)],
@@ -2067,7 +2488,7 @@ SpreadPercentage=.06
                 &mut crate::sim::world::FrameEffects::default(),
             )
             .expect("fixture frame must complete");
-        assert!(sim.zone_grid.is_some());
+        assert!(sim.map.zone_grid.is_some());
         assert!(
             first.overlay_updates.is_empty(),
             "erased tiberium has no overlay upsert"
@@ -2075,9 +2496,9 @@ SpreadPercentage=.06
         assert_eq!(first.tick.state_hash, Some(sim.state_hash()));
         assert!(Arc::ptr_eq(
             &published,
-            &crate::sim::world::path_grid_snapshot(&sim.path_grid).unwrap()
+            &crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap()
         ));
-        let mut pending = sim.overlay_grid.as_ref().unwrap().clone();
+        let mut pending = sim.map.overlay_grid.as_ref().unwrap().clone();
         assert!(pending.take_dirty_cells().is_empty());
         assert!(pending.take_synchronous_navigation_cells().is_empty());
         let second = sim
@@ -2093,7 +2514,7 @@ SpreadPercentage=.06
         assert!(
             Arc::ptr_eq(
                 &published,
-                &crate::sim::world::path_grid_snapshot(&sim.path_grid).unwrap()
+                &crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap()
             ),
             "no duplicate navigation publication"
         );

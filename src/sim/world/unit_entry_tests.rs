@@ -81,6 +81,7 @@ fn a_closed_gate_asks_its_own_house_about_the_mover() {
         CellListInsertion::AppendBuilding,
     );
     let cell = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -100,8 +101,8 @@ fn a_closed_gate_asks_its_own_house_about_the_mover() {
             alliances: &sim.house_alliances,
             teams: &sim.team_script_vm,
             houses: &sim.houses,
-            terrain: sim.resolved_terrain.as_ref(),
-            overlays: sim.overlay_grid.as_ref(),
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
             ares_firestorm: &sim.ares_firestorm,
             rules: &rules,
             facts: None,
@@ -131,8 +132,8 @@ fn a_closed_gate_asks_its_own_house_about_the_mover() {
         &mut sim.house_alliances,
         &mut sim.houses,
         &mut sim.reveal_viewers,
-        &sim.path_grid,
-        &sim.resolved_terrain,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -152,8 +153,8 @@ fn a_closed_gate_asks_its_own_house_about_the_mover() {
         &mut sim.house_alliances,
         &mut sim.houses,
         &mut sim.reveal_viewers,
-        &sim.path_grid,
-        &sim.resolved_terrain,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -219,8 +220,8 @@ fn unit_post_walk_tail_matches_original_crush_controls() {
             &mut sim.house_alliances,
             &mut sim.houses,
             &mut sim.reveal_viewers,
-            &sim.path_grid,
-            &sim.resolved_terrain,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
             &mut sim.dirty_cells,
             &mut sim.power_states,
             &sim.trigger_runtime,
@@ -309,8 +310,8 @@ fn unit_post_walk_tail_matches_original_crush_controls() {
             alliances: &sim.house_alliances,
             teams: &sim.team_script_vm,
             houses: &sim.houses,
-            terrain: sim.resolved_terrain.as_ref(),
-            overlays: sim.overlay_grid.as_ref(),
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
             ares_firestorm: &sim.ares_firestorm,
             rules: &rules,
             facts: None,
@@ -389,12 +390,14 @@ fn an_unarmed_train_answers_five_where_an_unarmed_unit_answers_seven() {
                     .mark_ground_infantry(11, 10, 0x04, enemy);
             }
             let cell = sim
+                .map
                 .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .native_cell_identity((11, 10));
             // A path batch's kept facts walk the infantryman's list too.
-            let kept = EntryFacts::fitted(&sim.substrate.entities, sim.resolved_terrain.as_ref());
+            let kept =
+                EntryFacts::fitted(&sim.substrate.entities, sim.map.resolved_terrain.as_ref());
             for facts in [None, Some(&kept)] {
                 let live = EntryReadContext {
                     playfield_bounds: sim.playfield_bounds(),
@@ -410,8 +413,8 @@ fn an_unarmed_train_answers_five_where_an_unarmed_unit_answers_seven() {
                     alliances: &sim.house_alliances,
                     teams: &sim.team_script_vm,
                     houses: &sim.houses,
-                    terrain: sim.resolved_terrain.as_ref(),
-                    overlays: sim.overlay_grid.as_ref(),
+                    terrain: sim.map.resolved_terrain.as_ref(),
+                    overlays: sim.map.overlay_grid.as_ref(),
                     ares_firestorm: &sim.ares_firestorm,
                     rules: &rules,
                     facts,
@@ -471,11 +474,12 @@ fn a_crusher_meets_a_terrain_object_with_its_weapon() {
             false,
         );
         let cell = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
             .native_cell_identity((11, 10));
-        let kept = EntryFacts::fitted(&sim.substrate.entities, sim.resolved_terrain.as_ref());
+        let kept = EntryFacts::fitted(&sim.substrate.entities, sim.map.resolved_terrain.as_ref());
         for facts in [None, Some(&kept)] {
             let live = EntryReadContext {
                 playfield_bounds: sim.playfield_bounds(),
@@ -491,8 +495,8 @@ fn a_crusher_meets_a_terrain_object_with_its_weapon() {
                 alliances: &sim.house_alliances,
                 teams: &sim.team_script_vm,
                 houses: &sim.houses,
-                terrain: sim.resolved_terrain.as_ref(),
-                overlays: sim.overlay_grid.as_ref(),
+                terrain: sim.map.resolved_terrain.as_ref(),
+                overlays: sim.map.overlay_grid.as_ref(),
                 ares_firestorm: &sim.ares_firestorm,
                 rules: &rules,
                 facts,
@@ -576,7 +580,7 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
         };
         if let Some(tubes) = input["tubes"].as_array() {
             use crate::map::tube_facts::{TubeFact, TubeId, TubeSource};
-            let old = sim.resolved_terrain.take().unwrap();
+            let old = sim.map.resolved_terrain.take().unwrap();
             let mut cells = old.cells().to_vec();
             let tubes = tubes
                 .iter()
@@ -597,13 +601,14 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                     }
                 })
                 .collect();
-            *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
+            *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
                 33, 33, cells, tubes,
             ));
         }
         for input_cell in input["cells"].as_array().into_iter().flatten() {
             let (x, y) = coord(input_cell);
             let cell = sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .unwrap()
@@ -614,7 +619,8 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
         }
         for slope in input["slopes"].as_array().into_iter().flatten() {
             let (x, y) = coord(slope);
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_mut()
                 .unwrap()
                 .cell_mut_for_test(x, y)
@@ -623,6 +629,7 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
         }
         if input.get("restricted_land").is_some() {
             let cell = sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .unwrap()
@@ -634,8 +641,8 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
         }
         if let Some(overlay) = input["overlay"].as_u64() {
             overlay_cell_mut_for_test(
-                sim.resolved_terrain.as_ref(),
-                &mut sim.overlay_grid,
+                sim.map.resolved_terrain.as_ref(),
+                &mut sim.map.overlay_grid,
                 11,
                 10,
             )
@@ -886,7 +893,8 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
             );
         }
         if flag("deck") {
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_mut()
                 .unwrap()
                 .cell_mut_for_test(11, 10)
@@ -895,7 +903,8 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                 .raw_flags = 0x100;
         }
         if input.get("wall").is_some() {
-            sim.overlay_grid
+            sim.map
+                .overlay_grid
                 .as_mut()
                 .unwrap()
                 .place_overlay(11, 10, 0, 0);
@@ -904,7 +913,8 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                 1 => Some(enemy),
                 _ => None,
             } {
-                sim.overlay_grid
+                sim.map
+                    .overlay_grid
                     .as_mut()
                     .unwrap()
                     .set_wall_owner(11, 10, owner);
@@ -933,6 +943,7 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
             }
         }
         let cell = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -942,7 +953,8 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
             height: input["height"].as_i64().unwrap_or(-1) as i32,
             previous_cell: input.get("previous").map(|p| {
                 let (x, y) = coord(p);
-                sim.resolved_terrain
+                sim.map
+                    .resolved_terrain
                     .as_ref()
                     .unwrap()
                     .native_cell_identity((x as i16, y as i16))
@@ -953,7 +965,8 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
         // kept facts, read from this row's world.
         let query = |sim: &mut Simulation| {
             let sim: &Simulation = sim;
-            let kept = EntryFacts::fitted(&sim.substrate.entities, sim.resolved_terrain.as_ref());
+            let kept =
+                EntryFacts::fitted(&sim.substrate.entities, sim.map.resolved_terrain.as_ref());
             [None, Some(&kept)].map(|facts| {
                 let live = EntryReadContext {
                     playfield_bounds: sim.playfield_bounds(),
@@ -969,8 +982,8 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                     alliances: &sim.house_alliances,
                     teams: &sim.team_script_vm,
                     houses: &sim.houses,
-                    terrain: sim.resolved_terrain.as_ref(),
-                    overlays: sim.overlay_grid.as_ref(),
+                    terrain: sim.map.resolved_terrain.as_ref(),
+                    overlays: sim.map.overlay_grid.as_ref(),
                     ares_firestorm: &sim.ares_firestorm,
                     rules: &rules,
                     facts,

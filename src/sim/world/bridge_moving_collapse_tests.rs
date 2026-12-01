@@ -56,6 +56,7 @@ fn retail_hills_ordinary_move_reserves_a_collapsing_deck_cell() {
     let target = (76, 75);
     let cell = runtime
         .simulation
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -106,7 +107,7 @@ fn retail_hills_ordinary_move_reserves_a_collapsing_deck_cell() {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             CellObjectMember::Entity(id),
         );
         let matches = AtCoordQuery::from_entity(actor).is_some_and(|q| q.matches(probe));
@@ -136,6 +137,7 @@ fn retail_hills_ordinary_move_reserves_a_collapsing_deck_cell() {
         let returned = drivers.apply_damage_to_cell((target.0 as i16, target.1 as i16));
         let sim = &runtime.simulation;
         let structural = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -177,13 +179,13 @@ fn retail_hills_ordinary_move_reserves_a_collapsing_deck_cell() {
                     &sim.substrate.occupancy,
                     &sim.substrate.entities,
                     &sim.terrain_objects,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     CellObjectMember::Entity(id)
                 )
                 .is_none()
             );
             assert_eq!(
-                sim.pending_bridge_collapses.at(0),
+                sim.map.pending_bridge_collapses.at(0),
                 None,
                 "Map587180 final clear"
             );
@@ -318,8 +320,16 @@ fn retail_hills_empty_claim_nonmatching_head_and_stale_pending_controls() {
         point: (76, 75),
         corrected_deck_level: Some(8),
     };
-    runtime.simulation.pending_bridge_collapses.append(stale);
-    runtime.simulation.pending_bridge_collapses.append(stale);
+    runtime
+        .simulation
+        .map
+        .pending_bridge_collapses
+        .append(stale);
+    runtime
+        .simulation
+        .map
+        .pending_bridge_collapses
+        .append(stale);
     let mut driver = BridgeDamageDrivers::new(
         &mut runtime.simulation,
         &runtime.resources.rules,
@@ -328,6 +338,7 @@ fn retail_hills_empty_claim_nonmatching_head_and_stale_pending_controls() {
     let no_driver = (90, 44);
     let cell = driver
         .sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -335,15 +346,15 @@ fn retail_hills_empty_claim_nonmatching_head_and_stale_pending_controls() {
     assert!(
         damage_dispatch::select_driver(
             &mut LiveCells::new(
-                driver.sim.resolved_terrain.as_ref(),
-                driver.sim.overlay_grid.as_ref()
+                driver.sim.map.resolved_terrain.as_ref(),
+                driver.sim.map.overlay_grid.as_ref()
             ),
             cell
         )
         .is_none()
     );
     assert!(!driver.apply_damage_to_cell(no_driver));
-    assert_eq!(runtime.simulation.pending_bridge_collapses.at(0), None);
+    assert_eq!(runtime.simulation.map.pending_bridge_collapses.at(0), None);
     assert_eq!(
         runtime.simulation.state_hash(),
         before,
@@ -384,8 +395,8 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
         .expect("actual physical Hills CABHUT73,73");
     let (anchor, _) = ramp_repair::hut_anchor(
         &mut LiveCells::new(
-            runtime.simulation.resolved_terrain.as_ref(),
-            runtime.simulation.overlay_grid.as_ref(),
+            runtime.simulation.map.resolved_terrain.as_ref(),
+            runtime.simulation.map.overlay_grid.as_ref(),
         ),
         (73, 73),
     )
@@ -401,6 +412,7 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
         .current();
     let cell = runtime
         .simulation
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -478,6 +490,7 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
             .unwrap();
         let sim = scene.sim();
         let structural = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -499,7 +512,7 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             CellObjectMember::Entity(victim),
         );
         if raw != 0 && at && list.is_some_and(|(p, _)| p != (76, 75)) {
@@ -525,7 +538,7 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
                 "hut C4 expiry preserves the hut"
             );
             assert!(hut.building.pending_c4_detonation.pending().is_none());
-            assert_eq!(sim.pending_bridge_collapses.at(0), None);
+            assert_eq!(sim.map.pending_bridge_collapses.at(0), None);
             return;
         }
     }
@@ -548,24 +561,33 @@ fn pending_bridge_cells_retain_order_duplicates_and_snapshot_state() {
         point: (-1, 12),
         corrected_deck_level: None,
     };
-    sim.pending_bridge_collapses.append(stock);
+    sim.map.pending_bridge_collapses.append(stock);
     let stock_hash = sim.state_hash();
-    sim.pending_bridge_collapses.clear();
-    sim.pending_bridge_collapses.append(corrected);
+    sim.map.pending_bridge_collapses.clear();
+    sim.map.pending_bridge_collapses.append(corrected);
     let corrected_hash = sim.state_hash();
     assert_ne!(
         corrected_hash, stock_hash,
         "captured height participates in the hash"
     );
-    sim.pending_bridge_collapses.append(corrected);
-    sim.pending_bridge_collapses.append(signed_point);
+    sim.map.pending_bridge_collapses.append(corrected);
+    sim.map.pending_bridge_collapses.append(signed_point);
     assert_ne!(sim.state_hash(), corrected_hash);
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "bridge", 0);
     let saved = crate::sim::snapshot::GameSnapshot::load(&bytes).unwrap();
-    assert_eq!(saved.sim.pending_bridge_collapses.at(0), Some(corrected));
-    assert_eq!(saved.sim.pending_bridge_collapses.at(1), Some(corrected));
-    assert_eq!(saved.sim.pending_bridge_collapses.at(2), Some(signed_point));
-    assert_eq!(saved.sim.pending_bridge_collapses.at(3), None);
-    sim.pending_bridge_collapses.clear();
+    assert_eq!(
+        saved.sim.map.pending_bridge_collapses.at(0),
+        Some(corrected)
+    );
+    assert_eq!(
+        saved.sim.map.pending_bridge_collapses.at(1),
+        Some(corrected)
+    );
+    assert_eq!(
+        saved.sim.map.pending_bridge_collapses.at(2),
+        Some(signed_point)
+    );
+    assert_eq!(saved.sim.map.pending_bridge_collapses.at(3), None);
+    sim.map.pending_bridge_collapses.clear();
     assert_eq!(sim.state_hash(), empty_hash);
 }

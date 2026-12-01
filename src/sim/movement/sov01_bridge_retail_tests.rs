@@ -51,7 +51,7 @@ fn sov01_transport_crosses_water_below_golden_gate() {
     };
     {
         let sim = scenario.sim();
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let receiver = foot_entry_receiver(
             sim.playfield_bounds(),
             sim.object_placement_scope_depth(),
@@ -66,8 +66,8 @@ fn sov01_transport_crosses_water_below_golden_gate() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             id,
             &scenario.runtime.resources.rules,
@@ -75,6 +75,7 @@ fn sov01_transport_crosses_water_below_golden_gate() {
         )
         .unwrap();
         let zones = sim
+            .map
             .zone_grid
             .as_ref()
             .unwrap()

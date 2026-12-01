@@ -980,7 +980,7 @@ fn house_base_control_scene(
 ) -> (Simulation, crate::sim::intern::InternedId) {
     let mut sim = Simulation::with_seed(31);
     crate::sim::arena_fixture::flat_ground(&mut sim, rules);
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     let owner = sim.interner.intern("AIHouse");
     let country = sim.interner.intern("Americans");
     sim.houses
@@ -1200,13 +1200,13 @@ fn house_trigger_retail_base_plan_gate_and_anchor_survive_production_snapshot_re
     reconstruct_cellclass_dummy_for_map_resize(
         &mut loaded.substrate.raw_cell_occupation,
         &mut loaded.substrate.base_reservations,
-        loaded.resolved_terrain.as_ref(),
-        &loaded.shared_cell_dummy,
+        loaded.map.resolved_terrain.as_ref(),
+        &loaded.map.shared_cell_dummy,
         &mut loaded.trigger_runtime,
     );
     loaded.restore_after_snapshot_load().unwrap();
     loaded.rebuild_caches_after_load(
-        sim.resolved_terrain.as_ref().unwrap().clone(),
+        sim.map.resolved_terrain.as_ref().unwrap().clone(),
         crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
         &rules,
     );

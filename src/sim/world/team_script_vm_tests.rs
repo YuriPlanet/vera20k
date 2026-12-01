@@ -71,7 +71,7 @@ fn recruiting_team_fixture() -> (Simulation, RuleSet, u64, [u64; 2]) {
         &mut sim.scenario_rng,
         &mut sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.trigger_runtime,
         team_type,
         Some(owner),
@@ -418,7 +418,7 @@ fn team_lookup_ordinary_ai_recruits_and_moves_first_name() {
         let limit = sim.houses[&owner].team_creation().timer().duration() + 600;
         let (mut sent_from, mut moved) = (None, false);
         for _ in 0..limit {
-            let grid = path_grid_snapshot(&sim.path_grid);
+            let grid = path_grid_snapshot(&sim.map.path_grid);
             sim.advance_tick(
                 &[],
                 Some(&rules),
@@ -728,7 +728,7 @@ fn team_fixture(
         &mut sim.scenario_rng,
         &mut sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.trigger_runtime,
         team_type,
         Some(owner),
@@ -874,10 +874,10 @@ fn only_a_human_scanner_passes_over_an_unarmed_building() {
             &sim.team_script_vm,
             &sim.houses,
             &mut sim.scan_batch,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.power_states,
             &rules,
             None,

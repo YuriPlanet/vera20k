@@ -58,20 +58,36 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
 use crate::sim::cell_rect::cell_is_in_playfield_height_aware;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::light_sources::LightingSources;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
 pub use crate::sim::overlay_mark_host::RuntimeOverlayError;
 use crate::sim::overlay_mark_host::{OverlayRecalc, SimulationMarkHost};
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_post_map::refresh_bridge_runtime_after_crate_mark;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::LoadObjectLifecycle;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 use crate::sim::world::cell_grid;
 use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::map_rect;
 
 /// Retry budget inside one placer call. Every attempt spends its two draws
@@ -225,8 +241,8 @@ fn place_scenario_start_crates_with_failure(
         refresh_bridge_runtime_after_crate_mark(
             sim.playfield_bounds(),
             sim.playfield_size_height(),
-            sim.resolved_terrain.as_ref(),
-            &mut sim.bridge_state,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.map.bridge_state,
         );
         let _ = sim.rebuild_dynamic_navigation(rules);
     }
@@ -272,7 +288,7 @@ fn place_one_random_crate(
         let movement_surface = crate_surface_at_packed(
             sim.playfield_bounds(),
             sim.playfield_size_height(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             drawn,
         );
 
@@ -283,10 +299,10 @@ fn place_one_random_crate(
             &sim.substrate.raw_cell_occupation,
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             drawn,
             movement_surface,
@@ -328,7 +344,7 @@ fn place_overlay_and_init_timer(
         || !cell_is_in_playfield_height_aware(
             (i32::from(cell.0), i32::from(cell.1)),
             sim.playfield_bounds(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         )
     {
         return Ok(None);
@@ -336,6 +352,7 @@ fn place_overlay_and_init_timer(
     // A cell that already carries ore, a wall, a bridge piece or another
     // crate cannot take one.
     if sim
+        .map
         .overlay_grid
         .as_ref()
         .is_some_and(|grid| grid.cell(cell.0, cell.1).overlay_id.is_some())
@@ -380,7 +397,7 @@ pub(crate) fn place_crate(
     let surface = crate_surface_at_packed(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         requested,
     );
     let Some(snapped) = snap_to_passable(
@@ -390,10 +407,10 @@ pub(crate) fn place_crate(
         &sim.substrate.raw_cell_occupation,
         &sim.substrate.entities,
         &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         sim.session.binary_frame(),
         requested,
         surface,
@@ -419,9 +436,9 @@ pub(crate) fn place_crate(
         write_crate_mark_raw_data(
             sim.playfield_bounds(),
             sim.playfield_size_height(),
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
             (snapped.0 as i16, snapped.1 as i16),
             powerup,
         );
@@ -503,7 +520,7 @@ fn validate_and_stamp_candidate_inner(
     // CrateValidate4A18F0 clears A8E7AC at4A190B, then restores it on
     // both returns. The constructor/Mark below also serves non-crate callers.
     sim.without_object_placement_scope(|sim| {
-        let selected = match crate_surface_at(sim.resolved_terrain.as_ref(), cell) {
+        let selected = match crate_surface_at(sim.map.resolved_terrain.as_ref(), cell) {
             CrateSurface::Water => rules.water_crate_img.as_deref(),
             CrateSurface::Land => rules.wood_crate_img.as_deref(),
         }
@@ -515,7 +532,28 @@ fn validate_and_stamp_candidate_inner(
             return Ok(AcceptedCellResult::Ghost);
         }
         construct_runtime_overlay(
-            sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.load_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
             rules,
             full_rules,
             overlay_registry,
@@ -533,7 +571,28 @@ fn validate_and_stamp_candidate_inner(
 /// LoadObjectLifecycle keeps the transient Overlay's registries and identity.
 /// Visible when Mark left a new identity on the cell.
 pub(crate) fn construct_runtime_overlay(
-    sim: &mut Simulation,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &CrateRules,
     full_rules: &RuleSet,
     overlay_registry: &OverlayTypeRegistry,
@@ -549,31 +608,31 @@ pub(crate) fn construct_runtime_overlay(
     // an ordinary crate spends an ID even though Mark immediately UnInit's
     // this transient object. Evidence: trigger_crate money.lifecycle and the
     // shared bridge_constructor corpus. Allocate before a nested CellAnim.
-    let stable_id = sim.substrate.allocate_stable_id();
-    let handle = sim.load_objects.construct_overlay(stable_id, cell, || {
+    let stable_id = substrate.allocate_stable_id();
+    let handle = load_objects.construct_overlay(stable_id, cell, || {
         crate::sim::native_identity::NativeUniqueIdCursor::assign_runtime(
-            &mut sim.native_unique_ids,
+            &mut *native_unique_ids_slot,
         )
     })?;
     // `OverlayClass::OverlayClass @ 0x005FC380` performs the TerrainClass scan
     // before calling Unlimbo. A hit skips Unlimbo, so Mark never runs.
-    if sim.terrain_objects.cell_index().contains_key(&cell) {
-        sim.load_objects.finish_unrevealed_survivor(handle)?;
+    if terrain_objects.cell_index().contains_key(&cell) {
+        load_objects.finish_unrevealed_survivor(handle)?;
         return Ok(AcceptedCellResult::Ghost);
     }
-    if sim
+    if map
         .resolved_terrain
         .as_ref()
         .and_then(|terrain| terrain.cell(cell.0, cell.1))
         .is_none()
     {
-        sim.load_objects.finish_unrevealed_survivor(handle)?;
+        load_objects.finish_unrevealed_survivor(handle)?;
         return Ok(AcceptedCellResult::Ghost);
     }
-    let dirty_cell = sim.load_objects.begin_mark(handle, None)?;
-    sim.dirty_cells.mark_tactical(dirty_cell);
+    let dirty_cell = load_objects.begin_mark(handle, None)?;
+    dirty_cells.mark_tactical(dirty_cell);
 
-    let identity_before = crate_cell_identity(sim.overlay_grid.as_ref(), cell);
+    let identity_before = crate_cell_identity(map.overlay_grid.as_ref(), cell);
     let request = OverlayMarkRequest {
         overlay_id: selected_id,
         flags: selected_flags,
@@ -588,24 +647,48 @@ pub(crate) fn construct_runtime_overlay(
         crate_images: MarkCrateImages::resolve(rules, overlay_registry),
     };
     let outcome = mark_overlay(
-        &mut SimulationMarkHost::new(sim, full_rules, overlay_registry, recalc),
+        &mut SimulationMarkHost::new(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            debug_tools,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            lighting_sources,
+            projectiles,
+            waves,
+            houses,
+            map,
+            dirty_cells,
+            alpha_shapes,
+            full_rules,
+            overlay_registry,
+            recalc,
+        ),
         &request,
     )?;
     match outcome {
         OverlayMarkOutcome::SlopeRefused => {
-            sim.load_objects.finish_slope_survivor(handle)?;
+            load_objects.finish_slope_survivor(handle)?;
             return Ok(AcceptedCellResult::Ghost);
         }
         OverlayMarkOutcome::WallRefused => {
-            sim.load_objects
-                .finish_wall_reject(handle, &mut sim.substrate.pending_delete)?;
+            load_objects.finish_wall_reject(handle, &mut substrate.pending_delete)?;
             return Ok(AcceptedCellResult::Ghost);
         }
-        OverlayMarkOutcome::Marked => sim
-            .load_objects
-            .finish_common(handle, &mut sim.substrate.pending_delete)?,
+        OverlayMarkOutcome::Marked => {
+            load_objects.finish_common(handle, &mut substrate.pending_delete)?
+        }
     }
-    let identity_after = crate_cell_identity(sim.overlay_grid.as_ref(), cell);
+    let identity_after = crate_cell_identity(map.overlay_grid.as_ref(), cell);
     if identity_after.is_some() && identity_after != identity_before {
         Ok(AcceptedCellResult::Visible)
     } else {
@@ -852,7 +935,28 @@ pub(crate) mod tests {
             .expect("valid crate fixture")
     }
     fn construct_runtime_overlay(
-        sim: &mut Simulation,
+        playfield_bounds: Option<PlayfieldBounds>,
+        playfield_size_height: Option<i32>,
+        object_placement_scope_depth: u32,
+        substrate: &mut ObjectSubstrate,
+        interner: &mut StringInterner,
+        terrain_objects: &mut TerrainObjectStore,
+        ore_growth_config: &OreGrowthConfig,
+        ore_growth_state: &mut OreGrowthState,
+        session: &ScenarioSession,
+        debug_tools: &DebugTools,
+        rng: &mut crate::sim::rng::SimRng,
+        native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+        load_objects: &mut LoadObjectLifecycle,
+        lifecycle_test_events: &mut LifecycleTestEvents,
+        sounds: &mut FrameChannel<SimSoundEvent>,
+        lighting_sources: &mut LightingSources,
+        projectiles: &mut ProjectileStore,
+        waves: &mut WaveStore,
+        houses: &Houses,
+        map: &mut WorldMap,
+        dirty_cells: &mut DirtyCells,
+        alpha_shapes: &mut AlphaShapes,
         crate_rules: &CrateRules,
         rules: &RuleSet,
         registry: &OverlayTypeRegistry,
@@ -860,7 +964,28 @@ pub(crate) mod tests {
         selected: u8,
     ) -> AcceptedCellResult {
         super::construct_runtime_overlay(
-            sim,
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            debug_tools,
+            rng,
+            native_unique_ids_slot,
+            load_objects,
+            lifecycle_test_events,
+            sounds,
+            lighting_sources,
+            projectiles,
+            waves,
+            houses,
+            map,
+            dirty_cells,
+            alpha_shapes,
             crate_rules,
             rules,
             registry,
@@ -977,8 +1102,8 @@ pub(crate) mod tests {
         }));
         sim.set_playfield_size_height_for_test(Some(20));
         sim.session.game_options_mut_for_test().crates = true;
-        *sim.overlay_grid = Some(OverlayGrid::new(MAP, MAP));
-        *sim.resolved_terrain = Some(uniform_terrain(false));
+        *sim.map.overlay_grid = Some(OverlayGrid::new(MAP, MAP));
+        *sim.map.resolved_terrain = Some(uniform_terrain(false));
         sim
     }
 
@@ -1092,7 +1217,7 @@ pub(crate) mod tests {
         let registry = rules.overlay_registry();
         let grid = PathGrid::test_all_passable(MAP, MAP);
         let mut sim = sim_with_grid(7);
-        crate::sim::world::install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+        crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
         sim.session.game_options_mut_for_test().crates = false;
         let rng_before = sim.scenario_rng.state();
 
@@ -1106,7 +1231,7 @@ pub(crate) mod tests {
                 visible: 0,
             }
         );
-        assert!(crate_cells(sim.overlay_grid.as_ref(), registry).is_empty());
+        assert!(crate_cells(sim.map.overlay_grid.as_ref(), registry).is_empty());
         assert_eq!(sim.scenario_rng.state(), rng_before);
     }
 
@@ -1116,7 +1241,7 @@ pub(crate) mod tests {
         let registry = rules.overlay_registry();
         let grid = PathGrid::test_all_passable(MAP, MAP);
         let mut sim = sim_with_grid(0xBAD5_1E00);
-        crate::sim::world::install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+        crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
         sim.set_playfield_size_height_for_test(None);
         let before = sim.scenario_rng.state();
 
@@ -1135,7 +1260,7 @@ pub(crate) mod tests {
         let grid = PathGrid::test_all_passable(MAP, MAP);
 
         let mut first = sim_with_grid(0xABCD);
-        crate::sim::world::install_fixture_path_grid(&mut first.path_grid, Some(&grid));
+        crate::sim::world::install_fixture_path_grid(&mut first.map.path_grid, Some(&grid));
         let mut replay = first.scenario_rng.clone();
         place_scenario_start_crates(&mut first, &rules, registry, 3);
 
@@ -1152,20 +1277,20 @@ pub(crate) mod tests {
         );
 
         let mut same_cursor = sim_with_grid(0xABCD);
-        crate::sim::world::install_fixture_path_grid(&mut same_cursor.path_grid, Some(&grid));
+        crate::sim::world::install_fixture_path_grid(&mut same_cursor.map.path_grid, Some(&grid));
         place_scenario_start_crates(&mut same_cursor, &rules, registry, 3);
         let mut other_cursor = sim_with_grid(0x1111);
-        crate::sim::world::install_fixture_path_grid(&mut other_cursor.path_grid, Some(&grid));
+        crate::sim::world::install_fixture_path_grid(&mut other_cursor.map.path_grid, Some(&grid));
         place_scenario_start_crates(&mut other_cursor, &rules, registry, 3);
 
         assert_eq!(
-            crate_cells(first.overlay_grid.as_ref(), registry),
-            crate_cells(same_cursor.overlay_grid.as_ref(), registry),
+            crate_cells(first.map.overlay_grid.as_ref(), registry),
+            crate_cells(same_cursor.map.overlay_grid.as_ref(), registry),
             "the same scenario cursor must scatter crates identically"
         );
         assert_ne!(
-            crate_cells(first.overlay_grid.as_ref(), registry),
-            crate_cells(other_cursor.overlay_grid.as_ref(), registry),
+            crate_cells(first.map.overlay_grid.as_ref(), registry),
+            crate_cells(other_cursor.map.overlay_grid.as_ref(), registry),
             "a different scenario cursor must scatter crates differently"
         );
     }
@@ -1181,14 +1306,14 @@ pub(crate) mod tests {
         let wood = registry.id_for_name("WOOD").unwrap();
         for (powerup, data) in [(Some(0u8), 0u8), (None, u8::MAX)] {
             let mut sim = sim_with_grid(0x5EED);
-            crate::sim::world::install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+            crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
             let mut replay = sim.scenario_rng.clone();
 
             assert!(place_crate(&mut sim, &rules, registry, (12, 14), powerup));
 
             replay.next_range_u32_inclusive(0, 0x7fff_fffe);
             assert_eq!(sim.scenario_rng.state(), replay.state(), "{powerup:?}");
-            let cell = *sim.overlay_grid.as_ref().unwrap().cell(12, 14);
+            let cell = *sim.map.overlay_grid.as_ref().unwrap().cell(12, 14);
             assert_eq!((cell.overlay_id, cell.overlay_data), (Some(wood), data));
             let slot = sim.crate_authority().slots()[0];
             assert_eq!((slot.cell_x, slot.cell_y), (12, 14));
@@ -1201,7 +1326,7 @@ pub(crate) mod tests {
         let registry = rules.overlay_registry();
         let grid = PathGrid::test_all_passable(MAP, MAP);
         let mut sim = sim_with_grid(0xA11CE);
-        crate::sim::world::install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+        crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
         let mut replay = sim.scenario_rng.clone();
 
         let first = (
@@ -1216,7 +1341,8 @@ pub(crate) mod tests {
         replay.next_range_u32_inclusive(0, 0x7fff_fffe);
 
         let blocker = registry.id_for_name("TIB01").expect("overlay type");
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_mut()
             .expect("overlay grid")
             .place_overlay(first.0, first.1, blocker, 0);
@@ -1225,7 +1351,7 @@ pub(crate) mod tests {
 
         assert_eq!((result.accepted, result.visible), (1, 1));
         assert_eq!(
-            crate_cells(sim.overlay_grid.as_ref(), registry),
+            crate_cells(sim.map.overlay_grid.as_ref(), registry),
             vec![second]
         );
         assert_eq!(sim.scenario_rng.state(), replay.state());
@@ -1239,7 +1365,7 @@ pub(crate) mod tests {
 
         // Seed 1671 yields (37,4), timer, (37,4), then retry (5,8).
         let mut sim = sim_with_grid(1671);
-        crate::sim::world::install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+        crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
         let mut replay = sim.scenario_rng.clone();
         let first = (
             replay.next_range_u32_inclusive(1, u32::from(MAP - 1)) as u16,
@@ -1265,7 +1391,7 @@ pub(crate) mod tests {
 
         assert_eq!((result.accepted, result.visible), (2, 2));
         assert_eq!(
-            crate_cells(sim.overlay_grid.as_ref(), registry)
+            crate_cells(sim.map.overlay_grid.as_ref(), registry)
                 .into_iter()
                 .collect::<BTreeSet<_>>(),
             BTreeSet::from([first, retry])
@@ -1280,7 +1406,7 @@ pub(crate) mod tests {
         let registry = rules.overlay_registry();
         let grid = PathGrid::test_all_passable(MAP, MAP);
         let mut sim = sim_with_grid(0xF411ED);
-        crate::sim::world::install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+        crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
         // Empty diamond: every FNPC candidate fails the mandatory anchor gate
         // (and the independent final playfield gate would reject it too).
         sim.set_playfield_bounds_for_test(Some(PlayfieldBounds {
@@ -1299,7 +1425,7 @@ pub(crate) mod tests {
         let result = place_scenario_start_crates(&mut sim, &rules, registry, 1);
 
         assert_eq!((result.accepted, result.visible), (0, 0));
-        assert!(crate_cells(sim.overlay_grid.as_ref(), registry).is_empty());
+        assert!(crate_cells(sim.map.overlay_grid.as_ref(), registry).is_empty());
         assert_eq!(sim.crate_authority().slots()[0], CrateSlot::default());
         assert_eq!(sim.scenario_rng.state(), replay.state());
     }
@@ -1310,7 +1436,7 @@ pub(crate) mod tests {
         let registry = rules.overlay_registry();
         let grid = PathGrid::test_all_passable(MAP, MAP);
         let mut sim = sim_with_grid(0x5107_0256);
-        crate::sim::world::install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+        crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
         let mut replay = sim.scenario_rng.clone();
         let mut occupied = BTreeSet::new();
         while occupied.len() < state::CRATE_SLOT_CAPACITY {
@@ -1350,7 +1476,7 @@ pub(crate) mod tests {
 
         for bit in [1, 2, 4, 8, 16, 32, 64, 128] {
             let mut sim = sim_with_grid(0x0CC0_0000 + u64::from(bit));
-            crate::sim::world::install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+            crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
             let (drawn, mut replay) = first_random_cell(
                 sim.playfield_bounds(),
                 sim.playfield_size_height(),
@@ -1368,7 +1494,7 @@ pub(crate) mod tests {
                 (1, 1),
                 "tested {bit:#04x}"
             );
-            let placed = crate_cells(sim.overlay_grid.as_ref(), registry);
+            let placed = crate_cells(sim.map.overlay_grid.as_ref(), registry);
             assert_eq!(placed.len(), 1, "tested {bit:#04x}");
             let placed = placed[0];
             assert_eq!(
@@ -1398,7 +1524,7 @@ pub(crate) mod tests {
 
         for bit in [1, 2, 4, 8, 16, 32, 64, 128] {
             let mut sim = sim_with_grid(0x0CC0_0000 + u64::from(bit));
-            crate::sim::world::install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+            crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
             sim.substrate
                 .raw_cell_occupation
                 .mark_ground(cell.0, cell.1, bit);
@@ -1417,7 +1543,7 @@ pub(crate) mod tests {
             );
             assert!(sim.crate_authority().slots()[0].cell_x != 0);
             assert_eq!(
-                crate_cells(sim.overlay_grid.as_ref(), registry).contains(&cell),
+                crate_cells(sim.map.overlay_grid.as_ref(), registry).contains(&cell),
                 false,
                 "occupied crate Mark preserves the timed ghost"
             );
@@ -1450,7 +1576,28 @@ pub(crate) mod tests {
                 .mark_ground(cell.0, cell.1, bit);
             let before = sim.scenario_rng.native_state_hex();
             let result = construct_runtime_overlay(
-                &mut sim,
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.load_objects,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.lighting_sources,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &sim.houses,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
                 &rules.crate_rules,
                 &rules,
                 &registry,
@@ -1481,7 +1628,8 @@ pub(crate) mod tests {
         let incoming = registry.id_for_name("WOOD").unwrap();
         for (initial_scope, occupation) in [(false, 0), (false, 0xFF), (true, 0), (true, 0xFF)] {
             let mut sim = sim_with_grid(78);
-            sim.overlay_grid
+            sim.map
+                .overlay_grid
                 .as_mut()
                 .unwrap()
                 .place_overlay(cell.0, cell.1, old, 7);
@@ -1491,7 +1639,28 @@ pub(crate) mod tests {
             let result = if initial_scope {
                 sim.with_object_placement_scope(|sim| {
                     construct_runtime_overlay(
-                        sim,
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        sim.object_placement_scope_depth(),
+                        &mut sim.substrate,
+                        &mut sim.interner,
+                        &mut sim.terrain_objects,
+                        &sim.ore_growth_config,
+                        &mut sim.ore_growth_state,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &mut sim.scenario_rng,
+                        &mut sim.native_unique_ids,
+                        &mut sim.load_objects,
+                        &mut sim.lifecycle_test_events,
+                        &mut sim.sound_events,
+                        &mut sim.lighting_sources,
+                        &mut sim.projectiles,
+                        &mut sim.waves,
+                        &sim.houses,
+                        &mut sim.map,
+                        &mut sim.dirty_cells,
+                        &mut sim.alpha_shapes,
                         &rules.crate_rules,
                         &rules,
                         &registry,
@@ -1501,7 +1670,28 @@ pub(crate) mod tests {
                 })
             } else {
                 construct_runtime_overlay(
-                    &mut sim,
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.load_objects,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.lighting_sources,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &sim.houses,
+                    &mut sim.map,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
                     &rules.crate_rules,
                     &rules,
                     &registry,
@@ -1517,7 +1707,7 @@ pub(crate) mod tests {
                     AcceptedCellResult::Ghost
                 }
             );
-            let fields = sim.overlay_grid.as_ref().unwrap().cell(cell.0, cell.1);
+            let fields = sim.map.overlay_grid.as_ref().unwrap().cell(cell.0, cell.1);
             assert_eq!(
                 (fields.overlay_id, fields.overlay_data),
                 if initial_scope {
@@ -1542,7 +1732,7 @@ pub(crate) mod tests {
         let grid = PathGrid::test_all_passable(MAP, MAP);
 
         let mut null_sim = sim_with_grid(0xA011_0001);
-        crate::sim::world::install_fixture_path_grid(&mut null_sim.path_grid, Some(&grid));
+        crate::sim::world::install_fixture_path_grid(&mut null_sim.map.path_grid, Some(&grid));
         null_sim.session.set_binary_frame_for_test(u32::MAX);
         let (null_cell, mut null_replay) = first_random_cell(
             null_sim.playfield_bounds(),
@@ -1564,6 +1754,7 @@ pub(crate) mod tests {
         assert_eq!((null_result.accepted, null_result.visible), (1, 0));
         assert!(
             null_sim
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -1583,7 +1774,7 @@ pub(crate) mod tests {
         assert_eq!(null_sim.scenario_rng.state(), null_replay.state());
 
         let mut terrain_sim = sim_with_grid(0xA011_0002);
-        crate::sim::world::install_fixture_path_grid(&mut terrain_sim.path_grid, Some(&grid));
+        crate::sim::world::install_fixture_path_grid(&mut terrain_sim.map.path_grid, Some(&grid));
         let (cell, _) = first_random_cell(
             terrain_sim.playfield_bounds(),
             terrain_sim.playfield_size_height(),
@@ -1617,7 +1808,7 @@ pub(crate) mod tests {
             ForcedPostPrecheckFailure::Mark,
         ] {
             let mut sim = sim_with_grid(0xFA11_0000 + failure as u64);
-            crate::sim::world::install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+            crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
             let result =
                 place_scenario_start_crates_with_failure(&mut sim, &rules, registry, 1, failure);
             assert_eq!((result.accepted, result.visible), (1, 0));
@@ -1625,7 +1816,8 @@ pub(crate) mod tests {
             assert!(!slot.is_empty());
             assert_eq!(slot.aux, 0x40b5_1800);
             assert!(
-                sim.overlay_grid
+                sim.map
+                    .overlay_grid
                     .as_ref()
                     .unwrap()
                     .iter_occupied()
@@ -1647,6 +1839,7 @@ pub(crate) mod tests {
         let mut sim = sim_with_grid(0xA11A_5001);
         let cell = (7, 9);
         let terrain_cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -1666,7 +1859,8 @@ pub(crate) mod tests {
 
         assert_eq!(result, AcceptedCellResult::Visible);
         assert_eq!(
-            sim.overlay_grid
+            sim.map
+                .overlay_grid
                 .as_ref()
                 .unwrap()
                 .cell(cell.0, cell.1)
@@ -1676,6 +1870,7 @@ pub(crate) mod tests {
 
         let mut zero_float = sim_with_grid(0xA11A_5002);
         let zero_cell = zero_float
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -1704,6 +1899,7 @@ pub(crate) mod tests {
 
         let mut visible = sim_with_grid(0xB21D_0001);
         let terrain_cell = visible
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -1730,6 +1926,7 @@ pub(crate) mod tests {
 
         let mut non_object_deck = sim_with_grid(0xB21D_0002);
         let terrain_cell = non_object_deck
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -1758,6 +1955,7 @@ pub(crate) mod tests {
 
         let mut object_deck = sim_with_grid(0xB21D_0003);
         let terrain_cell = object_deck
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -1789,6 +1987,7 @@ pub(crate) mod tests {
         let cell = (12, 12);
         let mut ordinary = sim_with_grid(0xB200_0001);
         ordinary
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -1816,6 +2015,7 @@ pub(crate) mod tests {
         };
         let mut exempt = sim_with_grid(0xB200_0002);
         exempt
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -1866,6 +2066,7 @@ pub(crate) mod tests {
                 AcceptedCellResult::Visible
             );
             let projected = sim
+                .map
                 .resolved_terrain
                 .as_ref()
                 .unwrap()
@@ -1877,13 +2078,18 @@ pub(crate) mod tests {
                 Some(crate::rules::terrain_rules::test_speed_percent(37))
             );
         }
-        let repeated = sim.overlay_grid.as_mut().unwrap().recalculate_runtime_cell(
-            sim.resolved_terrain.as_mut().unwrap(),
-            registry,
-            cells[0],
-        );
+        let repeated = sim
+            .map
+            .overlay_grid
+            .as_mut()
+            .unwrap()
+            .recalculate_runtime_cell(
+                sim.map.resolved_terrain.as_mut().unwrap(),
+                registry,
+                cells[0],
+            );
         assert!(!repeated.navigation_changed);
-        let mut pending = sim.overlay_grid.as_ref().unwrap().clone();
+        let mut pending = sim.map.overlay_grid.as_ref().unwrap().clone();
         assert_eq!(pending.take_synchronous_navigation_cells(), cells);
         assert_eq!(pending.take_dirty_cells(), cells);
 
@@ -1895,14 +2101,14 @@ pub(crate) mod tests {
             &[],
             &mut crate::sim::world::FrameEffects::default(),
         );
-        let mut pending = sim.overlay_grid.as_ref().unwrap().clone();
+        let mut pending = sim.map.overlay_grid.as_ref().unwrap().clone();
         assert!(pending.take_synchronous_navigation_cells().is_empty());
         assert_eq!(
             pending.take_dirty_cells(),
             cells,
             "next-reader settlement does not consume presentation dirtiness"
         );
-        let settled = crate::sim::world::path_grid_snapshot(&sim.path_grid).unwrap();
+        let settled = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
         let first = sim
             .advance_app_frame(
                 &[],
@@ -1921,7 +2127,7 @@ pub(crate) mod tests {
             cells
         );
         assert_eq!(first.tick.state_hash, Some(sim.state_hash()));
-        let published = crate::sim::world::path_grid_snapshot(&sim.path_grid).unwrap();
+        let published = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
         assert!(
             Arc::ptr_eq(&settled, &published),
             "the next-reader settlement already published the Recalc"
@@ -1938,7 +2144,7 @@ pub(crate) mod tests {
         assert!(second.overlay_updates.is_empty());
         assert!(Arc::ptr_eq(
             &published,
-            &crate::sim::world::path_grid_snapshot(&sim.path_grid).unwrap()
+            &crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap()
         ));
         assert_eq!(second.tick.state_hash, Some(sim.state_hash()));
     }
@@ -1960,7 +2166,8 @@ pub(crate) mod tests {
         sim.substrate
             .raw_cell_occupation
             .mark_deck(cell.0, cell.1, 0xFF);
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .cell_mut_for_test(cell.0, cell.1)
@@ -1978,7 +2185,7 @@ pub(crate) mod tests {
             ),
             AcceptedCellResult::Visible
         );
-        let written = sim.overlay_grid.as_ref().unwrap().cell(cell.0, cell.1);
+        let written = sim.map.overlay_grid.as_ref().unwrap().cell(cell.0, cell.1);
         assert_eq!(written.overlay_id, Some(0));
         assert_eq!(written.overlay_data, 0, "Railroad wins over Crate=yes");
     }
@@ -2000,6 +2207,7 @@ pub(crate) mod tests {
             .raw_cell_occupation
             .mark_ground(cell.0, cell.1, 0xFF);
         visible
+            .map
             .overlay_grid
             .as_mut()
             .unwrap()
@@ -2015,7 +2223,7 @@ pub(crate) mod tests {
             ),
             AcceptedCellResult::Visible
         );
-        let grid = visible.overlay_grid.as_ref().unwrap();
+        let grid = visible.map.overlay_grid.as_ref().unwrap();
         assert_eq!(grid.cell(cell.0, cell.1).overlay_data, 0x02);
         assert_eq!(grid.cell(cell.0 + 1, cell.1).overlay_data, 0x08);
 
@@ -2034,6 +2242,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             blocked
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -2057,7 +2266,7 @@ pub(crate) mod tests {
         let retained_owner = sim.interner.intern("RetainedOwner");
         let rubble = sim.interner.intern("RetainedRubble");
         {
-            let grid = sim.overlay_grid.as_mut().unwrap();
+            let grid = sim.map.overlay_grid.as_mut().unwrap();
             let target = grid.cell_mut_for_test(cell.0, cell.1);
             target.wall_owner = Some(retained_owner);
             target.rubble_building_type = Some(rubble);
@@ -2077,7 +2286,7 @@ pub(crate) mod tests {
         });
         assert_eq!(result, AcceptedCellResult::Visible);
         assert!(!sim.object_placement_scope_active());
-        let grid = sim.overlay_grid.as_ref().unwrap();
+        let grid = sim.map.overlay_grid.as_ref().unwrap();
         let marked = grid.cell(cell.0, cell.1);
         assert_eq!((marked.overlay_id, marked.overlay_data), (Some(0), 0));
         assert_eq!(marked.wall_owner, Some(retained_owner));
@@ -2134,7 +2343,8 @@ pub(crate) mod tests {
         });
         assert!(!sim.object_placement_scope_active());
         assert_eq!(
-            sim.overlay_grid
+            sim.map
+                .overlay_grid
                 .as_ref()
                 .unwrap()
                 .cell(cell.0, cell.1)
@@ -2161,7 +2371,8 @@ pub(crate) mod tests {
             let mut sim = sim_with_grid(0x14090004);
             let cell = (12, 13);
             for neighbor in [(11, 12), (12, 12), (13, 13), (12, 14)] {
-                sim.overlay_grid
+                sim.map
+                    .overlay_grid
                     .as_mut()
                     .unwrap()
                     .place_overlay(neighbor.0, neighbor.1, 0, 1);
@@ -2178,7 +2389,8 @@ pub(crate) mod tests {
                 AcceptedCellResult::Visible
             );
             assert_eq!(
-                sim.overlay_grid
+                sim.map
+                    .overlay_grid
                     .as_ref()
                     .unwrap()
                     .cell(cell.0, cell.1)
@@ -2246,9 +2458,10 @@ pub(crate) mod tests {
             .session
             .lighting_mut()
             .set_target_ambient_for_test(profiles.ion.ambient_percent);
-        let terrain = incoming.resolved_terrain.take().unwrap();
+        let terrain = incoming.map.resolved_terrain.take().unwrap();
         incoming.install_resolved_terrain_for_new_map(terrain.clone());
         incoming
+            .map
             .overlay_grid
             .as_mut()
             .unwrap()
@@ -2281,8 +2494,8 @@ pub(crate) mod tests {
                 &mut restored.session,
                 &mut restored.main_rng,
                 &mut restored.mapgen_rng,
-                &mut restored.resolved_terrain,
-                &mut restored.shared_cell_dummy,
+                &mut restored.map.resolved_terrain,
+                &mut restored.map.shared_cell_dummy,
                 if in_game {
                     SnapshotProcessState::Live(&outgoing)
                 } else {
@@ -2391,6 +2604,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             ghost
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -2417,6 +2631,7 @@ pub(crate) mod tests {
         assert_eq!(terrain_object.substrate.anims.iter().count(), 0);
         assert_eq!(
             terrain_object
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -2442,14 +2657,14 @@ pub(crate) mod tests {
                 write_crate_mark_raw_data(
                     sim.playfield_bounds(),
                     sim.playfield_size_height(),
-                    sim.resolved_terrain.as_ref(),
-                    &sim.shared_cell_dummy,
-                    &mut sim.overlay_grid,
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
                     (target.0 as i16, target.1 as i16),
                     7,
                 );
             }
-            let _ = sim.overlay_grid.as_mut().unwrap().take_dirty_cells();
+            let _ = sim.map.overlay_grid.as_mut().unwrap().take_dirty_cells();
             sim
         };
 
@@ -2476,7 +2691,7 @@ pub(crate) mod tests {
             ),
             AcceptedCellResult::Ghost
         );
-        let grid = blocked.overlay_grid.as_ref().unwrap();
+        let grid = blocked.map.overlay_grid.as_ref().unwrap();
         assert_eq!(grid.cell(12, 13).overlay_id, None);
         for target in [(12, 13), (12, 12), (12, 11), (12, 14)] {
             assert_eq!(grid.cell(target.0, target.1).overlay_data, 0, "{target:?}");
@@ -2493,7 +2708,7 @@ pub(crate) mod tests {
             ),
             AcceptedCellResult::Visible
         );
-        let grid = sim.overlay_grid.as_ref().unwrap();
+        let grid = sim.map.overlay_grid.as_ref().unwrap();
         assert_eq!(
             (grid.cell(12, 13).overlay_id, grid.cell(12, 13).overlay_data),
             (Some(0x18), u8::MAX),
@@ -2504,7 +2719,7 @@ pub(crate) mod tests {
         }
         assert_eq!(grid.cell(12, 10).overlay_data, 7, "F3 gets flags, not data");
 
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let anchor = terrain.cell(12, 13).unwrap().bridge_facts;
         assert!(anchor.is_anchor_self());
         assert!(anchor.has_structural_bridge());
@@ -2513,13 +2728,14 @@ pub(crate) mod tests {
         write_crate_mark_raw_data(
             terrain_blocked.playfield_bounds(),
             terrain_blocked.playfield_size_height(),
-            terrain_blocked.resolved_terrain.as_ref(),
-            &terrain_blocked.shared_cell_dummy,
-            &mut terrain_blocked.overlay_grid,
+            terrain_blocked.map.resolved_terrain.as_ref(),
+            &terrain_blocked.map.shared_cell_dummy,
+            &mut terrain_blocked.map.overlay_grid,
             (12, 13),
             7,
         );
         let _ = terrain_blocked
+            .map
             .overlay_grid
             .as_mut()
             .unwrap()
@@ -2540,6 +2756,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             terrain_blocked
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -2550,6 +2767,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             terrain_blocked
+                .map
                 .resolved_terrain
                 .as_ref()
                 .unwrap()
@@ -2562,6 +2780,7 @@ pub(crate) mod tests {
         );
         assert!(
             terrain_blocked
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -2596,7 +2815,7 @@ pub(crate) mod tests {
                 ),
                 AcceptedCellResult::Visible
             );
-            let grid = sim.overlay_grid.as_ref().unwrap();
+            let grid = sim.map.overlay_grid.as_ref().unwrap();
             assert_eq!(
                 (grid.cell(12, 13).overlay_id, grid.cell(12, 13).overlay_data),
                 (Some(0x19), anchor_data),
@@ -2619,7 +2838,8 @@ pub(crate) mod tests {
         };
         let origin = (20, 20);
         let mut sim = sim_with_grid(0x14090008);
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_mut()
             .unwrap()
             .place_overlay(15, 20, 0x5E, 1);
@@ -2637,7 +2857,7 @@ pub(crate) mod tests {
             AcceptedCellResult::Visible
         );
         assert_eq!(sim.scenario_rng.state(), replay.state());
-        let grid = sim.overlay_grid.as_ref().unwrap();
+        let grid = sim.map.overlay_grid.as_ref().unwrap();
         assert_eq!(
             (grid.cell(20, 20).overlay_id, grid.cell(20, 20).overlay_data),
             (Some(0x5C), 1)
@@ -2647,6 +2867,7 @@ pub(crate) mod tests {
         assert_eq!(grid.cell(19, 21).overlay_id, Some(0x4A + body_draws[11]));
         assert_eq!(grid.cell(19, 21).overlay_data, 2);
         let origin_terrain = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -2664,6 +2885,7 @@ pub(crate) mod tests {
 
         let mut occupied = sim_with_grid(0x14090009);
         occupied
+            .map
             .overlay_grid
             .as_mut()
             .unwrap()
@@ -2682,6 +2904,7 @@ pub(crate) mod tests {
         assert_eq!(occupied.scenario_rng.state(), before);
         assert_eq!(
             occupied
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -2714,8 +2937,8 @@ pub(crate) mod tests {
             AcceptedCellResult::Visible
         );
         let dummy = crate::sim::world::effective_shared_cell_dummy(
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
         );
         assert_eq!(dummy.overlay_fields(), (Some(0x60), 0));
         assert_eq!(dummy.snapshot().coord, (-1, 1));
@@ -2752,7 +2975,28 @@ pub(crate) mod tests {
             let mut sim = sim_with_grid(0x14090013);
             assert_eq!(
                 super::construct_runtime_overlay(
-                    &mut sim,
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.load_objects,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.lighting_sources,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &sim.houses,
+                    &mut sim.map,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
                     &CrateRules::default(),
                     crate::rules::ruleset::RuleSet::empty_for_test(),
                     &registry,
@@ -2767,8 +3011,8 @@ pub(crate) mod tests {
         };
         let dummy = |sim: &Simulation| {
             crate::sim::world::effective_shared_cell_dummy(
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
             )
             .snapshot()
             .coord
@@ -2778,8 +3022,8 @@ pub(crate) mod tests {
         assert_eq!(dummy(&deferred), (-1, 2));
 
         crate::sim::world::effective_shared_cell_dummy(
-            deferred.resolved_terrain.as_ref(),
-            &deferred.shared_cell_dummy,
+            deferred.map.resolved_terrain.as_ref(),
+            &deferred.map.shared_cell_dummy,
         )
         .stamp_coord(7, 7);
         deferred.publish_tiberium_cells(
@@ -2814,7 +3058,12 @@ pub(crate) mod tests {
             );
             assert_eq!(sim.scenario_rng.state(), before);
             assert_eq!(
-                sim.overlay_grid.as_ref().unwrap().cell(12, 13).overlay_id,
+                sim.map
+                    .overlay_grid
+                    .as_ref()
+                    .unwrap()
+                    .cell(12, 13)
+                    .overlay_id,
                 None
             );
         }
@@ -2911,7 +3160,7 @@ pub(crate) mod tests {
 
         for drawn_is_water in [true, false] {
             let mut sim = sim_with_grid(0x1234_5678);
-            crate::sim::world::install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+            crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
             let mut replay = sim.scenario_rng.clone();
             let drawn = (
                 replay.next_range_u32_inclusive(1, u32::from(MAP - 1)) as u16,
@@ -2959,7 +3208,7 @@ pub(crate) mod tests {
             } else {
                 decoy.speed_costs.float = Some(crate::util::native_x87::NativeF32Bits::ONE);
             }
-            *sim.resolved_terrain = Some(terrain);
+            *sim.map.resolved_terrain = Some(terrain);
 
             let result = place_scenario_start_crates(&mut sim, &rules, registry, 1);
 
@@ -2967,16 +3216,17 @@ pub(crate) mod tests {
             let expected_image = if drawn_is_water { "WOOD" } else { "WATER" };
             let drawn_image = if drawn_is_water { "WATER" } else { "WOOD" };
             assert_eq!(
-                cells_with_overlay(sim.overlay_grid.as_ref(), registry, expected_image),
+                cells_with_overlay(sim.map.overlay_grid.as_ref(), registry, expected_image),
                 vec![destination],
                 "image must follow the snapped destination surface"
             );
             assert!(
-                cells_with_overlay(sim.overlay_grid.as_ref(), registry, drawn_image).is_empty(),
+                cells_with_overlay(sim.map.overlay_grid.as_ref(), registry, drawn_image).is_empty(),
                 "image must not follow the drawn surface"
             );
             assert!(
-                sim.overlay_grid
+                sim.map
+                    .overlay_grid
                     .as_ref()
                     .expect("overlay grid")
                     .cell(wrong_movement_decoy.0, wrong_movement_decoy.1)
@@ -3007,18 +3257,19 @@ pub(crate) mod tests {
         let selected = terrain.cell_mut_for_test(11, 20).expect("candidate B");
         selected.speed_costs.track = Some(crate::util::native_x87::NativeF32Bits::ONE);
         selected.bridge_facts.raw_flags |= BRIDGE_FLAG_STRUCTURAL;
-        *sim.resolved_terrain = Some(terrain);
+        *sim.map.resolved_terrain = Some(terrain);
 
         // An ordinary overlay would fail occupancy-rect checking, but this
         // caller passes occupancy_rect_check=false. Crate placement itself
         // performs its separate no-existing-overlay check after FNPC.
         let ore = registry.id_for_name("TIB01").expect("overlay type");
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_mut()
             .expect("overlay grid")
             .place_overlay(11, 20, ore, 0);
         let grid = PathGrid::test_all_passable(MAP, MAP);
-        crate::sim::world::install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+        crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
 
         sim.session.set_binary_frame_for_test(0);
         assert_eq!(
@@ -3029,10 +3280,10 @@ pub(crate) mod tests {
                 &sim.substrate.raw_cell_occupation,
                 &sim.substrate.entities,
                 &sim.terrain_objects,
-                sim.zone_grid.as_ref(),
-                sim.path_grid.as_deref(),
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 sim.session.binary_frame(),
                 (20, 20),
                 CrateSurface::Land
@@ -3050,10 +3301,10 @@ pub(crate) mod tests {
                 &sim.substrate.raw_cell_occupation,
                 &sim.substrate.entities,
                 &sim.terrain_objects,
-                sim.zone_grid.as_ref(),
-                sim.path_grid.as_deref(),
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 sim.session.binary_frame(),
                 (20, 20),
                 CrateSurface::Land
@@ -3084,7 +3335,7 @@ pub(crate) mod tests {
             .expect("in-diamond candidate")
             .speed_costs
             .track = Some(crate::rules::terrain_rules::test_speed_percent(100));
-        *sim.resolved_terrain = Some(terrain);
+        *sim.map.resolved_terrain = Some(terrain);
         sim.set_playfield_bounds_for_test(Some(PlayfieldBounds {
             base: 10,
             off_fc: 2,
@@ -3094,7 +3345,7 @@ pub(crate) mod tests {
         }));
         sim.session.set_binary_frame_for_test(0);
         let grid = PathGrid::test_all_passable(MAP, MAP);
-        crate::sim::world::install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+        crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
 
         assert_eq!(
             snap_to_passable(
@@ -3104,10 +3355,10 @@ pub(crate) mod tests {
                 &sim.substrate.raw_cell_occupation,
                 &sim.substrate.entities,
                 &sim.terrain_objects,
-                sim.zone_grid.as_ref(),
-                sim.path_grid.as_deref(),
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 sim.session.binary_frame(),
                 (9, 4),
                 CrateSurface::Land
@@ -3125,10 +3376,10 @@ pub(crate) mod tests {
                 &sim.substrate.raw_cell_occupation,
                 &sim.substrate.entities,
                 &sim.terrain_objects,
-                sim.zone_grid.as_ref(),
-                sim.path_grid.as_deref(),
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 sim.session.binary_frame(),
                 (9, 4),
                 CrateSurface::Land
@@ -3213,7 +3464,7 @@ pub(crate) mod tests {
         let rules = crate_ruleset("CrateMinimum=1\nCrateMaximum=255\n");
         let registry = rules.overlay_registry();
         let grid = PathGrid::test_all_passable(MAP, MAP);
-        crate::sim::world::install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+        crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
         let result = place_scenario_start_crates(&mut sim, &rules, registry, player_count);
         assert_eq!(result.requested, 1);
         assert_eq!((result.accepted, result.visible), (1, 1));
@@ -3225,7 +3476,7 @@ pub(crate) mod tests {
         let registry = rules.overlay_registry();
         let grid = PathGrid::test_all_passable(MAP, MAP);
         let mut sim = sim_with_grid(0x2468);
-        crate::sim::world::install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+        crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
         sim.playfield_bounds_mut_for_test().as_mut().unwrap().base = 14;
         sim.set_playfield_size_height_for_test(Some(9));
         sim.session.set_map_width_for_test(37);
@@ -3240,7 +3491,7 @@ pub(crate) mod tests {
 
         assert_eq!((result.accepted, result.visible), (1, 1));
         assert_eq!(
-            crate_cells(sim.overlay_grid.as_ref(), registry),
+            crate_cells(sim.map.overlay_grid.as_ref(), registry),
             vec![expected]
         );
         assert!((1..=22).contains(&expected.0) && (1..=22).contains(&expected.1));

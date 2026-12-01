@@ -246,11 +246,11 @@ pub(super) fn install_common_raw_terrain(
         .collect();
     let mut terrain = ResolvedTerrainGrid::from_cells(width, height, cells);
     terrain.set_land_speed_rules_for_test(&crate::map::resolved_terrain::test_retail_clear_rules());
-    terrain.bind_shared_cell_dummy((*sim.shared_cell_dummy).clone());
-    *sim.bridge_state = Some(
+    terrain.bind_shared_cell_dummy((*sim.map.shared_cell_dummy).clone());
+    *sim.map.bridge_state = Some(
         crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain(&terrain, true, 1500),
     );
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
 }
 
 /// A Fly aircraft in limbo holding `target_height`. A Reveal without rules
@@ -375,9 +375,9 @@ fn npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.smudge_grid.as_ref(),
         sim.session.binary_frame(),
         77,
         shot,
@@ -390,8 +390,8 @@ fn npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad() {
         &sim.terrain_objects,
         *sim.object_placement_scope_depth,
         &mut sim.projectiles,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         aircraft,
         &rules,
     );

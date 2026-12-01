@@ -90,7 +90,7 @@ fn chain_fixture(passive: bool) -> (Simulation, RuleSet, TrackInvocation) {
     sim.substrate.entities.insert(mover);
     *sim.interner = test_interner();
     *sim.substrate.occupancy = OccupancyGrid::rebuild(&sim.substrate.entities);
-    *sim.path_grid = Some(std::sync::Arc::new(PathGrid::test_all_passable(24, 24)));
+    *sim.map.path_grid = Some(std::sync::Arc::new(PathGrid::test_all_passable(24, 24)));
     (
         sim,
         rules,
@@ -245,6 +245,7 @@ fn production_chain_clear_and_code2_share_admission_and_never_scatter_or_repath(
                     .mark_ground(CANDIDATE.0, CANDIDATE.1, 0x20);
             }
             let cell = sim
+                .map
                 .resolved_terrain
                 .as_ref()
                 .unwrap()
@@ -263,8 +264,8 @@ fn production_chain_clear_and_code2_share_admission_and_never_scatter_or_repath(
                 &sim.house_alliances,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 MOVER,
                 cell,

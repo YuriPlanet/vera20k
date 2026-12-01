@@ -41,7 +41,7 @@ fn finished(
 fn pulse(sim: &mut Simulation, rules: &RuleSet, source: u64, id: u64) {
     let centre = crate::sim::movement::ground_pose::object_get_coords(
         sim.entities().get(id).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     sim.apply_ares_emp_detonation(
         crate::sim::projectile::ProjectileCoord {

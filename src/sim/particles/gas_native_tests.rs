@@ -46,8 +46,8 @@ fn setup(rules: &RuleSet, input: &Value, location: IVec3) -> (Simulation, u64) {
             })
         })
         .collect();
-    *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(64, 64, cells));
-    *sim.overlay_grid = Some(OverlayGrid::new(64, 64));
+    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(64, 64, cells));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(64, 64));
     let system = spawn_particle_system(
         &mut sim.substrate,
         &sim.interner,
@@ -56,8 +56,8 @@ fn setup(rules: &RuleSet, input: &Value, location: IVec3) -> (Simulation, u64) {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         rules.ps_type_id_by_name("GasCloudSys").unwrap(),
         location,
@@ -187,7 +187,7 @@ fn gas_system_motion_lifetime_replacement_and_rng_match_original_histories() {
                 &mut sim.substrate,
                 &mut sim.scenario_rng,
                 &mut sim.native_unique_ids,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.alpha_shapes,
             );
             p.motion = std::array::from_fn(|i| bits(&prior["direction_bits"][i]));
@@ -253,8 +253,8 @@ fn one_and_three_explicit_gas_births_match_original_constructors_and_rng() {
                 &mut sim.lifecycle_test_events,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                sim.resolved_terrain.as_ref(),
-                sim.smudge_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.smudge_grid.as_ref(),
                 &mut sim.alpha_shapes,
                 kind,
                 IVec3::new(11392, 12416, 0),

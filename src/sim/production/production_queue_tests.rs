@@ -196,7 +196,7 @@ fn assert_busy_factory_exit_receiver(
         || {
             crate::sim::movement::ground_pose::object_get_coords(
                 producer,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             )
         },
     );
@@ -672,6 +672,7 @@ fn busy_factory_exit_original_rows_compare_receiver_archive_restoration_and_rng(
             let land = native["land"].as_u64().unwrap() as u8;
             let semantics = terrain_rules.semantics_for_land_type(land).unwrap();
             let target = sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .unwrap()
@@ -2142,9 +2143,9 @@ fn blocked_vehicle_delivery_refunds_disposes_and_promotes_next_item() {
     let rules = super::lifecycle_tests::manager_rules();
     let terrain = water_terrain(32, 32);
     let grid = PathGrid::from_resolved_terrain(&terrain);
-    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
     install_exit_map_size(&mut sim);
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
 
     spawn_structure(&mut sim, &rules, 1, "Americans", "GAWEAP", 10, 10);
     super::house_for_test(&mut sim.interner, &mut sim.houses, "Americans")
@@ -2235,9 +2236,9 @@ fn failed_vehicle_exit_promotes_a_fresh_identity_that_can_deliver_after_cells_cl
     let rules = super::lifecycle_tests::manager_rules();
     let mut terrain = water_terrain(32, 32);
     let blocked_grid = PathGrid::from_resolved_terrain(&terrain);
-    install_fixture_path_grid(&mut sim.path_grid, Some(&blocked_grid));
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&blocked_grid));
     install_exit_map_size(&mut sim);
-    *sim.resolved_terrain = Some(terrain.clone());
+    *sim.map.resolved_terrain = Some(terrain.clone());
 
     spawn_structure(&mut sim, &rules, 1, "Americans", "GAWEAP", 10, 10);
 
@@ -2301,8 +2302,8 @@ fn failed_vehicle_exit_promotes_a_fresh_identity_that_can_deliver_after_cells_cl
         cell.zone_type = crate::map::resolved_terrain::zone_class::GROUND;
     }
     let clear_grid = PathGrid::from_resolved_terrain(&terrain);
-    *sim.resolved_terrain = Some(terrain);
-    *sim.path_grid = Some(std::sync::Arc::new(clear_grid));
+    *sim.map.resolved_terrain = Some(terrain);
+    *sim.map.path_grid = Some(std::sync::Arc::new(clear_grid));
     // The failed identity cannot retry. Supply completion of its newly started
     // successor and exercise that object's own next-frame PLACE edge.
     assert!(
@@ -2852,8 +2853,8 @@ fn a_producer_without_weapons_factory_takes_the_generic_exit_arm() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             1,
             product,

@@ -2239,7 +2239,7 @@ fn retail_dustbowl_crews_scatter_off_their_wrecks() {
             .flat_map(|y| (40..100_u16).map(move |x| (x, y)))
             .find_map(|(x, y)| {
                 let grid = sim.path_grid()?;
-                let terrain = sim.resolved_terrain.as_ref()?;
+                let terrain = sim.map.resolved_terrain.as_ref()?;
                 let level = terrain.cell(x.checked_sub(3)?, y)?.level;
                 let (x0, y0) = (x.checked_sub(4)?, y.checked_sub(1)?);
                 let open = (x0..=x + 1).all(|cx| {
@@ -2364,7 +2364,7 @@ fn retail_dustbowl_passengers_leave_their_destroyed_transports() {
                 .iter()
                 .all(|(_, _, (lx, ly), _)| x.abs_diff(*lx).max(y.abs_diff(*ly)) >= 4);
             let open = || {
-                let (grid, terrain) = (sim.path_grid()?, sim.resolved_terrain.as_ref()?);
+                let (grid, terrain) = (sim.path_grid()?, sim.map.resolved_terrain.as_ref()?);
                 let level = terrain.cell(x, y)?.level;
                 Some((x - 2..=x + 2).all(|cx| {
                     (y - 2..=y + 2).all(|cy| {
@@ -2979,11 +2979,11 @@ fn ares_fatal_aircraft_parachutes_crew_and_honors_explicit_no_crash() {
         &sim.fog,
         &mut sim.lifecycle_test_events,
         &mut sim.houses,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.overlay_grid,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.overlay_grid,
         &mut sim.power_states,
         &sim.trigger_runtime,
         plane,

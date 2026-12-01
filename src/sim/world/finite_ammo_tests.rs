@@ -171,24 +171,24 @@ impl Scene {
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             SnapshotProcessState::Live(live),
         );
         restored.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
         reconstruct_cellclass_dummy_for_map_resize(
             &mut restored.substrate.raw_cell_occupation,
             &mut restored.substrate.base_reservations,
-            restored.resolved_terrain.as_ref(),
-            &restored.shared_cell_dummy,
+            restored.map.resolved_terrain.as_ref(),
+            &restored.map.shared_cell_dummy,
             &mut restored.trigger_runtime,
         );
         restored.restore_after_snapshot_load().unwrap();
         rebuild_caches_after_load(
             &mut restored.interner,
             &restored.terrain_objects,
-            &mut restored.resolved_terrain,
-            &restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &restored.map.shared_cell_dummy,
             &mut restored.bridge_explosions,
             &mut restored.metallic_debris,
             &mut restored.terrain_speed_config,

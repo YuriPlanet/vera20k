@@ -190,8 +190,8 @@ fn native_income_controls_reach_unit_and_slave_payment_callers() {
                     &mut scene.sim.projectiles,
                     &mut scene.sim.waves,
                     &mut scene.sim.houses,
-                    scene.sim.resolved_terrain.as_ref(),
-                    scene.sim.smudge_grid.as_ref(),
+                    scene.sim.map.resolved_terrain.as_ref(),
+                    scene.sim.map.smudge_grid.as_ref(),
                     &mut scene.sim.alpha_shapes,
                     id,
                     scene.refinery,
@@ -442,19 +442,19 @@ pub(super) fn world_with(
     *sim.playfield_size_height = Some(32);
     sim.session.set_map_width_for_test(33);
     sim.session.set_map_height_for_test(33);
-    *sim.overlay_grid = Some(OverlayGrid::new(33, 33));
-    *sim.bridge_state = Some(bridges);
-    *sim.zone_grid = Some(zones.into());
-    *sim.path_grid = Some(Arc::new(path));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(33, 33));
+    *sim.map.bridge_state = Some(bridges);
+    *sim.map.zone_grid = Some(zones.into());
+    *sim.map.path_grid = Some(Arc::new(path));
     install_resolved_terrain_for_new_map(
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         terrain,
     );
     sim
@@ -560,6 +560,7 @@ pub(super) fn scene_with(input: &Value, rules: RuleSet, ini: &IniFile) -> Scene 
     // the fixture's bootstrap placement, then restore the measured map.
     let spawn_speed_costs = {
         let cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -572,7 +573,8 @@ pub(super) fn scene_with(input: &Value, rules: RuleSet, ini: &IniFile) -> Scene 
     let miner = sim
         .spawn_object(miner_type, "Americans", spawn_x, spawn_y, 0, &rules)
         .expect("miner");
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(spawn_x, spawn_y)
@@ -624,7 +626,7 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
             &mut s.sim.substrate.entities,
             &s.sim.interner,
             &s.sim.houses,
-            s.sim.resolved_terrain.as_ref(),
+            s.sim.map.resolved_terrain.as_ref(),
             s.sim.session.binary_frame(),
             miner,
             MissionId::from_known(mission(queued)),
@@ -1299,7 +1301,7 @@ fn per_cell_release_matches_the_original_track_end_arm() {
             &s.sim.house_alliances,
             &mut s.sim.lifecycle_test_events,
             &s.sim.houses,
-            s.sim.resolved_terrain.as_ref(),
+            s.sim.map.resolved_terrain.as_ref(),
             &s.sim.ares_tunnels,
             s.sim.session.binary_frame(),
             &s.rules,

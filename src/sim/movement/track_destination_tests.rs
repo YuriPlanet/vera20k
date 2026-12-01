@@ -548,7 +548,7 @@ fn repeated_move_orders_sample_live_native_speed() {
                 rules.object("MOVER"),
                 &rules,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 None,
             );
             assert_eq!(
@@ -882,6 +882,7 @@ fn destination_receipt_actor(
     let object = rules.object(family).unwrap();
     let (rx, ry) = ((xyz.x / 256) as u16, (xyz.y / 256) as u16);
     let level = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -1063,8 +1064,8 @@ fn noncell_foot_destinations_match_original_anytown_class_calls() {
                 &sim.terrain_objects,
                 &sim.session,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 1,
                 requested,
                 &rules,
@@ -1112,7 +1113,7 @@ fn noncell_foot_destinations_match_original_anytown_class_calls() {
                 query["cell"][0].as_i64().unwrap() as i16,
                 query["cell"][1].as_i64().unwrap() as i16,
             );
-            let terrain = sim.resolved_terrain.as_ref().unwrap();
+            let terrain = sim.map.resolved_terrain.as_ref().unwrap();
             assert_eq!(
                 terrain.native_cell_flags(terrain.native_cell_identity(xy)) & 0x100,
                 query["flags"].as_u64().unwrap() as u32 & 0x100,

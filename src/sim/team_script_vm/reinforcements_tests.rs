@@ -73,7 +73,7 @@ fn player_at_thirtieth_slot_resolves_team_owner_through_start_mapping() {
         &mut sim.scenario_rng,
         &mut sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.trigger_runtime,
         team_type,
         None,
@@ -90,7 +90,7 @@ fn player_at_thirtieth_slot_resolves_team_owner_through_start_mapping() {
             &mut sim.scenario_rng,
             &mut sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.trigger_runtime,
             team_type,
             None,
@@ -145,7 +145,7 @@ fn team_limit_scope_can_be_overridden_in_the_same_skirmish() {
             &mut sim.scenario_rng,
             &mut sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.trigger_runtime,
             team_type,
             Some(first),
@@ -161,7 +161,7 @@ fn team_limit_scope_can_be_overridden_in_the_same_skirmish() {
             &mut sim.scenario_rng,
             &mut sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.trigger_runtime,
             team_type,
             Some(second),
@@ -179,7 +179,7 @@ fn team_limit_scope_can_be_overridden_in_the_same_skirmish() {
             &mut sim.scenario_rng,
             &mut sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.trigger_runtime,
             team_type,
             Some(second),
@@ -386,14 +386,15 @@ fn shared_team_waypoint_predicate_matches_original_exits_and_dummy_writes() {
                 sim.playfield_bounds(),
                 &sim.session,
                 &sim.team_script_vm,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 99
             ),
             row["result"].as_bool().unwrap(),
             "{input}"
         );
         assert_eq!(
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .dummy_cell_requested_coord(),
@@ -619,7 +620,7 @@ pub(crate) fn reinforcement_world(
         assert_eq!(terrain.shared_cell_dummy().snapshot().level, 0);
     }
     let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(&terrain);
-    install_fixture_path_grid(&mut sim.path_grid, Some(&path));
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&path));
     sim.install_resolved_terrain_for_new_map(terrain);
     sim.session.set_map_width_for_test(80);
     sim.session.set_map_height_for_test(85);
@@ -933,7 +934,7 @@ fn infantry_reinforcement_building_exits_release_contacts_and_skip_the_review_ri
                 .semantics_for_land_type(crate::rules::terrain_rules::LandType::Water.as_index())
                 .unwrap();
             let (width, height) = producer_type.foundation.dimensions();
-            let terrain = sim.resolved_terrain.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
             for x in 86..86 + width as u16 {
                 for y in 50..50 + height as u16 {
                     let cell = terrain.cell_mut_for_test(x, y).unwrap();
@@ -944,7 +945,7 @@ fn infantry_reinforcement_building_exits_release_contacts_and_skip_the_review_ri
                 }
             }
             let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(terrain);
-            install_fixture_path_grid(&mut sim.path_grid, Some(&path));
+            install_fixture_path_grid(&mut sim.map.path_grid, Some(&path));
         }
         let building = sim
             .spawn_object_at_height(kind, owner, 86, 50, 4, 0, &rules)
@@ -1495,7 +1496,7 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
             .unwrap();
         let xyz = crate::sim::movement::ground_pose::object_location(
             plane,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         );
         assert_eq!(
             vec![xyz.x, xyz.y, xyz.z],
@@ -2400,7 +2401,7 @@ fn ordinary_team_limit_and_empty_timeout_follow_stock_rules() {
             &mut sim.scenario_rng,
             &mut sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.trigger_runtime,
             team_type,
             Some(first_house),
@@ -2415,7 +2416,7 @@ fn ordinary_team_limit_and_empty_timeout_follow_stock_rules() {
                 &mut sim.scenario_rng,
                 &mut sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.trigger_runtime,
                 team_type,
                 Some(first_house),
@@ -2431,7 +2432,7 @@ fn ordinary_team_limit_and_empty_timeout_follow_stock_rules() {
                 &mut sim.scenario_rng,
                 &mut sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.trigger_runtime,
                 team_type,
                 Some(second_house),
@@ -2455,7 +2456,7 @@ fn ordinary_team_limit_and_empty_timeout_follow_stock_rules() {
                 &mut sim.scenario_rng,
                 &mut sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.trigger_runtime,
                 team_type,
                 Some(first_house),
@@ -2515,7 +2516,7 @@ fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners
             &mut sim.scenario_rng,
             &mut sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.trigger_runtime,
             team_type,
             None,
@@ -2605,7 +2606,7 @@ fn place_full_team(
     intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     crate::sim::arena_fixture::flat_arena(&mut sim, rules);
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     let owner = sim.interner.intern("Americans");
     sim.houses
         .register(HouseState::new(owner, 0, Some(owner), true, 0, 10));
@@ -2780,7 +2781,7 @@ fn a_tunnel_team_arrives_underground_and_digs_out_at_its_cell() {
     let location = |sim: &Simulation| {
         crate::sim::movement::ground_pose::object_location(
             sim.entities().get(member).unwrap(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         )
     };
     let actor = sim.entities().get(member).unwrap();

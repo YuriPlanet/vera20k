@@ -66,7 +66,7 @@ fn stock_psychedelic_wave_can_affect_the_firers_own_house() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         id,
         wave,
     );
@@ -96,8 +96,8 @@ fn admit_test_wave(sim: &mut Simulation, rules: &RuleSet, event: &SimFireEvent) 
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         rules,
         event,
         0,
@@ -126,7 +126,7 @@ fn sonic_fire_event(
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         rules,
         &crate::sim::combat::fire_coord::FireSource::of_entity(entity),
@@ -217,8 +217,8 @@ fn target_coord_offset_moves_initial_wave_endpoint_but_not_tracking() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         &rules,
         &event,
         0,
@@ -245,9 +245,9 @@ fn target_coord_offset_moves_initial_wave_endpoint_but_not_tracking() {
             &sim.house_alliances,
             &sim.active_wave_links,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
             &sim.power_states,
             sim.waves.get(id).unwrap(),
             &rules
@@ -313,9 +313,9 @@ fn ares_wave_tracks_within_weapon_range_and_reverses_by_target_class() {
             &sim.house_alliances,
             &sim.active_wave_links,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
             &sim.power_states,
             wave,
             &rules,
@@ -421,7 +421,7 @@ fn ares_laser_wave_damages_its_cells_on_each_update_until_it_fades() {
             },
             Some(rules),
         ));
-        let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+        let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
         let health = |sim: &Simulation| {
             sim.substrate
                 .entities
@@ -521,17 +521,17 @@ fn sonic_cell_target_uses_persistent_dummy_gettargetcoords_on_create_and_refresh
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         terrain,
     );
     assert!(
         process_dummy.same_identity(&effective_shared_cell_dummy(
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy
         )),
         "the Wave lookup must retain the map's process-global dummy identity",
     );
@@ -577,9 +577,9 @@ fn sonic_cell_target_uses_persistent_dummy_gettargetcoords_on_create_and_refresh
         &sim.house_alliances,
         &sim.active_wave_links,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         sim.waves.get(wave_id).unwrap(),
         &rules,
@@ -671,11 +671,11 @@ fn guard_infantry_acquire_return_fire_and_finish_a_duel() {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         terrain,
     );
     // Both full-frame receivers can reach InfantryClass::AI's native fear
@@ -697,7 +697,7 @@ fn guard_infantry_acquire_return_fire_and_finish_a_duel() {
     // enemy only as the player's GI (+0x41A) and an enemy it has seen (+0x41B).
     crate::sim::arena_fixture::own(&mut sim, gi);
     crate::sim::arena_fixture::discover(&mut sim, enemy);
-    *sim.path_grid = Some(std::sync::Arc::new(PathGrid::test_all_passable(12, 3)));
+    *sim.map.path_grid = Some(std::sync::Arc::new(PathGrid::test_all_passable(12, 3)));
     let mut runtime = crate::sim::runtime::SimRuntime::from_simulation(sim);
     runtime.resources_mut().rules = rules;
 
@@ -819,11 +819,11 @@ fn sonic_fire_registers_immediately_but_later_techno_fires_before_wave_tail_ai()
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         terrain,
     );
     let dolphin_id = sim
@@ -864,7 +864,7 @@ fn sonic_fire_registers_immediately_but_later_techno_fires_before_wave_tail_ai()
     clear_lifecycle_test_events_for_test(&mut sim.lifecycle_test_events);
 
     let path = PathGrid::test_all_passable(8, 3);
-    *sim.path_grid = Some(std::sync::Arc::new(path));
+    *sim.map.path_grid = Some(std::sync::Arc::new(path));
     let mut runtime = crate::sim::runtime::SimRuntime::from_simulation(sim);
     runtime.resources_mut().rules = rules;
     let output = runtime
@@ -994,11 +994,11 @@ fn sonic_cell_fire_wave_damage_selects_level_two_bridge_plane() {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         ResolvedTerrainGrid::from_cells(8, 1, cells),
     );
     // Stay inside Range=6 after the native Cell range query includes the
@@ -1019,7 +1019,7 @@ fn sonic_cell_fire_wave_damage_selects_level_two_bridge_plane() {
         // so update it through the same height owner as ground movement.
         entity
             .position
-            .set_height(true, 0, sim.resolved_terrain.as_ref(), None);
+            .set_height(true, 0, sim.map.resolved_terrain.as_ref(), None);
         assert_eq!(entity.position.exact_z_leptons(), Some(624));
         sim.add_entity_occupancy(id);
     }
@@ -1031,7 +1031,7 @@ fn sonic_cell_fire_wave_damage_selects_level_two_bridge_plane() {
         Some(&rules),
         &sim.interner,
     ));
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
     let target = cells.lookup((6, 0));
     assert_eq!(
@@ -1059,7 +1059,7 @@ fn sonic_cell_fire_wave_damage_selects_level_two_bridge_plane() {
     ));
 
     let path = PathGrid::test_all_passable(8, 1);
-    *sim.path_grid = Some(std::sync::Arc::new(path));
+    *sim.map.path_grid = Some(std::sync::Arc::new(path));
     let mut runtime = crate::sim::runtime::SimRuntime::from_simulation(sim);
     runtime.resources_mut().rules = rules;
     let output = runtime

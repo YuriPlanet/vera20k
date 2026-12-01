@@ -105,7 +105,7 @@ fn terrain_attack_scene() -> Option<(SimRuntime, u64, u64, u64)> {
         &mut sim.scenario_rng,
         &mut sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.trigger_runtime,
         ty,
         Some(owner),
@@ -165,8 +165,8 @@ fn script1_tree_identity_survives_reload_then_expiry_advances_the_script() {
         &mut loaded.session,
         &mut loaded.main_rng,
         &mut loaded.mapgen_rng,
-        &mut loaded.resolved_terrain,
-        &mut loaded.shared_cell_dummy,
+        &mut loaded.map.resolved_terrain,
+        &mut loaded.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
     loaded.restore_after_snapshot_load().unwrap();
@@ -229,8 +229,8 @@ fn coordinate_attack_resolves_a_cell_focus_to_its_terrain_object() {
         &sim.house_alliances,
         &mut sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         team,
         Some(TeamTarget::Cell { x: 25, y: 20 }),
         &rules,
@@ -267,7 +267,7 @@ fn wall_sale_detach_clears_only_matching_team_target_fields() {
     let (wall_owner, receiver) = gsi_04_07_wall_sell_seed_houses(&mut sim);
     let mut grid = crate::sim::overlay_grid::OverlayGrid::new(8, 8);
     grid.place_owned_wall(4, 4, 2, 0, wall_owner);
-    *sim.overlay_grid = Some(grid);
+    *sim.map.overlay_grid = Some(grid);
     sim.set_playfield_bounds_for_test(Some(crate::sim::arena_fixture::OPEN_PLAYFIELD));
     let script = sim.interner.intern("DETACH");
     let sold = Some(TeamTarget::Cell { x: 4, y: 4 });
@@ -299,8 +299,8 @@ fn wall_sale_detach_clears_only_matching_team_target_fields() {
             &sim.house_alliances,
             &mut sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             team,
             target,
             &rules,
@@ -336,7 +336,7 @@ fn wall_sale_detach_clears_only_matching_team_target_fields() {
     }
 
     //70D562/70D577 compare allocations, including fixed512 aliases and Dummy.
-    *sim.resolved_terrain = Some(crate::sim::tiberium::test_support::flat_terrain(8, 8));
+    *sim.map.resolved_terrain = Some(crate::sim::tiberium::test_support::flat_terrain(8, 8));
     let team = *sim.team_script_vm.teams.keys().next().unwrap();
     sim.team_script_vm
         .teams
@@ -399,9 +399,9 @@ fn tesla_charger_team_recalls_an_automatic_target_but_keeps_an_explicit_attack()
             &sim.session,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
             source,
             &rules
         ));
@@ -624,8 +624,8 @@ fn patrol_clears_a_lost_target_then_returns_to_the_waypoint_on_the_next_visit() 
         &sim.house_alliances,
         &mut sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         team,
         Some(TeamTarget::Object(old)),
         &rules,
@@ -640,8 +640,8 @@ fn patrol_clears_a_lost_target_then_returns_to_the_waypoint_on_the_next_visit() 
             &sim.session,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             member,
             TeamTarget::Object(old),
             &rules,
@@ -656,8 +656,8 @@ fn patrol_clears_a_lost_target_then_returns_to_the_waypoint_on_the_next_visit() 
             &sim.session,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             member,
             Some(TeamTarget::Object(old)),
             &rules,
@@ -780,8 +780,8 @@ fn batched_scans_spread_the_patrol_scans_over_the_period() {
                     &sim.house_alliances,
                     &mut sim.team_script_vm,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     team,
                     waypoint,
                     &rules,
@@ -873,10 +873,10 @@ fn a_patrol_takes_its_batched_answer_while_its_leader_stands() {
                     &sim.team_script_vm,
                     &sim.houses,
                     &mut sim.scan_batch,
-                    sim.zone_grid.as_ref(),
-                    sim.path_grid.as_deref(),
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     &sim.power_states,
                     &[leader],
                     ScanMission::Guard,
@@ -1482,7 +1482,7 @@ fn script34_focuses_the_zone_at_ground_or_bridge_height_and_finishes_immediately
             .unwrap()
             .position
             .put_location(point);
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         let identity = terrain.native_cell_identity(cell);
         terrain.write_native_cell_level(identity, input["level"].as_i64().unwrap_or(0) as u8);
         terrain
@@ -1666,8 +1666,8 @@ fn script59_building_gate_and_retained_ammo_route_match_original_controls() {
                 &sim.house_alliances,
                 &mut sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 team,
                 Some(TeamTarget::Object(buildings[0])),
                 &rules,
@@ -2131,7 +2131,7 @@ fn ares_threat_index_moves_a_pillbox_s_threat_off_its_cell() {
     assert!(
         house_threat_at_cell(
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             russians,
             (20, 12)
         )

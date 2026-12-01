@@ -18,7 +18,7 @@ fn retail_unload_and_snapshot_resume_preserve_the_gunners_rearm() {
     };
     let rules = &retail.rules;
     let (mut sim, grid, ifv, passenger, target) = temporal_attack_arena(rules);
-    let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
     let saved = GameSnapshot::save(&sim, 0, 0, "Temporal gunner before unload", 0);
     let mut restored = GameSnapshot::load(&saved).unwrap().sim;
     retain_process_state_for_load(
@@ -26,8 +26,8 @@ fn retail_unload_and_snapshot_resume_preserve_the_gunners_rearm() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         SnapshotProcessState::Live(&sim),
     );
     // The existing native load owner consumes the saved Scenario bytes, then

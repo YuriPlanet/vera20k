@@ -217,7 +217,7 @@ impl Simulation {
             &self.fog,
             &self.house_alliances,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &self.power_states,
             &self.super_weapons,
             rules,

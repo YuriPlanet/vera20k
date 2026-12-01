@@ -267,10 +267,10 @@ fn native_mirage_ring_tail_uses_current_house_or_campaign_control_flags() {
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             target,
@@ -311,7 +311,7 @@ fn native_mirage_ring_tail_uses_current_house_or_campaign_control_flags() {
         let coord = anim_absolute_coord(
             &sim.substrate.entities,
             &sim.substrate.anims,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             ring,
         );
         let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
@@ -334,7 +334,7 @@ fn native_mirage_ring_tail_uses_current_house_or_campaign_control_flags() {
                 anim_absolute_coord(
                     &sim.substrate.entities,
                     &sim.substrate.anims,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     ring
                 ),
                 coord,
@@ -383,10 +383,10 @@ fn a_network_disguised_ring_is_hidden_per_viewer_whoever_is_local() {
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             target,
@@ -465,7 +465,7 @@ fn capture_takes_the_target_and_records_its_house() {
         anim_absolute_coord(
             &sim.substrate.entities,
             &sim.substrate.anims,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             ring
         )
         .unwrap()
@@ -515,10 +515,10 @@ fn attached_animation_retirement_clears_only_the_matching_control_ring() {
         &mut sim.sound_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         gi,
@@ -552,10 +552,10 @@ fn attached_animation_retirement_clears_only_the_matching_control_ring() {
         &mut sim.projectiles,
         &mut sim.waves,
         &mut sim.expiry_listeners,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &sim.power_states,
         &mut sim.alpha_shapes,
@@ -585,10 +585,10 @@ fn attached_animation_retirement_clears_only_the_matching_control_ring() {
         &mut sim.projectiles,
         &mut sim.waves,
         &mut sim.expiry_listeners,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &sim.power_states,
         &mut sim.alpha_shapes,
@@ -638,7 +638,7 @@ fn a_captured_buildings_ring_sits_height_levels_above_its_centre() {
     let centre = anim_owner_coords(
         &sim.substrate.entities,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         plant,
     )
     .unwrap();
@@ -650,7 +650,7 @@ fn a_captured_buildings_ring_sits_height_levels_above_its_centre() {
     let at = anim_absolute_coord(
         &sim.substrate.entities,
         &sim.substrate.anims,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         ring,
     )
     .unwrap();
@@ -1680,7 +1680,7 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
         let manager = actor.capture_manager().unwrap();
         let point = crate::sim::movement::ground_pose::object_location(
             actor,
-            world.resolved_terrain.as_ref(),
+            world.map.resolved_terrain.as_ref(),
         );
         assert_eq!(json!(actor.health.current()), expected["health"]);
         assert_eq!(
@@ -2567,7 +2567,7 @@ fn a_unit_transport_refuses_captives_and_their_controllers() {
             &sim.type_tech_levels,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.ares_tunnels,
             &rules,
             pax,
@@ -2859,8 +2859,8 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         sim.session.binary_frame(),
         controller,
         &rules,
@@ -2887,8 +2887,8 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
             &sim.substrate.entities,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             sim.session.binary_frame(),
             controller,
             &rules
@@ -2902,7 +2902,7 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
         crate::map::resolved_terrain::test_clear_cell,
     );
     let mut file_world = sim.clone();
-    *file_world.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    *file_world.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     file_world.install_resolved_terrain_for_new_map(terrain.clone());
     let bytes =
         crate::sim::snapshot::GameSnapshot::save_validated(&file_world, 0, 0, "control links", 0);
@@ -2912,8 +2912,8 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
             &saved.sim.substrate.entities,
             &saved.sim.interner,
             &saved.sim.terrain_objects,
-            saved.sim.resolved_terrain.as_ref(),
-            &saved.sim.shared_cell_dummy,
+            saved.sim.map.resolved_terrain.as_ref(),
+            &saved.sim.map.shared_cell_dummy,
             saved.sim.session.binary_frame(),
             controller,
             &rules
@@ -2922,8 +2922,8 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
             &sim.substrate.entities,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             sim.session.binary_frame(),
             controller,
             &rules
@@ -2945,8 +2945,8 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
             &restored.substrate.entities,
             &restored.interner,
             &restored.terrain_objects,
-            restored.resolved_terrain.as_ref(),
-            &restored.shared_cell_dummy,
+            restored.map.resolved_terrain.as_ref(),
+            &restored.map.shared_cell_dummy,
             restored.session.binary_frame(),
             controller,
             &rules
@@ -2969,8 +2969,8 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
             &sim.substrate.entities,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             sim.session.binary_frame(),
             controller,
             &rules
@@ -2988,8 +2988,8 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         sim.session.binary_frame(),
         controller,
         &rules,
@@ -3011,8 +3011,8 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
             &sim.substrate.entities,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             sim.session.binary_frame(),
             controller,
             &rules
@@ -3032,8 +3032,8 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
             &sim.substrate.entities,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             sim.session.binary_frame(),
             controller,
             &rules
@@ -3047,8 +3047,8 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
             &sim.substrate.entities,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             sim.session.binary_frame(),
             controller,
             &rules
@@ -3426,8 +3426,8 @@ fn mind_control_link_visibility_uses_type_then_global() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         sim.session.binary_frame(),
         tower,
         &rules,
@@ -3446,8 +3446,8 @@ fn mind_control_link_visibility_uses_type_then_global() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         sim.session.binary_frame(),
         yuri,
         &rules,

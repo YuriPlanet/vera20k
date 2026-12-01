@@ -439,8 +439,8 @@ fn restore_production_pair(sim: &Simulation, rules: &RuleSet) -> Simulation {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(sim),
     );
     restored.restore_after_snapshot_load().unwrap();
@@ -453,9 +453,10 @@ fn restore_production_pair(sim: &Simulation, rules: &RuleSet) -> Simulation {
     );
     // Complete original LoadContent's hierarchy publication after terrain
     // and saved Cell state are bound; a decoded base is not a live graph.
-    if sim.zone_grid.is_some() {
+    if sim.map.zone_grid.is_some() {
         assert!(
             restored
+                .map
                 .zone_grid
                 .as_ref()
                 .unwrap()
@@ -464,6 +465,7 @@ fn restore_production_pair(sim: &Simulation, rules: &RuleSet) -> Simulation {
         assert!(restored.rebuild_dynamic_navigation(rules));
         assert!(
             !restored
+                .map
                 .zone_grid
                 .as_ref()
                 .unwrap()
@@ -643,7 +645,7 @@ fn production_attack_during_paid_walk_step_case(boosted: bool) {
         );
     };
     let frame = |sim: &mut Simulation| {
-        let grid = path_grid_snapshot(&sim.path_grid);
+        let grid = path_grid_snapshot(&sim.map.path_grid);
         sim.advance_tick(&[], Some(&rules), grid.as_deref(), None, 67);
     };
     // Walk south, then attack the enemy east of us. The turn is observable.

@@ -30,7 +30,7 @@ fn retail_static_tree_display_survives_load_without_logic_membership() {
     );
     let terrain = flat_terrain(8, 8);
     let mut sim = Simulation::new();
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(8, 8));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(8, 8));
     sim.install_resolved_terrain_for_new_map(terrain.clone());
     crate::sim::terrain_spawn::construct_terrain_objects(
         &mut sim,
@@ -105,7 +105,7 @@ fn retail_static_tree_display_survives_load_without_logic_membership() {
         &mut loaded.terrain_objects,
         &mut loaded.projectiles,
         &mut loaded.waves,
-        loaded.smudge_grid.as_ref(),
+        loaded.map.smudge_grid.as_ref(),
         Vec::new(),
     );
     rebuild_logic_membership(
@@ -113,7 +113,7 @@ fn retail_static_tree_display_survives_load_without_logic_membership() {
         &mut loaded.terrain_objects,
         &mut loaded.projectiles,
         &mut loaded.waves,
-        loaded.smudge_grid.as_ref(),
+        loaded.map.smudge_grid.as_ref(),
     );
     assert_eq!(
         loaded
@@ -149,7 +149,7 @@ fn rebuild_load_caches(sim: &mut Simulation, terrain: ResolvedTerrainGrid) {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
     );
     sim.substrate
         .occupancy
@@ -220,7 +220,7 @@ fn snapshot_restore_replays_overlay_passability_and_publishes_canonical_navigati
     // This fixture places a live wall but is not a blocker-count subject:
     // its plane stays zero. A real wall always carries its
     // `OverlayClass::Mark` increments.
-    *sim.overlay_grid = Some(runtime_overlays);
+    *sim.map.overlay_grid = Some(runtime_overlays);
     sim.install_resolved_terrain_for_new_map(map_terrain.clone());
     sim.restore_map_authority_after_snapshot_load(&rules, &registry, None)
         .expect("publish the live runtime overlay navigation before saving");
@@ -238,6 +238,7 @@ fn snapshot_restore_replays_overlay_passability_and_publishes_canonical_navigati
         .expect("stable snapshot identity");
     assert!(
         restored
+            .map
             .zone_grid
             .as_ref()
             .unwrap()
@@ -253,6 +254,7 @@ fn snapshot_restore_replays_overlay_passability_and_publishes_canonical_navigati
         .restore_map_authority_after_snapshot_load(&rules, &registry, None)
         .expect("restored overlay and navigation authority");
     let terrain = restored
+        .map
         .resolved_terrain
         .as_ref()
         .expect("restored terrain");
@@ -267,6 +269,7 @@ fn snapshot_restore_replays_overlay_passability_and_publishes_canonical_navigati
     assert!(path.is_walkable(0, 0));
     assert!(!path.is_walkable(2, 0));
     let normal_zones = restored
+        .map
         .zone_grid
         .as_ref()
         .and_then(|zones| zones.map_for(MovementZone::Normal))
@@ -303,8 +306,8 @@ fn snapshot_restore_replays_overlay_passability_and_publishes_canonical_navigati
         loaded_authority.len()
     );
     assert_zone_grids_equivalent(
-        sim.zone_grid.as_ref().unwrap(),
-        restored.zone_grid.as_ref().unwrap(),
+        sim.map.zone_grid.as_ref().unwrap(),
+        restored.map.zone_grid.as_ref().unwrap(),
     );
     assert_eq!(restored.state_hash(), authoritative_hash);
 }
@@ -329,10 +332,15 @@ fn terrain_asset_restore_fixture() -> (
         off_108: 16,
     }));
     sim.set_playfield_size_height_for_test(Some(2));
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(4, 4));
-    sim.overlay_grid.as_mut().unwrap().place_overlay(2, 2, 0, 0);
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(4, 4));
+    sim.map
+        .overlay_grid
+        .as_mut()
+        .unwrap()
+        .place_overlay(2, 2, 0, 0);
     sim.install_resolved_terrain_for_new_map(flat_terrain(4, 4));
     let mut replaced = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -340,8 +348,8 @@ fn terrain_asset_restore_fixture() -> (
         .unwrap()
         .clone();
     replaced.final_tile_index = 71;
-    sim.dynamic_terrain_cells.record(&replaced);
-    sim.real_cell_bridge_flags_0x1180.set_allocated_cell(
+    sim.map.dynamic_terrain_cells.record(&replaced);
+    sim.map.real_cell_bridge_flags_0x1180.set_allocated_cell(
         2 * 4 + 1,
         crate::map::bridge_facts::BRIDGE_FLAG_DIRECTION_ZERO,
     );
@@ -382,7 +390,7 @@ fn snapshot_restore_prepares_live_terrain_assets_before_map_publication() {
         rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng).mapgen,
         rng_before.mapgen
     );
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     assert_eq!(
         terrain.cell(1, 2).unwrap().bridge_facts.raw_flags,
         crate::map::bridge_facts::BRIDGE_FLAG_DIRECTION_ZERO,
@@ -412,7 +420,7 @@ fn snapshot_restore_terrain_asset_error_stops_map_publication() {
         SnapshotRestoreError::TerrainAssetPreparationFailed { reason }
             if reason == "missing selected TMP"
     ));
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     assert_eq!(terrain.cell(1, 2).unwrap().bridge_facts.raw_flags, 0);
     assert!(!terrain.cell(2, 2).unwrap().overlay_blocks);
     assert!(sim.path_grid().is_none());
@@ -449,8 +457,8 @@ fn snapshot_restore_rejects_truncated_overlay_cell_storage() {
     let rules = RuleSet::from_ini(&ini).expect("truncated-grid rules");
     let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, None);
     let mut sim = Simulation::new();
-    *sim.overlay_grid = Some(malformed);
-    *sim.resolved_terrain = Some(flat_terrain(2, 1));
+    *sim.map.overlay_grid = Some(malformed);
+    *sim.map.resolved_terrain = Some(flat_terrain(2, 1));
 
     assert!(matches!(
         sim.restore_map_authority_after_snapshot_load(&rules, &registry, None),
@@ -491,8 +499,8 @@ fn snapshot_restore_rejects_truncated_retained_wall_neighbor_storage() {
     let rules = RuleSet::from_ini(&ini).expect("truncated-retained-grid rules");
     let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, None);
     let mut sim = Simulation::new();
-    *sim.overlay_grid = Some(malformed);
-    *sim.resolved_terrain = Some(flat_terrain(2, 1));
+    *sim.map.overlay_grid = Some(malformed);
+    *sim.map.resolved_terrain = Some(flat_terrain(2, 1));
 
     assert!(matches!(
         sim.restore_map_authority_after_snapshot_load(&rules, &registry, None),
@@ -610,7 +618,7 @@ fn gsi_04_10_destroyed_terrain_snapshot_rebuild_does_not_resurrect_cache() {
         !PathGrid::from_resolved_terrain(&stale_original_grid)
             .is_walkable(destroyed_cell.0, destroyed_cell.1)
     );
-    *sim.resolved_terrain = Some(original_occupied_grid);
+    *sim.map.resolved_terrain = Some(original_occupied_grid);
 
     let result = damage_terrain_object_at_cell(
         &mut sim.terrain_objects,
@@ -620,7 +628,7 @@ fn gsi_04_10_destroyed_terrain_snapshot_rebuild_does_not_resurrect_cache() {
         destroyed_cell,
         10,
         rules.warhead("WH").expect("wood warhead"),
-        sim.resolved_terrain.as_mut(),
+        sim.map.resolved_terrain.as_mut(),
     );
     assert_eq!(result, TerrainDamageResult::Destroyed);
     assert!(!unregister_non_entity_object(
@@ -628,7 +636,7 @@ fn gsi_04_10_destroyed_terrain_snapshot_rebuild_does_not_resurrect_cache() {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         destroyed_id
     ));
     assert_eq!(sim.substrate.display.layer_of(destroyed_id), None);
@@ -690,6 +698,7 @@ fn gsi_04_10_destroyed_terrain_snapshot_rebuild_does_not_resurrect_cache() {
     );
     assert_eq!(restored.next_stable_object_id(), spawner_id + 1);
     let reconciled = restored
+        .map
         .resolved_terrain
         .as_ref()
         .expect("reconciled terrain");
@@ -724,14 +733,17 @@ fn gsi_04_10_destroyed_terrain_snapshot_rebuild_does_not_resurrect_cache() {
         0
     );
 
-    let path =
-        PathGrid::from_resolved_terrain_with_bridges(reconciled, restored.overlay_grid.as_ref());
+    let path = PathGrid::from_resolved_terrain_with_bridges(
+        reconciled,
+        restored.map.overlay_grid.as_ref(),
+    );
     assert!(path.is_walkable(destroyed_cell.0, destroyed_cell.1));
     assert!(!path.is_walkable(damaged_cell.0, damaged_cell.1));
     assert!(!path.is_walkable(spawner_cell.0, spawner_cell.1));
     assert!(restored.rebuild_dynamic_navigation(&rules));
     assert_ne!(
         restored
+            .map
             .zone_grid
             .as_ref()
             .and_then(|zones| zones.map_for(MovementZone::Normal))
@@ -804,36 +816,36 @@ fn saveload_rebuild_is_deterministic() {
     );
 
     let path_a = PathGrid::from_resolved_terrain_with_bridges(
-        a.resolved_terrain.as_ref().expect("terrain restored"),
-        a.overlay_grid.as_ref(),
+        a.map.resolved_terrain.as_ref().expect("terrain restored"),
+        a.map.overlay_grid.as_ref(),
     );
     let path_b = PathGrid::from_resolved_terrain_with_bridges(
-        b.resolved_terrain.as_ref().expect("terrain restored"),
-        b.overlay_grid.as_ref(),
+        b.map.resolved_terrain.as_ref().expect("terrain restored"),
+        b.map.overlay_grid.as_ref(),
     );
     assert_eq!(path_a, path_b);
 
     rebuild_zone_grid(
         a.playfield_bounds(),
-        &mut a.zone_grid,
-        &mut a.path_grid,
-        a.resolved_terrain.as_ref(),
-        a.bridge_state.as_ref(),
-        a.overlay_grid.as_ref(),
+        &mut a.map.zone_grid,
+        &mut a.map.path_grid,
+        a.map.resolved_terrain.as_ref(),
+        a.map.bridge_state.as_ref(),
+        a.map.overlay_grid.as_ref(),
         &path_a,
     );
     rebuild_zone_grid(
         b.playfield_bounds(),
-        &mut b.zone_grid,
-        &mut b.path_grid,
-        b.resolved_terrain.as_ref(),
-        b.bridge_state.as_ref(),
-        b.overlay_grid.as_ref(),
+        &mut b.map.zone_grid,
+        &mut b.map.path_grid,
+        b.map.resolved_terrain.as_ref(),
+        b.map.bridge_state.as_ref(),
+        b.map.overlay_grid.as_ref(),
         &path_b,
     );
     assert_zone_grids_equivalent(
-        a.zone_grid.as_ref().expect("zone grid rebuilt"),
-        b.zone_grid.as_ref().expect("zone grid rebuilt"),
+        a.map.zone_grid.as_ref().expect("zone grid rebuilt"),
+        b.map.zone_grid.as_ref().expect("zone grid rebuilt"),
     );
     assert_eq!(a.state_hash(), b.state_hash());
 }

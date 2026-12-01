@@ -114,6 +114,10 @@ const NO_HARVESTER_AUTO_ATTACK: u32 = 0xD9EF_86C1;
 // fields at the same positional bytes as the inline writers above, so their
 // saves convert with no field edits.
 const SPARSE_BUILDING_FACTS: u32 = 0xE033_4F41;
+// The map owner's writer nests the world's MapClass fields, the zone grid
+// through the smudges (`WorldMap`), at the same positional bytes, so every
+// older writer's saves convert with no field edits.
+const WORLD_MAP: u32 = 0xB3B9_9F82;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -147,7 +151,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == SPARSE_BUILDING_FACTS
+        && snapshot_layout() == WORLD_MAP
 }
 
 fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -159,9 +163,9 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
     const SPIN: (&str, &[&str]) = ("FlyRuntime", &["spinning", "spin_rate"]);
     const DEGRADES: (&str, &[&str]) = ("HouseState", &["ares_degrades"]);
     const ICE_TIMER: (&str, &[&str]) = ("ScenarioSession", &["ice_growth_timer"]);
-    const ICE_CRACKS: (&str, &[&str]) = ("Simulation", &["ice_cracks"]);
+    const ICE_CRACKS: (&str, &[&str]) = ("WorldMap", &["ice_cracks"]);
     const ICE_SINK: (&str, &[&str]) = ("SinkingState", &["ice"]);
-    const DENT: (&str, &[&str]) = ("Simulation", &["terrain_dent"]);
+    const DENT: (&str, &[&str]) = ("WorldMap", &["terrain_dent"]);
     const LIMPETS: (&str, &[&str]) = ("Seldom", &["limpets"]);
     const LIMPETED: (&str, &[&str]) = ("FootSpeedState", &["limpeted"]);
     const ANIM_SOUNDS: (&str, &[&str]) = ("AnimTypeReferences", &["bounce_sound", "expire_sound"]);
@@ -671,7 +675,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
         ],
         HOUSE_PRODUCTION_AND_SENSOR_CENTERS => &[HARVESTER_OPTION],
-        NO_HARVESTER_AUTO_ATTACK => &[],
+        NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS => &[],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -687,7 +691,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
 /// only its stock Arctic setting and latch. Keep both exactly as saved.
 pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != SPARSE_BUILDING_FACTS {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != WORLD_MAP {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -809,7 +813,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), SPARSE_BUILDING_FACTS);
+        assert_eq!(snapshot_layout(), WORLD_MAP);
     }
 
     #[test]
@@ -870,7 +874,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != SPARSE_BUILDING_FACTS
+            || snapshot_layout() != WORLD_MAP
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

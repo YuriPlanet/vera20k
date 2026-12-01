@@ -253,8 +253,8 @@ fn hunter_seeker_acquisition_filters_ignored_types_and_does_not_redraw_held_targ
         &mut sim.scenario_rng,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         hunter,
         &rules,
     );
@@ -280,8 +280,8 @@ fn hunter_seeker_acquisition_filters_ignored_types_and_does_not_redraw_held_targ
         &mut sim.scenario_rng,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         hunter,
         &rules,
     );
@@ -338,8 +338,8 @@ fn computer_hunter_seeker_designated_enemy_rule_controls_the_candidate_pool() {
             &mut sim.scenario_rng,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             hunter,
             &rules,
         );

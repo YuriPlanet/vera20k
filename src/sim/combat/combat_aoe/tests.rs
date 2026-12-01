@@ -67,7 +67,7 @@ fn techno_triggers_cell_inset_includes_threshold_and_uses_native_deploy_slot() {
         &world.substrate.voxel_anims,
         &world.interner,
         &world.terrain_objects,
-        world.resolved_terrain.as_ref(),
+        world.map.resolved_terrain.as_ref(),
         1,
         TargetKind::Entity(2),
         &rules,
@@ -77,7 +77,7 @@ fn techno_triggers_cell_inset_includes_threshold_and_uses_native_deploy_slot() {
         &world.substrate.voxel_anims,
         &world.interner,
         &world.terrain_objects,
-        world.resolved_terrain.as_ref(),
+        world.map.resolved_terrain.as_ref(),
         1,
         TargetKind::Entity(3),
         &rules,
@@ -87,7 +87,7 @@ fn techno_triggers_cell_inset_includes_threshold_and_uses_native_deploy_slot() {
         &world.substrate.voxel_anims,
         &world.interner,
         &world.terrain_objects,
-        world.resolved_terrain.as_ref(),
+        world.map.resolved_terrain.as_ref(),
         4,
         TargetKind::Entity(2),
         &rules,
@@ -107,7 +107,7 @@ fn techno_triggers_cell_inset_includes_threshold_and_uses_native_deploy_slot() {
         &nan_world.substrate.voxel_anims,
         &nan_world.interner,
         &nan_world.terrain_objects,
-        nan_world.resolved_terrain.as_ref(),
+        nan_world.map.resolved_terrain.as_ref(),
         1,
         TargetKind::Entity(2),
         &nan_rules,
@@ -123,7 +123,7 @@ fn techno_triggers_cell_inset_requires_area_fire_and_a_deploy_weapon() {
         &world.substrate.voxel_anims,
         &world.interner,
         &world.terrain_objects,
-        world.resolved_terrain.as_ref(),
+        world.map.resolved_terrain.as_ref(),
         5,
         TargetKind::Entity(2),
         &rules,
@@ -133,7 +133,7 @@ fn techno_triggers_cell_inset_requires_area_fire_and_a_deploy_weapon() {
         &world.substrate.voxel_anims,
         &world.interner,
         &world.terrain_objects,
-        world.resolved_terrain.as_ref(),
+        world.map.resolved_terrain.as_ref(),
         6,
         TargetKind::Entity(2),
         &rules,
@@ -529,8 +529,8 @@ fn dummy_sweep_keeps_shared_overlay_but_never_fabricates_grid_residents() {
             *world.interner = interner;
             *world.substrate.entities = entities;
             *world.substrate.occupancy = occupancy;
-            *world.resolved_terrain = Some(terrain);
-            *world.overlay_grid = Some(overlays);
+            *world.map.resolved_terrain = Some(terrain);
+            *world.map.overlay_grid = Some(overlays);
             *world.terrain_objects = objects;
             let result = super::super::world_receiver::collect_area(
                 &mut world,
@@ -565,7 +565,13 @@ fn dummy_sweep_keeps_shared_overlay_but_never_fabricates_grid_residents() {
                 None
             );
             assert_eq!(
-                world.overlay_grid.as_ref().unwrap().cell(20, 20).overlay_id,
+                world
+                    .map
+                    .overlay_grid
+                    .as_ref()
+                    .unwrap()
+                    .cell(20, 20)
+                    .overlay_id,
                 Some(0)
             );
         }
@@ -1758,8 +1764,8 @@ fn wall_cleanup_preserves_neighbor_targets_until_an_explicit_outer_sweep() {
     let mut world = crate::sim::world::Simulation::with_seed(5);
     *world.interner = test_interner();
     *world.substrate.entities = entities;
-    *world.resolved_terrain = Some(terrain);
-    *world.overlay_grid = Some(overlays);
+    *world.map.resolved_terrain = Some(terrain);
+    *world.map.overlay_grid = Some(overlays);
     let wh = world.interner.intern("WH");
     let result = super::super::world_receiver::collect_area(
         &mut world,
@@ -1774,7 +1780,7 @@ fn wall_cleanup_preserves_neighbor_targets_until_an_explicit_outer_sweep() {
         0,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    let overlays = world.overlay_grid.as_ref().unwrap();
+    let overlays = world.map.overlay_grid.as_ref().unwrap();
     let entities = &world.substrate.entities;
 
     assert_eq!(overlays.cell(8, 8).overlay_id, None);
@@ -1869,10 +1875,11 @@ fn cell_expiry_restores_terrain_target_independently_of_damage_collection() {
             wall_aoe_fixture("1", "WallAbsoluteDestroyer=yes\nWall=yes");
         let mut world = Simulation::with_seed(5);
         *world.interner = test_interner();
-        *world.resolved_terrain = Some(crate::sim::tiberium::test_support::flat_terrain(16, 16));
+        *world.map.resolved_terrain =
+            Some(crate::sim::tiberium::test_support::flat_terrain(16, 16));
         let mut overlays = OverlayGrid::new(16, 16);
         overlays.place_overlay(8, 8, 2, 0);
-        *world.overlay_grid = Some(overlays);
+        *world.map.overlay_grid = Some(overlays);
         *world.receiver_fixture = Some(FixturePolicy {
             current_tick: 0,
             require_playfield_membership: false,
@@ -1935,7 +1942,13 @@ fn cell_expiry_restores_terrain_target_independently_of_damage_collection() {
         );
 
         assert_eq!(
-            world.overlay_grid.as_ref().unwrap().cell(8, 8).overlay_id,
+            world
+                .map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(8, 8)
+                .overlay_id,
             None,
             "{label}"
         );
@@ -3209,7 +3222,7 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
         *world.substrate.occupancy = occupancy;
         *world.substrate.raw_cell_occupation = raw;
         *world.interner = interner;
-        *world.resolved_terrain = Some(terrain);
+        *world.map.resolved_terrain = Some(terrain);
         world.set_playfield_bounds_for_test(Some(
             crate::sim::cell_rect::PlayfieldBounds::from_normalized_local_size(
                 16, -16, -16, 64, 64,
@@ -3746,7 +3759,7 @@ fn gsi_04_10_spawning_terrain_c4_precedes_uninit_and_guards_reentry() {
         .spawn_object("VICTIM", "VictimHouse", 5, 5, 0, &rules)
         .expect("nested C4 victim spawns");
 
-    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(10, 10, |rx, ry| {
+    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(10, 10, |rx, ry| {
         test_terrain_cell(rx, ry)
     }));
 
@@ -3777,20 +3790,21 @@ fn gsi_04_10_spawning_terrain_c4_precedes_uninit_and_guards_reentry() {
     sim.substrate.raw_cell_occupation.mark_deck(5, 5, 0xA5);
     crate::sim::terrain_object::mark_terrain_occupation(
         &terrain_state,
-        sim.resolved_terrain.as_mut(),
+        sim.map.resolved_terrain.as_mut(),
     );
     let initial_path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .expect("pre-damage resolved terrain"),
     );
     rebuild_zone_grid(
         sim.playfield_bounds(),
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &initial_path,
     );
 
@@ -3864,6 +3878,7 @@ fn gsi_04_10_spawning_terrain_c4_precedes_uninit_and_guards_reentry() {
     );
     assert_eq!(sim.substrate.raw_cell_occupation.deck_bits(5, 5), 0xA5);
     let resolved = sim
+        .map
         .resolved_terrain
         .as_ref()
         .expect("same-frame terrain refresh");
@@ -3872,7 +3887,7 @@ fn gsi_04_10_spawning_terrain_c4_precedes_uninit_and_guards_reentry() {
     assert!(!cell.terrain_object_blocks);
     assert!(crate::sim::pathfinding::PathGrid::from_resolved_terrain(resolved).is_walkable(5, 5));
     assert!(
-        sim.zone_grid.is_some(),
+        sim.map.zone_grid.is_some(),
         "same-frame Terrain finalization rebuilds zones"
     );
 }
@@ -3899,7 +3914,7 @@ fn gsi_04_10_scenario_no_damage_blocks_entity_terrain_and_nested_c4() {
     let victim_id = sim
         .spawn_object("VICTIM", "VictimHouse", 5, 5, 0, &rules)
         .expect("inert receiver victim spawns");
-    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(10, 10, |rx, ry| {
+    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(10, 10, |rx, ry| {
         test_terrain_cell(rx, ry)
     }));
 

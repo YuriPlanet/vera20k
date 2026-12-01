@@ -85,7 +85,7 @@ impl Encounter {
             // Explicit native-recorded component map input, before Unlimbo.
             // This is not a renderer/theater-loader parity assertion.
             let tile = initial["water"]["tile"].as_i64().unwrap() as i32;
-            let terrain = sim.resolved_terrain.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
             terrain.set_projectile_water_set_base(tile);
             for y in 0..64 {
                 for x in 0..64 {
@@ -314,9 +314,9 @@ impl Encounter {
                     source.parasite,
                     target.lifecycle,
                     target.parasite,
-                    parasite_can_infect(&self.sim.substrate.entities, &self.sim.interner, self.sim.resolved_terrain.as_ref(), self.squid, Some(self.ship), &self.rules),
-                    self.sim.resolved_terrain.as_ref().map(|terrain| terrain.projectile_water_set_base()),
-                    self.sim.resolved_terrain.as_ref().and_then(|terrain| terrain.cell(target.position.rx(), target.position.ry())).map(|cell| cell.final_tile_index),
+                    parasite_can_infect(&self.sim.substrate.entities, &self.sim.interner, self.sim.map.resolved_terrain.as_ref(), self.squid, Some(self.ship), &self.rules),
+                    self.sim.map.resolved_terrain.as_ref().map(|terrain| terrain.projectile_water_set_base()),
+                    self.sim.map.resolved_terrain.as_ref().and_then(|terrain| terrain.cell(target.position.rx(), target.position.ry())).map(|cell| cell.final_tile_index),
                 );
                 assert_eq!(target.parasite.eater(), Some(self.squid));
                 return;
@@ -689,7 +689,7 @@ fn stock_squid_publishes_retained_light_only_at_owner_assignment() {
         &mut scene.sim.substrate,
         &scene.sim.interner,
         &mut scene.sim.terrain_objects,
-        scene.sim.resolved_terrain.as_ref(),
+        scene.sim.map.resolved_terrain.as_ref(),
         id,
         None,
         &scene.rules,
@@ -919,12 +919,12 @@ fn stock_squid_internal_snapshot_preserves_live_roll_progress_and_reference() {
     rebuild_caches_after_load(
         &mut loaded.interner,
         &loaded.terrain_objects,
-        &mut loaded.resolved_terrain,
-        &loaded.shared_cell_dummy,
+        &mut loaded.map.resolved_terrain,
+        &loaded.map.shared_cell_dummy,
         &mut loaded.bridge_explosions,
         &mut loaded.metallic_debris,
         &mut loaded.terrain_speed_config,
-        (*scene.sim.resolved_terrain).clone().unwrap(),
+        (*scene.sim.map.resolved_terrain).clone().unwrap(),
         (*scene.sim.terrain_speed_config).clone(),
         &scene.rules,
     );
@@ -933,12 +933,12 @@ fn stock_squid_internal_snapshot_preserves_live_roll_progress_and_reference() {
         loaded.playfield_bounds(),
         &loaded.substrate.entities,
         &loaded.interner,
-        &mut loaded.zone_grid,
-        &mut loaded.path_grid,
-        &mut loaded.structure_navigation_cells,
-        loaded.resolved_terrain.as_ref(),
-        loaded.bridge_state.as_ref(),
-        loaded.overlay_grid.as_ref(),
+        &mut loaded.map.zone_grid,
+        &mut loaded.map.path_grid,
+        &mut loaded.map.structure_navigation_cells,
+        loaded.map.resolved_terrain.as_ref(),
+        loaded.map.bridge_state.as_ref(),
+        loaded.map.overlay_grid.as_ref(),
         &scene.rules
     ));
     let restored = loaded
@@ -1187,7 +1187,7 @@ fn compare_native_anim(scene: &Encounter, id: u64, expected: &serde_json::Value,
         anim_absolute_coord(
             &scene.sim.substrate.entities,
             &scene.sim.substrate.anims,
-            scene.sim.resolved_terrain.as_ref(),
+            scene.sim.map.resolved_terrain.as_ref(),
             id,
         )
         .unwrap()
@@ -1383,7 +1383,7 @@ fn stock_squid_grapple_monotonic_visits_match_native_rng_state_and_anim_construc
     assert!(parasite_can_infect(
         &scene.sim.substrate.entities,
         &scene.sim.interner,
-        scene.sim.resolved_terrain.as_ref(),
+        scene.sim.map.resolved_terrain.as_ref(),
         scene.squid,
         Some(scene.ship),
         &scene.rules

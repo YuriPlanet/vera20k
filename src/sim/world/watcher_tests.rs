@@ -396,7 +396,7 @@ fn a_watcher_admits_scripted_win_and_loss_while_hostile_houses_remain() {
                 &mut sim.trigger_effects,
                 &mut sim.sound_events,
                 &mut sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.super_weapons,
                 outcome,
                 &rules,

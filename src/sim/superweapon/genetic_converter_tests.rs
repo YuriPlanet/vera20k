@@ -165,7 +165,7 @@ fn the_launch_matches_native() {
         let (rules, mut sim, owner) = world_with(rules, 64, &levels);
         for bridge in rows(row, "bridges") {
             let (x, y) = at(bridge);
-            let terrain = sim.resolved_terrain.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
             let index = terrain.index(x as u16, y as u16).unwrap();
             terrain.cells_mut_for_test()[index].bridge_facts.raw_flags = BRIDGE_FLAG_STRUCTURAL;
         }
@@ -405,7 +405,7 @@ fn the_mutation_arm_matches_native() {
         let (rules, mut sim, americans) = world_with(rules(""), 64, &[(cell, level)]);
         let russians = sim.interner.intern("Russians");
         {
-            let terrain = sim.resolved_terrain.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
             let index = terrain.index(cell.0, cell.1).unwrap();
             let foot = row["foot_cost"].as_f64().unwrap();
             terrain.cells_mut_for_test()[index].speed_costs.foot = Some(
@@ -631,7 +631,7 @@ fn the_make_infantry_end_matches_native() {
             })
             .collect();
         if row["bridge"] == true {
-            let terrain = sim.resolved_terrain.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
             let index = terrain.index(cell.0, cell.1).unwrap();
             terrain.cells_mut_for_test()[index].bridge_facts.raw_flags = BRIDGE_FLAG_STRUCTURAL;
         }
@@ -656,10 +656,10 @@ fn the_make_infantry_end_matches_native() {
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             &rules,
@@ -772,10 +772,10 @@ fn npatch_a_refused_make_infantry_creation_is_freed() {
         &mut sim.sound_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         &rules,
@@ -1072,8 +1072,8 @@ fn a_fourth_infantryman_at_a_full_cells_centre_mutates() {
         ground_pose::position_world_xy(&sim.substrate.entities.get(fourth).unwrap().position);
     assert!(Simulation::object_raw_receiver_at(
         &mut sim.substrate,
-        &sim.path_grid,
-        &sim.resolved_terrain,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
         fourth,
         DriveCoord { x, y, z: 0 },
         false,
@@ -1115,8 +1115,8 @@ fn a_fourth_infantryman_at_a_full_cells_centre_mutates() {
     }
     assert!(Simulation::object_raw_receiver_at(
         &mut sim.substrate,
-        &sim.path_grid,
-        &sim.resolved_terrain,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
         fourth,
         centre,
         true,

@@ -802,7 +802,7 @@ fn retail_bridge_catalog_after_normal_map_loading() {
             crate::headless_scenario::load(std::path::Path::new(&retail), &map, 0xB21D6E5).unwrap();
         let loaded_in = began.elapsed();
         let sim = scenario.sim();
-        let mut terrain = sim.resolved_terrain.as_ref().unwrap().clone();
+        let mut terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
         let concrete = terrain.concrete_bridge_set_base();
         let wood = terrain.wood_bridge_set_base();
         let indices: Vec<_> = terrain
@@ -829,6 +829,7 @@ fn retail_bridge_catalog_after_normal_map_loading() {
             let coord = (cell.rx, cell.ry);
             let input = (cell.final_tile_index, cell.final_sub_tile);
             let overlay = sim
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()

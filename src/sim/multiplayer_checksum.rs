@@ -762,7 +762,7 @@ mod tests {
             &first.projectiles,
             &first.waves,
             &first.houses,
-            first.smudge_grid.as_ref(),
+            first.map.smudge_grid.as_ref(),
             first.session.binary_frame(),
         )
         .unwrap();
@@ -779,7 +779,7 @@ mod tests {
             &second.projectiles,
             &second.waves,
             &second.houses,
-            second.smudge_grid.as_ref(),
+            second.map.smudge_grid.as_ref(),
             second.session.binary_frame(),
         )
         .unwrap();
@@ -823,7 +823,7 @@ mod tests {
             &sim.projectiles,
             &sim.waves,
             &sim.houses,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             sim.session.binary_frame(),
         )
         .unwrap();
@@ -867,7 +867,7 @@ mod tests {
             &sim.projectiles,
             &sim.waves,
             &sim.houses,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             sim.session.binary_frame(),
         )
         .unwrap();
@@ -902,7 +902,7 @@ mod tests {
                 &sim.projectiles,
                 &sim.waves,
                 &sim.houses,
-                sim.smudge_grid.as_ref(),
+                sim.map.smudge_grid.as_ref(),
                 sim.session.binary_frame()
             ),
             Err(MultiplayerChecksumError::MissingObject(92))
@@ -1025,7 +1025,7 @@ mod tests {
                 &sim.projectiles,
                 &sim.waves,
                 &sim.houses,
-                sim.smudge_grid.as_ref(),
+                sim.map.smudge_grid.as_ref(),
                 sim.session.binary_frame(),
             )
             .unwrap()
@@ -1101,7 +1101,7 @@ mod tests {
             &sim.projectiles,
             &sim.waves,
             &sim.houses,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             sim.session.binary_frame(),
         )
         .unwrap();
@@ -1160,7 +1160,7 @@ mod tests {
             &sim.projectiles,
             &sim.waves,
             &sim.houses,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             sim.session.binary_frame(),
         )
         .unwrap();
@@ -1193,7 +1193,7 @@ mod tests {
                 &restored.projectiles,
                 &restored.waves,
                 &restored.houses,
-                restored.smudge_grid.as_ref(),
+                restored.map.smudge_grid.as_ref(),
                 restored.session.binary_frame()
             ),
             Ok(frame)
@@ -1263,7 +1263,7 @@ mod tests {
                 &sim.projectiles,
                 &sim.waves,
                 &sim.houses,
-                sim.smudge_grid.as_ref(),
+                sim.map.smudge_grid.as_ref(),
                 sim.session.binary_frame()
             )
             .is_err()

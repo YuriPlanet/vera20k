@@ -283,8 +283,8 @@ impl Simulation {
             &mut self.session,
             &mut self.main_rng,
             &mut self.mapgen_rng,
-            &mut self.resolved_terrain,
-            &mut self.shared_cell_dummy,
+            &mut self.map.resolved_terrain,
+            &mut self.map.shared_cell_dummy,
             process,
         )
     }
@@ -317,8 +317,8 @@ impl Simulation {
         reconstruct_map_dummy_for_test(
             &mut self.substrate.raw_cell_occupation,
             &mut self.substrate.base_reservations,
-            self.resolved_terrain.as_ref(),
-            &self.shared_cell_dummy,
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
             &mut self.trigger_runtime,
         )
     }
@@ -346,8 +346,8 @@ impl Simulation {
     /// resolved grid, before that grid is cloned into Simulation.
     pub fn bind_shared_cell_dummy(&mut self, shared_cell_dummy: SharedCellDummy) {
         bind_shared_cell_dummy(
-            &mut self.resolved_terrain,
-            &mut self.shared_cell_dummy,
+            &mut self.map.resolved_terrain,
+            &mut self.map.shared_cell_dummy,
             shared_cell_dummy,
         )
     }
@@ -373,7 +373,7 @@ impl Simulation {
         &mut self,
         selector: crate::map::tile_variant_selector::TileVariantSelector,
     ) {
-        bind_tile_variant_selector(&mut self.resolved_terrain, selector)
+        bind_tile_variant_selector(&mut self.map.resolved_terrain, selector)
     }
 }
 
@@ -463,31 +463,31 @@ impl Simulation {
     }
 
     pub fn zone_grid(&self) -> Option<&ZoneGrid> {
-        self.zone_grid.as_ref()
+        self.map.zone_grid.as_ref()
     }
 
     pub fn resolved_terrain(&self) -> Option<&ResolvedTerrainGrid> {
-        self.resolved_terrain.as_ref()
+        self.map.resolved_terrain.as_ref()
     }
 
     pub fn real_cell_bridge_flags_0x1180(&self) -> &RealCellBridgeFlags0x1180 {
-        &self.real_cell_bridge_flags_0x1180
+        &self.map.real_cell_bridge_flags_0x1180
     }
 
     pub fn bridge_state(&self) -> Option<&BridgeRuntimeState> {
-        self.bridge_state.as_ref()
+        self.map.bridge_state.as_ref()
     }
 
     pub fn overlay_grid(&self) -> Option<&crate::sim::overlay_grid::OverlayGrid> {
-        self.overlay_grid.as_ref()
+        self.map.overlay_grid.as_ref()
     }
 
     pub fn crate_authority(&self) -> &crate::sim::crates::CrateAuthority {
-        &self.crate_authority
+        &self.map.crate_authority
     }
 
     pub(crate) fn crate_slot_updates(&mut self) -> crate::sim::crates::CrateSlotUpdates<'_> {
-        crate_slot_updates(&mut self.scenario_rng, &mut self.crate_authority)
+        crate_slot_updates(&mut self.scenario_rng, &mut self.map.crate_authority)
     }
 }
 
@@ -504,8 +504,8 @@ impl Simulation {
         saved_land: &SavedCellLandValues,
     ) -> Result<(), crate::sim::snapshot::SnapshotRestoreError> {
         reset_crates_after_user_load(
-            &mut self.overlay_grid,
-            &mut self.crate_authority,
+            &mut self.map.overlay_grid,
+            &mut self.map.crate_authority,
             saved_land,
         )
     }
@@ -528,7 +528,7 @@ pub(in crate::sim) fn reset_crates_after_user_load(
 
 impl Simulation {
     pub fn smudge_grid(&self) -> Option<&crate::sim::smudge_grid::SmudgeGrid> {
-        self.smudge_grid.as_ref()
+        self.map.smudge_grid.as_ref()
     }
 
     pub fn radiation(&self) -> &crate::sim::radiation::RadiationState {
@@ -980,13 +980,13 @@ impl Simulation {
     /// map grid outside the simulation, then installs it again through
     /// [`Self::install_resolved_terrain_for_new_map`].
     pub(crate) fn take_resolved_terrain_for_load(&mut self) -> Option<ResolvedTerrainGrid> {
-        self.resolved_terrain.take()
+        self.map.resolved_terrain.take()
     }
 
     /// Install the bridge record vector a load builds from the map grid's
     /// CellClass state, or its rebuild after a crate `OverlayClass::Mark` batch.
     pub(crate) fn install_bridge_runtime(&mut self, bridges: BridgeRuntimeState) {
-        install_bridge_runtime(&mut self.bridge_state, bridges)
+        install_bridge_runtime(&mut self.map.bridge_state, bridges)
     }
 }
 
@@ -1002,7 +1002,7 @@ pub(crate) fn install_bridge_runtime(
 impl Simulation {
     /// Install the map's `[Smudge]` grid and mark the cells it seeded dirty.
     pub(crate) fn install_smudge_grid(&mut self, smudges: SmudgeGrid) {
-        install_smudge_grid(&mut self.smudge_grid, &mut self.dirty_cells, smudges)
+        install_smudge_grid(&mut self.map.smudge_grid, &mut self.dirty_cells, smudges)
     }
 }
 
@@ -1066,7 +1066,7 @@ impl Simulation {
             &self.interner,
             &mut self.sound_events,
             &self.houses,
-            &self.resolved_terrain,
+            &self.map.resolved_terrain,
             &mut self.bombs,
             rules,
         )
@@ -1149,7 +1149,7 @@ impl Simulation {
             &self.interner,
             &self.house_alliances,
             &mut self.sound_events,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &mut self.bombs,
             self.session.binary_frame(),
             planter,
@@ -1278,8 +1278,8 @@ impl Simulation {
         family: crate::map::bridge_facts::BridgeStampFamily,
     ) {
         apply_runtime_bridge_mark_stamp_for_test(
-            &mut self.resolved_terrain,
-            &mut self.real_cell_bridge_flags_0x1180,
+            &mut self.map.resolved_terrain,
+            &mut self.map.real_cell_bridge_flags_0x1180,
             stamp,
             family,
         )
@@ -1342,7 +1342,7 @@ impl Simulation {
     pub fn overlay_grid_mut_for_test(
         &mut self,
     ) -> &mut Option<crate::sim::overlay_grid::OverlayGrid> {
-        &mut self.overlay_grid
+        &mut self.map.overlay_grid
     }
 
     /// One live overlay cell for a fixture, over an empty grid sized to the
@@ -1354,8 +1354,8 @@ impl Simulation {
         ry: u16,
     ) -> &mut crate::sim::overlay_grid::OverlayCell {
         overlay_cell_mut_for_test(
-            self.resolved_terrain.as_ref(),
-            &mut self.overlay_grid,
+            self.map.resolved_terrain.as_ref(),
+            &mut self.map.overlay_grid,
             rx,
             ry,
         )
@@ -1391,8 +1391,8 @@ impl Simulation {
         registry: &crate::rules::overlay_types::OverlayTypeRegistry,
     ) {
         place_overlay_for_test(
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
             cell,
             overlay_id,
             data,
@@ -1430,7 +1430,7 @@ impl Simulation {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn resolved_terrain_mut_for_test(&mut self) -> &mut Option<ResolvedTerrainGrid> {
-        &mut self.resolved_terrain
+        &mut self.map.resolved_terrain
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1458,7 +1458,7 @@ impl Simulation {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn crate_authority_mut_for_test(&mut self) -> &mut crate::sim::crates::CrateAuthority {
-        &mut self.crate_authority
+        &mut self.map.crate_authority
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn radiation_mut_for_test(&mut self) -> &mut crate::sim::radiation::RadiationState {
@@ -1511,7 +1511,7 @@ impl Simulation {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn bridge_state_mut_for_test(&mut self) -> &mut Option<BridgeRuntimeState> {
-        &mut self.bridge_state
+        &mut self.map.bridge_state
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1687,7 +1687,7 @@ impl Simulation {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn real_cell_bridge_flags_0x1180_mut_for_test(&mut self) -> &mut RealCellBridgeFlags0x1180 {
-        &mut self.real_cell_bridge_flags_0x1180
+        &mut self.map.real_cell_bridge_flags_0x1180
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1743,14 +1743,14 @@ impl Simulation {
 
     /// Saved isometric-tile replacements, reapplied on restore.
     pub fn dynamic_terrain_cells(&self) -> &crate::map::resolved_terrain::DynamicTerrainCells {
-        &self.dynamic_terrain_cells
+        &self.map.dynamic_terrain_cells
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn dynamic_terrain_cells_mut_for_test(
         &mut self,
     ) -> &mut crate::map::resolved_terrain::DynamicTerrainCells {
-        &mut self.dynamic_terrain_cells
+        &mut self.map.dynamic_terrain_cells
     }
 
     /// Install a newly constructed map grid and capture the real CellClass
@@ -1760,11 +1760,11 @@ impl Simulation {
             &mut self.terrain_objects,
             &mut self.houses,
             &mut self.movement_pass_cache,
-            &mut self.resolved_terrain,
-            &mut self.shared_cell_dummy,
-            &mut self.real_cell_bridge_flags_0x1180,
-            &mut self.dynamic_terrain_cells,
-            &mut self.ice_cracks,
+            &mut self.map.resolved_terrain,
+            &mut self.map.shared_cell_dummy,
+            &mut self.map.real_cell_bridge_flags_0x1180,
+            &mut self.map.dynamic_terrain_cells,
+            &mut self.map.ice_cracks,
             resolved_terrain,
         )
     }
@@ -1809,8 +1809,8 @@ impl Simulation {
         stamp: crate::map::bridge_facts::BridgeFlagStamp,
     ) {
         apply_runtime_bridge_flag_stamp(
-            &mut self.resolved_terrain,
-            &mut self.real_cell_bridge_flags_0x1180,
+            &mut self.map.resolved_terrain,
+            &mut self.map.real_cell_bridge_flags_0x1180,
             stamp,
         )
     }
@@ -1869,7 +1869,10 @@ impl Simulation {
     /// construction binds both owners, but gameplay must still read the live
     /// handle attached to the actual CellClass table it queried.
     pub fn effective_shared_cell_dummy(&self) -> SharedCellDummy {
-        effective_shared_cell_dummy(self.resolved_terrain.as_ref(), &self.shared_cell_dummy)
+        effective_shared_cell_dummy(
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
+        )
     }
 }
 
@@ -1977,7 +1980,7 @@ impl Simulation {
     /// through map reads without creating a second mutable flags word.
     /// Original683610/686B20; cold Scenario ctor6833F3 word0x8088.
     pub fn retained_campaign_special_flags(&self) -> crate::map::basic::SpecialFlagsSection {
-        retained_campaign_special_flags(&self.session, self.bridge_state.as_ref())
+        retained_campaign_special_flags(&self.session, self.map.bridge_state.as_ref())
     }
 }
 

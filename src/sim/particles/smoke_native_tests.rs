@@ -50,7 +50,7 @@ fn sim(bridge: bool) -> Simulation {
             })
         })
         .collect();
-    *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(64, 64, cells));
+    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(64, 64, cells));
     sim
 }
 fn adopt_rng(sim: &mut Simulation, case: &Value) {
@@ -117,7 +117,7 @@ fn original_smoke_constructors_preserve_signed_delta_then_lifetime_rng() {
             &mut sim.substrate,
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
         );
         assert_particle(&p, &case["particle"]);
@@ -166,7 +166,7 @@ fn original_smoke_move_uses_old_live_bridge_and_retains_move_death_coords() {
             &mut p,
             rules.particle_type(ty),
             rules.general.wind_direction(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         )
         .unwrap();
         assert_particle(&p, &case["after"]);
@@ -193,7 +193,7 @@ fn a_wind_direction_outside_the_table_moves_smoke_with_no_wind() {
             &mut p,
             rules.particle_type(ty),
             wind,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         )
         .unwrap();
         assert_eq!(
@@ -265,8 +265,8 @@ fn install_system(
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         ty,
         coords(&before["coords"]),
@@ -473,8 +473,8 @@ fn original_stored_smoke_accumulator_preserves_long_run_rng_boundaries() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         ParticleSystemTypeId(0),
         IVec3::new(11392, 12416, 0),

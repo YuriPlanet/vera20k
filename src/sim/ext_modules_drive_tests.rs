@@ -146,6 +146,7 @@ fn a_module_reads_what_driving_a_house_needs() {
     assert_ne!(destination, 0, "the tank is on its way");
     let terrain = sim.resolved_terrain().expect("terrain");
     let zone = sim
+        .map
         .zone_grid
         .as_ref()
         .and_then(|zones| zones.get_zone_id_native(terrain, (x, y), MovementZone::Normal, false))
@@ -518,8 +519,8 @@ fn a_gi_reads_its_nearby_enemies_and_its_target() {
             &runtime.simulation.house_alliances,
             &runtime.simulation.active_wave_links,
             &runtime.simulation.houses,
-            runtime.simulation.resolved_terrain.as_ref(),
-            runtime.simulation.overlay_grid.as_ref(),
+            runtime.simulation.map.resolved_terrain.as_ref(),
+            runtime.simulation.map.overlay_grid.as_ref(),
             &runtime.simulation.power_states,
             &runtime.resources.rules,
             attacker,

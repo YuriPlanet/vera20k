@@ -101,17 +101,24 @@ fn wall_fixture() -> (
 
 /// A wall as the map loader leaves it: the overlay cell and the bridge facts.
 fn map_wall(sim: &mut Simulation, overlay: u8, data: u8) {
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .unwrap()
         .place_overlay(16, 15, overlay, data);
-    overlay_cell_mut_for_test(sim.resolved_terrain.as_ref(), &mut sim.overlay_grid, 16, 15)
-        .overlay_id = Some(overlay);
+    overlay_cell_mut_for_test(
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.map.overlay_grid,
+        16,
+        15,
+    )
+    .overlay_id = Some(overlay);
 }
 
 /// The class `Can_Enter_Cell` code of mover `id` for the wall cell (16, 15).
 fn entry(sim: &Simulation, rules: &RuleSet, id: u64) -> Result<u8, String> {
     let cell = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -130,8 +137,8 @@ fn entry(sim: &Simulation, rules: &RuleSet, id: u64) -> Result<u8, String> {
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         id,
         cell,
@@ -173,9 +180,9 @@ fn a_map_wall_destroyed_in_play_admits_movers_again() {
         assert_eq!(entry(&sim, &rules, id), Ok(7), "{id}");
     }
     let destroyed = damage_wall_overlay_with_terrain(
-        sim.overlay_grid.as_mut().unwrap(),
+        sim.map.overlay_grid.as_mut().unwrap(),
         &registry,
-        sim.resolved_terrain.as_mut(),
+        sim.map.resolved_terrain.as_mut(),
         16,
         15,
         -1,
@@ -196,7 +203,8 @@ fn a_mover_that_can_shoot_a_wall_prices_it_by_its_owner() {
         assert_eq!(entry(&sim, &rules, id), Ok(5), "{id}");
     }
     let owner = sim.intern("Americans");
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .unwrap()
         .set_wall_owner(16, 15, owner);
@@ -206,7 +214,8 @@ fn a_mover_that_can_shoot_a_wall_prices_it_by_its_owner() {
     // A house that names the mover's House an ally: only the mover's own
     // Allies bits count.
     let other = sim.intern("Russians");
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .unwrap()
         .set_wall_owner(16, 15, other);
@@ -259,7 +268,8 @@ fn the_land_row_refuses_after_the_wall_arm() {
     assert_eq!(entry(&sim, &rules, WALLI), Ok(5));
     // The arm accumulates 5, then the ground row read after the object list
     // (Infantry `0x0051C750`) refuses whatever it accumulated.
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(16, 15)
@@ -433,6 +443,7 @@ fn assert_retail_wall_fire_profile(
     assert!(warhead.wall && warhead.wood && !warhead.wall_absolute_destroyer);
     let initial = scene
         .sim()
+        .map
         .overlay_grid
         .as_ref()
         .unwrap()
@@ -442,6 +453,7 @@ fn assert_retail_wall_fire_profile(
     assert_eq!(initial.overlay_data, if paid_wall { 0 } else { 5 });
     let cell = scene
         .sim()
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -481,7 +493,7 @@ fn assert_retail_wall_fire_profile(
         step += 1;
         let before: Vec<_> = patch
             .iter()
-            .map(|&(x, y)| *scene.sim().overlay_grid.as_ref().unwrap().cell(x, y))
+            .map(|&(x, y)| *scene.sim().map.overlay_grid.as_ref().unwrap().cell(x, y))
             .collect();
         let due: Vec<_> = orders
             .iter()
@@ -507,7 +519,7 @@ fn assert_retail_wall_fire_profile(
             shot_frames.push(step);
         }
         let sim = scene.sim();
-        let grid = sim.overlay_grid.as_ref().unwrap();
+        let grid = sim.map.overlay_grid.as_ref().unwrap();
         for (&at, old) in patch.iter().zip(&before) {
             let now = grid.cell(at.0, at.1);
             if now == old {
@@ -722,7 +734,7 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
     );
     let position = {
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(
-            sim.resolved_terrain.as_ref().unwrap(),
+            sim.map.resolved_terrain.as_ref().unwrap(),
         );
         crate::sim::movement::target_cell_coord(at.0, at.1, Some(&cells))
     };
@@ -735,11 +747,11 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
         &sim.fog,
         &mut sim.lifecycle_test_events,
         &mut sim.houses,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.overlay_grid,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.overlay_grid,
         &mut sim.power_states,
         &sim.trigger_runtime,
         id,
@@ -748,14 +760,15 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
         Some(registry),
     );
     assert_eq!(
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_ref()
             .unwrap()
             .cell(at.0, at.1)
             .overlay_id,
         Some(wall)
     );
-    let walled = wall_cell(sim.resolved_terrain.as_ref());
+    let walled = wall_cell(sim.map.resolved_terrain.as_ref());
     cue.walled.set(Some(walled));
     sim.per_cell_process(
         id,
@@ -766,7 +779,7 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
     )
     .unwrap();
     assert_ne!(
-        wall_cell(sim.resolved_terrain.as_ref()),
+        wall_cell(sim.map.resolved_terrain.as_ref()),
         walled,
         "the destroy rewrites the cell the cue read"
     );
@@ -776,7 +789,8 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
         "cue delivered synchronously through the existing owner"
     );
     assert_eq!(
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_ref()
             .unwrap()
             .cell(at.0, at.1)
@@ -851,9 +865,10 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
         )
     }
     fn cell(sim: &Simulation, at: (u16, u16)) -> Value {
-        let grid = sim.overlay_grid.as_ref().unwrap();
+        let grid = sim.map.overlay_grid.as_ref().unwrap();
         let overlay = grid.cell(at.0, at.1);
         let ground = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -896,8 +911,8 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
         assert_eq!(expected["wall_owner"], -1);
     }
     fn snapshot(sim: &Simulation) -> Vec<Value> {
-        let grid = sim.overlay_grid.as_ref().unwrap();
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let grid = sim.map.overlay_grid.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         (0..grid.height())
             .flat_map(|y| (0..grid.width()).map(move |x| (x, y)))
             .filter(|&(x, y)| terrain.cell(x, y).is_some())
@@ -1069,7 +1084,8 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
         println!(
             "authored_fence_native_boundary seed={} source_owner={:?} (native pre-Building owner=-1)",
             case["input"]["seed"],
-            sim.overlay_grid
+            sim.map
+                .overlay_grid
                 .as_ref()
                 .unwrap()
                 .cell(source.0, source.1)
@@ -1077,7 +1093,7 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
                 .map(|owner| sim.interner.resolve(owner))
         );
         let center = crate::sim::cell_rect::get_cellclass_fallback(
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             i32::from(source.0),
             i32::from(source.1),
         )
@@ -1119,6 +1135,7 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
             }
             let before = snapshot(sim);
             let owners_before = sim
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -1181,10 +1198,10 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
                 .filter(|event| event["kind"] == "pointer_expiry" && event["caller"] == "004808B8")
                 .map(|event| at(&event["before"]))
                 .collect();
-            let grid_width = usize::from(sim.overlay_grid.as_ref().unwrap().width());
+            let grid_width = usize::from(sim.map.overlay_grid.as_ref().unwrap().width());
             for (index, (prior, current)) in owners_before
                 .iter()
-                .zip(sim.overlay_grid.as_ref().unwrap().cells())
+                .zip(sim.map.overlay_grid.as_ref().unwrap().cells())
                 .enumerate()
             {
                 let coordinate = ((index % grid_width) as u16, (index / grid_width) as u16);
@@ -1228,17 +1245,18 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
                 assert_cell(sim, &change["after"], &neighbor_domain);
                 let coordinate = at(&change["after"]);
                 let ground = sim
+                    .map
                     .resolved_terrain
                     .as_ref()
                     .unwrap()
                     .cell(coordinate.0, coordinate.1)
                     .unwrap();
                 assert!(
-                    sim.path_grid.as_ref().unwrap().resolved_cell_is_current(
-                        ground,
-                        sim.overlay_grid.as_ref(),
-                        false
-                    ),
+                    sim.map
+                        .path_grid
+                        .as_ref()
+                        .unwrap()
+                        .resolved_cell_is_current(ground, sim.map.overlay_grid.as_ref(), false),
                     "wall navigation publication at {coordinate:?}"
                 );
                 if expected_patch.contains_key(&at(&change["after"])) {
@@ -1363,7 +1381,7 @@ fn retail_mtnk_move_crushes_fences_through_per_cell_with_body_rocking() {
             .unwrap();
         let sim = scene.sim();
         let actor = sim.entities().get(1376).unwrap();
-        let grid = sim.overlay_grid.as_ref().unwrap();
+        let grid = sim.map.overlay_grid.as_ref().unwrap();
         if (actor.position.rx(), actor.position.ry()) == cells[0]
             && grid.cell(cells[0].0, cells[0].1).overlay_id.is_some()
         {

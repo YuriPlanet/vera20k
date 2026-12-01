@@ -52,7 +52,7 @@ fn arena(land: &str) -> Arena {
     let registry = OverlayTypeRegistry::from_ini(&ini, None);
     let mut sim = Simulation::new();
     crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
-    *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
     Arena {
         sim,
         rules,
@@ -70,7 +70,12 @@ impl Arena {
     }
 
     fn cell_clear(&self, cell: (i16, i16), ty: &str, house: Option<InternedId>) -> bool {
-        let terrain = self.sim.resolved_terrain.as_ref().expect("arena terrain");
+        let terrain = self
+            .sim
+            .map
+            .resolved_terrain
+            .as_ref()
+            .expect("arena terrain");
         let ty = self.ty(ty);
         is_clear_to_build(
             self.sim.playfield_bounds(),
@@ -83,8 +88,8 @@ impl Arena {
             &self.sim.session,
             &self.sim.debug_tools,
             &self.sim.houses,
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
             &self.rules,
             Some(&self.registry),
             terrain.native_cell_identity(cell),
@@ -108,8 +113,8 @@ impl Arena {
             &self.sim.session,
             &self.sim.debug_tools,
             &self.sim.houses,
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
             &self.rules,
             Some(&self.registry),
             self.ty(ty),
@@ -128,7 +133,7 @@ impl Arena {
 
     fn overlay(&mut self, cell: (u16, u16), name: &str, data: u8, owner: Option<InternedId>) {
         let id = self.registry.id_for_name(name).expect("fixture overlay");
-        let grid = self.sim.overlay_grid.as_mut().expect("overlay grid");
+        let grid = self.sim.map.overlay_grid.as_mut().expect("overlay grid");
         grid.place_overlay(cell.0, cell.1, id, data);
         grid.cell_mut_for_test(cell.0, cell.1).wall_owner = owner;
     }

@@ -210,13 +210,14 @@ fn stop_leaves_a_miner_on_a_hidden_flat_cell_harvesting() {
         let mut sim = Simulation::new();
         // The projection probe from (20, 20) meets (21, 21) four levels
         // up, which covers (20, 20) on screen.
-        *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |rx, ry| {
-            let mut cell = crate::map::resolved_terrain::test_flat_cell(rx, ry);
-            if hidden && (rx, ry) == (21, 21) {
-                cell.level = 4;
-            }
-            cell
-        }));
+        *sim.map.resolved_terrain =
+            Some(crate::map::resolved_terrain::test_grid(32, 32, |rx, ry| {
+                let mut cell = crate::map::resolved_terrain::test_flat_cell(rx, ry);
+                if hidden && (rx, ry) == (21, 21) {
+                    cell.level = 4;
+                }
+                cell
+            }));
         spawn_rule_backed_unit(
             &mut sim.substrate.entities,
             &mut sim.interner,
@@ -265,8 +266,8 @@ fn lockstep_subject_gate_refuses_an_unrecognized_native_opcode() {
         &sim.interner,
         &sim.session,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         "Americans".into(),
         None,
         &command,
@@ -289,7 +290,7 @@ fn stop_admits_a_live_actor_at_zero_strength() {
     ))
     .expect("HARV rules");
     let mut sim = Simulation::new();
-    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
         32,
         32,
         crate::map::resolved_terrain::test_flat_cell,
@@ -503,7 +504,7 @@ fn network_match_refuses_selling_another_houses_wall() {
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
     let mut grid = crate::sim::overlay_grid::OverlayGrid::new(3, 3);
     grid.place_owned_wall(1, 1, 2, 0, owner);
-    *sim.overlay_grid = Some(grid);
+    *sim.map.overlay_grid = Some(grid);
     let sale = Command::SellWallAtCell { x: 1, y: 1 };
     let sell = |sim: &mut Simulation, house: &str| {
         sim.apply_command_with_overlays(
@@ -516,7 +517,7 @@ fn network_match_refuses_selling_another_houses_wall() {
         )
         .is_ok()
     };
-    let wall = |sim: &Simulation| sim.overlay_grid.as_ref().unwrap().cell(1, 1).overlay_id;
+    let wall = |sim: &Simulation| sim.map.overlay_grid.as_ref().unwrap().cell(1, 1).overlay_id;
 
     assert!(!sell(&mut sim, "British"));
     assert!(wall(&sim).is_some());
@@ -1391,7 +1392,7 @@ fn installed_bunker_fixture() -> (Simulation, RuleSet) {
         &mut sim.lifecycle_outputs,
         &mut sim.sound_events,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         2,
         1,
@@ -1508,7 +1509,7 @@ fn eject_bunker_record_releases_on_the_unload_logic_visit() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         1
     ));
     assert!(sim.apply_command(
@@ -1598,7 +1599,7 @@ fn bunker_full_lifecycle_enter_install_then_eject() {
     }
     let center = crate::sim::movement::ground_pose::object_get_coords(
         sim.substrate.entities.get(2).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     // The tank stands in the bunker's cell, where it stops after its
     // approach.
@@ -1726,8 +1727,10 @@ fn bunker_full_lifecycle_enter_install_then_eject() {
         "install preserves LogicVector membership"
     );
     assert!(!unit.lifecycle.in_limbo());
-    let parked =
-        crate::sim::movement::ground_pose::object_get_coords(unit, sim.resolved_terrain.as_ref());
+    let parked = crate::sim::movement::ground_pose::object_get_coords(
+        unit,
+        sim.map.resolved_terrain.as_ref(),
+    );
     assert_eq!(
         parked, center,
         "real Drive Process parks at the foundation centre"
@@ -1736,7 +1739,7 @@ fn bunker_full_lifecycle_enter_install_then_eject() {
         parked,
         crate::sim::movement::ground_pose::object_location(
             sim.substrate.entities.get(2).unwrap(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         )
     );
     assert!(crate::sim::movement::track_head::committed_track_head(unit).is_none());
@@ -1790,7 +1793,10 @@ fn bunker_full_lifecycle_enter_install_then_eject() {
     );
     assert!(!unit.lifecycle.in_limbo());
     assert_eq!(
-        crate::sim::movement::ground_pose::object_get_coords(unit, sim.resolved_terrain.as_ref(),),
+        crate::sim::movement::ground_pose::object_get_coords(
+            unit,
+            sim.map.resolved_terrain.as_ref(),
+        ),
         parked,
         "Eject starts Force_Track without teleporting"
     );
@@ -1895,8 +1901,8 @@ fn npatch_guard_hotkey_refuses_a_foreign_harvester() {
             &sim.terrain_objects,
             &sim.session,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             foreign,
             &rules
         ),
@@ -1914,8 +1920,8 @@ fn npatch_guard_hotkey_refuses_a_foreign_harvester() {
             &sim.terrain_objects,
             &sim.session,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             owned,
             &rules
         )

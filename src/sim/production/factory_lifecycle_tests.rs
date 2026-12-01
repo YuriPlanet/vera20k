@@ -218,7 +218,7 @@ fn paid_destroyer_runs_shipyard_production_animation_through_idle_recovery() {
     sim.resolve_type_handles(&rules);
     super::tests::install_infantry_delivery_fixture_map(&mut sim);
     let water = super::tests::water_terrain(64, 64);
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     for y in 24..48 {
         for x in 24..48 {
             *terrain.cell_mut_for_test(x, y).unwrap() = water.cell(x, y).unwrap().clone();
@@ -268,10 +268,10 @@ fn paid_destroyer_runs_shipyard_production_animation_through_idle_recovery() {
         &mut sim.projectiles,
         &mut sim.waves,
         &mut sim.expiry_listeners,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &sim.power_states,
         &mut sim.alpha_shapes,
@@ -1136,14 +1136,14 @@ fn offline_backup_recovery_distinguishes_saved_system_and_user_holds() {
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             SnapshotProcessState::Live(sim),
         );
         restored.restore_after_snapshot_load().unwrap();
         restored.resolve_type_handles(rules);
         restored.rebuild_caches_after_load(
-            sim.resolved_terrain.as_ref().unwrap().clone(),
+            sim.map.resolved_terrain.as_ref().unwrap().clone(),
             sim.terrain_speed_config().clone(),
             rules,
         );
@@ -1340,8 +1340,8 @@ fn selling_last_retail_barracks_keeps_paid_head_before_map_exit() {
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             crate::sim::world::SnapshotProcessState::Live(&runtime.simulation),
         );
         restored.restore_after_snapshot_load().unwrap();
@@ -1349,6 +1349,7 @@ fn selling_last_retail_barracks_keeps_paid_head_before_map_exit() {
         restored.rebuild_caches_after_load(
             runtime
                 .simulation
+                .map
                 .resolved_terrain
                 .as_ref()
                 .unwrap()
@@ -2193,8 +2194,8 @@ fn prerequisite_loss_events_preserve_player_copies_cleanup_and_snapshot_replay_b
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
     restored
@@ -2846,7 +2847,7 @@ fn a_produced_slave_miner_leaves_tethered_without_hunting_yet() {
             .test_arm_ready(owner, ProductionCategory::Vehicle)
     );
     let grid = crate::sim::pathfinding::PathGrid::new(64, 64);
-    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
     assert!(dispatch_production_changes_for_tests(&mut sim, &rules));
     let entity = sim.substrate.entities.get(produced).unwrap();
     assert!(!entity.lifecycle.in_limbo(), "SMIN delivered");
@@ -2892,7 +2893,7 @@ fn produced_infantry_retains_its_barracks_rally_until_exit_handoff() {
             .test_arm_ready(owner, ProductionCategory::Infantry)
     );
     let grid = crate::sim::pathfinding::PathGrid::new(64, 64);
-    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
     assert!(dispatch_production_changes_for_tests(&mut sim, &rules));
     let entity = sim.substrate.entities.get(produced).unwrap();
     assert!(!entity.lifecycle.in_limbo(), "E1 delivered");
@@ -4366,8 +4367,8 @@ fn secret_lab_fallback_capture_paid_queue_snapshot_and_loss_share_the_existing_o
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         SnapshotProcessState::Live(&sim),
     );
     restored.restore_after_snapshot_load().unwrap();

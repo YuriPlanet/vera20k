@@ -279,6 +279,7 @@ mod tests {
             crate::sim::world::intern_rule_type_ids(&mut world.interner, &rules);
             world.resolve_type_handles(&rules);
             for cell in world
+                .map
                 .resolved_terrain
                 .as_mut()
                 .unwrap()
@@ -300,7 +301,7 @@ mod tests {
                     )
                     .unwrap();
                 let entity = world.substrate.entities.get(id).unwrap();
-                let p = ground_pose::object_location(entity, world.resolved_terrain.as_ref());
+                let p = ground_pose::object_location(entity, world.map.resolved_terrain.as_ref());
                 assert_eq!([p.x, p.y, p.z], xyz(&resident["position"]));
                 assert_eq!(
                     u64::from(entity.body_facing_current(world.session.binary_frame())),
@@ -377,8 +378,8 @@ mod tests {
                 &world.substrate.occupancy,
                 &mut world.substrate.entities,
                 &world.interner,
-                world.resolved_terrain.as_ref(),
-                &world.shared_cell_dummy,
+                world.map.resolved_terrain.as_ref(),
+                &world.map.shared_cell_dummy,
                 world.session.binary_frame(),
                 &rules,
                 &warhead,
@@ -471,8 +472,8 @@ mod tests {
             &world.substrate.occupancy,
             &mut world.substrate.entities,
             &world.interner,
-            world.resolved_terrain.as_ref(),
-            &world.shared_cell_dummy,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
             world.session.binary_frame(),
             &rules,
             rules.warhead("BlimpHE").unwrap(),
@@ -534,8 +535,8 @@ mod tests {
             &world.substrate.occupancy,
             &mut world.substrate.entities,
             &world.interner,
-            world.resolved_terrain.as_ref(),
-            &world.shared_cell_dummy,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
             world.session.binary_frame(),
             &rules,
             rules.warhead("BlimpHE").unwrap(),
@@ -588,8 +589,8 @@ mod tests {
             &world.substrate.occupancy,
             &mut world.substrate.entities,
             &world.interner,
-            world.resolved_terrain.as_ref(),
-            &world.shared_cell_dummy,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
             world.session.binary_frame(),
             &rules,
             rules.warhead("BlimpHE").unwrap(),
@@ -615,8 +616,8 @@ mod tests {
             &world.substrate.occupancy,
             &mut world.substrate.entities,
             &world.interner,
-            world.resolved_terrain.as_ref(),
-            &world.shared_cell_dummy,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
             world.session.binary_frame(),
             &rules,
             rules.warhead("AP").unwrap(),
@@ -628,8 +629,8 @@ mod tests {
             &world.substrate.occupancy,
             &mut world.substrate.entities,
             &world.interner,
-            world.resolved_terrain.as_ref(),
-            &world.shared_cell_dummy,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
             world.session.binary_frame(),
             &rules,
             rules.warhead("BlimpHE").unwrap(),
@@ -690,8 +691,8 @@ mod tests {
             &world.substrate.occupancy,
             &mut world.substrate.entities,
             &world.interner,
-            world.resolved_terrain.as_ref(),
-            &world.shared_cell_dummy,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
             world.session.binary_frame(),
             &rules,
             rules.warhead("BlimpHE").unwrap(),
@@ -720,8 +721,8 @@ mod tests {
             &world.substrate.occupancy,
             &mut world.substrate.entities,
             &world.interner,
-            world.resolved_terrain.as_ref(),
-            &world.shared_cell_dummy,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
             world.session.binary_frame(),
             &rules,
             rules.warhead("BlimpHE").unwrap(),

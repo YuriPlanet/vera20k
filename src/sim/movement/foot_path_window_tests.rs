@@ -70,13 +70,13 @@ fn stock_long_move(rules: &RuleSet, type_id: &str, batched: bool) {
     let context = format!("{type_id}, batched={batched}");
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 0x4D3E82, 64);
     sim.set_input_delay_ticks(0);
-    *sim.overlay_grid = Some(OverlayGrid::new(64, 64));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(64, 64));
     intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     if batched {
         batch_path_searches(&mut sim.path_batch);
     }
-    let grid = path_grid_snapshot(&sim.path_grid).expect("arena navigation");
+    let grid = path_grid_snapshot(&sim.map.path_grid).expect("arena navigation");
     let mover = sim
         .spawn_object(type_id, OWNER, START.0, START.1, 64, rules)
         .unwrap_or_else(|| panic!("{context}: stock mover spawns"));

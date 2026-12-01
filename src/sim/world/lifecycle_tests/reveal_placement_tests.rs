@@ -35,11 +35,11 @@ fn native_trigger_reveal_cell_put_discovers_unshrouded_campaign_resident() {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             crate::map::resolved_terrain::test_grid(
                 24,
                 24,
@@ -133,7 +133,8 @@ fn grounded_ramp_reveal_commits_native_height_before_occupation() {
         ] {
             let mut sim = Simulation::with_seed(71);
             install_common_raw_terrain(&mut sim, 8, 8, 0, Some((2, 2)));
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_mut()
                 .unwrap()
                 .cell_mut_for_test(2, 2)
@@ -181,7 +182,8 @@ fn a_revealed_building_takes_the_floor_at_its_location_as_its_z() {
     for (on_bridge, requested_level) in [(false, 0), (false, 4), (true, 4)] {
         let mut sim = Simulation::with_seed(71);
         install_common_raw_terrain(&mut sim, 8, 8, 0, Some((2, 2)));
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .cell_mut_for_test(2, 2)
@@ -227,7 +229,8 @@ fn every_unit_locomotor_takes_the_floor_clamp_at_unlimbo() {
     ] {
         let mut sim = Simulation::new();
         install_common_raw_terrain(&mut sim, 8, 8, 0, None);
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .cell_mut_for_test(2, 2)
@@ -245,7 +248,7 @@ fn every_unit_locomotor_takes_the_floor_clamp_at_unlimbo() {
         assert_eq!(
             crate::sim::movement::air_movement::current_fly_height(
                 unit,
-                sim.resolved_terrain.as_ref()
+                sim.map.resolved_terrain.as_ref()
             ),
             0,
             "{kind:?}"
@@ -304,7 +307,8 @@ fn grounded_ramp_position_survives_snapshot_and_idle_continuation() {
     let mut sim = Simulation::with_seed(71);
     assert_eq!(sim.substrate.allocate_stable_id(), 1);
     install_common_raw_terrain(&mut sim, 8, 8, 0, None);
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(2, 2)
@@ -327,6 +331,7 @@ fn grounded_ramp_position_survives_snapshot_and_idle_continuation() {
         .expect("ramp restore");
     install_common_raw_terrain(&mut restored, 8, 8, 0, None);
     restored
+        .map
         .resolved_terrain
         .as_mut()
         .unwrap()
@@ -379,6 +384,7 @@ fn drive_ship_slope_production_spawn_unlimbo_snaps_without_manual_rocking_state(
         });
         install_common_raw_terrain(&mut sim, 10, 5, 0, None);
         let terrain_cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -440,6 +446,7 @@ fn zero_speed_foot_payloads_survive_all_world_spawn_paths() {
     install_common_raw_terrain(&mut sim, 12, 8, 0, None);
     for (cell, slope) in [((2, 2), 5), ((4, 2), 8), ((6, 2), 11), ((8, 2), 14)] {
         let terrain_cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -565,7 +572,8 @@ fn drive_ship_slope_failed_reveal_does_not_snap_or_consume_rng() {
     let mut sim = Simulation::with_seed(0x510fe);
     sim.session.set_binary_frame_for_test(40);
     install_common_raw_terrain(&mut sim, 8, 8, 0, None);
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(3, 4)
@@ -638,7 +646,7 @@ fn techno_playfield_ctor_unlimbo_and_movement_hysteresis() {
     promote_entity_playfield_membership_after_move(
         sim.playfield_bounds(),
         &mut sim.substrate.entities,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         1,
     );
     assert!(sim.substrate.entities.get(1).unwrap().in_playfield());
@@ -657,7 +665,7 @@ fn techno_playfield_ctor_unlimbo_and_movement_hysteresis() {
     promote_entity_playfield_membership_after_move(
         sim.playfield_bounds(),
         &mut sim.substrate.entities,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         1,
     );
     assert!(

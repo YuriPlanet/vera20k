@@ -131,10 +131,10 @@ pub(crate) fn launch(
         &mut sim.sound_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         rules,
@@ -156,9 +156,12 @@ pub(crate) fn launch(
 
     let mut curtained = 0;
     for (x, y) in native_cells_3x3(target_rx, target_ry) {
-        let Some(((rx, ry), layer)) =
-            selected_cell_list(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy, x, y)
-        else {
+        let Some(((rx, ry), layer)) = selected_cell_list(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            x,
+            y,
+        ) else {
             continue;
         };
         let mut next = sim
@@ -225,11 +228,11 @@ pub(crate) fn at_waypoint(
     let Some(cell) = sim.session.waypoint_cell(waypoint) else {
         return false;
     };
-    if sim.resolved_terrain.is_none() {
+    if sim.map.resolved_terrain.is_none() {
         return false;
     }
     let coord = crate::sim::cell_rect::get_cellclass_fallback(
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         i32::from(cell.0),
         i32::from(cell.1),
     )
@@ -250,10 +253,10 @@ pub(crate) fn at_waypoint(
         &mut sim.sound_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         rules,
@@ -264,7 +267,7 @@ pub(crate) fn at_waypoint(
         let (x, y) = (cell.0.wrapping_add(dx), cell.1.wrapping_add(dy));
         let crate::sim::cell_rect::CellRef::Real(real) =
             crate::sim::cell_rect::get_cellclass_fallback(
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 i32::from(x),
                 i32::from(y),
             )

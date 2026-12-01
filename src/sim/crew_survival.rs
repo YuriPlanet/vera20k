@@ -534,7 +534,7 @@ impl Simulation {
         //443111..443127: the immutable fresh-match Buildup binding is the
         //existing owner of Building+6E9. This is not AI-sellable+6DC.
         let has_buildup = rules.has_buildup(self.interner.resolve(building.type_ref()));
-        let unlimbo = survivor_unlimbo(self.resolved_terrain.as_ref(), cell);
+        let unlimbo = survivor_unlimbo(self.map.resolved_terrain.as_ref(), cell);
         let (_, _, z) = unlimbo.cell_level();
         let Some(id) = self.construct_crew_limbo(rules, crew, owner, cell, z, effects) else {
             return false;
@@ -833,7 +833,7 @@ impl Simulation {
         let floor = crate::sim::movement::ground_pose::ground_surface_z_at(
             world_xy,
             false,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.path_grid(),
         );
         let off_floor = on_bridge
@@ -945,7 +945,7 @@ impl Simulation {
             });
         let height = crate::sim::movement::air_movement::current_fly_height(
             unit,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         // UnitClass::ReceiveDamage737F80..737F92 runs this before any
         // passenger kill/escape callback, even when Crashable exits below.
@@ -1038,7 +1038,7 @@ impl Simulation {
         // `0x00737FE3..0x0073802E`: the passenger's Can_Enter_Cell (vtable
         // `+0x1AC`) for the cell under the unit's Location, direction and
         // level -1, no previous cell.
-        let code = match self.resolved_terrain.as_ref() {
+        let code = match self.map.resolved_terrain.as_ref() {
             Some(terrain) => {
                 let cell = terrain.native_cell_identity((rx as i16, ry as i16));
                 foot_can_enter(
@@ -1055,8 +1055,8 @@ impl Simulation {
                     &self.house_alliances,
                     &self.team_script_vm,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     passenger,
                     cell,
@@ -1094,7 +1094,7 @@ impl Simulation {
             // `0x00738047..0x0073809F`: the unit's XY at the Z of its cell's
             // CellClass::GetCoords (`0x00486840`, the floor at the cell centre),
             // or on a bridge the unit's own coordinate.
-            let terrain = sim.resolved_terrain.as_ref();
+            let terrain = sim.map.resolved_terrain.as_ref();
             let path_grid = sim.path_grid();
             let level = terrain
                 .and_then(|terrain| terrain.cell(rx, ry))
@@ -1259,7 +1259,7 @@ impl Simulation {
                         &self.interner,
                         &mut self.scenario_rng,
                         &self.substrate,
-                        &self.resolved_terrain,
+                        &self.map.resolved_terrain,
                         rules,
                         crate::sim::components::DriveCoord {
                             x: (i32::from(cell.0) << 8).wrapping_add(request.0.to_num::<i32>()),
@@ -1456,7 +1456,7 @@ impl Simulation {
                 if !sim.unlimbo_crew(
                     rules,
                     id,
-                    survivor_unlimbo(sim.resolved_terrain.as_ref(), cell),
+                    survivor_unlimbo(sim.map.resolved_terrain.as_ref(), cell),
                     None,
                     effects,
                 ) {

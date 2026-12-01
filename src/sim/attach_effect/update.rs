@@ -376,9 +376,7 @@ fn phobos_discard_facts(
     });
     let mission = entity.mission.current().known();
     let harvesting = is_foot
-        && (entity
-            .miner()
-            .is_some_and(|miner| miner.is_harvesting())
+        && (entity.miner().is_some_and(|miner| miner.is_harvesting())
             || entity.animation.as_ref().is_some_and(|animation| {
                 animation.sequence() == crate::rules::animation_sequence::SequenceKind::Shovel
             }));
@@ -664,10 +662,10 @@ impl Simulation {
                     &mut self.projectiles,
                     &mut self.waves,
                     &mut self.expiry_listeners,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &self.power_states,
                     &mut self.alpha_shapes,
@@ -706,7 +704,7 @@ impl Simulation {
                     attach_effect_weapon_detonation(
                         &self.substrate.entities,
                         &mut self.interner,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         shot,
                         id,
                         rules,
@@ -792,8 +790,8 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             id,
             rules,
             needs_range,
@@ -948,10 +946,10 @@ impl Simulation {
                             &mut self.projectiles,
                             &mut self.waves,
                             &mut self.expiry_listeners,
-                            &mut self.resolved_terrain,
-                            &self.shared_cell_dummy,
-                            &mut self.overlay_grid,
-                            &mut self.smudge_grid,
+                            &mut self.map.resolved_terrain,
+                            &self.map.shared_cell_dummy,
+                            &mut self.map.overlay_grid,
+                            &mut self.map.smudge_grid,
                             &mut self.dirty_cells,
                             &self.power_states,
                             &mut self.alpha_shapes,
@@ -980,10 +978,10 @@ impl Simulation {
                     &mut self.projectiles,
                     &mut self.waves,
                     &mut self.expiry_listeners,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &self.power_states,
                     &mut self.alpha_shapes,
@@ -1085,10 +1083,10 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &mut self.expiry_listeners,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &self.power_states,
                 &mut self.alpha_shapes,
@@ -1119,7 +1117,7 @@ impl Simulation {
                     attach_effect_weapon_detonation(
                         &self.substrate.entities,
                         &mut self.interner,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         shot,
                         id,
                         rules,

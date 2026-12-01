@@ -213,7 +213,7 @@ impl Simulation {
             &self.substrate.occupancy,
             &self.substrate.entities,
             &self.interner,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             event.target_id,
             settings.kill_driver().kill_below_percent(),
@@ -447,7 +447,7 @@ impl Simulation {
                         &self.house_alliances,
                         &mut self.sound_events,
                         &mut self.houses,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         &mut self.power_states,
                         &self.super_weapons,
                         target,
@@ -527,10 +527,10 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &mut self.expiry_listeners,
-            &mut self.resolved_terrain,
-            &self.shared_cell_dummy,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &self.power_states,
             &mut self.alpha_shapes,
@@ -676,7 +676,7 @@ mod tests {
         assert!(crate::sim::capture_manager::can_be_perma_mind_controlled(
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             host,
             &rules
@@ -760,7 +760,7 @@ mod tests {
         assert!(!crate::sim::capture_manager::can_be_perma_mind_controlled(
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             host,
             &rules
@@ -770,7 +770,7 @@ mod tests {
             &sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             host,
             &rules,
         );
@@ -832,7 +832,7 @@ mod tests {
         assert!(crate::sim::capture_manager::can_be_perma_mind_controlled(
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             host,
             &rules
@@ -865,7 +865,7 @@ mod tests {
             &sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             host,
             &rules,
         );
@@ -918,7 +918,7 @@ mod tests {
                     &sim.substrate.occupancy,
                     &sim.substrate.entities,
                     &sim.interner,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     sim.session.binary_frame(),
                     plane,
                     NativeF64Bits::ONE,

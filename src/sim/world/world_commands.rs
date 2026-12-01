@@ -474,8 +474,8 @@ impl Simulation {
                 &self.interner,
                 &self.session,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 command_owner,
                 granted_source,
                 cmd,
@@ -491,8 +491,8 @@ impl Simulation {
                 &self.interner,
                 &self.session,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 cmd,
                 rules,
                 sender,
@@ -606,7 +606,7 @@ impl Simulation {
                     &mut self.lifecycle_outputs,
                     &mut self.sound_events,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     &mut self.planning,
                     sender,
                     command_owner,
@@ -621,7 +621,7 @@ impl Simulation {
                     &self.interner,
                     &self.session,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     record,
                     rules,
                 ) {
@@ -651,7 +651,7 @@ impl Simulation {
                         &self.terrain_objects,
                         &self.session,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         &mut self.planning,
                         entity_id,
                         target,
@@ -812,7 +812,7 @@ impl Simulation {
                 // its mission and NavCom.
                 if crate::sim::movement::ground_pose::event_hidden_flat_cell(
                     &self.substrate.entities,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     *entity_id,
                 ) {
                     return Ok(());
@@ -843,7 +843,7 @@ impl Simulation {
                     &self.houses,
                     &self.ares_tunnels,
                     &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     &mut self.lifecycle_test_events,
                     *entity_id,
@@ -877,11 +877,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.ares_tunnels,
                     &self.trigger_runtime,
@@ -935,11 +935,11 @@ impl Simulation {
                         &mut self.sound_events,
                         &self.team_script_vm,
                         &self.houses,
-                        self.zone_grid.as_ref(),
-                        &self.path_grid,
-                        &self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        self.overlay_grid.as_ref(),
+                        self.map.zone_grid.as_ref(),
+                        &self.map.path_grid,
+                        &self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        self.map.overlay_grid.as_ref(),
                         &self.ares_firestorm,
                         &self.ares_tunnels,
                         &self.trigger_runtime,
@@ -989,7 +989,7 @@ impl Simulation {
                         &mut self.substrate,
                         &self.interner,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         self.session.binary_frame(),
                         *entity_id,
                         rules,
@@ -1154,7 +1154,7 @@ impl Simulation {
                 &self.terrain_objects,
                 &self.session,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 &mut self.planning,
                 producer_ids,
                 *rx,
@@ -1169,7 +1169,7 @@ impl Simulation {
                 &self.terrain_objects,
                 &self.session,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 &mut self.planning,
                 *entity_id,
                 Some(combat::TargetKind::Entity(*target_id)),
@@ -1349,7 +1349,7 @@ impl Simulation {
                 {
                     let at = crate::sim::movement::ground_pose::object_get_coords(
                         entity,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                     );
                     let building = u16::try_from(at.x.div_euclid(256))
                         .ok()
@@ -1517,11 +1517,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.super_weapons,
                     &self.ares_firestorm,
                     &self.trigger_runtime,
@@ -1643,10 +1643,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
@@ -1683,9 +1683,9 @@ impl Simulation {
                         &self.team_script_vm,
                         &mut self.houses,
                         &mut self.reveal_viewers,
-                        &self.path_grid,
-                        &self.resolved_terrain,
-                        &self.shared_cell_dummy,
+                        &self.map.path_grid,
+                        &self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
                         &mut self.dirty_cells,
                         &mut self.power_states,
                         &self.trigger_runtime,
@@ -1981,7 +1981,7 @@ impl Simulation {
                             &self.substrate.entities,
                             &self.substrate.voxel_anims,
                             &self.terrain_objects,
-                            self.resolved_terrain.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
                             Some((rules, &self.interner)),
                         )
                         .ok()?;
@@ -2043,7 +2043,7 @@ impl Simulation {
                             &self.substrate.entities,
                             &self.substrate.voxel_anims,
                             &self.terrain_objects,
-                            self.resolved_terrain.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
                             Some((rules, &self.interner)),
                         )
                         .ok()
@@ -2611,7 +2611,7 @@ impl Simulation {
             && duplicate_enter_is_noop(
                 &self.substrate.entities,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 entity_id,
                 destination,
             )
@@ -2658,7 +2658,7 @@ impl Simulation {
             let post = resolve_event_token(
                 &self.substrate.entities,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 target,
             );
             if let Err(cause) = self.assign_destination_represented(
@@ -2674,7 +2674,7 @@ impl Simulation {
             let archive = resolve_event_token(
                 &self.substrate.entities,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 target,
             );
             // The order's actor was admitted above; the setters do not remove
@@ -2689,7 +2689,7 @@ impl Simulation {
         let target = resolve_event_token(
             &self.substrate.entities,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             target,
         );
         // Its changed-null path6FCF5B also resets retained burst state;
@@ -2704,7 +2704,7 @@ impl Simulation {
         let destination = resolve_event_token(
             &self.substrate.entities,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             destination,
         );
         if let Err(cause) = self.assign_destination_represented(
@@ -2731,7 +2731,7 @@ impl Simulation {
             let auxiliary = resolve_event_token(
                 &self.substrate.entities,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 auxiliary,
             );
             if let Some(actor) = self.substrate.entities.get_mut(entity_id) {

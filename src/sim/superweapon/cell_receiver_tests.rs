@@ -79,7 +79,7 @@ fn fixture_with_art(extra: &str, art: Option<&IniFile>) -> (Simulation, RuleSet)
     sim.houses
         .register(HouseState::new(owner, 0, None, true, 50_000, 10));
     sim.session.game_options_mut_for_test().super_weapons = true;
-    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(16, 16, |x, y| {
+    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(16, 16, |x, y| {
         test_terrain_cell(x, y)
     }));
     sim.set_playfield_bounds_for_test(Some(test_playfield_bounds()));
@@ -582,6 +582,7 @@ fn genetic_converter_command_uses_selected_bridge_membership() {
         .unwrap();
     {
         let cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -752,6 +753,7 @@ fn iron_curtain_command_selects_deck_members_and_overlapping_foundation() {
         .unwrap();
     {
         let cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -897,22 +899,26 @@ fn command_uses_packed_aliases_and_stamps_missing_cells(name: &str, object_type:
         .flat_map(|y| (0..16).map(move |x| (x, y)))
         .filter(|&cell| cell != (5, 5))
         .collect();
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .test_set_native_allocated_cells(&allocated);
     for mapless in [false, true] {
         if mapless {
-            *sim.resolved_terrain = None;
+            *sim.map.resolved_terrain = None;
         }
         launch_command(&mut sim, &rules, name, 5, 5);
         let object = sim.substrate.entities.get(victim).unwrap();
         assert_eq!(object.health.current(), original_hp);
         assert!(!object.death.is_dying() && object.invulnerability.is_none());
         assert_eq!(
-            effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy)
-                .snapshot()
-                .coord,
+            effective_shared_cell_dummy(
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy
+            )
+            .snapshot()
+            .coord,
             if mapless { (6, 6) } else { (5, 5) },
             "missing lookup stamps the process dummy; mapless visits through the final native cell"
         );
@@ -934,14 +940,16 @@ fn iron_curtain_command_observes_native_deck_order_after_nested_bridge_drop_in()
     // span's deck, and a level written afterwards would leave that deck four
     // levels above the old ground.
     for &(x, y) in &span {
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .cell_mut_for_test(x, y)
             .unwrap()
             .level = 3;
     }
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .apply_runtime_bridge_mark_stamp(
@@ -950,6 +958,7 @@ fn iron_curtain_command_observes_native_deck_order_after_nested_bridge_drop_in()
         );
     for &(x, y) in &span {
         let cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -963,20 +972,28 @@ fn iron_curtain_command_observes_native_deck_order_after_nested_bridge_drop_in()
         cell.bridge_walkable = cell.has_bridge_deck;
         cell.bridge_deck_level = if cell.has_bridge_deck { 7 } else { 3 };
     }
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(5, 5)
         .unwrap()
         .bridge_facts
         .raw_flags |= 0x2000;
-    let anchor =
-        overlay_cell_mut_for_test(sim.resolved_terrain.as_ref(), &mut sim.overlay_grid, 5, 5);
+    let anchor = overlay_cell_mut_for_test(
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.map.overlay_grid,
+        5,
+        5,
+    );
     anchor.overlay_id = Some(24);
     anchor.overlay_data = 6;
-    let state =
-        BridgeRuntimeState::from_resolved_terrain(sim.resolved_terrain.as_ref().unwrap(), true, 1);
-    *sim.bridge_state = Some(state);
+    let state = BridgeRuntimeState::from_resolved_terrain(
+        sim.map.resolved_terrain.as_ref().unwrap(),
+        true,
+        1,
+    );
+    *sim.map.bridge_state = Some(state);
     // Older deck recipient is visited only after the newer Infantry's callback.
     let tank = sim
         .construct_object_limbo_at_height(

@@ -638,7 +638,7 @@ fn raised_cells_list_and_report_the_same_exploration() {
     let mut scene = scene();
     let sim = &mut scene.runtime.simulation;
     let player = sim.interner.get("Americans").unwrap();
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     // The first cell projects onto the last explored column. The second
     // projects off the map, onto the explored fallback cell.
     for x in [EXPLORED, 0] {

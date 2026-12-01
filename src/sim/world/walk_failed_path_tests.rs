@@ -163,10 +163,10 @@ fn obstructed_target_beyond_close_enough_redirects_only_when_the_nearby_cell_is_
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         id,
         DriveCoord::cell(13, 10, 0),
         6,
@@ -198,10 +198,10 @@ fn obstructed_target_beyond_close_enough_redirects_only_when_the_nearby_cell_is_
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         id,
         DriveCoord::cell(12, 10, 0),
         6,
@@ -248,6 +248,7 @@ fn receiver_records_an_impassable_current_cell() {
     // current-cell Can_Enter_Cell answer 7, so 0x51DBBE stores 1.
     {
         let cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()

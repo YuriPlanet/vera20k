@@ -268,10 +268,10 @@ fn impact_effects_match_native() {
             &mut sim.waves,
             &sim.houses,
             &sim.effect_anims,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &sim.lightning_storm,
             &sim.psychic_dominator,
@@ -819,7 +819,7 @@ fn retail_nuclear_missile_rises_falls_and_strikes_its_target() {
         house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
     }
     sim.session.game_options_mut_for_test().super_weapons = true;
-    *sim.resolved_terrain = Some(test_grid(
+    *sim.map.resolved_terrain = Some(test_grid(
         64,
         64,
         super::cell_receiver_tests::test_terrain_cell,
@@ -897,8 +897,8 @@ fn retail_nuclear_missile_rises_falls_and_strikes_its_target() {
                     &sim.substrate.entities,
                     &sim.interner,
                     &sim.house_alliances,
-                    sim.resolved_terrain.as_ref(),
-                    &sim.shared_cell_dummy,
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.map.shared_cell_dummy,
                     &sim.power_states,
                     sim.session.binary_frame(),
                     viewer,
@@ -942,13 +942,19 @@ fn retail_nuclear_missile_rises_falls_and_strikes_its_target() {
             z: 0,
         },
     );
-    let dummy = effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy)
-        .snapshot();
+    let dummy = effective_shared_cell_dummy(
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+    )
+    .snapshot();
     assert_ne!(dummy.coord, (-7, -7));
     detected(&sim, americans);
     assert_eq!(
-        effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy)
-            .snapshot(),
+        effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy
+        )
+        .snapshot(),
         dummy
     );
     *sim.substrate
@@ -1117,7 +1123,7 @@ fn impact_waiting_nuke(sim: &mut Simulation, rules: &RuleSet) -> (u64, AnimId) {
         .unwrap()
         .nuke_impact(
             &context,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &SharedCellDummy::fresh(),
             admitted,
         )
@@ -1139,10 +1145,10 @@ fn impact_waiting_nuke(sim: &mut Simulation, rules: &RuleSet) -> (u64, AnimId) {
         &mut sim.waves,
         &sim.houses,
         &sim.effect_anims,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &sim.lightning_storm,
         &sim.psychic_dominator,
@@ -1278,10 +1284,10 @@ fn nuke_awaited_anim_retirement_routes_release_before_next_bullet_visit() {
                     &mut sim.projectiles,
                     &mut sim.waves,
                     &mut sim.expiry_listeners,
-                    &mut sim.resolved_terrain,
-                    &sim.shared_cell_dummy,
-                    &mut sim.overlay_grid,
-                    &mut sim.smudge_grid,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
                     &mut sim.dirty_cells,
                     &sim.power_states,
                     &mut sim.alpha_shapes,
@@ -1311,10 +1317,10 @@ fn nuke_awaited_anim_retirement_routes_release_before_next_bullet_visit() {
                     &mut sim.projectiles,
                     &mut sim.waves,
                     &mut sim.expiry_listeners,
-                    &mut sim.resolved_terrain,
-                    &sim.shared_cell_dummy,
-                    &mut sim.overlay_grid,
-                    &mut sim.smudge_grid,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
                     &mut sim.dirty_cells,
                     &sim.power_states,
                     &mut sim.alpha_shapes,
@@ -1331,7 +1337,7 @@ fn nuke_awaited_anim_retirement_routes_release_before_next_bullet_visit() {
                 &mut sim.projectiles,
                 &mut sim.waves,
                 &mut sim.expiry_listeners,
-                sim.smudge_grid.as_ref(),
+                sim.map.smudge_grid.as_ref(),
                 &mut sim.alpha_shapes,
                 ball,
             ),
@@ -1350,7 +1356,7 @@ fn nuke_awaited_anim_retirement_routes_release_before_next_bullet_visit() {
                         &mut sim.projectiles,
                         &mut sim.waves,
                         &mut sim.expiry_listeners,
-                        sim.smudge_grid.as_ref(),
+                        sim.map.smudge_grid.as_ref(),
                         &mut sim.alpha_shapes
                     ),
                     1
@@ -1364,7 +1370,7 @@ fn nuke_awaited_anim_retirement_routes_release_before_next_bullet_visit() {
                     &mut sim.terrain_objects,
                     &mut sim.projectiles,
                     &mut sim.waves,
-                    sim.smudge_grid.as_ref(),
+                    sim.map.smudge_grid.as_ref(),
                     ball,
                 );
                 sim.substrate.pending_delete.queue_object(ball);
@@ -1477,7 +1483,7 @@ fn nuke_awaited_anim_expiry_after_waiter_retirement_is_safe() {
         &mut sim.projectiles,
         &mut sim.waves,
         &mut sim.expiry_listeners,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         unrelated,
     );
@@ -1502,10 +1508,10 @@ fn nuke_awaited_anim_expiry_after_waiter_retirement_is_safe() {
         &mut sim.projectiles,
         &mut sim.waves,
         &mut sim.expiry_listeners,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &sim.power_states,
         &mut sim.alpha_shapes,
@@ -1537,7 +1543,7 @@ fn nuke_shared_anim_waiters_keep_live_cursor_compaction() {
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.expiry_listeners,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             unused_ball,
         );
@@ -1557,7 +1563,7 @@ fn nuke_shared_anim_waiters_keep_live_cursor_compaction() {
             &mut sim.terrain_objects,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             order,
         );
         // Reach natural retirement; do not force an AI, timer or frame field.
@@ -1647,10 +1653,10 @@ fn nuke_awaited_anim_reference_restore_validates_without_wait_flag() {
         &mut sim.projectiles,
         &mut sim.waves,
         &mut sim.expiry_listeners,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &sim.power_states,
         &mut sim.alpha_shapes,
@@ -1691,10 +1697,10 @@ fn nuke_pending_anim_snapshot_retains_the_notified_null_waiter() {
         &mut sim.projectiles,
         &mut sim.waves,
         &mut sim.expiry_listeners,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &sim.power_states,
         &mut sim.alpha_shapes,
@@ -1800,10 +1806,10 @@ fn retail_nuke_wait_and_flash_survive_save_and_load() {
         &mut sim.waves,
         &sim.houses,
         &sim.effect_anims,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &sim.lightning_storm,
         &sim.psychic_dominator,

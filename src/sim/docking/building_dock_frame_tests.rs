@@ -221,7 +221,7 @@ fn constructed_depot_waiters_take_the_freed_slot_in_live_logic_order() {
                 &mut sim.terrain_objects,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                sim.smudge_grid.as_ref(),
+                sim.map.smudge_grid.as_ref(),
                 order,
             );
         }

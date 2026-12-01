@@ -55,7 +55,7 @@ impl Fixture {
         let weapon = self.rules.weapon("Flare").unwrap();
         let c = crate::sim::movement::ground_pose::object_get_coords(
             self.sim.substrate.entities.get(target).unwrap(),
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
         );
         let payload = ProjectilePayload::new(
             weapon.damage,
@@ -179,8 +179,8 @@ fn retail_boris_building_attack_enters_designation_pose_and_starts_sortie() {
             &f.sim.substrate.entities,
             &f.sim.interner,
             &f.sim.terrain_objects,
-            f.sim.resolved_terrain.as_ref(),
-            &f.sim.shared_cell_dummy,
+            f.sim.map.resolved_terrain.as_ref(),
+            &f.sim.map.shared_cell_dummy,
             f.sim.session.binary_frame(),
             f.boris,
             &f.rules
@@ -204,8 +204,8 @@ fn retail_boris_building_attack_enters_designation_pose_and_starts_sortie() {
             &f.sim.substrate.entities,
             &f.sim.interner,
             &f.sim.terrain_objects,
-            f.sim.resolved_terrain.as_ref(),
-            &f.sim.shared_cell_dummy,
+            f.sim.map.resolved_terrain.as_ref(),
+            &f.sim.map.shared_cell_dummy,
             f.sim.session.binary_frame(),
             f.boris,
             &f.rules
@@ -718,8 +718,8 @@ fn designation_coordinates_follow_the_existing_sortie_target_through_departure_a
             &f.sim.substrate.entities,
             &f.sim.interner,
             &f.sim.terrain_objects,
-            f.sim.resolved_terrain.as_ref(),
-            &f.sim.shared_cell_dummy,
+            f.sim.map.resolved_terrain.as_ref(),
+            &f.sim.map.shared_cell_dummy,
             f.sim.session.binary_frame(),
             f.boris,
             &f.rules
@@ -738,8 +738,8 @@ fn designation_coordinates_follow_the_existing_sortie_target_through_departure_a
         &f.sim.substrate.entities,
         &f.sim.interner,
         &f.sim.terrain_objects,
-        f.sim.resolved_terrain.as_ref(),
-        &f.sim.shared_cell_dummy,
+        f.sim.map.resolved_terrain.as_ref(),
+        &f.sim.map.shared_cell_dummy,
         f.sim.session.binary_frame(),
         f.boris,
         &f.rules,
@@ -753,7 +753,7 @@ fn designation_coordinates_follow_the_existing_sortie_target_through_departure_a
         first[1],
         crate::sim::movement::ground_pose::object_get_coords(
             f.sim.substrate.entities.get(f.target).unwrap(),
-            f.sim.resolved_terrain.as_ref()
+            f.sim.map.resolved_terrain.as_ref()
         )
     );
     assert!(
@@ -761,8 +761,8 @@ fn designation_coordinates_follow_the_existing_sortie_target_through_departure_a
             &f.sim.substrate.entities,
             &f.sim.interner,
             &f.sim.terrain_objects,
-            f.sim.resolved_terrain.as_ref(),
-            &f.sim.shared_cell_dummy,
+            f.sim.map.resolved_terrain.as_ref(),
+            &f.sim.map.shared_cell_dummy,
             f.sim.session.binary_frame(),
             f.target,
             &f.rules
@@ -783,8 +783,8 @@ fn designation_coordinates_follow_the_existing_sortie_target_through_departure_a
                 &f.sim.substrate.entities,
                 &f.sim.interner,
                 &f.sim.terrain_objects,
-                f.sim.resolved_terrain.as_ref(),
-                &f.sim.shared_cell_dummy,
+                f.sim.map.resolved_terrain.as_ref(),
+                &f.sim.map.shared_cell_dummy,
                 f.sim.session.binary_frame(),
                 id,
                 &f.rules
@@ -804,8 +804,8 @@ fn designation_coordinates_follow_the_existing_sortie_target_through_departure_a
             &f.sim.substrate.entities,
             &f.sim.interner,
             &f.sim.terrain_objects,
-            f.sim.resolved_terrain.as_ref(),
-            &f.sim.shared_cell_dummy,
+            f.sim.map.resolved_terrain.as_ref(),
+            &f.sim.map.shared_cell_dummy,
             f.sim.session.binary_frame(),
             f.boris,
             &f.rules
@@ -822,8 +822,8 @@ fn designation_coordinates_follow_the_existing_sortie_target_through_departure_a
             &f.sim.substrate.entities,
             &f.sim.interner,
             &f.sim.terrain_objects,
-            f.sim.resolved_terrain.as_ref(),
-            &f.sim.shared_cell_dummy,
+            f.sim.map.resolved_terrain.as_ref(),
+            &f.sim.map.shared_cell_dummy,
             f.sim.session.binary_frame(),
             f.boris,
             &f.rules
@@ -838,8 +838,8 @@ fn designation_coordinates_follow_the_existing_sortie_target_through_departure_a
             &f.sim.substrate.entities,
             &f.sim.interner,
             &f.sim.terrain_objects,
-            f.sim.resolved_terrain.as_ref(),
-            &f.sim.shared_cell_dummy,
+            f.sim.map.resolved_terrain.as_ref(),
+            &f.sim.map.shared_cell_dummy,
             f.sim.session.binary_frame(),
             f.boris,
             &f.rules
@@ -863,8 +863,8 @@ fn designation_coordinates_follow_the_existing_sortie_target_through_departure_a
             &f.sim.substrate.entities,
             &f.sim.interner,
             &f.sim.terrain_objects,
-            f.sim.resolved_terrain.as_ref(),
-            &f.sim.shared_cell_dummy,
+            f.sim.map.resolved_terrain.as_ref(),
+            &f.sim.map.shared_cell_dummy,
             f.sim.session.binary_frame(),
             f.boris,
             &f.rules
@@ -878,8 +878,8 @@ fn designation_coordinates_follow_the_existing_sortie_target_through_departure_a
             &f.sim.substrate.entities,
             &f.sim.interner,
             &f.sim.terrain_objects,
-            f.sim.resolved_terrain.as_ref(),
-            &f.sim.shared_cell_dummy,
+            f.sim.map.resolved_terrain.as_ref(),
+            &f.sim.map.shared_cell_dummy,
             f.sim.session.binary_frame(),
             f.boris,
             &f.rules
@@ -887,7 +887,7 @@ fn designation_coordinates_follow_the_existing_sortie_target_through_departure_a
         .unwrap()[1],
         crate::sim::movement::ground_pose::object_get_coords(
             f.sim.substrate.entities.get(unit).unwrap(),
-            f.sim.resolved_terrain.as_ref()
+            f.sim.map.resolved_terrain.as_ref()
         ),
         "Phobos draws the Tactical beam to a foot target"
     );

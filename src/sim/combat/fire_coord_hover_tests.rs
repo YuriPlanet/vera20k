@@ -24,7 +24,7 @@ fn muzzle(sim: &Simulation, rules: &RuleSet, id: u64) -> [ProjectileCoord; 2] {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         rules,
         &FireSource::of_entity(entity),
@@ -40,7 +40,7 @@ fn muzzle(sim: &Simulation, rules: &RuleSet, id: u64) -> [ProjectileCoord; 2] {
             &sim.substrate.entities,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             rules,
             entity,
@@ -81,7 +81,8 @@ fn a_hover_fires_through_its_draw_matrix() {
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 1, 32);
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(10, 10)
@@ -107,6 +108,7 @@ fn a_hover_fires_through_its_draw_matrix() {
     entity.locomotor.as_mut().unwrap().power_off();
     {
         let cells = sim
+            .map
             .resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::isolated);

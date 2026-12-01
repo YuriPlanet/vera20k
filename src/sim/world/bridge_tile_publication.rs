@@ -13,12 +13,13 @@ impl LivePublication<'_> {
     /// not invoke47D2B0: cached class/height and zone IDs stay intact.
     pub(super) fn write_raw_bridge_level(&mut self, cell: Cell, level: u8) -> Result<(), String> {
         let sim = &mut self.sim;
-        let before = sim.resolved_terrain.as_ref().and_then(|terrain| {
+        let before = sim.map.resolved_terrain.as_ref().and_then(|terrain| {
             let Cell::Real(index) = cell else { return None };
             let resolved = &terrain.cells()[index];
             Some(((resolved.rx, resolved.ry), resolved.level))
         });
         let terrain = sim
+            .map
             .resolved_terrain
             .as_mut()
             .ok_or("raw bridge height has no terrain")?;
@@ -31,20 +32,20 @@ impl LivePublication<'_> {
         if before.is_some_and(|(_, old)| old != level) {
             publish_cell_lighting_levels(
                 &mut sim.lighting_sources,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 [coord],
             );
         }
         self.retain_real_write(cell);
         let sim = &mut self.sim;
         crate::sim::world::navigation::NavigationCaches {
-            zones: &mut sim.zone_grid,
-            path: &mut sim.path_grid,
-            overlays: sim.overlay_grid.as_ref(),
+            zones: &mut sim.map.zone_grid,
+            path: &mut sim.map.path_grid,
+            overlays: sim.map.overlay_grid.as_ref(),
             playfield_bounds: *sim.playfield_bounds,
         }
         .publish_current_path_cell(
-            sim.resolved_terrain.as_ref().unwrap(),
+            sim.map.resolved_terrain.as_ref().unwrap(),
             &sim.substrate.entities,
             &sim.interner,
             self.rules,
@@ -199,12 +200,14 @@ impl IsoTileFloodHost for LiveTileFlood<'_, '_> {
         let overlay = self
             .publication
             .sim
+            .map
             .overlay_grid
             .as_ref()
             .and_then(|grid| grid.finalized_map_cell(coord.0, coord.1))
             .ok_or("missing live bridge overlay cell")?;
         self.publication
             .sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -223,11 +226,12 @@ impl IsoTileFloodHost for LiveTileFlood<'_, '_> {
         let coord = self.publication.real_coord(cell).unwrap();
         let sim = &mut self.publication.sim;
         let overlay = sim
+            .map
             .overlay_grid
             .as_ref()
             .and_then(|grid| grid.finalized_map_cell(coord.0, coord.1))
             .ok_or("missing live bridge overlay cell")?;
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         let previous_level = terrain.cells()[index].level;
         let outcome = terrain.recalc_resident_bridge_cell(
             index,
@@ -249,15 +253,15 @@ impl IsoTileFloodHost for LiveTileFlood<'_, '_> {
         // must survive a later presentation failure and must not rebuild IDs.
         // Recalc owns the finalized pair; never leave a later reader on the
         // input overlay when native has removed it during this invocation.
-        sim.overlay_grid.as_mut().unwrap().write_finalized_map_cell(
-            coord.0,
-            coord.1,
-            outcome.finalized,
-        );
+        sim.map
+            .overlay_grid
+            .as_mut()
+            .unwrap()
+            .write_finalized_map_cell(coord.0, coord.1, outcome.finalized);
         crate::sim::world::navigation::NavigationCaches {
-            zones: &mut sim.zone_grid,
-            path: &mut sim.path_grid,
-            overlays: sim.overlay_grid.as_ref(),
+            zones: &mut sim.map.zone_grid,
+            path: &mut sim.map.path_grid,
+            overlays: sim.map.overlay_grid.as_ref(),
             playfield_bounds: *sim.playfield_bounds,
         }
         .publish_recalculated_cell(
@@ -269,7 +273,8 @@ impl IsoTileFloodHost for LiveTileFlood<'_, '_> {
         )?;
         self.publication.retain_real_write(cell);
         let sim = &mut self.publication.sim;
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .refresh_resident_bridge_presentation(index, &mut || sim.main_rng.next_u32())

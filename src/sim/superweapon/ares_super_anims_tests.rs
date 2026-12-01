@@ -5,7 +5,9 @@ use super::*;
 use crate::map::resolved_terrain::{test_flat_cell, test_grid};
 use crate::rules::ini_parser::IniFile;
 use crate::sim::building_art::clear_building_anim_slot;
+use crate::sim::building_art::open_super_weapon_anims;
 use crate::sim::building_art::set_building_anim_slot;
+use crate::sim::building_art::update_super_weapon_anims;
 use crate::sim::house_state::HouseState;
 use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
@@ -57,7 +59,7 @@ fn fixture(extra: &str) -> (Simulation, RuleSet, InternedId, u64) {
         owner,
         false,
     );
-    *sim.resolved_terrain = Some(test_grid(16, 16, test_flat_cell));
+    *sim.map.resolved_terrain = Some(test_grid(16, 16, test_flat_cell));
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     sim.session.set_binary_frame_for_test(9000);
     let building = sim
@@ -77,7 +79,7 @@ fn clear(sim: &mut Simulation, building: u64) {
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.expiry_listeners,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             building,
             slot,
@@ -177,7 +179,34 @@ fn ares_super_anim_queries_and_slot_calls_match_four_native_histories() {
     for phase in ["opening_charging", "opening_ready"] {
         clear(&mut sim, building);
         timers(&mut sim, owner, a[phase]["left"].as_i64().unwrap() as i32);
-        sim.open_super_weapon_anims(building, false, false, &rules);
+        open_super_weapon_anims(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.expiry_listeners,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &sim.super_weapons,
+            &mut sim.alpha_shapes,
+            building,
+            false,
+            false,
+            &rules,
+        );
         assert_play(&sim, building, &a[phase]);
     }
     for (phase, occupied) in [("update_near", 14), ("update_far", 16)] {
@@ -199,10 +228,10 @@ fn ares_super_anim_queries_and_slot_calls_match_four_native_histories() {
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.expiry_listeners,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &sim.power_states,
             &mut sim.alpha_shapes,
@@ -214,7 +243,32 @@ fn ares_super_anim_queries_and_slot_calls_match_four_native_histories() {
             &rules,
         );
         timers(&mut sim, owner, a[phase]["left"].as_i64().unwrap() as i32);
-        sim.update_super_weapon_anims(building, &rules);
+        update_super_weapon_anims(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.expiry_listeners,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &sim.super_weapons,
+            &mut sim.alpha_shapes,
+            building,
+            &rules,
+        );
         assert_eq!(slot_name(&sim, building, occupied), None);
         assert_play(&sim, building, &a[phase]);
     }
@@ -231,7 +285,34 @@ fn ares_super_anim_queries_and_slot_calls_match_four_native_histories() {
     for phase in ["opening_charging", "opening_ready"] {
         clear(&mut sim, building);
         timers(&mut sim, owner, a[phase]["left"].as_i64().unwrap() as i32);
-        sim.open_super_weapon_anims(building, false, false, &rules);
+        open_super_weapon_anims(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.expiry_listeners,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &sim.super_weapons,
+            &mut sim.alpha_shapes,
+            building,
+            false,
+            false,
+            &rules,
+        );
         assert_play(&sim, building, &a[phase]);
     }
     let b = &native["histories"][1];
@@ -239,7 +320,34 @@ fn ares_super_anim_queries_and_slot_calls_match_four_native_histories() {
     let (mut sim, rules, owner, building) = fixture(basic);
     assert_selection(&sim, &rules, building, &b["secondary"]);
     timers(&mut sim, owner, 899);
-    sim.open_super_weapon_anims(building, false, false, &rules);
+    open_super_weapon_anims(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.expiry_listeners,
+        &mut sim.map,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &sim.super_weapons,
+        &mut sim.alpha_shapes,
+        building,
+        false,
+        false,
+        &rules,
+    );
     assert_play(&sim, building, &b["secondary_open"]);
     let (_, extra_rules, _, _) = fixture(&format!("{basic}[SW1]\nSW.AllowPlayer=no\n"));
     assert_selection(
@@ -262,11 +370,63 @@ fn ares_super_anim_queries_and_slot_calls_match_four_native_histories() {
     ));
     assert_selection(&sim, &rules, building, &c["selection"]);
     timers(&mut sim, owner, 899);
-    sim.open_super_weapon_anims(building, false, false, &rules);
+    open_super_weapon_anims(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.expiry_listeners,
+        &mut sim.map,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &sim.super_weapons,
+        &mut sim.alpha_shapes,
+        building,
+        false,
+        false,
+        &rules,
+    );
     assert_play(&sim, building, &c["opening"]);
     let retained = slot_name(&sim, building, 14);
     timers(&mut sim, owner, 14);
-    sim.update_super_weapon_anims(building, &rules);
+    update_super_weapon_anims(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.expiry_listeners,
+        &mut sim.map,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &sim.super_weapons,
+        &mut sim.alpha_shapes,
+        building,
+        &rules,
+    );
     assert_eq!(slot_name(&sim, building, 14), retained);
     let d = native["availability_history"].as_array().unwrap();
     assert_eq!(d.len(), 9);
@@ -301,7 +461,34 @@ fn ares_super_anim_queries_and_slot_calls_match_four_native_histories() {
         house.set_player_control_for_test(human);
         assert_selection(&sim, &rules, building, &d[stage]["selected"]);
         if d[stage].get("opening").is_some() {
-            sim.open_super_weapon_anims(building, false, false, &rules);
+            open_super_weapon_anims(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &sim.houses,
+                &mut sim.expiry_listeners,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &sim.super_weapons,
+                &mut sim.alpha_shapes,
+                building,
+                false,
+                false,
+                &rules,
+            );
             assert_play(&sim, building, &d[stage]["opening"]);
         }
     }

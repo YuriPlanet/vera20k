@@ -130,8 +130,8 @@ impl Simulation {
             &mut self.scenario_rng,
             &self.house_alliances,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             id,
             rules,
         );
@@ -158,7 +158,7 @@ impl Simulation {
             &self.houses,
             &self.ares_tunnels,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             &mut self.lifecycle_test_events,
             id,
@@ -171,7 +171,7 @@ impl Simulation {
             &mut self.substrate.entities,
             &self.interner,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             id,
             MissionId::from_known(MissionType::Attack),
@@ -239,7 +239,8 @@ impl Simulation {
             .entities
             .get(id)
             .expect("admitted Fly landing");
-        let height = Self::fly_bridge_relative_height(entity, self.resolved_terrain.as_ref(), true);
+        let height =
+            Self::fly_bridge_relative_height(entity, self.map.resolved_terrain.as_ref(), true);
         let object = self.interner.object_type(entity.type_ref(), rules);
         let dropship = object.is_some_and(|o| o.is_dropship);
         let carryall =
@@ -279,7 +280,7 @@ impl Simulation {
         let admitted = if airport_bound {
             fly_building_at(
                 &self.substrate.occupancy,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 destination,
             )
             .is_some_and(|building| {
@@ -299,7 +300,7 @@ impl Simulation {
                 &self.session,
                 &self.fog,
                 &self.team_script_vm,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 id,
                 cell,
             ) == 0
@@ -313,10 +314,10 @@ impl Simulation {
                 &self.terrain_objects,
                 &self.session,
                 &mut self.sound_events,
-                self.zone_grid.as_ref(),
-                self.path_grid.as_deref(),
-                &self.resolved_terrain,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                self.map.path_grid.as_deref(),
+                &self.map.resolved_terrain,
+                self.map.overlay_grid.as_ref(),
                 id,
                 rules,
             ) {
@@ -362,7 +363,7 @@ impl Simulation {
             let ground = ground_pose::ground_surface_z_at(
                 [coord.x, coord.y],
                 false,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 None,
             )
             .unwrap_or(0);
@@ -400,10 +401,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
@@ -433,7 +434,7 @@ impl Simulation {
         }
         let coord = ground_pose::position_world_coord(&entity.position);
         //4CECAF queries the CURRENT cell again after refusal/effect callbacks.
-        if let Some(terrain) = self.resolved_terrain.as_ref() {
+        if let Some(terrain) = self.map.resolved_terrain.as_ref() {
             let cells = NativeCellQuery::canonical(terrain);
             let cell = cells.lookup_world(coord.x, coord.y);
             if cells.flags(cell) & BRIDGE_FLAG_STRUCTURAL != 0
@@ -462,13 +463,13 @@ impl Simulation {
             &self.fog,
             &mut self.lifecycle_test_events,
             &mut self.houses,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            self.bridge_state.as_ref(),
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            self.map.bridge_state.as_ref(),
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -490,8 +491,8 @@ impl Simulation {
         entity.foot_speed.set_speed_fraction(SIM_ZERO);
         Self::foot_neighbors_after_fly_landing(
             &mut self.substrate,
-            &self.resolved_terrain,
-            &mut self.overlay_grid,
+            &self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
             id,
         );
         let entity = self.substrate.entities.get(id).unwrap();
@@ -508,7 +509,7 @@ impl Simulation {
         if same
             || fly_building_at(
                 &self.substrate.occupancy,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 destination,
             ) == entity.seldom.radio_contacts.slot(0)
         {
@@ -526,7 +527,7 @@ impl Simulation {
                 &mut self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
                 &self.interner,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 id,
                 rules,
             );
@@ -980,6 +981,7 @@ mod tests {
                 .then_some((64, 64)),
         );
         let cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -987,8 +989,9 @@ mod tests {
             .unwrap();
         cell.level = input["level"].as_u64().unwrap_or(0) as u8;
         cell.slope_type = input["slope"].as_u64().unwrap_or(0) as u8;
-        *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(128, 128));
-        sim.overlay_grid
+        *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(128, 128));
+        sim.map
+            .overlay_grid
             .as_mut()
             .unwrap()
             .seed_neighbor_counts_for_tests(input["neighbor_seed"].as_u64().unwrap_or(0) as u8);
@@ -1032,7 +1035,7 @@ mod tests {
         Simulation::submit_entity_display(
             &sim.interner,
             &mut sim.substrate,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             id,
             &rules,
             None,
@@ -1103,7 +1106,7 @@ mod tests {
                     &sim.session,
                     &mut sim.substrate,
                     &mut sim.sound_events,
-                    &sim.resolved_terrain,
+                    &sim.map.resolved_terrain,
                     1,
                     DriveCoord {
                         x: 16768,
@@ -1119,7 +1122,7 @@ mod tests {
                     &sim.session,
                     &mut sim.substrate,
                     &mut sim.sound_events,
-                    &sim.resolved_terrain,
+                    &sim.map.resolved_terrain,
                     1,
                     &rules,
                 );
@@ -1238,7 +1241,8 @@ mod tests {
             let target = crate::sim::movement::target_cell_coord(
                 (request.x / 256) as i16 as u16,
                 (request.y / 256) as i16 as u16,
-                sim.resolved_terrain
+                sim.map
+                    .resolved_terrain
                     .as_ref()
                     .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
                     .as_ref(),
@@ -1256,7 +1260,7 @@ mod tests {
                     &sim.session,
                     &sim.fog,
                     &sim.team_script_vm,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     1,
                     cell
                 )),
@@ -1301,7 +1305,7 @@ mod tests {
                 .semantics_for_land_type(crate::rules::terrain_rules::LandType::Clear.as_index())
                 .expect("[Clear]")
                 .speed_costs;
-            let terrain = sim.resolved_terrain.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
             terrain.set_land_speed_rules_for_test(&rules.terrain_rules);
             for cell in terrain.cells_mut_for_test() {
                 cell.speed_costs = clear;
@@ -1418,9 +1422,9 @@ mod tests {
                     &sim.substrate.voxel_anims,
                     &sim.interner,
                     &sim.terrain_objects,
-                    sim.zone_grid.as_ref(),
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     1,
                     NavTargetRef::cell(
                         query[0].as_u64().unwrap() as u16,
@@ -1489,7 +1493,7 @@ mod tests {
         row["input"]["level"] = serde_json::json!(6);
         row["before"]["coordinates"][2] = serde_json::json!(deck_z + 1);
         let (mut sim, rules) = fixture(&row);
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         let cell = terrain.native_cell_identity((64, 64));
         terrain.set_authored_high_bridge_deck(cell, 8);
 
@@ -1602,6 +1606,7 @@ mod tests {
                 );
             }
             let plane = sim
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -1659,11 +1664,11 @@ mod tests {
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             crate::sim::world::SnapshotProcessState::Live(&sim),
         );
-        *restored.resolved_terrain = (*sim.resolved_terrain).clone();
+        *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
         restored.restore_after_snapshot_load().unwrap();
         assert_eq!(sim.state_hash(), restored.state_hash());
         for frame in 101..126 {

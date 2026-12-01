@@ -167,7 +167,7 @@ fn foot_ai_restore_retires_same_drive_fields_as_direct_destination() {
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         1,
         crate::rules::ruleset::RuleSet::empty_for_test()
@@ -178,7 +178,7 @@ fn foot_ai_restore_retires_same_drive_fields_as_direct_destination() {
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         1,
         crate::rules::ruleset::RuleSet::empty_for_test()
@@ -205,10 +205,10 @@ fn refused_restore_keeps_live_head_and_forced_segment() {
                 sim.playfield_bounds(),
                 sim.playfield_size_height(),
                 &mut sim.substrate,
-                &sim.path_grid,
-                &sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                sim.overlay_grid.as_ref(),
+                &sim.map.path_grid,
+                &sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                sim.map.overlay_grid.as_ref(),
                 1,
                 0x47,
                 DriveCoord::cell(9, 8, 731),
@@ -223,7 +223,7 @@ fn refused_restore_keeps_live_head_and_forced_segment() {
             &mut sim.substrate.entities,
             &sim.interner,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             1,
             crate::rules::ruleset::RuleSet::empty_for_test()
@@ -275,7 +275,7 @@ fn out_of_contact_destination_installs_fresh_drive_without_previous_instance_sta
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         1,
         crate::rules::ruleset::RuleSet::empty_for_test()
@@ -307,10 +307,10 @@ fn reusing_active_drive_keeps_complete_instance_including_forced_track() {
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         &mut sim.substrate,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         1,
         0x47,
         DriveCoord::cell(9, 8, 731),
@@ -393,7 +393,7 @@ fn refused_installation_and_absent_stash_preserve_instance_and_foot_state() {
             &mut sim.substrate.entities,
             &sim.interner,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             1,
             crate::rules::ruleset::RuleSet::empty_for_test()
@@ -403,7 +403,7 @@ fn refused_installation_and_absent_stash_preserve_instance_and_foot_state() {
             &mut sim.substrate.entities,
             &sim.interner,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             1,
             crate::rules::ruleset::RuleSet::empty_for_test()
@@ -445,7 +445,7 @@ fn refused_miner_order_leaves_teleport_payload_untouched() {
                 &mut sim.substrate.entities,
                 &sim.interner,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 1,
                 crate::rules::ruleset::RuleSet::empty_for_test()
@@ -464,7 +464,7 @@ fn refused_miner_order_leaves_teleport_payload_untouched() {
         let mut grid = PathGrid::test_all_blocked(16, 16);
         grid.set_blocked(8, 8, false);
         grid.set_blocked(12, 8, false);
-        *sim.path_grid = Some(std::sync::Arc::new(grid));
+        *sim.map.path_grid = Some(std::sync::Arc::new(grid));
 
         crate::sim::miner::miner_system::assign_miner_cell_destination(
             &mut sim,
@@ -500,7 +500,7 @@ fn foot_queue_survives_drive_retirement_construction_and_reuse() {
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         1,
         crate::rules::ruleset::RuleSet::empty_for_test()
@@ -631,7 +631,7 @@ fn foot_speed_ownership_matches_original_helper_witnesses() {
                 &mut sim.substrate.entities,
                 &sim.interner,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 1,
                 crate::rules::ruleset::RuleSet::empty_for_test()
@@ -777,7 +777,7 @@ fn foot_queue_operations_match_original_memory_witnesses() {
                 &mut sim.substrate.entities,
                 &sim.interner,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 1,
                 crate::rules::ruleset::RuleSet::empty_for_test()
@@ -834,7 +834,7 @@ fn drive_end_uses_native_gates_and_preserves_owner_state() {
                 &mut sim.substrate.entities,
                 &sim.interner,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 1,
                 crate::rules::ruleset::RuleSet::empty_for_test()
@@ -875,7 +875,7 @@ fn drive_end_denial_flags_survive_save_and_block_generic_restore() {
             &mut loaded.substrate.entities,
             &loaded.interner,
             &loaded.houses,
-            loaded.resolved_terrain.as_ref(),
+            loaded.map.resolved_terrain.as_ref(),
             loaded.session.binary_frame(),
             1,
             crate::rules::ruleset::RuleSet::empty_for_test()
@@ -894,7 +894,7 @@ fn drive_end_denial_flags_survive_save_and_block_generic_restore() {
             &mut loaded.substrate.entities,
             &loaded.interner,
             &loaded.houses,
-            loaded.resolved_terrain.as_ref(),
+            loaded.map.resolved_terrain.as_ref(),
             loaded.session.binary_frame(),
             1,
             crate::rules::ruleset::RuleSet::empty_for_test()

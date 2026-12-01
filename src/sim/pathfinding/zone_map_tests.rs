@@ -413,19 +413,20 @@ fn gsi_04_06_simulation_rebuild_initializes_zone_grid() {
     let terrain = terrain_from_zone_classes(1, 1, &[zone_class::GROUND], &[0]);
     let path_grid = PathGrid::from_resolved_terrain(&terrain);
     let mut sim = crate::sim::world::Simulation::new();
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
 
     rebuild_zone_grid(
         sim.playfield_bounds(),
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &path_grid,
     );
 
     let normal = sim
+        .map
         .zone_grid
         .as_ref()
         .and_then(|zones| zones.map_for(MovementZone::Normal))
@@ -478,18 +479,19 @@ fn gsi_04_06_simulation_detects_class_only_change_with_identical_pathgrid() {
     let terrain = terrain_from_zone_classes(1, 1, &[zone_class::GROUND], &[0]);
     let path_grid = PathGrid::from_resolved_terrain(&terrain);
     let mut sim = crate::sim::world::Simulation::new();
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
     rebuild_zone_grid(
         sim.playfield_bounds(),
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &path_grid,
     );
     assert_ne!(
-        sim.zone_grid
+        sim.map
+            .zone_grid
             .as_ref()
             .unwrap()
             .map_for(MovementZone::Normal)
@@ -498,19 +500,23 @@ fn gsi_04_06_simulation_detects_class_only_change_with_identical_pathgrid() {
         ZONE_INVALID
     );
 
-    sim.resolved_terrain.as_mut().unwrap().cells_mut_for_test()[0].zone_type =
-        zone_class::CRUSHABLE;
+    sim.map
+        .resolved_terrain
+        .as_mut()
+        .unwrap()
+        .cells_mut_for_test()[0]
+        .zone_type = zone_class::CRUSHABLE;
     rebuild_zone_grid(
         sim.playfield_bounds(),
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &path_grid,
     );
 
-    let zones = sim.zone_grid.as_ref().unwrap();
+    let zones = sim.map.zone_grid.as_ref().unwrap();
     assert_eq!(
         zones
             .map_for(MovementZone::Normal)

@@ -105,7 +105,7 @@ fn retail_world(rules: &RuleSet, terrain_rules: &TerrainRules) -> Simulation {
         .collect();
     let terrain = ResolvedTerrainGrid::from_cells(128, 128, cells);
     let path = PathGrid::from_resolved_terrain(&terrain);
-    install_fixture_path_grid(&mut sim.path_grid, Some(&path));
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&path));
     *sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
         base: 0,
         off_fc: -128,
@@ -119,11 +119,11 @@ fn retail_world(rules: &RuleSet, terrain_rules: &TerrainRules) -> Simulation {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         terrain,
     );
     let owner = sim.interner.intern("Americans");
@@ -133,7 +133,7 @@ fn retail_world(rules: &RuleSet, terrain_rules: &TerrainRules) -> Simulation {
 }
 
 fn apply_cell_inputs(sim: &mut Simulation, cell: (u16, u16), input: &Value) {
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     let target = terrain.cell_mut_for_test(cell.0, cell.1).unwrap();
     let has_bridge = input["bridge"].as_bool().unwrap_or(false);
     target.bridge_facts.raw_flags = if has_bridge { 0x100 } else { 0 };
@@ -655,7 +655,7 @@ fn retail_authored_unit_high_matches_original_pose_scope_and_lists() {
             );
             assert_eq!(entities.len(), 1);
             assert_eq!(entities[0].high, input["parsed_high"] != 0);
-            let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
+            let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
             let count = sim.with_object_placement_scope(|sim| {
                 let count = sim.spawn_from_map_with_resolved_and_overlay_registry(
                     &entities,
@@ -786,6 +786,7 @@ fn exact_unit_placement_input_z_matches_existing_original_ramp_controls() {
         let on_bridge = case["on_bridge"].as_bool().unwrap();
         {
             let target = sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .unwrap()
@@ -1205,6 +1206,7 @@ fn retail_land_factory_delivery_matches_original_unit_unlimbo_suffix() {
             let land = native["land"].as_u64().unwrap() as u8;
             let semantics = terrain_rules.semantics_for_land_type(land).unwrap();
             let target = sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .unwrap()
@@ -1562,7 +1564,8 @@ fn unit_entry_scope_and_actual_game_mode_match_independent_original_controls() {
             off_108: int(&bounds[4]),
         });
         if input["kind"] == "crate" {
-            sim.overlay_grid
+            sim.map
+                .overlay_grid
                 .as_mut()
                 .unwrap()
                 .place_overlay(11, 10, 0, 0);
@@ -1578,7 +1581,7 @@ fn unit_entry_scope_and_actual_game_mode_match_independent_original_controls() {
             &mut sim,
             input["scenario_init_counter"].as_u64().unwrap() as u32,
             &mut |sim| {
-                let cell = NativeCellQuery::canonical(sim.resolved_terrain.as_ref().unwrap())
+                let cell = NativeCellQuery::canonical(sim.map.resolved_terrain.as_ref().unwrap())
                     .lookup((11, 10));
                 foot_can_enter(
                     sim.playfield_bounds(),
@@ -1594,8 +1597,8 @@ fn unit_entry_scope_and_actual_game_mode_match_independent_original_controls() {
                     &sim.house_alliances,
                     &sim.team_script_vm,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     &sim.ares_firestorm,
                     90,
                     cell,

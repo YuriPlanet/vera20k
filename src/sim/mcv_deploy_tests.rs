@@ -50,7 +50,7 @@ fn tick(sim: &mut Simulation, rules: &RuleSet, command: Option<Command>) -> Tick
             )
         })
         .collect();
-    let grid = sim.path_grid.clone();
+    let grid = sim.map.path_grid.clone();
     sim.advance_tick(&cmds, Some(rules), grid.as_deref(), None, 22)
 }
 fn yards(sim: &Simulation) -> usize {
@@ -448,7 +448,7 @@ fn placement_is_rechecked_on_turn_completion() {
 #[test]
 fn move_order_during_turn_prevents_conversion_at_the_old_site() {
     let (mut sim, rules, id) = fixture("AMCV", 64, 5, 4);
-    *sim.path_grid = Some(std::sync::Arc::new(crate::sim::pathfinding::PathGrid::new(
+    *sim.map.path_grid = Some(std::sync::Arc::new(crate::sim::pathfinding::PathGrid::new(
         64, 64,
     )));
     tick(&mut sim, &rules, Some(Command::DeployMcv { entity_id: id }));
@@ -498,7 +498,7 @@ fn continuation_result_and_rotation_edge_match_original_blocks() {
                 &sim.interner,
                 &sim.session,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.ext_modules,
                 id,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
@@ -523,20 +523,20 @@ fn continuation_result_and_rotation_edge_match_original_blocks() {
 #[test]
 fn conversion_receipt_rebuilds_navigation_in_the_conversion_frame() {
     let (mut sim, rules, id) = fixture("AMCV", 64, 5, 4);
-    *sim.resolved_terrain = Some(crate::sim::deploy_tests::mcv_deploy_terrain_with(|_| {}));
+    *sim.map.resolved_terrain = Some(crate::sim::deploy_tests::mcv_deploy_terrain_with(|_| {}));
     assert!(sim.rebuild_dynamic_navigation(&rules));
-    assert!(sim.path_grid.as_ref().unwrap().is_walkable(19, 21));
+    assert!(sim.map.path_grid.as_ref().unwrap().is_walkable(19, 21));
     let accepted = tick(&mut sim, &rules, Some(Command::DeployMcv { entity_id: id }));
     assert!(!accepted.spawned_entities);
-    assert!(sim.path_grid.as_ref().unwrap().is_walkable(19, 21));
+    assert!(sim.map.path_grid.as_ref().unwrap().is_walkable(19, 21));
     for _ in 0..50 {
         let result = tick(&mut sim, &rules, None);
         if result.spawned_entities {
             assert_eq!(yards(&sim), 1);
-            assert!(!sim.path_grid.as_ref().unwrap().is_walkable(19, 21));
+            assert!(!sim.map.path_grid.as_ref().unwrap().is_walkable(19, 21));
             return;
         }
-        assert!(sim.path_grid.as_ref().unwrap().is_walkable(19, 21));
+        assert!(sim.map.path_grid.as_ref().unwrap().is_walkable(19, 21));
     }
     panic!("missing conversion frame");
 }
@@ -935,7 +935,7 @@ fn deploy_admission_matches_the_original_rows() {
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 id,
                 &rules
@@ -1090,7 +1090,7 @@ fn mcv_deploy_hunt_follows_admitted_rules_and_house_control() {
             &sim.interner,
             &sim.session,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.ext_modules,
             id,
             &rules,
@@ -1115,7 +1115,7 @@ fn mcv_deploy_hunt_follows_admitted_rules_and_house_control() {
             &sim.interner,
             &sim.session,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.ext_modules,
             id,
             &rules,
@@ -1209,10 +1209,10 @@ fn a_computer_yard_deploy_sends_its_ground_force_to_the_base() {
             &sim.substrate.raw_cell_occupation,
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             (i32::from(origin.0), i32::from(origin.1)),
             crate::sim::find_nearby_cell::NearbyArgs::plain(
@@ -1362,8 +1362,8 @@ fn retail_dustbowl_computer_mcv() -> (
     let (mcv, cell) = cells
         .into_iter()
         .find_map(|(x, y)| {
-            let terrain = sim.resolved_terrain.as_ref()?;
-            let overlays = sim.overlay_grid.as_ref()?;
+            let terrain = sim.map.resolved_terrain.as_ref()?;
+            let overlays = sim.map.overlay_grid.as_ref()?;
             let level = terrain.cell(x, y)?.level;
             let site = (x - 1..x - 1 + width).all(|cx| {
                 (y - 1..y - 1 + height).all(|cy| {
@@ -1663,7 +1663,7 @@ fn retail_dustbowl_a_hard_computer_walls_its_yard() {
     assert_eq!(cells, ring, "the walls ring the yard's foundation");
 
     let stamped = |scenario: &crate::headless_scenario::HeadlessScenario| {
-        let grid = scenario.sim().overlay_grid.as_ref()?;
+        let grid = scenario.sim().map.overlay_grid.as_ref()?;
         ring.iter().copied().find(|&packed| {
             let (cx, cy) = crate::sim::base_plan::unpack_base_plan_cell(packed);
             let (Ok(cx), Ok(cy)) = (u16::try_from(cx), u16::try_from(cy)) else {
@@ -1849,7 +1849,7 @@ fn a_production_claim_takes_the_mcv_off_the_house_ai_hunt() {
             &mut sim.substrate.entities,
             &sim.interner,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.ext_modules,
             sim.session.binary_frame(),
             "Americans",
@@ -1866,7 +1866,7 @@ fn a_production_claim_takes_the_mcv_off_the_house_ai_hunt() {
             &mut sim.substrate.entities,
             &sim.interner,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.ext_modules,
             sim.session.binary_frame(),
             "Americans",
@@ -1892,7 +1892,7 @@ fn a_production_claim_takes_the_mcv_off_the_house_ai_hunt() {
         &sim.interner,
         &sim.session,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.ext_modules,
         id,
         &rules,

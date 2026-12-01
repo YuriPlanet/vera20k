@@ -142,7 +142,7 @@ impl Simulation {
             &mut self.scenario_rng,
             &mut self.team_script_vm,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &mut self.trigger_runtime,
             team_type,
             explicit_owner,
@@ -224,7 +224,7 @@ impl Simulation {
                 &mut sim.scenario_rng,
                 &mut sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.trigger_runtime,
                 team_type,
                 None,
@@ -317,7 +317,7 @@ impl Simulation {
                     .get(id)
                     .is_some_and(|member| member.category() == EntityCategory::Infantry)
             }) {
-            self.resolved_terrain.as_ref().and_then(|terrain| {
+            self.map.resolved_terrain.as_ref().and_then(|terrain| {
                 use crate::map::resolved_terrain::NativeCellQuery;
                 use crate::sim::movement::locomotor::MovementLayer;
 
@@ -358,9 +358,9 @@ impl Simulation {
                             &self.substrate.entities,
                             &self.interner,
                             &self.terrain_objects,
-                            self.zone_grid.as_ref(),
-                            self.resolved_terrain.as_ref(),
-                            self.overlay_grid.as_ref(),
+                            self.map.zone_grid.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
+                            self.map.overlay_grid.as_ref(),
                             building,
                             rules,
                         )
@@ -387,7 +387,7 @@ impl Simulation {
                         &self.houses,
                         &self.ares_tunnels,
                         &self.terrain_objects,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         self.session.binary_frame(),
                         &mut self.lifecycle_test_events,
                         receiver,
@@ -411,7 +411,7 @@ impl Simulation {
             && crate::sim::cell_rect::cell_is_in_playfield_height_aware(
                 (i32::from(origin.0), i32::from(origin.1)),
                 self.playfield_bounds(),
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
             );
         let placed = if metadata.droppod {
             self.place_paradrop_reinforcement_members(
@@ -544,12 +544,12 @@ impl Simulation {
                 .ammo()
                 .expect("concrete Foot constructor retains Ammo")
                 .current();
-            let target = canonical_team_cell(self.resolved_terrain.as_ref(), origin);
+            let target = canonical_team_cell(self.map.resolved_terrain.as_ref(), origin);
             let mut initial = team_target_coord(
                 &self.substrate.entities,
                 &self.substrate.voxel_anims,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 target,
             )
             .expect("native requested Cell coordinates");
@@ -582,10 +582,10 @@ impl Simulation {
                     &self.substrate.raw_cell_occupation,
                     &self.substrate.entities,
                     &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    self.map.path_grid.as_deref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     self.session.binary_frame(),
                     cell,
                     NearbyArgs::plain(
@@ -600,6 +600,7 @@ impl Simulation {
                 )
                 .unwrap_or((0, 0));
                 let identity = self
+                    .map
                     .resolved_terrain
                     .as_ref()
                     .expect("chrono reinforcement requires map cells")
@@ -608,9 +609,9 @@ impl Simulation {
                     &self.substrate.entities,
                     &self.substrate.voxel_anims,
                     &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     canonical_team_cell(
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         (nearby.0 as i16, nearby.1 as i16),
                     ),
                 )
@@ -621,7 +622,7 @@ impl Simulation {
                         &self.interner,
                         &mut self.scenario_rng,
                         &self.substrate,
-                        &self.resolved_terrain,
+                        &self.map.resolved_terrain,
                         rules,
                         identity,
                         center,
@@ -682,11 +683,11 @@ impl Simulation {
                 &mut self.sound_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 &self.ares_tunnels,
                 &self.trigger_runtime,
@@ -729,11 +730,11 @@ impl Simulation {
                 &mut self.substrate,
                 &self.interner,
                 &mut self.lifecycle_test_events,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.overlay_grid,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.overlay_grid,
                 member,
                 rules,
                 registry,
@@ -873,7 +874,7 @@ impl Simulation {
             let Some(cell) = aircraft_edge_cell(
                 self.playfield_bounds(),
                 &mut self.scenario_rng,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 Edge::authored_or_waypoint(authored, waypoint),
             ) else {
                 self.discard_constructed_limbo(plane, rules, effects);
@@ -886,7 +887,7 @@ impl Simulation {
             &mut self.substrate.entities,
             &self.interner,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             plane,
             MissionType::ParadropApproach,
@@ -901,14 +902,14 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             plane,
             None,
             rules,
         );
         self.apply_call_follow_ups(rules, effects);
-        let canonical_target = canonical_team_cell(self.resolved_terrain.as_ref(), target);
+        let canonical_target = canonical_team_cell(self.map.resolved_terrain.as_ref(), target);
         team_member_assign_target(
             &self.substrate.entities,
             &mut self.substrate.call_follow_ups,
@@ -918,8 +919,8 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             plane,
             canonical_target,
             rules,
@@ -1050,7 +1051,7 @@ impl Simulation {
             &self.session,
             &mut self.scenario_rng,
             &mut self.team_script_vm,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &mut self.trigger_runtime,
             team_type,
             owner,
@@ -1268,10 +1269,10 @@ impl Simulation {
                 &self.substrate.raw_cell_occupation,
                 &self.substrate.entities,
                 &self.terrain_objects,
-                self.zone_grid.as_ref(),
-                self.path_grid.as_deref(),
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                self.map.path_grid.as_deref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 self.session.binary_frame(),
                 (i32::from(cell.0), i32::from(cell.1)),
                 NearbyArgs::plain(
@@ -1324,12 +1325,12 @@ impl Simulation {
             };
             let facing = crate::util::direction_tables::round_facing16_to_8(heading);
             loop {
-                let target = canonical_team_cell(self.resolved_terrain.as_ref(), cell);
+                let target = canonical_team_cell(self.map.resolved_terrain.as_ref(), cell);
                 let coord = team_target_coord(
                     &self.substrate.entities,
                     &self.substrate.voxel_anims,
                     &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     target,
                 )
                 .expect("native Cell center coordinate");
@@ -1361,7 +1362,7 @@ impl Simulation {
                                 &mut sim.substrate.entities,
                                 &sim.interner,
                                 &sim.houses,
-                                sim.resolved_terrain.as_ref(),
+                                sim.map.resolved_terrain.as_ref(),
                                 sim.session.binary_frame(),
                                 member,
                                 MissionType::Guard,
@@ -1404,8 +1405,8 @@ impl Simulation {
                                 &sim.house_alliances,
                                 &sim.team_script_vm,
                                 &sim.houses,
-                                sim.resolved_terrain.as_ref(),
-                                sim.overlay_grid.as_ref(),
+                                sim.map.resolved_terrain.as_ref(),
+                                sim.map.overlay_grid.as_ref(),
                                 &sim.ares_firestorm,
                                 member,
                                 candidate,
@@ -1488,7 +1489,7 @@ impl Simulation {
         let Some(location) = self.substrate.entities.get(member).map(|entity| {
             crate::sim::movement::ground_pose::object_location(
                 entity,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
             )
         }) else {
             return true;
@@ -1502,11 +1503,11 @@ impl Simulation {
             &self.fog,
             &mut self.lifecycle_test_events,
             &mut self.houses,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
             &mut self.power_states,
             &self.trigger_runtime,
             member,
@@ -1526,8 +1527,8 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             member,
             Some(target),
             rules,
@@ -1543,11 +1544,11 @@ impl Simulation {
             &mut self.substrate,
             &self.interner,
             &mut self.lifecycle_test_events,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
             self.session.binary_frame(),
             member,
             DriveCoord::cell(cell.0 as u16, cell.1 as u16, 0),

@@ -208,7 +208,7 @@ impl Simulation {
         let Some(at) = self.session.waypoint_cell(waypoint) else {
             return false;
         };
-        let coord = self.resolved_terrain.as_ref().and_then(|terrain| {
+        let coord = self.map.resolved_terrain.as_ref().and_then(|terrain| {
             let cells = NativeCellQuery::canonical(terrain);
             crate::sim::cell_kernel::native_cell_own_coords(cells.lookup(at), &cells).map(
                 |(x, y, z)| crate::sim::components::DriveCoord {
@@ -509,9 +509,9 @@ impl Simulation {
                     &self.team_script_vm,
                     &mut self.houses,
                     &mut self.reveal_viewers,
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
                     &mut self.dirty_cells,
                     &mut self.power_states,
                     &self.trigger_runtime,
@@ -535,9 +535,9 @@ impl Simulation {
                     &self.team_script_vm,
                     &mut self.houses,
                     &mut self.reveal_viewers,
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
                     &mut self.dirty_cells,
                     &mut self.power_states,
                     &self.trigger_runtime,
@@ -630,8 +630,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.houses,
                 &mut self.reveal_viewers,
-                &self.path_grid,
-                &self.resolved_terrain,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
                 &mut self.dirty_cells,
                 &mut self.power_states,
                 &self.trigger_runtime,
@@ -677,11 +677,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.super_weapons,
                     &self.ares_firestorm,
                     &self.trigger_runtime,
@@ -727,8 +727,8 @@ impl Simulation {
                             &mut self.substrate.spotlights,
                             &self.interner,
                             &self.house_alliances,
-                            self.resolved_terrain.as_ref(),
-                            &self.shared_cell_dummy,
+                            self.map.resolved_terrain.as_ref(),
+                            &self.map.shared_cell_dummy,
                             light,
                             value.unwrap_or(0),
                         );
@@ -1010,7 +1010,7 @@ impl Simulation {
                 //Static initializer6DCF10 makes B0E680==(0,0). For a real
                 //incoming Cell, the same587180 owner as Action63 retries at
                 //most four times. No authored waypoint substitutes for Cell.
-                if context.input.cell != (0, 0) && self.resolved_terrain.is_some() {
+                if context.input.cell != (0, 0) && self.map.resolved_terrain.is_some() {
                     let mut driver =
                         crate::sim::world::bridge_orchestrator::BridgeDamageDrivers::new(
                             self,
@@ -1400,8 +1400,8 @@ impl Simulation {
                     &self.session,
                     &mut self.fog,
                     &mut self.houses,
-                    &self.path_grid,
-                    self.resolved_terrain.as_ref(),
+                    &self.map.path_grid,
+                    self.map.resolved_terrain.as_ref(),
                     &mut self.dirty_cells,
                     &mut self.power_states,
                     &self.trigger_runtime,
@@ -1630,8 +1630,8 @@ impl Simulation {
                     &self.session,
                     &mut self.scenario_rng,
                     &self.substrate,
-                    &mut self.resolved_terrain,
-                    &mut self.overlay_grid,
+                    &mut self.map.resolved_terrain,
+                    &mut self.map.overlay_grid,
                     &mut self.dirty_cells,
                     waypoint,
                     rules,
@@ -1682,8 +1682,8 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    self.resolved_terrain.as_ref(),
-                    self.smudge_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.smudge_grid.as_ref(),
                     &mut self.alpha_shapes,
                     index,
                     waypoint as i32,
@@ -1763,10 +1763,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
@@ -1783,7 +1783,7 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.sound_events,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     &self.super_weapons,
                     sound,
                     rules,
@@ -1809,10 +1809,10 @@ impl Simulation {
                     &mut self.projectiles,
                     &mut self.waves,
                     &mut self.houses,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
@@ -1835,8 +1835,8 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &self.resolved_terrain,
-                    self.smudge_grid.as_ref(),
+                    &self.map.resolved_terrain,
+                    self.map.smudge_grid.as_ref(),
                     &mut self.alpha_shapes,
                     rules,
                     index,
@@ -1861,10 +1861,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
@@ -1893,10 +1893,10 @@ impl Simulation {
                     &mut self.waves,
                     &mut self.houses,
                     &self.effect_anims,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &self.lightning_storm,
                     &mut self.alpha_shapes,
@@ -1934,10 +1934,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
@@ -1957,8 +1957,8 @@ impl Simulation {
                     &self.terrain_objects,
                     &self.session,
                     &mut self.native_unique_ids,
-                    self.resolved_terrain.as_ref(),
-                    &self.shared_cell_dummy,
+                    self.map.resolved_terrain.as_ref(),
+                    &self.map.shared_cell_dummy,
                     rules,
                     waypoint as i32,
                 );
@@ -2087,7 +2087,7 @@ impl Simulation {
                 // Native: trigger_map_lighting.json flash_controls (+meta).
                 let Some([x, y, z]) = trigger_waypoint_location(
                     &self.session,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     waypoint,
                 ) else {
                     return false;
@@ -2150,7 +2150,7 @@ impl Simulation {
                 // the frame hash, including House50DF30's Dummy effects.
                 let coord = {
                     let network = self.session.execution_topology().is_lockstep();
-                    let cells = self.resolved_terrain.as_ref().map(|terrain| {
+                    let cells = self.map.resolved_terrain.as_ref().map(|terrain| {
                         crate::map::resolved_terrain::NativeCellQuery::for_local_input(
                             terrain, network,
                         )
@@ -2161,7 +2161,7 @@ impl Simulation {
                         &self.production,
                         &self.session,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         rules,
                         cells.as_ref(),
                     )
@@ -2176,7 +2176,7 @@ impl Simulation {
                 let Some(coord) = action.waypoint_index.and_then(|index| {
                     trigger_waypoint_coord(
                         &self.session,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         index as i32,
                     )
                 }) else {
@@ -2229,8 +2229,8 @@ impl Simulation {
                     &mut self.fog,
                     &mut self.trigger_effects,
                     &mut self.houses,
-                    &self.path_grid,
-                    &self.resolved_terrain,
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
                     &mut self.dirty_cells,
                     &mut self.power_states,
                     &self.trigger_runtime,
@@ -2375,10 +2375,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.lightning_storm,
                     &mut self.alpha_shapes,
@@ -2408,7 +2408,7 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.lighting_sources,
                     &mut self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     &mut self.power_states,
                     &mut self.lightning_storm,
                     &self.psychic_dominator,
@@ -2443,7 +2443,7 @@ impl Simulation {
                 }
                 let Some([x, y, _]) = trigger_waypoint_coord(
                     &self.session,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     waypoint as i32,
                 ) else {
                     return false;
@@ -2458,7 +2458,7 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.lighting_sources,
                     &mut self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     &mut self.power_states,
                     &mut self.lightning_storm,
                     &self.psychic_dominator,
@@ -2532,7 +2532,7 @@ impl Simulation {
                     &mut self.trigger_effects,
                     &mut self.sound_events,
                     &mut self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     &self.super_weapons,
                     request,
                     rules,

@@ -198,7 +198,7 @@ pub(super) fn expected_pick(sim: &Simulation, edge: Edge, draws: usize) -> (u16,
     }
     find_paradrop_edge_cell(
         sim.playfield_bounds(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         edge,
         &mut rng,
     )
@@ -487,7 +487,7 @@ fn mission_plane(sim: &mut Simulation, rules: &RuleSet, row: &Value) -> u64 {
                 &sim.substrate.entities,
                 &sim.terrain_objects,
                 &sim.projectiles,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             ) == Some(distance)
             {
                 placed = true;
@@ -651,7 +651,7 @@ fn retail_spy_plane_camera_finishes_its_ground_edge_frames() {
         assert_eq!(source.radius, 6, "stock camera Damage, not SPYP Sight=0");
         let center = crate::sim::vision::sight_border_cells(source.origin, 9, 0)[0];
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(
-            sim.resolved_terrain.as_ref().unwrap(),
+            sim.map.resolved_terrain.as_ref().unwrap(),
         );
         assert_eq!(
             sim.fog
@@ -865,7 +865,7 @@ fn retail_spy_plane_drops_dummy_cells_and_picks_another_exit() {
         let dummy = (700, 700);
         assert_eq!(
             TargetKind::Cell(dummy.0, dummy.1)
-                .cell_identity(sim.resolved_terrain.as_ref().unwrap()),
+                .cell_identity(sim.map.resolved_terrain.as_ref().unwrap()),
             Some(crate::map::cell_index::NativeCellIdentity::Dummy)
         );
         let nav = if bad_nav { dummy } else { TARGET };
@@ -910,7 +910,7 @@ fn retail_spy_plane_drops_dummy_cells_and_picks_another_exit() {
         ));
         let expected = find_paradrop_edge_cell(
             sim.playfield_bounds(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             edge,
             &mut expected_rng,
         )

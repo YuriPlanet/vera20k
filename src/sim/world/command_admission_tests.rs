@@ -85,13 +85,13 @@ fn campaign_large_move_batch_reaches_every_actor_after_snapshot() {
             *sim.replaying_recorded_commands,
             commands
         ));
-        let terrain = (*sim.resolved_terrain).clone();
-        let path = (*sim.path_grid).clone();
+        let terrain = (*sim.map.resolved_terrain).clone();
+        let path = (*sim.map.path_grid).clone();
         let saved = crate::util::save_codec::serialize(&sim).unwrap();
         sim = crate::util::save_codec::deserialize(&saved).unwrap();
         // Map-derived caches are rebuilt by the production save loader.
-        *sim.resolved_terrain = terrain;
-        *sim.path_grid = path;
+        *sim.map.resolved_terrain = terrain;
+        *sim.map.path_grid = path;
         resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         // This test covers delivery, not the formation algorithm: ask its
         // production owner for the destinations the entire batch should get.
@@ -109,9 +109,9 @@ fn campaign_large_move_batch_reaches_every_actor_after_snapshot() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             &mut expected,
             &rules,
@@ -1623,7 +1623,7 @@ fn local_extensions_keep_paid_selection_order_without_using_event_slots() {
             &sim.interner,
             &sim.session,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.super_weapons,
             &sim.pending_commands,
             &sim.local_commands,
@@ -1654,7 +1654,7 @@ fn local_extensions_keep_paid_selection_order_without_using_event_slots() {
             &sim.interner,
             &sim.session,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.super_weapons,
             &sim.pending_commands,
             &sim.local_commands,
@@ -1708,7 +1708,7 @@ fn local_extensions_keep_paid_selection_order_without_using_event_slots() {
             &sim.interner,
             &sim.session,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.super_weapons,
             &sim.pending_commands,
             &sim.local_commands,
@@ -2124,8 +2124,8 @@ fn an_enslaved_unit_refuses_its_own_orders_and_bunker_ejection() {
         &sim.interner,
         &sim.session,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &move_order(enslaved),
         &rules
     ));

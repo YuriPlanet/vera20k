@@ -37,7 +37,7 @@ fn pose(sim: &super::Simulation, id: u64) -> Pose {
             .and_then(|(doing, _)| crate::rules::infantry_sequence::action_kind(doing)),
         altitude: crate::sim::movement::air_movement::current_fly_height(
             entity,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         ),
     }
 }
@@ -85,7 +85,7 @@ pub(super) fn retail_dustbowl_rocketeer()
         .flat_map(|y| (40..100_u16).map(move |x| (x, y)))
         .find_map(|(x, y)| {
             let grid = sim.path_grid()?;
-            let terrain = sim.resolved_terrain.as_ref()?;
+            let terrain = sim.map.resolved_terrain.as_ref()?;
             let level = terrain.cell(x, y)?.level;
             let open = (x.checked_sub(4)?..=x + 16).all(|cx| {
                 (y - 1..=y + 1).all(|cy| {
@@ -137,8 +137,8 @@ pub(super) fn retail_dustbowl_rocketeer()
                     &sim.session,
                     &sim.debug_tools,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     &resources.rules,
                     Some(resources.rules.overlay_registry()),
                     plant_type,
@@ -218,7 +218,7 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
     install_authored_cell_trigger_tags(
         &sim.session,
         &mut sim.scenario_rng,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         &mut sim.trigger_runtime,
         &map,
     );
@@ -256,7 +256,7 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
     assert!(entity.lifecycle.cell_marked());
     assert!(crate::sim::movement::air_movement::is_high_flying(
         entity,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         Some((&scenario.runtime.resources.rules, &sim.interner)),
     ));
     let saved = GameSnapshot::save(sim, 0, 0, "Airborne cell", 0);
@@ -268,8 +268,8 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
             reconstruct_cellclass_dummy_for_map_resize(
                 &mut loaded.substrate.raw_cell_occupation,
                 &mut loaded.substrate.base_reservations,
-                loaded.resolved_terrain.as_ref(),
-                &loaded.shared_cell_dummy,
+                loaded.map.resolved_terrain.as_ref(),
+                &loaded.map.shared_cell_dummy,
                 &mut loaded.trigger_runtime,
             );
             loaded.restore_after_snapshot_load().unwrap();
@@ -277,14 +277,15 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
             rebuild_caches_after_load(
                 &mut loaded.interner,
                 &loaded.terrain_objects,
-                &mut loaded.resolved_terrain,
-                &loaded.shared_cell_dummy,
+                &mut loaded.map.resolved_terrain,
+                &loaded.map.shared_cell_dummy,
                 &mut loaded.bridge_explosions,
                 &mut loaded.metallic_debris,
                 &mut loaded.terrain_speed_config,
                 scenario
                     .runtime
                     .simulation
+                    .map
                     .resolved_terrain
                     .as_ref()
                     .unwrap()
@@ -349,7 +350,7 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
     install_authored_cell_trigger_tags(
         &sim.session,
         &mut sim.scenario_rng,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         &mut sim.trigger_runtime,
         &once,
     );
@@ -362,6 +363,7 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
         &scenario.runtime.resources.rules,
     );
     let cell = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -1205,7 +1207,7 @@ fn a_shot_down_rocketeer_finishes_on_the_fixed_bridge_deck() {
         "owner": {"phase": 2, "moving": true},
     });
     let (mut sim, rules, shooter) = rocketeer_crash_fixture(&input);
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     terrain.cell_mut_for_test(52, 52).unwrap().level = 2;
     let anchor = terrain.native_cell_identity((52, 52));
     terrain.set_authored_high_bridge_deck(anchor, 10);
@@ -1263,7 +1265,7 @@ fn a_hovering_jumpjet_turn_infantryman_aims_his_locomotor_at_his_target() {
             &crate::sim::combat::TargetKind::Entity(shooter),
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         )
         .unwrap();
         assert_ne!(toward, 0x4000);
@@ -1546,12 +1548,12 @@ fn a_rocketeer_lifting_off_leaves_his_cell_list_at_two_levels() {
         let rocketeer = sim.substrate.entities.get(1).unwrap();
         let height = crate::sim::movement::air_movement::current_fly_height(
             rocketeer,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         );
         let layer = entity_display_layer(
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             1,
             &rules,
         )
@@ -1610,7 +1612,7 @@ fn grounded_rocketeer() -> (super::Simulation, crate::rules::ruleset::RuleSet, u
 #[test]
 fn a_ground_route_order_gives_a_rocketeer_his_navcom_and_move_to() {
     let (mut sim, rules, _) = grounded_rocketeer();
-    *sim.path_grid = Some(std::sync::Arc::new(
+    *sim.map.path_grid = Some(std::sync::Arc::new(
         crate::sim::pathfinding::PathGrid::test_all_passable(70, 70),
     ));
     sim.assign_destination_represented(
@@ -1686,7 +1688,7 @@ fn assert_rocketeer_flies_near(sim: &super::Simulation, near: (u16, u16)) {
 #[test]
 fn an_object_order_flies_a_rocketeer_with_the_order() {
     let (mut sim, rules, shooter) = grounded_rocketeer();
-    *sim.path_grid = Some(std::sync::Arc::new(
+    *sim.map.path_grid = Some(std::sync::Arc::new(
         crate::sim::pathfinding::PathGrid::test_all_passable(70, 70),
     ));
     move_shooter(&mut sim, shooter, (46, 44));
@@ -1801,7 +1803,7 @@ fn an_object_order_into_a_rocketeers_own_cell_is_ignored() {
 /// Give the fixture's flat cells the Hover row a moving Rocketeer's re-order
 /// reads for his cell's `0x004834A0` land test.
 fn give_cells_hover_costs(sim: &mut super::Simulation) {
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     for y in 0..70 {
         for x in 0..70 {
             terrain.cell_mut_for_test(x, y).unwrap().speed_costs.hover =

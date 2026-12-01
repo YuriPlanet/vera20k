@@ -690,7 +690,7 @@ fn exit_coord_parsed_and_used_for_spawn() {
         || {
             crate::sim::movement::ground_pose::object_get_coords(
                 producer,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             )
         },
     );
@@ -767,8 +767,8 @@ fn naval_factory_spawn_uses_water_exit_and_defers_unload_only_without_contacts()
         let mut sim = Simulation::new();
         let terrain = water_terrain_with_yard_exit(32, 32);
         let grid = PathGrid::from_resolved_terrain(&terrain);
-        install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
-        *sim.resolved_terrain = Some(terrain);
+        install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
+        *sim.map.resolved_terrain = Some(terrain);
         sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
             base: 32,
             off_fc: -100,
@@ -898,8 +898,8 @@ fn mixed_land_and_naval_factories_bind_independent_vehicle_and_ship_slots() {
     let land_exit = terrain.cell_mut_for_test(6, 5).unwrap();
     land_exit.land_type = crate::rules::terrain_rules::LandType::Clear.as_index();
     let grid = PathGrid::test_all_passable(40, 40);
-    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
-    *sim.resolved_terrain = Some(terrain);
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
+    *sim.map.resolved_terrain = Some(terrain);
     sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 40,
         off_fc: -100,
@@ -1104,8 +1104,8 @@ fn naval_delivery_nonzero_canenter_refunds_without_trying_second_producer() {
         cell.base_speed_costs.float = Some(crate::util::native_x87::NativeF32Bits::ONE);
     }
     let grid = PathGrid::from_resolved_terrain(&terrain);
-    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
-    *sim.resolved_terrain = Some(terrain);
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
+    *sim.map.resolved_terrain = Some(terrain);
     sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 40,
         off_fc: -100,
@@ -1169,10 +1169,10 @@ fn naval_delivery_nonzero_canenter_refunds_without_trying_second_producer() {
             &sim.substrate.raw_cell_occupation,
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             1,
             crate::rules::locomotor_type::SpeedType::Float,
@@ -1274,8 +1274,8 @@ fn naval_empty_fnpc_refunds_then_a_fresh_successor_records_delivery_once() {
     assert_eq!(retained_dummy.snapshot().coord, (-7, 5));
 
     let grid = PathGrid::from_resolved_terrain(&terrain);
-    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
-    *sim.resolved_terrain = Some(terrain);
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
+    *sim.map.resolved_terrain = Some(terrain);
     sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 40,
         off_fc: -100,
@@ -1395,12 +1395,18 @@ fn naval_empty_fnpc_refunds_then_a_fresh_successor_records_delivery_once() {
     assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
     assert!(sim.production.is_primary_factory(1));
     assert_eq!(sim.houses[&americans].stats().built(), 0);
-    for cell in sim.resolved_terrain.as_mut().unwrap().cells_mut_for_test() {
+    for cell in sim
+        .map
+        .resolved_terrain
+        .as_mut()
+        .unwrap()
+        .cells_mut_for_test()
+    {
         cell.speed_costs.float = Some(crate::util::native_x87::NativeF32Bits::ONE);
         cell.base_speed_costs.float = Some(crate::util::native_x87::NativeF32Bits::ONE);
     }
-    let grid = PathGrid::from_resolved_terrain(sim.resolved_terrain.as_ref().unwrap());
-    *sim.path_grid = Some(std::sync::Arc::new(grid));
+    let grid = PathGrid::from_resolved_terrain(sim.map.resolved_terrain.as_ref().unwrap());
+    *sim.map.path_grid = Some(std::sync::Arc::new(grid));
     assert!(
         sim.production
             .factories_mut()
@@ -1435,8 +1441,8 @@ fn naval_yard_with_rally(rules: &RuleSet) -> Simulation {
     let mut sim = Simulation::new();
     let terrain = water_terrain(40, 40);
     let grid = PathGrid::from_resolved_terrain(&terrain);
-    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
-    *sim.resolved_terrain = Some(terrain);
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
+    *sim.map.resolved_terrain = Some(terrain);
     sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 40,
         off_fc: -100,
@@ -1649,8 +1655,8 @@ fn naval_rally_destination_and_move_survive_beyond_the_path_grid() {
     // distant rally lies outside the deliberately truncated path grid; the
     // Ship setter publishes it without a search.
     let grid = PathGrid::test_all_passable(15, 15);
-    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
-    *sim.resolved_terrain = Some(terrain);
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
+    *sim.map.resolved_terrain = Some(terrain);
     sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 40,
         off_fc: -100,

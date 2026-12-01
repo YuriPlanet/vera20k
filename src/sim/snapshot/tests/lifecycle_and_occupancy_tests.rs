@@ -383,7 +383,7 @@ fn saveload_restores_live_object_order_verbatim() {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         vec![20, 10, 30],
     );
 
@@ -467,7 +467,7 @@ fn lifecycle_authority_logic_rebuild_does_not_rederive_limbo_or_mark() {
         &mut restored.terrain_objects,
         &mut restored.projectiles,
         &mut restored.waves,
-        restored.smudge_grid.as_ref(),
+        restored.map.smudge_grid.as_ref(),
     );
 
     let member = restored.substrate.entities.get(1).expect("member restored");
@@ -579,7 +579,7 @@ fn unlimbo_ge_places_into_logic_and_occupancy_atomically() {
         &sim.substrate.occupancy,
         &sim.substrate.entities,
         &sim.substrate.pending_delete,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
 }
 

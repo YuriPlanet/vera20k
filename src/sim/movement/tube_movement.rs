@@ -704,13 +704,13 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             id,
             rules,
         );
         self.apply_call_follow_ups(rules, effects);
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
+        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return Ok(turn);
         };
         let step = tick_active_tube_object(
@@ -745,7 +745,7 @@ impl Simulation {
             &mut self.substrate.entities,
             &self.session,
             &self.fog,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
         );
         Ok(turn)
@@ -825,6 +825,7 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
         let terrain = self
+            .map
             .resolved_terrain
             .as_ref()
             .ok_or("Unit tube exit requires map cells")?;
@@ -854,11 +855,11 @@ impl Simulation {
             &self.fog,
             &mut self.lifecycle_test_events,
             &mut self.houses,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
             &mut self.power_states,
             &self.trigger_runtime,
             id,
@@ -881,11 +882,11 @@ impl Simulation {
             &self.fog,
             &mut self.lifecycle_test_events,
             &mut self.houses,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
             &mut self.power_states,
             &self.trigger_runtime,
             id,
@@ -914,7 +915,7 @@ impl Simulation {
         if let Some(actor) = self.substrate.entities.get_mut(id) {
             actor.foot_speed.set_speed_fraction(SIM_ONE);
         }
-        if let Some(terrain) = self.resolved_terrain.as_ref() {
+        if let Some(terrain) = self.map.resolved_terrain.as_ref() {
             update_unit_final_facing(
                 &mut self.substrate.entities,
                 id,
@@ -966,6 +967,7 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
         let terrain = self
+            .map
             .resolved_terrain
             .as_ref()
             .ok_or("Infantry tube exit requires map cells")?;
@@ -996,8 +998,8 @@ impl Simulation {
             &self.house_alliances,
             &self.team_script_vm,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             id,
             cell,
@@ -1012,7 +1014,7 @@ impl Simulation {
             &self.interner,
             &mut self.scenario_rng,
             &self.substrate,
-            &self.resolved_terrain,
+            &self.map.resolved_terrain,
             rules,
             location,
         )
@@ -1021,7 +1023,8 @@ impl Simulation {
         });
         let (exit, level) = {
             let cells = NativeCellQuery::canonical(
-                self.resolved_terrain
+                self.map
+                    .resolved_terrain
                     .as_ref()
                     .ok_or("Infantry tube exit requires map cells")?,
             );
@@ -1072,11 +1075,11 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &self.trigger_runtime,
             id,
@@ -1103,11 +1106,11 @@ impl Simulation {
             &self.fog,
             &mut self.lifecycle_test_events,
             &mut self.houses,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
             &mut self.power_states,
             &self.trigger_runtime,
             id,
@@ -1118,8 +1121,8 @@ impl Simulation {
             let location = ground_pose::position_world_coord(&actor.position);
             Self::object_raw_receiver_at(
                 &mut self.substrate,
-                &self.path_grid,
-                &self.resolved_terrain,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
                 id,
                 location,
                 true,
@@ -1377,7 +1380,7 @@ mod tests {
             target: spot,
         });
         sim.substrate.entities.insert(entity);
-        *sim.resolved_terrain = Some(terrain);
+        *sim.map.resolved_terrain = Some(terrain);
         (sim, rules)
     }
 
@@ -1402,7 +1405,8 @@ mod tests {
         rider
             .navigation
             .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(3, 0)));
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .cell_mut_for_test(2, 0)
@@ -1472,8 +1476,8 @@ mod tests {
         sim.add_entity_occupancy(1);
         Simulation::object_raw_receiver_at(
             &mut sim.substrate,
-            &sim.path_grid,
-            &sim.resolved_terrain,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
             1,
             spot,
             true,
@@ -1517,8 +1521,8 @@ mod tests {
         sim.add_entity_occupancy(2);
         Simulation::object_raw_receiver_at(
             &mut sim.substrate,
-            &sim.path_grid,
-            &sim.resolved_terrain,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
             2,
             centre,
             true,
@@ -1633,7 +1637,7 @@ mod tests {
         locomotor.store_track_head(TrackFamily::Drive, Some(DriveCoord::cell(rx, 0, 0)));
         locomotor.store_track_valid(TrackFamily::Drive, true);
         sim.substrate.entities.insert(vehicle);
-        *sim.resolved_terrain = Some(terrain);
+        *sim.map.resolved_terrain = Some(terrain);
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         sim.add_entity_occupancy(1);
         assert!(
@@ -1676,11 +1680,11 @@ mod tests {
                 &mut sim.substrate,
                 &sim.interner,
                 &mut sim.lifecycle_test_events,
-                &mut sim.zone_grid,
-                &mut sim.path_grid,
-                &sim.structure_navigation_cells,
-                &mut sim.resolved_terrain,
-                &mut sim.overlay_grid,
+                &mut sim.map.zone_grid,
+                &mut sim.map.path_grid,
+                &sim.map.structure_navigation_cells,
+                &mut sim.map.resolved_terrain,
+                &mut sim.map.overlay_grid,
                 1,
                 TrackFamily::Drive,
                 &rules,
@@ -1777,11 +1781,11 @@ mod tests {
                 &mut sim.substrate,
                 &sim.interner,
                 &mut sim.lifecycle_test_events,
-                &mut sim.zone_grid,
-                &mut sim.path_grid,
-                &sim.structure_navigation_cells,
-                &mut sim.resolved_terrain,
-                &mut sim.overlay_grid,
+                &mut sim.map.zone_grid,
+                &mut sim.map.path_grid,
+                &sim.map.structure_navigation_cells,
+                &mut sim.map.resolved_terrain,
+                &mut sim.map.overlay_grid,
                 1,
                 TrackFamily::Drive,
                 &rules,
@@ -1831,11 +1835,11 @@ mod tests {
                     &mut sim.substrate,
                     &sim.interner,
                     &mut sim.lifecycle_test_events,
-                    &mut sim.zone_grid,
-                    &mut sim.path_grid,
-                    &sim.structure_navigation_cells,
-                    &mut sim.resolved_terrain,
-                    &mut sim.overlay_grid,
+                    &mut sim.map.zone_grid,
+                    &mut sim.map.path_grid,
+                    &sim.map.structure_navigation_cells,
+                    &mut sim.map.resolved_terrain,
+                    &mut sim.map.overlay_grid,
                     1,
                     TrackFamily::Drive,
                     &rules,

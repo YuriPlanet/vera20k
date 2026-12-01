@@ -64,11 +64,11 @@ fn waypoint_ground_bridge_and_dummy_coordinates_match_original_actions48_and112(
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             terrain,
         );
         let index = row["read"]["waypoint"].as_u64().unwrap() as u32;
@@ -86,9 +86,12 @@ fn waypoint_ground_bridge_and_dummy_coordinates_match_original_actions48_and112(
         let sink = calls.last().unwrap();
         let kind = row["read"]["kind"].as_i64().unwrap();
         assert_eq!(sink["call"], if kind == 48 { "focus" } else { "set_view" });
-        let actual =
-            trigger_waypoint_coord(&sim.session, sim.resolved_terrain.as_ref(), index as i32)
-                .unwrap();
+        let actual = trigger_waypoint_coord(
+            &sim.session,
+            sim.map.resolved_terrain.as_ref(),
+            index as i32,
+        )
+        .unwrap();
         assert_eq!(json!(actual), sink["coord"], "{input} action{kind}");
         assert_eq!(sim.scenario_rng.logical_state(), before_rng);
         assert_eq!(sim.session.binary_frame(), before_frame);
@@ -101,9 +104,11 @@ fn waypoint_ground_bridge_and_dummy_coordinates_match_original_actions48_and112(
                 .rev()
                 .find(|call| call["call"] == "packed_lookup")
                 .unwrap();
-            let dummy =
-                effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy)
-                    .snapshot();
+            let dummy = effective_shared_cell_dummy(
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+            )
+            .snapshot();
             assert_eq!(
                 json!([dummy.coord.0, dummy.coord.1]),
                 last_lookup["returned_cell"]
@@ -111,8 +116,11 @@ fn waypoint_ground_bridge_and_dummy_coordinates_match_original_actions48_and112(
             assert_eq!(dummy.level, level);
             assert_eq!(dummy.slope_type, slope);
             assert_eq!(
-                effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy)
-                    .raw_flags(),
+                effective_shared_cell_dummy(
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.map.shared_cell_dummy
+                )
+                .raw_flags(),
                 flags
             );
         }
@@ -167,11 +175,11 @@ fn eleven_original_waypoint_location_controls_keep_receiver_identity_and_signed_
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             terrain,
         );
         sim.session.install_waypoints(&HashMap::from([(
@@ -184,16 +192,19 @@ fn eleven_original_waypoint_location_controls_keep_receiver_identity_and_signed_
         )]));
         let rng = sim.scenario_rng.native_state_hex();
         assert_eq!(
-            trigger_waypoint_location(&sim.session, sim.resolved_terrain.as_ref(), 7),
+            trigger_waypoint_location(&sim.session, sim.map.resolved_terrain.as_ref(), 7),
             Some(point),
             "{request:?} {real:?}"
         );
         assert_eq!(sim.scenario_rng.native_state_hex(), rng);
         if real.is_none() {
             assert_eq!(
-                effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy)
-                    .snapshot()
-                    .coord,
+                effective_shared_cell_dummy(
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.map.shared_cell_dummy
+                )
+                .snapshot()
+                .coord,
                 request
             );
         }

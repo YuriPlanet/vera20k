@@ -169,8 +169,10 @@ fn persistent_projectile_delays_damage_across_save_load_continuation() {
     sim.admit_projectile(projectile_id, fire.projectile_spawns[0]);
     let target_positions =
         BTreeMap::from([(2, ProjectileCoord::new(8 * 256 + 128, 5 * 256 + 128, 0))]);
-    let shared_cell_dummy =
-        effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy);
+    let shared_cell_dummy = effective_shared_cell_dummy(
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+    );
     assert!(
         sim.projectiles
             .advance(0, &target_positions, None, &shared_cell_dummy, |_, _| None,)
@@ -183,8 +185,8 @@ fn persistent_projectile_delays_damage_across_save_load_continuation() {
         .expect("pending projectile snapshot should load")
         .sim;
     let restored_shared_cell_dummy = effective_shared_cell_dummy(
-        restored.resolved_terrain.as_ref(),
-        &restored.shared_cell_dummy,
+        restored.map.resolved_terrain.as_ref(),
+        &restored.map.shared_cell_dummy,
     );
     let mut detonations = Vec::new();
     for _ in 0..8 {

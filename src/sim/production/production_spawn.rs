@@ -255,7 +255,7 @@ impl Simulation {
             &self.houses,
             &self.ares_tunnels,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             &mut self.lifecycle_test_events,
             producer_id,
@@ -509,7 +509,8 @@ pub(super) fn unlimbo_held_naval_unit(
     let coord = crate::sim::movement::target_cell_coord(
         cell.0,
         cell.1,
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
             .as_ref(),
@@ -717,7 +718,7 @@ mod tests {
                 0x3f00_0000,
             ));
         }
-        *sim.resolved_terrain = Some(terrain);
+        *sim.map.resolved_terrain = Some(terrain);
         sim.set_playfield_bounds_for_test(Some(test_playfield_bounds()));
         sim
     }
@@ -740,8 +741,9 @@ mod tests {
     fn unit_unlimbo_native_deck_query_keeps_the_callers_ground_pose() {
         let rules = production_admission_rules();
         let mut sim = production_admission_sim();
-        set_admission_water_cell(&mut sim.resolved_terrain, (8, 8));
+        set_admission_water_cell(&mut sim.map.resolved_terrain, (8, 8));
         let cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()

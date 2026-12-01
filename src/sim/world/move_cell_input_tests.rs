@@ -182,7 +182,7 @@ fn retail_scene(type_name: &str) -> Option<(Simulation, RuleSet, InternedId, u64
             cell_is_in_playfield_height_aware_in_query(
                 (i32::from(cell.0), i32::from(cell.1)),
                 *sim.playfield_bounds,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 None,
             ),
             "{cell:?}"
@@ -214,11 +214,11 @@ fn infantry_and_unit_click_through_a_tunnel_but_jumpjet_infantry_cannot() {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         ResolvedTerrainGrid::from_cells_with_tubes(
             16,
             16,
@@ -245,8 +245,8 @@ fn infantry_and_unit_click_through_a_tunnel_but_jumpjet_infantry_cannot() {
                 &sim.house_alliances,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 owner,
                 unit,
@@ -274,9 +274,9 @@ fn infantry_and_unit_click_through_a_tunnel_but_jumpjet_infantry_cannot() {
                 &sim.house_alliances,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.zone_grid.as_ref(),
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 owner,
                 unit,
@@ -302,8 +302,8 @@ fn infantry_and_unit_click_through_a_tunnel_but_jumpjet_infantry_cannot() {
                 &sim.house_alliances,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 owner,
                 unit,
@@ -329,8 +329,8 @@ fn infantry_and_unit_click_through_a_tunnel_but_jumpjet_infantry_cannot() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             owner,
             rocket,
@@ -373,8 +373,8 @@ fn only_the_click_asks_can_enter_cell() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             owner,
             tank,
@@ -402,9 +402,9 @@ fn only_the_click_asks_can_enter_cell() {
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         owner,
         tank,
@@ -442,9 +442,9 @@ fn an_aircraft_click_keeps_a_river_cell() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             owner,
             harrier,
@@ -469,9 +469,9 @@ fn an_aircraft_click_keeps_a_river_cell() {
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         owner,
         gi,
@@ -517,8 +517,8 @@ fn an_aircraft_click_keeps_a_river_cell() {
         &sim.session,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         &sim.planning,
         owner,
         None,
@@ -551,13 +551,13 @@ fn a_shrouded_aircraft_click_keeps_the_cell_when_its_fly_zone_is_split() {
     sim.fog.reveal_cells_for_owner(owner, [(6, 4)]);
     assert!(!sim.fog.is_cell_revealed(owner, shrouded.0, shrouded.1));
 
-    let zones = sim.zone_grid.as_mut().unwrap();
+    let zones = sim.map.zone_grid.as_mut().unwrap();
     let index = usize::from(shrouded.1) * usize::from(zones.width()) + usize::from(shrouded.0);
     let base = zones.base_topology_mut_for_test();
     let cluster = base.zone_ids_mut_for_test()[index];
     let row = MovementZone::Fly.matrix_row().unwrap();
     base.raw_zone_ids_by_row_mut_for_test()[row][cluster as usize] = 999;
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let fly_zone = |cell| {
         zones
             .get_zone_id_native(terrain, cell, MovementZone::Fly, false)
@@ -580,9 +580,9 @@ fn a_shrouded_aircraft_click_keeps_the_cell_when_its_fly_zone_is_split() {
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         owner,
         eagle,
@@ -623,9 +623,9 @@ fn a_teleporter_keeps_a_cell_it_can_enter() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             owner,
             legionnaire,
@@ -650,9 +650,9 @@ fn a_teleporter_keeps_a_cell_it_can_enter() {
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         owner,
         legionnaire,
@@ -703,8 +703,8 @@ fn shroud_bars_a_type_without_move_to_shroud() {
                 &sim.house_alliances,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 owner,
                 id,
@@ -733,9 +733,9 @@ fn shroud_bars_a_type_without_move_to_shroud() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             owner,
             legionnaire,
@@ -761,9 +761,9 @@ fn shroud_bars_a_type_without_move_to_shroud() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             owner,
             tank,
@@ -799,8 +799,8 @@ fn harvesters_answer_harvest_over_mapped_tiberium() {
     let ore = registry.id_for_name("TIB01").unwrap();
     for cell in [open, taken] {
         place_overlay_for_test(
-            &mut sim.resolved_terrain,
-            &mut sim.overlay_grid,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.overlay_grid,
             cell,
             ore,
             6,
@@ -834,8 +834,8 @@ fn harvesters_answer_harvest_over_mapped_tiberium() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             owner,
             id,
@@ -868,9 +868,9 @@ fn harvesters_answer_harvest_over_mapped_tiberium() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             owner,
             war,
@@ -895,8 +895,8 @@ fn harvesters_answer_harvest_over_mapped_tiberium() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             owner,
             war,
@@ -943,9 +943,9 @@ fn an_object_click_keeps_an_object_its_zone_reaches() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             owner,
             id,
@@ -1004,9 +1004,9 @@ fn an_object_across_the_river_sends_the_mover_to_its_own_bank() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             owner,
             id,
@@ -1068,9 +1068,9 @@ fn no_move_over_a_shrouded_object_needs_move_to_shroud() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             owner,
             id,
@@ -1117,9 +1117,9 @@ fn a_jumpjet_infantry_no_move_searches_near_the_object_in_any_zone() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             owner,
             id,
@@ -1158,7 +1158,7 @@ fn an_object_outside_the_playfield_sends_every_mover_to_a_cell() {
     assert!(!cell_is_in_playfield_height_aware_in_query(
         (3, 3),
         *sim.playfield_bounds,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         None,
     ));
     for id in [gi, harrier] {
@@ -1178,9 +1178,9 @@ fn an_object_outside_the_playfield_sends_every_mover_to_a_cell() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             owner,
             id,
@@ -1196,7 +1196,7 @@ fn an_object_outside_the_playfield_sends_every_mover_to_a_cell() {
             cell_is_in_playfield_height_aware_in_query(
                 (i32::from(x), i32::from(y)),
                 *sim.playfield_bounds,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 None,
             ),
             "{id}: ({x}, {y})"
@@ -1232,7 +1232,7 @@ fn a_move_onto_a_tank_walks_the_gi_beside_it() {
     ));
     for _ in 0..60 {
         let due = take_due_commands(&sim.session, &mut sim.pending_commands);
-        let grid = path_grid_snapshot(&sim.path_grid);
+        let grid = path_grid_snapshot(&sim.map.path_grid);
         let result = sim.advance_tick(&due, Some(&rules), grid.as_deref(), None, 67);
         assert!(result.frame_committed, "{result:?}");
     }
@@ -1333,23 +1333,23 @@ impl Simulation {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             ResolvedTerrainGrid::from_cells(16, 16, cells),
         );
         assert!(rebuild_dynamic_navigation(
             sim.playfield_bounds(),
             &sim.substrate.entities,
             &sim.interner,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &mut sim.structure_navigation_cells,
-            sim.resolved_terrain.as_ref(),
-            sim.bridge_state.as_ref(),
-            sim.overlay_grid.as_ref(),
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            &mut sim.map.structure_navigation_cells,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.bridge_state.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules
         ));
         if bridge {
@@ -1359,10 +1359,10 @@ impl Simulation {
                 active: true,
                 bridge_kind: BridgeRecordKind::High,
             }];
-            *sim.zone_grid = Some(
+            *sim.map.zone_grid = Some(
                 ZoneGrid::build_with_native_bridge_geometry(
                     sim.path_grid().unwrap(),
-                    sim.resolved_terrain.as_ref().unwrap(),
+                    sim.map.resolved_terrain.as_ref().unwrap(),
                     &records,
                     16,
                     16,
@@ -1389,7 +1389,7 @@ impl Simulation {
     }
 
     pub fn close_walk_input_test_bridge(&mut self, rules: &RuleSet) {
-        let terrain = self.resolved_terrain.as_mut().unwrap();
+        let terrain = self.map.resolved_terrain.as_mut().unwrap();
         for x in 8..=10 {
             let cell = terrain
                 .cells_mut_for_test()
@@ -1401,17 +1401,17 @@ impl Simulation {
             cell.bridge_walkable = false;
             cell.bridge_transition = false;
         }
-        *self.real_cell_bridge_flags_0x1180 = terrain.capture_real_cell_bridge_flags_0x1180();
+        *self.map.real_cell_bridge_flags_0x1180 = terrain.capture_real_cell_bridge_flags_0x1180();
         assert!(rebuild_dynamic_navigation(
             self.playfield_bounds(),
             &self.substrate.entities,
             &self.interner,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            self.resolved_terrain.as_ref(),
-            self.bridge_state.as_ref(),
-            self.overlay_grid.as_ref(),
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            self.map.resolved_terrain.as_ref(),
+            self.map.bridge_state.as_ref(),
+            self.map.overlay_grid.as_ref(),
             rules
         ));
     }
@@ -1442,13 +1442,13 @@ fn a_wall_warhead_reaches_the_attack_rung_over_an_enemy_wall() {
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let enemy = sim.interner.intern("Russians");
     let (width, height) = {
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         (terrain.width(), terrain.height())
     };
     let mut grid = crate::sim::overlay_grid::OverlayGrid::new(width, height);
     grid.place_owned_wall(8, 4, wall, 0, enemy);
     grid.place_owned_wall(6, 6, wall, 0, owner);
-    *sim.overlay_grid = Some(grid);
+    *sim.map.overlay_grid = Some(grid);
     let admits = |id, cell| {
         cell_attack_rung_admits(
             &sim.substrate.entities,
@@ -1457,8 +1457,8 @@ fn a_wall_warhead_reaches_the_attack_rung_over_an_enemy_wall() {
             &sim.session,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             id,
             cell,
             &rules,
@@ -1498,12 +1498,12 @@ fn a_terrain_fire_weapon_reaches_the_attack_rung_over_a_rock() {
         .expect("retail MTNK spawns");
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let (width, height) = {
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         (terrain.width(), terrain.height())
     };
     let mut grid = crate::sim::overlay_grid::OverlayGrid::new(width, height);
     grid.place_overlay(8, 4, rock, 0);
-    *sim.overlay_grid = Some(grid);
+    *sim.map.overlay_grid = Some(grid);
     let admits = |id, cell| {
         cell_attack_rung_admits(
             &sim.substrate.entities,
@@ -1512,8 +1512,8 @@ fn a_terrain_fire_weapon_reaches_the_attack_rung_over_a_rock() {
             &sim.session,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             id,
             cell,
             &rules,

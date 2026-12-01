@@ -137,7 +137,7 @@ fn retail_deso_attack_emits_a_copied_straight_radiation_beam() {
         Some(rules),
     ));
     sim.lifecycle_outputs.clear_for_test();
-    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     for _ in 0..32 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
         if let Some(shot) = sim
@@ -221,7 +221,7 @@ fn retail_cleg_first_attack_emits_a_copied_chrono_beam() {
         Some(rules)
     ));
     sim.lifecycle_outputs.clear_for_test();
-    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     for _ in 0..32 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
         if let Some(shot) = sim
@@ -481,8 +481,8 @@ fn assert_native_births(
             &sim.interner,
             &sim.terrain_objects,
             &mut sim.lifecycle_outputs,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             sim.session.binary_frame(),
             &rules,
             source,
@@ -617,7 +617,7 @@ fn an_eruption_shot_creates_eight_kind2_beams_around_the_firer() {
         Some(rules),
     ));
     sim.lifecycle_outputs.clear_for_test();
-    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     for _ in 0..32 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
         if !sim
@@ -631,7 +631,7 @@ fn an_eruption_shot_creates_eight_kind2_beams_around_the_firer() {
             &sim.substrate.entities,
             &sim.substrate.voxel_anims,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             source,
         )
         .unwrap();
@@ -681,7 +681,7 @@ fn native_eruption_births_and_main_draws_match_the_original() {
             input["spread"].as_i64().unwrap()
         );
         let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0xC29D_E500);
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         for cell in input["cells"].as_array().unwrap() {
             let [x, y] = [0, 1].map(|axis| cell["xy"][axis].as_u64().unwrap() as u16);
             let cell_mut = terrain.cell_mut_for_test(x, y).unwrap();
@@ -698,7 +698,7 @@ fn native_eruption_births_and_main_draws_match_the_original() {
             &sim.terrain_objects,
             &mut sim.main_rng,
             &mut sim.lifecycle_outputs,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             rules,
             source,
@@ -779,8 +779,8 @@ fn ares_beam_keys_and_weapon_index_shape_the_copied_beam() {
             &sim.interner,
             &sim.terrain_objects,
             &mut sim.lifecycle_outputs,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             sim.session.binary_frame(),
             &rules,
             source,

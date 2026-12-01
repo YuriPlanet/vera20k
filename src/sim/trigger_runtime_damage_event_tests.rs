@@ -273,13 +273,13 @@ fn retail_no_dock_crash_springs_41_before_record_kill() {
         &sim.fog,
         &mut sim.lifecycle_test_events,
         &mut sim.houses,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        sim.map.bridge_state.as_ref(),
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -360,13 +360,13 @@ fn live_crash_with_attacker_keeps_both_41_visits() {
         &sim.fog,
         &mut sim.lifecycle_test_events,
         &mut sim.houses,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        sim.map.bridge_state.as_ref(),
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -430,13 +430,13 @@ fn crash_stops_when_a_real_tag_action_uninits_before_or_during_record_kill() {
             &sim.fog,
             &mut sim.lifecycle_test_events,
             &mut sim.houses,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &mut sim.structure_navigation_cells,
-            &mut sim.resolved_terrain,
-            sim.bridge_state.as_ref(),
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            &mut sim.map.structure_navigation_cells,
+            &mut sim.map.resolved_terrain,
+            sim.map.bridge_state.as_ref(),
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.power_states,
             &sim.trigger_runtime,
@@ -561,7 +561,7 @@ fn damage_event_predicates_match_original_discrete_controls() {
                 &sim.session,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
                 &mut sim.trigger_runtime,
                 0,
@@ -665,7 +665,7 @@ fn damage_event_single_register_history_matches_original() {
                 &mut sim.scenario_rng,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
                 &mut sim.trigger_runtime,
                 live,
@@ -869,7 +869,7 @@ fn retail_damage_scene(route: &Value) -> Option<RetailDamageScene> {
     let bounds =
         crate::map::playfield::PlayfieldBounds::from_normalized_local_size(32, 0, 0, 32, 32);
     let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(&terrain);
-    *sim.zone_grid = Some(
+    *sim.map.zone_grid = Some(
         crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
             &path,
             &terrain,
@@ -879,7 +879,7 @@ fn retail_damage_scene(route: &Value) -> Option<RetailDamageScene> {
         )
         .into(),
     );
-    install_fixture_path_grid(&mut sim.path_grid, Some(&path));
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&path));
     sim.install_resolved_terrain_for_new_map(terrain);
     sim.set_playfield_bounds_for_test(Some(bounds));
     sim.set_playfield_size_height_for_test(Some(32));
@@ -921,7 +921,7 @@ fn retail_all05_first_damage_creates_defense_team_from_existing_units() {
     record.cell_x = 32;
     record.cell_y = 32;
     let owner = sim.interner.get(&record.owner).unwrap();
-    let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
     assert_eq!(
         sim.spawn_from_map_with_resolved(&[record], Some(&rules), Some(&terrain)),
         1
@@ -1092,7 +1092,7 @@ fn retail_all06_red_damage_runs_parliament_destroy_attached_synchronously() {
     record.cell_x = 32;
     record.cell_y = 32;
     let owner = sim.interner.get(&record.owner).unwrap();
-    let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
     assert_eq!(
         sim.spawn_from_map_with_resolved(&[record], Some(&rules), Some(&terrain)),
         1
@@ -1242,8 +1242,8 @@ fn retail_all06_red_damage_runs_parliament_destroy_attached_synchronously() {
         &sim.waves,
         &sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &sim.trigger_runtime,
         rules.ares_form(),
     )
@@ -1267,8 +1267,8 @@ fn retail_all06_red_damage_runs_parliament_destroy_attached_synchronously() {
         &sim.waves,
         &sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &sim.trigger_runtime,
         rules.ares_form(),
     )

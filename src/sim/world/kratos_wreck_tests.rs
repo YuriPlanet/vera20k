@@ -65,7 +65,7 @@ fn position(sim: &Simulation, id: u64) -> [i32; 3] {
 
 /// Give the object a destination six cells east.
 fn order_move(sim: &mut Simulation, id: u64) {
-    let terrain = sim.resolved_terrain.as_ref().expect("arena terrain");
+    let terrain = sim.map.resolved_terrain.as_ref().expect("arena terrain");
     let entity = sim.substrate.entities.get_mut(id).expect("entity");
     crate::sim::movement::navcom::set_destination_internal_cell(entity, (16, 10), Some(terrain), 0);
     crate::sim::movement::DestinationTiming::new(0, 60).accept(entity);
@@ -150,7 +150,7 @@ fn a_wreck_does_not_spin_its_turret() {
                 &entity,
                 &sim.substrate.entities,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &rules,
                 &sim.interner,
                 0

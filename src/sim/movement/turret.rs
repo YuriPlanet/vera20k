@@ -377,7 +377,7 @@ mod tests {
                         &entity,
                         &sim.substrate.entities,
                         &sim.terrain_objects,
-                        sim.resolved_terrain.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
                         &rules,
                         &sim.interner,
                         100

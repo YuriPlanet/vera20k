@@ -207,7 +207,7 @@ fn deploy_mcv_on(
     let mcv = sim
         .spawn_object("AMCV", "Americans", 20, 22, 128, &rules)
         .expect("spawn MCV");
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
     sim.set_playfield_bounds_for_test(Some(crate::sim::arena_fixture::OPEN_PLAYFIELD));
     prepare(&mut sim);
 
@@ -509,7 +509,8 @@ fn a_computer_mcv_deploys_into_a_yard_that_follows_the_native_deploy_route() {
 fn deploy_mcv_accepts_mixed_height_clear_foundation() {
     let rules = make_mcv_rules();
     let mut sim = deploy_sim(&rules);
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .expect("deploy fixture terrain")
         .cell_mut_for_test(20, 21)
@@ -1262,7 +1263,7 @@ pub(crate) fn native_deploy_fixture(row: &serde_json::Value) -> (Simulation, Rul
         0,
         0,
     );
-    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |x, y| {
+    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |x, y| {
         crate::map::resolved_terrain::test_tiberium_cell(x, y)
     }));
     let id = spawn_infantry(
@@ -1770,7 +1771,7 @@ fn synchronized_deploy_queues_unload_before_handler_action_and_sound() {
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         id,
         now,
@@ -1832,7 +1833,7 @@ fn transport_may_unload(
         .spawn_object("LCRF", "Americans", 20, 22, 0, &rules)
         .expect("the transport builds");
     prepare(sim.substrate.entities.get_mut(id).unwrap());
-    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |rx, ry| {
+    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |rx, ry| {
         let mut cell = crate::map::resolved_terrain::test_tiberium_cell(rx, ry);
         mutate(&mut cell, (rx, ry));
         cell
@@ -1842,7 +1843,7 @@ fn transport_may_unload(
         &sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         id,
         &rules,
@@ -1918,7 +1919,7 @@ fn can_deploy_slash_unload_follows_each_class_arm() {
             &sim.substrate.entities,
             &sim.interner,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             id,
             &rules,
@@ -2044,7 +2045,7 @@ fn ares_no_manual_unload_refuses_an_unbunkered_transport() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         open,
         &rules
@@ -2054,7 +2055,7 @@ fn ares_no_manual_unload_refuses_an_unbunkered_transport() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         sealed,
         &rules

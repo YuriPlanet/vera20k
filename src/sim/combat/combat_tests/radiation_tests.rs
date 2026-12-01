@@ -87,7 +87,7 @@ fn irradiate_bound(
         0,
         sim.session.theater(),
         rules,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.lighting_sources,
     );
 }
@@ -118,7 +118,7 @@ fn irradiate_attributed(
         0,
         sim.session.theater(),
         rules,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.lighting_sources,
     );
 }
@@ -286,7 +286,12 @@ fn radiation_skips_only_objects_in_the_air() {
     }
     sim.substrate.entities.get_mut(hover).unwrap().locomotor =
         Some(LocomotorState::for_test_kind(LocomotorKind::Hover));
-    Simulation::set_object_height_unmarked(&mut sim.substrate, &sim.resolved_terrain, hover, 120);
+    Simulation::set_object_height_unmarked(
+        &mut sim.substrate,
+        &sim.map.resolved_terrain,
+        hover,
+        120,
+    );
     irradiate(&mut sim, &rules, (5, 5), 500, 2);
 
     rad_frame(&mut sim, &rules, 16);

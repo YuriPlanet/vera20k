@@ -66,11 +66,11 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             crate::map::resolved_terrain::test_grid(128, 128, |x, y| {
                 let mut cell = crate::map::resolved_terrain::test_flat_cell(x, y);
                 cell.level = 4;
@@ -112,7 +112,7 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
                     &mut sim.scenario_rng,
                     &mut sim.team_script_vm,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     &mut sim.trigger_runtime,
                     team_type,
                     Some(owner),
@@ -298,7 +298,8 @@ fn receiver_fatal_limbo_clears_sparse_map_dummy_reservation() {
         .flat_map(|y| (0..16).map(move |x| (x, y)))
         .filter(|&cell| cell != (9, 9))
         .collect();
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .test_set_native_allocated_cells(&allocated);
@@ -340,7 +341,7 @@ fn receiver_garrison_survivor_keeps_height_aware_playfield_membership() {
     install_common_raw_terrain(&mut sim, 16, 16, 4, None);
     // SellBuilding's exit probe is the occupant's own Can_Enter_Cell, which
     // reads the cells' speed rows.
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     for (rx, ry) in (0..16u16).flat_map(|ry| (0..16u16).map(move |rx| (rx, ry))) {
         let cell = terrain.cell_mut_for_test(rx, ry).unwrap();
         cell.speed_costs = crate::map::resolved_terrain::TEST_OPEN_SPEED_COSTS;
@@ -470,11 +471,11 @@ fn gsi_04_11_structure_mark_clears_full_smudge_footprints_and_refinery_hole() {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         crate::map::resolved_terrain::test_flat_ground_grid(16),
     );
     let stable_id = 41;
@@ -516,7 +517,7 @@ fn gsi_04_11_structure_mark_clears_full_smudge_footprints_and_refinery_hole() {
         },
     );
     let _ = grid.drain_dirty();
-    *sim.smudge_grid = Some(grid);
+    *sim.map.smudge_grid = Some(grid);
 
     assert!(matches!(
         sim.try_reveal_entity_with_context(
@@ -527,7 +528,7 @@ fn gsi_04_11_structure_mark_clears_full_smudge_footprints_and_refinery_hole() {
         RevealOutcome::Revealed { .. }
     ));
 
-    let grid = sim.smudge_grid.as_ref().unwrap();
+    let grid = sim.map.smudge_grid.as_ref().unwrap();
     for cell in [(4, 5), (5, 5), (4, 6), (5, 6), (7, 6)] {
         assert!(grid.cell(cell.0, cell.1).type_id.is_none(), "cell {cell:?}");
     }
@@ -603,15 +604,15 @@ fn wrapped_smudge_data_survives_load_and_controls_building_clear() {
         &mut live.terrain_objects,
         &mut live.houses,
         &mut live.movement_pass_cache,
-        &mut live.resolved_terrain,
-        &mut live.shared_cell_dummy,
-        &mut live.real_cell_bridge_flags_0x1180,
-        &mut live.dynamic_terrain_cells,
-        &mut live.ice_cracks,
+        &mut live.map.resolved_terrain,
+        &mut live.map.shared_cell_dummy,
+        &mut live.map.real_cell_bridge_flags_0x1180,
+        &mut live.map.dynamic_terrain_cells,
+        &mut live.map.ice_cracks,
         terrain.clone(),
     );
-    *live.overlay_grid = Some(overlay);
-    *live.smudge_grid = Some(grid);
+    *live.map.overlay_grid = Some(overlay);
+    *live.map.smudge_grid = Some(grid);
     let bytes = GameSnapshot::save(&live, 0, rules.simulation_config_hash(), "wide-smudge", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
     let saved_rules: ProcessedRulesLayers = save_codec::deserialize(&saved_rules).unwrap();
@@ -622,8 +623,8 @@ fn wrapped_smudge_data_survives_load_and_controls_building_clear() {
     rebuild_caches_after_load(
         &mut restored.interner,
         &restored.terrain_objects,
-        &mut restored.resolved_terrain,
-        &restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &restored.map.shared_cell_dummy,
         &mut restored.bridge_explosions,
         &mut restored.metallic_debris,
         &mut restored.terrain_speed_config,
@@ -647,7 +648,7 @@ fn wrapped_smudge_data_survives_load_and_controls_building_clear() {
         ),
         RevealOutcome::Revealed { .. }
     ));
-    let grid = restored.smudge_grid.as_ref().unwrap();
+    let grid = restored.map.smudge_grid.as_ref().unwrap();
     assert_eq!(grid.cell(1, 10).type_id, Some(wide));
     assert_eq!(grid.cell(256, 10).frame_offset, 255);
     assert!(grid.cell(257, 10).type_id.is_none());

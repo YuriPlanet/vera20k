@@ -646,7 +646,7 @@ impl Simulation {
                 &self.session,
                 &self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 &self.power_states,
                 &self.trigger_runtime,
                 rules,

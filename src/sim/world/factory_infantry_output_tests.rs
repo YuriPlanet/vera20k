@@ -273,11 +273,11 @@ fn ground_command_fixture(
         &sim.fog,
         &mut sim.lifecycle_test_events,
         &mut sim.houses,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.overlay_grid,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.overlay_grid,
         &mut sim.power_states,
         &sim.trigger_runtime,
         id,
@@ -649,14 +649,14 @@ fn ground_command_fixture(
             .expect("observed original retained navigation inputs parse");
         zones
             .finish_native_load(
-                sim.path_grid.as_deref().unwrap(),
-                sim.resolved_terrain.as_ref().unwrap(),
+                sim.map.path_grid.as_deref().unwrap(),
+                sim.map.resolved_terrain.as_ref().unwrap(),
                 &[],
                 *sim.playfield_bounds,
             )
             .expect("the existing load owner binds the supplied flat map");
-        *sim.zone_grid = Some(zones.into());
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        *sim.map.zone_grid = Some(zones.into());
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         for cell in map["cells"].as_array().unwrap() {
             let (rx, ry) = fixture_cell(&cell["xy"]);
             let actual = terrain.cell(rx, ry).unwrap();
@@ -1011,9 +1011,9 @@ fn simulation_ground_command(
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         owner,
         id,
@@ -1322,9 +1322,9 @@ fn initialized_gi_move_clears_original_archive_before_destination() {
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         owner,
         id,
@@ -1414,9 +1414,9 @@ fn initialized_gi_retained_priors_and_stop_reissues_match_original_returns() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             owner,
             id,
@@ -1487,6 +1487,7 @@ fn initialized_gi_findpath_redirects_match_original_class_returns() {
             .unwrap();
         let xy = fixture_cell(&target["cell"]["xy"]);
         let cell = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -1505,8 +1506,8 @@ fn initialized_gi_findpath_redirects_match_original_class_returns() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             id,
             cell,
@@ -1601,8 +1602,8 @@ fn initialized_cell_what_action_matches_every_original_query() {
                 &sim.house_alliances,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 owner,
                 id,
@@ -1713,9 +1714,9 @@ fn check_initialized_no_order_contexts(names: &[&str]) {
                     &sim.house_alliances,
                     &sim.team_script_vm,
                     &sim.houses,
-                    sim.zone_grid.as_ref(),
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     &sim.ares_firestorm,
                     owner,
                     id,
@@ -1765,9 +1766,9 @@ fn initialized_gi_non_deployer_input_reaches_original_class_refusal() {
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         owner,
         id,
@@ -1916,8 +1917,8 @@ pub(super) fn install_ground(
     *sim.playfield_size_height = Some(size.1);
     sim.session.set_map_width_for_test(side);
     sim.session.set_map_height_for_test(side);
-    *sim.overlay_grid = Some(OverlayGrid::new(side, side));
-    *sim.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+    *sim.map.overlay_grid = Some(OverlayGrid::new(side, side));
+    *sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
         &terrain,
         true,
         rules.bridge_rules.strength,
@@ -1927,23 +1928,23 @@ pub(super) fn install_ground(
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         terrain,
     );
     assert!(rebuild_dynamic_navigation(
         sim.playfield_bounds(),
         &sim.substrate.entities,
         &sim.interner,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         rules
     ));
 }

@@ -131,7 +131,7 @@ fn separate_zone(sim: &mut Simulation, cell: (u16, u16)) {
         (cell.0 as i16, cell.1 as i16),
     )
     .unwrap();
-    let zones = sim.zone_grid.as_mut().unwrap();
+    let zones = sim.map.zone_grid.as_mut().unwrap();
     let index = y as usize * 33 + x as usize;
     let topology = zones.base_topology_mut_for_test();
     let cluster = crate::sim::pathfinding::zone_map::ZoneId::try_from(
@@ -185,9 +185,9 @@ fn zone_entry_uses_tag_as_source_for_the_asymmetric_fringe_shortcut() {
     let bounds = crate::map::playfield::PlayfieldBounds::from_normalized_local_size(16, 6, 6, 4, 4);
     sim.set_playfield_bounds_for_test(Some(bounds));
     separate_zone(&mut sim, (1, 16));
-    let cells = NativeCellQuery::canonical(sim.resolved_terrain.as_ref().unwrap());
+    let cells = NativeCellQuery::canonical(sim.map.resolved_terrain.as_ref().unwrap());
     let reaches = |from, to| {
-        sim.zone_grid.as_ref().unwrap().can_reach_native(
+        sim.map.zone_grid.as_ref().unwrap().can_reach_native(
             &cells,
             ZoneQueryCell::Copied(from),
             ZoneQueryCell::Copied(to),
@@ -341,7 +341,7 @@ fn last_reference_line_tag_preserves_the_arrival_cells_independent_tag() {
          [Tags]\nOTHER_TAG=2,Other,OTHER\nLINE_TAG=1,Line,LINE\n\
          [CellTags]\n15017=OTHER_TAG\n15019=LINE_TAG\n",
     );
-    let mut terrain = sim.resolved_terrain.take().unwrap();
+    let mut terrain = sim.map.resolved_terrain.take().unwrap();
     let bounds =
         crate::sim::scenario_bootstrap::NativeStartBounds::from_session(sim.session(), &terrain);
     let (width, height) = (terrain.width(), terrain.height());
@@ -350,9 +350,9 @@ fn last_reference_line_tag_preserves_the_arrival_cells_independent_tag() {
         &mut terrain,
         (1..height).flat_map(|y| (1..width).map(move |x| (i32::from(x), i32::from(y)))),
     );
-    *sim.resolved_terrain = Some(terrain);
-    let arrival_cell = Simulation::trigger_cell_identity(&sim.resolved_terrain, (17, 15));
-    let line_cell = Simulation::trigger_cell_identity(&sim.resolved_terrain, (19, 15));
+    *sim.map.resolved_terrain = Some(terrain);
+    let arrival_cell = Simulation::trigger_cell_identity(&sim.map.resolved_terrain, (17, 15));
+    let line_cell = Simulation::trigger_cell_identity(&sim.map.resolved_terrain, (19, 15));
     let other_tag = sim.trigger_runtime.cell_tags[&arrival_cell];
     let line_tag = sim.trigger_runtime.cell_tags[&line_cell];
     assert_eq!(sim.trigger_runtime.tag(other_tag).unwrap().refs, 1);

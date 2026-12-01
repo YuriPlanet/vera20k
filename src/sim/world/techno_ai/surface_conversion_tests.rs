@@ -36,7 +36,8 @@ fn check_surface_conversion(ares: bool) {
         .as_mut()
         .unwrap()
         .power_off();
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(10, 10)
@@ -92,7 +93,8 @@ fn check_surface_conversion(ares: bool) {
             .get_mut(id)
             .unwrap()
             .set_on_bridge(bridge);
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .cell_mut_for_test(10, 10)

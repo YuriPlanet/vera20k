@@ -414,8 +414,8 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
             &mut self.waves,
-            self.resolved_terrain.as_ref(),
-            self.smudge_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             type_id,
             coords,
@@ -644,9 +644,9 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &self.effect_anims,
-            self.resolved_terrain.as_ref(),
-            &self.shared_cell_dummy,
-            self.smudge_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
+            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             type_id,
             coords,
@@ -822,8 +822,8 @@ impl Simulation {
         if !walk.is_empty() {
             let presentation = begin_presenting_particles(
                 &mut self.substrate.particle_systems,
-                self.resolved_terrain.as_ref(),
-                &self.shared_cell_dummy,
+                self.map.resolved_terrain.as_ref(),
+                &self.map.shared_cell_dummy,
             );
             for &id in &walk {
                 super::system_ai::tick_particle_system(
@@ -957,9 +957,9 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &self.effect_anims,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.smudge_grid.as_ref(),
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             stable_id,
             state,
@@ -1586,8 +1586,8 @@ mod tests {
                 &mut sim.lifecycle_test_events,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                &sim.resolved_terrain,
-                sim.smudge_grid.as_ref(),
+                &sim.map.resolved_terrain,
+                sim.map.smudge_grid.as_ref(),
                 &mut sim.alpha_shapes,
                 id,
                 &rules,
@@ -1636,8 +1636,8 @@ mod tests {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &sim.resolved_terrain,
-            sim.smudge_grid.as_ref(),
+            &sim.map.resolved_terrain,
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             id,
             &rules,
@@ -1670,7 +1670,7 @@ mod tests {
             &mut sim.substrate,
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
         );
         assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
@@ -1709,9 +1709,9 @@ mod tests {
             let mut cell = test_flat_cell(entity.position.rx(), entity.position.ry());
             cell.level = input["level"].as_u64().unwrap() as u8;
             cell.slope_type = input["slope"].as_u64().unwrap() as u8;
-            *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(8, 8, vec![cell]));
+            *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(8, 8, vec![cell]));
             assert_eq!(
-                Simulation::damage_particle_owner_height(&sim.resolved_terrain, &entity),
+                Simulation::damage_particle_owner_height(&sim.map.resolved_terrain, &entity),
                 row["output"]["height"].as_i64().unwrap() as i32
             );
             sim.substrate.entities.insert(entity);
@@ -1878,8 +1878,8 @@ mod tests {
                 &mut sim.lifecycle_test_events,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                sim.resolved_terrain.as_ref(),
-                sim.smudge_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.smudge_grid.as_ref(),
                 &mut sim.alpha_shapes,
                 ParticleSystemTypeId(0),
                 source,
@@ -1905,7 +1905,7 @@ mod tests {
                     &mut sim.substrate,
                     &mut sim.scenario_rng,
                     &mut sim.native_unique_ids,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     &mut sim.alpha_shapes
                 ),
                 "{name}"
@@ -1997,8 +1997,8 @@ mod tests {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            sim.smudge_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             ParticleSystemTypeId(0),
             IVec3::new(100, 100, 0),
@@ -2032,8 +2032,8 @@ mod tests {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            sim.smudge_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             ParticleSystemTypeId(0),
             IVec3::ZERO,
@@ -2049,7 +2049,7 @@ mod tests {
                 &mut sim.substrate,
                 &mut sim.scenario_rng,
                 &mut sim.native_unique_ids,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.alpha_shapes,
                 sys_id,
                 IVec3::ZERO,
@@ -2086,8 +2086,8 @@ mod tests {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            sim.smudge_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             ParticleSystemTypeId(0),
             IVec3::ZERO,
@@ -2115,7 +2115,7 @@ mod tests {
             &mut sim.substrate,
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
         );
         assert_eq!(sys.particles[0].lifetime_remaining, 11);
@@ -2154,8 +2154,8 @@ mod tests {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            sim.smudge_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             ParticleSystemTypeId(0),
             IVec3::ZERO,
@@ -2183,7 +2183,7 @@ mod tests {
             &mut sim.substrate,
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes
         ));
         assert_eq!(sys.particles.len(), 1);

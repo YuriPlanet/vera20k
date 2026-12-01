@@ -85,8 +85,8 @@ fn infantry_unlimbo_placement_matches_original_coordinate_and_rng_controls() {
                 &sim.interner,
                 *sim.object_placement_scope_depth,
                 &mut sim.scenario_rng,
-                sim.path_grid.as_deref(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
                 requested,
                 &rules,
             )
@@ -100,8 +100,8 @@ fn infantry_unlimbo_placement_matches_original_coordinate_and_rng_controls() {
                     &sim.interner,
                     *sim.object_placement_scope_depth,
                     &mut sim.scenario_rng,
-                    sim.path_grid.as_deref(),
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
                     requested,
                     &rules,
                 )
@@ -196,11 +196,11 @@ fn infantry_unlimbo_matches_native_gate_incoming_membership_and_signed_xy() {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             terrain,
         );
         let fields = row["map_fields"].as_array().unwrap();
@@ -295,8 +295,8 @@ fn infantry_unlimbo_matches_native_gate_incoming_membership_and_signed_xy() {
                 &sim.interner,
                 *sim.object_placement_scope_depth,
                 &mut sim.scenario_rng,
-                sim.path_grid.as_deref(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
                 requested,
                 &rules,
             )
@@ -310,8 +310,8 @@ fn infantry_unlimbo_matches_native_gate_incoming_membership_and_signed_xy() {
                     &sim.interner,
                     *sim.object_placement_scope_depth,
                     &mut sim.scenario_rng,
-                    sim.path_grid.as_deref(),
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
                     requested,
                     &rules,
                 )
@@ -651,11 +651,11 @@ fn building_contact_constructor_matches_original_slots_before_hello() {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
         );
         install_american_house(&mut sim.interner, &mut sim.houses);
         let owner = sim.interner.get("Americans").unwrap();
@@ -716,11 +716,11 @@ fn building_contact_constructor_matches_original_slots_before_hello() {
             &mut authored.terrain_objects,
             &mut authored.houses,
             &mut authored.movement_pass_cache,
-            &mut authored.resolved_terrain,
-            &mut authored.shared_cell_dummy,
-            &mut authored.real_cell_bridge_flags_0x1180,
-            &mut authored.dynamic_terrain_cells,
-            &mut authored.ice_cracks,
+            &mut authored.map.resolved_terrain,
+            &mut authored.map.shared_cell_dummy,
+            &mut authored.map.real_cell_bridge_flags_0x1180,
+            &mut authored.map.dynamic_terrain_cells,
+            &mut authored.map.ice_cracks,
         );
         install_american_house(&mut authored.interner, &mut authored.houses);
         assert_eq!(
@@ -816,11 +816,11 @@ fn signed_rot_reaches_spawn_combat_turn_and_snapshot_restore() {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
         );
         install_american_house(&mut sim.interner, &mut sim.houses);
         let id = sim
@@ -924,11 +924,11 @@ fn discovery_owner_entry_and_lifetime_match_original_history_blocks() {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
         );
         install_american_house(&mut sim.interner, &mut sim.houses);
         let owner = sim.interner.get("Americans").unwrap();
@@ -1095,11 +1095,11 @@ fn outside_reentry_clears_current_discovery_only_after_successful_alive_mark() {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
         );
         install_american_house(&mut sim.interner, &mut sim.houses);
         let owner = sim.interner.get("Americans").unwrap();
@@ -1194,11 +1194,11 @@ fn first_nonhuman_owner_entry_queues_hunt_from_ambush_but_repeat_does_not() {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
     );
     install_american_house(&mut sim.interner, &mut sim.houses);
     let current = sim.interner.get("Americans").unwrap();
@@ -1299,11 +1299,11 @@ fn exact_sight_zero_survives_save_and_rules_less_reentry() {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
         );
         install_american_house(&mut sim.interner, &mut sim.houses);
         let owner = sim.interner.get("Americans").unwrap();
@@ -1412,11 +1412,11 @@ fn infantry_owner_discovery_leaves_building_power_radar_and_spysat_inputs_unchan
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
     );
     install_american_house(&mut sim.interner, &mut sim.houses);
     let owner = sim.interner.get("Americans").unwrap();
@@ -1564,11 +1564,11 @@ fn building_light_allocates_only_after_authored_or_held_placement_succeeds() {
         &mut failed_new.terrain_objects,
         &mut failed_new.houses,
         &mut failed_new.movement_pass_cache,
-        &mut failed_new.resolved_terrain,
-        &mut failed_new.shared_cell_dummy,
-        &mut failed_new.real_cell_bridge_flags_0x1180,
-        &mut failed_new.dynamic_terrain_cells,
-        &mut failed_new.ice_cracks,
+        &mut failed_new.map.resolved_terrain,
+        &mut failed_new.map.shared_cell_dummy,
+        &mut failed_new.map.real_cell_bridge_flags_0x1180,
+        &mut failed_new.map.dynamic_terrain_cells,
+        &mut failed_new.map.ice_cracks,
     );
     assert!(
         failed_new
@@ -1597,11 +1597,11 @@ fn campaign_unlimbo_discovers_a_building_on_open_ground_instead_of_lighting_it()
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
     );
     install_american_house(&mut sim.interner, &mut sim.houses);
     let player = sim.interner.get("Americans").unwrap();
@@ -1682,11 +1682,11 @@ fn an_aircraft_unlimbo_asks_the_aircraft_entry_query() {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
         );
         install_american_house(&mut sim.interner, &mut sim.houses);
         sim.session.set_game_mode(
@@ -1749,11 +1749,11 @@ fn an_admitted_aircraft_takes_no_playfield_gate() {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
     );
     install_american_house(&mut sim.interner, &mut sim.houses);
     sim.session
@@ -1764,7 +1764,7 @@ fn an_admitted_aircraft_takes_no_playfield_gate() {
             !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
                 (i32::from(rx), i32::from(ry)),
                 *sim.playfield_bounds,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             )
         })
         .expect("a map cell outside the playfield");
@@ -1821,11 +1821,11 @@ fn a_place_anywhere_building_is_placed_just_outside_the_playfield() {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
     );
     install_american_house(&mut sim.interner, &mut sim.houses);
     let held = sim
@@ -1941,11 +1941,11 @@ fn techno_constructor_live_overlay_context_admits_ore_and_structural_bridge() {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
     );
 
     let ore_authored = (6, 5);
@@ -1953,6 +1953,7 @@ fn techno_constructor_live_overlay_context_admits_ore_and_structural_bridge() {
     let bridge_cell = (8, 5);
     {
         let bridge = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -1964,9 +1965,9 @@ fn techno_constructor_live_overlay_context_admits_ore_and_structural_bridge() {
         bridge.bridge_walkable = true;
         bridge.bridge_facts.raw_flags = crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
     }
-    *sim.bridge_state = Some(
+    *sim.map.bridge_state = Some(
         crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain(
-            sim.resolved_terrain.as_ref().unwrap(),
+            sim.map.resolved_terrain.as_ref().unwrap(),
             true,
             300,
         ),
@@ -1975,7 +1976,7 @@ fn techno_constructor_live_overlay_context_admits_ore_and_structural_bridge() {
     for cell in [ore_authored, ore_runtime, bridge_cell] {
         overlays.place_overlay(cell.0, cell.1, 0, 0);
     }
-    *sim.overlay_grid = Some(overlays);
+    *sim.map.overlay_grid = Some(overlays);
 
     assert_eq!(
         sim.spawn_from_map_with_resolved_and_overlay_registry(
@@ -2047,18 +2048,18 @@ fn techno_constructor_wall_rejection_precedes_mutation_and_keeps_graph_draws_spe
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
     );
     let wall_cell = (6, 5);
     let mut overlays = crate::sim::overlay_grid::OverlayGrid::new(10, 10);
     overlays.place_overlay(wall_cell.0, wall_cell.1, 1, 0);
     // Unit73F0A0 reads the Cell's live overlay identity, which OverlayGrid
     // owns.
-    *sim.overlay_grid = Some(overlays);
+    *sim.map.overlay_grid = Some(overlays);
 
     let parent_id = sim
         .construct_object_limbo_at_height(
@@ -2228,11 +2229,11 @@ fn techno_constructor_runtime_fresh_paths_draw_once_after_type_resolution() {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
     );
     let mut expected = SimRng::new(seed);
 
@@ -2483,11 +2484,11 @@ fn techno_constructor_failed_parent_placement_discards_both_manager_pool_kinds_w
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
         );
         let mut expected = SimRng::new(seed);
         // UnitClass::Can_Enter_Cell refuses the parent on the authored
@@ -2522,11 +2523,11 @@ fn techno_constructor_unit_can_enter_rejection_discards_eager_pool_without_refun
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
     );
     let mut expected = SimRng::new(seed);
 
@@ -2939,7 +2940,7 @@ fn authored_retail_upgrade_lends_its_weapon_and_fire_offset() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         &rules,
         &source,
@@ -3178,7 +3179,7 @@ fn authored_upgrade_turret_waits_for_the_host_to_aim_before_firing() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &rules,
         host,
         target,
@@ -3197,8 +3198,8 @@ fn authored_upgrade_turret_waits_for_the_host_to_aim_before_firing() {
             &sim.house_alliances,
             &sim.active_wave_links,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.power_states,
             &rules,
             1,
@@ -3224,7 +3225,7 @@ fn authored_upgrade_turret_waits_for_the_host_to_aim_before_firing() {
             &sim.substrate.entities,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &rules,
             host,
             target,
@@ -3235,7 +3236,7 @@ fn authored_upgrade_turret_waits_for_the_host_to_aim_before_firing() {
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 &rules,
                 &fire_coord::FireSource::of_entity(host),
@@ -3261,8 +3262,8 @@ fn authored_upgrade_turret_waits_for_the_host_to_aim_before_firing() {
             &sim.house_alliances,
             &sim.active_wave_links,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.power_states,
             &rules,
             1,
@@ -3882,7 +3883,7 @@ fn structures_field_11_sets_the_building_lights_behaviour() {
                 &sim.substrate.spotlights,
                 &sim.interner,
                 &sim.fog,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
                 sim.session.binary_frame(),
                 light,
@@ -3910,11 +3911,11 @@ fn ares_turret_rot_sets_the_secondary_rate() {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
     );
     install_american_house(&mut sim.interner, &mut sim.houses);
     let id = sim

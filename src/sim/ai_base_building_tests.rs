@@ -148,8 +148,8 @@ fn managed_ai_base_controls_reservation_and_production_together() {
                 &sim.session,
                 &sim.debug_tools,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &rules,
                 owner,
                 building,
@@ -348,10 +348,10 @@ fn the_building_choice_handles_nodes_as_native() {
             &sim.debug_tools,
             &mut sim.scenario_rng,
             &mut sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.power_states,
             &sim.trigger_runtime,
             &sim.ext_modules,
@@ -601,7 +601,7 @@ fn exit_fixture() -> (Simulation, RuleSet, InternedId, u64, u64) {
     for (x, y) in [(16, 16), (17, 16), (16, 17), (17, 17)] {
         sim.substrate
             .base_reservations
-            .reserve(sim.resolved_terrain.as_ref(), x, y, 0);
+            .reserve(sim.map.resolved_terrain.as_ref(), x, y, 0);
     }
     let product = sim
         .construct_object_limbo_at_height(

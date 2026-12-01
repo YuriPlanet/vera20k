@@ -171,7 +171,7 @@ fn fixture_world(
     sim.session.set_binary_frame_for_test(frame as u32);
     sim.session.set_map_width_for_test(FIXTURE_MAP);
     sim.session.set_map_height_for_test(FIXTURE_MAP);
-    *sim.resolved_terrain = Some(test_grid(FIXTURE_MAP, FIXTURE_MAP, |x, y| {
+    *sim.map.resolved_terrain = Some(test_grid(FIXTURE_MAP, FIXTURE_MAP, |x, y| {
         fixture_cell(
             x,
             y,
@@ -508,7 +508,7 @@ fn storm_start_matches_native_rows() {
             &mut sim.sound_events,
             &mut sim.lighting_sources,
             &mut sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.power_states,
             &mut sim.lightning_storm,
             &sim.psychic_dominator,
@@ -569,10 +569,10 @@ fn storm_cloud_matches_native_rows() {
                     &mut sim.sound_events,
                     &mut sim.projectiles,
                     &mut sim.waves,
-                    &mut sim.resolved_terrain,
-                    &sim.shared_cell_dummy,
-                    &mut sim.overlay_grid,
-                    &mut sim.smudge_grid,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
                     &mut sim.dirty_cells,
                     &mut sim.alpha_shapes,
                     &rules,
@@ -598,10 +598,10 @@ fn storm_cloud_matches_native_rows() {
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.lightning_storm,
             &mut sim.alpha_shapes,
@@ -861,10 +861,10 @@ fn storm_process_matches_native_rows() {
                 &mut sim.sound_events,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
                 &mut sim.dirty_cells,
                 &mut sim.alpha_shapes,
                 &rules,
@@ -981,7 +981,7 @@ fn launch(sim: &mut Simulation, rules: &RuleSet) -> InternedId {
         &mut sim.sound_events,
         &mut sim.lighting_sources,
         &mut sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.power_states,
         &sim.super_weapons,
         &mut sim.lightning_storm,
@@ -1173,29 +1173,30 @@ fn a_strikes_explosion_precedes_its_area_damage_on_ore() {
     let ore_id = overlay_registry.id_for_name("ORE").expect("ORE overlay id");
 
     let mut sim = Simulation::with_seed(1);
-    *sim.resolved_terrain = Some(test_grid(10, 10, |rx, ry| ResolvedTerrainCell {
+    *sim.map.resolved_terrain = Some(test_grid(10, 10, |rx, ry| ResolvedTerrainCell {
         filled_clear: true,
         accepts_smudge: true,
         allows_tiberium: true,
         ..crate::map::resolved_terrain::test_flat_cell(rx, ry)
     }));
-    *sim.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(10, 10));
+    *sim.map.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(10, 10));
     *sim.ore_growth_state = crate::sim::ore_growth::OreGrowthState::new(10, 10);
     let mut overlay = OverlayGrid::new(10, 10);
     // Raw data 9 is ten density units. The crater reduces six and stays
     // blocked by the surviving overlay; Damage=100 then clears the four left.
     overlay.place_overlay(5, 5, ore_id, 9);
-    *sim.overlay_grid = Some(overlay);
+    *sim.map.overlay_grid = Some(overlay);
 
     strike(&mut sim, &rules, (5, 5), Some(&overlay_registry));
 
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id,
+        sim.map.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id,
         None,
         "the area damage clears the reduced ore"
     );
     assert!(
-        sim.smudge_grid
+        sim.map
+            .smudge_grid
             .as_ref()
             .unwrap()
             .cell(5, 5)
@@ -1249,12 +1250,13 @@ fn a_strike_destroying_a_wall_publishes_navigation_and_radar_inline() {
     let _ = overlays.take_dirty_cells();
 
     let mut sim = Simulation::with_seed(1);
-    *sim.overlay_grid = Some(overlays);
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.overlay_grid = Some(overlays);
+    *sim.map.resolved_terrain = Some(terrain);
     assert!(sim.rebuild_dynamic_navigation(&rules));
     assert!(!sim.path_grid().unwrap().is_walkable(5, 5));
     let ground_zone = |sim: &Simulation| {
-        sim.zone_grid
+        sim.map
+            .zone_grid
             .as_ref()
             .and_then(|zones| zones.map_for(crate::rules::locomotor_type::MovementZone::Normal))
             .expect("normal zone map")
@@ -1268,7 +1270,7 @@ fn a_strike_destroying_a_wall_publishes_navigation_and_radar_inline() {
     strike(&mut sim, &rules, (5, 5), Some(&registry));
 
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id,
+        sim.map.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id,
         None
     );
     assert!(sim.path_grid().unwrap().is_walkable(5, 5));
@@ -1352,7 +1354,7 @@ fn a_bridge_strike_hits_the_deck_only() {
             .occupancy
             .add(5, 5, id, layer, None, CellListInsertion::PrependNonBuilding);
     }
-    *sim.resolved_terrain = Some(test_grid(10, 10, |rx, ry| {
+    *sim.map.resolved_terrain = Some(test_grid(10, 10, |rx, ry| {
         let mut cell = crate::map::resolved_terrain::test_flat_cell(rx, ry);
         if (rx, ry) == (5, 5) {
             cell.bridge_facts = BridgeCellFacts {
@@ -1446,8 +1448,8 @@ fn a_fatal_strike_runs_the_death_transaction_inline() {
         let _ = sim.reveal(10);
         let mut overlays = OverlayGrid::new(12, 12);
         overlays.place_overlay(5, 5, 0, 0);
-        *sim.overlay_grid = Some(overlays);
-        *sim.resolved_terrain = Some(crate::sim::tiberium::test_support::flat_terrain(12, 12));
+        *sim.map.overlay_grid = Some(overlays);
+        *sim.map.resolved_terrain = Some(crate::sim::tiberium::test_support::flat_terrain(12, 12));
         strike(&mut sim, &rules, (5, 5), Some(&registry));
         let rng = sim.scenario_rng.state();
         (sim, rng)
@@ -1460,7 +1462,13 @@ fn a_fatal_strike_runs_the_death_transaction_inline() {
             && !entity.seldom.in_logic_vector.is_member()
     }));
     assert_eq!(
-        fatal.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id,
+        fatal
+            .map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(5, 5)
+            .overlay_id,
         None
     );
     assert!(fatal.substrate.pending_delete.contains_object(&10));
@@ -1477,6 +1485,7 @@ fn a_fatal_strike_runs_the_death_transaction_inline() {
     let (boundary, boundary_rng) = run(101);
     assert_eq!(
         boundary
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -1987,10 +1996,10 @@ fn ares_storm_lists_strike_from_half_front_to_back() {
                 &mut sim.sound_events,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
                 &mut sim.dirty_cells,
                 &mut sim.alpha_shapes,
                 &rules,

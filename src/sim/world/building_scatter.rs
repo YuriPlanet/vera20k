@@ -39,13 +39,13 @@ impl Simulation {
             index += 1;
             let coord = foot_navigation_coordinate(
                 &self.substrate.entities,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 id,
             )
             .map_err(|cause| {
                 building_scatter_error(self.session.binary_frame(), self.session.tick(), id, cause)
             })?;
-            let terrain = self.resolved_terrain.as_ref().ok_or_else(|| {
+            let terrain = self.map.resolved_terrain.as_ref().ok_or_else(|| {
                 building_scatter_error(
                     self.session.binary_frame(),
                     self.session.tick(),

@@ -58,11 +58,11 @@ fn install_destination_cells(sim: &mut Simulation, rules: &RuleSet) {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         ResolvedTerrainGrid::from_cells(
             32,
             32,
@@ -88,7 +88,7 @@ fn install_destination_cells(sim: &mut Simulation, rules: &RuleSet) {
         &sim.interner,
         &sim.house_alliances,
         &mut sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         1,
         rules,
         None,
@@ -96,8 +96,8 @@ fn install_destination_cells(sim: &mut Simulation, rules: &RuleSet) {
     foot_neighbors_after_unlimbo(
         &mut sim.substrate,
         &sim.interner,
-        &sim.resolved_terrain,
-        &mut sim.overlay_grid,
+        &sim.map.resolved_terrain,
+        &mut sim.map.overlay_grid,
         1,
         rules,
     );
@@ -286,11 +286,11 @@ fn teleport_target_loss_and_pointer_expiry_match_native_controls() {
                 &mut sim.terrain_objects,
                 &mut sim.houses,
                 &mut sim.movement_pass_cache,
-                &mut sim.resolved_terrain,
-                &mut sim.shared_cell_dummy,
-                &mut sim.real_cell_bridge_flags_0x1180,
-                &mut sim.dynamic_terrain_cells,
-                &mut sim.ice_cracks,
+                &mut sim.map.resolved_terrain,
+                &mut sim.map.shared_cell_dummy,
+                &mut sim.map.real_cell_bridge_flags_0x1180,
+                &mut sim.map.dynamic_terrain_cells,
+                &mut sim.map.ice_cracks,
                 terrain,
             );
             let input = &row["input"];
@@ -313,9 +313,9 @@ fn teleport_target_loss_and_pointer_expiry_match_native_controls() {
                 &mut sim.lifecycle_test_events,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
-                sim.smudge_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+                sim.map.smudge_grid.as_ref(),
                 sim.session.binary_frame(),
                 99,
                 shot,
@@ -342,8 +342,8 @@ fn teleport_target_loss_and_pointer_expiry_match_native_controls() {
                         &sim.terrain_objects,
                         *sim.object_placement_scope_depth,
                         &mut sim.projectiles,
-                        sim.resolved_terrain.as_ref(),
-                        sim.smudge_grid.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
+                        sim.map.smudge_grid.as_ref(),
                         1,
                         &rules,
                     );
@@ -416,8 +416,8 @@ fn retail_cmin_teleport_preserves_departure_cell_through_guidance_and_snapshot()
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         &rules,
         100,
         RAD_NO_ATTACKER,
@@ -460,11 +460,11 @@ fn retail_cmin_teleport_preserves_departure_cell_through_guidance_and_snapshot()
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
-    *restored.resolved_terrain = (*sim.resolved_terrain).clone();
+    *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     // Bullet Load46AE9C..46AEB0 deliberately restarts the arm timer at zero.
     // Canonicalize that existing load policy before comparing continuation.
@@ -510,14 +510,14 @@ fn teleport_object_turn_moves_retained_foot_neighbor_counts() {
     use crate::sim::overlay_grid::OverlayGrid;
     let rules = rules(false);
     let mut sim = relocating_legionnaire((8, 9));
-    *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(
+    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(
         32,
         32,
         (0..32)
             .flat_map(|y| (0..32).map(move |x| test_flat_cell(x, y)))
             .collect(),
     ));
-    *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
     // This component fixture's Reveal preceded map installation. Complete its
     // admitted Unlimbo's map-dependent producers in native order before the
     // object turn: Techno6F6EDE threat, then Foot4D72xx neighbor counters.
@@ -526,7 +526,7 @@ fn teleport_object_turn_moves_retained_foot_neighbor_counts() {
         &sim.interner,
         &sim.house_alliances,
         &mut sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         1,
         &rules,
         None,
@@ -542,14 +542,15 @@ fn teleport_object_turn_moves_retained_foot_neighbor_counts() {
     foot_neighbors_after_unlimbo(
         &mut sim.substrate,
         &sim.interner,
-        &sim.resolved_terrain,
-        &mut sim.overlay_grid,
+        &sim.map.resolved_terrain,
+        &mut sim.map.overlay_grid,
         1,
         &rules,
     );
     sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
         .unwrap();
     let plane = sim
+        .map
         .overlay_grid
         .as_ref()
         .unwrap()
@@ -563,7 +564,8 @@ fn teleport_object_turn_moves_retained_foot_neighbor_counts() {
     );
     sim.techno_limbo(1);
     assert!(
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_ref()
             .unwrap()
             .retained_neighbor_counts()
@@ -615,7 +617,7 @@ fn a_warp_arrival_skips_the_units_own_cell_arm() {
     let mut sim = relocating_chrono_unit((8, 9));
     install_destination_cells(&mut sim, &rules);
     let zero = Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO);
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     terrain.cell_mut_for_test(8, 9).unwrap().speed_costs =
         crate::rules::terrain_rules::SpeedCostProfile {
             foot: zero,
@@ -781,7 +783,7 @@ fn restoration_callbacks_forward_overlay_inputs_before_any_destination_write() {
     // In OverlayGrid, which owns a real cell's overlay.
     let mut overlays = crate::sim::overlay_grid::OverlayGrid::new(32, 32);
     overlays.place_overlay(12, 7, overlay, 0);
-    *sim.overlay_grid = Some(overlays);
+    *sim.map.overlay_grid = Some(overlays);
     let before = (
         save_codec::serialize(sim.substrate.entities.get(1).unwrap()).unwrap(),
         save_codec::serialize(&sim.substrate.raw_cell_occupation).unwrap(),

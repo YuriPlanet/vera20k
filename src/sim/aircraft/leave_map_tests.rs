@@ -131,7 +131,7 @@ fn removal_past_the_map_matches_native() {
             &sim.terrain_objects,
             &sim.session,
             &sim.team_script_vm,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             1,
             &rules,
         );
@@ -185,7 +185,7 @@ fn removal_releases_the_planes_sounds() {
         &sim.terrain_objects,
         &sim.session,
         &sim.team_script_vm,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         1
     ));
     assert!(remove_aircraft_off_map(
@@ -197,7 +197,7 @@ fn removal_releases_the_planes_sounds() {
         &sim.terrain_objects,
         &sim.session,
         &sim.team_script_vm,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         1,
         &rules
     ));
@@ -258,7 +258,7 @@ fn dummy_cleanup_uses_allocation_identity_and_does_not_stamp_the_dummy() {
     // The packed fixed-stride alias is real (1,1), despite its negative X.
     let alias = NavTargetRef::cell((-511_i16) as u16, 2);
     assert!(matches!(
-        TargetKind::from(alias).cell_identity(sim.resolved_terrain.as_ref().unwrap()),
+        TargetKind::from(alias).cell_identity(sim.map.resolved_terrain.as_ref().unwrap()),
         Some(crate::map::cell_index::NativeCellIdentity::Real(_))
     ));
     for pointer in [None, Some(alias), Some(NavTargetRef::object(plane))] {
@@ -269,7 +269,8 @@ fn dummy_cleanup_uses_allocation_identity_and_does_not_stamp_the_dummy() {
             .set_for_test(pointer.map(TargetKind::from));
         let before = entity.navigation.path_runtime().clone();
         let rng = sim.scenario_rng.logical_state();
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .stamp_dummy_cell_requested_coord(700, 701);
@@ -280,7 +281,8 @@ fn dummy_cleanup_uses_allocation_identity_and_does_not_stamp_the_dummy() {
         assert_eq!(entity.navigation.path_runtime(), &before);
         assert_eq!(sim.scenario_rng.logical_state(), rng);
         assert_eq!(
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .dummy_cell_requested_coord(),
@@ -294,7 +296,8 @@ fn dummy_cleanup_uses_allocation_identity_and_does_not_stamp_the_dummy() {
         .flat_map(|y| (0..33).map(move |x| (x, y)))
         .filter(|&at| at != (20, 20))
         .collect();
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .test_set_native_allocated_cells(&cells);
