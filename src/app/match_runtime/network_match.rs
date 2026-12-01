@@ -453,9 +453,11 @@ pub(crate) fn post_pause_changes(
 }
 
 /// VERA: other players the relay stopped hearing for 10 seconds, or hears
-/// again, one line each. gamemd holds the match and names a silent player in
-/// its Wait_For_Players dialog (called from ProcessNetwork `0x0064800E`); the
-/// relay plays on without them, so the others read it.
+/// again, then players it names as unable to keep up, this game's own among
+/// them, or caught up again (relay README "Behind"), one line each. gamemd
+/// holds the match and names a silent player in its Wait_For_Players dialog
+/// (called from ProcessNetwork `0x0064800E`); the relay plays on without
+/// them, so the others read it.
 pub(crate) fn post_connection_changes(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -466,21 +468,36 @@ pub(crate) fn post_connection_changes(
     sfx_player: &mut Option<SfxPlayer>,
     persistence: &PersistenceState,
 ) {
-    let changes = match_state
+    let (connections, lags) = match_state
         .live_network
         .as_mut()
-        .map(|live| live.take_connection_changes())
+        .map(|live| (live.take_connection_changes(), live.take_lag_changes()))
         .unwrap_or_default();
-    for change in changes {
-        let Some(name) = house_player_name(match_state, change.house) else {
-            continue;
-        };
-        let key = if change.responding {
-            "VERA:PlayerResponding"
-        } else {
-            "VERA:PlayerNotResponding"
-        };
-        let text = crate::i18n::tr_fill(key, &[("name", &name)]);
+    let named = |house: i8, key: &str| {
+        house_player_name(match_state, house)
+            .map(|name| crate::i18n::tr_fill(key, &[("name", &name)]))
+    };
+    let lines: Vec<String> = connections
+        .into_iter()
+        .filter_map(|change| {
+            let key = if change.responding {
+                "VERA:PlayerResponding"
+            } else {
+                "VERA:PlayerNotResponding"
+            };
+            named(change.house, key)
+        })
+        .chain(
+            lags.into_iter()
+                .filter_map(|change| match (change.own, change.behind) {
+                    (true, true) => Some(crate::i18n::tr("VERA:YouCannotKeepUp")),
+                    (true, false) => Some(crate::i18n::tr("VERA:YouCaughtUp")),
+                    (false, true) => named(change.house, "VERA:PlayerCannotKeepUp"),
+                    (false, false) => named(change.house, "VERA:PlayerCaughtUp"),
+                }),
+        )
+        .collect();
+    for text in lines {
         crate::app::input::messages::post_relay_notice(
             platform,
             renderer,
