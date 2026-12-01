@@ -1118,15 +1118,16 @@ impl App {
 
     /// Android: BACK on the launcher Options page. A page other than the one
     /// Options opens on returns to that one first (the Enhancements, Experimental
-    /// and Extensions pages sit beside it); the opening page itself leaves, as
-    /// its Back button does.
+    /// and Extensions pages sit beside it, and their last sidebar row is its
+    /// Previous Page button); the opening page itself leaves, as its Back button
+    /// does.
     pub(crate) fn back_from_launcher_options(state: &mut AppState) {
         use crate::ui::main_menu_dialogs::options::Category;
         let Some(mut dialog) = state.frontend.options_dialog.take() else {
             return;
         };
-        if dialog.category() != Category::ALL[0] {
-            dialog.select_category(Category::ALL[0]);
+        if dialog.category() != Category::LauncherMain {
+            dialog.select_category(Category::LauncherMain);
             crate::app::frontend::shell_transition::invalidate_main_menu_dialog_instance(
                 &mut state.frontend,
             );
