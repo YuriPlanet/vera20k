@@ -137,6 +137,7 @@ use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
+use crate::sim::mission::authority::leave_target_represented;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::movement::force_track;
 use crate::sim::movement::scatter_cell_objects;
@@ -155,6 +156,7 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::gap_generator::building_operational_state;
@@ -2439,12 +2441,24 @@ fn aim_turret(
 /// (`AircraftClass 0x0041B980`, the V3 and Dreadnought rockets asking their
 /// locomotor: [`crate::sim::movement::air_movement::is_low_flying`]).
 pub(super) fn range_drop(
-    sim: &mut Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
     id: u64,
     rules: &RuleSet,
-    ctx: &mut ObjectAiCtx<'_>,
 ) {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = entities.get(id) else {
         return;
     };
     // Health 0 returned before it (`0x00440072`).
@@ -2455,31 +2469,31 @@ pub(super) fn range_drop(
         return;
     };
     let weapon = select_weapon(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.house_alliances,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
-        sim.session.binary_frame(),
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        terrain,
+        overlays,
+        session.binary_frame(),
         rules,
         id,
         Some(target),
     );
     if can_fire_at(
-        &sim.substrate.occupancy,
-        &sim.substrate.entities,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.fog,
-        &sim.house_alliances,
-        &sim.active_wave_links,
-        &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
-        &sim.power_states,
+        occupancy,
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        fog,
+        alliances,
+        active_wave_links,
+        houses,
+        terrain,
+        overlays,
+        power_states,
         rules,
         id,
         target,
@@ -2488,18 +2502,33 @@ pub(super) fn range_drop(
         return;
     }
     if let TargetKind::Entity(target_id) = target
-        && sim.substrate.entities.get(target_id).is_some_and(|target| {
+        && entities.get(target_id).is_some_and(|target| {
             target.category() == EntityCategory::Aircraft
                 && !crate::sim::movement::air_movement::is_low_flying(
                     target,
-                    sim.resolved_terrain.as_ref(),
-                    Some((rules, &sim.interner)),
+                    terrain,
+                    Some((rules, interner)),
                 )
         })
     {
         return;
     }
-    let _ = sim.assign_target_represented(id, None, rules, &mut ctx.effects);
+    let _ = leave_target_represented(
+        entities,
+        call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
+        id,
+        None,
+        rules,
+        false,
+    );
 }
 
 /// `BuildingClass::SetTarget` (vt+0x3C8, `0x00443B90`)'s admission of a

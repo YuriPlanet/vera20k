@@ -22,6 +22,7 @@ use crate::sim::movement::DestinationTiming;
 use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::world::sim_combat_commit::receive_own_health_c4;
+use crate::sim::world::techno_ai::building_hit_retaliation;
 use crate::sim::world::world_commands::techno_select_voice;
 
 /// What a new discovery leaves for the world when its caller is the sight
@@ -177,11 +178,14 @@ impl Simulation {
 /// `Apply_area_damage` a callee leaves as its last act
 /// ([`CallFollowUp::Damage`]); and a Tag raise a callee leaves as its last
 /// act ([`CallFollowUp::Tag`]), with the rest of its caller's native body
-/// where that reads what the raise's actions change; and the other class
-/// calls a callee makes as its last act without reading their answer: a
-/// scatter, an idle entry, a destination, a Stun, a Limbo, a slave reset,
-/// a (de)activation, a bullet's Fire, a parasite's exit, a captive's Guard,
-/// a building's stuff and a lifted object's release. Every function holding the world applies them
+/// where that reads what the raise's actions change; the represented
+/// Target and destination setters a callee calls as its last act, whose
+/// read-only preflight answers at the call ([`CallFollowUp::Target`],
+/// [`CallFollowUp::Destination`]); and the other class calls a callee
+/// makes as its last act without reading their answer: a scatter, an idle
+/// entry, a destination, a Stun, a Limbo, a slave reset, a (de)activation,
+/// a bullet's Fire, a parasite's exit, a captive's Guard, a building's
+/// stuff and a lifted object's release. Every function holding the world applies them
 /// right after its call into such a chain returns
 /// ([`Simulation::apply_call_follow_ups`]), before it reads the owner
 /// again: a unit its stop destroys is dead when the caller looks.
@@ -279,7 +283,7 @@ pub(crate) enum CallFollowUp {
     SelectTail { id: u64 },
     /// The rest of a surviving building's hit response after
     /// NotifyUnderAttack (`0x00442980` on): building `id`'s retaliation
-    /// against `source` ([`Simulation::building_hit_retaliation`]).
+    /// against `source` ([`building_hit_retaliation`]).
     BuildingHitTail { id: u64, source: u64 },
     /// Ares' grinder refund for the hijacker of the ground `vehicle` it ate,
     /// after the grinder's Tag events (Ares.dll 100498D0 / 1004C460).
@@ -303,8 +307,7 @@ pub(crate) enum CallFollowUp {
     /// last act, whose answer it did not read.
     Idle { id: u64 },
     /// `Assign_Destination(NULL)` (vtable `+0x480`,
-    /// [`Simulation::assign_null_destination`]) its callee made on `id` as
-    /// its last act.
+    /// [`assign_null_destination`]) its callee made on `id` as its last act.
     NullDestination { id: u64 },
     /// `Stun` (Foot `0x004D5660`, Techno vt+0x3A0, [`Simulation::stun`]) a
     /// sinking start made on `id` as its last act.
@@ -356,6 +359,24 @@ pub(crate) enum CallFollowUp {
     /// [`Simulation::release_locomotor`]) Foot's destination admission made
     /// on `id`, which still holds its target, as its last act.
     ReleaseLift { id: u64 },
+    /// The Target setter (vt+0x3C8, [`Simulation::assign_target_represented`])
+    /// its callee made on `id` as its last act, after the setter's read-only
+    /// preflight answered the callee ([`Simulation::leave_target_represented`]).
+    /// `discard_effects`: the callee gave the setter fresh frame effects, so
+    /// its presentation and module records go nowhere, as they went before.
+    Target {
+        id: u64,
+        target: Option<crate::sim::combat::TargetKind>,
+        discard_effects: bool,
+    },
+    /// The destination setter (vt+0x480 with mode 1,
+    /// [`Simulation::assign_destination_represented`]) its callee made on
+    /// `id` as its last act, after the setter's read-only preflight answered
+    /// the callee ([`Simulation::leave_destination_represented`]).
+    Destination {
+        id: u64,
+        target: Option<NavTargetRef>,
+    },
 }
 
 /// One damage call a callee leaves for its world caller
@@ -452,6 +473,56 @@ impl CallFollowUps {
     /// ([`CallFollowUp::NullDestination`]).
     pub(crate) fn null_destination(&mut self, id: u64) {
         self.push(CallFollowUp::NullDestination { id });
+    }
+
+    /// Leave `id`'s represented Target setter for the world caller
+    /// ([`CallFollowUp::Target`]).
+    pub(crate) fn target(
+        &mut self,
+        id: u64,
+        target: Option<crate::sim::combat::TargetKind>,
+        discard_effects: bool,
+    ) {
+        self.push_alone(CallFollowUp::Target {
+            id,
+            target,
+            discard_effects,
+        });
+    }
+
+    /// Leave `id`'s represented destination setter for the world caller
+    /// ([`CallFollowUp::Destination`]).
+    pub(crate) fn destination(&mut self, id: u64, target: Option<NavTargetRef>) {
+        self.push_alone(CallFollowUp::Destination { id, target });
+    }
+
+    /// Leave `bullet`'s Fire with `weapon` for the world caller
+    /// ([`CallFollowUp::AdmitBullet`]).
+    pub(crate) fn admit_bullet(
+        &mut self,
+        interner: &mut crate::sim::intern::StringInterner,
+        weapon: &crate::rules::weapon_type::WeaponType,
+        bullet_id: u64,
+        bullet: crate::sim::combat::FiredBullet,
+    ) {
+        let weapon = interner.intern(&weapon.id);
+        self.push_alone(CallFollowUp::AdmitBullet {
+            weapon,
+            bullet_id,
+            bullet,
+        });
+    }
+
+    /// Leave `follow_up` as its callee's last act. Nothing waits before
+    /// it: every world caller applies what a call left before it goes on,
+    /// so the world caller applies this one next, with what it passes.
+    fn push_alone(&mut self, follow_up: CallFollowUp) {
+        debug_assert!(
+            self.0.is_empty(),
+            "a note its world caller did not apply: {:?}",
+            self.0
+        );
+        self.push(follow_up);
     }
 
     /// How many wait: compared around a call, whether it left any.
@@ -606,7 +677,26 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::BuildingHitTail { id, source } => {
-                    self.building_hit_retaliation(id, source, rules);
+                    building_hit_retaliation(
+                        &self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.substrate.voxel_anims,
+                        &self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &self.active_wave_links,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
+                        self.overlay_grid.as_ref(),
+                        &self.power_states,
+                        id,
+                        source,
+                        rules,
+                    );
                 }
                 CallFollowUp::HijackerRefund { vehicle, grinder } => {
                     crate::sim::reverse_engineering::refund_ground_hijacker(
@@ -724,6 +814,34 @@ impl Simulation {
                         Some(rules.overlay_registry()),
                         frame_effects,
                     );
+                }
+                // The preflight answered at the callee and nothing ran since,
+                // so the setter's own preflight answers the same.
+                CallFollowUp::Target {
+                    id,
+                    target,
+                    discard_effects,
+                } => {
+                    let set = if discard_effects {
+                        self.assign_target_represented(
+                            id,
+                            target,
+                            rules,
+                            &mut FrameEffects::empty(),
+                        )
+                    } else {
+                        self.assign_target_represented(id, target, rules, frame_effects)
+                    };
+                    if let Err(error) = set {
+                        log::warn!("left Target setter for {id}: {error}");
+                    }
+                }
+                CallFollowUp::Destination { id, target } => {
+                    if let Err(error) =
+                        self.assign_destination_represented(id, target, rules, frame_effects)
+                    {
+                        log::warn!("left destination setter for {id}: {error}");
+                    }
                 }
             }
             self.substrate

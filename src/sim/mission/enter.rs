@@ -12,12 +12,23 @@
 //! class: no class test precedes them (`0x004D92C2..0x004D93FA`).
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
+use crate::sim::mission::authority::leave_destination_represented;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
@@ -93,7 +104,21 @@ pub(crate) fn mission_enter(
                 radio::transmit_to_contact(sim, id, RadioMessage::Break, rules, effects);
                 crate::sim::world::enter_idle_mode(sim, id, rules, registry, effects);
             } else if !pop_nav_queue(sim, rules, id, effects) {
-                teleporter_reassign(sim, rules, id, effects);
+                teleporter_reassign(
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.house_alliances,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    rules,
+                    id,
+                );
+                sim.apply_call_follow_ups(rules, effects);
             }
         }
     }
@@ -157,23 +182,45 @@ fn pop_nav_queue(
 /// the Teleporter arm and the Teleport Move_To; after the warp NavCom is NULL
 /// and the setter returns at once (`0x00741A80`).
 fn teleporter_reassign(
-    sim: &mut Simulation,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     id: u64,
-    effects: &mut FrameEffects<'_>,
 ) {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = entities.get(id) else {
         return;
     };
-    if !sim
+    if !interner
         .object_type(entity.type_ref(), rules)
         .is_some_and(|object| object.teleporter)
     {
         return;
     }
     let nav = entity.navigation.nav_com();
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
+    if let Some(entity) = entities.get_mut(id) {
         entity.navigation.stop_moving();
     }
-    let _ = sim.assign_destination_represented(id, nav, rules, effects);
+    let _ = leave_destination_represented(
+        &*entities,
+        call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
+        id,
+        nav,
+        rules,
+    );
 }

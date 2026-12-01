@@ -48,7 +48,9 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::actions::patrol_scan_due;
 use crate::sim::team_script_vm::actions::team_leader;
 use crate::sim::team_script_vm::follow_friendlies::team_follow_friendly_center;
+use crate::sim::team_script_vm::orders::team_member_clear_target;
 use crate::sim::team_script_vm::orders::team_member_queue_mission;
+use crate::sim::team_script_vm::orders::team_member_set_destination;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::ScanBatch;
@@ -1010,7 +1012,22 @@ impl Simulation {
                         zone,
                     )
                 });
-                self.team_member_set_destination(member, cell, rules, frame_effects);
+                team_member_set_destination(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    member,
+                    cell,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
             } else {
                 if mission == Some(MissionType::AreaGuard) {
                     continue;
@@ -1026,7 +1043,22 @@ impl Simulation {
                     MissionType::Guard,
                     rules,
                 );
-                self.team_member_set_destination(member, None, rules, frame_effects);
+                team_member_set_destination(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    member,
+                    None,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
             }
         }
         self.team_script_vm.restore_member_ids(members);
@@ -1468,8 +1500,37 @@ impl Simulation {
                 MissionType::Move,
                 rules,
             );
-            self.team_member_clear_target(member, rules);
-            self.team_member_set_destination(member, zone, rules, frame_effects);
+            team_member_clear_target(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                member,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
+            team_member_set_destination(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                member,
+                zone,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         true
     }

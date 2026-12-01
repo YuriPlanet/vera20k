@@ -69,10 +69,17 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
+use crate::sim::mission::authority::leave_target_represented;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::SimSoundEvent;
@@ -146,7 +153,7 @@ impl Simulation {
     /// `result` is not PostMortem. Returns the already submitted
     /// NotifyUnderAttack ping for component observations.
     /// NotifyUnderAttack's House Tag walk and the retaliation after it
-    /// (`0x00442980` on, [`Self::building_hit_retaliation`]) are left for the
+    /// (`0x00442980` on, [`building_hit_retaliation`]) are left for the
     /// world caller in that order, which applies them right after this
     /// returns: the retaliation reads what the walk's actions changed.
     ///
@@ -190,7 +197,7 @@ impl Simulation {
 /// `result` is not PostMortem. Returns the already submitted
 /// NotifyUnderAttack ping for component observations.
 /// NotifyUnderAttack's House Tag walk and the retaliation after it
-/// (`0x00442980` on, [`Self::building_hit_retaliation`]) are left for the
+/// (`0x00442980` on, [`building_hit_retaliation`]) are left for the
 /// world caller in that order, which applies them right after this
 /// returns: the retaliation reads what the walk's actions changed.
 ///
@@ -260,101 +267,121 @@ pub(crate) fn building_hit_response(
     ping
 }
 
-impl Simulation {
-    /// The rest of [`Self::building_hit_response`] after NotifyUnderAttack
-    /// (`0x00442980..`), for building `id` hit by `source`: the source's House
-    /// index, then turning to face or targeting the source. The source is
-    /// read again, as the House Tag walk before it may have removed it.
-    pub(crate) fn building_hit_retaliation(&mut self, id: u64, source: u64, rules: &RuleSet) {
-        let Some(source_entity) = self.substrate.entities.get(source) else {
-            return;
-        };
-        let source_owner = source_entity.owner();
-        let source_category = source_entity.category();
-        //442980..44298B runs for every nonzero receiver result, including
-        // Dead while IsAlive remains set. Insignificant and undeploy only
-        // gate the earlier ping, not this retained House-index write.
-        if let Some(index) = self.houses.index_of(source_owner)
-            && let Some(building) = self.substrate.entities.get_mut(id)
-        {
-            building.record_building_damage_house_index(index as i32);
-        }
-        let Some(building) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if building.mission.current().known() == Some(MissionType::Selling)
-            || is_ally_by_object(
-                Some(&self.house_alliances),
-                &self.interner,
-                building.owner(),
-                source_owner,
-            )
-            || !building_weapon0_aims(&self.substrate.entities, &self.interner, rules, id)
-            || building.attack_target.target().is_some_and(|attack| {
-                let weapon = select_weapon(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.terrain_objects,
-                    &self.house_alliances,
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
-                    self.session.binary_frame(),
-                    rules,
-                    id,
-                    Some(attack),
-                );
-                can_fire_at(
-                    &self.substrate.occupancy,
-                    &self.substrate.entities,
-                    &self.substrate.voxel_anims,
-                    &self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.fog,
-                    &self.house_alliances,
-                    &self.active_wave_links,
-                    &self.houses,
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
-                    &self.power_states,
-                    rules,
-                    id,
-                    attack,
-                    weapon,
-                )
-            })
-        {
-            return;
-        }
-        let human = owner_is_human(&self.session, &self.houses, building.owner());
-        if source_category == EntityCategory::Aircraft
-            || (human && !rules.general.player_return_fire)
-        {
-            let frame = self.session.binary_frame();
-            let rotating = building.body_facing.is_rotating(frame);
-            if !rotating
-                && building_operational_state(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.power_states,
-                    self.session.binary_frame(),
-                    id,
-                    rules,
-                ) == Some(true)
-            {
-                let direction = ((self.scenario_rng.next_u32() & 0xFF) as u16) << 8;
-                if let Some(building) = self.substrate.entities.get_mut(id) {
-                    building.body_facing.set(direction, frame);
-                }
-            }
-        } else {
-            let _ = self.assign_target_represented(
-                id,
-                Some(TargetKind::Entity(source)),
+/// The rest of [`building_hit_response`] after NotifyUnderAttack
+/// (`0x00442980..`), for building `id` hit by `source`: the source's House
+/// index, then turning to face or targeting the source. The source is
+/// read again, as the House Tag walk before it may have removed it.
+pub(crate) fn building_hit_retaliation(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    id: u64,
+    source: u64,
+    rules: &RuleSet,
+) {
+    let Some(source_entity) = entities.get(source) else {
+        return;
+    };
+    let source_owner = source_entity.owner();
+    let source_category = source_entity.category();
+    //442980..44298B runs for every nonzero receiver result, including
+    // Dead while IsAlive remains set. Insignificant and undeploy only
+    // gate the earlier ping, not this retained House-index write.
+    if let Some(index) = houses.index_of(source_owner)
+        && let Some(building) = entities.get_mut(id)
+    {
+        building.record_building_damage_house_index(index as i32);
+    }
+    let Some(building) = entities.get(id) else {
+        return;
+    };
+    if building.mission.current().known() == Some(MissionType::Selling)
+        || is_ally_by_object(Some(alliances), interner, building.owner(), source_owner)
+        || !building_weapon0_aims(&*entities, interner, rules, id)
+        || building.attack_target.target().is_some_and(|attack| {
+            let weapon = select_weapon(
+                &*entities,
+                interner,
+                terrain_objects,
+                alliances,
+                terrain,
+                overlays,
+                session.binary_frame(),
                 rules,
-                &mut crate::sim::world::FrameEffects::default(),
+                id,
+                Some(attack),
             );
+            can_fire_at(
+                occupancy,
+                &*entities,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                fog,
+                alliances,
+                active_wave_links,
+                houses,
+                terrain,
+                overlays,
+                power_states,
+                rules,
+                id,
+                attack,
+                weapon,
+            )
+        })
+    {
+        return;
+    }
+    let human = owner_is_human(session, houses, building.owner());
+    if source_category == EntityCategory::Aircraft || (human && !rules.general.player_return_fire) {
+        let frame = session.binary_frame();
+        let rotating = building.body_facing.is_rotating(frame);
+        if !rotating
+            && building_operational_state(
+                &*entities,
+                interner,
+                power_states,
+                session.binary_frame(),
+                id,
+                rules,
+            ) == Some(true)
+        {
+            let direction = ((rng.next_u32() & 0xFF) as u16) << 8;
+            if let Some(building) = entities.get_mut(id) {
+                building.body_facing.set(direction, frame);
+            }
         }
+    } else {
+        let _ = leave_target_represented(
+            &*entities,
+            call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            terrain,
+            overlays,
+            id,
+            Some(TargetKind::Entity(source)),
+            rules,
+            true,
+        );
     }
 }
 

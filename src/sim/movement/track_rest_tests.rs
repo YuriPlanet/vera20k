@@ -2,6 +2,7 @@
 //! Stop4AFE00, and their Ship twins Process69FEF0 and Stop69F510.
 use crate::rules::retail_ini_fixture::retail_battle_rules_for_map;
 use crate::sim::movement::navcom::locomotor_stop_moving;
+use crate::sim::movement::track_path::complete_pending_order;
 use crate::sim::movement::track_process::TrackFamily;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::retain_process_state_for_load;
@@ -468,7 +469,21 @@ fn native_stop_and_null_destination_histories_preserve_frame_order() {
                 .set_nav_com_for_test(Some(NavTargetRef::cell(11, 10)));
             sim.assign_destination_represented(id, None, &rules, &mut FrameEffects::default())
                 .unwrap();
-            sim.complete_pending_order(id, &rules, &mut FrameEffects::default());
+            complete_pending_order(
+                &mut sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                id,
+                &rules,
+            );
+            sim.apply_call_follow_ups_for_test(&rules);
         }
         for state in row["states"].as_array().unwrap().iter().skip(1) {
             match state["stage"].as_str().unwrap() {

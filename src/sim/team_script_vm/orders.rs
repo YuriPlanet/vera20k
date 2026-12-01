@@ -9,17 +9,23 @@
 use crate::rules::ruleset::RuleSet;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
-use crate::sim::world::FrameEffects;
-use crate::sim::world::Simulation;
 
 use super::TeamTarget;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::leave_destination_represented;
+use crate::sim::mission::authority::leave_target_represented;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 
 /// `vt+0x1E8` `Queue_Mission(mission, 0)`: `MissionClass::Queue_Mission
 /// @ 0x005B35E0`, behind the Aircraft filter `0x0041BA90`.
@@ -103,42 +109,110 @@ pub(super) fn team_member_commence(
     }
 }
 
-impl Simulation {
-    /// `vt+0x3C8` `Assign_Target(NULL)`: `TechnoClass::Assign_Target @
-    /// 0x006FCDB0`, Infantry's `0x0051B1F0`.
-    pub(super) fn team_member_clear_target(&mut self, id: u64, rules: &RuleSet) {
-        let _ = self.assign_target_represented(id, None, rules, &mut FrameEffects::default());
-    }
+/// `vt+0x3C8` `Assign_Target(NULL)`: `TechnoClass::Assign_Target @
+/// 0x006FCDB0`, Infantry's `0x0051B1F0`.
+pub(super) fn team_member_clear_target(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let _ = leave_target_represented(
+        entities,
+        call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
+        id,
+        None,
+        rules,
+        true,
+    );
+}
 
-    /// `vt+0x3C8` `Assign_Target(target)`.
-    pub(super) fn team_member_assign_target(
-        &mut self,
-        id: u64,
-        target: TeamTarget,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let _ =
-            self.assign_target_represented(id, Some(target.target_kind()), rules, frame_effects);
-    }
+/// `vt+0x3C8` `Assign_Target(target)`.
+pub(super) fn team_member_assign_target(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    target: TeamTarget,
+    rules: &RuleSet,
+) {
+    let _ = leave_target_represented(
+        entities,
+        call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
+        id,
+        Some(target.target_kind()),
+        rules,
+        false,
+    );
+}
 
-    /// `vt+0x480` `Set_Destination(target, 1)` through the class setters
-    /// ([`Simulation::assign_destination_represented`]).
-    pub(super) fn team_member_set_destination(
-        &mut self,
-        id: u64,
-        target: Option<TeamTarget>,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let requested = target.map(|target| match target {
-            TeamTarget::Cell { x, y } => {
-                crate::sim::components::NavTargetRef::cell(x as u16, y as u16)
-            }
-            TeamTarget::Object(id) => crate::sim::components::NavTargetRef::object(id),
-        });
-        let _ = self.assign_destination_represented(id, requested, rules, frame_effects);
-    }
+/// `vt+0x480` `Set_Destination(target, 1)` through the class setters
+/// ([`Simulation::assign_destination_represented`]).
+pub(super) fn team_member_set_destination(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    target: Option<TeamTarget>,
+    rules: &RuleSet,
+) {
+    let requested = target.map(|target| match target {
+        TeamTarget::Cell { x, y } => crate::sim::components::NavTargetRef::cell(x as u16, y as u16),
+        TeamTarget::Object(id) => crate::sim::components::NavTargetRef::object(id),
+    });
+    let _ = leave_destination_represented(
+        entities,
+        call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
+        id,
+        requested,
+        rules,
+    );
 }
 
 impl crate::sim::world::ObjectSubstrate {

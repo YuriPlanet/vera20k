@@ -10,6 +10,7 @@ use crate::sim::components::DriveCoord;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::hunter_seeker::AttachedSuper;
+use crate::sim::hunter_seeker::acquire_hunter_seeker_target;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation};
@@ -127,7 +128,22 @@ pub(super) fn launch(
             sim.discard_constructed_limbo(id, rules, effects);
             continue;
         }
-        sim.acquire_hunter_seeker_target(id, rules, effects);
+        acquire_hunter_seeker_target(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            id,
+            rules,
+        );
+        sim.apply_call_follow_ups(rules, effects);
         // 100722F5 loads Area Guard (0xB); a non-harvester (UnitType+0xE0E,
         // `Harvester=`) switches to Attack at1007230C; vt+0x1E8 at10072323.
         let mission = if unit.harvester {

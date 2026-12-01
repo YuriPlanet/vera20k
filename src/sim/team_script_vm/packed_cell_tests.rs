@@ -11,6 +11,7 @@ use crate::sim::light_sources::rebuild_lighting_sources_after_load;
 use crate::sim::movement::ground_pose::object_distance_to;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::team_script_vm::actions::canonical_team_cell;
+use crate::sim::team_script_vm::orders::team_member_assign_target;
 use crate::sim::team_script_vm::team_ai::team_target_coord;
 use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::effective_shared_cell_dummy;
@@ -306,7 +307,22 @@ fn packed_cell_dummy_keeps_its_pointer_across_restamps_and_reload() {
         sim.team_script_vm.team(team).unwrap().mission_target,
         Some(target)
     );
-    sim.team_member_assign_target(member, target, rules, &mut FrameEffects::default());
+    team_member_assign_target(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        member,
+        target,
+        rules,
+    );
+    sim.apply_call_follow_ups_for_test(rules);
     let changed_token = canonical_team_cell(sim.resolved_terrain.as_ref(), (-2, 0));
     sim.team_assign_mission_target(
         team,

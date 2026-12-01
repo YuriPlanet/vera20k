@@ -49,6 +49,7 @@ use super::{
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::orders::team_member_clear_target;
 use crate::sim::team_script_vm::team_ai::team_calc_center;
 use crate::sim::team_script_vm::team_ai::team_target_xy;
 use crate::sim::world::lifecycle::object_placement_scope_active;
@@ -775,7 +776,21 @@ impl Simulation {
         let Some(winner) = winner else {
             return false;
         };
-        self.team_member_clear_target(winner, rules);
+        team_member_clear_target(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            winner,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
         self.team_add_member(team_id, winner, false, rules, frame_effects);
         true
     }

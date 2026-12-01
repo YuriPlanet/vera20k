@@ -196,6 +196,7 @@ pub(crate) use track_fresh::find_blocking_object;
 pub(crate) use track_fresh::scatter_cell_contacts;
 pub(crate) use track_host::force_track;
 pub(crate) use track_path::assign_null_destination;
+pub(crate) use track_path::complete_pending_order;
 pub(crate) use track_path::set_unit_null_destination;
 pub(crate) use track_path::unit_setter_receiver;
 pub(crate) use tunnel_process::tunnel_cell_allows_burrowing;

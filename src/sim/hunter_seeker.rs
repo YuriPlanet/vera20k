@@ -3,8 +3,14 @@
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::leave_target_represented;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::ares_house_relation;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
@@ -22,164 +28,174 @@ pub(crate) struct AttachedSuper {
     pub sw_type: InternedId,
 }
 
-impl crate::sim::world::Simulation {
-    /// Fly Acquire_Hunter_Seeker_Target (Ares 0x1004D770), delegated to
-    /// TechnoExt::AcquireHunterSeekerTarget 0x10042E40..0x10043171. Installed
-    /// 3.0 also excludes zero HP, out-of-playfield, invulnerable/warped targets;
-    /// older public Ares source lacks those gates.
-    pub(crate) fn acquire_hunter_seeker_target(
-        &mut self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-        effects: &mut crate::sim::world::FrameEffects<'_>,
-    ) -> bool {
-        use crate::map::entities::EntityCategory;
-        use crate::rules::locomotor_type::LocomotorKind;
-        use crate::rules::superweapon_targeting::{HouseMask, TargetMask};
-        use crate::sim::combat::TargetKind;
-        let Some(hunter) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        // Other locomotors' virtual method is a no-op, even when the SW uses
-        // them as a helper. Do not turn stationary helper units into seekers.
-        if hunter.attack_target.target().is_some()
-            || hunter
-                .locomotor
-                .as_ref()
-                .is_none_or(|l| l.active_kind() != LocomotorKind::Fly)
-        {
-            return false;
-        }
-        let origin = hunter.ares_super_weapon();
-        let source = origin.map_or(hunter.owner(), |origin| origin.owner);
-        let Some(house) = self.houses.get(&source) else {
-            return false;
-        };
-        let settings = origin
-            .and_then(|origin| rules.super_weapon(self.interner.resolve(origin.sw_type)))
-            .and_then(|sw| sw.hunter_seeker.as_ref());
-        let policy = origin
-            .and_then(|origin| rules.super_weapon_metadata(self.interner.resolve(origin.sw_type)))
-            .map(|metadata| metadata.targeting());
-        // Ares AcquireHunterSeekerTarget 10042E40..10043171: the AI may
-        // substitute its designated enemy for AffectsHouse. Human launches
-        // may prune the pool to nonpassive Houses unless RandomOnly plays.
-        let rules_policy = self.session.rule_policy();
-        let human = house.is_controlled_by_human(rules_policy);
-        let directed = rules_policy.uses_directed_hunter_seeker_targeting();
-        let designated_enemy = if !human && directed {
-            house.enemy_house()
+/// Fly Acquire_Hunter_Seeker_Target (Ares 0x1004D770), delegated to
+/// TechnoExt::AcquireHunterSeekerTarget 0x10042E40..0x10043171. Installed
+/// 3.0 also excludes zero HP, out-of-playfield, invulnerable/warped targets;
+/// older public Ares source lacks those gates.
+pub(crate) fn acquire_hunter_seeker_target(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> bool {
+    use crate::map::entities::EntityCategory;
+    use crate::rules::locomotor_type::LocomotorKind;
+    use crate::rules::superweapon_targeting::{HouseMask, TargetMask};
+    use crate::sim::combat::TargetKind;
+    let Some(hunter) = entities.get(id) else {
+        return false;
+    };
+    // Other locomotors' virtual method is a no-op, even when the SW uses
+    // them as a helper. Do not turn stationary helper units into seekers.
+    if hunter.attack_target.target().is_some()
+        || hunter
+            .locomotor
+            .as_ref()
+            .is_none_or(|l| l.active_kind() != LocomotorKind::Fly)
+    {
+        return false;
+    }
+    let origin = hunter.ares_super_weapon();
+    let source = origin.map_or(hunter.owner(), |origin| origin.owner);
+    let Some(house) = houses.get(&source) else {
+        return false;
+    };
+    let settings = origin
+        .and_then(|origin| rules.super_weapon(interner.resolve(origin.sw_type)))
+        .and_then(|sw| sw.hunter_seeker.as_ref());
+    let policy = origin
+        .and_then(|origin| rules.super_weapon_metadata(interner.resolve(origin.sw_type)))
+        .map(|metadata| metadata.targeting());
+    // Ares AcquireHunterSeekerTarget 10042E40..10043171: the AI may
+    // substitute its designated enemy for AffectsHouse. Human launches
+    // may prune the pool to nonpassive Houses unless RandomOnly plays.
+    let rules_policy = session.rule_policy();
+    let human = house.is_controlled_by_human(rules_policy);
+    let directed = rules_policy.uses_directed_hunter_seeker_targeting();
+    let designated_enemy = if !human && directed {
+        house.enemy_house()
+    } else {
+        None
+    };
+    let prefer_players = human && directed && settings.is_none_or(|s| !s.random_only);
+    let mut preferred = false;
+    let mut candidates = Vec::new();
+    // EntityStore preserves TechnoClass::Array's construction order.
+    for candidate in entities.values() {
+        if if let Some(enemy) = designated_enemy {
+            candidate.owner() != enemy
         } else {
-            None
+            !policy
+                .map_or(HouseMask::ENEMIES, |p| p.affects_house())
+                .intersects(ares_house_relation(
+                    interner,
+                    alliances,
+                    source,
+                    candidate.owner(),
+                ))
+        } {
+            continue;
+        }
+        if candidate.health.current() <= 0
+            || candidate.lifecycle.in_limbo()
+            || !candidate.is_object_alive()
+            || !candidate.in_playfield()
+            || candidate.is_warped_out() // Ares 3.0 10043030..1004303A, vt+1D4
+            || crate::sim::superweapon::invulnerability::is_invulnerable(
+                candidate.invulnerability.as_ref(),
+                session.binary_frame(),
+            )
+        {
+            continue;
+        }
+        let Some(ty) = interner.object_type(candidate.type_ref(), rules) else {
+            continue;
         };
-        let prefer_players = human && directed && settings.is_none_or(|s| !s.random_only);
-        let mut preferred = false;
-        let mut candidates = Vec::new();
-        // EntityStore preserves TechnoClass::Array's construction order.
-        for candidate in self.substrate.entities.values() {
-            if if let Some(enemy) = designated_enemy {
-                candidate.owner() != enemy
-            } else {
-                !policy
-                    .map_or(HouseMask::ENEMIES, |p| p.affects_house())
-                    .intersects(ares_house_relation(
-                        &self.interner,
-                        &self.house_alliances,
-                        source,
-                        candidate.owner(),
-                    ))
-            } {
-                continue;
-            }
-            if candidate.health.current() <= 0
-                || candidate.lifecycle.in_limbo()
-                || !candidate.is_object_alive()
-                || !candidate.in_playfield()
-                || candidate.is_warped_out() // Ares 3.0 10043030..1004303A, vt+1D4
-                || crate::sim::superweapon::invulnerability::is_invulnerable(
-                    candidate.invulnerability.as_ref(),
-                    self.session.binary_frame(),
-                )
-            {
-                continue;
-            }
-            let Some(ty) = self.interner.object_type(candidate.type_ref(), rules) else {
-                continue;
-            };
-            if ty.invisible
-                || !ty.legal_target
-                || ty.hunter_seeker_ignored()
-                || (self.session.harvester_immune()
-                    && candidate.category() == EntityCategory::Unit
-                    && ty.harvester)
-                // VERA: No Harvester Auto-Attack spares its harvesters here
-                // too (`docs/no-harvester-auto-attack.md`).
-                || self
-                    .session
-                    .no_harvester_auto_attack_spares(candidate.category(), ty)
-            {
-                continue;
-            }
-            if let Some(policy) = policy {
-                let mask = policy.affects_target();
-                if mask.intersects(TargetMask::ALL_CELLS) {
-                    let water = self
-                        .resolved_terrain
-                        .as_ref()
-                        .and_then(|terrain| {
-                            terrain.cell(candidate.position.rx(), candidate.position.ry())
-                        })
-                        .is_some_and(|cell| {
-                            cell.land_type
-                                == crate::rules::terrain_rules::LandType::Water.as_index()
-                        });
-                    if !mask.intersects(if water {
-                        TargetMask::WATER
-                    } else {
-                        TargetMask::LAND
-                    }) {
-                        continue;
-                    }
-                }
-                let category = match candidate.category() {
-                    EntityCategory::Infantry => TargetMask::INFANTRY,
-                    EntityCategory::Structure => TargetMask::BUILDING,
-                    EntityCategory::Unit | EntityCategory::Aircraft => TargetMask::UNIT,
-                };
-                if mask.intersects(TargetMask::ALL_CONTENTS) && !mask.intersects(category) {
+        if ty.invisible
+            || !ty.legal_target
+            || ty.hunter_seeker_ignored()
+            || (session.harvester_immune()
+                && candidate.category() == EntityCategory::Unit
+                && ty.harvester)
+            // VERA: No Harvester Auto-Attack spares its harvesters here
+            // too (`docs/no-harvester-auto-attack.md`).
+            || session
+                .no_harvester_auto_attack_spares(candidate.category(), ty)
+        {
+            continue;
+        }
+        if let Some(policy) = policy {
+            let mask = policy.affects_target();
+            if mask.intersects(TargetMask::ALL_CELLS) {
+                let water = resolved_terrain
+                    .and_then(|terrain| {
+                        terrain.cell(candidate.position.rx(), candidate.position.ry())
+                    })
+                    .is_some_and(|cell| {
+                        cell.land_type == crate::rules::terrain_rules::LandType::Water.as_index()
+                    });
+                if !mask.intersects(if water {
+                    TargetMask::WATER
+                } else {
+                    TargetMask::LAND
+                }) {
                     continue;
                 }
             }
-            let player = prefer_players
-                && self
-                    .houses
-                    .get(&candidate.owner())
-                    .is_some_and(|h| !h.multiplay_passive());
-            if player && !preferred {
-                candidates.clear();
-                preferred = true;
-            }
-            if player || !preferred {
-                candidates.push(candidate.stable_id());
+            let category = match candidate.category() {
+                EntityCategory::Infantry => TargetMask::INFANTRY,
+                EntityCategory::Structure => TargetMask::BUILDING,
+                EntityCategory::Unit | EntityCategory::Aircraft => TargetMask::UNIT,
+            };
+            if mask.intersects(TargetMask::ALL_CONTENTS) && !mask.intersects(category) {
+                continue;
             }
         }
-        if candidates.is_empty() {
-            return false;
+        let player = prefer_players
+            && houses
+                .get(&candidate.owner())
+                .is_some_and(|h| !h.multiplay_passive());
+        if player && !preferred {
+            candidates.clear();
+            preferred = true;
         }
-        // One inclusive Scenario RandomRanged (65C7E0); a one-element pool
-        // returns at min == max (je 65C889) without drawing.
-        let picked = self
-            .scenario_rng
-            .next_range_i32_inclusive(0, candidates.len() as i32 - 1);
-        self.assign_target_represented(
-            id,
-            Some(TargetKind::Entity(candidates[picked as usize])),
-            rules,
-            effects,
-        )
-        .expect("live Fly target setter");
-        true
+        if player || !preferred {
+            candidates.push(candidate.stable_id());
+        }
     }
+    if candidates.is_empty() {
+        return false;
+    }
+    // One inclusive Scenario RandomRanged (65C7E0); a one-element pool
+    // returns at min == max (je 65C889) without drawing.
+    let picked = rng.next_range_i32_inclusive(0, candidates.len() as i32 - 1);
+    leave_target_represented(
+        entities,
+        call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        resolved_terrain,
+        overlays,
+        id,
+        Some(TargetKind::Entity(candidates[picked as usize])),
+        rules,
+        false,
+    )
+    .expect("live Fly target setter");
+    true
 }
 
 /// What the Ares Horizontal_Step hook (1004DC30, hook 0x4CF3D0) leaves the

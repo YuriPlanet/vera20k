@@ -10,6 +10,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
 use crate::sim::movement::FacingClass;
+use crate::sim::movement::foot_approach::approach_unit_head;
 use crate::sim::movement::foot_approach::balloon_hover_approach;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::track_path::balloon_hover_keeps_nav_com;
@@ -176,15 +177,22 @@ fn balloon_approach_arm_matches_the_original() {
                 .unwrap()
                 .iter()
                 .any(|call| *call == serde_json::json!(["assign_destination", true, 1]));
-            assert_eq!(
-                sim.approach_unit_head(
-                    ACTOR,
-                    &rules,
-                    &mut crate::sim::world::FrameEffects::default(),
-                ),
-                assigned,
-                "{input}"
+            let headed = approach_unit_head(
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                ACTOR,
+                &rules,
             );
+            sim.apply_call_follow_ups_for_test(&rules);
+            assert_eq!(headed, assigned, "{input}");
             if assigned {
                 let actor = sim.substrate.entities.get(ACTOR).unwrap();
                 assert_eq!(actor.navigation.nav_com(), answer, "{input}");

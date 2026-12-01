@@ -20,6 +20,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::limpet::wrap_drone_stage;
 use crate::sim::movement::assign_null_destination;
+use crate::sim::movement::complete_pending_order;
 use crate::sim::movement::foot_idle_scatter;
 use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
@@ -383,7 +384,21 @@ impl Simulation {
                 .process_ground_locomotor_one(stable_id, rules, overlay_registry, &mut ctx.effects)
                 .map(LocomotorProcess::from_ground),
             LocomotorKind::Hover => {
-                self.complete_pending_order(stable_id, rules, &mut ctx.effects);
+                complete_pending_order(
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    stable_id,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, &mut ctx.effects);
                 self.process_hover_locomotor(stable_id, rules, overlay_registry, &mut ctx.effects)
                     .map(|hover| LocomotorProcess {
                         admitted: true,
@@ -400,7 +415,21 @@ impl Simulation {
                 Ok(self.process_rocket_locomotor(stable_id, rules, &mut ctx.effects))
             }
             LocomotorKind::Tunnel => {
-                self.complete_pending_order(stable_id, rules, &mut ctx.effects);
+                complete_pending_order(
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    stable_id,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, &mut ctx.effects);
                 let tunnel = self.process_tunnel_locomotor(
                     stable_id,
                     rules,
@@ -432,7 +461,21 @@ impl Simulation {
             return Ok(LocomotorProcess::admitted());
         }
         let mut process = LocomotorProcess::admitted();
-        self.complete_pending_order(stable_id, rules, effects);
+        complete_pending_order(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            stable_id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         let jumpjet = self
             .substrate
             .entities
@@ -514,7 +557,21 @@ impl Simulation {
                 ..LocomotorProcess::default()
             });
         }
-        self.complete_pending_order(stable_id, rules, &mut ctx.effects);
+        complete_pending_order(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            stable_id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, &mut ctx.effects);
         let sim = self;
         let mut process = LocomotorProcess::admitted();
         let teleport_armed = sim
@@ -637,7 +694,7 @@ impl Simulation {
         }
         // Teleport Process's warp step (`0x007192F0`), after the relocation.
         // Its `vt+0x480(NULL, 1)` is the owner's class setter
-        // (`Simulation::assign_null_destination`), which reaches the
+        // (`crate::sim::movement::track_path::assign_null_destination`), which reaches the
         // Teleport's own Stop_Moving through Foot's null arm.
         if teleport_reached {
             // 0x007197B4: vt+0x480(NULL, 1) before Stop_Moving.
@@ -879,7 +936,21 @@ impl Simulation {
             );
             return Ok(GroundLocomotorOutcome::default());
         }
-        self.complete_pending_order(stable_id, rules, effects);
+        complete_pending_order(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            stable_id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         // Walk75AC80..75AC93 keeps the walking controller installed for its
         // whole Process, including arrival and new-destination callbacks.
         // One post-order read answers the two guards the corridor would

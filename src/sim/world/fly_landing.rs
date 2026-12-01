@@ -12,6 +12,7 @@ use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
+use crate::sim::hunter_seeker::acquire_hunter_seeker_target;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::movement::ground_pose::set_object_height;
@@ -89,7 +90,7 @@ impl Simulation {
     /// Ares 3.0 FlyLocomotionClass_UpdateLanding 1004D8A0 (hook 0x4CE85A)
     /// replaces a `HunterSeeker=` type's landing (to 0x4CE852): it never
     /// lands. Without a Target (+0x2B4) it asks Acquire_Hunter_Seeker_Target
-    /// (Fly vt+0x94, [`Self::acquire_hunter_seeker_target`]); when that
+    /// (Fly vt+0x94, [`crate::sim::hunter_seeker::acquire_hunter_seeker_target`]); when that
     /// finds one, the Fly stops landing (+0x51) and takes the type's flight
     /// level (vt+0xBC into +0x38), the hunter sends NotifyUnlink to its first
     /// contact (vt+0x274(3)), queues Attack (vt+0x1E8(1, 0)) and commences
@@ -110,7 +111,22 @@ impl Simulation {
         if has_target(self) {
             return;
         }
-        self.acquire_hunter_seeker_target(id, rules, frame_effects);
+        acquire_hunter_seeker_target(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &mut self.scenario_rng,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
         if !has_target(self) {
             return;
         }
@@ -548,7 +564,7 @@ fn clear_landed_fly_destination(
 
 /// The class setter's `vt+0x480(NULL, 1)` after a landing (`0x004CEF88`)
 /// or on reaching the ground layer (`0x004CD2A0`'s layer arm), through
-/// [`Simulation::assign_null_destination`]: the caller's last act, left
+/// [`crate::sim::movement::track_path::assign_null_destination`]: the caller's last act, left
 /// for its world caller ([`super::CallFollowUp::NullDestination`]).
 fn clear_fly_foot_destination(call_follow_ups: &mut CallFollowUps, id: u64) {
     call_follow_ups.null_destination(id);

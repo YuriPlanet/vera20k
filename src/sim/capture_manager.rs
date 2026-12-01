@@ -87,6 +87,7 @@ use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::anim_class::destroy_anim;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::anim_class::{AnimId, AnimWorldCoord};
+use crate::sim::building_entry::foot_enter_bio_reactor;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
@@ -2413,8 +2414,24 @@ impl Simulation {
         // `0x0047261F..0x0047262E` -> `0x004725E5`: 3 "Put in Bio Reactor"
         // keeps the seek's orders when it found one (a building's vt+0x340
         // is the `0x00459E00` stub, false); otherwise the unit hunts.
-        if choice == 3 && unit_is_foot && self.foot_enter_bio_reactor(unit_id, rules, frame_effects)
-        {
+        let entered = choice == 3
+            && unit_is_foot
+            && foot_enter_bio_reactor(
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.ares_tunnels,
+                unit_id,
+                rules,
+            );
+        self.apply_call_follow_ups(rules, frame_effects);
+        if entered {
             return;
         }
         let now = self.session.binary_frame();

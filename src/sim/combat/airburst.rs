@@ -3,11 +3,16 @@
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::projectile::{ProjectileDetonation, ProjectilePayload, ProjectileTarget};
+use crate::sim::rng::SimRng;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 
 /// The shared tail calls this after damage/debris, using live Bullet fields.
@@ -300,8 +305,23 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
         };
         if target != ProjectileTarget::None {
             spawn_ares_child(
-                world, rules, weapon, child, warhead, firer, target, location,
+                &mut world.substrate,
+                &mut world.interner,
+                &world.terrain_objects,
+                &mut world.scenario_rng,
+                &mut world.native_unique_ids,
+                world.resolved_terrain.as_ref(),
+                &world.shared_cell_dummy,
+                rules,
+                weapon,
+                child,
+                warhead,
+                firer,
+                target,
+                location,
             );
+            // The child's Fire, before the next child's draws.
+            world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
         }
     }
 }
@@ -312,7 +332,13 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
     expect(dead_code, reason = "Phobos owns Airburst=")
 )]
 fn spawn_ares_child(
-    world: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
     rules: &RuleSet,
     weapon: &crate::rules::weapon_type::WeaponType,
     child: &crate::rules::projectile_type::ProjectileType,
@@ -321,12 +347,12 @@ fn spawn_ares_child(
     target: ProjectileTarget,
     location: crate::sim::projectile::ProjectileCoord,
 ) {
-    let native_unique_id = next_native_runtime_id(&mut world.native_unique_ids);
-    let bullet_id = world.substrate.allocate_stable_id();
+    let native_unique_id = next_native_runtime_id(&mut *native_unique_ids_slot);
+    let bullet_id = substrate.allocate_stable_id();
     let payload = ProjectilePayload::new(
         weapon.damage,
-        world.interner.intern(&warhead.id),
-        Some(world.interner.intern(&child.id)),
+        interner.intern(&warhead.id),
+        Some(interner.intern(&child.id)),
         weapon.bright,
     );
     // CreateBullet sets Range to the weapon's ProjectileRange, which only a
@@ -338,16 +364,14 @@ fn spawn_ares_child(
         payload
     };
     // 1001A6B0: one Scenario draw after the constructor.
-    let velocity = crate::sim::projectile::launch::ares_airburst_launch_velocity(
-        weapon.speed,
-        &mut world.scenario_rng,
-    );
+    let velocity =
+        crate::sim::projectile::launch::ares_airburst_launch_velocity(weapon.speed, &mut *rng);
     if let Some(bullet) = super::FiredBullet::launched(
-        &world.substrate.entities,
-        &world.interner,
-        &world.terrain_objects,
-        world.resolved_terrain.as_ref(),
-        &world.shared_cell_dummy,
+        &substrate.entities,
+        &*interner,
+        terrain_objects,
+        terrain,
+        shared_cell_dummy,
         rules,
         native_unique_id,
         firer,
@@ -357,7 +381,12 @@ fn spawn_ares_child(
         location,
         velocity,
     ) {
-        super::admit_fired_bullet(world, rules, weapon, bullet_id, bullet);
+        // Fire is this child's last act: left for the world caller
+        // ([`crate::sim::world::CallFollowUp::AdmitBullet`]), which makes it
+        // right after this returns.
+        substrate
+            .call_follow_ups
+            .admit_bullet(interner, weapon, bullet_id, bullet);
     }
 }
 

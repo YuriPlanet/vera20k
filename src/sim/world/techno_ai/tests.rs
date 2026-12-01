@@ -2029,7 +2029,23 @@ fn a_computer_object_drops_an_allied_target() {
         .unwrap()
         .berserk
         .set_active_for_test(true);
-    allied_target_drop_step(&mut sim, 1, &rules);
+    allied_target_drop_step(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        1,
+        &rules,
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
     assert!(held(&sim), "a berserk object keeps it");
 
     sim.substrate
@@ -2038,7 +2054,23 @@ fn a_computer_object_drops_an_allied_target() {
         .unwrap()
         .berserk
         .set_active_for_test(false);
-    allied_target_drop_step(&mut sim, 1, &rules);
+    allied_target_drop_step(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        1,
+        &rules,
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
     assert!(!held(&sim), "a computer house drops it");
 
     aim(&mut sim);
@@ -2046,7 +2078,23 @@ fn a_computer_object_drops_an_allied_target() {
         .get_mut(&soviet)
         .unwrap()
         .set_is_human_for_test(true);
-    allied_target_drop_step(&mut sim, 1, &rules);
+    allied_target_drop_step(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        1,
+        &rules,
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
     assert!(held(&sim), "a human house keeps it");
 }
 
@@ -2097,7 +2145,23 @@ fn ares_computer_healer_keeps_allies_and_drops_enemies() {
             .unwrap()
             .attack_target
             .set_for_test(Some(TargetKind::Entity(2)));
-        allied_target_drop_step(&mut sim, 1, &rules);
+        allied_target_drop_step(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            1,
+            &rules,
+        );
+        sim.apply_call_follow_ups_for_test(&rules);
         assert_eq!(
             target_of(&sim.substrate.entities, 1).is_some(),
             kept,
@@ -2212,7 +2276,23 @@ fn common_ai_target_drops_run_the_infantry_class_effects() {
             .set_directions_for_test(vec![0, 1, 2]);
         actor.navigation.path_replay_mut().set_cursor_for_test(0);
         if allied {
-            allied_target_drop_step(&mut sim, 1, &rules);
+            allied_target_drop_step(
+                sim.playfield_bounds(),
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                1,
+                &rules,
+            );
+            sim.apply_call_follow_ups_for_test(&rules);
         } else {
             // The supplied target is still in limbo, hence ILLEGAL on
             // the no-range query, as the native pointer gate requires.
@@ -2253,7 +2333,25 @@ fn common_ai_target_drops_run_the_infantry_class_effects() {
                 crate::sim::combat::fire_error::FireError::Illegal
                     | crate::sim::combat::fire_error::FireError::Cant
             ));
-            illegal_target_drop_step(&mut sim, 1, &rules);
+            illegal_target_drop_step(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                1,
+                &rules,
+            );
+            sim.apply_call_follow_ups_for_test(&rules);
         }
         let actor = sim.substrate.entities.get(1).unwrap();
         assert!(actor.attack_target.target().is_none());
@@ -2772,11 +2870,20 @@ fn an_aircraft_drops_a_target_in_the_air() {
         let kept = |altitude: i32| {
             let mut sim = pair(altitude);
             let dropped = drop_airborne_target_step(
-                &mut sim,
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
                 1,
                 RuleSet::empty_for_test(),
-                &mut FrameEffects::empty(),
             );
+            sim.apply_call_follow_ups_for_test(RuleSet::empty_for_test());
             assert_eq!(dropped, target_of(&sim.substrate.entities, 1).is_none());
             !dropped
         };
@@ -2834,11 +2941,21 @@ fn an_aircraft_asks_its_own_house_before_dropping_a_cloaked_target() {
             [other.to_ascii_uppercase()].into(),
         )]);
         drop_unsensed_cloaked_target_step(
-            &mut sim,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
             1,
             RuleSet::empty_for_test(),
-            &mut FrameEffects::empty(),
         );
+        sim.apply_call_follow_ups_for_test(RuleSet::empty_for_test());
         target_of(&sim.substrate.entities, 1).is_some()
     };
     assert!(kept("Americans", "Russians"));

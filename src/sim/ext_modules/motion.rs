@@ -111,6 +111,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ExtModules;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::assign_null_destination;
+use crate::sim::movement::complete_pending_order;
 use crate::sim::movement::foot_current_coordinate;
 use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
@@ -268,7 +269,21 @@ impl Simulation {
             None => (0, None),
         };
         // Every Process entry completes a deferred destination setter first.
-        self.complete_pending_order(id, rules, effects);
+        complete_pending_order(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         if pushing {
             let Some(delta) = self.ext_modules.motions.next_push_step(id) else {
                 return Ok(None);

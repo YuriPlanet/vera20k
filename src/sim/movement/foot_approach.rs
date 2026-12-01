@@ -27,6 +27,7 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
+use crate::sim::mission::authority::leave_destination_represented;
 use crate::sim::movement::bump_crush::{CrushTarget, object_is_crushable_by};
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::foot_mark::foot_mark_put;
@@ -49,6 +50,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
@@ -314,7 +316,7 @@ pub(crate) fn unit_approach_head(
 
 /// Unit 0x7414E0's BalloonHover arm (0x741599..0x741600), as the Foot
 /// missions call Approach (vt+0x53C) with no-move 0
-/// ([`Self::approach_unit_head`]). A `BalloonHover=` type (+0xD6A) whose GetWeapon(SelectWeapon(Target))
+/// ([`approach_unit_head`]). A `BalloonHover=` type (+0xD6A) whose GetWeapon(SelectWeapon(Target))
 /// (vt+0x2E4, vt+0x3F8) has a `Vertical=` (+0x2C0) `Projectile=` (+0xA0)
 /// takes its Target as its destination (vt+0x480 with 1) and returns.
 /// Any other weapon, or none, goes on to the next arm (0x741603). This
@@ -396,7 +398,7 @@ impl Simulation {
     /// Mission_Hunt (`0x004D54E3`, `0x004D54D2`), Mission_AreaGuard
     /// (`0x004D6F32`), Mission_Rescue (`0x004DDFEB`) and TechnoClass::AI's
     /// reach block (`0x006FAB74`) call it: a Unit's head
-    /// ([`Self::approach_unit_head`]) or an infantryman's deploy arm
+    /// ([`approach_unit_head`]) or an infantryman's deploy arm
     /// ([`Self::approach_infantry_deploy_arm`]) for a deploy action, then the
     /// Foot body ([`Self::approach_foot_target`]; Unit `0x00741689`, Infantry
     /// `0x0052236E`) for a mover [`Self::owns_foot_approach`] represents.
@@ -415,7 +417,22 @@ impl Simulation {
         if super::approach_oracle_seam::take_approach_return().is_some() {
             return;
         }
-        if self.approach_unit_head(id, rules, frame_effects) {
+        let headed = approach_unit_head(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
+        if headed {
             return;
         }
         // 0x0052234C..0x0052236A: an infantryman with a Target in a deploy
@@ -454,35 +471,59 @@ impl Simulation {
             self.approach_infantry_deploy_arm(id, rules, frame_effects);
         }
     }
+}
 
-    /// The head of Approach ([`Self::approach_target`]) for a Unit
-    /// ([`Self::unit_approach_head`]): the destination the head answers is set
-    /// (vt+0x480 with 1). Answers whether the head took the call.
-    pub(crate) fn approach_unit_head(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some(destination) = unit_approach_head(
-            &self.substrate.entities,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            id,
-            rules,
-        ) else {
-            return false;
-        };
-        let _ = self.assign_destination_represented(id, Some(destination), rules, frame_effects);
-        true
-    }
+/// The head of Approach ([`Simulation::approach_target`]) for a Unit
+/// ([`unit_approach_head`]): the destination the head answers is set
+/// (vt+0x480 with 1). Answers whether the head took the call.
+pub(crate) fn approach_unit_head(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(destination) = unit_approach_head(
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
+        id,
+        rules,
+    ) else {
+        return false;
+    };
+    let _ = leave_destination_represented(
+        entities,
+        call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
+        id,
+        Some(destination),
+        rules,
+    );
+    true
+}
 
+impl Simulation {
     /// The deploy arm of `InfantryClass::Approach_Target @ 0x00522340`
     /// (`0x00522378..0x005224C6`). Retail reaches it only for an infantryman
     /// with a Target in a deploy action (Doing 27..30); Phobos

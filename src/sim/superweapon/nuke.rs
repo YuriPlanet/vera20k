@@ -77,6 +77,7 @@ use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::launch_nuke_payload_at_cell;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// The rest of a `NUKE` warhead's impact in `BulletClass::AI`
@@ -378,7 +379,34 @@ pub(super) fn launch(
         .is_some_and(|instance| instance.is_active && instance.one_time);
     let strike = if one_time {
         // 6CDA72..6CDC85 drops NukePayload at the target, bypassing the silo.
-        sim.launch_nuke_payload_at_cell(rules, (cell.0 as i16, cell.1 as i16), None, Some(owner))
+        let strike = launch_nuke_payload_at_cell(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            rules,
+            (cell.0 as i16, cell.1 as i16),
+            None,
+            Some(owner),
+        );
+        // The payload's Fire, before the strike's sounds.
+        sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
+        strike
     } else {
         launch_from_silo(
             &mut sim.substrate,

@@ -36,7 +36,9 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::actions::canonical_team_cell;
 use crate::sim::team_script_vm::actions::team_air_transports;
+use crate::sim::team_script_vm::orders::team_member_assign_target;
 use crate::sim::team_script_vm::orders::team_member_queue_mission;
+use crate::sim::team_script_vm::orders::team_member_set_destination;
 use crate::sim::team_script_vm::team_ai::team_target_coord;
 use crate::sim::tiberium::resource_type_for_tiberium_slot;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -890,9 +892,39 @@ impl Simulation {
             MissionType::ParadropApproach,
             rules,
         );
-        self.team_member_set_destination(plane, None, rules, effects);
+        team_member_set_destination(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            plane,
+            None,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         let canonical_target = canonical_team_cell(self.resolved_terrain.as_ref(), target);
-        self.team_member_assign_target(plane, canonical_target, rules, effects);
+        team_member_assign_target(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            plane,
+            canonical_target,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         //65DC9B..65DCC6 builds CoordStruct from the literal signed start
         //cell center with Z0 (not Cell's ground GetCoords), inside A8E7AC.
         let coord = DriveCoord {
@@ -1485,7 +1517,22 @@ impl Simulation {
             rules,
             registry,
         );
-        self.team_member_set_destination(member, Some(target), rules, effects);
+        team_member_set_destination(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            member,
+            Some(target),
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         if let Some(entity) = self.substrate.entities.get_mut(member) {
             entity
                 .foot_speed

@@ -6,6 +6,7 @@ use crate::rules::rule_policy::RulePolicy;
 use crate::rules::superweapon_type::SuperWeaponKind;
 use crate::sim::combat::TargetKind;
 use crate::sim::house_state::HouseState;
+use crate::sim::hunter_seeker::acquire_hunter_seeker_target;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::world::intern_rule_type_ids;
 
@@ -242,7 +243,23 @@ fn hunter_seeker_acquisition_filters_ignored_types_and_does_not_redraw_held_targ
         beam,
     ));
     landed.set_warped_out(false); // Teleport state 2 cleared +270 under the head.
-    assert!(sim.acquire_hunter_seeker_target(hunter, &rules, &mut FrameEffects::default()));
+    let acquired = acquire_hunter_seeker_target(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        hunter,
+        &rules,
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
+    assert!(acquired);
     assert_eq!(
         sim.substrate
             .entities
@@ -253,7 +270,23 @@ fn hunter_seeker_acquisition_filters_ignored_types_and_does_not_redraw_held_targ
         Some(TargetKind::Entity(target))
     );
     let rng = sim.scenario_rng.logical_state();
-    assert!(!sim.acquire_hunter_seeker_target(hunter, &rules, &mut FrameEffects::default()));
+    let acquired = acquire_hunter_seeker_target(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        hunter,
+        &rules,
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
+    assert!(!acquired);
     assert_eq!(sim.scenario_rng.logical_state(), rng);
 }
 
@@ -295,11 +328,23 @@ fn computer_hunter_seeker_designated_enemy_rule_controls_the_candidate_pool() {
         let target = sim
             .spawn_object("TARGET", "Other", 16, 16, 0, &rules)
             .unwrap();
-        assert_eq!(
-            sim.acquire_hunter_seeker_target(hunter, &rules, &mut FrameEffects::default()),
-            acquires,
-            "{mode:?}"
+        let acquired = acquire_hunter_seeker_target(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            hunter,
+            &rules,
         );
+        sim.apply_call_follow_ups_for_test(&rules);
+        assert_eq!(acquired, acquires, "{mode:?}");
         assert_eq!(
             sim.substrate
                 .entities

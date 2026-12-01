@@ -237,8 +237,8 @@ pub(super) fn mission_patrol(
                         .unwrap()
                         .set_archive_target(Some(archive));
                 }
-                destination(sim, id, None, rules, ctx);
-                target(sim, id, Some(candidate), rules, ctx);
+                let _ = sim.assign_destination_represented(id, None, rules, &mut ctx.effects);
+                let _ = sim.assign_target_represented(id, Some(candidate), rules, &mut ctx.effects);
                 set_state(&mut sim.substrate.entities, id, 1);
             } else {
                 let actor = sim.substrate.entities.get(id).unwrap();
@@ -280,7 +280,7 @@ pub(super) fn mission_patrol(
                     object,
                     rules,
                 ) {
-                    target(sim, id, None, rules, ctx);
+                    let _ = sim.assign_target_represented(id, None, rules, &mut ctx.effects);
                 } else if qualifies(
                     sim.playfield_bounds(),
                     &sim.substrate.occupancy,
@@ -316,7 +316,12 @@ pub(super) fn mission_patrol(
                         .is_none()
                     {
                         let archive = sim.substrate.entities.get(id).unwrap().archive_target();
-                        destination(sim, id, archive.map(NavTargetRef::from), rules, ctx);
+                        let _ = sim.assign_destination_represented(
+                            id,
+                            archive.map(NavTargetRef::from),
+                            rules,
+                            &mut ctx.effects,
+                        );
                         let actor = sim.substrate.entities.get_mut(id).unwrap();
                         actor.set_archive_target(None);
                         actor.seldom.patrol_post.cell = None;
@@ -400,13 +405,14 @@ pub(super) fn mission_patrol(
                         rules,
                     )
                 {
-                    target(sim, id, Some(candidate), rules, ctx);
-                    destination(sim, id, None, rules, ctx);
+                    let _ =
+                        sim.assign_target_represented(id, Some(candidate), rules, &mut ctx.effects);
+                    let _ = sim.assign_destination_represented(id, None, rules, &mut ctx.effects);
                     return 1;
                 }
             }
             set_state(&mut sim.substrate.entities, id, 2);
-            target(sim, id, None, rules, ctx);
+            let _ = sim.assign_target_represented(id, None, rules, &mut ctx.effects);
             let Some(archive) = sim.substrate.entities.get(id).unwrap().archive_target() else {
                 set_state(&mut sim.substrate.entities, id, 0);
                 return idle(sim, id, rules, ctx);
@@ -477,7 +483,12 @@ pub(super) fn mission_patrol(
             } else {
                 cell_target(sim.resolved_terrain.as_ref(), post)
             };
-            destination(sim, id, Some(chosen.into()), rules, ctx);
+            let _ = sim.assign_destination_represented(
+                id,
+                Some(chosen.into()),
+                rules,
+                &mut ctx.effects,
+            );
             return 1;
         }
         2 => {
@@ -544,8 +555,8 @@ pub(super) fn mission_patrol(
                     rules,
                 )
             {
-                target(sim, id, Some(candidate), rules, ctx);
-                destination(sim, id, None, rules, ctx);
+                let _ = sim.assign_target_represented(id, Some(candidate), rules, &mut ctx.effects);
+                let _ = sim.assign_destination_represented(id, None, rules, &mut ctx.effects);
                 set_state(&mut sim.substrate.entities, id, 1);
             } else if sim
                 .substrate
@@ -556,12 +567,17 @@ pub(super) fn mission_patrol(
                 .nav_com()
                 .is_none()
             {
-                target(sim, id, None, rules, ctx);
+                let _ = sim.assign_target_represented(id, None, rules, &mut ctx.effects);
                 let Some(archive) = sim.substrate.entities.get(id).unwrap().archive_target() else {
                     set_state(&mut sim.substrate.entities, id, 0);
                     return idle(sim, id, rules, ctx);
                 };
-                destination(sim, id, Some(archive.into()), rules, ctx);
+                let _ = sim.assign_destination_represented(
+                    id,
+                    Some(archive.into()),
+                    rules,
+                    &mut ctx.effects,
+                );
                 let actor = sim.substrate.entities.get_mut(id).unwrap();
                 actor.set_archive_target(None);
                 actor.seldom.patrol_post.cell = None;
@@ -1023,26 +1039,6 @@ fn set_state(entities: &mut EntityStore, id: u64, state: u32) {
         .unwrap()
         .mission
         .set_handler_state(state);
-}
-
-fn target(
-    sim: &mut Simulation,
-    id: u64,
-    target: Option<TargetKind>,
-    rules: &RuleSet,
-    ctx: &mut ObjectAiCtx<'_>,
-) {
-    let _ = sim.assign_target_represented(id, target, rules, &mut ctx.effects);
-}
-
-fn destination(
-    sim: &mut Simulation,
-    id: u64,
-    target: Option<NavTargetRef>,
-    rules: &RuleSet,
-    ctx: &mut ObjectAiCtx<'_>,
-) {
-    let _ = sim.assign_destination_represented(id, target, rules, &mut ctx.effects);
 }
 
 fn idle(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut ObjectAiCtx<'_>) -> i32 {

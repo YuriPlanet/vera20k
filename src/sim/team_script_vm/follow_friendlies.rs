@@ -19,6 +19,8 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::motion_query::is_moving;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::actions::canonical_team_cell;
+use crate::sim::team_script_vm::orders::team_member_assign_target;
+use crate::sim::team_script_vm::orders::team_member_clear_target;
 use crate::sim::team_script_vm::orders::team_member_queue_mission;
 use crate::sim::team_script_vm::team_ai::team_calc_center;
 use crate::sim::team_script_vm::team_ai::team_target_coord;
@@ -184,7 +186,21 @@ impl Simulation {
                         .same_pointer(target.into(), self.resolved_terrain.as_ref())
                 })
             {
-                self.team_member_clear_target(id, rules);
+                team_member_clear_target(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    id,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             let Some(target) = self
                 .substrate
@@ -224,7 +240,22 @@ impl Simulation {
                     MissionType::Attack,
                     rules,
                 );
-                self.team_member_assign_target(id, target.into(), rules, frame_effects);
+                team_member_assign_target(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    id,
+                    target.into(),
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
             }
         }
         // Coordinate_Move6EBF25..6EBF45 may already have marked +80 on

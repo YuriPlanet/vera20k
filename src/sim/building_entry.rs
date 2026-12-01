@@ -75,6 +75,7 @@
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::combat::parasite::parasite_force_release;
@@ -82,18 +83,23 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::docking::bunker_link::can_auto_deploy_here;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::leave_destination_represented;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ground_pose::object_get_coords;
+use crate::sim::overlay_grid::OverlayGrid;
 #[cfg(all(test, tests_sim_a_b))]
 use crate::sim::radio::transmit;
 use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
 use crate::sim::reverse_engineering::ares_entered_grinder;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_absorbers;
 use crate::sim::world::house_bunkers;
 use crate::sim::world::house_grinders;
@@ -551,103 +557,113 @@ impl Simulation {
             passenger.seldom.building_entry.clear_absorber_seek();
         }
     }
+}
 
-    /// `FootClass::EnterBioReactor @ 0x004DFB70`. Each of the house's
-    /// absorbers (House+0xB0, [`Self::house_absorbers`]), from the last, is
-    /// asked CAN_LOAD (vt+0x278, `0x004DFBB9`); of those answering ROGER the
-    /// first strictly nearest is taken. With none the latch clears and the
-    /// answer is false. With one the latch sets and, unless the Foot's first
-    /// radio contact or its pending entry (`+0x500`) is that absorber
-    /// already, it queues Enter (vt+0x1E8(7, 0)) and takes the absorber as
-    /// its destination (vt+0x480(absorber, 1)); the answer is true.
-    pub(crate) fn foot_enter_bio_reactor(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some(owner) = self.substrate.entities.get(id).map(GameEntity::owner) else {
-            return false;
-        };
-        let absorbers = house_absorbers(
-            &self.substrate.entities,
-            &self.interner,
-            &self.houses,
-            owner,
-            rules,
-        );
-        let mut candidates = Vec::with_capacity(absorbers.len());
-        for &absorber in absorbers.iter().rev() {
-            let roger = crate::sim::radio::transmit_object_message(
-                &mut self.substrate,
-                &self.interner,
-                &self.house_alliances,
-                &self.houses,
-                &self.ares_tunnels,
-                &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                &mut self.lifecycle_test_events,
-                id,
-                absorber,
-                crate::sim::radio::RadioMessage::CanEnter,
-                crate::sim::radio::RadioPayload::default(),
-                rules,
-            ) == RadioResponse::Roger;
-            let distance = match (
-                self.substrate.entities.get(id),
-                self.substrate.entities.get(absorber),
-            ) {
-                (Some(foot), Some(building)) if roger => {
-                    // Distance's arithmetic between the two GetCoords (vt+0x48),
-                    // inlined without its building trim (`0x004DFBC4..0x004DFC30`).
-                    let terrain = self.resolved_terrain.as_ref();
-                    let from = object_get_coords(foot, terrain);
-                    let to = object_get_coords(building, terrain);
-                    object_distance([from.x, from.y, from.z], [to.x, to.y, to.z], None)
-                }
-                _ => i32::MAX,
-            };
-            candidates.push((absorber, roger, distance));
-        }
-        let Some(foot) = self.substrate.entities.get_mut(id) else {
-            return false;
-        };
-        let (best, reissue) = pick_bio_reactor(
-            candidates,
-            foot.seldom.radio_contacts.slot(0),
-            foot.pending_entry(),
-        );
-        foot.seldom.building_entry.should_enter_absorber = best.is_some();
-        let Some(best) = best else {
-            return false;
-        };
-        if !reissue {
-            return true;
-        }
-        let now = self.session.binary_frame();
-        let _ = mission_queue_exact(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.interner,
-            &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
+/// `FootClass::EnterBioReactor @ 0x004DFB70`. Each of the house's
+/// absorbers (House+0xB0, [`house_absorbers`]), from the last, is
+/// asked CAN_LOAD (vt+0x278, `0x004DFBB9`); of those answering ROGER the
+/// first strictly nearest is taken. With none the latch clears and the
+/// answer is false. With one the latch sets and, unless the Foot's first
+/// radio contact or its pending entry (`+0x500`) is that absorber
+/// already, it queues Enter (vt+0x1E8(7, 0)) and takes the absorber as
+/// its destination (vt+0x480(absorber, 1)); the answer is true.
+pub(crate) fn foot_enter_bio_reactor(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_tunnels: &AresTunnels,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(owner) = substrate.entities.get(id).map(GameEntity::owner) else {
+        return false;
+    };
+    let absorbers = house_absorbers(&substrate.entities, interner, houses, owner, rules);
+    let mut candidates = Vec::with_capacity(absorbers.len());
+    for &absorber in absorbers.iter().rev() {
+        let roger = crate::sim::radio::transmit_object_message(
+            &mut *substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            resolved_terrain,
+            session.binary_frame(),
+            &mut *lifecycle_test_events,
             id,
-            MissionId::from_known(MissionType::Enter),
-            0,
-            now,
-            &LiveReadyInputProvider { rules },
-        );
-        let _ = self.assign_destination_represented(
-            id,
-            Some(NavTargetRef::object(best)),
+            absorber,
+            crate::sim::radio::RadioMessage::CanEnter,
+            crate::sim::radio::RadioPayload::default(),
             rules,
-            effects,
-        );
-        true
+        ) == RadioResponse::Roger;
+        let distance = match (substrate.entities.get(id), substrate.entities.get(absorber)) {
+            (Some(foot), Some(building)) if roger => {
+                // Distance's arithmetic between the two GetCoords (vt+0x48),
+                // inlined without its building trim (`0x004DFBC4..0x004DFC30`).
+                let terrain = resolved_terrain;
+                let from = object_get_coords(foot, terrain);
+                let to = object_get_coords(building, terrain);
+                object_distance([from.x, from.y, from.z], [to.x, to.y, to.z], None)
+            }
+            _ => i32::MAX,
+        };
+        candidates.push((absorber, roger, distance));
     }
+    let Some(foot) = substrate.entities.get_mut(id) else {
+        return false;
+    };
+    let (best, reissue) = pick_bio_reactor(
+        candidates,
+        foot.seldom.radio_contacts.slot(0),
+        foot.pending_entry(),
+    );
+    foot.seldom.building_entry.should_enter_absorber = best.is_some();
+    let Some(best) = best else {
+        return false;
+    };
+    if !reissue {
+        return true;
+    }
+    let now = session.binary_frame();
+    let _ = mission_queue_exact(
+        &substrate.occupancy,
+        &mut substrate.entities,
+        interner,
+        houses,
+        resolved_terrain,
+        session.binary_frame(),
+        id,
+        MissionId::from_known(MissionType::Enter),
+        0,
+        now,
+        &LiveReadyInputProvider { rules },
+    );
+    let _ = leave_destination_represented(
+        &substrate.entities,
+        &mut substrate.call_follow_ups,
+        &substrate.voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        resolved_terrain,
+        overlays,
+        id,
+        Some(NavTargetRef::object(best)),
+        rules,
+    );
+    true
+}
 
+impl Simulation {
     /// `FootClass::EnterBattleBunker @ 0x004DFCB0`. The house's occupiable
     /// buildings (House+0xE0, [`Self::house_occupiables`]) are walked from
     /// the last ([`pick_nearest_admitted`]); a nearer one is asked
