@@ -18,6 +18,7 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::mega_mission::foot_assign_target_command;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::assign_null_destination;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::radio::RadioMessage;
 use crate::sim::world::FrameEffects;
@@ -123,7 +124,34 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) {
         let now = self.session.binary_frame();
-        self.assign_null_destination(id, rules, frame_effects);
+        assign_null_destination(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
         let _ = self.assign_target_represented(id, None, rules, frame_effects);
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.set_archive_target(None);

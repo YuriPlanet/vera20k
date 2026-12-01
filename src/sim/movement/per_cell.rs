@@ -16,9 +16,12 @@ use super::ground_pose::position_world_coord;
 use super::locomotor::MovementLayer;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::aircraft_may_leave_map;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_tunnel::ares_tunnel_type;
 use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -39,6 +42,8 @@ use crate::sim::movement::infantry_scatter::set_infantry_null_destination;
 use crate::sim::movement::locomotion::power::locomotor_power_off;
 use crate::sim::movement::scatter::scatter_cell_objects;
 use crate::sim::movement::track_host::track_survives;
+use crate::sim::movement::track_path::assign_null_destination;
+use crate::sim::movement::track_path::set_unit_null_destination;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -58,6 +63,7 @@ use crate::sim::world::CallFollowUps;
 use crate::sim::world::DamageNote;
 use crate::sim::world::DiscoveryFollowUps;
 use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::apply_wall_damage;
 use crate::sim::world::cell_overlay;
 use crate::sim::world::client_world;
@@ -65,6 +71,8 @@ use crate::sim::world::deselect_over_player_shroud;
 use crate::sim::world::each_represented_player_map;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::foot_can_enter;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_return_cell;
 use crate::sim::world::lifecycle::drop_as_bomb;
 use crate::sim::world::lifecycle::leave_techno_discovery;
@@ -1825,7 +1833,34 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<Option<bool>, FrameAdvanceError> {
-        self.assign_null_destination(id, rules, effects);
+        assign_null_destination(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
@@ -2025,7 +2060,34 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        self.assign_null_destination(id, rules, effects);
+        assign_null_destination(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
@@ -2264,7 +2326,35 @@ impl Simulation {
             id,
             rules,
         );
-        self.per_cell_range_stop(id, rules, registry, effects);
+        per_cell_range_stop(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            rules,
+            registry,
+        );
+        self.apply_call_follow_ups(rules, effects);
         self.dispatch_foot_cell_tag_events(
             id,
             crate::sim::world::UninitContext::new(rules).with_effects(effects),
@@ -2485,86 +2575,125 @@ fn discover_on_open_ground_after_cell_entry(
     }
 }
 
-impl Simulation {
-    /// The range stop (`0x004D882F..0x004D896E`): the class
-    /// `Set_Destination(NULL, 1)` (vt `+0x480`), then `+0x5E0 = -1`, which
-    /// runs even when the class refuses. See
-    /// tools/spatial_oracle/walk_percell_stop.{py,json,meta.json}.
-    ///
-    /// A Unit takes it from its locomotor's PerCell, a Jumpjet from its
-    /// descent; every infantryman takes Infantry `0x0051AA40`, a Rocketeer
-    /// touching down in range included.
-    fn per_cell_range_stop(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
+/// The range stop (`0x004D882F..0x004D896E`): the class
+/// `Set_Destination(NULL, 1)` (vt `+0x480`), then `+0x5E0 = -1`, which
+/// runs even when the class refuses. See
+/// tools/spatial_oracle/walk_percell_stop.{py,json,meta.json}.
+///
+/// A Unit takes it from its locomotor's PerCell, a Jumpjet from its
+/// descent; every infantryman takes Infantry `0x0051AA40`, a Rocketeer
+/// touching down in range included.
+fn per_cell_range_stop(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    let Some(category) = substrate.entities.get(id).map(|entity| entity.category()) else {
+        return;
+    };
+    if !foot_per_cell_range_stop(
+        &substrate.occupancy,
+        &substrate.entities,
+        &*interner,
+        terrain_objects,
+        alliances,
+        resolved_terrain.as_ref(),
+        overlays,
+        session.binary_frame(),
+        id,
+        rules,
+        registry,
     ) {
-        let Some(category) = self
-            .substrate
-            .entities
-            .get(id)
-            .map(|entity| entity.category())
-        else {
-            return;
-        };
-        if !foot_per_cell_range_stop(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            &self.house_alliances,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            self.session.binary_frame(),
-            id,
-            rules,
-            registry,
-        ) {
-            return;
+        return;
+    }
+    match category {
+        EntityCategory::Unit => {
+            set_unit_null_destination(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                session,
+                debug_tools,
+                rng,
+                fog,
+                alliances,
+                lifecycle_test_events,
+                sounds,
+                teams,
+                houses,
+                zone_grid,
+                path_grid_slot,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlays,
+                ares_firestorm,
+                ares_tunnels,
+                triggers,
+                id,
+                rules,
+            );
         }
-        match category {
-            EntityCategory::Unit => {
-                self.set_unit_null_destination(id, rules, effects);
-            }
-            EntityCategory::Infantry => {
-                // With no head and no destination left, the next Walk
-                // Process takes its idle tail.
-                set_infantry_null_destination(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &self.team_script_vm,
-                    &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.trigger_runtime,
-                    id,
-                    rules,
-                );
-                self.apply_call_follow_ups(rules, effects);
-            }
-            _ => {}
+        EntityCategory::Infantry => {
+            // With no head and no destination left, the next Walk
+            // Process takes its idle tail.
+            set_infantry_null_destination(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                &mut *substrate,
+                &mut *interner,
+                terrain_objects,
+                session,
+                debug_tools,
+                &mut *rng,
+                fog,
+                alliances,
+                &mut *lifecycle_test_events,
+                &mut *sounds,
+                teams,
+                houses,
+                zone_grid,
+                path_grid_slot,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlays,
+                ares_firestorm,
+                triggers,
+                id,
+                rules,
+            );
         }
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            // Keep the backing suffix/cursor/reference; this is one DWORD.
-            entity.navigation.path_replay_mut().clear_live_head();
-        }
+        _ => {}
+    }
+    if let Some(entity) = substrate.entities.get_mut(id) {
+        // Keep the backing suffix/cursor/reference; this is one DWORD.
+        entity.navigation.path_replay_mut().clear_live_head();
     }
 }
 

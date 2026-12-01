@@ -41,6 +41,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::{InternKey, InternedId, StringInterner};
 use crate::sim::mission::MissionType;
 use crate::sim::mission::retask::commit_stop_miner_guard;
+use crate::sim::movement::assign_null_destination;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::production;
@@ -859,7 +860,34 @@ impl Simulation {
                 // TarCom skips the Stop (`0x004D9672`). Building455D50 clears
                 // an eligible rally ArchiveTarget without touching Foot NavCom;
                 // its native matrix is factory_destination.json.
-                self.assign_null_destination(*entity_id, rules, frame_effects);
+                assign_null_destination(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.ares_tunnels,
+                    &self.trigger_runtime,
+                    *entity_id,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
                 // Event Stop4C75F8 invokes virtual+3C8 AFTER its null
                 // destination4C75ED, including the Infantry class effects.
                 let _ = self.assign_target_represented(*entity_id, None, rules, frame_effects);
@@ -890,7 +918,34 @@ impl Simulation {
                     .and_then(|entity| self.object_type(entity.type_ref(), rules))
                     .is_some_and(|object| object.balloon_hover);
                 if balloon {
-                    self.assign_null_destination(*entity_id, rules, frame_effects);
+                    assign_null_destination(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &self.team_script_vm,
+                        &self.houses,
+                        self.zone_grid.as_ref(),
+                        &self.path_grid,
+                        &self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        self.overlay_grid.as_ref(),
+                        &self.ares_firestorm,
+                        &self.ares_tunnels,
+                        &self.trigger_runtime,
+                        *entity_id,
+                        rules,
+                    );
+                    self.apply_call_follow_ups(rules, frame_effects);
                     let _ = self.assign_target_represented(*entity_id, None, rules, frame_effects);
                 }
                 // `0x004C762A..0x004C7634`: a spawner's manager drops its

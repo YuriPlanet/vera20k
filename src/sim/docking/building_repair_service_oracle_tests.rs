@@ -22,6 +22,7 @@ use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::estimated_health::EstimatedHealth;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
+use crate::sim::movement::set_unit_null_destination;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::radio::{self, RadioMessage, RadioPayload};
 use crate::sim::rng::SimRng;
@@ -675,10 +676,32 @@ fn native_pending_entry_and_radio_lifecycle_use_shared_command_owners() {
         scene.compare(&row["before"], name);
         match entry {
             "unit_null" => {
-                scene.sim.set_unit_null_destination(
+                set_unit_null_destination(
+                    scene.sim.playfield_bounds(),
+                    scene.sim.playfield_size_height(),
+                    scene.sim.object_placement_scope_depth(),
+                    &mut scene.sim.substrate,
+                    &mut scene.sim.interner,
+                    &scene.sim.terrain_objects,
+                    &scene.sim.session,
+                    &scene.sim.debug_tools,
+                    &mut scene.sim.scenario_rng,
+                    &scene.sim.fog,
+                    &scene.sim.house_alliances,
+                    &mut scene.sim.lifecycle_test_events,
+                    &mut scene.sim.sound_events,
+                    &scene.sim.team_script_vm,
+                    &scene.sim.houses,
+                    scene.sim.zone_grid.as_ref(),
+                    &scene.sim.path_grid,
+                    &scene.sim.resolved_terrain,
+                    &scene.sim.shared_cell_dummy,
+                    scene.sim.overlay_grid.as_ref(),
+                    &scene.sim.ares_firestorm,
+                    &scene.sim.ares_tunnels,
+                    &scene.sim.trigger_runtime,
                     scene.tank,
                     &scene.rules,
-                    &mut crate::sim::world::FrameEffects::default(),
                 );
             }
             "unit_cell" => {
@@ -1029,10 +1052,32 @@ fn native_unit_destination_power_tail_uses_raw_cell_and_shared_setters() {
         // Native741970 is a void setter; EAX is retained for reproducibility
         // but the Rust acceptance Boolean is not its native return contract.
         if row["input"]["null"] == true {
-            scene.sim.set_unit_null_destination(
+            set_unit_null_destination(
+                scene.sim.playfield_bounds(),
+                scene.sim.playfield_size_height(),
+                scene.sim.object_placement_scope_depth(),
+                &mut scene.sim.substrate,
+                &mut scene.sim.interner,
+                &scene.sim.terrain_objects,
+                &scene.sim.session,
+                &scene.sim.debug_tools,
+                &mut scene.sim.scenario_rng,
+                &scene.sim.fog,
+                &scene.sim.house_alliances,
+                &mut scene.sim.lifecycle_test_events,
+                &mut scene.sim.sound_events,
+                &scene.sim.team_script_vm,
+                &scene.sim.houses,
+                scene.sim.zone_grid.as_ref(),
+                &scene.sim.path_grid,
+                &scene.sim.resolved_terrain,
+                &scene.sim.shared_cell_dummy,
+                scene.sim.overlay_grid.as_ref(),
+                &scene.sim.ares_firestorm,
+                &scene.sim.ares_tunnels,
+                &scene.sim.trigger_runtime,
                 scene.tank,
                 &scene.rules,
-                &mut crate::sim::world::FrameEffects::default(),
             );
         } else {
             let destination = if row["input"]["target"] == "depot" {

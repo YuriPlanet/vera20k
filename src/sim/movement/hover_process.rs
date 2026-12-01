@@ -35,11 +35,13 @@
 //!   cell without a crate.
 
 use super::HoverRuntime;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::mission_data::MissionType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_kernel::{native_xy_distance, native_xyz_distance};
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -58,8 +60,10 @@ use crate::sim::movement::foot_path::{FindPathResult, coord_cell};
 use crate::sim::movement::ground_pose;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::movement_tick::FootPathRequest;
+use crate::sim::movement::track_fresh::scatter_blocked_track_cell;
 use crate::sim::movement::track_fresh::track_stop_band;
 use crate::sim::movement::track_host::track_survives;
+use crate::sim::movement::track_path::assign_null_destination;
 use crate::sim::movement::track_path::foot_can_fire_at_target;
 use crate::sim::movement::tube_movement::enter_walk_or_hover_tube;
 use crate::sim::occupancy::OccupancyGrid;
@@ -74,7 +78,9 @@ use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
@@ -238,21 +244,73 @@ fn hover_location(entities: &EntityStore, id: u64) -> Option<DriveCoord> {
         .map(|e| ground_pose::position_world_coord(&e.position))
 }
 
-impl Simulation {
-    /// `0x005152D7..0x0051531E` and its twin `0x0051541F..0x0051546D`: the
-    /// Foot's path head (+0x5E0 = -1), the dummy head, `SetDestination(NULL,
-    /// 1)`, the four zeroed speeds and `SetSpeedFraction(0.0)`.
-    fn hover_drop_track(&mut self, id: u64, rules: &RuleSet, effects: &mut FrameEffects<'_>) {
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.navigation.path_replay_mut().clear_live_head();
-            if let Some(hover) = runtime_mut(entity) {
-                hover.head = None;
-            }
+/// `0x005152D7..0x0051531E` and its twin `0x0051541F..0x0051546D`: the
+/// Foot's path head (+0x5E0 = -1), the dummy head, `SetDestination(NULL,
+/// 1)`, the four zeroed speeds and `SetSpeedFraction(0.0)`.
+fn hover_drop_track(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+) {
+    if let Some(entity) = substrate.entities.get_mut(id) {
+        entity.navigation.path_replay_mut().clear_live_head();
+        if let Some(hover) = runtime_mut(entity) {
+            hover.head = None;
         }
-        self.assign_null_destination(id, rules, effects);
-        self.substrate.hover_halt(id);
     }
+    assign_null_destination(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        rng,
+        fog,
+        alliances,
+        lifecycle_test_events,
+        sounds,
+        teams,
+        houses,
+        zone_grid,
+        path_grid_slot,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlays,
+        ares_firestorm,
+        ares_tunnels,
+        triggers,
+        id,
+        rules,
+    );
+    substrate.hover_halt(id);
+}
 
+impl Simulation {
     /// `Power_Off` 0x00516BF0, Hover's override of ILocomotion+0x5C: a
     /// powered Hover (its Is_Powered, 0x00516C70: the powered byte, or any
     /// height) whose Foot's mission (`+0xAC`, read raw) is neither Sleep nor
@@ -599,7 +657,34 @@ impl Simulation {
             {
                 return Ok(Arrival::Return);
             }
-            self.assign_null_destination(id, rules, effects);
+            assign_null_destination(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.ares_tunnels,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
             self.substrate.hover_halt(id);
         } else if code != 0 {
             //514982..5149EA.
@@ -1092,7 +1177,34 @@ impl Simulation {
             if let Some(entity) = self.substrate.entities.get_mut(id) {
                 hover_stop_moving(entity);
             }
-            self.assign_null_destination(id, rules, effects);
+            assign_null_destination(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.ares_tunnels,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
             return Ok(());
         }
         if path_word(entity, 0).is_some() {
@@ -1139,131 +1251,267 @@ impl Simulation {
             return Ok(());
         }
         if found != FindPathResult::Failed {
-            return self.hover_found_path(id, rules, effects);
-        }
-        self.hover_failed_path(id, rules, registry, effects)
-    }
-
-    /// 0x005168D0..0x00516BCD after a found route.
-    fn hover_found_path(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<(), FrameAdvanceError> {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return Ok(());
-        };
-        if let Some(direction) = path_word(entity, 0) {
-            let location = ground_pose::position_world_coord(&entity.position);
-            let (dx, dy) = DIRECTION_DELTAS[usize::from(direction & 7)];
-            let current = coord_cell(location);
-            let cell = (i32::from(current.0) + dx, i32::from(current.1) + dy);
-            if crate::sim::cell_rect::cell_is_in_playfield_height_aware(
-                cell,
+            let answer = hover_found_path(
                 self.playfield_bounds(),
-                self.resolved_terrain.as_ref(),
-            ) && hover_can_enter(
-                self.playfield_bounds(),
+                self.playfield_size_height(),
                 self.object_placement_scope_depth(),
-                &self.substrate.occupancy,
-                &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
-                &self.interner,
+                &mut self.substrate,
+                &mut self.interner,
                 &self.terrain_objects,
                 &self.session,
                 &self.debug_tools,
+                &mut self.scenario_rng,
                 &self.fog,
                 &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
                 self.overlay_grid.as_ref(),
                 &self.ares_firestorm,
+                &self.ares_tunnels,
+                &self.trigger_runtime,
                 id,
-                (cell.0 as i16, cell.1 as i16),
-                direction,
                 rules,
-            )? == 6
-                && self.hover_ally_cell(id, cell, rules, effects)?
-            {
-                return Ok(());
-            }
+            );
+            self.apply_call_follow_ups(rules, effects);
+            return answer;
         }
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.navigation.path_runtime_mut().reload_retries();
-        }
-        Ok(())
+        let answer = self.hover_failed_path(id, rules, registry, effects);
+        self.apply_call_follow_ups(rules, effects);
+        answer
     }
+}
 
-    /// The found route's code-6 arm (0x005169BD..0x00516BC5): the nearest
-    /// object of the cell's list (the deck above three levels), when an ally,
-    /// either ends the move — close enough, no radio contact, in the stop
-    /// band — or has the cell scattered. Returns true when the move ended.
-    fn hover_ally_cell(
-        &mut self,
-        id: u64,
-        cell: (i32, i32),
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, FrameAdvanceError> {
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return Ok(false);
-        };
-        let cells = NativeCellQuery::canonical(terrain);
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return Ok(false);
-        };
+/// 0x005168D0..0x00516BCD after a found route.
+fn hover_found_path(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+) -> Result<(), FrameAdvanceError> {
+    let Some(entity) = substrate.entities.get(id) else {
+        return Ok(());
+    };
+    if let Some(direction) = path_word(entity, 0) {
         let location = ground_pose::position_world_coord(&entity.position);
-        let centre = DriveCoord {
-            x: cell.0 * 256 + 128,
-            y: cell.1 * 256 + 128,
-            z: 0,
-        };
-        let ground = ground_pose::query_ground_height(&cells, centre).map_err(|cause| {
-            hover_error(self.session.binary_frame(), self.session.tick(), id, cause)
-        })?;
-        let layer = if location.z > ground + 3 * GROUND_LEVEL_HEIGHT_LEPTONS {
-            super::super::locomotor::MovementLayer::Bridge
-        } else {
-            super::super::locomotor::MovementLayer::Ground
-        };
-        let Some(nearest) = nearest_cell_object(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            (cell.0 as u16, cell.1 as u16),
-            layer,
-            None,
-        ) else {
-            return Ok(false);
-        };
-        let allied = self.substrate.entities.get(nearest).is_some_and(|object| {
-            self.house_alliances
-                .is_allied(&self.interner, entity.owner(), object.owner())
-        });
-        if !allied {
-            return Ok(false);
-        }
-        let destination = null_coord(runtime(entity).and_then(|hover| hover.destination));
-        let close = native_xyz_distance(
-            location.x.wrapping_sub(destination.x),
-            location.y.wrapping_sub(destination.y),
-            location.z.wrapping_sub(destination.z),
-        ) < rules.general.close_enough;
-        if close
-            && entity.seldom.radio_contacts.is_empty()
-            && track_stop_band(self.resolved_terrain.as_ref(), location, destination)
+        let (dx, dy) = DIRECTION_DELTAS[usize::from(direction & 7)];
+        let current = coord_cell(location);
+        let cell = (i32::from(current.0) + dx, i32::from(current.1) + dy);
+        if crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+            cell,
+            playfield_bounds,
+            resolved_terrain.as_ref(),
+        ) && hover_can_enter(
+            playfield_bounds,
+            object_placement_scope_depth,
+            &substrate.occupancy,
+            &substrate.raw_cell_occupation,
+            &substrate.entities,
+            &*interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            fog,
+            alliances,
+            teams,
+            houses,
+            resolved_terrain.as_ref(),
+            overlays,
+            ares_firestorm,
+            id,
+            (cell.0 as i16, cell.1 as i16),
+            direction,
+            rules,
+        )? == 6
+            && hover_ally_cell(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                session,
+                debug_tools,
+                rng,
+                fog,
+                alliances,
+                lifecycle_test_events,
+                sounds,
+                teams,
+                houses,
+                zone_grid,
+                path_grid_slot,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlays,
+                ares_firestorm,
+                ares_tunnels,
+                triggers,
+                id,
+                cell,
+                rules,
+            )?
         {
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                hover_stop_moving(entity);
-            }
-            self.assign_null_destination(id, rules, effects);
-            return Ok(true);
+            return Ok(());
         }
-        self.scatter_blocked_track_cell(id, (cell.0 as i16, cell.1 as i16), rules, effects);
-        Ok(false)
     }
+    if let Some(entity) = substrate.entities.get_mut(id) {
+        entity.navigation.path_runtime_mut().reload_retries();
+    }
+    Ok(())
+}
 
+/// The found route's code-6 arm (0x005169BD..0x00516BC5): the nearest
+/// object of the cell's list (the deck above three levels), when an ally,
+/// either ends the move — close enough, no radio contact, in the stop
+/// band — or has the cell scattered. Returns true when the move ended.
+fn hover_ally_cell(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    id: u64,
+    cell: (i32, i32),
+    rules: &RuleSet,
+) -> Result<bool, FrameAdvanceError> {
+    let Some(terrain) = resolved_terrain.as_ref() else {
+        return Ok(false);
+    };
+    let cells = NativeCellQuery::canonical(terrain);
+    let Some(entity) = substrate.entities.get(id) else {
+        return Ok(false);
+    };
+    let location = ground_pose::position_world_coord(&entity.position);
+    let centre = DriveCoord {
+        x: cell.0 * 256 + 128,
+        y: cell.1 * 256 + 128,
+        z: 0,
+    };
+    let ground = ground_pose::query_ground_height(&cells, centre)
+        .map_err(|cause| hover_error(session.binary_frame(), session.tick(), id, cause))?;
+    let layer = if location.z > ground + 3 * GROUND_LEVEL_HEIGHT_LEPTONS {
+        super::super::locomotor::MovementLayer::Bridge
+    } else {
+        super::super::locomotor::MovementLayer::Ground
+    };
+    let Some(nearest) = nearest_cell_object(
+        &substrate.occupancy,
+        &substrate.entities,
+        (cell.0 as u16, cell.1 as u16),
+        layer,
+        None,
+    ) else {
+        return Ok(false);
+    };
+    let allied = substrate
+        .entities
+        .get(nearest)
+        .is_some_and(|object| alliances.is_allied(&*interner, entity.owner(), object.owner()));
+    if !allied {
+        return Ok(false);
+    }
+    let destination = null_coord(runtime(entity).and_then(|hover| hover.destination));
+    let close = native_xyz_distance(
+        location.x.wrapping_sub(destination.x),
+        location.y.wrapping_sub(destination.y),
+        location.z.wrapping_sub(destination.z),
+    ) < rules.general.close_enough;
+    if close
+        && entity.seldom.radio_contacts.is_empty()
+        && track_stop_band(resolved_terrain.as_ref(), location, destination)
+    {
+        if let Some(entity) = substrate.entities.get_mut(id) {
+            hover_stop_moving(entity);
+        }
+        assign_null_destination(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            rng,
+            fog,
+            alliances,
+            lifecycle_test_events,
+            sounds,
+            teams,
+            houses,
+            zone_grid,
+            path_grid_slot,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlays,
+            ares_firestorm,
+            ares_tunnels,
+            triggers,
+            id,
+            rules,
+        );
+        return Ok(true);
+    }
+    scatter_blocked_track_cell(
+        &substrate.occupancy,
+        &substrate.entities,
+        &mut substrate.call_follow_ups,
+        &*interner,
+        houses,
+        resolved_terrain.as_ref(),
+        id,
+        (cell.0 as i16, cell.1 as i16),
+        rules,
+    );
+    Ok(false)
+}
+
+impl Simulation {
     /// 0x0051668B..0x005168C3 after Find_Path refused.
     fn hover_failed_path(
         &mut self,
@@ -1292,7 +1540,34 @@ impl Simulation {
         )
         .map_err(|cause| hover_error(self.session.binary_frame(), self.session.tick(), id, cause))?
         {
-            self.assign_null_destination(id, rules, effects);
+            assign_null_destination(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.ares_tunnels,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
             return Ok(());
         }
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -1309,7 +1584,34 @@ impl Simulation {
             ) < rules.general.close_enough
             && matches!(mission, Some(MissionType::Move | MissionType::AreaGuard))
         {
-            self.assign_null_destination(id, rules, effects);
+            assign_null_destination(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.ares_tunnels,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
             if !hover_alive(&self.substrate.entities, id) {
                 return Ok(());
             }
@@ -1327,7 +1629,34 @@ impl Simulation {
             }
         } else {
             //5167D5..51681B: give up, with the retained scold sound.
-            self.assign_null_destination(id, rules, effects);
+            assign_null_destination(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.ares_tunnels,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
             if !hover_alive(&self.substrate.entities, id) {
                 return Ok(());
             }
@@ -1489,8 +1818,62 @@ impl Simulation {
             {
                 // 5152D1..51532E: no valid tube. Drop the track, then send
                 // the second null destination through the Foot's class setter.
-                self.hover_drop_track(id, rules, effects);
-                self.assign_null_destination(id, rules, effects);
+                hover_drop_track(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.ares_tunnels,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
+                assign_null_destination(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.ares_tunnels,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
             }
             return Ok(7);
         }
@@ -1543,7 +1926,34 @@ impl Simulation {
                 .is_some_and(|entity| entity.lifecycle.in_limbo());
             if !in_limbo {
                 if track_survives(&self.substrate.entities, id) {
-                    self.hover_drop_track(id, rules, effects);
+                    hover_drop_track(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &self.team_script_vm,
+                        &self.houses,
+                        self.zone_grid.as_ref(),
+                        &self.path_grid,
+                        &self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        self.overlay_grid.as_ref(),
+                        &self.ares_firestorm,
+                        &self.ares_tunnels,
+                        &self.trigger_runtime,
+                        id,
+                        rules,
+                    );
+                    self.apply_call_follow_ups(rules, effects);
                 }
                 return Ok(7);
             }
@@ -1738,11 +2148,49 @@ impl Simulation {
                     if let Some(entity) = self.substrate.entities.get_mut(id) {
                         hover_stop_moving(entity);
                     }
-                    self.assign_null_destination(id, rules, effects);
+                    assign_null_destination(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &self.team_script_vm,
+                        &self.houses,
+                        self.zone_grid.as_ref(),
+                        &self.path_grid,
+                        &self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        self.overlay_grid.as_ref(),
+                        &self.ares_firestorm,
+                        &self.ares_tunnels,
+                        &self.trigger_runtime,
+                        id,
+                        rules,
+                    );
+                    self.apply_call_follow_ups(rules, effects);
                     return Ok(7);
                 }
                 //515902..5159E1: scatter the head cell; the head drops.
-                self.scatter_blocked_track_cell(id, cell, rules, effects);
+                scatter_blocked_track_cell(
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    id,
+                    cell,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
                 if let Some(hover) = self.substrate.hover_mut(id) {
                     hover.head = None;
                 }

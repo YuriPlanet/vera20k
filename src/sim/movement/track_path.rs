@@ -70,6 +70,8 @@ use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::movement::nav_list::queue_navigation_list;
 use crate::sim::movement::navcom::foot_null_destination;
 use crate::sim::movement::navcom::locomotor_stop_moving;
+use crate::sim::movement::teleport_movement::teleport_move_to;
+use crate::sim::movement::track_fresh::scatter_blocked_track_cell;
 use crate::sim::movement::track_fresh::track_stop_band;
 use crate::sim::movement::tunnel_process::tunnel_move_to;
 use crate::sim::movement::tunnel_process::unit_tunnel_arm;
@@ -362,7 +364,34 @@ impl Simulation {
             probe,
             rules,
         )? {
-            self.assign_null_destination(id, rules, frame_effects);
+            assign_null_destination(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.ares_tunnels,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
             return Ok(FootPathOutcome::Returned);
         }
         //4B28F5..4B2917: a null destination returns.
@@ -704,7 +733,18 @@ impl Simulation {
             return Ok(true);
         }
         //4B2D68..4B2DC0: the forced scatter of the refused cell.
-        self.scatter_blocked_track_cell(id, (cell.0 as i16, cell.1 as i16), rules, frame_effects);
+        scatter_blocked_track_cell(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            id,
+            (cell.0 as i16, cell.1 as i16),
+            rules,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
         Ok(false)
     }
 
@@ -723,7 +763,34 @@ impl Simulation {
         };
         clear_track_head(actor);
         if actor.navigation.nav_queue().is_empty() {
-            self.assign_null_destination(id, rules, frame_effects);
+            assign_null_destination(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.ares_tunnels,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
             return false;
         }
         actor.navigation.stop_moving();
@@ -735,34 +802,80 @@ impl Simulation {
             frame_effects,
         )
     }
+}
 
-    /// The outer Process stop at a same-cell Cell NavCom (0x4B066C..0x4B06D2)
-    /// or a Guard exact destination (0x4B06D5..0x4B0772), Ship twins
-    /// 0x69FD13 / 0x69FD7F: NavQueue empty -> SetDestination(NULL, 1), else
-    /// Foot 0x4DF0D0 then the owner's idle entry (vt+0x484). No head write.
-    pub(super) fn track_navcom_stop(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(actor) = self.substrate.entities.get_mut(id) else {
-            return;
-        };
-        if actor.navigation.nav_queue().is_empty() {
-            self.assign_null_destination(id, rules, frame_effects);
-        } else {
-            actor.navigation.stop_moving();
-            crate::sim::world::enter_idle_mode(
-                self,
-                id,
-                rules,
-                Some(rules.overlay_registry()),
-                frame_effects,
-            );
-        }
+/// The outer Process stop at a same-cell Cell NavCom (0x4B066C..0x4B06D2)
+/// or a Guard exact destination (0x4B06D5..0x4B0772), Ship twins
+/// 0x69FD13 / 0x69FD7F: NavQueue empty -> SetDestination(NULL, 1), else
+/// Foot 0x4DF0D0 then the owner's idle entry (vt+0x484), whose answer
+/// Process drops as it returns: left for the world caller
+/// ([`crate::sim::world::CallFollowUp::Idle`]), as the null
+/// destination's stop follow-ups are. No head write.
+pub(super) fn track_navcom_stop(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(actor) = substrate.entities.get_mut(id) else {
+        return;
+    };
+    if actor.navigation.nav_queue().is_empty() {
+        assign_null_destination(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            rng,
+            fog,
+            alliances,
+            lifecycle_test_events,
+            sounds,
+            teams,
+            houses,
+            zone_grid,
+            path_grid_slot,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlays,
+            ares_firestorm,
+            ares_tunnels,
+            triggers,
+            id,
+            rules,
+        );
+    } else {
+        actor.navigation.stop_moving();
+        substrate.call_follow_ups.idle(id);
     }
+}
 
+impl Simulation {
     /// The outer Process zone drop (0x4B09EC..0x4B0A68 / 0x6A00B5..0x6A0131):
     /// clear the head, then the shared stop/waypoint pair.
     pub(super) fn track_zone_drop(
@@ -856,7 +969,7 @@ impl Simulation {
     /// (vtables 0x7F5C70, 0x7EB058 and 0x7E22A4, whatever the locomotor) ends
     /// in Foot's null arm ([`crate::sim::movement::navcom::foot_null_destination`]) and so in its
     /// active locomotor's Stop_Moving:
-    /// - a Unit takes Unit 0x741970 ([`Self::set_unit_null_destination`]);
+    /// - a Unit takes Unit 0x741970 ([`set_unit_null_destination`](crate::sim::movement::track_path::set_unit_null_destination));
     /// - an Infantry takes Infantry 0x51AA40
     ///   ([`crate::sim::movement::infantry_scatter::set_infantry_null_destination`]), which may refuse a human
     ///   deploy action before any write;
@@ -865,85 +978,183 @@ impl Simulation {
     ///
     /// A Building takes Building455D50 ([`Self::set_building_destination`]):
     /// it clears an eligible rally ArchiveTarget and never writes Foot NavCom.
-    pub(crate) fn assign_null_destination(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(category) = self
-            .substrate
-            .entities
-            .get(id)
-            .map(|actor| actor.category())
-        else {
-            return;
-        };
-        match category {
-            EntityCategory::Unit => {
-                self.set_unit_null_destination(id, rules, frame_effects);
-            }
-            EntityCategory::Infantry => {
-                set_infantry_null_destination(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &self.team_script_vm,
-                    &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.trigger_runtime,
-                    id,
-                    rules,
-                );
-                self.apply_call_follow_ups(rules, frame_effects);
-            }
-            EntityCategory::Aircraft => {
-                foot_null_destination(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &self.team_script_vm,
-                    &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.trigger_runtime,
-                    id,
-                    rules,
-                );
-                self.apply_call_follow_ups(rules, frame_effects);
-            }
-            EntityCategory::Structure => {
-                Self::set_building_destination(&self.interner, &mut self.substrate, id, None, rules)
-            }
+    ///
+    /// What the stops leave for the world ([`crate::sim::world::CallFollowUp`])
+    /// is left for the caller, which applies it right after this returns
+    /// ([`Self::apply_call_follow_ups`]).
+    #[cfg(test)]
+    pub(crate) fn assign_null_destination(&mut self, id: u64, rules: &RuleSet) {
+        assign_null_destination(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            rules,
+        )
+    }
+}
+
+/// The class setter vt+0x480 with a NULL destination from outside the
+/// locomotor: Event STOP (0x4C75ED) and MEGAMISSION (0x4C747C, an
+/// ordered Attack's), Foot::Override_Mission (0x4D8F6D, the
+/// ReceiveDamage retaliation) and Restore_Mission (0x4D8F99), the Stuns
+/// (Foot 0x4D5669, Techno 0x6FCD55), the capture reset (0x70F859), the
+/// owner change (0x7014E9, 0x70182F), the parasite release (0x62A78A,
+/// 0x62A3ED, 0x62AAB9) and the Temporal freeze. Each class's setter
+/// (vtables 0x7F5C70, 0x7EB058 and 0x7E22A4, whatever the locomotor) ends
+/// in Foot's null arm ([`crate::sim::movement::navcom::foot_null_destination`]) and so in its
+/// active locomotor's Stop_Moving:
+/// - a Unit takes Unit 0x741970 ([`set_unit_null_destination`](crate::sim::movement::track_path::set_unit_null_destination));
+/// - an Infantry takes Infantry 0x51AA40
+///   ([`crate::sim::movement::infantry_scatter::set_infantry_null_destination`]), which may refuse a human
+///   deploy action before any write;
+/// - an Aircraft's null arm (0x41AA8B -> 0x41ADAC) is Foot's own, whose
+///   Fly Stop re-targets a moving aircraft (`crate::sim::world::fly_orders::fly_stop_moving`).
+///
+/// A Building takes Building455D50 ([`Self::set_building_destination`]):
+/// it clears an eligible rally ArchiveTarget and never writes Foot NavCom.
+///
+/// What the stops leave for the world ([`crate::sim::world::CallFollowUp`])
+/// is left for the caller, which applies it right after this returns
+/// ([`Self::apply_call_follow_ups`]).
+pub(crate) fn assign_null_destination(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(category) = substrate.entities.get(id).map(|actor| actor.category()) else {
+        return;
+    };
+    match category {
+        EntityCategory::Unit => {
+            set_unit_null_destination(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                session,
+                debug_tools,
+                rng,
+                fog,
+                alliances,
+                lifecycle_test_events,
+                sounds,
+                teams,
+                houses,
+                zone_grid,
+                path_grid_slot,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlays,
+                ares_firestorm,
+                ares_tunnels,
+                triggers,
+                id,
+                rules,
+            );
+        }
+        EntityCategory::Infantry => {
+            set_infantry_null_destination(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                &mut *substrate,
+                &mut *interner,
+                terrain_objects,
+                session,
+                debug_tools,
+                &mut *rng,
+                fog,
+                alliances,
+                &mut *lifecycle_test_events,
+                &mut *sounds,
+                teams,
+                houses,
+                zone_grid,
+                path_grid_slot,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlays,
+                ares_firestorm,
+                triggers,
+                id,
+                rules,
+            );
+        }
+        EntityCategory::Aircraft => {
+            foot_null_destination(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                &mut *substrate,
+                &mut *interner,
+                terrain_objects,
+                session,
+                debug_tools,
+                &mut *rng,
+                fog,
+                alliances,
+                &mut *lifecycle_test_events,
+                &mut *sounds,
+                teams,
+                houses,
+                zone_grid,
+                path_grid_slot,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlays,
+                ares_firestorm,
+                triggers,
+                id,
+                rules,
+            );
+        }
+        EntityCategory::Structure => {
+            Simulation::set_building_destination(&*interner, &mut *substrate, id, None, rules)
         }
     }
 }
@@ -1823,15 +2034,38 @@ impl Simulation {
                     // the Chrono Warp's Teleport takes any destination's
                     // coordinate (`0x004D9628`).
                     let coord = coord.expect("accepted Move_To captures target +4C");
-                    self.teleport_move_to(
+                    let moved = teleport_move_to(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &self.team_script_vm,
+                        &self.houses,
+                        self.zone_grid.as_ref(),
+                        &self.path_grid,
+                        &self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        self.overlay_grid.as_ref(),
+                        &self.ares_firestorm,
+                        &self.ares_tunnels,
+                        &self.trigger_runtime,
                         id,
                         coord,
                         rules,
                         is_harvester,
                         Some(rules.overlay_registry()),
-                        frame_effects,
-                    )
-                    .unwrap_or_else(|error| {
+                    );
+                    self.apply_call_follow_ups(rules, frame_effects);
+                    moved.unwrap_or_else(|error| {
                         log::debug!("Unit Teleport MoveTo {id}: {error}");
                         false
                     })
@@ -2235,7 +2469,7 @@ pub(crate) fn unit_teleporter_arm(
 impl Simulation {
     /// Unit 0x741970(NULL, 1), the null destination of every Unit, as
     /// Find_Path's failure continuation (0x4D413A), the Process continuations
-    /// and [`Self::assign_null_destination`] call it.
+    /// and [`assign_null_destination`](crate::sim::movement::track_path::assign_null_destination) call it.
     /// - 0x741A80..0x741A9C: without a NavCom it returns before any write
     ///   unless the Techno+0x1F8 override is up; the call then clears it.
     /// - The WeaponsFactory arm ([`unit_factory_exit_arm`]): a Unit
@@ -2253,106 +2487,16 @@ impl Simulation {
     /// - The BalloonHover arm runs ahead of all of these
     ///   ([`Self::balloon_hover_keeps_nav_com`]).
     ///
-    /// What the Teleporter arm's and Foot's stops leave for the world (a
-    /// Jumpjet whose search fails destroys itself, Foot's null tail) is
-    /// applied before the setter goes on
-    /// ([`Self::apply_call_follow_ups`]).
+    /// What Foot's stop leaves for the world (a Jumpjet whose search fails
+    /// destroys itself, Foot's null tail) is left for the caller, which
+    /// applies it right after this returns
+    /// ([`crate::sim::world::Simulation::apply_call_follow_ups`]). A NULL
+    /// destination gives the Teleporter arm no pad (`0x007424D7`), so the
+    /// arm's own stop does not run here.
     /// Returns whether Foot 0x4D94B0 ran.
-    pub(crate) fn set_unit_null_destination(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        if balloon_hover_keeps_nav_com(
-            &mut self.substrate,
-            &self.interner,
-            &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            id,
-            rules,
-        ) {
-            return false;
-        }
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        if actor.navigation.nav_com().is_none() && !actor.seldom.setter_force_reassign.raised {
-            return false;
-        }
-        let teleporter = teleporter_unit(&self.interner, actor, rules);
-        if let Some(actor) = self.substrate.entities.get_mut(id) {
-            actor.seldom.setter_force_reassign.raised = false;
-            //741A96..741ACD; same native owner as the non-null setter.
-            if deployment_refuses_destination(actor) {
-                actor.navigation.stop_moving();
-                return false;
-            }
-        }
-        if teleporter {
-            let _ = unit_teleporter_arm(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &self.team_script_vm,
-                &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.trigger_runtime,
-                id,
-                None,
-                rules,
-            );
-            self.apply_call_follow_ups(rules, frame_effects);
-        }
-        let Some(actor) = self.substrate.entities.get_mut(id) else {
-            return false;
-        };
-        super::movement_commands::clear_destination_path_head(actor);
-        if let FactoryExitArm::Returns(_) = unit_factory_exit_arm(
-            &mut self.substrate,
-            &self.interner,
-            &self.terrain_objects,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &self.houses,
-            self.resolved_terrain.as_ref(),
-            &self.ares_tunnels,
-            self.session.binary_frame(),
-            id,
-            None,
-            rules,
-        ) {
-            return false;
-        }
-        if let Some(actor) = self.substrate.entities.get_mut(id) {
-            actor.navigation.clear_nav_queue();
-        }
-        unit_destination_power_on(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
-            id,
-            rules,
-        );
-        foot_null_destination(
+    #[cfg(test)]
+    pub(crate) fn set_unit_null_destination(&mut self, id: u64, rules: &RuleSet) -> bool {
+        set_unit_null_destination(
             self.playfield_bounds(),
             self.playfield_size_height(),
             self.object_placement_scope_depth(),
@@ -2374,13 +2518,182 @@ impl Simulation {
             &self.shared_cell_dummy,
             self.overlay_grid.as_ref(),
             &self.ares_firestorm,
+            &self.ares_tunnels,
             &self.trigger_runtime,
             id,
             rules,
-        );
-        self.apply_call_follow_ups(rules, frame_effects);
-        true
+        )
     }
+}
+
+/// Unit 0x741970(NULL, 1), the null destination of every Unit, as
+/// Find_Path's failure continuation (0x4D413A), the Process continuations
+/// and [`assign_null_destination`](crate::sim::movement::track_path::assign_null_destination) call it.
+/// - 0x741A80..0x741A9C: without a NavCom it returns before any write
+///   unless the Techno+0x1F8 override is up; the call then clears it.
+/// - The WeaponsFactory arm ([`unit_factory_exit_arm`]): a Unit
+///   still leaving its war factory only empties its navigation list and
+///   NavQueue and keeps NavCom.
+/// - 0x741E88: the live path word is cleared unless an Enter mission lacks
+///   a radio contact; 0x7423BE clears NavQueue; 0x74314F enters Foot's
+///   null arm ([`crate::sim::movement::navcom::foot_null_destination`]), whose locomotor Stop
+///   keeps a Drive/Ship head and re-targets a moving Jumpjet to the cell
+///   under it.
+///
+/// - A `Teleporter=` type runs its arm first ([`unit_teleporter_arm`]):
+///   a NULL destination installs a Drive over the Teleport, which the
+///   FootClass::AI tail ends again once it is stopped.
+/// - The BalloonHover arm runs ahead of all of these
+///   ([`Self::balloon_hover_keeps_nav_com`]).
+///
+/// What Foot's stop leaves for the world (a Jumpjet whose search fails
+/// destroys itself, Foot's null tail) is left for the caller, which
+/// applies it right after this returns
+/// ([`crate::sim::world::Simulation::apply_call_follow_ups`]). A NULL
+/// destination gives the Teleporter arm no pad (`0x007424D7`), so the
+/// arm's own stop does not run here.
+/// Returns whether Foot 0x4D94B0 ran.
+pub(crate) fn set_unit_null_destination(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    if balloon_hover_keeps_nav_com(
+        &mut *substrate,
+        &*interner,
+        terrain_objects,
+        resolved_terrain.as_ref(),
+        session.binary_frame(),
+        id,
+        rules,
+    ) {
+        return false;
+    }
+    let Some(actor) = substrate.entities.get(id) else {
+        return false;
+    };
+    if actor.navigation.nav_com().is_none() && !actor.seldom.setter_force_reassign.raised {
+        return false;
+    }
+    let teleporter = teleporter_unit(&*interner, actor, rules);
+    if let Some(actor) = substrate.entities.get_mut(id) {
+        actor.seldom.setter_force_reassign.raised = false;
+        //741A96..741ACD; same native owner as the non-null setter.
+        if deployment_refuses_destination(actor) {
+            actor.navigation.stop_moving();
+            return false;
+        }
+    }
+    if teleporter {
+        let _ = unit_teleporter_arm(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            &mut *substrate,
+            &mut *interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            &mut *rng,
+            fog,
+            alliances,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            teams,
+            houses,
+            zone_grid,
+            path_grid_slot,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlays,
+            ares_firestorm,
+            triggers,
+            id,
+            None,
+            rules,
+        );
+    }
+    let Some(actor) = substrate.entities.get_mut(id) else {
+        return false;
+    };
+    super::movement_commands::clear_destination_path_head(actor);
+    if let FactoryExitArm::Returns(_) = unit_factory_exit_arm(
+        &mut *substrate,
+        &*interner,
+        terrain_objects,
+        alliances,
+        &mut *lifecycle_test_events,
+        houses,
+        resolved_terrain.as_ref(),
+        ares_tunnels,
+        session.binary_frame(),
+        id,
+        None,
+        rules,
+    ) {
+        return false;
+    }
+    if let Some(actor) = substrate.entities.get_mut(id) {
+        actor.navigation.clear_nav_queue();
+    }
+    unit_destination_power_on(
+        &substrate.occupancy,
+        &mut substrate.entities,
+        &*interner,
+        terrain_objects,
+        resolved_terrain.as_ref(),
+        id,
+        rules,
+    );
+    foot_null_destination(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        &mut *substrate,
+        &mut *interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        &mut *rng,
+        fog,
+        alliances,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        teams,
+        houses,
+        zone_grid,
+        path_grid_slot,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlays,
+        ares_firestorm,
+        triggers,
+        id,
+        rules,
+    );
+    true
 }
 
 /// The WeaponsFactory arm of Unit 0x741970 (`0x00742D46..0x00742E41`),

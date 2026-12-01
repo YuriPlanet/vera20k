@@ -18,6 +18,7 @@ use crate::sim::anim_class::AnimStore;
 use crate::sim::combat::EntityDamageEvent;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::movement::DestinationTiming;
+use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::world::world_commands::techno_select_voice;
 
@@ -198,6 +199,16 @@ impl Simulation {
 ///   the world call that reached it returns.
 /// - RESIDUAL: a train car with a Jumpjet or Tunnel locomotor active lets
 ///   the cars after it stop before its stop's follow-up.
+/// - RESIDUAL: what a Walk or Jumpjet stop leaves (a Wasm `DeployAllowed`
+///   deploy; a Rocketeer whose landing search fails destroys himself)
+///   follows the writes its caller makes after the stop: the PerCell range
+///   stop's `+0x5E0` clear (`0x004D882F..0x004D896E`), scatter-or-stop's
+///   speed and `+0x5E0` writes (`75B7E1..75B828`; while its stop left a
+///   note, its class setter waits behind it, so the refusal gate
+///   `0x0051AA49` still reads Doing), and navigation finish's `75BF38` speed
+///   write, head clear and second Walk stop, which also precede its
+///   setter's null tail. Neither the deploy nor the self-destruct reads
+///   them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CallFollowUp {
     /// `ReceiveDamage` of the owner's own Health with `C4Warhead=`, ignoring
@@ -269,7 +280,9 @@ pub(crate) enum CallFollowUp {
     HijackerRefund { vehicle: u64, grinder: u64 },
     /// `TechnoClass::Scatter(source, flags)` (vtable `+0x174`,
     /// [`Simulation::scatter`]) its callee asked of `id` as its last act, or
-    /// in a walk of a list it selected first. The world caller makes it right
+    /// in a walk of a list it selected first. Hover's found path
+    /// (`hover_found_path`) still reloads its own retry count after its
+    /// ally-cell scatter; the scatter reads none of it. The world caller makes it right
     /// after the call returns; a bridge change the Infantry's immediate
     /// Process answers reaches the frame's navigation requests, as the
     /// callers' bridge answers did. A receiver error (malformed live state)
@@ -563,7 +576,33 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::NullDestination { id } => {
-                    self.assign_null_destination(id, rules, frame_effects);
+                    assign_null_destination(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &self.team_script_vm,
+                        &self.houses,
+                        self.zone_grid.as_ref(),
+                        &self.path_grid,
+                        &self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        self.overlay_grid.as_ref(),
+                        &self.ares_firestorm,
+                        &self.ares_tunnels,
+                        &self.trigger_runtime,
+                        id,
+                        rules,
+                    );
                 }
             }
             self.substrate

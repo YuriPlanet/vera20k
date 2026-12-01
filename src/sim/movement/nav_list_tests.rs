@@ -9,6 +9,7 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::movement::nav_list::queue_navigation_list;
+use crate::sim::movement::track_path::set_unit_null_destination;
 use crate::sim::world::{FrameEffects, Simulation};
 
 const A: NavTargetRef = NavTargetRef::Cell { rx: 14, ry: 10 };
@@ -405,7 +406,33 @@ fn a_war_factory_null_destination_empties_the_list() {
         let tank = sim.substrate.entities.get_mut(id).unwrap();
         tank.navigation.set_nav_com_for_test(Some(ELSEWHERE));
         tank.navigation.set_nav_list_for_test(vec![A, B], true);
-        sim.set_unit_null_destination(id, &rules, &mut FrameEffects::default());
+        set_unit_null_destination(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            &sim.ares_tunnels,
+            &sim.trigger_runtime,
+            id,
+            &rules,
+        );
         if factory_contact {
             assert_eq!(nav_com(&sim, id), Some(ELSEWHERE));
             assert_eq!(list(&sim, id), (vec![], true));

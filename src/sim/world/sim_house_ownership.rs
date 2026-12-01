@@ -38,6 +38,7 @@ use crate::sim::house_threat::spatial_threat_before_owner_change;
 #[cfg(feature = "phobos")]
 use crate::sim::house_tracking::phobos_tracking_change_owner;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::assign_null_destination;
 use crate::sim::production::production_spawn::is_weapons_factory;
 use crate::sim::radar_jammer::clear_registered_jammers;
 use crate::sim::radar_jammer::unjam_all;
@@ -960,7 +961,34 @@ impl Simulation {
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.is_simple_deployer);
         let _ = self.assign_target_represented(stable_id, None, rules, effects);
-        self.assign_null_destination(stable_id, rules, effects);
+        assign_null_destination(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            stable_id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         if !unit_deploying && let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity.set_archive_target(None);
         }
@@ -1659,7 +1687,7 @@ impl Simulation {
     /// in `change_owner_impl`; this consumer handles only the new-house tail:
     /// - `0x007014D5..0x0070151A`: `Assign_Target(0)` (`+0x3C8`),
     ///   `Assign_Destination(0, 1)` (`+0x480` at `0x007014E9`; a Drive/Ship
-    ///   Unit's is the Unit setter, [`Self::assign_null_destination`]), and
+    ///   Unit's is the Unit setter, [`assign_null_destination`](crate::sim::movement::track_path::assign_null_destination)), and
     ///   the ArchiveTarget (`+0x218`) cleared unless a Unit is deploying
     ///   (`0x00746DB0`, the `+0x6E1`/`+0x6E2` latches);
     /// - `0x00701524..0x0070156E`: `Queue_Mission(Guard, commence_now = 1)`
@@ -1789,7 +1817,34 @@ impl Simulation {
         if in_factory_contact {
             return;
         }
-        self.assign_null_destination(stable_id, rules, effects);
+        assign_null_destination(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            stable_id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         let _ = self.assign_target_represented(stable_id, None, rules, effects);
         enter_idle_mode(
             self,

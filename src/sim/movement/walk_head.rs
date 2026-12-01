@@ -4,12 +4,24 @@
 use super::ground_pose;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::deploy::infantry_pending_deploy_stop_callback;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::movement::mech::mech_set_head;
 use crate::sim::movement::track_host::leave_crate_pickup;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::path_grid_snapshot;
 #[cfg(any(test, feature = "test-support"))]
@@ -260,104 +272,123 @@ pub(crate) fn walk_find_sub_cell_dest(
     ))
 }
 
-impl crate::sim::world::Simulation {
-    /// The Foot's Locomotor (`+0x674`) Force_Immediate_Destination
-    /// (ILocomotion +0x78). Walk's (`0x0075AE30`) reads its IsMoving byte
-    /// (+0x30), runs [`walk_find_sub_cell_dest`] on `coord` (`None` is
-    /// the null coordinate) and then, with both its head and its destination
-    /// null, clears IsMoving and calls the owner's +0x54C when the byte had
-    /// been set (`0x0075AE5B..0x0075AE9A`). Mech (0x005B01A0) stores all three supplied
-    /// coordinate words in its head. The other installed classes have the base no-op.
-    pub(crate) fn foot_force_immediate_destination(
-        &mut self,
-        id: u64,
-        coord: Option<DriveCoord>,
-        rules: &crate::rules::ruleset::RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
-    ) -> Result<(), String> {
-        if let Some(loco) = self
-            .substrate
-            .entities
-            .get_mut_if(id, |actor| {
-                actor.locomotor.as_ref().is_some_and(|loco| {
-                    loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Mech
-                })
+/// The Foot's Locomotor (`+0x674`) Force_Immediate_Destination
+/// (ILocomotion +0x78). Walk's (`0x0075AE30`) reads its IsMoving byte
+/// (+0x30), runs [`walk_find_sub_cell_dest`] on `coord` (`None` is
+/// the null coordinate) and then, with both its head and its destination
+/// null, clears IsMoving and calls the owner's +0x54C when the byte had
+/// been set (`0x0075AE5B..0x0075AE9A`). Mech (0x005B01A0) stores all three supplied
+/// coordinate words in its head. The other installed classes have the base no-op.
+///
+/// It leaves what its callees leave (`CallFollowUp`: FindSubCellDest's
+/// crate pickup, the +0x54C callback's) for its world caller, which
+/// applies them right after this returns. Sim-scale deviation: a crate at
+/// the forced spot is picked up after the IsMoving clear and the +0x54C
+/// callback, not before them (the crate deviation: when the host's world
+/// caller returns).
+pub(crate) fn foot_force_immediate_destination(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut crate::sim::rng::SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    coord: Option<DriveCoord>,
+    rules: &crate::rules::ruleset::RuleSet,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) -> Result<(), String> {
+    if let Some(loco) = substrate
+        .entities
+        .get_mut_if(id, |actor| {
+            actor.locomotor.as_ref().is_some_and(|loco| {
+                loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Mech
             })
-            .and_then(|actor| actor.locomotor.as_mut())
-        {
-            loco.set_step_head(coord.filter(|c| *c != super::foot_coordinate::NULL_COORD));
-            return Ok(());
-        }
-        let Some(was_moving) = self
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|actor| actor.locomotor.as_ref())
-            .and_then(|loco| loco.walk_is_moving())
-        else {
-            return Ok(());
-        };
-        walk_find_sub_cell_dest(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &mut self.substrate,
-            &self.interner,
-            &mut self.scenario_rng,
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
-            id,
-            coord,
-            rules,
-            registry,
-        )?;
-        self.apply_call_follow_ups(rules, frame_effects);
-        let Some(loco) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|actor| actor.locomotor.as_mut())
-        else {
-            return Ok(());
-        };
-        if loco.step_head().is_none() && loco.walk_destination().is_none() {
-            // With no head, a null MoveTo writes only IsMoving.
-            loco.set_walk_destination(None);
-            if was_moving {
-                let answer = infantry_pending_deploy_stop_callback(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &self.team_script_vm,
-                    &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.trigger_runtime,
-                    id,
-                    rules,
-                );
-                self.apply_call_follow_ups(rules, frame_effects);
-                answer?;
-            }
-        }
-        Ok(())
+        })
+        .and_then(|actor| actor.locomotor.as_mut())
+    {
+        loco.set_step_head(coord.filter(|c| *c != super::foot_coordinate::NULL_COORD));
+        return Ok(());
     }
+    let Some(was_moving) = substrate
+        .entities
+        .get(id)
+        .and_then(|actor| actor.locomotor.as_ref())
+        .and_then(|loco| loco.walk_is_moving())
+    else {
+        return Ok(());
+    };
+    walk_find_sub_cell_dest(
+        playfield_bounds,
+        playfield_size_height,
+        &mut *substrate,
+        &*interner,
+        &mut *rng,
+        path_grid_slot,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlays,
+        id,
+        coord,
+        rules,
+        registry,
+    )?;
+    let Some(loco) = substrate
+        .entities
+        .get_mut(id)
+        .and_then(|actor| actor.locomotor.as_mut())
+    else {
+        return Ok(());
+    };
+    if loco.step_head().is_none() && loco.walk_destination().is_none() {
+        // With no head, a null MoveTo writes only IsMoving.
+        loco.set_walk_destination(None);
+        if was_moving {
+            infantry_pending_deploy_stop_callback(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                &mut *substrate,
+                &mut *interner,
+                terrain_objects,
+                session,
+                debug_tools,
+                &mut *rng,
+                fog,
+                alliances,
+                &mut *lifecycle_test_events,
+                &mut *sounds,
+                teams,
+                houses,
+                zone_grid,
+                path_grid_slot,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlays,
+                ares_firestorm,
+                triggers,
+                id,
+                rules,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(all(test, tests_sim_movement))]
@@ -949,12 +980,33 @@ mod tests {
                 z: 0,
             }));
         sim.substrate.raw_cell_occupation.mark_ground(7, 5, 0x20);
-        sim.foot_force_immediate_destination(
+        foot_force_immediate_destination(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            &sim.trigger_runtime,
             id,
             Some(DriveCoord::cell(7, 5, 0)),
             &rules,
             None,
-            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
         let actor = sim.substrate.entities.get(id).unwrap();

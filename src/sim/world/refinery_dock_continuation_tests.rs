@@ -14,6 +14,7 @@ use crate::sim::docking::building_dock;
 use crate::sim::mission::authority::mission_host_promote;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
+use crate::sim::movement::set_unit_null_destination;
 use crate::sim::radio::{self, RadioMessage, RadioPayload};
 use serde_json::{Value, json};
 
@@ -611,10 +612,32 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
                 None,
                 crate::sim::occupancy::CellListInsertion::PrependNonBuilding,
             );
-            s.sim.set_unit_null_destination(
+            set_unit_null_destination(
+                s.sim.playfield_bounds(),
+                s.sim.playfield_size_height(),
+                s.sim.object_placement_scope_depth(),
+                &mut s.sim.substrate,
+                &mut s.sim.interner,
+                &s.sim.terrain_objects,
+                &s.sim.session,
+                &s.sim.debug_tools,
+                &mut s.sim.scenario_rng,
+                &s.sim.fog,
+                &s.sim.house_alliances,
+                &mut s.sim.lifecycle_test_events,
+                &mut s.sim.sound_events,
+                &s.sim.team_script_vm,
+                &s.sim.houses,
+                s.sim.zone_grid.as_ref(),
+                &s.sim.path_grid,
+                &s.sim.resolved_terrain,
+                &s.sim.shared_cell_dummy,
+                s.sim.overlay_grid.as_ref(),
+                &s.sim.ares_firestorm,
+                &s.sim.ares_tunnels,
+                &s.sim.trigger_runtime,
                 s.miner,
                 &s.rules,
-                &mut crate::sim::world::FrameEffects::default(),
             );
             s.sim
                 .per_cell_process(

@@ -11,6 +11,7 @@ use crate::sim::components::DriveCoord;
 use crate::sim::crew_survival::building_survivor_count;
 use crate::sim::deploy::can_deploy_slash_unload;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::teleport_movement::teleport_move_to;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 const RULES: &str = "\
@@ -536,7 +537,36 @@ fn an_unpowered_teleporter_refuses_a_move() {
         z: 0,
     };
     assert_eq!(
-        sim.teleport_move_to(cleg, to, &rules, false, None, &mut FrameEffects::default()),
+        teleport_move_to(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            &sim.ares_tunnels,
+            &sim.trigger_runtime,
+            cleg,
+            to,
+            &rules,
+            false,
+            None
+        ),
         Ok(false)
     );
     assert_eq!(

@@ -16,6 +16,7 @@ use crate::sim::ext_modules::module_target_before;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::infantry_destination_inputs_available;
 use crate::sim::movement::infantry_setter_receiver;
 use crate::sim::movement::unit_setter_receiver;
@@ -569,7 +570,34 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             return true;
         }
         if requested.is_none() {
-            sim.assign_null_destination(prepared.receiver, self.rules, &mut self.frame_effects);
+            assign_null_destination(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                &sim.ares_tunnels,
+                &sim.trigger_runtime,
+                prepared.receiver,
+                self.rules,
+            );
+            sim.apply_call_follow_ups(self.rules, &mut self.frame_effects);
             return true;
         }
         let requested = requested.expect("nonnull destination arm");

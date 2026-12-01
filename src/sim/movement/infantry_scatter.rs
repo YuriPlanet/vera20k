@@ -25,6 +25,7 @@ use crate::sim::movement::jumpjet_movement::jumpjet_foot_destination;
 use crate::sim::movement::navcom::foot_null_destination;
 use crate::sim::movement::scatter::scatter_nearby_cell;
 use crate::sim::movement::scatter_cell::foot_scatter_neighbor;
+use crate::sim::movement::teleport_movement::teleport_move_to;
 use crate::sim::movement::walk_path::infantry_stop_driver;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
@@ -1122,8 +1123,37 @@ impl Simulation {
                     self.resolved_terrain.as_ref(),
                     Some((rules, &self.interner)),
                 )?;
-                let accepted =
-                    self.teleport_move_to(id, point, rules, false, registry, frame_effects)?;
+                let accepted = teleport_move_to(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.ares_tunnels,
+                    &self.trigger_runtime,
+                    id,
+                    point,
+                    rules,
+                    false,
+                    registry,
+                )?;
+                self.apply_call_follow_ups(rules, frame_effects);
                 let actor = self.substrate.entities.get_mut(id).unwrap();
                 super::DestinationTiming::from_rules(frame, rules).accept(actor);
                 Ok(accepted)
@@ -1285,7 +1315,7 @@ impl Simulation {
     ///
     /// NavQueue is not touched. The Jumpjet Stop's failed search uses the
     /// caller's overlay registry for synchronous damage. Walk's virtual class
-    /// callers dispatch through [`Self::assign_null_destination`].
+    /// callers dispatch through [`assign_null_destination`](crate::sim::movement::track_path::assign_null_destination).
     #[cfg(test)]
     pub(crate) fn set_infantry_null_destination(&mut self, id: u64, rules: &RuleSet) -> bool {
         set_infantry_null_destination(
@@ -1333,7 +1363,7 @@ impl Simulation {
 ///
 /// NavQueue is not touched. The Jumpjet Stop's failed search uses the
 /// caller's overlay registry for synchronous damage. Walk's virtual class
-/// callers dispatch through [`Self::assign_null_destination`].
+/// callers dispatch through [`assign_null_destination`](crate::sim::movement::track_path::assign_null_destination).
 pub(crate) fn set_infantry_null_destination(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,

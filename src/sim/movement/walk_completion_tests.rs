@@ -304,8 +304,7 @@ fn post_percell_completion_matches_original_setter_refusal_and_stop_order() {
             .register(HouseState::new(owner, 0, None, input["human"] == 1, 0, 0));
         sim.substrate.entities.insert(actor);
 
-        sim.finish_walk_navigation(1, &rules, &mut crate::sim::world::FrameEffects::default())
-            .unwrap();
+        sim.finish_walk_navigation(1, &rules).unwrap();
 
         let actor = sim.substrate.entities.get(1).unwrap();
         // This existing native corpus ends before final Mark(PUT). Neither
@@ -471,12 +470,8 @@ fn paid_walk_world_scold_tails_match_original_boundaries() {
             _ => {
                 // Supplied post-PerCell liveness is the native corpus boundary;
                 // these rows do not claim to execute a death/limbo producer.
-                sim.finish_walk_navigation(
-                    1,
-                    crate::rules::ruleset::RuleSet::empty_for_test(),
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap();
+                sim.finish_walk_navigation(1, crate::rules::ruleset::RuleSet::empty_for_test())
+                    .unwrap();
             }
         }
         assert_eq!(
