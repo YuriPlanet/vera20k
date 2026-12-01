@@ -3,8 +3,9 @@
 //! ([`crate::sim::anim_class::AnimFollowUp`], held by the `AnimStore`), the
 //! discoveries' ([`DiscoveryFollowUp`], held by [`DiscoveryFollowUps`]) and
 //! what a call leaves for the world caller that made it: the locomotors'
-//! stops, head commits' crate pickups, damage and Tag raises
-//! ([`CallFollowUp`], held by [`CallFollowUps`]).
+//! stops, head commits' crate pickups, damage, Tag raises and the other
+//! class calls a callee makes as its last act ([`CallFollowUp`], held by
+//! [`CallFollowUps`]).
 
 use std::collections::VecDeque;
 
@@ -176,7 +177,11 @@ impl Simulation {
 /// `Apply_area_damage` a callee leaves as its last act
 /// ([`CallFollowUp::Damage`]); and a Tag raise a callee leaves as its last
 /// act ([`CallFollowUp::Tag`]), with the rest of its caller's native body
-/// where that reads what the raise's actions change. Every function holding the world applies them
+/// where that reads what the raise's actions change; and the other class
+/// calls a callee makes as its last act without reading their answer: a
+/// scatter, an idle entry, a destination, a Stun, a Limbo, a slave reset,
+/// a (de)activation, a bullet's Fire, a parasite's exit, a captive's Guard,
+/// a building's stuff and a lifted object's release. Every function holding the world applies them
 /// right after its call into such a chain returns
 /// ([`Simulation::apply_call_follow_ups`]), before it reads the owner
 /// again: a unit its stop destroys is dead when the caller looks.
@@ -342,9 +347,10 @@ pub(crate) enum CallFollowUp {
     /// The captive's orders reset to Guard (vt+0x3D0,
     /// [`Simulation::reset_orders_to_guard`]) a capture made as its last act.
     GuardOrders { id: u64 },
-    /// `BuildingClass::EnableStuff` / `DisableStuff` (`0x00452480`,
-    /// [`Simulation::set_building_stuff_enabled`]) an owner change made on
-    /// building `id` as its last act.
+    /// A building's stuff switched on or off
+    /// ([`Simulation::set_building_stuff_enabled`]) as its callee's last act:
+    /// off for a returned tech building (`DisableStuff @ 0x00452480`, Ares
+    /// `10024150`), on after an owner change (`0x004484AF`, `0x004484C6`).
     BuildingStuff { id: u64, enabled: bool },
     /// The lifted object's release (`0x004D9509`,
     /// [`Simulation::release_locomotor`]) Foot's destination admission made

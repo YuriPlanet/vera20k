@@ -3,7 +3,7 @@
 //! This owner alone mutates Techno+3CD/+3CE. The fatal receiver still runs
 //! Mark(UP), passenger/crew work and its ordinary tail; +3CD then suppresses
 //! immediate UnInit. PostWarpValidation and Squid culling also sink a living,
-//! still-marked hull through [`Simulation::begin_living_ship_sinking`]. Foot AI
+//! still-marked hull through [`begin_living_ship_sinking`]. Foot AI
 //! skips Process, observes the sound edge, and Unit/Aircraft AI lowers the raw
 //! coordinate until its terminal RecordKill/UnInit.
 //! Native execution: tools/spatial_oracle/naval_sink_tick.
@@ -81,6 +81,9 @@ impl Simulation {
     /// Stun. Keep cell marking and passenger/crew work at the receiver's
     /// existing postlude, after this call. Object's exact-zero callback has
     /// already consumed the kill before Destroy and Techno death effects.
+    /// Tests only: it leaves the Stun for
+    /// [`Simulation::apply_call_follow_ups_for_test`].
+    #[cfg(any(test, feature = "test-support"))]
     pub fn begin_ship_sinking(&mut self, id: u64) {
         begin_ship_sinking(
             &mut self.substrate.entities,

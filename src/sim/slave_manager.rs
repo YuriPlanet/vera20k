@@ -2299,7 +2299,7 @@ impl Simulation {
     /// slaves with no killer and no house, which UnInits them in limbo, and
     /// is deleted; every node's slave then names `to` as its SlaveOwner.
     /// `UnitClass::Deploy` first runs the hand-off
-    /// ([`Self::slave_manager_hand_off`]).
+    /// ([`slave_manager_hand_off`]).
     pub(crate) fn transfer_slave_manager(
         &mut self,
         from: u64,

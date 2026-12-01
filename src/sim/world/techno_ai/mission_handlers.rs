@@ -2481,7 +2481,7 @@ const AREA_GUARD_CADENCE_JITTER_MAX: u32 = 5;
 /// post/leash/scan work (4D6D1A..4D6D68), preserving its target and navigation.
 /// Native controls: `harvest_attack_return --area-guard`.
 /// Every other Foot with a SlaveManager starts its hunt there
-/// (`0x004D6D69..0x004D6D73`, [`Simulation::begin_slave_hunt`]).
+/// (`0x004D6D69..0x004D6D73`, [`begin_slave_hunt`]).
 /// After establishing the post, the computer demolition arm queues Sabotage
 /// and returns 1 before leash/Approach/cadence work (4D6DBE..4D6E44), using
 /// the same admission predicate as Guard ([`guard_queues_sabotage`]).

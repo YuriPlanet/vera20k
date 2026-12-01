@@ -1100,6 +1100,9 @@ impl Simulation {
     /// passes the Health field itself; this uses the shared bridge_ground stock
     /// C4Warhead=Super fatal-path quotient, not general aliased packet
     /// support: override-only early damage-pointer writes remain outside it.
+    /// Tests only: it leaves the damage for
+    /// [`Simulation::apply_call_follow_ups_for_test`].
+    #[cfg(any(test, feature = "test-support"))]
     pub fn receive_own_health_c4(&mut self, id: u64, rules: &RuleSet) {
         receive_own_health_c4(
             &self.substrate.entities,

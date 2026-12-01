@@ -1186,7 +1186,7 @@ impl Simulation {
 
     /// Jumpjet State 5's sink for a dropped object its own landing test
     /// refused over water (`0x0054CEB4..0x0054CF37`): `+0x3CD` and the Stun
-    /// ([`Self::begin_living_ship_sinking`]), its slaves freed to the dropping
+    /// ([`begin_living_ship_sinking`]), its slaves freed to the dropping
     /// Magnetron with no house (`FreeSlaves(+0x428, 0)`, `0x0054CEDF`) and
     /// its SlaveManager deleted, and its death booked
     /// ([`Self::record_manipulated_kill`]).

@@ -2300,7 +2300,7 @@ impl Simulation {
     ///   the queued mission is not Attack; it is not Foot-gated. The funnel
     ///   below runs it for any actor and Stop's own copy
     ///   (0x004C769C-0x004C76AC) for a Unit only (0x004C7655-0x004C765F), both
-    ///   through `Simulation::reset_slave_manager`; the other orders outside
+    ///   through `reset_slave_manager`; the other orders outside
     ///   the funnel do not yet.
     /// * **`TeamClass__Remove_Member`** runs in the MEGAMISSION funnel
     ///   and in its shared prefix; the Event9 DEPLOY route and the dormant
@@ -2341,7 +2341,7 @@ impl Simulation {
 ///   the queued mission is not Attack; it is not Foot-gated. The funnel
 ///   below runs it for any actor and Stop's own copy
 ///   (0x004C769C-0x004C76AC) for a Unit only (0x004C7655-0x004C765F), both
-///   through `Simulation::reset_slave_manager`; the other orders outside
+///   through `reset_slave_manager`; the other orders outside
 ///   the funnel do not yet.
 /// * **`TeamClass__Remove_Member`** runs in the MEGAMISSION funnel
 ///   and in its shared prefix; the Event9 DEPLOY route and the dormant

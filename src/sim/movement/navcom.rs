@@ -1080,7 +1080,10 @@ impl crate::sim::world::Simulation {
 /// a Magnetron-lifted object (`+0x6AD`), a passenger of an open transport
 /// (`+0x82`) and a bunkered vehicle (`+0x2E4`) take no destination. An
 /// admitted one lets go of any object it holds aloft (`0x004D9509`,
-/// [`Self::release_locomotor`]) before NavCom is written. Class
+/// [`crate::sim::world::Simulation::release_locomotor`]) before NavCom is
+/// written: this leaves the release as its last act
+/// ([`CallFollowUp::ReleaseLift`]), which the world caller makes right after
+/// this returns. Class
 /// preprocessing precedes this call; publication, locomotor dispatch and
 /// accepted timers follow it. Retained-particle cleanup still requires
 /// its missing native owner and is not implied here.

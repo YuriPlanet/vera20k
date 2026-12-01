@@ -6,8 +6,7 @@
 //! (`0x004DADF5..0x004DAE59`).
 //!
 //! Receivers:
-//! - Unit `0x00743A50`: [`Simulation::unit_scatter_null`] and
-//!   [`Simulation::unit_scatter_from`].
+//! - Unit `0x00743A50`: [`unit_scatter_null`] and [`unit_scatter_from`].
 //! - Infantry `0x0051D0D0`: `infantry_scatter`.
 //! - Aircraft `0x0041A590`: when the current mission's MissionControl
 //!   `Scatter=` (`+0x9`) is set, `Enter_Idle_Mode(0, 1)` (`0x004176F0`,

@@ -1708,18 +1708,6 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
         }
     }
-
-    /// The forced-release idiom of the repair, heal, Iron Curtain and grinder
-    /// sites: arm the suppression timer, then ExitUnit.
-    pub(crate) fn parasite_force_release(&mut self, eater: u64, suppression: i32) {
-        parasite_force_release(
-            &mut self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            self.session.binary_frame(),
-            eater,
-            suppression,
-        )
-    }
 }
 
 /// The forced-release idiom of the repair, heal, Iron Curtain and grinder

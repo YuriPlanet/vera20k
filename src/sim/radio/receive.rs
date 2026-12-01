@@ -3125,7 +3125,10 @@ fn techno_repair_tick(
     entity.estimated_health.add_repair(heal);
     let eater = entity.parasite.eater();
     if let Some(eater) = eater {
-        sim.parasite_force_release(
+        crate::sim::combat::parasite::parasite_force_release(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            sim.session.binary_frame(),
             eater,
             crate::sim::combat::parasite::FORCED_RELEASE_SUPPRESSION_FRAMES,
         );
