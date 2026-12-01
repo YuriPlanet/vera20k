@@ -35,6 +35,7 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::production::ProductionState;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::LifecycleOutput;
@@ -508,7 +509,7 @@ fn publish_cameo_factory_link(
 /// choice of `sim::ai_base_building`, or a choice of `sim::ai_unit_choice`);
 /// then the held limbo object is destroyed without rewinding RNG
 /// (`0x004CA0E0`).
-pub(super) fn settle_abandoned(
+pub(crate) fn settle_abandoned(
     sim: &mut Simulation,
     rules: &RuleSet,
     owner_id: InternedId,
@@ -598,24 +599,37 @@ pub(crate) fn abandon_house_factories(
     effects: &mut FrameEffects<'_>,
 ) {
     for holder in sim.production.factories().owner_holders_last_first(owner) {
-        abandon_production(sim, rules, holder, owner, effects);
+        abandon_production(
+            &mut sim.substrate.call_follow_ups,
+            &sim.production,
+            holder,
+            owner,
+        );
+        sim.apply_call_follow_ups(rules, effects);
     }
 }
 
 /// `FactoryClass::AbandonProduction @ 0x004C9FF0` and the delete (`vt+0x20`)
 /// of `holder`'s factory, whose house (`+0x6C`) is `owner`: the object it
-/// holds is settled ([`settle_abandoned`]).
+/// holds is settled ([`settle_abandoned`]), then the factory is deleted, as
+/// the caller's last acts: left for it
+/// ([`crate::sim::world::CallFollowUp::SettleAbandoned`],
+/// [`crate::sim::world::CallFollowUp::DeleteFactory`]), which makes them
+/// right after this returns.
 pub(super) fn abandon_production(
-    sim: &mut Simulation,
-    rules: &RuleSet,
+    call_follow_ups: &mut CallFollowUps,
+    production: &ProductionState,
     holder: FactoryHolder,
     owner: InternedId,
-    effects: &mut FrameEffects<'_>,
 ) {
-    if let Some(abandoned) = sim.production.factories().pending_abandonment(holder) {
-        settle_abandoned(sim, rules, owner, holder, abandoned, effects);
+    if let Some(abandoned) = production.factories().pending_abandonment(holder) {
+        call_follow_ups.push(crate::sim::world::CallFollowUp::SettleAbandoned {
+            owner,
+            holder,
+            abandoned,
+        });
     }
-    sim.production.edit_factories().remove_factory(holder);
+    call_follow_ups.push(crate::sim::world::CallFollowUp::DeleteFactory { holder });
 }
 
 /// `FactoryClass_AbandonProduction` at `0x4CA07A`, after the refund: the
@@ -817,8 +831,7 @@ fn finish_house_abandon(
         start_next_queued(sim, rules, owner_id, category, effects);
     } else {
         sim.production
-            .edit_factories()
-            .remove_factory(FactoryHolder::House(owner_id, category));
+            .delete_factory(FactoryHolder::House(owner_id, category));
     }
 }
 
@@ -1372,8 +1385,7 @@ pub(in crate::sim) fn update_factory_queue(
         // Scalar Factory expiry clears the House pointer, without SidebarAbandon.
         // Existing cameo identity/live checks reject any stale raw link.
         sim.production
-            .edit_factories()
-            .remove_factory(FactoryHolder::House(owner, category));
+            .delete_factory(FactoryHolder::House(owner, category));
     }
 }
 

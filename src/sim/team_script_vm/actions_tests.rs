@@ -19,6 +19,7 @@ use crate::sim::team_script_vm::{
     TeamScriptAction, TeamScriptDefinition, TeamScriptVm, TeamTaskForceDefinition,
     TeamTaskForceEntry, TeamTypeDefinition, member_type_identity,
 };
+use crate::sim::tesla_charging::acquire_adjacent_tesla_coil;
 use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::answer_batched_direct_scans;
 use crate::sim::world::batch_target_scans;
@@ -357,7 +358,23 @@ fn tesla_charger_team_recalls_an_automatic_target_but_keeps_an_explicit_attack()
         let source = sim
             .spawn_object("SHK", "Americans", 11, 12, 0, &rules)
             .unwrap();
-        assert!(sim.acquire_adjacent_tesla_coil(source, &rules, &mut FrameEffects::default()));
+        assert!(acquire_adjacent_tesla_coil(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            source,
+            &rules
+        ));
+        sim.apply_call_follow_ups_for_test(&rules);
         if !automatic {
             sim.assign_target_represented(
                 source,
@@ -1065,21 +1082,9 @@ fn a_member_leaving_inside_a_placement_scope_skips_idle_mode() {
         entity.mission.set_current_for_test(hunt, 0);
     }
     sim.with_object_placement_scope(|sim| {
-        sim.team_remove_member(
-            team,
-            members[0],
-            false,
-            &rules,
-            &mut FrameEffects::default(),
-        );
+        sim.team_remove_member_for_test(team, members[0], false, &rules);
     });
-    sim.team_remove_member(
-        team,
-        members[1],
-        false,
-        &rules,
-        &mut FrameEffects::default(),
-    );
+    sim.team_remove_member_for_test(team, members[1], false, &rules);
     let queued = |id| sim.substrate.entities.get(id).unwrap().mission.queued();
     assert_eq!(queued(members[0]), MissionId::NONE, "inside the scope");
     assert_ne!(queued(members[1]), MissionId::NONE, "outside the scope");
@@ -1583,7 +1588,7 @@ fn script59_building_gate_and_retained_ammo_route_match_original_controls() {
         }
         if input["count"] == 0 {
             for &member in &members {
-                sim.team_remove_member(team, member, false, &rules, &mut FrameEffects::default());
+                sim.team_remove_member_for_test(team, member, false, &rules);
             }
         }
         if !first {

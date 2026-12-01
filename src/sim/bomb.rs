@@ -99,6 +99,7 @@ use crate::sim::combat::world_receiver::{
 use crate::sim::combat::{DeathEffects, UnderAttackEvent};
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::game_entity::GameEntity;
 use crate::sim::game_entity::ares_cell_spread_technos;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -152,6 +153,15 @@ impl BombList {
             self.records.keys().eq(self.carriers.iter()),
             "the authoritative bomb records disagree with the carrier index"
         );
+        for &carrier in &self.carriers {
+            debug_assert!(
+                substrate
+                    .entities
+                    .get(carrier)
+                    .is_some_and(GameEntity::is_object_alive),
+                "the authoritative bomb record outlives carrier {carrier}"
+            );
+        }
         for (id, entity) in substrate.entities.iter_sorted() {
             debug_assert_eq!(
                 entity.bomb(),

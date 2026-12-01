@@ -41,6 +41,7 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::assign_null_destination;
+use crate::sim::team_script_vm::team_remove_member;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 impl Simulation {
@@ -135,7 +136,19 @@ impl Simulation {
         }
         // TeamClass::LiberateMember (0x006EA870).
         if let Some(team) = self.team_script_vm.team_of(target) {
-            self.team_remove_member(team, target, false, rules, context.effects());
+            team_remove_member(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                team,
+                target,
+                false,
+            );
+            self.apply_call_follow_ups(rules, context.effects());
         }
         if let Some(controller) = self
             .substrate

@@ -1750,6 +1750,8 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
                 )
             );
         }
+        // Spawn imported the record before the fixture wrote the cache.
+        world.substrate.import_capture_manager_cache(mind);
         *world.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             row["native_cursor_before"].as_u64().unwrap() as u32,
         ));

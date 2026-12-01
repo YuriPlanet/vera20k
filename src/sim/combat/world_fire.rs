@@ -2584,6 +2584,7 @@ pub(super) fn emit_admitted_fire(
                     entry_target
                         .projectile_target(&world.terrain_objects, world.resolved_terrain.as_ref()),
                 ),
+                ares_nuke_sw: None,
             };
             let shot = super::fire_plan::NativeShot {
                 shooter: snap.stable_id,

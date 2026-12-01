@@ -2278,6 +2278,7 @@ fn redirect_find_path_destination(
         id,
         Some(requested),
         rules,
+        false,
     )
     .map_err(|cause| format!("Find_Path redirect: {cause}"))
 }

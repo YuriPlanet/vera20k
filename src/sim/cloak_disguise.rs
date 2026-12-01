@@ -624,8 +624,15 @@ impl ObjectSubstrate {
         }
         let result = update(self.cloaks.records.get_mut(&id)?);
         let cloak = *self.cloaks.records.get(&id)?;
+        if self.entities.get(id).and_then(|entity| entity.cloak()) == Some(&cloak) {
+            return Some(result);
+        }
         if let Some(entity) = self.entities.get_mut(id) {
-            entity.install_cloak(Some(Box::new(cloak)));
+            if let Some(cached) = entity.cloak_mut() {
+                *cached = cloak;
+            } else {
+                entity.install_cloak(Some(Box::new(cloak)));
+            }
         }
         Some(result)
     }
@@ -640,7 +647,11 @@ impl ObjectSubstrate {
 
     pub(crate) fn install_cloak_state(&mut self, id: u64, current_frame: i32, fully_cloaked: bool) {
         let Some(mut cloak) = self.cloak(id).copied() else {
-            self.install_cloak_record(id, CloakRuntime::new(current_frame));
+            let mut cloak = CloakRuntime::new(current_frame);
+            if fully_cloaked {
+                cloak.establish_unlimbo_fully_cloaked();
+            }
+            self.install_cloak_record(id, cloak);
             return;
         };
         if fully_cloaked {
@@ -1462,6 +1473,77 @@ mod tests {
                 .and_then(|entity| entity.cloak())
                 .is_none()
         );
+    }
+
+    #[test]
+    fn install_cloak_state_applies_fully_cloaked_to_a_new_runtime() {
+        let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
+        let id = sim
+            .construct_object_limbo_at_height(
+                "ENGINEER",
+                "Americans",
+                15,
+                15,
+                0,
+                0,
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .unwrap();
+        assert!(sim.substrate.cloak(id).is_none());
+
+        sim.substrate.install_cloak_state(id, 10, true);
+
+        assert_eq!(
+            sim.substrate.cloak(id).map(|cloak| cloak.state()),
+            Some(2),
+            "UnitClass::Unlimbo establishes state 2 on a new runtime"
+        );
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(id)
+                .and_then(|entity| entity.cloak())
+                .map(|cloak| cloak.state()),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn update_cloak_reuses_the_entity_cache_box() {
+        let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
+        let id = sim
+            .construct_object_limbo_at_height(
+                "ENGINEER",
+                "Americans",
+                15,
+                15,
+                0,
+                0,
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .unwrap();
+        sim.substrate
+            .install_cloak_record(id, CloakRuntime::new(10));
+        let before = sim
+            .substrate
+            .entities
+            .get(id)
+            .and_then(|entity| entity.cloak())
+            .expect("the store installs the cache") as *const CloakRuntime;
+
+        sim.substrate
+            .update_cloak(id, |cloak| cloak.set_depth_for_test(7));
+
+        let after = sim
+            .substrate
+            .entities
+            .get(id)
+            .and_then(|entity| entity.cloak())
+            .expect("the cache survives") as *const CloakRuntime;
+        assert_eq!(before, after, "a cloak update reuses the cache allocation");
+        assert_eq!(sim.substrate.cloak(id).map(|cloak| cloak.depth()), Some(7));
     }
 
     #[test]

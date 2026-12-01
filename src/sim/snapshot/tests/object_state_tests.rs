@@ -2128,3 +2128,57 @@ fn entity_construction_frame_round_trips_as_dispatch_start() {
         37
     );
 }
+
+#[test]
+fn player_load_reanchors_spawn_manager_timers_through_the_store() {
+    let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
+    let id = sim
+        .construct_object_limbo_at_height(
+            "ENGINEER",
+            "Americans",
+            15,
+            15,
+            0,
+            0,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let mut manager = crate::sim::spawn_manager::SpawnManagerState::for_test(
+        crate::sim::intern::InternedId::from_index(0),
+        Vec::new(),
+    );
+    manager.restart_timers_after_load(7);
+    sim.substrate
+        .entities
+        .get_mut(id)
+        .unwrap()
+        .install_spawn_manager(Box::new(manager));
+    assert!(sim.substrate.spawn_managers.get(id).is_none());
+
+    crate::sim::snapshot::simulation_restore::restore_object_timers_after_player_load(
+        &mut sim.substrate,
+        100,
+    );
+
+    assert_eq!(
+        sim.substrate
+            .spawn_managers
+            .get(id)
+            .expect("the owner takes the saved manager")
+            .update_timer()
+            .start_frame(),
+        100
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .spawn_manager()
+            .unwrap()
+            .update_timer()
+            .start_frame(),
+        100
+    );
+}

@@ -35,24 +35,20 @@ use crate::sim::world::validate_restored_spotlights;
 /// An ordinary player-file load re-anchors object-owned clocks after the
 /// global Frame has been read. Internal checkpoints keep their epochs.
 pub(super) fn restore_object_timers_after_player_load(
-    entities: &mut EntityStore,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
     binary_frame: u32,
 ) {
     let frame = binary_frame as i32;
-    for entity in entities.values_mut() {
+    for id in substrate.entities.keys_sorted() {
         // BuildingLoad453ECF calls NoInit43B680 for the independent repair Stage.
-        entity
-            .mission_leaf
-            .reconstruct_building_repair_progress_after_player_load(frame);
-        if let Some(manager) = entity.capture_manager_mut() {
-            manager.restart_timers_after_load(frame);
+        if let Some(entity) = substrate.entities.get_mut(id) {
+            entity
+                .mission_leaf
+                .reconstruct_building_repair_progress_after_player_load(frame);
         }
-        if let Some(manager) = entity.spawn_manager_mut() {
-            manager.restart_timers_after_load(frame);
-        }
-        if let Some(manager) = entity.slave_manager_mut() {
-            manager.restart_timer_after_load(frame);
-        }
+        substrate.update_capture_manager(id, |manager| manager.restart_timers_after_load(frame));
+        substrate.update_spawn_manager(id, |manager| manager.restart_timers_after_load(frame));
+        substrate.update_slave_manager(id, |manager| manager.restart_timer_after_load(frame));
     }
 }
 

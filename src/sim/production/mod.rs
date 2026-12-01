@@ -36,7 +36,9 @@ pub use self::factory::{
     PendingObject, ProductionState, STEP_RATE_MAX, STEP_RATE_MIN, StepOutcome, TimeToBuildInputs,
     category_for_object, time_to_build, type_base_build_time, type_build_time,
 };
+pub(crate) use self::factory::AbandonedObject;
 pub(crate) use self::factory_lifecycle::enqueue_selected;
+pub(crate) use self::factory_lifecycle::settle_abandoned;
 pub use self::factory_lifecycle::{FactoryRestoreError, ready_building_entity_for_owner};
 pub use self::factory_lifecycle::{
     ProductionCancellation, cancel_production_for_owner, enqueue_by_type,

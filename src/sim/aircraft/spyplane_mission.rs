@@ -97,7 +97,11 @@ pub(super) fn approach(
     match target {
         None => {
             sim.assign_aircraft_destination(id, None, rules, frame_effects);
-            super::queue_mission(&mut sim.substrate, id, MissionType::Retreat);
+            crate::sim::mission::authority::queue_mission(
+                &mut sim.substrate.entities,
+                id,
+                MissionType::Retreat,
+            );
         }
         Some(target) if super::nav_com_absent(&sim.substrate.entities, id) => {
             sim.assign_aircraft_destination(id, Some(target.into()), rules, frame_effects);
@@ -132,7 +136,11 @@ pub(super) fn approach(
         }
     }
     if distance <= OVERFLY_DISTANCE {
-        super::queue_mission(&mut sim.substrate, id, MissionType::SpyplaneOverfly);
+        crate::sim::mission::authority::queue_mission(
+            &mut sim.substrate.entities,
+            id,
+            MissionType::SpyplaneOverfly,
+        );
         if let Some(entity) = sim.substrate.entities.get_mut(id) {
             entity.mission_leaf.set_aircraft_action_latch(true);
         }

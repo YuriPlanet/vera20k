@@ -63,14 +63,8 @@ impl ObjectSubstrate {
         if !self.miners.records.contains_key(&id) {
             self.import_miner_cache(id);
         }
-        let (result, snapshot) = {
-            let miner = self.miners.records.get_mut(&id)?;
-            let result = update(miner);
-            (result, miner.clone())
-        };
-        if let Some(entity) = self.entities.get_mut(id) {
-            entity.install_miner(Box::new(snapshot));
-        }
+        let result = update(self.miners.records.get_mut(&id)?);
+        self.mirror_miner_cache(id);
         Some(result)
     }
 
@@ -79,11 +73,11 @@ impl ObjectSubstrate {
     /// The entity must already be stored; a constructor seeds its box before
     /// [`ObjectSubstrate::import_miner_cache`] adopts it.
     pub(crate) fn install_miner_record(&mut self, id: u64, miner: Miner) {
-        let Some(entity) = self.entities.get_mut(id) else {
+        if self.entities.get(id).is_none() {
             return;
-        };
-        self.miners.records.insert(id, miner.clone());
-        entity.install_miner(Box::new(miner));
+        }
+        self.miners.records.insert(id, miner);
+        self.mirror_miner_cache(id);
     }
 
     /// Ares10043740 changes the live Type without reconstructing Unit storage.
@@ -100,15 +94,28 @@ impl ObjectSubstrate {
             self.install_miner_record(id, miner);
             return;
         }
-        let snapshot = {
-            let Some(miner) = self.miners.records.get_mut(&id) else {
-                return;
-            };
-            miner.rebind_type(kind, object);
-            miner.clone()
+        let Some(miner) = self.miners.records.get_mut(&id) else {
+            return;
         };
+        miner.rebind_type(kind, object);
+        self.mirror_miner_cache(id);
+    }
+
+    /// Copy the authoritative record into the entity's serialized cache, reusing
+    /// the cache's bale vector instead of allocating a new box.
+    fn mirror_miner_cache(&mut self, id: u64) {
+        let Some(miner) = self.miners.records.get(&id) else {
+            return;
+        };
+        if self.entities.get(id).and_then(|entity| entity.miner()) == Some(miner) {
+            return;
+        }
         if let Some(entity) = self.entities.get_mut(id) {
-            entity.install_miner(Box::new(snapshot));
+            if let Some(cached) = entity.miner_mut() {
+                cached.clone_from(miner);
+            } else {
+                entity.install_miner(Box::new(miner.clone()));
+            }
         }
     }
 

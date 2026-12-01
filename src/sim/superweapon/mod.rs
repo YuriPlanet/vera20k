@@ -2933,6 +2933,37 @@ fn provider_supers(
     providers
 }
 
+/// Building43BE47..43BEF0 rechecks existing grants when one of its actual
+/// providers departs. The destructor checks only the base type, not upgrades.
+pub(crate) fn recheck_owned_supers_on_building_destruction(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    building: u64,
+    effects: &mut FrameEffects<'_>,
+    game_active: bool,
+) {
+    if !game_active {
+        return;
+    }
+    let Some(owner) = sim.substrate.entities.get(building).and_then(|entity| {
+        provided_supers(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &sim.super_weapons,
+            rules,
+            entity,
+            false,
+        )
+        .next()
+        .map(|_| entity.owner())
+    }) else {
+        return;
+    };
+    update_owned_supers(sim, rules, owner, effects);
+}
+
 /// House50AF10 holds, releases or revokes an owned Super after a power change,
 /// a House tech-tree recheck, building destruction or removal of a provider upgrade.
 /// Native code reads the shared building providers and retained power totals;

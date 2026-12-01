@@ -28,7 +28,7 @@ fn nuke_rules() -> RuleSet {
     .unwrap()
 }
 
-fn nuke_scene() -> (Simulation, RuleSet, InternedId, InternedId) {
+fn nuke_scene() -> (Simulation, RuleSet, InternedId, InternedId, u64) {
     let rules = nuke_rules();
     let mut sim = Simulation::with_seed(0);
     let owner = sim.interner.intern("Americans");
@@ -40,13 +40,14 @@ fn nuke_scene() -> (Simulation, RuleSet, InternedId, InternedId) {
         .entry(owner)
         .or_default()
         .insert(type_id, SuperWeaponInstance::new(type_id, owner, 0));
-    sim.spawn_object("NAMISL", "Americans", 10, 10, 0, &rules)
+    let building = sim
+        .spawn_object("NAMISL", "Americans", 10, 10, 0, &rules)
         .unwrap();
     sim.power_states
         .map_mut_for_test()
         .entry(owner)
         .or_default();
-    (sim, rules, owner, type_id)
+    (sim, rules, owner, type_id, building)
 }
 
 fn nuke_view(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> SuperWeaponView {
@@ -58,7 +59,7 @@ fn nuke_view(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> SuperWeapo
 
 #[test]
 fn charged_super_held_by_low_power_stays_charged_but_cannot_fire() {
-    let (mut sim, rules, owner, type_id) = nuke_scene();
+    let (mut sim, rules, owner, type_id, _) = nuke_scene();
 
     // House50B1D0 grant while powered starts the recharge.
     grant_provided_supers(
@@ -110,6 +111,38 @@ fn charged_super_held_by_low_power_stays_charged_but_cannot_fire() {
     update_owned_supers(&mut sim, &rules, owner, &mut Default::default());
     assert!(!sim.super_weapons[&owner][&type_id].is_suspended);
     assert!(nuke_view(&sim, &rules, owner).can_fire);
+}
+
+#[test]
+fn provider_destructor_recheck_deactivates_only_in_active_game_state() {
+    for (game_state, expected_active) in [(1, false), (0, true)] {
+        let (mut sim, rules, owner, type_id, building) = nuke_scene();
+        grant_provided_supers(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &sim.power_states,
+            &mut sim.super_weapons,
+            &rules,
+            owner,
+        );
+        assert!(sim.super_weapons[&owner][&type_id].is_active);
+
+        sim.uninit_with_rules(building, &rules);
+        sim.process_pending_delete_with(
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+            game_state,
+            false,
+        );
+
+        assert!(!sim.substrate.entities.contains(building));
+        assert_eq!(
+            sim.super_weapons[&owner][&type_id].is_active,
+            expected_active
+        );
+    }
 }
 
 mod layered_enum_history {

@@ -676,7 +676,6 @@ impl Simulation {
                         granted_source.map(|(source, _)| source),
                         &event,
                         rules,
-                        overlay_registry,
                         frame_effects,
                     ));
                 }
