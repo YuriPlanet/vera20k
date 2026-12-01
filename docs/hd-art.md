@@ -9,7 +9,9 @@ is off by default; off, or without a pack, the game draws the original
 picture, byte for byte.
 
 It only touches the battlefield and the sidebar. Health bars, timers,
-messages, tooltips, menus and the cursor stay as they are. It is
+messages, tooltips, menus and the cursor keep their original pictures; a
+unit's health bar stays over the zoomed unit and grows with it by whole
+steps, so it is twice its size at 200%, every pixel doubled. It is
 presentation only: nothing reaches the simulation, a save, a replay or the
 network, so players in one match can use different settings.
 

@@ -21,14 +21,14 @@ use crate::ui::main_menu_dialogs::options::HealthBarMode;
 use serde_json::Value;
 
 #[test]
-#[ignore = "requires retail assets and GPU; screen-pixel health bars across wheel zoom"]
-fn wheel_zoom_keeps_mobile_health_pixels_identical() {
+#[ignore = "requires retail assets and GPU; sharp health bars grown by whole steps across wheel zoom"]
+fn wheel_zoom_grows_mobile_health_by_whole_steps() {
     wheel_zoom_health_pixels("MTNK", EntityCategory::Unit);
 }
 
 #[test]
 #[ignore = "requires retail assets and GPU; issue3097 infantry health across wheel zoom"]
-fn wheel_zoom_keeps_infantry_health_pixels_identical() {
+fn wheel_zoom_grows_infantry_health_by_whole_steps() {
     wheel_zoom_health_pixels("E1", EntityCategory::Infantry);
 }
 
@@ -82,16 +82,26 @@ fn wheel_zoom_health_pixels(type_name: &str, category: EntityCategory) {
     let coord = crate::sim::movement::ground_pose::object_get_coords(entity, None);
     let point = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
     let mut cam = camera(size);
-    cam.camera_pos = [point.0 - 63.0, point.1 - 180.0];
+    cam.camera_pos = [point.0 - 63.0, point.1 - 100.0];
     let anchor = point;
     let pip_count = if category == EntityCategory::Infantry {
         8
     } else {
         17
     };
+    // The middle of the strip right of the unit's point, as gamemd draws it:
+    // MTNK's bracket covers 63..98 at point 80 (`unit_health.json`), an
+    // infantry's 8 pips two pixels apart from -5 cover -6..9.
+    let middle_x = if category == EntityCategory::Infantry {
+        2
+    } else {
+        1
+    };
     let mut reference: Option<(Vec<u8>, [u32; 2], [i32; 2])> = None;
     let mut native_infantry_fills = None;
-    for zoom in [1.0, 1.25, 0.8, 1.0 / 1.5] {
+    // The strip grows by whole steps only: twice its pixels at 2, HD art's
+    // start zoom (`render::hd_switch::DEFAULT_ZOOM`), its own pixels below.
+    for (zoom, step) in [(1.0, 1), (1.25, 1), (0.8, 1), (1.0 / 1.5, 1), (2.0, 2)] {
         cam.zoom = zoom;
         batch.write_camera(&gpu.queue, cam);
         // The world camera draws the target at the zoom
@@ -144,10 +154,17 @@ fn wheel_zoom_health_pixels(type_name: &str, category: EntityCategory) {
             &gpu.queue,
             world,
             cam.camera_pos,
-            // The mobile border straddles an A boundary at its parent point.
-            // It must still sample live A in frame pixels, while fills bypass A.
+            // The mobile border straddles an A boundary at its middle, the
+            // point zoom keeps where the world puts it. It must still sample
+            // live A in frame pixels, while fills bypass A.
             &(0..world[0] * world[1])
-                .map(|index| if index % world[0] < 63 { 0 } else { 127 })
+                .map(|index| {
+                    if index % world[0] < 63 + middle_x {
+                        0
+                    } else {
+                        127
+                    }
+                })
                 .collect::<Vec<_>>(),
         );
         batch.bind_shroud(&gpu.device, Some(&a));
@@ -222,32 +239,51 @@ fn wheel_zoom_health_pixels(type_name: &str, category: EntityCategory) {
             let offset = ((y * size[0] + bounds[0]) * 4) as usize;
             strip.extend_from_slice(&pixels[offset..offset + extent[0] as usize * 4]);
         }
-        let offset = [
-            bounds[0] as i32 - frame_anchor[0],
-            bounds[1] as i32 - frame_anchor[1],
+        // Twice the visible strip's middle, from the projected point.
+        let middle = [
+            (bounds[0] + bounds[2]) as i32 - 2 * frame_anchor[0],
+            (bounds[1] + bounds[3]) as i32 - 2 * frame_anchor[1],
         ];
-        if let Some((reference, reference_extent, reference_offset)) = &reference {
+        if let Some((reference, reference_extent, reference_middle)) = &reference {
             assert_eq!(
-                extent, *reference_extent,
-                "zoom {zoom}: fixed health footprint"
+                extent,
+                reference_extent.map(|v| v * step as u32),
+                "zoom {zoom}: health footprint grown {step} times"
             );
+            // The 100% strip with each pixel `step` times as wide and high.
+            let grown: Vec<u8> = reference
+                .chunks_exact(reference_extent[0] as usize * 4)
+                .flat_map(|row| {
+                    let row: Vec<u8> = row
+                        .chunks_exact(4)
+                        .flat_map(|pixel| pixel.repeat(step))
+                        .collect();
+                    std::iter::repeat_n(row, step).flatten()
+                })
+                .collect();
             assert!(
-                &strip == reference,
+                strip == grown,
                 "zoom {zoom}: health border, pip texels and spacing; first differing byte {:?}",
                 strip
                     .iter()
-                    .zip(reference)
+                    .zip(&grown)
                     .position(|(actual, expected)| actual != expected)
             );
-            // Allow whole-strip rounding by one screen pixel; every internal
-            // pixel above must remain identical and the roof/parent attachment
-            // must still follow the projected world point.
+            // Every pixel above is 100%'s, grown by a whole step, and the
+            // strip stays over the zoomed unit: its middle is as far from the
+            // projected point as the world takes it, give or take one screen
+            // pixel of whole-strip rounding. Kept around the point instead,
+            // a strip keeping its pixels sinks into the unit's zoomed body.
             assert!(
-                (0..2).all(|axis| (offset[axis] - reference_offset[axis]).abs() <= 1),
-                "zoom {zoom}: health follows its projected anchor"
+                (0..2).all(|axis| {
+                    let expected = reference_middle[axis] as f32 * zoom;
+                    (middle[axis] as f32 - expected).abs() <= 2.0
+                }),
+                "zoom {zoom}: health middle (x2) {middle:?} follows the zoomed world, \
+                 100%'s (x2) {reference_middle:?}"
             );
         } else {
-            reference = Some((strip, extent, offset));
+            reference = Some((strip, extent, middle));
         }
     }
 }

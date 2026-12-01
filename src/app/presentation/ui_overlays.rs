@@ -1751,6 +1751,10 @@ fn keep_health_pips_screen_size<'a>(
     }
 }
 
+/// Keeps the strip's pictures at their pixel size under `zoom`: each moves
+/// toward `anchor` by it, so `anchor` alone stays where the world puts it. A
+/// building's is its first pip on the roof, a unit's the middle of its pip
+/// row ([`unit_strip_middle`]).
 fn keep_health_strip_screen_size(strip: &mut TechnoExtras, anchor: (f32, f32), zoom: f32) {
     keep_health_pips_screen_size(
         strip
@@ -1761,6 +1765,37 @@ fn keep_health_strip_screen_size(strip: &mut TechnoExtras, anchor: (f32, f32), z
         anchor,
         zoom,
     );
+}
+
+/// The part of the wheel zoom a unit's health strip keeps its pixels
+/// against. It grows with the battlefield by whole steps only (twice its
+/// pixels from 200%, HD art's start zoom), so its one-pixel border and pips
+/// stay sharp and even (issue 3097); zoomed out it keeps its pixels.
+fn unit_strip_pixel_zoom(zoom: f32) -> f32 {
+    // Within 1/64 below a step counts as that step: four wheel notches from
+    // 100% reach 200% only to f32 precision.
+    zoom / (zoom + 1.0 / 64.0).floor().max(1.0)
+}
+
+/// The point of a unit's health strip that wheel zoom keeps where the world
+/// puts it: the middle of its full row of `pips` pips, from its first pip's
+/// picture (`fills[first_pip]`) whatever its health, else its bracket's
+/// middle. Kept around the unit's own point instead, a strip keeping its
+/// pixels would sink into the unit's zoomed body.
+fn unit_strip_middle(strip: &TechnoExtras, first_pip: usize, pips: u32) -> Option<(f32, f32)> {
+    let middle = |picture: &SpriteInstance| {
+        (
+            picture.position[0] + picture.size[0] / 2.0,
+            picture.position[1] + picture.size[1] / 2.0,
+        )
+    };
+    match strip.fills.get(first_pip) {
+        Some(pip) => {
+            let (x, y) = middle(pip);
+            Some((x + health_templates::unit_row_half_width(pips), y))
+        }
+        None => strip.background.as_ref().map(middle),
+    }
 }
 
 /// Phobos `ShieldClass::DrawShieldBar_Pip`: the entry's own triplet when its
@@ -2641,7 +2676,8 @@ pub(crate) fn techno_extras_for_parent(
         });
     }
     let (Some(rules), Some(object), Some(shape)) = (rules, object, overlay.pips()) else {
-        keep_health_strip_screen_size(&mut strip, (sx, sy), viewport.zoom);
+        let middle = unit_strip_middle(&strip, strip.fills.len(), num_pips).unwrap_or((sx, sy));
+        keep_health_strip_screen_size(&mut strip, middle, unit_strip_pixel_zoom(viewport.zoom));
         strip.cull_health_to_viewport(viewport);
         return strip;
     };
@@ -2689,6 +2725,8 @@ pub(crate) fn techno_extras_for_parent(
         HealthBand::Green
     };
     strip.fills.reserve(filled as usize);
+    // After any Phobos shield pips.
+    let first_pip = strip.fills.len();
     health_templates::bar(
         class,
         false,
@@ -2756,7 +2794,8 @@ pub(crate) fn techno_extras_for_parent(
     // Only health is deferred to the final frame. PIPS2 scale and both
     // self-heal materials (including destination-halving601) rasterize on
     // the native world lattice and scale once with the completed scene.
-    keep_health_strip_screen_size(&mut strip, (sx, sy), viewport.zoom);
+    let middle = unit_strip_middle(&strip, first_pip, num_pips).unwrap_or((sx, sy));
+    keep_health_strip_screen_size(&mut strip, middle, unit_strip_pixel_zoom(viewport.zoom));
     strip.cull_health_to_viewport(viewport);
     strip
 }
