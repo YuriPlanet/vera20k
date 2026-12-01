@@ -7,7 +7,7 @@ use crate::rules::locomotor_type::MovementZone;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
-use crate::sim::world::{RevealOutcome, Simulation};
+use crate::sim::world::Simulation;
 use std::collections::BTreeSet;
 
 /// Helper: advance a sim by one tick with empty inputs.

@@ -91,7 +91,7 @@ pub(super) fn retreat(
             // cell no NavCom is.
             let here = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
             let own = crate::sim::cell_rect::get_cellclass_fallback_leptons(
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 here.x,
                 here.y,
             );
@@ -135,7 +135,7 @@ impl RetreatHost for WorldRetreat<'_> {
         aircraft_edge_cell(
             self.sim.playfield_bounds(),
             &mut self.sim.scenario_rng,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             edge,
         )
     }

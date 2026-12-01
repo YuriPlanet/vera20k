@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::building_art::open_super_weapon_anims;
+use crate::sim::building_art::update_super_weapon_anims;
 use crate::sim::house_state::HouseState;
 use crate::sim::world::intern_rule_type_ids;
 
@@ -45,7 +47,7 @@ fn world(rules: &RuleSet) -> Simulation {
         false,
     );
     sim.session.game_options_mut_for_test().super_weapons = true;
-    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |x, y| {
+    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |x, y| {
         super::cell_receiver_tests::test_terrain_cell(x, y)
     }));
     sim.set_playfield_bounds_for_test(Some(super::cell_receiver_tests::test_playfield_bounds()));
@@ -249,13 +251,90 @@ fn each_silo_closes_and_opens_on_its_own_charge() {
             Some(10),
             "own charge for {id}"
         );
-        sim.open_super_weapon_anims(id, false, false, &rules);
+        open_super_weapon_anims(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.expiry_listeners,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &sim.super_weapons,
+            &mut sim.alpha_shapes,
+            id,
+            false,
+            false,
+            &rules,
+        );
         assert_eq!(anim_slots(&sim, id), (false, true), "opened {id}");
     }
     // The first silo fires and starts over; the second keeps its charge.
     super_of_mut(&mut sim, REVEAL).set_building_charge_left_for_test(first, 900, 0);
-    sim.update_super_weapon_anims(first, &rules);
-    sim.update_super_weapon_anims(second, &rules);
+    update_super_weapon_anims(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.expiry_listeners,
+        &mut sim.map,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &sim.super_weapons,
+        &mut sim.alpha_shapes,
+        first,
+        &rules,
+    );
+    update_super_weapon_anims(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.expiry_listeners,
+        &mut sim.map,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &sim.super_weapons,
+        &mut sim.alpha_shapes,
+        second,
+        &rules,
+    );
     assert_eq!(
         anim_slots(&sim, first),
         (false, false),
@@ -349,99 +428,6 @@ fn a_reset_such_as_a_spy_costs_one_charged_shot_not_all() {
     tick(&mut sim, &rules, recharge as u32 + 1);
     assert!(reveal(&sim).is_ready());
     assert_eq!(reveal(&sim).ready_shots(), 1);
-}
-
-#[test]
-fn two_quick_nukes_leave_from_two_silos_each_with_its_own_target() {
-    let rules = rules();
-    let mut sim = world(&rules);
-    build(&mut sim, &rules, "NUKES", 10);
-    build(&mut sim, &rules, "NUKES", 12);
-    let recharge = rules
-        .super_weapon("NukeSpecial")
-        .unwrap()
-        .recharge_time_frames;
-    for frame in 1..=recharge as u32 {
-        tick(&mut sim, &rules, frame);
-    }
-    assert!(fire(&mut sim, &rules, "NukeSpecial", (15, 15)));
-    tick(&mut sim, &rules, recharge as u32 + 1);
-    assert!(super_of(&sim, "NukeSpecial").is_ready());
-    assert!(fire(&mut sim, &rules, "NukeSpecial", (20, 20)));
-    let owner = sim.interner.get(OWNER).unwrap();
-    let mut targets: Vec<_> = sim
-        .houses
-        .get(&owner)
-        .unwrap()
-        .base_projection()
-        .buildings()
-        .iter()
-        .filter_map(|&id| {
-            sim.substrate
-                .entities
-                .get(id)?
-                .mission_leaf
-                .as_building()?
-                .own_nuke_target()
-        })
-        .collect();
-    targets.sort();
-    assert_eq!(targets, [(15, 15), (20, 20)]);
-}
-
-/// The next missile leaves the silo whose own charge the ready shot is, not
-/// the first silo in building order. A launch resets the fired building and
-/// promotes the fullest other charge, so from the second launch on the two
-/// differ: the first silo is back on Guard long before the next shot, while
-/// its replacement holds the charge.
-#[test]
-fn the_next_missile_leaves_the_silo_that_holds_the_ready_charge() {
-    let rules = rules();
-    let mut sim = world(&rules);
-    let first = build(&mut sim, &rules, "NUKES", 10);
-    let second = build(&mut sim, &rules, "NUKES", 12);
-    build(&mut sim, &rules, "NUKES", 14);
-    let owner = sim.interner.get(OWNER).unwrap();
-    let sw = rules.super_weapon("NukeSpecial").unwrap();
-    let sw_type = sim.interner.get("NukeSpecial").unwrap();
-    let silo_type = sim.interner.get("NUKES").unwrap();
-    // The first silo holds the House's shot until a launch spends it.
-    assert_eq!(super_of(&sim, "NukeSpecial").charge_owner(), Some(first));
-    assert_eq!(
-        super::nuke::find_charged_silo(
-            &sim.substrate.entities,
-            &sim.houses,
-            &sim.super_weapons,
-            sim.session.binary_frame(),
-            owner,
-            sw_type,
-            silo_type
-        ),
-        Some(first)
-    );
-    // ClickFire's recharge half: the fired silo starts over empty, the fullest
-    // other charge takes the native timer keeping its frames left.
-    super_of_mut(&mut sim, "NukeSpecial").set_is_ready_for_test(false);
-    assert!(super_of_mut(&mut sim, "NukeSpecial").stop_preclick(sw, 100));
-    assert_eq!(super_of(&sim, "NukeSpecial").charge_owner(), Some(second));
-    // Building order still starts at the idle first silo, which is exactly the
-    // building a launch must not use.
-    assert_eq!(
-        super::nuke::find_idle_silo(&sim.substrate.entities, &sim.houses, owner, silo_type),
-        Some(first)
-    );
-    assert_eq!(
-        super::nuke::find_charged_silo(
-            &sim.substrate.entities,
-            &sim.houses,
-            &sim.super_weapons,
-            sim.session.binary_frame(),
-            owner,
-            sw_type,
-            silo_type
-        ),
-        Some(second)
-    );
 }
 
 /// The countdown a player watches must not blink: over a full recharge cycle

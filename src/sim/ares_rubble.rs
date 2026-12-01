@@ -64,7 +64,7 @@ impl Simulation {
         let location = crate::sim::movement::ground_pose::position_world_coord(&building.position);
         let coords = crate::sim::movement::ground_pose::object_get_coords(
             building,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         // `Facing.current().value256()` (`((raw >> 7) + 1) >> 1`).
         let facing = building.body_facing_dir(self.session.binary_frame());
@@ -78,7 +78,7 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &mut self.expiry_listeners,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             building_id,
         );
@@ -129,17 +129,17 @@ impl Simulation {
                         entity.health.set(strength.min(full));
                     }
                 }
-                let _ = self.with_object_placement_scope(|sim| {
-                    sim.reveal_constructed_object_at_coord_with_overlay_context(
-                        new_id,
-                        location,
-                        facing,
-                        PlacementEvidence::EvaluateMark,
-                        rules,
-                        registry,
-                        effects,
-                    )
-                });
+                let bracket = self.object_placement_scope.open();
+                let _ = self.reveal_constructed_object_at_coord_with_overlay_context(
+                    new_id,
+                    location,
+                    facing,
+                    PlacementEvidence::EvaluateMark,
+                    rules,
+                    registry,
+                    effects,
+                );
+                self.object_placement_scope.close(bracket);
             }
         }
         if let Some(anim) = switch.anim.as_deref() {
@@ -159,10 +159,10 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &mut self.houses,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
@@ -233,7 +233,7 @@ impl Simulation {
             let feet: Vec<u64> = native_cell_content(
                 &self.substrate.occupancy,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 cell,
             )
             .filter_map(|member| match member {

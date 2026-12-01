@@ -380,25 +380,6 @@ impl BuildingDown {
 pub(crate) mod native_route {
     use serde_json::Value;
 
-    /// The rows of one entry route (`player`, `computer`, `deploy`, `sale`).
-    pub(crate) fn rows(route: &str) -> Vec<Value> {
-        let corpus: Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/building_construction.json",
-        ))
-        .unwrap();
-        corpus["route"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|row| row["input"]["route"] == route)
-            .cloned()
-            .collect()
-    }
-
-    pub(crate) fn control(row: &Value) -> [i32; 3] {
-        serde_json::from_value(row["input"]["control"].clone()).unwrap()
-    }
-
     /// Compare the building after one frame's visit with that frame's row.
     /// Answers whether it has opened.
     pub(crate) fn assert_frame(

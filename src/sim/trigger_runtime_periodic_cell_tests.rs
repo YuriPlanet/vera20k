@@ -31,8 +31,8 @@ fn successful_load_discards_only_the_dummy_cell_tag_attachment() {
          [Actions]\nD=1,28,0,7,0,0,0,0,A\nR=1,28,0,8,0,0,0,0,A\n\
          [Tags]\nDT=2,Dummy,D\nRT=2,Real,R\n[CellTags]\n99099=DT\n15015=RT\n",
     );
-    let dummy = Simulation::trigger_cell_identity(&sim.resolved_terrain, (99, 99));
-    let real = Simulation::trigger_cell_identity(&sim.resolved_terrain, (15, 15));
+    let dummy = Simulation::trigger_cell_identity(&sim.map.resolved_terrain, (99, 99));
+    let real = Simulation::trigger_cell_identity(&sim.map.resolved_terrain, (15, 15));
     assert_eq!(dummy, NativeCellIdentity::Dummy);
     assert_ne!(real, dummy);
     assert_eq!(sim.trigger_runtime.cell_tags.len(), 2);
@@ -48,7 +48,7 @@ fn successful_load_discards_only_the_dummy_cell_tag_attachment() {
             &mut sim.scenario_rng,
             &sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &mut sim.trigger_runtime,
             trigger,
@@ -61,7 +61,7 @@ fn successful_load_discards_only_the_dummy_cell_tag_attachment() {
         ));
         assert_ne!(sim.trigger_runtime.trigger(trigger).unwrap().completed, 0);
     }
-    let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
     let saved = GameSnapshot::save(&sim, 0, 0, "Dummy Cell Tag", 0);
     let mut loaded = GameSnapshot::load(&saved).unwrap().sim;
     let mut expected = loaded.trigger_runtime.clone();
@@ -75,8 +75,8 @@ fn successful_load_discards_only_the_dummy_cell_tag_attachment() {
     reconstruct_cellclass_dummy_for_map_resize(
         &mut loaded.substrate.raw_cell_occupation,
         &mut loaded.substrate.base_reservations,
-        loaded.resolved_terrain.as_ref(),
-        &loaded.shared_cell_dummy,
+        loaded.map.resolved_terrain.as_ref(),
+        &loaded.map.shared_cell_dummy,
         &mut loaded.trigger_runtime,
     );
     assert!(!loaded.trigger_runtime.cell_tags.contains_key(&dummy));
@@ -196,7 +196,8 @@ fn periodic_flight_cell_admission_matches_the_original_class_getter_controls() {
         }
         sim.substrate.entities.insert(actor);
         if let Some(flags) = input["cellflags"].as_u64() {
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_mut()
                 .unwrap()
                 .cell_mut_for_test(cell.0, cell.1)
@@ -232,7 +233,7 @@ fn periodic_flight_cell_admission_matches_the_original_class_getter_controls() {
             &sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.trigger_runtime,
             sim.session.binary_frame(),
             id,
@@ -311,7 +312,7 @@ fn ground_foot_and_buildings_do_not_enter_the_periodic_flight_path() {
             &sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.trigger_runtime,
             sim.session.binary_frame(),
             id,

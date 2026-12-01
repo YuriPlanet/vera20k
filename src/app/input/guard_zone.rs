@@ -730,16 +730,6 @@ impl GuardZoneState {
     }
 
     #[cfg(test)]
-    fn assignment_count(&self) -> usize {
-        self.assignments.len()
-    }
-
-    #[cfg(test)]
-    fn factory_count(&self) -> usize {
-        self.factories.len()
-    }
-
-    #[cfg(test)]
     fn support_count(&self) -> usize {
         self.supports.len()
     }

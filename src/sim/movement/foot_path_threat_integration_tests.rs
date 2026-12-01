@@ -106,7 +106,7 @@ fn live_avoid_threats_membership_reads_admitted_house_grid_through_search_and_sn
     assert!(
         house_threat_at_cell(
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             american,
             (16, 15)
         )
@@ -142,7 +142,7 @@ fn live_avoid_threats_membership_reads_admitted_house_grid_through_search_and_sn
         &mut sim.scenario_rng,
         &mut sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.trigger_runtime,
         team_type,
         Some(american),
@@ -166,7 +166,7 @@ fn live_avoid_threats_membership_reads_admitted_house_grid_through_search_and_sn
             .path_threat_coefficient_for_team(sim.team_script_vm.member_avoids_threats(mover)),
         NativeF64Bits::ONE
     );
-    let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
     let grids = sim
         .houses
         .iter()

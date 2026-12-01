@@ -80,14 +80,14 @@ fn boarded_transport(sim: &mut Simulation, rules: &RuleSet, kind: &str) -> (u64,
             &sim.type_tech_levels,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.ares_tunnels,
             rules,
             passenger,
             carrier
         )
     );
-    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     for _ in 0..240 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 33);
         if sim
@@ -136,7 +136,7 @@ fn boarded_transport(sim: &mut Simulation, rules: &RuleSet, kind: &str) -> (u64,
 /// around its initial Location. Collapse below will use the real producer.
 fn put_on_deck(sim: &mut Simulation, rules: &RuleSet, id: u64, water: bool) {
     sim.foot_mark_remove_for_test(id, rules, None);
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     if water {
         // A Water tile under the deck: the Recalc(-1) the landing's
         // Place_Down runs reads the cell's land back from it.
@@ -170,11 +170,11 @@ fn put_on_deck(sim: &mut Simulation, rules: &RuleSet, id: u64, water: bool) {
         &sim.fog,
         &mut sim.lifecycle_test_events,
         &mut sim.houses,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.overlay_grid,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.overlay_grid,
         &mut sim.power_states,
         &sim.trigger_runtime,
         id,
@@ -189,6 +189,7 @@ fn put_on_deck(sim: &mut Simulation, rules: &RuleSet, id: u64, water: bool) {
 
 fn remove_deck(sim: &mut Simulation) {
     let cell = sim
+        .map
         .resolved_terrain
         .as_mut()
         .unwrap()
@@ -232,7 +233,7 @@ fn a_bridge_drop_plays_voice_falling_once_through_foot_ai() {
         // The app consumes this retained channel between frames; observe
         // only the new turn's emissions here.
         sim.sound_events.clear_for_test();
-        let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+        let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
         assert!(
             sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33)
                 .frame_committed
@@ -361,7 +362,7 @@ fn run_drop(sim: &mut Simulation, rules: &RuleSet, carrier: u64, passenger: u64,
             .entities
             .get(carrier)
             .map(|e| ground_pose::position_world_coord(&e.position).z);
-        let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+        let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
         let before_anims = sim
             .substrate
             .anims
@@ -654,7 +655,7 @@ fn attached_animation_retirement_releases_a_landed_paratrooper() {
         .parachute_animation()
         .expect("retail canopy is bound");
     for _ in 0..512 {
-        let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+        let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
         assert!(
             sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33)
                 .frame_committed
@@ -689,7 +690,7 @@ fn attached_animation_retirement_releases_a_landed_paratrooper() {
         None,
         &mut FrameEffects::default(),
     );
-    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
     let entity = sim.substrate.entities.get(infantry).unwrap();
     assert!(entity.is_falling_down());

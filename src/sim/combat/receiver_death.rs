@@ -4,6 +4,9 @@
 //! `0x00737C90` and `0x00442230`).
 
 use super::*;
+use crate::sim::ares_tiberium::ares_spill_tiberium;
+use crate::sim::ares_tiberium::ares_tiberium_remains;
+use crate::sim::combat::unit_damage_response::drop_unit_cargo_crate;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::world::begin_ship_sinking;
 
@@ -49,7 +52,7 @@ pub(crate) fn handle_death(
             }
             let location = crate::sim::movement::ground_pose::object_location(
                 e,
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
             );
             (e.type_ref(), location, e.owner(), e.category())
         });
@@ -162,7 +165,32 @@ pub(crate) fn handle_death(
                 // Ares 3.0 1004AEC0 (hook 0x702200), between the death sounds
                 // and the Stun: TiberiumSpill.
                 if rules.ares() && callbacks_enabled(&world.receiver_fixture) {
-                    world.ares_spill_tiberium(dead_id, rules);
+                    ares_spill_tiberium(
+                        world.playfield_bounds(),
+                        world.playfield_size_height(),
+                        world.object_placement_scope_depth(),
+                        &mut world.substrate,
+                        &mut world.interner,
+                        &mut world.terrain_objects,
+                        &world.ore_growth_config,
+                        &mut world.ore_growth_state,
+                        &world.session,
+                        &world.debug_tools,
+                        &mut world.scenario_rng,
+                        &mut world.native_unique_ids,
+                        &mut world.load_objects,
+                        &mut world.lifecycle_test_events,
+                        &mut world.sound_events,
+                        &mut world.lighting_sources,
+                        &mut world.projectiles,
+                        &mut world.waves,
+                        &world.houses,
+                        &mut world.map,
+                        &mut world.dirty_cells,
+                        &mut world.alpha_shapes,
+                        dead_id,
+                        rules,
+                    );
                 }
                 // 0x00702206..0x00702210: RADIO OVER_OUT to every contact and
                 // the Stun, between the death sounds and the debris.
@@ -174,7 +202,32 @@ pub(crate) fn handle_death(
                 }
                 // Ares 3.0 1004B050 (hook 0x702216): the plan's TiberiumRemains.
                 if plan.tiberium_remains && callbacks_enabled(&world.receiver_fixture) {
-                    world.ares_tiberium_remains(dead_id, rules);
+                    ares_tiberium_remains(
+                        world.playfield_bounds(),
+                        world.playfield_size_height(),
+                        world.object_placement_scope_depth(),
+                        &mut world.substrate,
+                        &mut world.interner,
+                        &mut world.terrain_objects,
+                        &world.ore_growth_config,
+                        &mut world.ore_growth_state,
+                        &world.session,
+                        &world.debug_tools,
+                        &mut world.scenario_rng,
+                        &mut world.native_unique_ids,
+                        &mut world.load_objects,
+                        &mut world.lifecycle_test_events,
+                        &mut world.sound_events,
+                        &mut world.lighting_sources,
+                        &mut world.projectiles,
+                        &mut world.waves,
+                        &world.houses,
+                        &mut world.map,
+                        &mut world.dirty_cells,
+                        &mut world.alpha_shapes,
+                        dead_id,
+                        rules,
+                    );
                 }
                 // 0x00702216..0x00702228: then the Fire system link is released.
                 if let Some(dead) = world.substrate.entities.get_mut(dead_id) {
@@ -221,10 +274,10 @@ pub(crate) fn handle_death(
                         &mut world.waves,
                         &mut world.houses,
                         &world.effect_anims,
-                        &mut world.resolved_terrain,
-                        &world.shared_cell_dummy,
-                        &mut world.overlay_grid,
-                        &mut world.smudge_grid,
+                        &mut world.map.resolved_terrain,
+                        &world.map.shared_cell_dummy,
+                        &mut world.map.overlay_grid,
+                        &mut world.map.smudge_grid,
                         &mut world.dirty_cells,
                         &mut world.alpha_shapes,
                         obj,
@@ -264,7 +317,7 @@ pub(crate) fn handle_death(
                     && let Some(detonation) = super::super::death_weapon_detonation(
                         &mut world.interner,
                         &world.substrate,
-                        &world.resolved_terrain,
+                        &world.map.resolved_terrain,
                         dead_id,
                         rules,
                         plan.weapon(rules),
@@ -361,10 +414,10 @@ pub(crate) fn handle_death(
                         &world.house_alliances,
                         &mut world.lifecycle_test_events,
                         &world.houses,
-                        &world.path_grid,
-                        &world.resolved_terrain,
-                        &world.shared_cell_dummy,
-                        world.overlay_grid.as_ref(),
+                        &world.map.path_grid,
+                        &world.map.resolved_terrain,
+                        &world.map.shared_cell_dummy,
+                        world.map.overlay_grid.as_ref(),
                         &world.ares_tunnels,
                         world.session.binary_frame(),
                         dead_id,
@@ -516,7 +569,7 @@ fn finish_concrete_death(
             if unit_sinks_on_death(
                 &world.substrate.entities,
                 &world.interner,
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
                 rules,
                 dead_id,
             ) {
@@ -543,10 +596,10 @@ fn finish_concrete_death(
                 &mut world.waves,
                 &mut world.houses,
                 &world.effect_anims,
-                &mut world.resolved_terrain,
-                &world.shared_cell_dummy,
-                &mut world.overlay_grid,
-                &mut world.smudge_grid,
+                &mut world.map.resolved_terrain,
+                &world.map.shared_cell_dummy,
+                &mut world.map.overlay_grid,
+                &mut world.map.smudge_grid,
                 &mut world.dirty_cells,
                 &mut world.alpha_shapes,
                 rules,
@@ -579,10 +632,10 @@ fn finish_concrete_death(
             &mut world.waves,
             &mut world.houses,
             &world.effect_anims,
-            &mut world.resolved_terrain,
-            &world.shared_cell_dummy,
-            &mut world.overlay_grid,
-            &mut world.smudge_grid,
+            &mut world.map.resolved_terrain,
+            &world.map.shared_cell_dummy,
+            &mut world.map.overlay_grid,
+            &mut world.map.smudge_grid,
             &mut world.dirty_cells,
             &mut world.alpha_shapes,
             rules,
@@ -606,11 +659,11 @@ fn finish_concrete_death(
             &mut world.substrate,
             &world.interner,
             &mut world.lifecycle_test_events,
-            &mut world.zone_grid,
-            &mut world.path_grid,
-            &world.structure_navigation_cells,
-            &mut world.resolved_terrain,
-            &mut world.overlay_grid,
+            &mut world.map.zone_grid,
+            &mut world.map.path_grid,
+            &world.map.structure_navigation_cells,
+            &mut world.map.resolved_terrain,
+            &mut world.map.overlay_grid,
             dead_id,
             rules,
             overlay_registry,
@@ -645,7 +698,33 @@ fn finish_concrete_death(
                 frame_effects,
             );
         }
-        world.drop_unit_cargo_crate(dead_id, rules, overlay_registry);
+        drop_unit_cargo_crate(
+            world.playfield_bounds(),
+            world.playfield_size_height(),
+            &mut world.substrate,
+            &mut world.interner,
+            &mut world.terrain_objects,
+            &world.ore_growth_config,
+            &mut world.ore_growth_state,
+            &world.session,
+            &world.debug_tools,
+            &mut world.object_placement_scope,
+            &mut world.scenario_rng,
+            &mut world.native_unique_ids,
+            &mut world.load_objects,
+            &mut world.lifecycle_test_events,
+            &mut world.sound_events,
+            &mut world.lighting_sources,
+            &mut world.projectiles,
+            &mut world.waves,
+            &world.houses,
+            &mut world.map,
+            &mut world.dirty_cells,
+            &mut world.alpha_shapes,
+            dead_id,
+            rules,
+            overlay_registry,
+        );
     }
 
     // InfantryClass::ReceiveDamage reads the killing call's InfDeath off its
@@ -919,7 +998,7 @@ fn finish_concrete_death(
                         &mut world.trigger_effects,
                         &mut world.sound_events,
                         &world.houses,
-                        world.resolved_terrain.as_ref(),
+                        world.map.resolved_terrain.as_ref(),
                         dead_id,
                         attacker.is_some(),
                         unit_lost_suppressed,

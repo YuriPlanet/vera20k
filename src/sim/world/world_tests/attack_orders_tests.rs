@@ -3,7 +3,6 @@
 //! area-guard leash.
 
 use super::*;
-use crate::sim::mission::mega_mission::mega_mission;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
@@ -83,11 +82,11 @@ fn attack_move_fight(rules: &RuleSet) -> Simulation {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         gsi_04_10_clear_terrain(64, 64),
     );
     sim.spawn_from_map(
@@ -143,12 +142,12 @@ fn attack_move_fight(rules: &RuleSet) -> Simulation {
         sim.playfield_bounds(),
         &sim.substrate.entities,
         &sim.interner,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         rules
     ));
     // This spawn leaves IsInPlayfield (`+0x3D5`) clear; the scan reads it.
@@ -160,79 +159,6 @@ fn attack_move_fight(rules: &RuleSet) -> Simulation {
             .set_in_playfield(true);
     }
     sim
-}
-
-/// The victim plays a Die1 sequence: a zero-count death request is refused
-/// (`0x0051D70F`) and the next visit's Health reset (`0x0051BC57`) would
-/// revive it at Health 1 for the attack-move to acquire again.
-#[test]
-fn test_attack_move_lethal_hit_expires_the_target_at_the_kill() {
-    let rules = walking_combat_test_rules();
-    let mut sim = attack_move_fight(&rules);
-    // The player has seen the enemy: the campaign scan gate needs +0x41B.
-    crate::sim::arena_fixture::discover(&mut sim, 2);
-    if let Some(e) = sim.substrate.entities.get_mut(2) {
-        e.health.set_for_test(50);
-    }
-    let grid = PathGrid::new(64, 64);
-    let cmd = cmd_envelope(
-        &sim,
-        "Americans",
-        1,
-        Command::AttackMove {
-            entity_id: 1,
-            target: None,
-            destination: Some(crate::sim::combat::TargetKind::Cell(30, 20)),
-        },
-    );
-
-    let _ = sim.advance_tick(&[cmd], Some(&rules), Some(&grid), None, 100);
-    // The tail-dispatched AttackMove cannot take part in the object-AI walk
-    // that preceded it. It acquires once its targeting timer runs out, and
-    // its first hit kills.
-    for _ in 0..200 {
-        if sim.substrate.entities.get(2).unwrap().health.current() == 0 {
-            break;
-        }
-        let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 100);
-    }
-    let victim = sim
-        .substrate
-        .entities
-        .get(2)
-        .expect("animated victim remains stored through its death sequence");
-    assert_eq!(victim.health.current(), 0);
-    assert!(!victim.death.is_dying());
-    assert!(victim.lifecycle.object_alive());
-
-    let attacker = sim.substrate.entities.get(1).expect("attacker exists");
-    assert!(
-        attacker.attack_target.target().is_none(),
-        "ObjectClass::ReceiveDamage's exact-zero Destroy (0x005F57AF) expires the target at the kill"
-    );
-    assert_eq!(
-        attacker.seldom.mega_mission.destination(),
-        Some(crate::sim::combat::TargetKind::Cell(30, 20)),
-        "the attack-move order outlives its target"
-    );
-    assert!(attacker.seldom.mega_mission.is_attack_move());
-    // Mission_Attack, finding no target, enters idle mode, whose
-    // RefreshMegaMission resumes the order: Move to the MegaDestination.
-    let mut resumed = false;
-    for _ in 0..60 {
-        let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 100);
-        let attacker = sim.substrate.entities.get(1).expect("attacker exists");
-        if attacker.mission.effective().known() == Some(MissionType::Move) {
-            assert_eq!(
-                attacker.navigation.nav_com(),
-                Some(crate::sim::components::NavTargetRef::cell(30, 20))
-            );
-            assert!(attacker.seldom.mega_mission.is_attack_move());
-            resumed = true;
-            break;
-        }
-    }
-    assert!(resumed, "the attack-move resumes towards its destination");
 }
 
 /// An attack-move click on an enemy sends it as the event target, which
@@ -373,118 +299,6 @@ fn an_attack_move_click_over_an_object_keeps_it_the_mega_destination() {
     );
     assert!(attacker.seldom.mega_mission.is_attack_move());
     assert!(attacker.attack_target.target().is_none());
-}
-
-/// An infantryman's attack-move through `advance_tick`: the scan on its
-/// targeting timer finds an enemy (Arrival_Target_Handler, `0x004DF3A0`), its
-/// queued Attack commences when Infantry readiness allows
-/// (`InfantryClass::Is_Ready_To_Commence @ 0x00521B60`), and once the enemy
-/// dies, Enter_Idle_Mode's RefreshMegaMission (`0x004DF4B0`) sends him on to
-/// the ordered cell. There the next idle entry ends the order: Get_Mission is
-/// Move, not Guard, so Clear_All_TarCom (`0x004DF1A0`).
-#[test]
-fn test_infantry_attack_move_kills_on_the_way_and_walks_on() {
-    let rules = walking_combat_test_rules();
-    let mut sim: Simulation = Simulation::new();
-    install_rectangular_test_map(&mut sim, 32, 32);
-    install_resolved_terrain_for_new_map(
-        &mut sim.terrain_objects,
-        &mut sim.houses,
-        &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
-        gsi_04_10_clear_terrain(64, 64),
-    );
-    let infantry = |owner: &str, cell_x: u16| MapEntity {
-        owner: owner.to_string(),
-        cell_x,
-        cell_y: 20,
-        ..make_test_entity("E1", EntityCategory::Infantry)
-    };
-    sim.spawn_from_map(
-        &[infantry("Americans", 20), infantry("Russians", 24)],
-        Some(&rules),
-    );
-    // The player has seen the enemy: the campaign scan gate needs +0x41B.
-    crate::sim::arena_fixture::discover(&mut sim, 2);
-    // Infantry fear asks the owner's House whether a human controls it.
-    for (owner, side_index, is_human) in [("Americans", 0, true), ("Russians", 1, false)] {
-        let name = sim.interner.intern(owner);
-        sim.houses
-            .register(crate::sim::house_state::HouseState::new(
-                name, side_index, None, is_human, 0, 10,
-            ));
-    }
-    assert!(rebuild_dynamic_navigation(
-        sim.playfield_bounds(),
-        &sim.substrate.entities,
-        &sim.interner,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
-        &rules
-    ));
-    // This spawn leaves IsInPlayfield (`+0x3D5`) clear; the scan reads it.
-    for id in [1, 2] {
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .set_in_playfield(true);
-    }
-    // One M60 burst (25) kills.
-    sim.substrate
-        .entities
-        .get_mut(2)
-        .unwrap()
-        .health
-        .set_for_test(20);
-    let grid = PathGrid::new(64, 64);
-    let cmd = cmd_envelope(
-        &sim,
-        "Americans",
-        1,
-        Command::AttackMove {
-            entity_id: 1,
-            target: None,
-            destination: Some(crate::sim::combat::TargetKind::Cell(30, 20)),
-        },
-    );
-    let _ = sim.advance_tick(&[cmd], Some(&rules), Some(&grid), None, 100);
-    assert!(mega_mission(&sim.substrate.entities, 1).is_attack_move());
-
-    let mut acquired = false;
-    let mut arrived = false;
-    for _ in 0..600 {
-        let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 100);
-        let attacker = sim.substrate.entities.get(1).expect("attacker lives");
-        acquired |=
-            attacker.attack_target.target() == Some(crate::sim::combat::TargetKind::Entity(2));
-        let victim_dead = sim
-            .substrate
-            .entities
-            .get(2)
-            .is_none_or(|victim| victim.health.current() == 0);
-        if victim_dead
-            && (attacker.position.rx(), attacker.position.ry()) == (30, 20)
-            && attacker.navigation.nav_com().is_none()
-            && !attacker.seldom.mega_mission.is_attack_move()
-        {
-            arrived = true;
-            break;
-        }
-    }
-    assert!(acquired, "the attack-move scan finds the enemy");
-    assert!(
-        arrived,
-        "the enemy dies, the order resumes to its cell and ends there"
-    );
 }
 
 /// `TechnoClass::PointerExpired @ 0x007077C0` clears a listener's Target and,

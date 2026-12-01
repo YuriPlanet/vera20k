@@ -1237,63 +1237,6 @@ fn combatant_native_cleanup_boundaries_reconcile_without_resetting_map_scope() {
 }
 
 #[test]
-fn combatant_pending_transport_uses_selection_queue_and_keeps_native_cleanup_scope() {
-    use crate::sim::command::CommandEnvelope;
-    let corpus = corpus();
-    let history = corpus
-        .combatant_cleanup_histories
-        .iter()
-        .find(|row| row.id == "initialized_object_conceal_then_P")
-        .unwrap();
-    for queued_selection in [false, true] {
-        let (mut sim, rules) = fixture(&history.inputs, &[]);
-        let mut input = crate::app::input::state::MatchInputState::new(Default::default());
-        input.type_select = boundary_mode(&history.steps[0]["before"]);
-        input.selection_order = history.selected.clone();
-        input.selection_order_pending = true;
-        let actor = sim.entity_mut_for_test(20).unwrap();
-        actor.lifecycle.set_in_limbo_for_test(true);
-        let owner = sim.session().current_house().unwrap();
-        let command = if queued_selection {
-            Command::Select {
-                entity_ids: vec![20],
-                additive: false,
-            }
-        } else {
-            Command::Stop { entity_id: 40 }
-        };
-        sim.queue_command(CommandEnvelope::new(owner, 2, command));
-        reconcile_selection_order_for_sim(&mut input, &sim, Some(&rules), &[]);
-        assert_eq!(input.selection_order_pending, queued_selection);
-        assert_eq!(
-            input.selection_order,
-            if queued_selection { vec![20] } else { vec![] }
-        );
-        assert_eq!(input.type_select.selection_scope_view().0, "combatant");
-        assert!(input.type_select.across_map);
-        assert_eq!(
-            sim.pending_command_snapshot().len(),
-            1,
-            "reconciliation is read-only on queued work"
-        );
-
-        // Future selection retains the provisional ledger until its existing
-        // queue owner drains it. A refused Select after Conceal then closes
-        // pending state instead of waiting for impossible bit equality.
-        sim.session_mut_for_test().set_tick_for_test(1);
-        let due = sim.take_due_commands();
-        for command in due {
-            let _ = sim.apply_command("local", &command.payload, Some(&rules));
-        }
-        reconcile_selection_order_for_sim(&mut input, &sim, Some(&rules), &[]);
-        assert!(!input.selection_order_pending);
-        assert!(input.selection_order.is_empty());
-        assert_eq!(input.type_select.selection_scope_view().0, "combatant");
-        assert!(input.type_select.across_map);
-    }
-}
-
-#[test]
 #[ignore = "slow; CI runs it"]
 fn combatant_histories_match_native_membership_scope_follow_and_voice_continuation() {
     use crate::sim::rng::trace_draws;

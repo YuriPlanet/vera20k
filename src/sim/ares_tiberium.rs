@@ -44,11 +44,29 @@ use crate::sim::crates::RuntimeOverlayError;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::light_sources::LightingSources;
 use crate::sim::miner::CargoBale;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::LoadObjectLifecycle;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::WorldMap;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_by_country_index;
 use crate::sim::world::publish_tiberium_cells;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation};
@@ -167,7 +185,7 @@ impl Simulation {
         if !rules.ares_tiberium_globals().damage_enabled()
             || !at_tiberium_height(
                 &self.substrate.entities,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 id,
                 rules,
             )
@@ -196,7 +214,7 @@ impl Simulation {
         }
         let Some(tiberium) = tiberium_under(
             &self.substrate.entities,
-            self.overlay_grid.as_ref(),
+            self.map.overlay_grid.as_ref(),
             id,
             rules,
         ) else {
@@ -220,7 +238,7 @@ impl Simulation {
             .tiberium_transmogrify(rules.general.tiberium_transmogrify);
         let coord = crate::sim::movement::ground_pose::object_get_coords(
             entity,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         let warhead_ref = self.interner.intern(&warhead.id);
         let receiver = EntityDamageEvent::direct_receiver(
@@ -303,8 +321,9 @@ impl Simulation {
         else {
             return false;
         };
-        let placed = self.with_object_placement_scope(|sim| {
-            sim.reveal_constructed_object_at_coord_with_overlay_context(
+        let bracket = self.object_placement_scope.open();
+        let placed = self
+            .reveal_constructed_object_at_coord_with_overlay_context(
                 created,
                 coord,
                 0,
@@ -313,8 +332,8 @@ impl Simulation {
                 registry,
                 effects,
             )
-            .is_some()
-        });
+            .is_some();
+        self.object_placement_scope.close(bracket);
         if !placed {
             self.discard_constructed_limbo(created, rules, effects);
         }
@@ -415,97 +434,184 @@ fn coords_cell(
     Some((coord.x / 256, coord.y / 256))
 }
 
-impl Simulation {
-    /// Ares 3.0 1004AEC0 (hook 0x702200), after the death sounds and before
-    /// the Stun: a dying `TiberiumSpill=yes` non-building with stored
-    /// tiberium and no HarvesterImmune spills Riparius (type 0) around the
-    /// cell of its GetCoords, `RandomRanged(0, 2)` per cell in the order
-    /// 9 (centre), 2, 7, 1, 4, 3, 0, 5, 6, until `min(Storage, 9)` scaled
-    /// by its fill (`ftol(stored / Storage * max)`, else `max / 2`) is
-    /// spent. 3.0 sums the stored amounts truncated to integers.
-    pub(crate) fn ares_spill_tiberium(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        if !object.techno_combat().tiberium().tiberium_spill() {
-            return;
-        }
-        let stored = stored_bales(entity).count() as i32;
-        if entity.category() == EntityCategory::Structure
-            || stored <= 0
-            || self.session.harvester_immune()
-        {
-            return;
-        }
-        let storage = object.storage;
-        let max = storage.min(9);
-        let value = if storage > 0 {
-            X87::ftol_i32_low_masked(X87::mul(
-                X87::div(X87::load_i32(stored), X87::load_i32(storage)),
-                X87::load_i32(max),
-            ))
-        } else {
-            max / 2
-        };
-        let Some(center) =
-            coords_cell(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-        else {
-            return;
-        };
-        if !ares_tiberium_batch_ready(self.resolved_terrain.as_ref(), self.overlay_grid.as_ref()) {
-            return;
-        }
-        let mut placed = Vec::new();
-        let result = self.ares_spill_tiberium_cells(center, value, rules, &mut placed);
-        finish_ares_tiberium_batch(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &self.substrate.entities,
-            &self.interner,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            self.bridge_state.as_ref(),
-            &mut self.overlay_grid,
-            &mut self.dirty_cells,
-            rules,
-            &placed,
-            result,
-        );
+/// Ares 3.0 1004AEC0 (hook 0x702200), after the death sounds and before
+/// the Stun: a dying `TiberiumSpill=yes` non-building with stored
+/// tiberium and no HarvesterImmune spills Riparius (type 0) around the
+/// cell of its GetCoords, `RandomRanged(0, 2)` per cell in the order
+/// 9 (centre), 2, 7, 1, 4, 3, 0, 5, 6, until `min(Storage, 9)` scaled
+/// by its fill (`ftol(stored / Storage * max)`, else `max / 2`) is
+/// spent. 3.0 sums the stored amounts truncated to integers.
+pub(crate) fn ares_spill_tiberium(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    if !object.techno_combat().tiberium().tiberium_spill() {
+        return;
     }
+    let stored = stored_bales(entity).count() as i32;
+    if entity.category() == EntityCategory::Structure || stored <= 0 || session.harvester_immune() {
+        return;
+    }
+    let storage = object.storage;
+    let max = storage.min(9);
+    let value = if storage > 0 {
+        X87::ftol_i32_low_masked(X87::mul(
+            X87::div(X87::load_i32(stored), X87::load_i32(storage)),
+            X87::load_i32(max),
+        ))
+    } else {
+        max / 2
+    };
+    let Some(center) = coords_cell(&substrate.entities, map.resolved_terrain.as_ref(), id) else {
+        return;
+    };
+    if !ares_tiberium_batch_ready(map.resolved_terrain.as_ref(), map.overlay_grid.as_ref()) {
+        return;
+    }
+    let mut placed = Vec::new();
+    let result = ares_spill_tiberium_cells(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        debug_tools,
+        rng,
+        native_unique_ids_slot,
+        load_objects,
+        lifecycle_test_events,
+        sounds,
+        lighting_sources,
+        projectiles,
+        waves,
+        houses,
+        map,
+        dirty_cells,
+        alpha_shapes,
+        center,
+        value,
+        rules,
+        &mut placed,
+    );
+    finish_ares_tiberium_batch(
+        playfield_bounds,
+        object_placement_scope_depth,
+        &substrate.entities,
+        &*interner,
+        &mut map.zone_grid,
+        &mut map.path_grid,
+        &mut map.structure_navigation_cells,
+        &mut map.resolved_terrain,
+        map.bridge_state.as_ref(),
+        &mut map.overlay_grid,
+        &mut *dirty_cells,
+        rules,
+        &placed,
+        result,
+    );
+}
 
-    /// [`Self::ares_spill_tiberium`]'s placements, until `value` is spent.
-    fn ares_spill_tiberium_cells(
-        &mut self,
-        center: (i32, i32),
-        mut value: i32,
-        rules: &RuleSet,
-        placed: &mut Vec<(u16, u16)>,
-    ) -> Result<(), RuntimeOverlayError> {
-        for direction in [9, 2, 7, 1, 4, 3, 0, 5, 6] {
-            let amount = self.scenario_rng.next_range_i32_inclusive(0, 2);
-            placed.extend(
-                crate::sim::tiberium::place_tiberium(
-                    self,
-                    rules,
-                    rules.overlay_registry(),
-                    neighbour_cell(center, direction),
-                    TiberiumTypeId(0),
-                    amount as u8,
-                )?
-                .map(|placement| placement.cell()),
-            );
-            value -= amount;
-            if value <= 0 {
-                break;
-            }
+/// [`Self::ares_spill_tiberium`]'s placements, until `value` is spent.
+fn ares_spill_tiberium_cells(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    center: (i32, i32),
+    mut value: i32,
+    rules: &RuleSet,
+    placed: &mut Vec<(u16, u16)>,
+) -> Result<(), RuntimeOverlayError> {
+    for direction in [9, 2, 7, 1, 4, 3, 0, 5, 6] {
+        let amount = rng.next_range_i32_inclusive(0, 2);
+        placed.extend(
+            crate::sim::tiberium::place_tiberium(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                debug_tools,
+                rng,
+                native_unique_ids_slot,
+                load_objects,
+                lifecycle_test_events,
+                sounds,
+                lighting_sources,
+                projectiles,
+                waves,
+                houses,
+                map,
+                dirty_cells,
+                alpha_shapes,
+                rules,
+                rules.overlay_registry(),
+                neighbour_cell(center, direction),
+                TiberiumTypeId(0),
+                amount as u8,
+            )?
+            .map(|placement| placement.cell()),
+        );
+        value -= amount;
+        if value <= 0 {
+            break;
         }
-        Ok(())
     }
+    Ok(())
 }
 
 /// Ares 3.0 1004B050's test: whether a dying techno's `TiberiumRemains`
@@ -530,64 +636,153 @@ pub(crate) fn ares_leaves_tiberium_remains(
         })
 }
 
-impl Simulation {
-    /// Ares 3.0 1004B050 (hook 0x702216), after the Stun, for a death plan
-    /// with its tiberium-remains bit ([`Self::ares_leaves_tiberium_remains`]
-    /// natively): `RandomRanged(0, 2)` Riparius on the four orthogonal
-    /// neighbours (directions 0, 2, 4, 6) and the centre (8) of the cell of
-    /// the dying techno's GetCoords.
-    pub(crate) fn ares_tiberium_remains(&mut self, id: u64, rules: &RuleSet) {
-        let Some(center) =
-            coords_cell(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-        else {
-            return;
-        };
-        if !ares_tiberium_batch_ready(self.resolved_terrain.as_ref(), self.overlay_grid.as_ref()) {
-            return;
-        }
-        let mut placed = Vec::new();
-        let result = self.ares_tiberium_remains_cells(center, rules, &mut placed);
-        finish_ares_tiberium_batch(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &self.substrate.entities,
-            &self.interner,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            self.bridge_state.as_ref(),
-            &mut self.overlay_grid,
-            &mut self.dirty_cells,
-            rules,
-            &placed,
-            result,
+/// Ares 3.0 1004B050 (hook 0x702216), after the Stun, for a death plan
+/// with its tiberium-remains bit ([`Self::ares_leaves_tiberium_remains`]
+/// natively): `RandomRanged(0, 2)` Riparius on the four orthogonal
+/// neighbours (directions 0, 2, 4, 6) and the centre (8) of the cell of
+/// the dying techno's GetCoords.
+pub(crate) fn ares_tiberium_remains(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(center) = coords_cell(&substrate.entities, map.resolved_terrain.as_ref(), id) else {
+        return;
+    };
+    if !ares_tiberium_batch_ready(map.resolved_terrain.as_ref(), map.overlay_grid.as_ref()) {
+        return;
+    }
+    let mut placed = Vec::new();
+    let result = ares_tiberium_remains_cells(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        debug_tools,
+        rng,
+        native_unique_ids_slot,
+        load_objects,
+        lifecycle_test_events,
+        sounds,
+        lighting_sources,
+        projectiles,
+        waves,
+        houses,
+        map,
+        dirty_cells,
+        alpha_shapes,
+        center,
+        rules,
+        &mut placed,
+    );
+    finish_ares_tiberium_batch(
+        playfield_bounds,
+        object_placement_scope_depth,
+        &substrate.entities,
+        &*interner,
+        &mut map.zone_grid,
+        &mut map.path_grid,
+        &mut map.structure_navigation_cells,
+        &mut map.resolved_terrain,
+        map.bridge_state.as_ref(),
+        &mut map.overlay_grid,
+        &mut *dirty_cells,
+        rules,
+        &placed,
+        result,
+    );
+}
+
+/// [`Self::ares_tiberium_remains`]'s placements.
+fn ares_tiberium_remains_cells(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    center: (i32, i32),
+    rules: &RuleSet,
+    placed: &mut Vec<(u16, u16)>,
+) -> Result<(), RuntimeOverlayError> {
+    for direction in (0..10).step_by(2) {
+        let amount = rng.next_range_i32_inclusive(0, 2);
+        placed.extend(
+            crate::sim::tiberium::place_tiberium(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                debug_tools,
+                rng,
+                native_unique_ids_slot,
+                load_objects,
+                lifecycle_test_events,
+                sounds,
+                lighting_sources,
+                projectiles,
+                waves,
+                houses,
+                map,
+                dirty_cells,
+                alpha_shapes,
+                rules,
+                rules.overlay_registry(),
+                neighbour_cell(center, direction),
+                TiberiumTypeId(0),
+                amount as u8,
+            )?
+            .map(|placement| placement.cell()),
         );
     }
-
-    /// [`Self::ares_tiberium_remains`]'s placements.
-    fn ares_tiberium_remains_cells(
-        &mut self,
-        center: (i32, i32),
-        rules: &RuleSet,
-        placed: &mut Vec<(u16, u16)>,
-    ) -> Result<(), RuntimeOverlayError> {
-        for direction in (0..10).step_by(2) {
-            let amount = self.scenario_rng.next_range_i32_inclusive(0, 2);
-            placed.extend(
-                crate::sim::tiberium::place_tiberium(
-                    self,
-                    rules,
-                    rules.overlay_registry(),
-                    neighbour_cell(center, direction),
-                    TiberiumTypeId(0),
-                    amount as u8,
-                )?
-                .map(|placement| placement.cell()),
-            );
-        }
-        Ok(())
-    }
+    Ok(())
 }
 
 /// Whether one Ares batch of `CellClass::IncreaseTiberium @ 0x00487190`
@@ -685,7 +880,7 @@ impl Simulation {
         }
         let coord = crate::sim::movement::ground_pose::object_get_coords(
             entity,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         let globals = rules.ares_tiberium_globals();
         if let Some(warhead) = globals
@@ -721,10 +916,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
@@ -768,7 +963,7 @@ impl Simulation {
             (impact.0 as i16).wrapping_add(offset.0),
             (impact.1 as i16).wrapping_add(offset.1),
         );
-        let cell = match self.resolved_terrain.as_ref() {
+        let cell = match self.map.resolved_terrain.as_ref() {
             Some(terrain) => {
                 let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
                 match cells.lookup(requested) {
@@ -838,10 +1033,11 @@ impl Simulation {
         let Some(registry) = registry else {
             return;
         };
-        if !overlay_chain_reacts(self.overlay_grid.as_ref(), cell, Some(registry)) {
+        if !overlay_chain_reacts(self.map.overlay_grid.as_ref(), cell, Some(registry)) {
             return;
         }
         let Some(view) = self
+            .map
             .overlay_grid
             .as_ref()
             .and_then(|grid| ares_cell_view(grid, registry, rules, cell))
@@ -860,12 +1056,12 @@ impl Simulation {
         let was_full_grown = density >= 11;
         let delta = density / 2;
         let damage = tiberium.power.wrapping_mul(i32::from(delta));
-        if let Some(grid) = self.overlay_grid.as_mut() {
+        if let Some(grid) = self.map.overlay_grid.as_mut() {
             grid.set_overlay_data(cell.0, cell.1, density - delta);
         }
         self.dirty_cells.mark_tactical_once(cell);
 
-        let coord = cell_get_coords(self.resolved_terrain.as_ref(), cell);
+        let coord = cell_get_coords(self.map.resolved_terrain.as_ref(), cell);
         let impact = crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z);
         let anim_coord = crate::sim::anim_class::AnimWorldCoord {
             x: coord.x,
@@ -879,15 +1075,15 @@ impl Simulation {
             .and_then(|name| rules.warhead(name))
         {
             let land = crate::sim::combat::detonation_anim::land_at(
-                self.resolved_terrain.as_ref(),
-                &self.shared_cell_dummy,
+                self.map.resolved_terrain.as_ref(),
+                &self.map.shared_cell_dummy,
                 impact,
             );
             if let Some(anim) = crate::sim::combat::detonation_anim::select(
                 &mut self.interner,
                 &mut self.scenario_rng,
-                self.resolved_terrain.as_ref(),
-                &self.shared_cell_dummy,
+                self.map.resolved_terrain.as_ref(),
+                &self.map.shared_cell_dummy,
                 &self.lightning_storm,
                 rules,
                 warhead,
@@ -910,10 +1106,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
@@ -943,7 +1139,7 @@ impl Simulation {
             let center = (i32::from(cell.0), i32::from(cell.1));
             for direction in 0..8 {
                 let neighbour = neighbour_cell(center, direction);
-                let dense = self.overlay_grid.as_ref().is_some_and(|grid| {
+                let dense = self.map.overlay_grid.as_ref().is_some_and(|grid| {
                     ares_cell_view(grid, registry, rules, neighbour)
                         .is_some_and(|view| view.overlay_data > 2)
                 });
@@ -951,7 +1147,7 @@ impl Simulation {
                     continue;
                 }
                 let delay = self.scenario_rng.next_range_i32_inclusive(15, 120) as u16;
-                let at = cell_get_coords(self.resolved_terrain.as_ref(), neighbour);
+                let at = cell_get_coords(self.map.resolved_terrain.as_ref(), neighbour);
                 spawn_named_anim(
                     self.object_placement_scope_depth(),
                     &mut self.substrate,
@@ -966,10 +1162,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
@@ -987,12 +1183,12 @@ impl Simulation {
         }
 
         if was_full_grown
-            && let Some(grid) = self.overlay_grid.as_ref()
+            && let Some(grid) = self.map.overlay_grid.as_ref()
             && let Err(error) = self.ore_growth_state.add_native_growth_queue_cell(
                 grid,
                 registry,
                 &rules.tiberium_types,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 self.ore_growth_config.grows(),
                 view.tiberium_type,
                 cell.0,

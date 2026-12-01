@@ -141,8 +141,8 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
                     &sim.session,
                     &sim.debug_tools,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     rules,
                     None,
                     object,
@@ -364,16 +364,16 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
                 &mut loaded.session,
                 &mut loaded.main_rng,
                 &mut loaded.mapgen_rng,
-                &mut loaded.resolved_terrain,
-                &mut loaded.shared_cell_dummy,
+                &mut loaded.map.resolved_terrain,
+                &mut loaded.map.shared_cell_dummy,
                 SnapshotProcessState::Live(sim),
             );
             loaded.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
             reconstruct_cellclass_dummy_for_map_resize(
                 &mut loaded.substrate.raw_cell_occupation,
                 &mut loaded.substrate.base_reservations,
-                loaded.resolved_terrain.as_ref(),
-                &loaded.shared_cell_dummy,
+                loaded.map.resolved_terrain.as_ref(),
+                &loaded.map.shared_cell_dummy,
                 &mut loaded.trigger_runtime,
             );
             loaded.restore_after_snapshot_load().unwrap();
@@ -413,11 +413,13 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
                 &mut loaded.lighting_sources,
                 rules,
             );
-            let live_dummy =
-                effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy);
+            let live_dummy = effective_shared_cell_dummy(
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+            );
             live_dummy.adopt_prepared_load_state(&effective_shared_cell_dummy(
-                loaded.resolved_terrain.as_ref(),
-                &loaded.shared_cell_dummy,
+                loaded.map.resolved_terrain.as_ref(),
+                &loaded.map.shared_cell_dummy,
             ));
             loaded.bind_shared_cell_dummy(live_dummy);
             // No app process cell here: the install writes a stand-in nothing reads.

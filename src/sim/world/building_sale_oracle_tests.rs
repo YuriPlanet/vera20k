@@ -208,7 +208,7 @@ fn crew_scene(input: &Value) -> (SlaveScene, Vec<u64>) {
         &sim.interner,
         &mut sim.sound_events,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         rules,
         refinery,
@@ -510,7 +510,7 @@ fn sales_through_the_frame_visit_on_the_original_frames() {
                     &mut crate::sim::world::FrameEffects::default()
                 ));
             }
-            let grid = path_grid_snapshot(&s.sim.path_grid);
+            let grid = path_grid_snapshot(&s.sim.map.path_grid);
             let commands = if index == 0 {
                 std::slice::from_ref(&sale_order)
             } else {

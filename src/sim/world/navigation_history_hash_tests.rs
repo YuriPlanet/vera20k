@@ -40,14 +40,14 @@ fn world(terrain: ResolvedTerrainGrid) -> Simulation {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         terrain,
     );
-    *sim.zone_grid = Some(zones.into());
+    *sim.map.zone_grid = Some(zones.into());
     sim
 }
 
@@ -56,7 +56,7 @@ fn identical_source_and_houses_with_different_retained_threat_seed_hash_differen
     let mut a = world(terrain());
     let mut b = world(terrain());
     assert_eq!(a.state_hash(), b.state_hash());
-    let zones = b.zone_grid.as_mut().unwrap();
+    let zones = b.map.zone_grid.as_mut().unwrap();
     let mut hierarchy = zones
         .hierarchy_for(crate::rules::locomotor_type::MovementZone::Normal)
         .unwrap()
@@ -84,7 +84,7 @@ fn identical_source_and_houses_with_different_retained_threat_seed_hash_differen
     );
     // Removing just this owner proves every other retained source/House field
     // in the world hash stayed identical; no second authority was introduced.
-    *a.zone_grid = None;
-    *b.zone_grid = None;
+    *a.map.zone_grid = None;
+    *b.map.zone_grid = None;
     assert_eq!(a.state_hash(), b.state_hash());
 }

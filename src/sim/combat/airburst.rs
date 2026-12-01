@@ -69,13 +69,13 @@ fn stock_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
     let Some(warhead) = rules.weapon_warhead(weapon) else {
         return;
     };
-    let Some(terrain) = world.resolved_terrain.as_ref() else {
+    let Some(terrain) = world.map.resolved_terrain.as_ref() else {
         return;
     };
     let center = NativeCellQuery::canonical(terrain).lookup_world(location.x, location.y);
     for direction in 0..9 {
         let target = {
-            let cells = NativeCellQuery::canonical(world.resolved_terrain.as_ref().unwrap());
+            let cells = NativeCellQuery::canonical(world.map.resolved_terrain.as_ref().unwrap());
             let cell = cells.neighbor(center, direction);
             match cell {
                 NativeCellIdentity::Real(_) => {
@@ -112,8 +112,8 @@ fn stock_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
             &world.substrate.entities,
             &world.interner,
             &world.terrain_objects,
-            world.resolved_terrain.as_ref(),
-            &world.shared_cell_dummy,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
             rules,
             native_unique_id,
             live.source_id,
@@ -202,7 +202,7 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
         target_get_coords(
             &world.substrate.entities,
             &world.terrain_objects,
-            world.resolved_terrain.as_ref(),
+            world.map.resolved_terrain.as_ref(),
             live.target,
         )
         .unwrap_or(location)
@@ -214,7 +214,7 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
     let mut targets = Vec::new();
     let cluster = if !splits {
         targets = cell_range(
-            world.resolved_terrain.as_ref(),
+            world.map.resolved_terrain.as_ref(),
             center,
             f64::from_bits(ext.airburst_spread.bits()),
         );
@@ -222,7 +222,7 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
     } else {
         let defaults = crate::rules::ares_warhead::AresWarheadRules::default();
         let affects = warhead.ares_rules().unwrap_or(&defaults);
-        let terrain = world.resolved_terrain.as_ref();
+        let terrain = world.map.resolved_terrain.as_ref();
         for candidate in world.substrate.entities.values_sorted() {
             if !candidate.in_playfield()
                 || !candidate.lifecycle.cell_marked()
@@ -276,7 +276,7 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
                 (center.1 as i16).wrapping_add(y as i16),
             );
             targets.push(
-                map_cell_target(world.resolved_terrain.as_ref(), cell)
+                map_cell_target(world.map.resolved_terrain.as_ref(), cell)
                     .unwrap_or(ProjectileTarget::DummyCell),
             );
         }
@@ -310,8 +310,8 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
                 &world.terrain_objects,
                 &mut world.scenario_rng,
                 &mut world.native_unique_ids,
-                world.resolved_terrain.as_ref(),
-                &world.shared_cell_dummy,
+                world.map.resolved_terrain.as_ref(),
+                &world.map.shared_cell_dummy,
                 rules,
                 weapon,
                 child,

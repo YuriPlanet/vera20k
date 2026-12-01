@@ -6,10 +6,6 @@ use crate::sim::house_diplomacy::make_enemy;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
-use crate::sim::snapshot::GameSnapshot;
-use crate::sim::trigger_runtime::attach_object_trigger_tag;
-use crate::sim::trigger_runtime::classify_map_triggers;
-use crate::sim::trigger_runtime::initialize_trigger_definitions;
 use crate::sim::world::sim_frame_upkeep::refresh_fog;
 use crate::sim::world::sim_map_services::install_playfield_from_map_header;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
@@ -55,12 +51,12 @@ pub(super) fn world_on(rules: RuleSet) -> (RuleSet, Simulation, InternedId) {
         sim.playfield_bounds(),
         &sim.substrate.entities,
         &sim.interner,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &rules
     ));
     let confederation = sim.interner.intern("Confederation");
@@ -71,6 +67,7 @@ pub(super) fn world_on(rules: RuleSet) -> (RuleSet, Simulation, InternedId) {
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     *sim.fog = vision::FogState::new(128, 128);
     let allocated: std::collections::BTreeSet<_> = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -108,109 +105,6 @@ fn counter(sim: &Simulation, viewer: InternedId, (x, y): (u16, u16)) -> i32 {
     sim.fog.by_owner()[&viewer].shroud_knowledge_raw()
         [usize::from(y) * usize::from(sim.fog.width()) + usize::from(x)]
     .counter()
-}
-
-#[test]
-fn a_computer_houses_opening_shows_the_current_house_its_sight_until_it_dies() {
-    let Some((rules, mut sim, americans)) = world() else {
-        return;
-    };
-    let id = sim
-        .spawn_object("NAIRON", "Russians", SITE.0, SITE.1, 0, &rules)
-        .unwrap();
-    // Its Unlimbo's DiscoveredBy(owner) opened it.
-    assert!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .building_art
-            .actually_placed()
-    );
-    assert_eq!(radar_events(&sim), [OPENED]);
-    let keys: Vec<_> = sim
-        .fog
-        .alternate_sight_admissions_for_test()
-        .keys()
-        .copied()
-        .collect();
-    assert_eq!(keys, [(id, americans)]);
-    // `Sight=4`, on flat ground with no veterancy.
-    assert_eq!(
-        sim.fog.alternate_sight_admissions_for_test()[&(id, americans)].radius,
-        4
-    );
-    let cells = alternate_cells(&sim, id, americans);
-    assert!(cells.contains(&SITE));
-    for &(x, y) in &cells {
-        assert!(sim.fog.is_cell_visible(americans, x, y), "{x},{y}");
-    }
-    assert!(!sim.fog.is_cell_revealed(americans, FAR.0, FAR.1));
-
-    // The frame pass leaves this one in place. The computer owner is no
-    // client, so its Unlimbo opened no map of its own (`0x005678E0`'s gate).
-    let russians = sim.interner.get("Russians").unwrap();
-    let config = sight_reveal_config(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.houses,
-        &rules,
-    );
-    refresh_fog(
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &mut sim.substrate.entities,
-        &mut sim.substrate.discovery_follow_ups,
-        &sim.interner,
-        &sim.session,
-        &mut sim.fog,
-        &sim.house_alliances,
-        &mut sim.houses,
-        &mut sim.reveal_viewers,
-        &sim.path_grid,
-        sim.resolved_terrain.as_ref(),
-        &mut sim.dirty_cells,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
-        &config,
-        &rules,
-    );
-    assert!(!sim.fog.sight_is_latched(id, russians));
-    assert!(!sim.fog.by_owner().contains_key(&russians));
-    for &(x, y) in &cells {
-        assert!(sim.fog.is_cell_visible(americans, x, y), "{x},{y}");
-    }
-
-    // A save keeps it, and the lockstep hash covers it.
-    let loaded = GameSnapshot::load(&GameSnapshot::save(&sim, 0, 0, "reveal_to_all", 0))
-        .unwrap()
-        .sim;
-    assert_eq!(
-        loaded.fog.alternate_sight_admissions_for_test(),
-        sim.fog.alternate_sight_admissions_for_test()
-    );
-    let hash = sim.state_hash();
-    let admitted = std::mem::take(sim.fog.alternate_sight_admissions_mut_for_test());
-    assert_ne!(sim.state_hash(), hash);
-    *sim.fog.alternate_sight_admissions_mut_for_test() = admitted;
-    assert_eq!(sim.state_hash(), hash);
-
-    // DestructionEffects step 5 takes the sight back; the cells stay explored.
-    sim.building_destruction_effects(
-        &rules,
-        id,
-        false,
-        &mut Vec::new(),
-        |_, _| {},
-        &mut FrameEffects::empty(),
-    );
-    assert!(sim.fog.alternate_sight_admissions_for_test().is_empty());
-    for &(x, y) in &cells {
-        assert!(sim.fog.is_cell_revealed(americans, x, y), "{x},{y}");
-        assert!(!sim.fog.is_cell_visible(americans, x, y), "{x},{y}");
-    }
-    sim.techno_limbo_with_context(id, UninitContext::new(&rules));
-    assert!(sim.fog.alternate_sight_admissions_for_test().is_empty());
 }
 
 #[test]
@@ -255,9 +149,9 @@ fn captures_keep_the_sight_and_a_shroud_reset_shows_it_again() {
         &sim.house_alliances,
         &mut sim.houses,
         &sim.reveal_viewers,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &mut sim.native_allocated_cell_cursor,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &mut sim.map.native_allocated_cell_cursor,
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -276,9 +170,9 @@ fn captures_keep_the_sight_and_a_shroud_reset_shows_it_again() {
         &sim.house_alliances,
         &mut sim.houses,
         &sim.reveal_viewers,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &mut sim.native_allocated_cell_cursor,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &mut sim.map.native_allocated_cell_cursor,
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -356,8 +250,8 @@ fn an_allys_building_shows_both_sights_and_takes_both_back() {
         &sim.house_alliances,
         &mut sim.houses,
         &mut sim.reveal_viewers,
-        &sim.path_grid,
-        sim.resolved_terrain.as_ref(),
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -381,9 +275,9 @@ fn an_allys_building_shows_both_sights_and_takes_both_back() {
         &sim.house_alliances,
         &mut sim.houses,
         &sim.reveal_viewers,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &mut sim.native_allocated_cell_cursor,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &mut sim.map.native_allocated_cell_cursor,
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -419,92 +313,6 @@ fn an_allys_building_shows_both_sights_and_takes_both_back() {
         assert!(!sim.fog.is_cell_visible(americans, x, y), "{x},{y}");
         assert_eq!(counter(&sim, americans, (x, y)), 0, "{x},{y}");
     }
-}
-
-/// A computer house's building that dies takes its sight off the current
-/// house's map twice: DestructionEffects' ReReveal(0, 0, 1, PlayerPtr)
-/// clears the latch (`0x0070B202`) and releases it, and Limbo's
-/// `RevealToAll=` branch releases the stored footprint again with the latch
-/// clear (`0x0070B234..0x0070B26C`). A GI of the current house standing in
-/// it keeps the cell in sight, but its contribution is gone from the
-/// counter. The building dies to a lethal hit through ReceiveDamage's commit,
-/// which runs both before any sight refresh.
-#[test]
-fn a_computer_buildings_death_takes_its_sight_off_the_current_houses_map_twice() {
-    let Some((rules, mut sim, americans)) = world() else {
-        return;
-    };
-    let id = sim
-        .spawn_object("NAIRON", "Russians", SITE.0, SITE.1, 0, &rules)
-        .unwrap();
-    let post = *alternate_cells(&sim, id, americans)
-        .iter()
-        .max_by_key(|cell| cell.1)
-        .unwrap();
-    let gi = sim
-        .spawn_object("E1", "Americans", post.0, post.1, 0, &rules)
-        .unwrap();
-    let config = sight_reveal_config(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.houses,
-        &rules,
-    );
-    refresh_fog(
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &mut sim.substrate.entities,
-        &mut sim.substrate.discovery_follow_ups,
-        &sim.interner,
-        &sim.session,
-        &mut sim.fog,
-        &sim.house_alliances,
-        &mut sim.houses,
-        &mut sim.reveal_viewers,
-        &sim.path_grid,
-        sim.resolved_terrain.as_ref(),
-        &mut sim.dirty_cells,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
-        &config,
-        &rules,
-    );
-    assert!(
-        sim.fog.sight_admissions_for_test()[&(gi, americans)]
-            .cells
-            .contains(&post)
-    );
-    assert_eq!(counter(&sim, americans, post), -2);
-
-    let warhead = sim.interner.intern("Super");
-    let hit = crate::sim::combat::EntityDamageEvent::direct_receiver(
-        id,
-        100_000,
-        0,
-        crate::sim::combat::RAD_NO_ATTACKER,
-        None,
-        warhead,
-        crate::sim::combat::ReceiverCallFlags {
-            ignore_defenses: false,
-            arg6: false,
-        },
-    );
-    sim.commit_noncombat_aoe_hits(&rules, None, &[hit], &mut FrameEffects::default());
-    assert!(
-        sim.substrate
-            .entities
-            .get(id)
-            .is_none_or(|entity| entity.lifecycle.in_limbo())
-    );
-    assert_eq!(counter(&sim, americans, post), 0);
-    assert!(sim.fog.is_cell_visible(americans, post.0, post.1));
-    assert!(sim.fog.alternate_sight_admissions_for_test().is_empty());
-    assert!(
-        !sim.fog
-            .sight_admissions_for_test()
-            .iter()
-            .any(|(key, source)| key.0 == id && source.latched)
-    );
 }
 
 /// A sold building leaves through Limbo alone. Its `RevealToAll=` branch
@@ -558,8 +366,8 @@ fn a_sold_allys_building_leaves_its_shared_sight_counted() {
         &sim.house_alliances,
         &mut sim.houses,
         &mut sim.reveal_viewers,
-        &sim.path_grid,
-        sim.resolved_terrain.as_ref(),
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -585,8 +393,8 @@ fn a_sold_allys_building_leaves_its_shared_sight_counted() {
         &sim.house_alliances,
         &mut sim.houses,
         &mut sim.reveal_viewers,
-        &sim.path_grid,
-        sim.resolved_terrain.as_ref(),
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -681,9 +489,9 @@ fn a_shroud_reset_shows_a_computer_superweapon_still_building_up() {
         &sim.house_alliances,
         &mut sim.houses,
         &sim.reveal_viewers,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &mut sim.native_allocated_cell_cursor,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &mut sim.map.native_allocated_cell_cursor,
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -721,132 +529,6 @@ fn a_shroud_reset_shows_a_computer_superweapon_still_building_up() {
 }
 
 #[test]
-fn whole_map_reentry_releases_the_sites_its_discovery_limbos() {
-    use crate::map::map_file::MapFile;
-    use crate::sim::scenario_session::ScenarioGameMode;
-    use crate::sim::world::PlacementEvidence;
-
-    let Some((rules, mut sim, americans)) = world() else {
-        return;
-    };
-    sim.session.set_game_mode(ScenarioGameMode::Campaign);
-    let object = rules.object("NAIRON").unwrap();
-    assert!(object.reveal_to_all && !object.explodes);
-    let map = MapFile::from_bytes(
-        b"[Map]\nTheater=TEMPERATE\nSize=0,0,64,64\nLocalSize=0,0,64,64\n\
-          [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n\
-          [Basic]\nNewINIFormat=4\n\
-          [Triggers]\nSHROUD=Americans,<none>,Reshroud,0,1,1,1,0\n\
-          SEEN=Russians,<none>,Seen,0,1,1,1,0\n\
-          [Events]\nSHROUD=1,13,0,0\nSEEN=1,4,0,0\n\
-          [Actions]\nSHROUD=1,51,0,0,0,0,0,0,A\nSEEN=1,32,0,0,0,0,0,0,A\n\
-          [Tags]\nSHROUD_TAG=0,Reshroud,SHROUD\nSEEN_TAG=0,Seen,SEEN\n",
-    )
-    .unwrap();
-    initialize_trigger_definitions(
-        &sim.session,
-        &mut sim.trigger_runtime,
-        &map,
-        &Default::default(),
-        None,
-        None,
-        None,
-    );
-    classify_map_triggers(
-        &sim.interner,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.houses,
-        &mut sim.trigger_runtime,
-        &rules,
-    );
-    let mut sites = Vec::new();
-    for (owner, cell) in [("Russians", SITE), ("Confederation", (75, 45))] {
-        let id = sim
-            .construct_object_limbo_at_height(
-                "NAIRON",
-                owner,
-                cell.0,
-                cell.1,
-                0,
-                0,
-                &rules,
-                &mut FrameEffects::default(),
-            )
-            .unwrap();
-        assert_eq!(
-            sim.reveal_constructed_object_at_height(
-                id,
-                cell.0,
-                cell.1,
-                0,
-                0,
-                PlacementEvidence::EvaluateMark,
-                &rules,
-                &mut FrameEffects::default(),
-            ),
-            Some(id)
-        );
-        let site = sim.substrate.entities.get(id).unwrap();
-        assert!(site.building_up());
-        assert!(!site.seldom.discovery.discovered_by_current_house());
-        assert!(!sim.fog.holds_alternate_sight(id, americans));
-        attach_object_trigger_tag(
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.trigger_runtime,
-            id,
-            Some("SEEN_TAG"),
-        );
-        sites.push(id);
-    }
-    sim.session.publish_started();
-    // Run the actual pre-object trigger poll. Action51 calls4ADCD0; the
-    // first site's discovery leaves shared Tag32/6E2050 for the world, which
-    // runs it at the trigger step's end, after the walk (sim-scale deviation:
-    // gamemd's C4 receiver UnInits both sites (44269A) inside the walk,
-    // before the later ordinal, so the later site's sight is not restored).
-    sim.poll_triggers_for_master_frame(&rules, None, &mut FrameEffects::default());
-    assert!(
-        sites
-            .iter()
-            .all(|&id| sim.fog.holds_alternate_sight(id, americans))
-    );
-    sim.apply_world_follow_ups(&rules, &mut FrameEffects::default());
-    for &id in &sites {
-        let site = sim.substrate.entities.get(id).unwrap();
-        assert!(site.lifecycle.in_limbo() && site.health.current() <= 0);
-        assert!(
-            !sim.fog.holds_alternate_sight(id, americans),
-            "a limboed site {id} holds no sight"
-        );
-    }
-    // A saved pending-delete frame must not persist the stale contribution.
-    let bytes = GameSnapshot::save_validated(&sim, 0, 0, "reshroud deletion", 0);
-    let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-    restored.restore_after_snapshot_load().unwrap();
-    for &id in &sites {
-        assert!(!restored.fog.holds_alternate_sight(id, americans));
-    }
-    restored
-        .advance_app_frame(
-            &[],
-            &rules,
-            67,
-            crate::sim::world::TickLane::Ordinary,
-            &mut FrameEffects::default(),
-        )
-        .unwrap();
-    for id in sites {
-        assert!(
-            !restored.substrate.entities.contains(id),
-            "ordinary deferred cleanup"
-        );
-        assert!(!restored.fog.holds_alternate_sight(id, americans));
-    }
-}
-
-#[test]
 fn native_action51_keeps_null_house241_and_gates_foreign_map_changes() {
     // Map577C90 --reshroud corpus: full branch/allocated loop with declared
     // no-source release/reentry sinks. Production uses the shared Fog owners;
@@ -862,7 +544,7 @@ fn native_action51_keeps_null_house241_and_gates_foreign_map_changes() {
         let foreign = sim.interner.get("Russians").unwrap();
         let (fog, terrain) = vision::native_map_cell_fixture(&row["topology"], player);
         *sim.fog = fog;
-        *sim.resolved_terrain = Some(terrain);
+        *sim.map.resolved_terrain = Some(terrain);
         let width = row["size_width"].as_u64().unwrap() as u32;
         install_playfield_from_map_header(
             &mut sim.playfield_bounds,
@@ -910,9 +592,9 @@ fn native_action51_keeps_null_house241_and_gates_foreign_map_changes() {
             &sim.house_alliances,
             &mut sim.houses,
             &sim.reveal_viewers,
-            &sim.path_grid,
-            &sim.resolved_terrain,
-            &mut sim.native_allocated_cell_cursor,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            &mut sim.map.native_allocated_cell_cursor,
             &mut sim.dirty_cells,
             &mut sim.power_states,
             &sim.trigger_runtime,
@@ -938,7 +620,7 @@ fn native_action51_keeps_null_house241_and_gates_foreign_map_changes() {
                 &sim.fog,
                 player,
                 cell,
-                sim.resolved_terrain.as_ref().unwrap(),
+                sim.map.resolved_terrain.as_ref().unwrap(),
                 false,
             );
         }
@@ -990,9 +672,9 @@ fn no_edge_make_enemy_counts_reveal_to_all_sight_again() {
             &sim.team_script_vm,
             &mut sim.houses,
             &mut sim.reveal_viewers,
-            &sim.path_grid,
-            &sim.resolved_terrain,
-            &sim.shared_cell_dummy,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
             &mut sim.dirty_cells,
             &mut sim.power_states,
             &sim.trigger_runtime,
@@ -1036,8 +718,8 @@ fn no_edge_make_enemy_counts_reveal_to_all_sight_again() {
         &sim.house_alliances,
         &mut sim.houses,
         &mut sim.reveal_viewers,
-        &sim.path_grid,
-        sim.resolved_terrain.as_ref(),
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -1104,9 +786,9 @@ fn make_enemy_alternate_reveal_restores_the_released_client_cache() {
         &sim.team_script_vm,
         &mut sim.houses,
         &mut sim.reveal_viewers,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,

@@ -11,12 +11,32 @@ use crate::sim::anim_class::lifecycle::anim_absolute_coord;
 use crate::sim::anim_class::lifecycle::destroy_anim;
 use crate::sim::anim_class::spawn::spawn_named_anim;
 use crate::sim::bounce::{BounceOutcome, BounceState};
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::light_sources::LightingSources;
 use crate::sim::movement::ground_pose::deck_surface_z;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_mark_host::{OverlayRecalc, RuntimeOverlayError};
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::projectile::{ProjectileCoord, projectile_ground_z};
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::LoadObjectLifecycle;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::anim_bounce_update;
 use crate::sim::world::bounce_cell_is_water;
+use crate::sim::world::dig_meteor_craters;
 use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS;
 use crate::util::native_x87::{NativeF64Bits, NativeX87Error, X87Chop53};
@@ -155,8 +175,8 @@ impl Simulation {
             &self.substrate.occupancy,
             &self.substrate.entities,
             &self.interner,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &mut body,
             rules,
         );
@@ -181,10 +201,10 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &mut self.expiry_listeners,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &self.power_states,
                 &mut self.alpha_shapes,
@@ -240,10 +260,10 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &mut self.expiry_listeners,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &self.power_states,
                 &mut self.alpha_shapes,
@@ -273,10 +293,10 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &mut self.expiry_listeners,
-            &mut self.resolved_terrain,
-            &self.shared_cell_dummy,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &self.power_states,
             &mut self.alpha_shapes,
@@ -303,7 +323,7 @@ impl Simulation {
         let coord = anim_absolute_coord(
             &self.substrate.entities,
             &self.substrate.anims,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
         );
         if let (Some(bounce_anim), Some(coord)) = (config.bounce_anim.as_deref(), coord) {
@@ -321,10 +341,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
@@ -385,16 +405,16 @@ impl Simulation {
         };
         let above_deck = position.z
             >= bounce_landing_deck_z(
-                self.resolved_terrain.as_ref(),
-                &self.shared_cell_dummy,
+                self.map.resolved_terrain.as_ref(),
+                &self.map.shared_cell_dummy,
                 position,
             );
         if bounce_cell_is_water(
             &self.substrate.occupancy,
             &self.substrate.entities,
             &self.interner,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             position,
             rules,
         ) && !above_deck
@@ -416,10 +436,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
@@ -454,10 +474,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
@@ -488,10 +508,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
@@ -569,10 +589,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
@@ -587,97 +607,187 @@ impl Simulation {
         // Firestorm's meteor craters (Firestorm 2.0 0x4151B1), VERA's terrain
         // deformation.
         if config.is_meteor && !above_deck {
-            self.dig_meteor_craters(position, rules, frame_effects);
+            dig_meteor_craters(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.building_upgrade_art_names,
+                &self.terrain_objects,
+                &self.session,
+                &mut self.scenario_rng,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.lighting_sources,
+                &mut self.houses,
+                &mut self.map,
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                position,
+                rules,
+                frame_effects,
+            );
         }
         if config.is_tiberium && !above_deck {
-            self.anim_landing_tiberium(config, rules, overlay_registry, position)?;
+            anim_landing_tiberium(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.load_objects,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.lighting_sources,
+                &mut self.projectiles,
+                &mut self.waves,
+                &self.houses,
+                &mut self.map,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                config,
+                rules,
+                overlay_registry,
+                position,
+            )?;
         }
         Ok(bridge_state_changed)
     }
+}
 
-    /// AnimAI423FD0..424269. The radius gates a squared-distance loop, but
-    /// the placement direction is ONLY outer_x&7 (89F688), not (x,y).
-    /// Repeated visits and CanGerminate-before-null-SpawnType are intentional.
-    fn anim_landing_tiberium(
-        &mut self,
-        config: &AnimTypeRuntimeConfig,
-        rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        position: glam::IVec3,
-    ) -> Result<(), RuntimeOverlayError> {
-        use crate::sim::tiberium::{NewTiberiumAdmission, TiberiumPlacementObjectContext};
-        let Some(registry) = registry else {
-            return Ok(());
-        };
-        let radius = config.tiberium_spread_radius;
-        let first = radius.wrapping_neg();
-        if first > radius {
-            return Ok(());
-        }
-        for x in first..=radius {
-            for y in first..=radius {
-                if crate::util::native_x87::sqrt_approx_length([x, y]) > radius {
-                    continue;
-                }
-                let (dx, dy) = crate::sim::tiberium::ADJACENT_OFFSETS[(x & 7) as usize];
-                let cell = (
-                    (position.x / 256).wrapping_add(dx) as u16,
-                    (position.y / 256).wrapping_add(dy) as u16,
-                );
-                let admitted = {
-                    let (Some(terrain), Some(grid)) =
-                        (self.resolved_terrain.as_ref(), self.overlay_grid.as_ref())
-                    else {
-                        return Ok(());
-                    };
-                    let objects = TiberiumPlacementObjectContext::new(
-                        &self.substrate.entities,
-                        &self.substrate.occupancy,
-                        &self.substrate.raw_cell_occupation,
-                        rules,
-                        &self.interner,
-                        self.terrain_objects.cell_index(),
-                    );
-                    crate::sim::tiberium::admit_new_tiberium_target(
-                        grid,
-                        self.terrain_objects.spawning_cells(),
-                        NewTiberiumAdmission::runtime(terrain, objects),
-                        cell,
-                    )
-                };
-                let Some(cell) = admitted else {
-                    continue;
-                };
-                let Some(base) = config
-                    .tiberium_spawn_type
-                    .as_deref()
-                    .and_then(|name| registry.id_for_name(name))
-                else {
-                    continue;
-                };
-                let variant = self.scenario_rng.next_range_i32_inclusive(0, 3);
-                if let Ok(selected) = u8::try_from(i32::from(base).wrapping_add(variant)) {
-                    crate::sim::crates::construct_runtime_overlay(
-                        self,
-                        &rules.crate_rules,
-                        rules,
-                        registry,
-                        cell,
-                        selected,
-                        OverlayRecalc::Immediate,
-                    )?;
-                }
-                //424140 executes even when Overlay Unlimbo refused the cell.
-                let density = self.scenario_rng.next_range_i32_inclusive(0, 2) as u8;
-                if let Some(grid) = self.overlay_grid.as_mut() {
-                    //424155: like Place487190's post-constructor store, a
-                    //literal Cell+11E write even when no overlay was installed.
-                    grid.write_cell_data(cell.0, cell.1, density);
-                }
-                self.dirty_cells.mark_tactical_once(cell);
-                //Anim's ore arm does not call AddToGrowthQueue or radar6551C0.
-            }
-        }
-        Ok(())
+/// AnimAI423FD0..424269. The radius gates a squared-distance loop, but
+/// the placement direction is ONLY outer_x&7 (89F688), not (x,y).
+/// Repeated visits and CanGerminate-before-null-SpawnType are intentional.
+fn anim_landing_tiberium(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    config: &AnimTypeRuntimeConfig,
+    rules: &RuleSet,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    position: glam::IVec3,
+) -> Result<(), RuntimeOverlayError> {
+    use crate::sim::tiberium::{NewTiberiumAdmission, TiberiumPlacementObjectContext};
+    let Some(registry) = registry else {
+        return Ok(());
+    };
+    let radius = config.tiberium_spread_radius;
+    let first = radius.wrapping_neg();
+    if first > radius {
+        return Ok(());
     }
+    for x in first..=radius {
+        for y in first..=radius {
+            if crate::util::native_x87::sqrt_approx_length([x, y]) > radius {
+                continue;
+            }
+            let (dx, dy) = crate::sim::tiberium::ADJACENT_OFFSETS[(x & 7) as usize];
+            let cell = (
+                (position.x / 256).wrapping_add(dx) as u16,
+                (position.y / 256).wrapping_add(dy) as u16,
+            );
+            let admitted = {
+                let (Some(terrain), Some(grid)) =
+                    (map.resolved_terrain.as_ref(), map.overlay_grid.as_ref())
+                else {
+                    return Ok(());
+                };
+                let objects = TiberiumPlacementObjectContext::new(
+                    &substrate.entities,
+                    &substrate.occupancy,
+                    &substrate.raw_cell_occupation,
+                    rules,
+                    &*interner,
+                    terrain_objects.cell_index(),
+                );
+                crate::sim::tiberium::admit_new_tiberium_target(
+                    grid,
+                    terrain_objects.spawning_cells(),
+                    NewTiberiumAdmission::runtime(terrain, objects),
+                    cell,
+                )
+            };
+            let Some(cell) = admitted else {
+                continue;
+            };
+            let Some(base) = config
+                .tiberium_spawn_type
+                .as_deref()
+                .and_then(|name| registry.id_for_name(name))
+            else {
+                continue;
+            };
+            let variant = rng.next_range_i32_inclusive(0, 3);
+            if let Ok(selected) = u8::try_from(i32::from(base).wrapping_add(variant)) {
+                crate::sim::crates::construct_runtime_overlay(
+                    playfield_bounds,
+                    playfield_size_height,
+                    object_placement_scope_depth,
+                    substrate,
+                    interner,
+                    terrain_objects,
+                    ore_growth_config,
+                    ore_growth_state,
+                    session,
+                    debug_tools,
+                    rng,
+                    native_unique_ids_slot,
+                    load_objects,
+                    lifecycle_test_events,
+                    sounds,
+                    lighting_sources,
+                    projectiles,
+                    waves,
+                    houses,
+                    map,
+                    dirty_cells,
+                    alpha_shapes,
+                    &rules.crate_rules,
+                    rules,
+                    registry,
+                    cell,
+                    selected,
+                    OverlayRecalc::Immediate,
+                )?;
+            }
+            //424140 executes even when Overlay Unlimbo refused the cell.
+            let density = rng.next_range_i32_inclusive(0, 2) as u8;
+            if let Some(grid) = map.overlay_grid.as_mut() {
+                //424155: like Place487190's post-constructor store, a
+                //literal Cell+11E write even when no overlay was installed.
+                grid.write_cell_data(cell.0, cell.1, density);
+            }
+            dirty_cells.mark_tactical_once(cell);
+            //Anim's ore arm does not call AddToGrowthQueue or radar6551C0.
+        }
+    }
+    Ok(())
 }

@@ -104,7 +104,7 @@ fn load_hills() -> crate::headless_scenario::HeadlessScenario {
     );
     let scenario = headless_scenario::load(&retail, "Hills.mmx", SEED)
         .expect("ordinary staged authored-scenario loader");
-    let terrain = scenario.sim().resolved_terrain.as_ref().unwrap();
+    let terrain = scenario.sim().map.resolved_terrain.as_ref().unwrap();
     // These cells are empty in the native input fixture. Comparing terrain
     // fields does not claim native equivalence of map object placement.
     for row in native["after_overlay"].as_array().unwrap() {
@@ -152,8 +152,8 @@ fn load_hills() -> crate::headless_scenario::HeadlessScenario {
         );
         let sim = scenario.sim();
         let live = crate::sim::world::cell_overlay(
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             identity,
         );
         assert_eq!(
@@ -220,7 +220,7 @@ fn spawn_supplied_ground_mtnk(
             &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     assert_eq!(
         foot_can_enter(
             sim.playfield_bounds(),
@@ -236,8 +236,8 @@ fn spawn_supplied_ground_mtnk(
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             id,
             terrain.native_cell_identity((cell.0 as i16, cell.1 as i16)),
@@ -371,7 +371,7 @@ fn hills_native_fields_and_mtnk_admission_feed_an_ordinary_ramp_move() {
     let native = receipt();
     let rng = scenario.sim().rng_state();
     let sim = scenario.sim();
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let actor = sim.entities().get(id).unwrap();
     assert_eq!(actor.position.z(), 6);
     assert!(!actor.on_bridge());
@@ -395,8 +395,8 @@ fn hills_native_fields_and_mtnk_admission_feed_an_ordinary_ramp_move() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             id,
             terrain.native_cell_identity(coord),
@@ -823,7 +823,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
                 .unwrap()
                 .foot_speed
                 .set_speed_fraction(speed);
-            let terrain = sim.resolved_terrain.as_ref().unwrap();
+            let terrain = sim.map.resolved_terrain.as_ref().unwrap();
             let entry = foot_can_enter(
                 sim.playfield_bounds(),
                 sim.object_placement_scope_depth(),
@@ -838,8 +838,8 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
                 &sim.house_alliances,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 mover,
                 terrain.native_cell_identity((peer_cell.0 as i16, peer_cell.1 as i16)),
@@ -863,7 +863,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
                     &sim.substrate.occupancy,
                     &sim.substrate.entities,
                     &sim.terrain_objects,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     sim.session.binary_frame(),
                     peer_cell,
                     crate::sim::movement::locomotor::MovementLayer::Ground,
@@ -912,7 +912,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
             Some(resources.rules.overlay_registry())
         ));
         {
-            let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+            let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
             let peer = bridge_marker_peer(
                 &sim.substrate.entities,
                 mover,
@@ -925,7 +925,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
                 rules: &resources.rules,
                 interner: &sim.interner,
                 grid: &grid,
-                terrain: sim.resolved_terrain.as_ref(),
+                terrain: sim.map.resolved_terrain.as_ref(),
                 playfield_bounds: sim.playfield_bounds(),
             }
             .reading(&sim.substrate.entities, &sim.substrate.raw_cell_occupation);
@@ -963,11 +963,11 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
             &sim.fog,
             &mut sim.lifecycle_test_events,
             &mut sim.houses,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &sim.structure_navigation_cells,
-            &mut sim.resolved_terrain,
-            &mut sim.overlay_grid,
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            &sim.map.structure_navigation_cells,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.overlay_grid,
             &mut sim.power_states,
             &sim.trigger_runtime,
             mover,
@@ -975,6 +975,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
             Some(resources.rules.overlay_registry())
         ));
         let marker_flags: Vec<_> = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -1035,7 +1036,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
                 .clone(),
             peer_queue
         );
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         for (x, y, flags) in marker_flags {
             assert_eq!(
                 terrain.cell(x, y).unwrap().bridge_facts.raw_flags & 0x40000,

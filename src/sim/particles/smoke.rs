@@ -36,6 +36,7 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     // including when done spawning. Publish the new coordinates to the same
     // store first.
     let cells = sim
+        .map
         .resolved_terrain
         .as_ref()
         .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
@@ -105,8 +106,8 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     let mut index = count;
     while let Some(p) = super::system_ai::next_marked_child(
         &mut sim.substrate.particle_systems,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         sim.session.binary_frame(),
         rules,
         id,
@@ -134,7 +135,7 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
                     &mut sim.substrate,
                     &mut sim.scenario_rng,
                     &mut sim.native_unique_ids,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     &mut sim.alpha_shapes,
                 );
                 //62EF3B/62EFA0..62F003: constructor draw then one fade draw.
@@ -217,7 +218,7 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
                 &mut sim.substrate,
                 &mut sim.scenario_rng,
                 &mut sim.native_unique_ids,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.alpha_shapes,
             );
             if X87::compare(

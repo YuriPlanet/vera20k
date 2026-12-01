@@ -87,7 +87,8 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
     let overlay = registry.id_for_name("GAWALL").unwrap();
     assert!(sim.houses[&owner].is_human());
     assert_eq!(
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_ref()
             .unwrap()
             .cell(endpoint.0, endpoint.1)
@@ -96,7 +97,8 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
     );
     for y in endpoint.1 + 1..=origin.1 {
         assert_eq!(
-            sim.overlay_grid
+            sim.map
+                .overlay_grid
                 .as_ref()
                 .unwrap()
                 .cell(origin.0, y)
@@ -160,7 +162,7 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
         );
     }
     for y in endpoint.1..=origin.1 {
-        let cell = sim.overlay_grid.as_ref().unwrap().cell(origin.0, y);
+        let cell = sim.map.overlay_grid.as_ref().unwrap().cell(origin.0, y);
         assert_eq!(
             (cell.overlay_id, cell.wall_owner),
             (Some(overlay), Some(owner))
@@ -301,7 +303,12 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
             ));
         }
         let sim = scene.sim();
-        let cell = *sim.overlay_grid.as_ref().unwrap().cell(source.0, source.1);
+        let cell = *sim
+            .map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(source.0, source.1);
         let target = sim.entities().get(attacker).unwrap().attack_target.target();
         let ready = crate::sim::production::ready_building_entity_for_owner(
             sim,
@@ -357,7 +364,12 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
             .unwrap();
         if let Some((product, credits, spent)) = replacement {
             let sim = scene.sim();
-            let cell = sim.overlay_grid.as_ref().unwrap().cell(source.0, source.1);
+            let cell = sim
+                .map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(source.0, source.1);
             assert_eq!(cell.overlay_id, Some(wall));
             assert_eq!(cell.wall_owner, Some(owner));
             assert_eq!(
@@ -405,6 +417,7 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
             }
             let wall_after_wait = scene
                 .sim()
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -471,6 +484,7 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
             assert!(
                 scene
                     .sim()
+                    .map
                     .overlay_grid
                     .as_ref()
                     .unwrap()

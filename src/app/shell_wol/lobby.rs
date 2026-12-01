@@ -96,8 +96,6 @@ use join::{
 };
 pub(crate) use runners::host_setup_left;
 use runners::new_runner;
-#[cfg(test)]
-use runners::quick_match_channel;
 pub(super) use runners::{
     buddy_dialog_opens, buddy_find_game, buddy_join, buddy_runner_resumes, open_runner,
     quick_match_box, quick_match_create, quick_match_join, quick_match_join_game,

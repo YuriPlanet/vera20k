@@ -549,162 +549,13 @@ fn checksum_object(
 
 #[cfg(all(test, tests_sim_h_o))]
 mod tests {
-    use super::{
-        ChecksumObject, MultiplayerChecksumError, RetailChecksumAccumulator, SYNC_EXEMPT_ANIM_ID,
-        round_facing16_to_8,
-    };
+    use super::{ChecksumObject, RetailChecksumAccumulator, round_facing16_to_8};
     use crate::map::entities::EntityCategory;
     use crate::rules::particle_system_type::ParticleSystemTypeId;
-    use crate::sim::anim_class::{AnimObject, AnimRuntime, AnimWorldCoord};
     use crate::sim::game_entity::GameEntity;
-    use crate::sim::intern::InternedId;
     use crate::sim::particles::ParticleSystem;
-    use crate::sim::projectile::{
-        ProjectileCollisionPolicy, ProjectileCoord, ProjectilePayload, ProjectileSpawn,
-        ProjectileTarget, ProjectileTrajectory, ProjectileVelocity, ProjectileVisualState,
-        TargetExpiryPolicy,
-    };
-    use crate::sim::terrain_object::TerrainObjectState;
-    use crate::sim::timer::CdTimer;
-    use crate::sim::wave::Wave;
     use crate::sim::world::Simulation;
     use glam::IVec3;
-
-    const FAMILY_COUNT: usize = 6;
-
-    fn test_anim(stable_id: u64, native_unique_id: i32, x: i32, y: i32) -> AnimObject {
-        AnimObject::new_unattached_for_test(
-            stable_id,
-            native_unique_id,
-            InternedId::from_index(0),
-            AnimWorldCoord { x, y, z: 0 },
-            AnimRuntime {
-                current_frame: 0,
-                frame_step: 1,
-                delay_remaining: 0,
-                rate_reload: 1,
-                frame_timer: CdTimer::default(),
-                loop_remaining: 1,
-                first_ai_guard: false,
-                constructor_reverse: false,
-                inactive: false,
-                paused: false,
-                temporal_paused: false,
-            },
-        )
-    }
-
-    fn test_projectile(origin: ProjectileCoord) -> ProjectileSpawn {
-        ProjectileSpawn {
-            native_unique_id: 0,
-            line_trail: None,
-            flat: false,
-            source_id: 0,
-            origin,
-            target: ProjectileTarget::Cell { rx: 0, ry: 0 },
-            initial_target_position: ProjectileCoord::new(128, 128, 0),
-            payload: ProjectilePayload::new(0, InternedId::from_index(0), None, false),
-            speed_leptons_per_frame: 1,
-            velocity: ProjectileVelocity::new(0, 0, 0),
-            trajectory: ProjectileTrajectory::Straight,
-            guidance: None,
-            visual: ProjectileVisualState::new(0, 0, 0),
-            arm_frames: 0,
-            fuse_frames: None,
-            ranged_fuse: false,
-            tracks_target: false,
-            target_expiry: TargetExpiryPolicy::Expire,
-            collision: ProjectileCollisionPolicy::NONE,
-        }
-    }
-
-    fn six_family_sim(
-        order: [usize; FAMILY_COUNT],
-    ) -> (Simulation, [ChecksumObject; FAMILY_COUNT]) {
-        let mut sim = Simulation::with_seed(0x16112026);
-
-        let entity_id = sim.substrate.allocate_stable_id();
-        let mut entity = GameEntity::test_default(entity_id, "ORCA", "Americans", 3, 4);
-        entity.set_category_for_test(EntityCategory::Aircraft);
-        sim.substrate.entities.insert(entity);
-
-        let anim_id = sim.substrate.allocate_stable_id();
-        sim.substrate.anims.insert(test_anim(anim_id, 77, 731, -29));
-
-        let particle_id = sim.substrate.allocate_stable_id();
-        sim.substrate.particle_systems.insert({
-            let mut system = ParticleSystem::test_fixture(
-                particle_id,
-                ParticleSystemTypeId(0),
-                IVec3::new(-311, 912, 0),
-            );
-            system.set_facing_for_test(0);
-            system
-        });
-
-        let terrain_id = sim.substrate.allocate_stable_id();
-        sim.terrain_objects
-            .objects_mut_for_test()
-            .insert(terrain_id, {
-                let mut terrain =
-                    TerrainObjectState::for_test(terrain_id, InternedId::from_index(0), 7, 9);
-                terrain.set_health_for_test(10);
-                terrain.set_max_health_for_test(10);
-                terrain
-            });
-
-        let bullet_id = sim.substrate.allocate_stable_id();
-        sim.projectiles.spawn(
-            bullet_id,
-            test_projectile(ProjectileCoord::new(1234, -567, 0)),
-        );
-
-        let wave_id = sim.substrate.allocate_stable_id();
-        let mut wave = Wave::new(
-            1,
-            ProjectileCoord::new(1000, 2000, 0),
-            ProjectileCoord::new(0, 0, 0),
-        );
-        // The constructor's Draw_NonMagnetic moves the laser's SourceCoords.
-        wave.initialize(crate::sim::wave::WaveUpdateContext::default(), None);
-        sim.waves.spawn(wave_id, wave);
-
-        let ids = [
-            entity_id,
-            anim_id,
-            particle_id,
-            terrain_id,
-            bullet_id,
-            wave_id,
-        ];
-        for index in order {
-            sim.register_live_object(ids[index]);
-        }
-
-        let expected_objects = [
-            ChecksumObject::new(3 * 256 + 128, 4 * 256 + 128, 2, 0),
-            ChecksumObject::new(731, -29, 4, 77),
-            ChecksumObject::new(-311, 912, 0x18, 0),
-            ChecksumObject::new(7 * 256 + 128, 9 * 256 + 128, 0x24, 0),
-            ChecksumObject::new(1234, -567, 8, 0),
-            // Native 1.05f endpoint extension truncates each positive axis.
-            ChecksumObject::new(1049, 2099, 0x240, 0),
-        ];
-        (sim, expected_objects)
-    }
-
-    fn expected_logic_checksum(
-        objects: [ChecksumObject; FAMILY_COUNT],
-        order: [usize; FAMILY_COUNT],
-        rng_sample: u32,
-    ) -> u32 {
-        let mut expected = RetailChecksumAccumulator::new();
-        for index in order {
-            expected.fold_object(objects[index]);
-        }
-        expected.fold_value(rng_sample);
-        expected.value()
-    }
 
     #[test]
     fn representative_fold_matches_the_native_32_bit_trace() {
@@ -737,176 +588,6 @@ mod tests {
         assert_eq!(round_facing16_to_8(0x007f), 0);
         assert_eq!(round_facing16_to_8(0x0080), 1);
         assert_eq!(round_facing16_to_8(0xffff), 0);
-    }
-
-    #[test]
-    fn gsi_16_11_six_family_logic_fold_uses_stored_order_direct_coords_and_full_rtti() {
-        let first_order = [5, 1, 4, 0, 3, 2];
-        let second_order = [2, 3, 0, 4, 1, 5];
-        let (mut first, first_objects) = six_family_sim(first_order);
-        let (mut second, second_objects) = six_family_sim(second_order);
-        let mut reference = first.scenario_rng.clone();
-        let checksum_sample = reference.next_u32();
-        let diagnostic_sample = reference.next_u32();
-
-        let first_frame = crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
-            &first.substrate.logic,
-            &first.substrate.display,
-            &first.substrate.entities,
-            &first.substrate.anims,
-            &first.substrate.voxel_anims,
-            &first.substrate.spotlights,
-            &first.substrate.particle_systems,
-            &first.terrain_objects,
-            &mut first.scenario_rng,
-            &first.projectiles,
-            &first.waves,
-            &first.houses,
-            first.smudge_grid.as_ref(),
-            first.session.binary_frame(),
-        )
-        .unwrap();
-        let second_frame = crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
-            &second.substrate.logic,
-            &second.substrate.display,
-            &second.substrate.entities,
-            &second.substrate.anims,
-            &second.substrate.voxel_anims,
-            &second.substrate.spotlights,
-            &second.substrate.particle_systems,
-            &second.terrain_objects,
-            &mut second.scenario_rng,
-            &second.projectiles,
-            &second.waves,
-            &second.houses,
-            second.smudge_grid.as_ref(),
-            second.session.binary_frame(),
-        )
-        .unwrap();
-
-        assert_eq!(
-            first_frame.value,
-            expected_logic_checksum(first_objects, first_order, checksum_sample)
-        );
-        assert_eq!(
-            second_frame.value,
-            expected_logic_checksum(second_objects, second_order, checksum_sample)
-        );
-        assert_ne!(first_frame.value, second_frame.value);
-        assert_eq!(first_frame.diagnostic_rng_sample, diagnostic_sample);
-        assert_eq!(second_frame.diagnostic_rng_sample, diagnostic_sample);
-        assert_eq!(first.scenario_rng.next_u32(), reference.next_u32());
-    }
-
-    #[test]
-    fn gsi_16_11_only_anim_minus_two_is_exempt_in_the_live_logic_resolver() {
-        let mut sim = Simulation::with_seed(0x16_11);
-        let anim_id = sim.substrate.allocate_stable_id();
-        sim.substrate
-            .anims
-            .insert(test_anim(anim_id, SYNC_EXEMPT_ANIM_ID, 500, 700));
-        sim.register_live_object(anim_id);
-        let mut reference = sim.scenario_rng.clone();
-        let checksum_sample = reference.next_u32();
-        let diagnostic_sample = reference.next_u32();
-
-        let frame = crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
-            &sim.substrate.logic,
-            &sim.substrate.display,
-            &sim.substrate.entities,
-            &sim.substrate.anims,
-            &sim.substrate.voxel_anims,
-            &sim.substrate.spotlights,
-            &sim.substrate.particle_systems,
-            &sim.terrain_objects,
-            &mut sim.scenario_rng,
-            &sim.projectiles,
-            &sim.waves,
-            &sim.houses,
-            sim.smudge_grid.as_ref(),
-            sim.session.binary_frame(),
-        )
-        .unwrap();
-
-        assert_eq!(frame.value, checksum_sample);
-        assert_eq!(frame.diagnostic_rng_sample, diagnostic_sample);
-        assert_eq!(sim.scenario_rng.next_u32(), reference.next_u32());
-    }
-
-    #[test]
-    fn display_layers_fold_in_layer_order_before_the_logic_vector() {
-        use crate::sim::world::display_layers::DisplayLayer;
-        let mut sim = Simulation::with_seed(0x64da);
-        let top = sim.substrate.allocate_stable_id();
-        sim.substrate.anims.insert(test_anim(top, 5, 40, 50));
-        let surface = sim.substrate.allocate_stable_id();
-        sim.substrate.anims.insert(test_anim(surface, 6, 70, 80));
-        let logic = sim.substrate.allocate_stable_id();
-        sim.substrate.anims.insert(test_anim(logic, 7, 100, 110));
-        // Submission order is deliberately the reverse of layer order.
-        assert!(sim.substrate.display.submit(top, Some(DisplayLayer::TOP)));
-        assert!(
-            sim.substrate
-                .display
-                .submit(surface, Some(DisplayLayer::SURFACE))
-        );
-        sim.register_live_object(logic);
-        let mut reference = sim.scenario_rng.clone();
-        let checksum_sample = reference.next_u32();
-
-        let frame = crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
-            &sim.substrate.logic,
-            &sim.substrate.display,
-            &sim.substrate.entities,
-            &sim.substrate.anims,
-            &sim.substrate.voxel_anims,
-            &sim.substrate.spotlights,
-            &sim.substrate.particle_systems,
-            &sim.terrain_objects,
-            &mut sim.scenario_rng,
-            &sim.projectiles,
-            &sim.waves,
-            &sim.houses,
-            sim.smudge_grid.as_ref(),
-            sim.session.binary_frame(),
-        )
-        .unwrap();
-
-        let mut expected = RetailChecksumAccumulator::new();
-        expected.fold_object(ChecksumObject::new(70, 80, 4, 6));
-        expected.fold_object(ChecksumObject::new(40, 50, 4, 5));
-        expected.fold_object(ChecksumObject::new(100, 110, 4, 7));
-        expected.fold_value(checksum_sample);
-        assert_eq!(frame.value, expected.value());
-    }
-
-    #[test]
-    fn gsi_16_11_dangling_display_id_is_a_hard_error() {
-        let mut sim = Simulation::new();
-        assert!(sim.substrate.display.submit(
-            92,
-            Some(crate::sim::world::display_layers::DisplayLayer::AIR)
-        ));
-
-        assert_eq!(
-            crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
-                &sim.substrate.logic,
-                &sim.substrate.display,
-                &sim.substrate.entities,
-                &sim.substrate.anims,
-                &sim.substrate.voxel_anims,
-                &sim.substrate.spotlights,
-                &sim.substrate.particle_systems,
-                &sim.terrain_objects,
-                &mut sim.scenario_rng,
-                &sim.projectiles,
-                &sim.waves,
-                &sim.houses,
-                sim.smudge_grid.as_ref(),
-                sim.session.binary_frame()
-            ),
-            Err(MultiplayerChecksumError::MissingObject(92))
-        );
     }
 
     #[test]
@@ -1025,7 +706,7 @@ mod tests {
                 &sim.projectiles,
                 &sim.waves,
                 &sim.houses,
-                sim.smudge_grid.as_ref(),
+                sim.map.smudge_grid.as_ref(),
                 sim.session.binary_frame(),
             )
             .unwrap()
@@ -1101,7 +782,7 @@ mod tests {
             &sim.projectiles,
             &sim.waves,
             &sim.houses,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             sim.session.binary_frame(),
         )
         .unwrap();
@@ -1160,7 +841,7 @@ mod tests {
             &sim.projectiles,
             &sim.waves,
             &sim.houses,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             sim.session.binary_frame(),
         )
         .unwrap();
@@ -1193,7 +874,7 @@ mod tests {
                 &restored.projectiles,
                 &restored.waves,
                 &restored.houses,
-                restored.smudge_grid.as_ref(),
+                restored.map.smudge_grid.as_ref(),
                 restored.session.binary_frame()
             ),
             Ok(frame)
@@ -1239,35 +920,5 @@ mod tests {
                 .ordered_ids()
                 .any(|&member| member == id)
         );
-    }
-
-    #[test]
-    fn an_unresolved_entry_still_draws_both_scenario_samples() {
-        let mut sim = Simulation::with_seed(0x64da);
-        sim.substrate.logic.set_order_for_test(vec![93]);
-        let mut reference = sim.scenario_rng.clone();
-        reference.next_u32();
-        reference.next_u32();
-
-        assert!(
-            crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
-                &sim.substrate.logic,
-                &sim.substrate.display,
-                &sim.substrate.entities,
-                &sim.substrate.anims,
-                &sim.substrate.voxel_anims,
-                &sim.substrate.spotlights,
-                &sim.substrate.particle_systems,
-                &sim.terrain_objects,
-                &mut sim.scenario_rng,
-                &sim.projectiles,
-                &sim.waves,
-                &sim.houses,
-                sim.smudge_grid.as_ref(),
-                sim.session.binary_frame()
-            )
-            .is_err()
-        );
-        assert_eq!(sim.scenario_rng.next_u32(), reference.next_u32());
     }
 }

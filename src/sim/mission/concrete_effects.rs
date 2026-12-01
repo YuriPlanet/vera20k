@@ -17,6 +17,7 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::assign_null_destination;
+use crate::sim::movement::infantry_action::infantry_target_change_action;
 use crate::sim::movement::infantry_destination_inputs_available;
 use crate::sim::movement::infantry_setter_receiver;
 use crate::sim::movement::unit_setter_receiver;
@@ -405,8 +406,8 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
                 &sim.house_alliances,
                 &sim.active_wave_links,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.power_states,
                 prepared.receiver,
                 requested,
@@ -422,8 +423,34 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
         // Infantry51B20E..51B24F clears its firing latch and requests an
         // unforced idle action BEFORE Techno6FCDB0 reads/writes TarCom. The
         // current Doing must survive until Do_Action tests interruptibility.
-        if changes {
-            sim.infantry_target_change_action(prepared.receiver, self.rules);
+        // What a Do_Action it ran left is applied when it returns, with
+        // effects of its own as before; a receiver it refuses leaves the
+        // queue to the caller's own drain.
+        if changes
+            && infantry_target_change_action(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.team_script_vm,
+                &sim.houses,
+                &sim.map,
+                &sim.ares_firestorm,
+                &sim.trigger_runtime,
+                prepared.receiver,
+                self.rules,
+            )
+        {
+            sim.apply_call_follow_ups(self.rules, &mut crate::sim::world::FrameEffects::default());
         }
         let entity = sim
             .substrate
@@ -488,8 +515,8 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.house_alliances,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 sim.session.binary_frame(),
                 prepared.receiver,
                 self.rules,
@@ -550,8 +577,8 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
                         &sim.terrain_objects,
                         &sim.session,
                         &sim.houses,
-                        sim.resolved_terrain.as_ref(),
-                        sim.overlay_grid.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
+                        sim.map.overlay_grid.as_ref(),
                         prepared.receiver,
                         Some(replacement),
                     ) =>
@@ -597,11 +624,11 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
                 &mut sim.sound_events,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.zone_grid.as_ref(),
-                &sim.path_grid,
-                &sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                &sim.map.path_grid,
+                &sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 &sim.ares_tunnels,
                 &sim.trigger_runtime,

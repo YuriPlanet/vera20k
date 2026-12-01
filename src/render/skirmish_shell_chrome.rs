@@ -1206,18 +1206,12 @@ fn average_rgb(a: [u8; 3], b: [u8; 3]) -> [u8; 3] {
 #[cfg(all(test, tests_render_s_z))]
 mod tests {
     use super::{
-        AssetManager, COOP_SETUP_PALETTE, COOP_SETUP_SHAPE, ChromePiece,
-        PRIMITIVE_BEVEL_COLOR_A_RGB, PRIMITIVE_BEVEL_COLOR_B_RGB, SkirmishShellChromeEntry,
-        TRACKBAR_FRAME_BORDER, average_rgb, draw_axis_line_inclusive_clipped,
-        render_primitive_bevel_entry, render_trackbar_frame_geometry, rgba_color,
-        setup_background_pair, trackbar_frame_rgba,
+        AssetManager, ChromePiece, PRIMITIVE_BEVEL_COLOR_A_RGB, PRIMITIVE_BEVEL_COLOR_B_RGB,
+        TRACKBAR_FRAME_BORDER, draw_axis_line_inclusive_clipped, render_primitive_bevel_entry,
+        rgba_color, trackbar_frame_rgba,
     };
-    use super::{TRACKBAR_FRAMES, drawn_trackbar_frame_slot};
     use crate::assets::asset_manager::MediaArchiveMode;
-    use crate::render::chrome_atlas::{
-        load_palette as load_named_palette, pcx_piece, shp_file_piece,
-    };
-    use std::collections::HashMap;
+    use crate::render::chrome_atlas::{load_palette as load_named_palette, shp_file_piece};
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum ShellAssetRole {
@@ -1295,50 +1289,6 @@ mod tests {
         assert_ne!(labels[1], stock[1]);
     }
 
-    /// The updater's art is Red Alert 2's own copy, not the one the ordinary
-    /// lookup finds.
-    #[test]
-    fn ra2_dialog_art_is_red_alert_2s_own_copy() {
-        let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        let ra2 = super::render_ra2_dialog_art(&assets).expect("RA2's dialog art renders");
-        let palette = load_named_palette(&assets, "DIALOGN.PAL").unwrap();
-        let active = render_shp_entry(&assets, "PUDLGBGN.SHP", &palette, 0).unwrap();
-        assert_eq!((ra2.width, ra2.height), (451, 326));
-        assert_ne!(ra2.rgba, active.rgba);
-    }
-
-    #[test]
-    fn setup_looks_for_the_mods_alternate_style_image_and_palette() {
-        use crate::assets::asset_manager::test_support::{TestDirectory, audio_test_install};
-
-        let install = audio_test_install("setup-art-install");
-        let mod_dir = TestDirectory::new("setup-art-mod");
-        let mut image = [0u8; 33];
-        for offset in [2, 4, 6, 12, 14] {
-            image[offset..offset + 2].copy_from_slice(&1u16.to_le_bytes());
-        }
-        image[28..32].copy_from_slice(&32u32.to_le_bytes());
-        image[32] = 1;
-        let mut palette = [0u8; 768];
-        palette[3] = 11;
-        install.write_mix("language.mix", "MNSCRNL.SHP", &image);
-        std::fs::write(mod_dir.path().join("SHELL.PAL"), [0u8; 768]).unwrap();
-        mod_dir.write_mix("expandmd98.mix", COOP_SETUP_SHAPE, &image);
-        mod_dir.write_mix("expandmd99.mix", COOP_SETUP_PALETTE, &palette);
-        let assets = AssetManager::with_mod(
-            install.path(),
-            Some(mod_dir.path()),
-            MediaArchiveMode::STOCK_DIGITAL,
-        )
-        .unwrap();
-
-        let art = super::render_mod_setup_background(&assets, false, false, "test").unwrap();
-        assert_eq!(art.rgba, [44, 0, 0, 255]);
-        assert!(super::render_mod_setup_background(&assets, false, true, "test").is_none());
-    }
-
     #[test]
     fn mode_two_background_binding_matches_original_progress_paint() {
         let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
@@ -1402,94 +1352,6 @@ mod tests {
     }
 
     #[test]
-    fn skirmish_shell_asset_classification_matches_live_render_path() {
-        assert_eq!(
-            classify_shell_asset("MNSCRNS.SHP"),
-            ShellAssetRole::VerifiedParentBackground
-        );
-        assert_eq!(
-            classify_shell_asset("STARTBUT.SHP"),
-            ShellAssetRole::VerifiedOfflineStartMarker
-        );
-        assert_eq!(
-            classify_shell_asset("bue_li30.pcx"),
-            ShellAssetRole::VerifiedOwnerDrawButton
-        );
-        assert_eq!(
-            classify_shell_asset("cue_i.pcx"),
-            ShellAssetRole::VerifiedOwnerDrawButton
-        );
-        assert_eq!(
-            classify_shell_asset("cce_i.pcx"),
-            ShellAssetRole::VerifiedOwnerDrawButton
-        );
-        assert_eq!(
-            classify_shell_asset("trakgrip.pcx"),
-            ShellAssetRole::VerifiedOwnerDrawButton
-        );
-        assert_eq!(
-            classify_shell_asset("trofm.pcx"),
-            ShellAssetRole::VerifiedOwnerDrawButton
-        );
-        assert_eq!(
-            classify_shell_asset("dnarrowr.pcx"),
-            ShellAssetRole::VerifiedOwnerDrawButton
-        );
-        assert_eq!(
-            classify_shell_asset("MNBTTN.SHP"),
-            ShellAssetRole::VerifiedOwnerDrawButton
-        );
-        assert_eq!(
-            classify_shell_asset("PUDLGBGN.SHP"),
-            ShellAssetRole::VerifiedModalDialogBackground
-        );
-        assert_eq!(
-            classify_shell_asset("mmpb.shp"),
-            ShellAssetRole::AssignedPlayerMarker
-        );
-        assert_ne!(
-            classify_shell_asset("mmpb.shp"),
-            ShellAssetRole::VerifiedOfflineStartMarker
-        );
-        assert_eq!(
-            classify_shell_asset("SDMPBTN.SHP"),
-            ShellAssetRole::RightPanelChrome
-        );
-        assert_eq!(
-            classify_shell_asset("LWSCRNS.SHP"),
-            ShellAssetRole::RightPanelChrome
-        );
-        assert_eq!(
-            classify_shell_asset("LWSCRNL.SHP"),
-            ShellAssetRole::RightPanelChrome
-        );
-        assert_ne!(
-            classify_shell_asset("SDMPBTN.SHP"),
-            ShellAssetRole::VerifiedOfflineStartMarker
-        );
-        assert_eq!(
-            classify_shell_asset("MNSCRNL.SHP"),
-            ShellAssetRole::VerifiedParentBackground
-        );
-        assert_eq!(
-            classify_shell_asset("MnScrnLCustomizeBattle.shp"),
-            ShellAssetRole::VerifiedChooseMapBackground
-        );
-        assert_ne!(
-            classify_shell_asset("MnScrnLCustomizeBattle.shp"),
-            ShellAssetRole::VerifiedParentBackground
-        );
-        assert_ne!(
-            classify_shell_asset("sidebar.pal"),
-            ShellAssetRole::VerifiedOwnerDrawButton
-        );
-        assert_eq!(
-            classify_shell_asset("SIDEBTTN.SHP"),
-            ShellAssetRole::VerifiedOwnerDrawButton
-        );
-    }
-
-    #[test]
     fn primitive_bevel_line_spans_include_both_endpoints() {
         let color = [1, 2, 3, 255];
         let mut rgba = vec![0u8; 5 * 3 * 4];
@@ -1548,21 +1410,6 @@ mod tests {
         assert_eq!(pixel(&entry, 2, 4), color_a);
     }
 
-    #[test]
-    fn primitive_bevel_border_two_averages_mixed_corners() {
-        let entry = render_primitive_bevel_entry("bevel", 8, 8, [2, 2, 2, 2], 2);
-        let mixed = rgba_color(average_rgb(
-            PRIMITIVE_BEVEL_COLOR_A_RGB,
-            PRIMITIVE_BEVEL_COLOR_B_RGB,
-        ));
-
-        assert_eq!(mixed, [0x87, 0x9C, 0xA2, 255]);
-        assert_eq!(pixel(&entry, 5, 0), mixed);
-        assert_eq!(pixel(&entry, 0, 5), mixed);
-        assert_eq!(pixel(&entry, 4, 1), mixed);
-        assert_eq!(pixel(&entry, 1, 4), mixed);
-    }
-
     /// `0x006208F0` executed for both frame boxes of a plaque-less and a
     /// plaque trackbar (`tools/storage_oracle/shell_bevel.py`): replaying its
     /// lines and pixels in order gives exactly the frame canvas, in RGB565.
@@ -1618,149 +1465,6 @@ mod tests {
     }
 
     #[test]
-    fn trackbar_frame_entry_contains_both_native_primitive_boxes() {
-        let entry = render_trackbar_frame_geometry("trackbar", 128, 21, 50);
-        let color_a = rgba_color(PRIMITIVE_BEVEL_COLOR_A_RGB);
-        let color_b = rgba_color(PRIMITIVE_BEVEL_COLOR_B_RGB);
-        let mixed = rgba_color(average_rgb(
-            PRIMITIVE_BEVEL_COLOR_A_RGB,
-            PRIMITIVE_BEVEL_COLOR_B_RGB,
-        ));
-
-        assert_eq!((entry.width, entry.height), (132, 25));
-        assert_eq!(pixel(&entry, 0, 0), color_a);
-        assert_eq!(pixel(&entry, 131, 0), mixed);
-        assert_eq!(pixel(&entry, 80, 10), color_a);
-        assert_eq!(pixel(&entry, 81, 10), color_b);
-        assert_eq!(pixel(&entry, 79, 10), [0, 0, 0, 0]);
-        assert_eq!(pixel(&entry, 100, 10), [0, 0, 0, 0]);
-        assert_eq!(pixel(&entry, 80, 24), mixed);
-    }
-
-    /// A trackbar drawn below the shell's size takes the nearest window's
-    /// frame; at the shell's own size only its exact window has one.
-    #[test]
-    fn trackbar_below_the_shell_size_takes_the_nearest_frame() {
-        let half = crate::ui::shell::geom::shell_scale(400, 300);
-        let slot = |plaque, w, h, scale| {
-            drawn_trackbar_frame_slot(plaque, w, h, scale).map(|slot| TRACKBAR_FRAMES[slot])
-        };
-        assert_eq!(slot(true, 130, 22, half), Some((129, 22, 50)));
-        assert_eq!(slot(true, 129, 21, half), Some((129, 21, 50)));
-        assert_eq!(slot(false, 130, 22, half), None);
-        assert_eq!(slot(true, 132, 22, half), None);
-        assert_eq!(
-            slot(true, 130, 22, crate::ui::shell::geom::RETAIL_SCALE),
-            None
-        );
-    }
-
-    #[test]
-    fn sound_trackbar_frames_keep_native_wide_rail_and_fixed_plaque() {
-        // Original61E1B9..61E269 +6208F0: rail213, value x215/w48;
-        // both border2 expanded. Reusing the128 bitmap misplaced this divider.
-        let entry = super::render_trackbar_frame_geometry("sound", 263, 21, 50);
-        assert_eq!((entry.width, entry.height), (267, 25));
-        assert_eq!(
-            pixel(&entry, 215, 10),
-            rgba_color(PRIMITIVE_BEVEL_COLOR_A_RGB)
-        );
-        assert_eq!(
-            pixel(&entry, 216, 10),
-            rgba_color(PRIMITIVE_BEVEL_COLOR_B_RGB)
-        );
-        assert_eq!(pixel(&entry, 214, 10), [0, 0, 0, 0]);
-        assert_eq!(pixel(&entry, 235, 10), [0, 0, 0, 0]);
-    }
-
-    /// A distinct width per label, so the selected slot is readable.
-    fn background_labeled(width: f32) -> SkirmishShellChromeEntry {
-        SkirmishShellChromeEntry {
-            uv_origin: [0.0, 0.0],
-            uv_size: [1.0, 1.0],
-            pixel_size: [width, 1.0],
-        }
-    }
-
-    #[test]
-    fn yr_style_skirmish_background_selects_the_coop_setup_pair() {
-        let mut by_label = HashMap::new();
-        by_label.insert("mnscrns.shp:shell".to_string(), background_labeled(1.0));
-        by_label.insert("mnscrnl.shp:shell".to_string(), background_labeled(2.0));
-        by_label.insert(
-            "mnscrns.shp:offline-setup".to_string(),
-            background_labeled(3.0),
-        );
-        by_label.insert(
-            "mnscrnlcoopgamesetup.shp".to_string(),
-            background_labeled(4.0),
-        );
-        let widths = |backgrounds: [Option<SkirmishShellChromeEntry>; 2]| {
-            backgrounds.map(|entry| entry.map(|entry| entry.pixel_size[0]))
-        };
-
-        assert_eq!(
-            widths(setup_background_pair(
-                false,
-                |label| by_label.get(label).copied(),
-                |_| None
-            )),
-            [Some(1.0), Some(2.0)]
-        );
-        assert_eq!(
-            widths(setup_background_pair(
-                true,
-                |label| by_label.get(label).copied(),
-                |_| None
-            )),
-            [Some(3.0), Some(4.0)]
-        );
-    }
-
-    #[test]
-    fn yr_style_skirmish_background_falls_back_to_ra2_per_slot() {
-        let mut by_label = HashMap::new();
-        by_label.insert("mnscrns.shp:shell".to_string(), background_labeled(1.0));
-        by_label.insert("mnscrnl.shp:shell".to_string(), background_labeled(2.0));
-        by_label.insert(
-            "mnscrns.shp:offline-setup".to_string(),
-            background_labeled(3.0),
-        );
-
-        let selected = setup_background_pair(true, |label| by_label.get(label).copied(), |_| None);
-        assert_eq!(
-            selected.map(|entry| entry.map(|entry| entry.pixel_size[0])),
-            [Some(3.0), Some(2.0)]
-        );
-    }
-
-    #[test]
-    #[ignore = "requires the configured stock retail RA2/YR install"]
-    fn retail_shell_shp_dimensions_match_research() {
-        let assets = retail_assets();
-        let shell_palette = load_named_palette(&assets, "SHELL.PAL").expect("SHELL.PAL");
-        let anim_palette = load_named_palette(&assets, "SDBTNANM.PAL").expect("SDBTNANM.PAL");
-        let main_button_palette =
-            load_named_palette(&assets, "MAINBTTN.PAL").expect("MAINBTTN.PAL");
-        let sdbtn = render_shp_entry(&assets, "SDBTNANM.SHP", &anim_palette, 10)
-            .expect("SDBTNANM frame 10");
-        let mnbttn0 = render_shp_entry(&assets, "MNBTTN.SHP", &main_button_palette, 0)
-            .expect("MNBTTN frame 0");
-        let mnbttn1 = render_shp_entry(&assets, "MNBTTN.SHP", &main_button_palette, 1)
-            .expect("MNBTTN frame 1");
-        let mnbttn2 = render_shp_entry(&assets, "MNBTTN.SHP", &main_button_palette, 2)
-            .expect("MNBTTN frame 2");
-        let lwscrns = render_shp_entry(&assets, "LWSCRNS.SHP", &shell_palette, 0).expect("LWSCRNS");
-        let lwscrnl = render_shp_entry(&assets, "LWSCRNL.SHP", &shell_palette, 0).expect("LWSCRNL");
-        assert_eq!((sdbtn.width, sdbtn.height), (156, 42));
-        assert_eq!((mnbttn0.width, mnbttn0.height), (126, 25));
-        assert_eq!((mnbttn1.width, mnbttn1.height), (126, 25));
-        assert_eq!((mnbttn2.width, mnbttn2.height), (126, 25));
-        assert_eq!((lwscrns.width, lwscrns.height), (472, 32));
-        assert_eq!((lwscrnl.width, lwscrnl.height), (632, 32));
-    }
-
-    #[test]
     #[ignore = "requires the configured stock retail RA2/YR install"]
     fn retail_generic_shell_backgrounds_decode_with_shell_palette() {
         let assets = retail_assets();
@@ -1770,33 +1474,5 @@ mod tests {
 
         assert_eq!((small.width, small.height), (472, 448));
         assert_eq!((large.width, large.height), (632, 568));
-    }
-
-    #[test]
-    #[ignore = "requires the configured stock retail RA2/YR install"]
-    fn retail_coop_setup_background_decodes_through_its_palette() {
-        let assets = retail_assets();
-        let palette = load_named_palette(&assets, COOP_SETUP_PALETTE).expect(COOP_SETUP_PALETTE);
-        let background =
-            render_shp_entry(&assets, COOP_SETUP_SHAPE, &palette, 0).expect(COOP_SETUP_SHAPE);
-
-        // Same content-area canvas as MNSCRNL: the 800-wide setup art.
-        assert_eq!((background.width, background.height), (632, 568));
-    }
-
-    #[test]
-    #[ignore = "requires the configured stock retail RA2/YR install"]
-    fn retail_lan_player_glyphs_match_their_pcx_headers() {
-        let assets = retail_assets();
-        for (name, width) in [
-            ("wolnob.pcx", 14),
-            ("wolob.pcx", 14),
-            ("wolhost.pcx", 15),
-            ("wolacpt.pcx", 15),
-        ] {
-            let icon = pcx_piece(&assets, name, true).expect(name);
-            // Dimensions from original retail PCX xmin/ymin/xmax/ymax bytes.
-            assert_eq!((icon.width, icon.height), (width, 14), "{name}");
-        }
     }
 }

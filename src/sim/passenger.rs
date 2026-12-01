@@ -1064,7 +1064,7 @@ impl Simulation {
             &self.type_tech_levels,
             &self.house_alliances,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &self.ares_tunnels,
             rules,
             passenger_id,
@@ -1169,7 +1169,7 @@ impl Simulation {
             &self.type_tech_levels,
             &self.house_alliances,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         )
     }
 }
@@ -1487,7 +1487,7 @@ pub(crate) fn board_passenger(
                     sound_id,
                     crate::sim::movement::ground_pose::object_get_coords(
                         passenger,
-                        sim.resolved_terrain.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
                     ),
                 )
             })
@@ -1537,7 +1537,7 @@ pub(crate) fn board_passenger(
                 &sim.houses,
                 &sim.ares_tunnels,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 &mut sim.lifecycle_test_events,
                 pax_id,
@@ -1683,9 +1683,11 @@ pub fn add_garrison_occupant(
         return Ok(false);
     };
     let owner = pax.owner();
-    let world =
-        crate::sim::movement::ground_pose::object_get_coords(pax, sim.resolved_terrain.as_ref())
-            .into();
+    let world = crate::sim::movement::ground_pose::object_get_coords(
+        pax,
+        sim.map.resolved_terrain.as_ref(),
+    )
+    .into();
     let Some(object) = sim.object_type(pax.type_ref(), rules) else {
         return Ok(false);
     };
@@ -1734,7 +1736,7 @@ pub fn add_garrison_occupant(
         &sim.interner,
         &sim.house_alliances,
         &mut sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         building_id,
         rules,
         None,
@@ -2207,10 +2209,10 @@ pub(crate) fn reconcile_civilian_garrison_owner_for_building(
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.expiry_listeners,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &sim.power_states,
             &mut sim.alpha_shapes,
@@ -2258,10 +2260,10 @@ pub(crate) fn reconcile_civilian_garrison_owner_for_building(
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.expiry_listeners,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &sim.power_states,
             &mut sim.alpha_shapes,
@@ -2448,7 +2450,7 @@ ConditionYellow=50%
             sim.reveal_entity_with_rules(stable_id, rules),
             RevealOutcome::Revealed { .. }
         ));
-        if sim.resolved_terrain.is_some() {
+        if sim.map.resolved_terrain.is_some() {
             assert!(
                 sim.substrate
                     .entities
@@ -2508,7 +2510,7 @@ ConditionYellow=50%
             }),
             0,
         );
-        if sim.resolved_terrain.is_some() {
+        if sim.map.resolved_terrain.is_some() {
             assert!(
                 sim.substrate
                     .entities

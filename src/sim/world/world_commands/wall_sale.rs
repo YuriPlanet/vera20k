@@ -135,8 +135,8 @@ impl Simulation {
         let Some((rx, ry, cell)) = wall_sale_cell(
             self.playfield_bounds(),
             self.playfield_size_height(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             x,
             y,
         ) else {
@@ -177,8 +177,8 @@ impl Simulation {
         }
         let _discarded_actual_cost = rules.building_actual_cost(wall_type);
 
-        let mut tail_grid = self.path_grid.as_deref().cloned();
-        let sold_navigation_changed = if let Some(grid) = self.overlay_grid.as_mut() {
+        let mut tail_grid = self.map.path_grid.as_deref().cloned();
+        let sold_navigation_changed = if let Some(grid) = self.map.overlay_grid.as_mut() {
             // gamemd-derived: `HouseClass::Sell_Building_At_Cell @ 0x004FCE80`
             // clears the wall identity itself (`+0x44 = -1` at `0x004FCFBC`,
             // `+0x11E = 0` at `0x004FCFCA`, `+0x50 = -1` at `0x004FCFDD`) and
@@ -188,7 +188,7 @@ impl Simulation {
             // here is that behaviour, not an oversight: a sold wall keeps its
             // eight neighbour contributions permanently.
             grid.clear_overlay(rx, ry);
-            if let Some(terrain) = self.resolved_terrain.as_mut() {
+            if let Some(terrain) = self.map.resolved_terrain.as_mut() {
                 grid.recalculate_runtime_cell(terrain, overlays, (rx, ry))
                     .navigation_changed
             } else {
@@ -198,9 +198,9 @@ impl Simulation {
             false
         };
         Self::refresh_wall_sale_recalc_prefix(
-            &mut self.zone_grid,
-            &self.resolved_terrain,
-            &self.overlay_grid,
+            &mut self.map.zone_grid,
+            &self.map.resolved_terrain,
+            &self.map.overlay_grid,
             &mut tail_grid,
             rx,
             ry,
@@ -214,16 +214,16 @@ impl Simulation {
             let visit = {
                 let mut host = SimulationWallRuntimeHost {
                     dirty_cells: &mut self.dirty_cells,
-                    zone_grid: &mut self.zone_grid,
-                    path_grid: &mut self.path_grid,
-                    bridge_state: self.bridge_state.as_ref(),
+                    zone_grid: &mut self.map.zone_grid,
+                    path_grid: &mut self.map.path_grid,
+                    bridge_state: self.map.bridge_state.as_ref(),
                     playfield_bounds: *self.playfield_bounds,
                 };
-                self.overlay_grid.as_mut().and_then(|grid| {
+                self.map.overlay_grid.as_mut().and_then(|grid| {
                     runtime_wall_cleanup_visit_at(
                         grid,
                         overlays,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         i32::from(rx) + dx,
                         i32::from(ry) + dy,
                         Some(&mut host),
@@ -244,16 +244,19 @@ impl Simulation {
                 continue;
             };
             let result = visit.recomputed;
-            let recalc = match (self.overlay_grid.as_mut(), self.resolved_terrain.as_mut()) {
+            let recalc = match (
+                self.map.overlay_grid.as_mut(),
+                self.map.resolved_terrain.as_mut(),
+            ) {
                 (Some(grid), Some(terrain)) => {
                     grid.recalculate_runtime_cell(terrain, overlays, (nx, ny))
                 }
                 _ => OverlayRecalcOutcome::default(),
             };
             Self::refresh_wall_sale_recalc_prefix(
-                &mut self.zone_grid,
-                &self.resolved_terrain,
-                &self.overlay_grid,
+                &mut self.map.zone_grid,
+                &self.map.resolved_terrain,
+                &self.map.overlay_grid,
                 &mut tail_grid,
                 nx,
                 ny,
@@ -263,9 +266,9 @@ impl Simulation {
             if cleanup_zone_changed && let Some(prefix_grid) = tail_grid.as_ref() {
                 repair_wall_sale_zone_prefix(
                     self.playfield_bounds(),
-                    &mut self.zone_grid,
-                    self.resolved_terrain.as_ref(),
-                    self.bridge_state.as_ref(),
+                    &mut self.map.zone_grid,
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.bridge_state.as_ref(),
                     prefix_grid,
                     (rx, ry),
                     (nx, ny),
@@ -285,10 +288,12 @@ impl Simulation {
             // eight contributions, natively.
             if result == RecomputeResult::Destroyed && cleanup_zone_changed {
                 let terrain = self
+                    .map
                     .resolved_terrain
                     .as_ref()
                     .expect("wall-sale cleanup zone comparison requires terrain");
-                self.overlay_grid
+                self.map
+                    .overlay_grid
                     .as_mut()
                     .expect("wall-sale cleanup requires overlay grid")
                     .remove_retained_wall_neighbor_source(Some(terrain), nx, ny);
@@ -301,14 +306,14 @@ impl Simulation {
         self.stop_all_targeting_cell(rx, ry, rules, effects);
 
         if let Some(tail_grid) = tail_grid.map(std::sync::Arc::new) {
-            if self.zone_grid.is_some() {
+            if self.map.zone_grid.is_some() {
                 // HouseClass performs the sold-cell AssignOrphaned/graph tail
                 // after PostDestructionWallCleanup has completed every visit.
                 repair_wall_sale_zone_prefix(
                     self.playfield_bounds(),
-                    &mut self.zone_grid,
-                    self.resolved_terrain.as_ref(),
-                    self.bridge_state.as_ref(),
+                    &mut self.map.zone_grid,
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.bridge_state.as_ref(),
                     &tail_grid,
                     (rx, ry),
                     (rx, ry),
@@ -317,15 +322,15 @@ impl Simulation {
             } else {
                 rebuild_zone_grid_full(
                     self.playfield_bounds(),
-                    &mut self.zone_grid,
-                    &mut self.path_grid,
-                    self.resolved_terrain.as_ref(),
-                    self.bridge_state.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    &mut self.map.zone_grid,
+                    &mut self.map.path_grid,
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.bridge_state.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     std::sync::Arc::clone(&tail_grid),
                 );
             }
-            *self.path_grid = Some(tail_grid);
+            *self.map.path_grid = Some(tail_grid);
         }
         true
     }

@@ -35,7 +35,7 @@ fn scene_with(scripts: &str, rules: &str) -> (Simulation, RuleSet, InternedId) {
     ini.merge(&IniFile::from_str(rules));
     let rules = RuleSet::from_ini(&ini).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x6E_9140);
-    *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
     *sim.ore_growth_config = OreGrowthConfig::for_test(false, false, false);
     *sim.ore_growth_state = OreGrowthState::new(32, 32);
     sim.fog.set_width_for_test(32);
@@ -224,15 +224,15 @@ fn script28_reduces_ore_under_each_member() {
         .spawn_object("TRUCKA", "Americans", 8, 8, 0, &rules)
         .unwrap();
     for cell in [(8, 8), (8, 9)] {
-        let grid = sim.overlay_grid.as_mut().unwrap();
+        let grid = sim.map.overlay_grid.as_mut().unwrap();
         grid.place_overlay(cell.0, cell.1, ore, 255);
-        grid.recalculate_runtime_cell(sim.resolved_terrain.as_mut().unwrap(), registry, cell);
+        grid.recalculate_runtime_cell(sim.map.resolved_terrain.as_mut().unwrap(), registry, cell);
     }
     let team = team(&mut sim, owner, &[truck]);
 
     run(&mut sim, &rules, team);
 
-    let grid = sim.overlay_grid.as_ref().unwrap();
+    let grid = sim.map.overlay_grid.as_ref().unwrap();
     assert_eq!(grid.cell(8, 8).overlay_data, 146);
     assert_eq!(grid.cell(8, 9).overlay_data, 255);
     assert!(sim.team_script_vm.team(team).unwrap().advance_pending());

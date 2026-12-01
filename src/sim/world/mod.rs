@@ -72,6 +72,7 @@ mod turn_streams;
 mod turn_streams_tests;
 mod type_tech_levels;
 mod voxel_anim_effects;
+mod world_map;
 pub(crate) use voxel_anim_effects::BounceContactDamage;
 mod unit_repair_seek;
 pub(crate) use frame_channel::FrameChannel;
@@ -291,14 +292,13 @@ pub use lifecycle::{
 #[cfg(any(test, feature = "test-support"))]
 pub use lifecycle::{LifecycleTestEvent, RevealFailure};
 pub(crate) use load_object_lifecycle::LoadObjectLifecycle;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use load_object_lifecycle::LoadOverlayHandle;
 pub use load_object_lifecycle::LoadOverlayLifecycleError;
 pub(crate) use logic_vector::{LogicMembership, LogicVector};
 pub(crate) use object_entry::{EntryFacts, FootEntryReceiver};
 pub use substrate::DeferredDeleteQueue;
 pub(crate) use substrate::{DeferredDeleteTicket, ObjectKind, ObjectSubstrate};
 pub use substrate::{EnterOrderCounter, StableIdCursor};
+pub(crate) use world_map::WorldMap;
 pub(in crate::sim) use world_spawn::TypeProjectionWrite;
 pub(crate) use world_spawn::{CrushableFacts, MoverFacts, TypeFacts};
 pub use world_spawn::{GeneratedTechnoInitError, GeneratedTechnoInitTable};
@@ -311,9 +311,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::houses::HouseAllianceMap;
 use crate::map::overlay::OverlayEntry;
 use crate::map::playfield::PlayfieldBounds;
-use crate::map::resolved_terrain::{
-    RealCellBridgeFlags0x1180, ResolvedTerrainGrid, SharedCellDummy,
-};
+use crate::map::resolved_terrain::{ResolvedTerrainGrid, SharedCellDummy};
 use crate::rules::locomotor_type::SpeedType;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
@@ -634,6 +632,7 @@ pub(crate) use house_defeat::request_player_outcome;
 #[cfg(test)]
 pub(crate) use house_defeat::techno_original_owner;
 pub(crate) use infantry_death::leave_dead_body;
+pub(crate) use lifecycle::ObjectPlacementScope;
 pub(crate) use lifecycle::base_reservation_house_index;
 pub(crate) use lifecycle::classify_object;
 pub(crate) use lifecycle::conceal_anim;
@@ -746,8 +745,6 @@ pub(crate) use sim_navigation_rebuild::rebuild_dynamic_navigation;
 pub(crate) use sim_navigation_rebuild::rebuild_logic_membership;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use sim_navigation_rebuild::rebuild_zone_grid;
-#[cfg(all(debug_assertions, test))]
-pub(crate) use sim_object_admission::debug_assert_lifecycle_consistent;
 pub(crate) use sim_object_admission::emit_debris_voxel;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use sim_object_admission::set_logic_order_for_test;
@@ -829,6 +826,8 @@ pub(crate) use techno_ai::object_ai_post_movement_promote_one;
 pub(crate) use techno_ai::object_seen_by;
 pub(crate) use techno_ai::selected_weapon_fire_error;
 pub(crate) use techno_ai::target_check;
+pub(crate) use terrain_deformation::dig_meteor_craters;
+pub(crate) use terrain_deformation::roll_terrain_deformation;
 pub(crate) use track_cell_recalc::recalculate_track_cell;
 pub(crate) use trigger_camera::trigger_cell_coord;
 pub(crate) use trigger_camera::trigger_waypoint_coord;
@@ -855,16 +854,12 @@ pub(crate) use world_commands::encode_megamission_record;
 #[cfg(test)]
 pub(crate) use world_commands::encode_module_message_record;
 #[cfg(test)]
-pub(crate) use world_commands::encode_object_action_record;
-#[cfg(test)]
 pub(crate) use world_commands::encode_place_building_record;
 pub(crate) use world_commands::encode_place_mobile_record;
 #[cfg(test)]
 pub(crate) use world_commands::encode_place_record;
 #[cfg(test)]
 pub(crate) use world_commands::encode_production_record;
-#[cfg(test)]
-pub(crate) use world_commands::encode_remove_player_record;
 #[cfg(test)]
 pub(crate) use world_commands::encode_scatter_record;
 pub(crate) use world_commands::encode_selected_production_record;
@@ -886,8 +881,6 @@ pub(crate) use world_orders::control_projection;
 #[cfg(test)]
 pub(crate) use world_orders::entry_click_action;
 pub(crate) use world_orders::house_is_human_player;
-#[cfg(test)]
-pub(crate) use world_orders::infiltrate_action;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use world_orders::infiltrator_building_action;
 pub(crate) use world_orders::infiltrator_target_building;
@@ -932,9 +925,9 @@ fn every_frame() -> Forked<Option<std::num::NonZeroU64>> {
 }
 
 /// The game simulation - owns all authoritative game state.
-/// Every field is a [`Forked`] value, and so is every field of `substrate`:
-/// a world forks field by field, and a fork tells which fields it wrote
-/// (`fork.rs`).
+/// Every field is a [`Forked`] value, and so is every field of `substrate`
+/// and `map`: a world forks field by field, and a fork tells which fields it
+/// wrote (`fork.rs`).
 /// `Clone` serves exactly one copy, through [`Simulation::presentation_copy`]:
 /// the world without its objects that drawing reads beside the presentation
 /// frame's records while a tick runs on the simulation thread
@@ -983,11 +976,11 @@ pub struct Simulation {
     frame_profiling: Forked<bool>,
     #[serde(skip)]
     frame_profile: Forked<crate::sim::frame_profile::FrameProfile>,
-    /// Native A8E7AC is a synchronous, wrapping placement/destruction scope,
-    /// independent of GameMode. Balanced at frame boundaries; not saved/hash
-    /// state. Only lifecycle's nested scope API mutates it.
+    /// Native `0xA8E7AC`, the placement/destruction scope
+    /// ([`ObjectPlacementScope`]): balanced at frame boundaries, not saved
+    /// or hashed, changed only through its brackets.
     #[serde(skip, default)]
-    object_placement_scope_depth: Forked<u32>,
+    pub(crate) object_placement_scope: Forked<ObjectPlacementScope>,
     /// VERA's analog of native `0xA8ED6B`, which sends an initial building
     /// Unlimbo to Enter_Idle_Mode's Idle arm. Raised only by lifecycle's
     /// bypass API; balanced at frame boundaries; not saved/hash state.
@@ -1213,71 +1206,10 @@ pub struct Simulation {
     /// stream. A runtime setting: never saved, and a load turns it on again.
     #[serde(skip)]
     turn_streams: Forked<bool>,
-    /// Retained native navigation base plane/raw movement rows plus the live
-    /// derived hierarchy. ZoneGrid saves only its own retained base state;
-    /// LoadContent67E8CD rebuilds hierarchy after bound Cell/object restoration.
-    pub(crate) zone_grid: Forked<Option<ZoneGrid>>,
-    /// Canonical dynamic navigation projection. Every reader reads it at its
-    /// point of use; a republish replaces the `Arc` without mutating readers'
-    /// shared copies.
-    #[serde(skip)]
-    pub(crate) path_grid: Forked<Option<Arc<PathGrid>>>,
-    /// The marked-structure movement cells last published into `path_grid`.
-    #[serde(skip)]
-    pub(crate) structure_navigation_cells: Forked<sim_navigation_rebuild::StructureNavigationCells>,
-    #[serde(skip)]
-    pub(crate) resolved_terrain: Forked<Option<ResolvedTerrainGrid>>,
-    /// Process-global MapClass fallback CellClass identity. Native owns this at
-    /// `0x00ABDC50`, outside Scenario serialization; live in-scenario loads
-    /// retain the current handle and rebuilt terrain is rebound to it.
-    #[serde(skip, default)]
-    pub(crate) shared_cell_dummy: Forked<SharedCellDummy>,
-    /// Shared Map+11C/+120 traversal for synchronous RevealZone578850/578710.
-    /// Nested discovery actions overwrite this same cursor; never restore an
-    /// outer cursor. Every exposed traversal resets before consuming it, and
-    /// no action stack survives a save, so this private scratch is not saved
-    /// or hashed. Terrain/query/input clones do not share its mutable state.
-    #[serde(skip)]
-    native_local_cell_cursor: Forked<Option<crate::map::resolved_terrain::NativeLocalCellCursor>>,
-    /// The shared allocated-cell Reset/Next cursor (`0x00578350` /
-    /// `0x00578290`): each walk over the allocated cells
-    /// (`allocated_map_cells`) steps it, a cell's work may move it, and a
-    /// nested walk overwrites it. Scratch, not saved or hashed.
-    #[serde(skip)]
-    pub(in crate::sim) native_allocated_cell_cursor:
-        Forked<Option<crate::map::resolved_terrain::NativeAllocatedCellCursor>>,
-    /// Serialized value authority for allocated real CellClass bridge bits.
-    /// The derived terrain grid is skipped; load installs its pristine map
-    /// template and then writes these saved values directly back onto real
-    /// cells. This is value state, never a setter/replay log.
-    #[serde(default)]
-    pub(crate) real_cell_bridge_flags_0x1180: Forked<RealCellBridgeFlags0x1180>,
-    /// Exact value projection of runtime isometric-tile replacement. The
-    /// parsed terrain grid is derived/skipped and receives these values before
-    /// overlay/bridge/navigation reconstruction on restore.
-    #[serde(default)]
-    pub(crate) dynamic_terrain_cells: Forked<crate::map::resolved_terrain::DynamicTerrainCells>,
-    /// Firestorm 2.0 MapClass+0x14C, the cracked ice waiting to freeze over
-    /// (`ice`, docs/ts-ice.md). Empty unless the map runs ice.
-    #[serde(default)]
-    ice_cracks: Forked<Vec<ice::CrackedIce>>,
-    /// The second step of the last terrain dent, Firestorm's one pending
-    /// slot (`terrain_deformation`). Only terrain deformation fills it.
-    terrain_dent: Forked<Option<terrain_deformation::PendingTerrainDent>>,
-    pub(crate) bridge_state: Forked<Option<BridgeRuntimeState>>,
-    /// Resident Map+D4 ordered collapse coordinates. Independent of optional
-    /// geometry so even standalone fallout/save retains its native publication.
-    /// The bridge damage controller owns its mutations and synchronous drain.
-    pending_bridge_collapses: Forked<bridge_orchestrator::PendingBridgeCells>,
-    /// Per-cell mutable overlay state (ore density, wall damage, bridge frames).
-    /// Seeded from map [OverlayPack] at init, mutated during gameplay.
-    pub(crate) overlay_grid: Forked<Option<crate::sim::overlay_grid::OverlayGrid>>,
-    /// Persistent MapClass scenario-crate slots, including accepted ghosts and
-    /// their native timer words. This is authoritative save/hash state.
-    pub(crate) crate_authority: Forked<crate::sim::crates::CrateAuthority>,
-    /// Per-cell smudge state (craters, scorches). Seeded from map [Smudge]
-    /// entries at init, mutated by combat death-handling at runtime.
-    pub(crate) smudge_grid: Forked<Option<crate::sim::smudge_grid::SmudgeGrid>>,
+    /// The map ([`WorldMap`]): MapClass's cells and the state it keeps beside
+    /// them, one owner. Its fields serialize where they stood on the world, so
+    /// a save's bytes are unchanged.
+    pub(crate) map: WorldMap,
     /// Per-cell radiation field + site registry. Detonations of RadLevel>0
     /// weapons feed it as their damage commits; sites decay before the object
     /// pass (`RadiationState::tick_decay`); foot units take periodic damage

@@ -61,6 +61,7 @@ pub fn unlimbo_barrel_target(fire_angle: i32) -> u16 {
 
 pub(crate) use crate::sim::gate_runtime::BuildingGateRuntime;
 pub(crate) use attach_effect::apply_ares_attach_effect_detonation;
+pub(crate) use attach_effect::destroy_ares_attach_effects;
 pub(crate) use attach_effect::limbo_ares_attach_effects;
 pub(crate) use attach_effect::update_ares_attach_effects;
 pub(crate) use attach_effect::validate_attached_stats_after_restore;

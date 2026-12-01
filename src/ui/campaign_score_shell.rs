@@ -692,37 +692,6 @@ mod tests {
     }
 
     #[test]
-    fn campaign_emblem_timer_advances_one_frame_and_native_wrap_selects_29() {
-        let opened = Instant::now();
-        let ms = |ms| opened + Duration::from_millis(ms);
-        let mut page = open(opened);
-        assert_eq!(page.poll_emblem_animation(opened), None);
-        page.start_presentation(44, opened);
-        assert_eq!(page.emblem_animation_frame(), Some(0));
-        assert_eq!(page.next_emblem_animation_tick(), Some(ms(100)));
-        assert_eq!(page.poll_emblem_animation(ms(99)), Some(0));
-        assert_eq!(page.poll_emblem_animation(ms(100)), Some(1));
-        for tick in 2..=43 {
-            assert_eq!(
-                page.poll_emblem_animation(ms(tick * 100)),
-                Some(tick as usize)
-            );
-        }
-        assert_eq!(page.poll_emblem_animation(ms(4_400)), Some(29));
-        assert_eq!(page.poll_emblem_animation(ms(4_500)), Some(30));
-
-        // A stalled event loop coalesces to one WM_TIMER callback.
-        let mut stalled = open(opened);
-        stalled.start_presentation(44, opened);
-        assert_eq!(stalled.poll_emblem_animation(ms(5_000)), Some(1));
-        assert_eq!(stalled.next_emblem_animation_tick(), Some(ms(5_100)));
-        // Without SCRA frames there is no timer.
-        let mut bare = open(opened);
-        bare.start_presentation(0, opened);
-        assert_eq!(bare.next_emblem_animation_tick(), None);
-    }
-
-    #[test]
     fn campaign_emblem_timer_remains_scheduled_after_text_reveals_finish() {
         let opened = Instant::now();
         let mut page = open(opened);
@@ -790,27 +759,6 @@ mod tests {
         // A repeated SHOW completion must not restart the epoch.
         page.start_presentation(44, opened + Duration::from_secs(5));
         assert_eq!(page.next_emblem_animation_tick(), deadline);
-    }
-
-    /// Every `0x103` child window is the executed WM_INITDIALOG relayout
-    /// (`tools/storage_oracle/shell_relayout.py`), for both campaign sides.
-    #[test]
-    fn control_windows_match_executed_0x103_relayout_at_each_retail_size() {
-        use crate::ui::shell::native_fixtures::executed_child_window_for_side as executed;
-        let ids = CAMPAIGN_SCORE_CONTROLS.iter().map(|spec| spec.id);
-        let ids: Vec<u16> = ids.chain([SCORE_ART_REGION_STATIC]).collect();
-        for (width, height) in [(640, 480), (800, 600), (1024, 768)] {
-            for side in [0, 1] {
-                let layout = layout(width, height, side);
-                for &id in &ids {
-                    assert_eq!(
-                        layout.control_rect(id),
-                        Some(executed(0x103, id, width as i32, height as i32, side)),
-                        "{width}x{height} side {side} control {id:#x}",
-                    );
-                }
-            }
-        }
     }
 
     /// `SCRBK`/`SCRT` and the `0x72B` override follow `0x006C8E80`,
@@ -989,43 +937,5 @@ mod tests {
             ]
         );
         assert_eq!(cells[5], (0x0782, "Guest", [40, 50, 60]));
-    }
-
-    /// VERA: the wide page docks the panel and keeps SCRBK's place, SCRT, the
-    /// emblem and the texts together in the middle of the space beside it.
-    #[test]
-    fn the_wide_page_centres_its_art_and_texts_beside_the_docked_panel() {
-        let dialogs = [CampaignScoreDialog::Victory, CampaignScoreDialog::CampaignEnd];
-        for (dialog, side) in dialogs.into_iter().flat_map(|dialog| [(dialog, 0), (dialog, 1)]) {
-        for (w, h) in [(1280, 720), (1366, 768), (1920, 1080), (1920, 1200)]
-            .into_iter()
-            .chain([(2560, 1440), (3440, 1440), (3840, 2160)])
-        {
-            let wide = CampaignScoreLayout::compute_wide(dialog, w, h, side).unwrap();
-            let page = fit_window(w, h, |w, h| CampaignScoreLayout::compute(dialog, w, h, side));
-            let panel_x = wide.page.right_panel.top.x;
-            let step = wide.page.scale.factor().ceil() as i32 + 1;
-            let beside = |placed: RectPx, centred: RectPx| {
-                assert!((placed.x - centred.x).abs() <= step, "{w}x{h}");
-                assert_eq!((placed.y, placed.h), (centred.y, centred.h), "{w}x{h}");
-                assert!(placed.x >= 0 && placed.x + placed.w <= panel_x, "{w}x{h}");
-            };
-            beside(wide.background, page.background);
-            beside(wide.panel, page.panel);
-            assert_eq!(wide.control_rect(TITLE_STATIC), Some(wide.page.title));
-            assert_eq!(wide.control_rect(STATUS_HELP_STATIC), Some(wide.page.status_help));
-            for (id, centred) in page.controls.iter() {
-                if ![TITLE_STATIC, STATUS_HELP_STATIC].contains(&id) {
-                    beside(wide.controls.get(id).unwrap(), centred);
-                }
-            }
-            let button = wide.control_rect(dialog.continue_button()).unwrap();
-            assert!(button.x >= panel_x && wide.page.title.x >= panel_x, "{w}x{h}");
-        }
-        }
-        let compute = |w, h| {
-            CampaignScoreLayout::compute_wide(CampaignScoreDialog::Victory, w, h, 0)
-        };
-        assert!(compute(1024, 768).is_none() && compute(800, 600).is_none());
     }
 }

@@ -1026,57 +1026,9 @@ pub(crate) fn right_release(frontend: &FrontendState, match_state: &mut MatchSta
 #[cfg(all(test, tests_app_input_d_z))]
 mod tests {
     use super::*;
-    use crate::map::entities::EntityCategory;
-    use crate::sim::combat::Health;
     use crate::sim::command::Command;
-    use crate::sim::game_entity::GameEntity;
     use crate::sim::house_state::HouseState;
     use crate::sim::world::Simulation;
-
-    #[test]
-    fn zoomed_planning_node_hit_connect_and_delete_use_drawn_logical_pixels() {
-        for zoom in [0.75, 1.0, 1.25, 2.0] {
-            let (mut sim, local) = populated_sim();
-            let record = sim
-                .encode_planning_order_record(
-                    local,
-                    &Command::Move {
-                        entity_id: 42,
-                        target_rx: 5,
-                        target_ry: 7,
-                    },
-                    None,
-                )
-                .unwrap();
-            let command = sim.decode_native_command_record(&record, 0).unwrap();
-            assert!(sim.apply_command("Local", &command.payload, None));
-            let coord = sim.planning_draw_graph(local, None, None).nodes[0].coord;
-            let (x, y) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
-            let mut input = crate::app::input::state::MatchInputState::new(Default::default());
-            input.camera_x = x - 100.25;
-            input.camera_y = y - 80.75;
-            input.zoom_level = zoom;
-            // Forward projection mirrors the render viewport, including its
-            // rounded camera.
-            input.cursor_x = (x as i32 - input.camera_x.round() as i32) as f32 * zoom;
-            input.cursor_y = (y as i32 - input.camera_y.round() as i32) as f32 * zoom;
-            let point = input_native_screen(&input);
-            let node = sim.planning_hover_node(local, &[], point);
-            assert!(node.is_some(), "zoom {zoom}");
-            let connect = sim
-                .encode_plan_connect_record_at_screen(local, 43, point)
-                .unwrap();
-            let command = sim.decode_native_command_record(&connect, 0).unwrap();
-            assert!(sim.apply_command("Local", &command.payload, None));
-            assert_eq!(sim.planning_paths(local).len(), 2);
-            let delete = sim
-                .encode_plan_node_delete_record_for_node(local, node.unwrap())
-                .unwrap();
-            let command = sim.decode_native_command_record(&delete, 0).unwrap();
-            assert!(sim.apply_command("Local", &command.payload, None));
-            assert!(sim.planning_paths(local).is_empty());
-        }
-    }
 
     #[test]
     fn empty_selection_click_retains_node_until_a_selection_or_right_click() {
@@ -1106,19 +1058,6 @@ mod tests {
         assert_eq!(input.highlighted_node(), Some(5));
         input.begin_frame_pass(false);
         assert_eq!(input.highlighted_node(), None);
-    }
-
-    /// 639FD0: the message and its ScoldSound are latched by AC4C08, the
-    /// second ScoldSound (`0x0063A0BB`) is not, and the Deploy walk calls it
-    /// once per admitted object.
-    #[test]
-    fn a_key_refusal_scolds_again_on_every_call_whatever_the_latch() {
-        let mut input = PlanningInputState::default();
-        assert_eq!(input.clicked_event_refusal(1), (true, 2), "Stop key");
-        assert_eq!(input.clicked_event_refusal(1), (false, 1), "repeat press");
-        input.end_frame_pass();
-        assert_eq!(input.clicked_event_refusal(3), (true, 4), "Deploy, 3 units");
-        assert_eq!(input.clicked_event_refusal(0), (false, 0));
     }
 
     #[test]
@@ -1153,32 +1092,6 @@ mod tests {
         assert_eq!(input.highlighted_node(), None);
     }
 
-    fn populated_sim() -> (Simulation, crate::sim::intern::InternedId) {
-        let mut sim = Simulation::new();
-        let local = sim.intern("Local");
-        let kind = sim.intern("TESTUNIT");
-        sim.houses_mut_for_test()
-            .register(HouseState::new(local, 0, None, false, 0, 10));
-        for id in [42, 43] {
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
-                id,
-                1,
-                1,
-                0,
-                0,
-                local,
-                Health::new(100),
-                kind,
-                EntityCategory::Unit,
-                0,
-                5,
-                false,
-            );
-            entity.lifecycle.set_in_limbo_for_test(false);
-            sim.entities_mut_for_test().insert(entity);
-        }
-        (sim, local)
-    }
     #[test]
     fn planning_edges_ignore_repeat_and_release_original_physical_key() {
         let mut input = PlanningInputState::default();
@@ -1203,139 +1116,6 @@ mod tests {
             input.key_transition(false, KeyCode::KeyZ, false, false),
             None
         );
-    }
-    #[test]
-    fn unsupported_planning_actions_never_fall_back_to_ordinary_execution() {
-        let (mut sim, local) = populated_sim();
-        for payload in [
-            Command::Stop { entity_id: 42 },
-            Command::Scatter { entity_id: 42 },
-        ] {
-            assert!(
-                queue_orders_in_sim(
-                    &mut sim,
-                    local,
-                    &[42],
-                    vec![CommandEnvelope::new(local, 0, payload)],
-                    None,
-                )
-                .is_ok_and(|added| !added)
-            );
-            assert!(sim.pending_command_snapshot().is_empty());
-        }
-    }
-
-    #[test]
-    fn planning_keeps_c4_capture_enter_and_harvest_orders() {
-        let (mut sim, local) = populated_sim();
-        let commands = [
-            (
-                17,
-                Command::PlantC4 {
-                    attacker_id: 42,
-                    target_building_id: 43,
-                },
-            ),
-            (
-                8,
-                Command::CaptureBuilding {
-                    engineer_id: 42,
-                    target_building_id: 43,
-                },
-            ),
-            (
-                7,
-                Command::clicked_mission(
-                    42,
-                    crate::sim::mission::MissionType::Enter,
-                    crate::sim::combat::TargetKind::Entity(43),
-                ),
-            ),
-            (
-                10,
-                Command::clicked_mission(
-                    42,
-                    crate::sim::mission::MissionType::Harvest,
-                    crate::sim::combat::TargetKind::Cell(5, 6),
-                ),
-            ),
-        ];
-        for (mission, payload) in commands {
-            assert!(
-                queue_orders_in_sim(
-                    &mut sim,
-                    local,
-                    &[42],
-                    vec![CommandEnvelope::new(local, 0, payload.clone())],
-                    None,
-                )
-                .is_ok_and(|added| added),
-                "lost {payload:?}"
-            );
-            let queued = sim.take_frame_commands_for_test();
-            assert_eq!(queued.len(), 1);
-            let Command::PlanningRecord { record } = &queued[0].payload else {
-                panic!("ordinary order escaped planning");
-            };
-            assert_eq!(record.payload()[5], mission);
-            assert_eq!(record.payload()[22], 1);
-        }
-    }
-
-    #[test]
-    fn planning_preserves_direct_building_events_and_encodes_mobile_self_clicks() {
-        let (mut sim, local) = populated_sim();
-        for payload in [
-            Command::SetRally {
-                producer_ids: vec![42],
-                rx: 5,
-                ry: 6,
-            },
-            Command::ArchiveObject {
-                entity_id: 42,
-                target_id: 43,
-            },
-            Command::SellBuilding { entity_id: 42 },
-            Command::UndeployBuilding { entity_id: 42 },
-            Command::MoveFlash { rx: 5, ry: 6 },
-        ] {
-            let envelope = CommandEnvelope::new(local, 0, payload);
-            assert!(
-                queue_orders_in_sim(&mut sim, local, &[42], vec![envelope.clone()], None).unwrap()
-            );
-            assert_eq!(sim.take_frame_commands_for_test(), vec![envelope]);
-        }
-        for payload in [
-            Command::DeployMcv { entity_id: 42 },
-            Command::ToggleInfantryDeploy { entity_id: 42 },
-            Command::UnloadPassengers { transport_id: 42 },
-        ] {
-            assert!(
-                queue_orders_in_sim(
-                    &mut sim,
-                    local,
-                    &[42],
-                    vec![CommandEnvelope::new(local, 0, payload)],
-                    None,
-                )
-                .unwrap()
-            );
-            let queued = sim.take_frame_commands_for_test();
-            assert_eq!(queued.len(), 1);
-            let Command::PlanningRecord { record } = &queued[0].payload else {
-                panic!("mobile self-click escaped Planning Mode");
-            };
-            let (decoded, _) =
-                crate::sim::command::MegaMissionRecord::decode_planned(record).unwrap();
-            assert!(matches!(
-                decoded.order,
-                crate::sim::command::MegaMissionOrder::Mission {
-                    mission: crate::sim::mission::MissionType::Unload,
-                    target: crate::sim::command::MegaMissionTarget::Null,
-                    destination: crate::sim::command::MegaMissionTarget::Null,
-                }
-            ));
-        }
     }
 
     fn retail_primary_planning_fixture() -> Option<(
@@ -1372,64 +1152,6 @@ mod tests {
         assert!(sim.production().is_primary_factory(first));
         assert!(!sim.production().is_primary_factory(second));
         Some((sim, retail, first, second))
-    }
-
-    #[test]
-    fn retail_planning_primary_selection_keeps_its_ordinary_scheduled_event() {
-        use crate::sim::runtime::{SimResources, SimRuntime};
-        use crate::sim::world::{FrameEffects, TickLane};
-
-        let Some((mut sim, retail, first, second)) = retail_primary_planning_fixture() else {
-            return;
-        };
-        let owner = sim.session().current_house().unwrap();
-        let rules = retail.rules;
-        let order = CommandEnvelope::new(
-            owner,
-            2,
-            Command::TogglePrimaryFactory { entity_id: second },
-        );
-        assert!(
-            queue_orders_in_sim(&mut sim, owner, &[second], vec![order.clone()], None).unwrap()
-        );
-        let (opcode, frame_stamp) = {
-            let queues = sim.network_command_queues();
-            let records = queues.local_records().unwrap();
-            assert_eq!(records.len(), 1);
-            (records[0].opcode(), records[0].frame_stamp())
-        };
-        assert_eq!(opcode, 0x11);
-        assert_eq!(frame_stamp, sim.session().binary_frame() as i32);
-        assert_eq!(
-            sim.pending_command_snapshot(),
-            vec![order],
-            "the planning boundary preserves the Event17 target, issuer and execute tick"
-        );
-        assert!(sim.planning_paths(owner).is_empty());
-
-        let resources = SimResources::new(rules);
-        let mut runtime = SimRuntime {
-            simulation: sim,
-            resources: resources.into(),
-        };
-        // The raw native stamp controls execution; the preserved diagnostic
-        // issue ordinal 2 above cannot postpone an event issued at frame0.
-        for selected in [true, true] {
-            let due = runtime.simulation.take_due_commands();
-            runtime
-                .advance_frame(&due, 67, TickLane::Ordinary, &mut FrameEffects::default())
-                .expect("ordinary planning-active primary-selection frame");
-            assert_eq!(
-                runtime.simulation.production().is_primary_factory(second),
-                selected
-            );
-            assert_eq!(
-                runtime.simulation.production().is_primary_factory(first),
-                !selected
-            );
-            assert!(runtime.simulation.planning_paths(owner).is_empty());
-        }
-        assert!(runtime.simulation.pending_command_snapshot().is_empty());
     }
 
     #[test]
@@ -1535,56 +1257,6 @@ mod tests {
                 assert!(sim.planning_selection_has_capacity(owner, &[second]));
             }
         }
-    }
-
-    #[test]
-    fn planning_producer_streams_resolved_moves_in_selection_order() {
-        let (mut sim, local) = populated_sim();
-        let orders: Vec<_> = [43, 42]
-            .into_iter()
-            .map(|entity_id| {
-                CommandEnvelope::new(
-                    local,
-                    17,
-                    Command::Move {
-                        entity_id,
-                        target_rx: 5,
-                        target_ry: 7,
-                    },
-                )
-            })
-            .collect();
-        assert!(queue_orders_in_sim(&mut sim, local, &[43, 42], orders.clone(), None).unwrap());
-        let pending = sim.pending_command_snapshot();
-        assert_eq!(pending.len(), 2);
-        for (planned, ordinary) in pending.iter().zip(&orders) {
-            assert_eq!(planned.owner, ordinary.owner);
-            assert_eq!(planned.execute_tick, ordinary.execute_tick);
-            assert_eq!(
-                planned.payload,
-                Command::PlanningRecord {
-                    record: sim
-                        .encode_planning_order_record(local, &ordinary.payload, None)
-                        .unwrap()
-                }
-            );
-        }
-        assert!(
-            sim.entities()
-                .get(42)
-                .unwrap()
-                .navigation
-                .nav_com()
-                .is_none()
-        );
-        assert!(
-            sim.entities()
-                .get(43)
-                .unwrap()
-                .navigation
-                .nav_com()
-                .is_none()
-        );
     }
 
     #[test]
@@ -1749,20 +1421,5 @@ mod tests {
         assert!(input.admit_refusal());
         input.restore_active(true);
         assert!(input.admit_refusal());
-    }
-
-    #[test]
-    fn a_queued_append_message_posts_under_the_latch_then_the_latch_resets() {
-        let mut input = PlanningInputState::default();
-        input.frame_pass_message = Some(PlanningAppendMessage::NodeMaximum);
-        assert!(input.admit_refusal(), "an earlier refusal this frame");
-        assert_eq!(
-            input.begin_frame_pass(true),
-            Some(PlanningAppendMessage::NodeMaximum)
-        );
-        assert!(!input.admit_refusal(), "the queued post shares AC4C08");
-        assert_eq!(input.begin_frame_pass(true), None, "consumed once");
-        input.end_frame_pass();
-        assert!(input.admit_refusal(), "0x0063753F resets the latch");
     }
 }

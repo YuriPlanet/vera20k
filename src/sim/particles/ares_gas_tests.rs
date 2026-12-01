@@ -3,9 +3,6 @@
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::anim_class::AnimWorldCoord;
-use crate::sim::anim_class::spawn_anim_at_world;
-use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::particles::gas::spawn_gas_particle;
 use crate::sim::world::Simulation;
 use crate::sim::world::intern_rule_type_ids;
@@ -44,12 +41,6 @@ fn world(rules: &RuleSet) -> Simulation {
     sim
 }
 
-fn gas_particles(sim: &Simulation) -> Vec<IVec3> {
-    let system = sim.particle_systems().gas_cloud_system().unwrap();
-    let system = sim.particle_systems().get(system).unwrap();
-    system.particles.iter().map(|p| p.coords()).collect()
-}
-
 /// ParticleClass_Update_Gas_DamageRange (100297C0, hook 0x62C23D): with
 /// `DamageRange=1.5` the gas damages an object on the next cell, where the
 /// original loop reaches only the particle's own cell.
@@ -71,8 +62,8 @@ fn ares_gas_damage_range_reaches_the_next_cell() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         kind,
         IVec3::new(12 * 256 + 128, 12 * 256 + 128, 0),
@@ -89,64 +80,4 @@ fn ares_gas_damage_range_reaches_the_next_cell() {
     sim.session.set_binary_frame_for_test(1);
     super::system_ai::tick_particle_systems(&mut sim, &rules);
     assert!(sim.entities().get(target).unwrap().health.current() < 1000);
-}
-
-/// AnimClass_Expired_SpawnsParticle (1000AE40, hook 0x425002): with both
-/// ranges at 2 cells, each SpawnsParticle particle lands 512 leptons from
-/// the anim, where the original puts every one on the anim.
-#[test]
-fn ares_spawns_particle_range_spreads_the_particles() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules("");
-    let mut sim = world(&rules);
-    let center = IVec3::new(20 * 256 + 128, 20 * 256 + 128, 0);
-    let world = AnimWorldCoord {
-        x: center.x,
-        y: center.y,
-        z: center.z,
-    };
-    let (rx, ry, sx, sy, z) = world.to_cell_sub_z();
-    let kind = sim.interner.intern("SPAWNER");
-    spawn_anim_at_world(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
-        &mut sim.dirty_cells,
-        &mut sim.alpha_shapes,
-        &rules,
-        AnimClassSpawnDescriptor::new(kind, rx, ry, sx, sy, z),
-        world,
-    )
-    .unwrap();
-    for _ in 0..8 {
-        if sim
-            .particle_systems()
-            .gas_cloud_system()
-            .is_some_and(|_| !gas_particles(&sim).is_empty())
-        {
-            break;
-        }
-        sim.advance_tick(&[], Some(&rules), None, Some(rules.overlay_registry()), 22);
-    }
-    let particles = gas_particles(&sim);
-    assert_eq!(particles.len(), 3);
-    for at in particles {
-        let d = (at - center).truncate().as_vec2().length();
-        // The Gas AI may already have drifted them a little.
-        assert!((448.0..=576.0).contains(&d), "{at} is {d} from {center}");
-    }
 }

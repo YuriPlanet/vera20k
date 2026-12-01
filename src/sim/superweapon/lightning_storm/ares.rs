@@ -73,6 +73,7 @@ use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::map_rect;
 use crate::sim::world::{SimSoundEvent, Simulation};
@@ -364,7 +365,7 @@ pub(super) fn process_lists(
             &sim.substrate.entities,
             &sim.substrate.anims,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             rules,
             anim,
         ) {
@@ -405,7 +406,7 @@ pub(super) fn process_lists(
                     &sim.substrate.entities,
                     &sim.substrate.anims,
                     &sim.interner,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     rules,
                     anim,
                 )
@@ -429,32 +430,59 @@ pub(super) fn process_lists(
 ///   `Lightning.HitDelay` (else `LightningHitDelay=`) divides the frame, and
 ///   a scattered one ([`scatter`]) when a positive
 ///   `Lightning.ScatterDelay` (else `LightningScatterDelay=`) does.
-pub(super) fn process(sim: &mut Simulation, rules: &RuleSet, storm: AresStorm<'_>) {
+pub(super) fn process(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &mut ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    lightning_storm: &mut LightningStorm,
+    psychic_dominator: &PsychicDominatorState,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    storm: AresStorm<'_>,
+) {
     let (super_owner, sw_type, launch) = storm;
     let lightning = launch.lightning();
     let general = &rules.general;
-    let cell = sim.lightning_storm.cell;
-    let frame = sim.session.binary_frame() as i32;
-    let state = &mut sim.lightning_storm;
+    let cell = lightning_storm.cell;
+    let frame = session.binary_frame() as i32;
+    let state = &mut *lightning_storm;
     if !state.active || state.time_to_end {
         if state.deferment > 0 {
             state.deferment -= 1;
             if state.deferment == 0 {
                 let (duration, owner) = (state.duration, state.owner);
                 super::start(
-                    sim.playfield_bounds(),
-                    sim.playfield_size_height(),
-                    &sim.interner,
-                    &mut sim.session,
-                    &mut sim.scenario_rng,
-                    &sim.house_alliances,
-                    &mut sim.sound_events,
-                    &mut sim.lighting_sources,
-                    &mut sim.houses,
-                    sim.resolved_terrain.as_ref(),
-                    &mut sim.power_states,
-                    &mut sim.lightning_storm,
-                    &sim.psychic_dominator,
+                    playfield_bounds,
+                    playfield_size_height,
+                    &*interner,
+                    &mut *session,
+                    &mut *rng,
+                    alliances,
+                    &mut *sounds,
+                    &mut *lighting_sources,
+                    &mut *houses,
+                    map.resolved_terrain.as_ref(),
+                    &mut *power_states,
+                    &mut *lightning_storm,
+                    psychic_dominator,
                     rules,
                     duration,
                     0,
@@ -464,11 +492,10 @@ pub(super) fn process(sim: &mut Simulation, rules: &RuleSet, storm: AresStorm<'_
             } else if state.deferment % APPROACHING_INTERVAL == 0
                 && lightning.print_text.unwrap_or(general.lightning_print_text)
             {
-                sim.sound_events
-                    .emit(SimSoundEvent::AresLightningStormApproaching {
-                        owner: super_owner,
-                        sw_type,
-                    });
+                sounds.emit(SimSoundEvent::AresLightningStormApproaching {
+                    owner: super_owner,
+                    sw_type,
+                });
             }
         }
         return;
@@ -480,26 +507,26 @@ pub(super) fn process(sim: &mut Simulation, rules: &RuleSet, storm: AresStorm<'_
     let hit_delay = lightning.hit_delay.unwrap_or(general.lightning_hit_delay);
     if hit_delay > 0 && frame % hit_delay == 0 {
         super::create_cloud_bolt(
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
-            &mut sim.dirty_cells,
-            &mut sim.lightning_storm,
-            &mut sim.alpha_shapes,
+            object_placement_scope_depth,
+            &mut *substrate,
+            &mut *interner,
+            &mut *terrain_objects,
+            ore_growth_config,
+            &mut *ore_growth_state,
+            &*session,
+            &mut *rng,
+            &mut *native_unique_ids_slot,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut map.resolved_terrain,
+            &map.shared_cell_dummy,
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            &mut *dirty_cells,
+            &mut *lightning_storm,
+            &mut *alpha_shapes,
             rules,
             cell,
         );
@@ -509,26 +536,26 @@ pub(super) fn process(sim: &mut Simulation, rules: &RuleSet, storm: AresStorm<'_
         .unwrap_or(general.lightning_scatter_delay);
     if scatter_delay > 0 && frame % scatter_delay == 0 {
         scatter(
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
-            &mut sim.dirty_cells,
-            &mut sim.lightning_storm,
-            &mut sim.alpha_shapes,
+            object_placement_scope_depth,
+            &mut *substrate,
+            &mut *interner,
+            &mut *terrain_objects,
+            ore_growth_config,
+            &mut *ore_growth_state,
+            &*session,
+            &mut *rng,
+            &mut *native_unique_ids_slot,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut map.resolved_terrain,
+            &map.shared_cell_dummy,
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            &mut *dirty_cells,
+            &mut *lightning_storm,
+            &mut *alpha_shapes,
             rules,
             launch,
             cell,
@@ -832,10 +859,10 @@ pub(super) fn ground_strike(
     let lightning = launch.lightning();
     let general = &rules.general;
     let (target, strike) = {
-        let cell = get_cellclass_fallback_leptons(sim.resolved_terrain.as_ref(), x, y);
+        let cell = get_cellclass_fallback_leptons(sim.map.resolved_terrain.as_ref(), x, y);
         (
             StormCell::of(&cell),
-            coords_with_bridge(&cell, sim.resolved_terrain.as_ref()),
+            coords_with_bridge(&cell, sim.map.resolved_terrain.as_ref()),
         )
     };
     if strike == [0, 0, 0] {
@@ -863,10 +890,10 @@ pub(super) fn ground_strike(
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             rules,
@@ -903,8 +930,8 @@ pub(super) fn ground_strike(
     let before = StrikeCell::read(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         &target,
         coordinate,
     );
@@ -963,15 +990,15 @@ pub(super) fn ground_strike(
             )
             .bridge_state_changed;
             let land = crate::sim::combat::detonation_anim::land_at(
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
                 coordinate,
             );
             if let Some(anim) = crate::sim::combat::detonation_anim::select(
                 &mut sim.interner,
                 &mut sim.scenario_rng,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
                 &sim.lightning_storm,
                 rules,
                 warhead,
@@ -994,10 +1021,10 @@ pub(super) fn ground_strike(
                     &mut sim.sound_events,
                     &mut sim.projectiles,
                     &mut sim.waves,
-                    &mut sim.resolved_terrain,
-                    &sim.shared_cell_dummy,
-                    &mut sim.overlay_grid,
-                    &mut sim.smudge_grid,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
                     &mut sim.dirty_cells,
                     &mut sim.alpha_shapes,
                     rules,
@@ -1010,12 +1037,12 @@ pub(super) fn ground_strike(
         }
     }
     let after = {
-        let cell = get_cellclass_fallback_leptons(sim.resolved_terrain.as_ref(), x, y);
+        let cell = get_cellclass_fallback_leptons(sim.map.resolved_terrain.as_ref(), x, y);
         StrikeCell::read(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             &StormCell::of(&cell),
             coordinate,
         )
@@ -1060,10 +1087,10 @@ pub(super) fn ground_strike(
                 &mut sim.sound_events,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
                 &mut sim.dirty_cells,
                 &mut sim.alpha_shapes,
                 rules,

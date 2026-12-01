@@ -250,7 +250,7 @@ fn claimed_forces_leave_the_idle_stance_to_the_unit() {
             &mut sim.substrate.entities,
             &sim.interner,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.ext_modules,
             sim.session.binary_frame(),
             &name,

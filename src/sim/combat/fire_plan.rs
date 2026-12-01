@@ -179,7 +179,7 @@ pub(super) fn launch_fire_plan(
                 .is_some()
                 .then_some(ProjectileTarget::Entity(id)),
             Some(SpecTarget::Cell(x, y)) => Some(ProjectileTarget::looked_up_cell(
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
                 x,
                 y,
             )),
@@ -211,8 +211,8 @@ pub(super) fn launch_fire_plan(
                 &world.interner,
                 &world.terrain_objects,
                 &world.session,
-                world.resolved_terrain.as_ref(),
-                &world.shared_cell_dummy,
+                world.map.resolved_terrain.as_ref(),
+                &world.map.shared_cell_dummy,
                 rules,
                 shot,
                 weapon,

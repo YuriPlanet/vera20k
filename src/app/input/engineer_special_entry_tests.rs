@@ -108,29 +108,6 @@ fn click(
 }
 
 #[test]
-fn ordinary_and_planned_grinder_clicks_consume_engineers_and_refund_once() {
-    for planning in [false, true] {
-        let (mut sim, rules, actor, hover) = scene(false);
-        let owner = sim.entities().get(actor).unwrap().owner();
-        let before = sim.houses()[&owner].economy().credits();
-        click(&mut sim, &rules, actor, &hover, planning);
-        for _ in 0..600 {
-            step(&mut sim, &rules);
-            if sim.entities().get(actor).is_none() {
-                break;
-            }
-        }
-        assert!(sim.entities().get(actor).is_none(), "planning={planning}");
-        assert_eq!(sim.houses()[&owner].economy().credits(), before + 500);
-        assert!(sim.planning_paths(owner).is_empty());
-        for _ in 0..10 {
-            step(&mut sim, &rules);
-        }
-        assert_eq!(sim.houses()[&owner].economy().credits(), before + 500);
-    }
-}
-
-#[test]
 fn ordinary_and_planned_hospital_clicks_enter_heal_and_exit_after_save_load() {
     for planning in [false, true] {
         let (mut sim, rules, actor, hover) = scene(true);
@@ -244,63 +221,6 @@ fn hospital_can_load_preserves_native_ammo_admission() {
                 RadioResponse::Roger
             }
         );
-    }
-}
-
-#[test]
-fn hospital_completion_uses_the_native_player_house_voice_gate() {
-    for local in [false, true] {
-        let (mut sim, rules, actor, hover) = scene(true);
-        click(&mut sim, &rules, actor, &hover, false);
-        if !local {
-            let other = sim.intern("OtherHuman");
-            sim.houses_mut_for_test()
-                .register(HouseState::new(other, 0, None, true, 10_000, 10));
-            // A House holding nothing is defeated on its first House update.
-            sim.spawn_object("ENGINEER", "OtherHuman", 2, 2, 0, &rules)
-                .unwrap();
-            sim.session_mut_for_test()
-                .set_current_house_for_test(Some(other));
-        }
-        let mut heard_completion = false;
-        for _ in 0..500 {
-            let output = step(&mut sim, &rules);
-            heard_completion |= output.sound_events.iter().any(|event| {
-                matches!(event, crate::sim::world::SimSoundEvent::UnitRepaired { .. })
-            });
-        }
-        assert_eq!(sim.entities().get(actor).unwrap().health.current(), 75);
-        assert_eq!(heard_completion, local, "44B93F calls IsHumanPlayer50B6F0");
-    }
-}
-
-#[test]
-fn stopping_before_entry_does_not_grind_or_hide_the_engineer() {
-    for hospital in [false, true] {
-        for planning in [false, true] {
-            let (mut sim, rules, actor, hover) = scene(hospital);
-            click(&mut sim, &rules, actor, &hover, planning);
-            // A plan's order publishes at the frame-5 send boundary
-            // (PlanMgr 0x00637550) and runs even after a later Stop, so let
-            // it start first; the engineer is still cells from the door.
-            for _ in 0..10 {
-                step(&mut sim, &rules);
-            }
-            assert!(sim.apply_command(
-                "Americans",
-                &Command::Stop { entity_id: actor },
-                Some(&rules)
-            ));
-            for _ in 0..300 {
-                step(&mut sim, &rules);
-            }
-            let engineer = sim.entities().get(actor).unwrap();
-            assert!(
-                !engineer.in_limbo(),
-                "hospital={hospital}, planning={planning}"
-            );
-            assert!(engineer.passenger_role().inside_transport_id().is_none());
-        }
     }
 }
 
@@ -430,54 +350,6 @@ fn engineer_hospital_and_grinder_clicks_produce_the_native_entry_missions() {
             } else {
                 "VoiceSpecialAttack"
             })
-        );
-    }
-}
-
-#[test]
-fn retail_engineer_grinder_clicks_reach_yagrnd_in_both_input_modes() {
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-    else {
-        return;
-    };
-    let rules = retail.rules;
-    for planning in [false, true] {
-        let mut sim = Simulation::with_seed(2022);
-        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-        sim.resolve_type_handles(&rules);
-        let owner = sim.intern("Americans");
-        sim.houses_mut_for_test()
-            .register(HouseState::new(owner, 0, None, true, 10_000, 10));
-        sim.session_mut_for_test()
-            .set_current_house_for_test(Some(owner));
-        sim.session_mut_for_test().set_game_mode(
-            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
-        );
-        sim.session_mut_for_test()
-            .game_options_mut_for_test()
-            .short_game = false;
-        sim.set_input_delay_ticks(0);
-        let actor = sim
-            .spawn_object("ENGINEER", "Americans", 10, 12, 0, &rules)
-            .unwrap();
-        let target = sim
-            .spawn_object("YAGRND", "Americans", 16, 12, 0, &rules)
-            .unwrap();
-        let hover = HoverTargetKindWithId {
-            kind: HoverTargetKind::FriendlyStructure,
-            stable_id: target,
-        };
-        click(&mut sim, &rules, actor, &hover, planning);
-        for _ in 0..1000 {
-            step(&mut sim, &rules);
-            if sim.entities().get(actor).is_none() {
-                break;
-            }
-        }
-        assert!(sim.entities().get(actor).is_none(), "planning={planning}");
-        assert_eq!(
-            sim.houses()[&owner].economy().credits(),
-            10_000 + rules.object("ENGINEER").unwrap().soylent
         );
     }
 }

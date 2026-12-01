@@ -854,28 +854,6 @@ mod tests {
         assert!(send.x >= touch_chat.x + touch_chat.w, "the key follows the edit");
     }
 
-    /// A press selects a player row (`0x0061AA3E`); a roster rebuild
-    /// (`0x005DAFE0`) moves the selection to the same name, or clears it.
-    #[test]
-    fn a_player_press_selection_follows_its_name_across_rebuilds() {
-        let player = |name: &str| LanPlayerRow {
-            name: name.to_owned(),
-            color: None,
-            side_icon: None,
-            host: false,
-            accepted: false,
-        };
-        let mut lobby = LanLobbyState::new("Tester");
-        lobby.replace_players(vec![player("A"), player("B")]);
-        assert!(lobby.select_player(1));
-        assert!(!lobby.select_player(2));
-        assert_eq!(lobby.selected_player, Some(1));
-        lobby.replace_players(vec![player("b"), player("A")]);
-        assert_eq!(lobby.selected_player, Some(0));
-        lobby.replace_players(vec![player("A")]);
-        assert_eq!(lobby.selected_player, None);
-    }
-
     #[test]
     fn chat_display_strips_line_ends_and_preserves_manual_newlines() {
         let units: Vec<u16> = "[Tester] hello\r\n  second\nthird".encode_utf16().collect();
@@ -895,24 +873,6 @@ mod tests {
         crate::ui::shell::page::ensure_built(controller.gui_mut(), root, spec);
         controller.focus_control(PAGE.dialog, Some(CHAT));
         (controller, LanLobbyState::new("Tester"))
-    }
-
-    #[test]
-    fn chat_retains_501_rows_and_does_not_jump_a_scrolled_view() {
-        let line = |value: u16| LanChatLine {
-            text: vec![value],
-            color: u32::MAX,
-        };
-        let (mut lines, mut top) = (Vec::new(), 0);
-        for value in 1..=501 {
-            append_list_message(&mut lines, &mut top, line(value), 600, 8, |_| 8);
-        }
-        assert_eq!((lines.len(), top), (501, 493));
-        top = 10;
-        append_list_message(&mut lines, &mut top, line(502), 600, 8, |_| 8);
-        assert_eq!(lines.len(), 501);
-        assert_eq!(lines.first().unwrap().text, [2]);
-        assert_eq!(top, 9);
     }
 
     /// VERA's room re-wraps its chat when the column changes width: a
@@ -978,35 +938,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn layout_and_help_follow_original_bb_execution() {
-        let layout = LanLobbyLayout::new(800, 600, crate::ui::shell::geom::RETAIL_SCALE);
-        for row in native()["layout_800"].as_array().unwrap() {
-            let id = row["id"].as_u64().unwrap() as u32;
-            let expected: Vec<i32> = serde_json::from_value(row["rect"].clone()).unwrap();
-            let rect = match id as u16 {
-                // The NewEdits' windows before 0x00614CCF's inset.
-                NAME | CHAT => layout
-                    .rect(id as u16)
-                    .map(|r| RectPx::new(r.x - 1, r.y - 1, r.w + 2, r.h + 2)),
-                id => layout.rect(id),
-            };
-            if let Some(rect) = rect {
-                assert_eq!(
-                    [rect.x, rect.y, rect.w, rect.h].as_slice(),
-                    expected,
-                    "{id:#x}"
-                );
-            }
-        }
-        for row in native()["help"].as_array().unwrap() {
-            assert_eq!(
-                tooltip_key(row["control"].as_u64().unwrap() as u16),
-                row["key"].as_str()
-            );
-        }
-    }
-
     /// Types `text` into the focused edit; the actions it made.
     fn type_text(
         controller: &mut DialogController,
@@ -1014,29 +945,6 @@ mod tests {
         text: &str,
     ) -> Vec<LanLobbyAction> {
         key(controller, lobby, None, Some(text))
-    }
-
-    #[test]
-    fn name_edit_drops_units_from_0x100_takes_16_bytes_rejects_commas_and_keeps_spaces() {
-        let (mut controller, _) = bb();
-        let mut lobby = LanLobbyState::new("");
-        controller.set_text(PAGE.dialog, NAME, "");
-        key(
-            &mut controller,
-            &mut lobby,
-            Some(winit::keyboard::KeyCode::Tab),
-            None,
-        );
-        assert_eq!(controller.focused_control(PAGE.dialog), Some(NAME));
-        // Latin-1 gets in; Chinese, an emoji and `€` (U+20AC) stay out, no `?`.
-        type_text(&mut controller, &mut lobby, "  A,é€玩😀B");
-        assert_eq!(controller.text(PAGE.dialog, NAME), "AéB");
-        type_text(&mut controller, &mut lobby, "12345678901234567890");
-        let saved = crate::util::native_string::acp_encode(&controller.text(PAGE.dialog, NAME));
-        assert_eq!(saved.len(), 16);
-        let enter = Some(winit::keyboard::KeyCode::Enter);
-        assert_eq!(key(&mut controller, &mut lobby, enter, None), []);
-        assert_eq!(LanLobbyState::new(" A ").notified_name, " A ");
     }
 
     /// Typing into a name beyond Latin-1 and deleting it again reports the

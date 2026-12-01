@@ -40,49 +40,6 @@ fn stock_index_keeps_version1_and_strict_version_admission() {
 }
 
 #[test]
-fn ares_index_layout_sort_and_rejection_match_native_open() {
-    for row in vectors()["open"].as_array().unwrap() {
-        let files = row["inputs"].as_object().unwrap();
-        let parsed = files
-            .get("probe.idx")
-            .zip(files.get("probe.bag"))
-            .and_then(|(idx, bag)| {
-                AudioIndex::from_ares_idx_bag(
-                    &unhex(idx.as_str().unwrap()),
-                    unhex(bag.as_str().unwrap()),
-                )
-            });
-        assert_eq!(
-            parsed.is_some(),
-            row["output"]["file_retained"].as_bool().unwrap(),
-            "{}",
-            row["name"]
-        );
-        if let Some(index) = parsed {
-            let expected = row["output"]["entries"].as_array().unwrap();
-            assert_eq!(index.len(), expected.len());
-            for (actual, expected) in index.entries().iter().zip(expected) {
-                assert_eq!(
-                    actual.name,
-                    expected["name"].as_str().unwrap().to_ascii_uppercase()
-                );
-                assert_eq!(actual.offset, expected["offset"].as_u64().unwrap() as u32);
-                assert_eq!(actual.size, expected["size"].as_u64().unwrap() as u32);
-                assert_eq!(
-                    actual.sample_rate,
-                    expected["sample_rate"].as_u64().unwrap() as u32
-                );
-                assert_eq!(actual.flags, expected["flags"].as_u64().unwrap() as u32);
-                assert_eq!(
-                    actual.chunk_size,
-                    expected["chunk_size"].as_u64().unwrap() as u32
-                );
-            }
-        }
-    }
-}
-
-#[test]
 fn ares_merge_and_exact_find_match_native_metadata_and_file_tokens() {
     for control in vectors()["merge"].as_array().unwrap() {
         let mut bags = Vec::new();

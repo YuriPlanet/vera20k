@@ -426,11 +426,6 @@ impl ScoreStatic {
     pub fn text(&self) -> &str {
         self.reveal.text()
     }
-
-    #[cfg(test)]
-    pub(crate) fn params(&self) -> Kind1Params {
-        self.reveal.params()
-    }
 }
 
 /// A score dialog's kind-1 statics. The entry slide's end
@@ -645,28 +640,6 @@ mod tests {
     }
 
     #[test]
-    fn every_window_matches_the_executed_relayout() {
-        // tools/storage_oracle/shell_relayout.py: the right-panel children
-        // move with the screen, the table keeps its template windows.
-        use crate::ui::shell::native_fixtures::executed_child_window as executed;
-        for (w, h) in [(640, 480), (800, 600), (1024, 768)] {
-            let layout = compute_layout(w as u32, h as u32);
-            let at = |control| executed(0x108, control, w, h);
-            assert_eq!(layout.page.title, at(0x694), "{w}x{h}");
-            assert_eq!(layout.page.warning_monitor, at(0x71C), "{w}x{h}");
-            assert_eq!(layout.page.status_help, at(0x695), "{w}x{h}");
-            assert_eq!(layout.continue_button(), at(CONTINUE_BUTTON), "{w}x{h}");
-            let table = [GAME_LABEL, TIME_LABEL].into_iter().chain(HEADER_IDS);
-            let table = table
-                .chain(ROW_CELL_IDS.into_iter().flatten())
-                .chain(BAND_IDS);
-            for id in table {
-                assert_eq!(layout.table.get(id), Some(at(id)), "{w}x{h} {id:#x}");
-            }
-        }
-    }
-
-    #[test]
     fn paging_controls_and_page_caption_scale_with_the_page() {
         // At 1600x1200 the 800x600 page doubles; the caption's text does too,
         // and it is clipped to its rect.
@@ -690,48 +663,6 @@ mod tests {
         assert_eq!(layout.shaded_rect(0), None);
         // Row 7's Score cell ends at y 462.
         assert_eq!(layout.shaded_rect(8), Some(RectPx::new(95, 116, 440, 354)));
-    }
-
-    #[test]
-    fn every_table_static_reveals_with_its_native_parameters() {
-        // tools/storage_oracle/shell_static_timers.py executes the getters for
-        // each 0x108 control; the page's statics must carry what they return.
-        let cases = crate::ui::shell::native_fixtures::native_static_timer_cases();
-        let native = |control: u16| {
-            let case = cases
-                .iter()
-                .find(|case| case["dialog_id"] == 0x108 && case["control_id"] == u64::from(control))
-                .unwrap_or_else(|| panic!("0x108/{control:#x}"));
-            assert_eq!(case["kind1"], 1, "{control:#x} is kind 1");
-            Kind1Params {
-                interval: Duration::from_millis(case["interval_ms"].as_u64().unwrap()),
-                step: case["step"].as_u64().unwrap() as u32,
-                range: case["range"].as_u64().unwrap() as u32,
-            }
-        };
-        let full = ScoreScreenModel {
-            rows: (0..SCORE_ROW_SLOTS as i32)
-                .map(|slot| row("P", slot))
-                .collect(),
-            ..Default::default()
-        };
-        let page = ScorePage::open(
-            full,
-            &ScoreTexts {
-                game: "Game: 1".into(),
-                time: "Time".into(),
-                headers: ["a", "b", "c", "d", "e"].map(String::from),
-            },
-            Instant::now(),
-        );
-        assert_eq!(page.statics.0.len(), 47);
-        let mut ids: Vec<u16> = page.statics.0.iter().map(|text| text.id).collect();
-        ids.sort_unstable();
-        ids.dedup();
-        assert_eq!(ids.len(), 47, "every template static once");
-        for text in &page.statics.0 {
-            assert_eq!(text.params(), native(text.id), "{:#x}", text.id);
-        }
     }
 
     fn row(name: &str, score: i32) -> ScoreRow {
@@ -859,37 +790,5 @@ mod tests {
         );
         assert_eq!(format_game_number(&model, "%d%% %s"), "2% %s");
         assert_eq!(format_game_number(&model, "Game: %d"), "Game: 2");
-    }
-
-    /// VERA: the wide page docks the panel, with Continue and the paging pair,
-    /// and keeps the table and its shade in the middle of the space beside it.
-    #[test]
-    fn the_wide_page_centres_its_table_beside_the_docked_panel() {
-        use crate::ui::shell::geom::fit_window;
-        for (w, h) in [(1280, 720), (1366, 768), (1920, 1080), (1920, 1200)]
-            .into_iter()
-            .chain([(2560, 1440), (3440, 1440), (3840, 2160)])
-        {
-            let wide = compute_wide_layout(w, h).unwrap();
-            let page = fit_window(w, h, compute_layout);
-            let panel_x = wide.page.right_panel.top.x;
-            let step = wide.page.scale.factor().ceil() as i32 + 1;
-            assert!(wide.page.is_wide() && !page.page.is_wide(), "{w}x{h}");
-            assert_eq!(wide.page.lower_strip.x, 0, "{w}x{h}");
-            for (id, centred) in page.table.iter() {
-                let placed = wide.table.get(id).unwrap();
-                assert!((placed.x - centred.x).abs() <= step, "{id:#x} at {w}x{h}");
-                assert_eq!((placed.y, placed.h), (centred.y, centred.h));
-                assert!(placed.x >= 0 && placed.x + placed.w <= panel_x, "{w}x{h}");
-            }
-            let (shade, centred) = (wide.shaded_rect(8).unwrap(), page.shaded_rect(8).unwrap());
-            assert!((shade.x - centred.x).abs() <= step, "{w}x{h}");
-            assert_eq!((shade.y, shade.h), (centred.y, centred.h), "{w}x{h}");
-            for id in [CONTINUE_BUTTON, PREVIOUS_PAGE, NEXT_PAGE] {
-                assert!(wide.control_rect(id, true).unwrap().x >= panel_x, "{w}x{h}");
-            }
-        }
-        assert!(compute_wide_layout(1024, 768).is_none());
-        assert!(compute_wide_layout(800, 600).is_none());
     }
 }

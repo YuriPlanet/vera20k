@@ -33,8 +33,8 @@ impl Simulation {
         effects: &mut super::FrameEffects<'_>,
     ) -> bool {
         if !cell_overlay(
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             cell,
         )
         .overlay_id
@@ -43,7 +43,7 @@ impl Simulation {
         {
             return false;
         }
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
+        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return false;
         };
         let (x, y) = terrain.native_cell_coord(cell);
@@ -53,9 +53,10 @@ impl Simulation {
         self.dirty_cells.mark_cell(coord);
         match cell {
             NativeCellIdentity::Real(_) => {
-                let (Some(grid), Some(terrain)) =
-                    (self.overlay_grid.as_mut(), self.resolved_terrain.as_mut())
-                else {
+                let (Some(grid), Some(terrain)) = (
+                    self.map.overlay_grid.as_mut(),
+                    self.map.resolved_terrain.as_mut(),
+                ) else {
                     return false;
                 };
                 grid.clear_literal_overlay_identity(coord.0, coord.1);
@@ -70,12 +71,12 @@ impl Simulation {
             self.playfield_bounds(),
             &self.substrate.entities,
             &self.interner,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            self.resolved_terrain.as_ref(),
-            self.bridge_state.as_ref(),
-            self.overlay_grid.as_ref(),
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            self.map.resolved_terrain.as_ref(),
+            self.map.bridge_state.as_ref(),
+            self.map.overlay_grid.as_ref(),
             rules,
             coord,
             None,
@@ -238,7 +239,7 @@ impl Simulation {
             &self.substrate.occupancy,
             &self.substrate.entities,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             object,
         )
     }

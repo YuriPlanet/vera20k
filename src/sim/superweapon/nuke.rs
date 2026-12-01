@@ -393,10 +393,10 @@ pub(super) fn launch(
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             rules,
@@ -412,7 +412,7 @@ pub(super) fn launch(
             &mut sim.substrate,
             &sim.interner,
             &mut sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.super_weapons,
             sim.session.binary_frame(),
             rules,
@@ -707,7 +707,7 @@ pub(super) fn ares_launch(
         return false;
     };
     let nuke = metadata.launch().nuke();
-    let [x, y, z] = super::deck_coords(sim.resolved_terrain.as_ref(), cell);
+    let [x, y, z] = super::deck_coords(sim.map.resolved_terrain.as_ref(), cell);
     let target = crate::sim::components::DriveCoord { x, y, z };
     let one_time_grant = sim
         .super_weapons
@@ -722,7 +722,7 @@ pub(super) fn ares_launch(
             &sim.interner,
             &sim.session,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             rules,
@@ -749,7 +749,7 @@ pub(super) fn ares_launch(
                 &mut sim.substrate,
                 &sim.interner,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 silo,
                 MissionType::Missile,
@@ -813,7 +813,8 @@ fn drop_payload(
         // Native constructs the bullet with a null warhead.
         return false;
     };
-    let target = ProjectileTarget::looked_up_cell(sim.resolved_terrain.as_ref(), cell.0, cell.1);
+    let target =
+        ProjectileTarget::looked_up_cell(sim.map.resolved_terrain.as_ref(), cell.0, cell.1);
     let payload = ProjectilePayload::new(
         damage,
         sim.interner.intern(&warhead.id),
@@ -829,7 +830,7 @@ fn drop_payload(
     {
         // HouseClass::PsiWarn 43B5E0: at the target Cell's GetCoords.
         let at = crate::sim::projectile::cell_ground_coord(
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             cell.0,
             cell.1,
         );
@@ -845,7 +846,7 @@ fn drop_payload(
             owner,
         );
     }
-    let [x, y, z] = super::deck_coords(sim.resolved_terrain.as_ref(), cell);
+    let [x, y, z] = super::deck_coords(sim.map.resolved_terrain.as_ref(), cell);
     let (origin, velocity) = if projectile.vertical {
         (
             ProjectileCoord::new(x, y, z.wrapping_add(20000)),
@@ -861,8 +862,8 @@ fn drop_payload(
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         rules,
         native_id,
         crate::sim::combat::RAD_NO_ATTACKER,

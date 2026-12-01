@@ -135,10 +135,10 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &mut self.expiry_listeners,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &self.power_states,
                 &mut self.alpha_shapes,
@@ -176,10 +176,10 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &mut self.expiry_listeners,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &self.power_states,
                 &mut self.alpha_shapes,
@@ -209,9 +209,9 @@ impl Simulation {
             && let Some(overlay_registry) = overlay_registry
         {
             let value = anim_cell_tiberium_value(
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 location,
                 rules,
                 overlay_registry,
@@ -233,7 +233,7 @@ impl Simulation {
         if config.make_infantry != -1 {
             Self::apply_make_infantry_raw_occupation(
                 &mut self.substrate,
-                &self.resolved_terrain,
+                &self.map.resolved_terrain,
                 location,
                 AnimOccupationOperation::Mark,
             );
@@ -270,7 +270,7 @@ impl Simulation {
             let Some(world_coord) = anim_absolute_coord(
                 &self.substrate.entities,
                 &self.substrate.anims,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 id,
             ) else {
                 return Ok(false);
@@ -317,10 +317,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
@@ -346,11 +346,11 @@ impl Simulation {
             && anim_absolute_coord(
                 &self.substrate.entities,
                 &self.substrate.anims,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 id,
             )
             .is_some_and(|world| {
-                Self::map_coord_cell(&self.resolved_terrain, world.x, world.y)
+                Self::map_coord_cell(&self.map.resolved_terrain, world.x, world.y)
                     .and_then(|(x, y)| {
                         self.substrate.occupancy.first_building_on_layer(
                             x,
@@ -387,10 +387,10 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &mut self.expiry_listeners,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &self.power_states,
                 &mut self.alpha_shapes,
@@ -431,10 +431,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     self.session.binary_frame(),
@@ -471,7 +471,7 @@ impl Simulation {
             let Some(mut location) = anim_absolute_coord(
                 &self.substrate.entities,
                 &self.substrate.anims,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 id,
             ) else {
                 return Ok(false);
@@ -479,9 +479,9 @@ impl Simulation {
             location.x = location.x.wrapping_sub(384);
             location.y = location.y.wrapping_sub(384);
             let (overlay, _) = anim_cell_overlay_fields(
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 location,
             );
             let matches = if let Some(overlay) = overlay {
@@ -549,10 +549,10 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     self.session.binary_frame(),
@@ -615,10 +615,10 @@ impl Simulation {
                     &mut self.projectiles,
                     &mut self.waves,
                     &mut self.expiry_listeners,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &self.power_states,
                     &mut self.alpha_shapes,
@@ -654,10 +654,10 @@ impl Simulation {
                         &mut self.projectiles,
                         &mut self.waves,
                         &mut self.expiry_listeners,
-                        &mut self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        &mut self.overlay_grid,
-                        &mut self.smudge_grid,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
                         &mut self.dirty_cells,
                         &self.power_states,
                         &mut self.alpha_shapes,
@@ -684,10 +684,10 @@ impl Simulation {
                     &mut self.projectiles,
                     &mut self.waves,
                     &mut self.expiry_listeners,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &self.power_states,
                     &mut self.alpha_shapes,
@@ -842,7 +842,7 @@ impl Simulation {
         let Some(coord) = anim_absolute_coord(
             &self.substrate.entities,
             &self.substrate.anims,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
         ) else {
             return false;
@@ -887,7 +887,7 @@ impl Simulation {
             anim_absolute_coord(
                 &self.substrate.entities,
                 &self.substrate.anims,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 id,
             ),
         ) else {
@@ -897,7 +897,7 @@ impl Simulation {
         let (rx, ry) = (coord.x.div_euclid(256), coord.y.div_euclid(256));
         let target = match (u16::try_from(rx), u16::try_from(ry)) {
             (Ok(rx), Ok(ry)) => crate::sim::projectile::ProjectileTarget::looked_up_cell(
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 rx,
                 ry,
             ),
@@ -975,7 +975,7 @@ impl Simulation {
         };
         Self::apply_make_infantry_raw_occupation(
             &mut self.substrate,
-            &self.resolved_terrain,
+            &self.map.resolved_terrain,
             location,
             AnimOccupationOperation::Clear,
         );
@@ -1070,11 +1070,11 @@ impl Simulation {
         let at = anim_absolute_coord(
             &self.substrate.entities,
             &self.substrate.anims,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
         )
         .unwrap_or(location);
-        let lift = self.resolved_terrain.as_ref().is_some_and(|terrain| {
+        let lift = self.map.resolved_terrain.as_ref().is_some_and(|terrain| {
             let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
             let cell = cells.lookup_world(at.x, at.y);
             let crate::map::cell_index::NativeCellIdentity::Real(_) = cell else {
@@ -1096,11 +1096,11 @@ impl Simulation {
                 &mut self.substrate,
                 &self.interner,
                 &mut self.lifecycle_test_events,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.overlay_grid,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.overlay_grid,
                 infantry,
                 rules,
                 overlay_registry,
@@ -1117,11 +1117,11 @@ impl Simulation {
                 &self.fog,
                 &mut self.lifecycle_test_events,
                 &mut self.houses,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.overlay_grid,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.overlay_grid,
                 &mut self.power_states,
                 &self.trigger_runtime,
                 infantry,
@@ -1336,7 +1336,7 @@ impl Simulation {
         let ares = rules.ares_form();
         let registry = rules.overlay_registry();
         let cell = {
-            let Some(terrain) = self.resolved_terrain.as_ref() else {
+            let Some(terrain) = self.map.resolved_terrain.as_ref() else {
                 return Ok(());
             };
             let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
@@ -1365,6 +1365,7 @@ impl Simulation {
             }
         };
         let resource = self
+            .map
             .overlay_grid
             .as_ref()
             .filter(|grid| cell.0 < grid.width() && cell.1 < grid.height())
@@ -1394,8 +1395,8 @@ impl Simulation {
             &self.session,
             &mut self.scenario_rng,
             &self.substrate,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
             &mut self.dirty_cells,
             cell,
             i32::from(resource.overlay_data) + 1,
@@ -1444,10 +1445,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
@@ -1514,9 +1515,10 @@ impl Simulation {
         }
         // Start424EDA/424EE8/424EF3 is a distinct, unconditional second
         // Recalc -> AssignOrphaned -> hierarchy update, never a second Reduce.
-        if let (Some(grid), Some(terrain)) =
-            (self.overlay_grid.as_mut(), self.resolved_terrain.as_mut())
-        {
+        if let (Some(grid), Some(terrain)) = (
+            self.map.overlay_grid.as_mut(),
+            self.map.resolved_terrain.as_mut(),
+        ) {
             grid.recalculate_runtime_cell(terrain, registry, cell);
         }
         self.publish_cell_and_assign_orphaned_zone(rules, cell, None);

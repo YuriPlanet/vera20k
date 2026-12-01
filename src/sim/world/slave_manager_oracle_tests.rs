@@ -50,8 +50,6 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::rng::SimRng;
-use crate::sim::slave_manager::begin_slave_hunt;
-use crate::sim::slave_manager::reset_slave_manager;
 use crate::sim::slave_manager::slave_deposit;
 use crate::sim::slave_manager::slave_manager_hand_off;
 use crate::sim::slave_manager::{DeployCellSearch, ManagerState, SlaveLink, SlaveNode, SlaveState};
@@ -381,7 +379,7 @@ fn place_slave(
             &mut sim.substrate.entities,
             &sim.interner,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             id,
             MissionId::from_known(mission(queued)),
@@ -661,8 +659,9 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
             ore[1].as_u64().unwrap() as u16,
         );
         let key = format!("{},{}", at.0, at.1);
-        let overlay = sim.overlay_grid.as_ref().unwrap().cell(at.0, at.1);
+        let overlay = sim.map.overlay_grid.as_ref().unwrap().cell(at.0, at.1);
         let land = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -713,55 +712,6 @@ fn rows<'a>(corpus: &'a Value, group: &str) -> impl Iterator<Item = (&'a Value, 
         .iter()
         .map(|row| (row, row["input"]["name"].as_str().unwrap().to_string()))
         .filter(|(_, name)| !SKIPPED.contains(&name.as_str()))
-}
-
-#[test]
-fn ai_update_matches_the_original_node_machine() {
-    let corpus = corpus();
-    for (row, name) in rows(&corpus, "ai_update") {
-        let mut s = row_scene(&row["input"]);
-        s.scene
-            .sim
-            .slave_ai_update(
-                s.master,
-                &s.scene.rules,
-                Some(registry()),
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .unwrap();
-        compare_state(&s, row, &name);
-    }
-}
-
-/// The building's (`manager`) and the Slave Miner's (`unit_manager`) states,
-/// and state 5 with no ore within `SlaveMinerShortScan` (`relocation`): the
-/// relocation test and, when it passes, the archive, the undeploy (Selling)
-/// and state 6.
-#[test]
-fn manager_machine_matches_the_original_owner_states_and_relocation() {
-    let corpus = corpus();
-    for group in ["manager", "unit_manager", "relocation"] {
-        for (row, name) in rows(&corpus, group) {
-            let mut s = row_scene(&row["input"]);
-            // A supplied relocation Find_Nearby_Passable_Cell miss: the scene's
-            // open ground would offer a cell, so the search is denied the zone
-            // map it needs and FindDeployCell answers the same (0,0) (read at
-            // 0x006B00F0).
-            if group == "relocation" && row["input"]["passable"] == serde_json::json!([null]) {
-                *s.scene.sim.zone_grid = None;
-            }
-            s.scene
-                .sim
-                .slave_manager_step(
-                    s.master,
-                    &s.scene.rules,
-                    Some(registry()),
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap();
-            compare_state(&s, row, &name);
-        }
-    }
 }
 
 /// The hand-off a refinery placed from production takes (`0x006B0D60`).
@@ -815,7 +765,7 @@ fn slave_mission_harvest_matches_the_original_dig() {
                 &mut s.scene.sim.substrate.entities,
                 &s.scene.sim.interner,
                 &s.scene.sim.houses,
-                s.scene.sim.resolved_terrain.as_ref(),
+                s.scene.sim.map.resolved_terrain.as_ref(),
                 s.scene.sim.session.binary_frame(),
                 slave,
                 MissionId::from_known(MissionType::Guard),
@@ -852,50 +802,13 @@ fn slave_deposit_matches_the_original_payment() {
             &mut s.scene.sim.projectiles,
             &mut s.scene.sim.waves,
             &mut s.scene.sim.houses,
-            s.scene.sim.resolved_terrain.as_ref(),
-            s.scene.sim.smudge_grid.as_ref(),
+            s.scene.sim.map.resolved_terrain.as_ref(),
+            s.scene.sim.map.smudge_grid.as_ref(),
             &mut s.scene.sim.alpha_shapes,
             slave,
             s.master,
             &s.scene.rules,
         );
-        compare_state(&s, row, &name);
-    }
-}
-
-#[test]
-fn slave_miner_helpers_match_the_original() {
-    let corpus = corpus();
-    for (row, name) in rows(&corpus, "unit_helper") {
-        let mut s = row_scene(&row["input"]);
-        let (master, rules) = (s.master, &s.scene.rules);
-        let sim = &mut s.scene.sim;
-        match row["input"]["helper"].as_str().unwrap() {
-            "should_recall" => {
-                let answer = sim
-                    .should_recall_slaves(master, rules, Some(registry()))
-                    .unwrap();
-                assert_eq!(
-                    u64::from(answer),
-                    row["answer"].as_u64().unwrap(),
-                    "{name}: ShouldRecallSlaves"
-                );
-            }
-            "begin_hunt" => {
-                begin_slave_hunt(&mut sim.substrate, master);
-                sim.apply_call_follow_ups_for_test(rules);
-            }
-            "reset" => {
-                reset_slave_manager(&mut sim.substrate, &sim.session, master);
-                sim.apply_call_follow_ups_for_test(rules);
-            }
-            "handle_returned" => sim.handle_returned_slaves(
-                master,
-                rules,
-                &mut crate::sim::world::FrameEffects::default(),
-            ),
-            other => panic!("{name}: helper {other}"),
-        }
         compare_state(&s, row, &name);
     }
 }

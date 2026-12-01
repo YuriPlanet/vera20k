@@ -19,12 +19,12 @@ fn custom_foundation_mark_navigation_outline_restore_and_uninit() {
             sim.playfield_bounds(),
             &sim.substrate.entities,
             &sim.interner,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &mut sim.structure_navigation_cells,
-            sim.resolved_terrain.as_ref(),
-            sim.bridge_state.as_ref(),
-            sim.overlay_grid.as_ref(),
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            &mut sim.map.structure_navigation_cells,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.bridge_state.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
         );
         let id = sim
@@ -52,18 +52,18 @@ fn custom_foundation_mark_navigation_outline_restore_and_uninit() {
             sim.playfield_bounds(),
             &sim.substrate.entities,
             &sim.interner,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &mut sim.structure_navigation_cells,
-            sim.resolved_terrain.as_ref(),
-            sim.bridge_state.as_ref(),
-            sim.overlay_grid.as_ref(),
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            &mut sim.map.structure_navigation_cells,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.bridge_state.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules
         ));
         for y in 18..26 {
             for x in 18..25 {
                 assert_eq!(
-                    path_grid_snapshot(&sim.path_grid)
+                    path_grid_snapshot(&sim.map.path_grid)
                         .unwrap()
                         .is_walkable(x, y),
                     !occupied.contains(&(x, y)),
@@ -120,7 +120,7 @@ fn custom_foundation_mark_navigation_outline_restore_and_uninit() {
             .collect();
         assert_eq!(actual, expected);
 
-        let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
         let bytes = GameSnapshot::save(&sim, 0, 0, "custom-foundation.map", 0);
         let mut restored: Simulation = GameSnapshot::load(&bytes).unwrap().sim;
         restored.restore_after_snapshot_load().unwrap();
@@ -128,23 +128,23 @@ fn custom_foundation_mark_navigation_outline_restore_and_uninit() {
             &mut restored.terrain_objects,
             &mut restored.houses,
             &mut restored.movement_pass_cache,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
-            &mut restored.real_cell_bridge_flags_0x1180,
-            &mut restored.dynamic_terrain_cells,
-            &mut restored.ice_cracks,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
+            &mut restored.map.real_cell_bridge_flags_0x1180,
+            &mut restored.map.dynamic_terrain_cells,
+            &mut restored.map.ice_cracks,
             terrain,
         );
         rebuild_dynamic_navigation(
             restored.playfield_bounds(),
             &restored.substrate.entities,
             &restored.interner,
-            &mut restored.zone_grid,
-            &mut restored.path_grid,
-            &mut restored.structure_navigation_cells,
-            restored.resolved_terrain.as_ref(),
-            restored.bridge_state.as_ref(),
-            restored.overlay_grid.as_ref(),
+            &mut restored.map.zone_grid,
+            &mut restored.map.path_grid,
+            &mut restored.map.structure_navigation_cells,
+            restored.map.resolved_terrain.as_ref(),
+            restored.map.bridge_state.as_ref(),
+            restored.map.overlay_grid.as_ref(),
             &rules,
         );
         assert_eq!(
@@ -159,7 +159,7 @@ fn custom_foundation_mark_navigation_outline_restore_and_uninit() {
         );
         for &(x, y) in &occupied {
             assert!(
-                !path_grid_snapshot(&restored.path_grid)
+                !path_grid_snapshot(&restored.map.path_grid)
                     .unwrap()
                     .is_walkable(x, y)
             );
@@ -170,19 +170,19 @@ fn custom_foundation_mark_navigation_outline_restore_and_uninit() {
             restored.playfield_bounds(),
             &restored.substrate.entities,
             &restored.interner,
-            &mut restored.zone_grid,
-            &mut restored.path_grid,
-            &mut restored.structure_navigation_cells,
-            restored.resolved_terrain.as_ref(),
-            restored.bridge_state.as_ref(),
-            restored.overlay_grid.as_ref(),
+            &mut restored.map.zone_grid,
+            &mut restored.map.path_grid,
+            &mut restored.map.structure_navigation_cells,
+            restored.map.resolved_terrain.as_ref(),
+            restored.map.bridge_state.as_ref(),
+            restored.map.overlay_grid.as_ref(),
             &rules,
         );
         assert!(restored.entities().get(id).is_none());
         assert_eq!(restored.substrate.hidden_occupation.entry_count(), 0);
         for &(x, y) in &occupied {
             assert!(
-                path_grid_snapshot(&restored.path_grid)
+                path_grid_snapshot(&restored.map.path_grid)
                     .unwrap()
                     .is_walkable(x, y)
             );

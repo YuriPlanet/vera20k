@@ -119,8 +119,8 @@ fn campaign_scene(map_name: &str, remove_home: bool) -> HeadlessScenario {
     let dummy = SharedCellDummy::fresh();
     dummy.reconstruct_for_map_resize();
     bind_shared_cell_dummy(
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
         dummy.clone(),
     );
     sim.session.install_waypoints(&map.waypoints);

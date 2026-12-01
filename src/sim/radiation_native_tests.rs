@@ -52,7 +52,7 @@ fn assert_light_lifecycle(map: &str, packet: &'static str) {
     };
     let scene = crate::headless_scenario::load(&root, map, 0).unwrap();
     let rules = &scene.runtime.resources.rules;
-    let terrain = scene.sim().resolved_terrain.as_ref();
+    let terrain = scene.sim().map.resolved_terrain.as_ref();
     let native = crate::test_fixture::json(packet);
     for history in native["histories"].as_array().unwrap() {
         let name = history["name"].as_str().unwrap();
@@ -311,7 +311,7 @@ fn field_operations_match_native_overlap_controls() {
     ))
     .unwrap();
     let scene = crate::sim::arena_fixture::rival_arena_with_size(&fixture.rules, 31, 48);
-    let terrain = scene.resolved_terrain.as_ref();
+    let terrain = scene.map.resolved_terrain.as_ref();
     for row in native["rows"].as_array().unwrap() {
         let name = row["name"].as_str().unwrap();
         let mut rules = fixture.rules.clone();

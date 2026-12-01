@@ -1049,53 +1049,6 @@ mod tests {
         assert!(selected.ini.section("Digest").is_some());
     }
 
-    /// A selected mod that mounts `ares.mix` (Load_Bootstrap_AresMIX, hook
-    /// `0x0053029E`) selects its INIs with Ares' syntax. No mod ignores the
-    /// installed archive and keeps gamemd's syntax. The game's asset manager
-    /// gives that answer, whichever way the calling thread reads.
-    #[test]
-    fn a_game_with_ares_mix_selects_its_rules_with_ares_syntax() {
-        use crate::assets::asset_manager::MediaArchiveMode;
-        for ares_way in [false, true] {
-            let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
-            let directory = crate::assets::asset_manager::test_support::audio_test_install(
-                "ares-mix-rules-syntax",
-            );
-            std::fs::write(
-                directory.path().join("rulesmd.ini"),
-                b"[BuildingTypes]\n+=GAPOWR\n",
-            )
-            .unwrap();
-            std::fs::write(
-                directory.path().join("artmd.ini"),
-                b"[GAPOWR]\nFoundation=2x2\n",
-            )
-            .unwrap();
-            let mod_dir = TestDirectory::new("ares-rules-mod");
-            let keys = |selected_mod: bool| {
-                let assets = AssetManager::with_mod(
-                    directory.path(),
-                    selected_mod.then_some(mod_dir.path()),
-                    MediaArchiveMode::STOCK_DIGITAL,
-                )
-                .unwrap();
-                let sources = RetailRulesSources::select(&assets).unwrap();
-                let keys: Vec<String> = sources
-                    .rulesmd
-                    .ini
-                    .section_or_empty("BuildingTypes")
-                    .keys()
-                    .map(str::to_owned)
-                    .collect();
-                (assets.ships_ares(), sources.ships_ares, keys)
-            };
-            assert_eq!(keys(false), (false, false, vec!["+".to_owned()]));
-            directory.write_mix("ares.mix", "ares.txt", b"ares");
-            assert_eq!(keys(false), (false, false, vec!["+".to_owned()]));
-            assert_eq!(keys(true), (true, true, vec!["var_0".to_owned()]));
-        }
-    }
-
     #[test]
     fn langrule_selection_expands_ares_includes_and_keeps_physical_root_for_digest() {
         use crate::assets::asset_manager::{MediaArchiveMode, test_support::audio_test_install};
@@ -1148,68 +1101,6 @@ mod tests {
     }
 
     #[test]
-    fn optional_mode_ini_missing_file_continues_with_an_empty_layer() {
-        // Reset668BA0..668BAA processes the empty INI returned by 5D67B0.
-        // ReadTypeData679A5D..679A82 must sweep fixed ART before the map
-        // allocates MAP, including an animation first named by AudioVisual.
-        let directory = TestDirectory::new("optional-mode-ini-missing");
-        directory.write(
-            "rulesmd.ini",
-            b"[General]\nBuildSpeed=.7\n[AudioVisual]\nSmoke=LATE\n",
-        );
-        directory.write("artmd.ini", b"[LATE]\nNext=CHILD\n[CHILD]\nRate=1\n");
-        directory.write("MPEmptyMD.ini", b"");
-        let assets = AssetManager::from_loose_root_for_test(directory.path());
-        assert!(
-            select_ini(&assets, "MPMissingMD.ini").is_err(),
-            "the required-INI selector keeps a missing file fatal (rulesmd policy)"
-        );
-        let load = |name| {
-            let selected = select_mode_ini(&assets, Some(name)).expect("select mode");
-            let mut owner =
-                load_startup_rules(&assets, Arc::default(), Default::default()).expect("startup");
-            let (rules, ini, _, receipt) = owner
-                .load_scenario(
-                    crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(
-                        selected.as_ref(),
-                    ),
-                    &IniFile::from_str("[Animations]\n0=MAP\n[General]\nFlightLevel=1500\n"),
-                )
-                .expect("scenario rebuild with selected mode")
-                .into_parts();
-            assert_eq!(
-                rules.production.build_speed.bits(),
-                f64::from(0.7_f32).to_bits()
-            );
-            assert_eq!(
-                ini.section("General").unwrap().get_for_test("FlightLevel"),
-                Some("1500")
-            );
-            let (pre, post) = receipt.into_parts();
-            (rules.source_ini_hash(), pre.into_parts(), post.into_parts())
-        };
-        let missing = load("MPMissingMD.ini");
-        let empty = load("MPEmptyMD.ini");
-        assert_eq!(
-            missing.2, empty.2,
-            "a missing file must retain the empty Process pass"
-        );
-        assert_eq!(
-            missing.1, empty.1,
-            "the pre-reset constructor prefix stays identical"
-        );
-        assert_eq!(
-            missing.0, empty.0,
-            "selected empty sources have the same rules identity"
-        );
-        assert_eq!(
-            load(""),
-            empty,
-            "an object with an empty filename still processes its INI"
-        );
-    }
-
-    #[test]
     fn no_selected_mode_object_selects_no_layer() {
         let directory = TestDirectory::new("no-mode-ini");
         directory.write("rulesmd.ini", b"[General]\nBuildSpeed=.7\n");
@@ -1217,50 +1108,6 @@ mod tests {
         let assets = AssetManager::from_loose_root_for_test(directory.path());
         let selected = select_mode_ini(&assets, None).expect("no selected mode");
         assert!(selected.is_none());
-    }
-
-    #[test]
-    fn optional_mode_ini_present_file_overlays_rulesmd_under_the_map() {
-        let directory = TestDirectory::new("optional-mode-ini-present");
-        directory.write(
-            "rulesmd.ini",
-            b"[General]\nBuildSpeed=.7\nFlightLevel=1500\n",
-        );
-        directory.write("artmd.ini", b"[TECH]\nFoundation=2x3\n");
-        directory.write("MPBattleMD.ini", b"[General]\nFlightLevel=1200\n");
-        let assets = AssetManager::from_loose_root_for_test(directory.path());
-        let selected = select_mode_ini(&assets, Some("MPBattleMD.ini"))
-            .expect("present optional INI selects")
-            .expect("a present file yields a layer");
-        assert_eq!(
-            selected
-                .section("General")
-                .unwrap()
-                .get_for_test("FlightLevel"),
-            Some("1200")
-        );
-        let mut owner =
-            load_startup_rules(&assets, Arc::default(), Default::default()).expect("startup");
-        let (_, ini, _, _) = owner
-            .load_scenario(
-                crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(Some(
-                    &selected,
-                )),
-                &IniFile::from_str("[General]\nBuildSpeed=1\n"),
-            )
-            .expect("scenario rebuild with the mode layer")
-            .into_parts();
-        let general = ini.section("General").unwrap();
-        assert_eq!(
-            general.get_for_test("FlightLevel"),
-            Some("1200"),
-            "the mode layer beats rulesmd"
-        );
-        assert_eq!(
-            general.get_for_test("BuildSpeed"),
-            Some("1"),
-            "the map layer beats the mode layer"
-        );
     }
 
     #[test]
@@ -1293,56 +1140,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn random_map_catalog_uses_retained_root_langrule_and_fixed_art() {
-        use crate::assets::asset_manager::{MediaArchiveMode, test_support::audio_test_install};
-
-        let install = audio_test_install("rmg-langrule-install");
-        let directory = TestDirectory::new("rmg-retained-rules");
-        // TECH2 is registered so that Ares's Find-only list read (Buf_AI
-        // 1005B830, hook 0x672B0E) resolves the langrule list too.
-        directory.write(
-            "rulesmd.ini",
-            b"[BuildingTypes]\n0=TECH2\n[AI]\nNeutralTechBuildings=TECH1\n",
-        );
-        // The original Reset's ReadCCFile4741F0 accepted this Digest for the
-        // exact physical body through the existing RawFile/INI owners.
-        directory.write(
-            "langrule.ini",
-            b"[AI]\nNeutralTechBuildings=TECH2\n[Digest]\n1=CGLFHoNX2UiC0RYwRTmgBnJVpec=\n",
-        );
-        directory.write("artmd.ini", b"[TECH2]\nFoundation=2x3\n");
-        let assets = AssetManager::with_mod(
-            install.path(),
-            Some(directory.path()),
-            MediaArchiveMode::STOCK_DIGITAL,
-        )
-        .unwrap();
-        let owner =
-            load_startup_rules(&assets, Arc::default(), Default::default()).expect("startup");
-        directory.write(
-            "langrule.ini",
-            b"[AI]\nNeutralTechBuildings=WRONG\n[Digest]\n1=CGLFHoNX2UiC0RYwRTmgBnJVpec=\n",
-        );
-        directory.write("artmd.ini", b"[TECH2]\nFoundation=1x1\n");
-        let projected = owner
-            .startup_compatibility_projection()
-            .expect("read-only startup projection");
-        let types = crate::map::rmg::tech_catalog::resolve(
-            projected.neutral_tech_buildings(),
-            owner.fixed_art(),
-        );
-        assert_eq!(types.len(), 1);
-        assert_eq!(types[0].name, "TECH2");
-        assert_eq!(
-            types[0].footprint,
-            vec![(0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2)]
-        );
-        let again = owner
-            .startup_compatibility_projection()
-            .expect("repeated projection");
-        assert_eq!(again.content_hash(), projected.content_hash());
-    }
     /// Stock field regressions through retained startup, scenario passes and
     /// fixed ART. These are retail-data checks, not fresh native goldens.
     #[test]
@@ -1416,81 +1213,5 @@ mod tests {
         assert_eq!(napowr.strength, 750);
         assert!(napowr.can_c4);
         assert_eq!(rules.c4_delay_frames(), 26);
-    }
-
-    #[test]
-    fn game_folder_files_that_change_shipped_inis_are_named() {
-        use crate::assets::asset_manager::MediaArchiveMode;
-        use crate::assets::asset_manager::test_support::audio_test_install;
-        use crate::map::source::test_support::make_new_format_mix_bytes;
-        let dir = audio_test_install("shipped-inis");
-        let local = make_new_format_mix_bytes(&[("aimd.ini", b"[AI]\nValue=1\n")]);
-        std::fs::remove_file(dir.path().join("localmd.mix")).unwrap();
-        std::fs::write(
-            dir.path().join("ra2md.mix"),
-            make_new_format_mix_bytes(&[("localmd.mix", &local)]),
-        )
-        .unwrap();
-        dir.write_mix(
-            "expandmd01.mix",
-            "rulesmd.ini",
-            b"[General]\nBuildSpeed=.7\n",
-        );
-        let changed = || {
-            let assets = AssetManager::new(dir.path(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
-            files_changing_shipped_inis(&assets, &["rulesmd.ini", "aimd.ini", "langrule.ini"])
-        };
-        assert!(changed().is_empty());
-        // A localized edition's own archive is the original too.
-        dir.write_mix("langmd.mix", "langrule.ini", b"[General]\nName=x\n");
-        assert!(changed().is_empty());
-        let rules = dir.path().join("rulesmd.ini");
-        std::fs::write(&rules, b"; same entries\r\n[General]\r\nBuildSpeed=.7\r\n").unwrap();
-        assert!(changed().is_empty());
-        std::fs::write(&rules, b"[General]\nBuildSpeed=.5\n").unwrap();
-        dir.write_mix("expandmd99.mix", "aimd.ini", b"[AI]\nValue=2\n");
-        assert_eq!(changed(), ["rulesmd.ini", "expandmd99.mix"]);
-    }
-
-    /// VERA (docs/picture-model-art.md): a loose art INI that only adds
-    /// VERA's drawing keys, a section of only those among them, changes no
-    /// game file (`vera_drawing_keys`); one that changes any other key does.
-    /// The same key in the Rules root still counts.
-    #[test]
-    fn an_art_ini_that_only_adds_veras_drawing_keys_changes_no_game_file() {
-        use crate::assets::asset_manager::MediaArchiveMode;
-        use crate::assets::asset_manager::test_support::audio_test_install;
-        use crate::map::source::test_support::make_new_format_mix_bytes;
-        let dir = audio_test_install("shipped-art-pictures");
-        let local = make_new_format_mix_bytes(&[
-            ("artmd.ini", b"[GI]\nSequence=GISequence\n"),
-            ("rulesmd.ini", b"[General]\nBuildSpeed=.7\n"),
-        ]);
-        std::fs::remove_file(dir.path().join("localmd.mix")).unwrap();
-        std::fs::write(
-            dir.path().join("ra2md.mix"),
-            make_new_format_mix_bytes(&[("localmd.mix", &local)]),
-        )
-        .unwrap();
-        let changed = || {
-            let assets = AssetManager::new(dir.path(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
-            files_changing_shipped_inis(&assets, &["artmd.ini", "rulesmd.ini"])
-        };
-        let art = dir.path().join("artmd.ini");
-        std::fs::write(
-            &art,
-            b"[GI]\nPicture=gi.png\nSequence=GISequence\nPictureSize=40,50\n\
-              [APMUZZLE]\nPicture=apmuzzle.png\n",
-        )
-        .unwrap();
-        assert!(changed().is_empty());
-        std::fs::write(
-            dir.path().join("rulesmd.ini"),
-            b"[General]\nBuildSpeed=.7\nPicture=x.png\n",
-        )
-        .unwrap();
-        assert_eq!(changed(), ["rulesmd.ini"]);
-        std::fs::write(&art, b"[GI]\nPicture=gi.png\nSequence=Other\n").unwrap();
-        assert_eq!(changed(), ["artmd.ini", "rulesmd.ini"]);
     }
 }

@@ -48,7 +48,7 @@ fn actual_object_ai_recovers_each_category_on_binary_frame_mask() {
             &mut sim.terrain_objects,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             vec![1],
         );
         sim.session.set_tick_for_test(4);
@@ -131,7 +131,7 @@ fn active_tube_bypasses_recovery_until_ordinary_ai_resumes() {
             &mut sim.terrain_objects,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             vec![1],
         );
         sim.session.set_binary_frame_for_test(4);
@@ -179,7 +179,7 @@ fn save_restore_preserves_negative_reservations_and_ai_continuation() {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         vec![id],
     );
     sim.add_entity_occupancy(id);
@@ -238,7 +238,7 @@ fn common_ai_recovers_before_self_heal_without_mirroring_actual_health() {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         vec![1],
     );
     sim.session.set_binary_frame_for_test(900);

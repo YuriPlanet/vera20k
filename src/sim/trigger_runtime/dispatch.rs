@@ -360,7 +360,7 @@ impl Simulation {
             &self.substrate.entities,
             &mut self.substrate.call_follow_ups,
             &self.interner,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &self.trigger_runtime,
             self.session.binary_frame(),
             actor,
@@ -518,7 +518,7 @@ impl Simulation {
         let cell = crate::sim::movement::coord_cell(
             crate::sim::movement::ground_pose::position_world_coord(&entity.position),
         );
-        let Some(terrain) = context.terrain().or(self.resolved_terrain.as_ref()) else {
+        let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref()) else {
             return;
         };
         let mut identity = NativeCellQuery::canonical(terrain).lookup(cell);
@@ -589,7 +589,7 @@ impl Simulation {
         //looking up the live attachment at every slot. Input Location is
         //re-read for every callback while the traversal uses the initial XY.
         for kind in [25, 26] {
-            let Some(terrain) = context.terrain().or(self.resolved_terrain.as_ref()) else {
+            let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref()) else {
                 break;
             };
             let flag = if kind == 25 { 0x100000 } else { 0x200000 };
@@ -606,7 +606,7 @@ impl Simulation {
                 bounds.height
             };
             for offset in 0..count {
-                let Some(terrain) = context.terrain().or(self.resolved_terrain.as_ref()) else {
+                let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref()) else {
                     break;
                 };
                 let queried = if kind == 25 {
@@ -678,7 +678,7 @@ impl Simulation {
                     let destination = crate::sim::movement::coord_cell(
                         foot_navigation_coordinate(
                             &self.substrate.entities,
-                            self.resolved_terrain.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
                             actor,
                         )
                         .ok()?,
@@ -692,12 +692,12 @@ impl Simulation {
                     } else {
                         foot_navigation_coordinate(
                             &self.substrate.entities,
-                            self.resolved_terrain.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
                             actor,
                         )
                         .ok()?
                     };
-                    let terrain = context.terrain().or(self.resolved_terrain.as_ref())?;
+                    let terrain = context.terrain().or(self.map.resolved_terrain.as_ref())?;
                     let cells = NativeCellQuery::canonical(terrain);
                     let destination_bridge =
                         crate::sim::movement::ground_pose::navigation_should_be_on_bridge(
@@ -713,7 +713,7 @@ impl Simulation {
                     //are asymmetric; do not reverse these endpoints.
                     let source_bridge = cells.flags(cells.lookup(attached)) & 0x100 != 0;
                     let movement_zone = self.object_type(entity.type_ref(), rules)?.movement_zone;
-                    self.zone_grid.as_ref()?.can_reach_native(
+                    self.map.zone_grid.as_ref()?.can_reach_native(
                         &cells,
                         crate::sim::pathfinding::zone_map::ZoneQueryCell::Copied(attached),
                         crate::sim::pathfinding::zone_map::ZoneQueryCell::Copied(destination),
@@ -731,7 +731,7 @@ impl Simulation {
                     //retained actor. Stop only when its storage is gone.
                     let Ok(coordinate) = foot_navigation_coordinate(
                         &self.substrate.entities,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         actor,
                     ) else {
                         break;
@@ -944,7 +944,7 @@ impl Simulation {
                 &mut self.scenario_rng,
                 &self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 &self.power_states,
                 &mut self.trigger_runtime,
                 trigger,
@@ -1042,7 +1042,7 @@ impl Simulation {
                     .replace_trigger_tag_attachment(TagAttachment::Object(object), None);
             }
             if cell != (0, 0) {
-                let identity = Self::trigger_cell_identity(&self.resolved_terrain, cell);
+                let identity = Self::trigger_cell_identity(&self.map.resolved_terrain, cell);
                 self.trigger_runtime
                     .replace_cell_trigger_tag(identity, None);
             }

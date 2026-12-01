@@ -98,7 +98,7 @@ fn fixture(row: &Value) -> (Simulation, RuleSet, OverlayTypeRegistry, u64, Optio
     };
     // The original supplied cells both have level2/slope1. Their selected
     // map-node row is cluster0->1, except zone_rejected's candidate cluster1->2.
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     for (x, y) in [(9, 10), (10, 10), (11, 10)] {
         let cell = terrain.cell_mut_for_test(x, y).unwrap();
         cell.level = 2;
@@ -120,7 +120,12 @@ fn fixture(row: &Value) -> (Simulation, RuleSet, OverlayTypeRegistry, u64, Optio
             .shared_cell_dummy()
             .test_set_land_type(input["dummy_land"].as_i64().unwrap() as i32);
     }
-    let base = sim.zone_grid.as_mut().unwrap().base_topology_mut_for_test();
+    let base = sim
+        .map
+        .zone_grid
+        .as_mut()
+        .unwrap()
+        .base_topology_mut_for_test();
     base.set_native_bridge_source_size_for_test(Some((8, 8)));
     base.zone_ids_mut_for_test().fill(0);
     for row in base.raw_zone_ids_by_row_mut_for_test() {
@@ -135,7 +140,8 @@ fn fixture(row: &Value) -> (Simulation, RuleSet, OverlayTypeRegistry, u64, Optio
     // The wall stands in OverlayGrid alone, as one built in play does; the
     // Override reads the live Cell+0x44 (75BAF3).
     if input.get("wall").is_some() {
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_mut()
             .unwrap()
             .place_overlay(10, 10, 0, 0);
@@ -347,7 +353,12 @@ fn compare(sim: &Simulation, id: u64, other: Option<u64>, expected: &Value, row:
         );
     }
     if let Some(expected_dummy) = expected.get("dummy") {
-        let dummy = sim.resolved_terrain.as_ref().unwrap().shared_cell_dummy();
+        let dummy = sim
+            .map
+            .resolved_terrain
+            .as_ref()
+            .unwrap()
+            .shared_cell_dummy();
         let at = dummy.snapshot().coord;
         assert_eq!(
             json!({"cell": [at.0, at.1], "land": dummy.land_type()}),
@@ -464,8 +475,8 @@ fn ordinary_and_recursive_walk_responses_match_original_decoder() {
                     &sim.interner,
                     &sim.session,
                     &sim.team_script_vm,
-                    sim.zone_grid.as_ref(),
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     id,
                     coord(&row["before"]["destination"]),
                     &rules

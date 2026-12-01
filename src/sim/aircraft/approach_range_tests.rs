@@ -122,7 +122,7 @@ fn fixture(row: &Value) -> (Simulation, RuleSet) {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         vec![1],
     );
     (sim, rules)
@@ -162,7 +162,7 @@ fn selected_strafe_range_branch_matches_native_and_dispatches_when_in_range() {
             &sim.substrate.entities,
             &sim.terrain_objects,
             &sim.projectiles,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         )
         .unwrap();
         assert_eq!(distance, row["distance"].as_i64().unwrap() as i32, "{row}");

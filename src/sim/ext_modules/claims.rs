@@ -396,7 +396,7 @@ impl Host<'_, '_> {
             &mut self.sim.substrate.entities,
             &self.sim.interner,
             &self.sim.houses,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             &mut self.sim.ext_modules,
             self.sim.session.binary_frame(),
             owner,

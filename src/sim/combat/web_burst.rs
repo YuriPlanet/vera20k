@@ -56,6 +56,7 @@ pub(super) fn commit_web_burst(
         .as_deref()
         .and_then(|name| rules.ps_type_id_by_name(name));
     let (width, height) = world
+        .map
         .resolved_terrain
         .as_ref()
         .map_or((u16::MAX, u16::MAX), |terrain| {
@@ -73,7 +74,7 @@ pub(super) fn commit_web_burst(
             let (rx, ry) = ((cx + dx) as u16, (cy + dy) as u16);
             let mut coord = crate::sim::components::DriveCoord::cell(rx, ry, 0);
             let mut deck = false;
-            if let Some(terrain) = world.resolved_terrain.as_ref() {
+            if let Some(terrain) = world.map.resolved_terrain.as_ref() {
                 let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
                 let Some(index) = terrain.native_fixed_cell_index(rx as i16, ry as i16) else {
                     continue;
@@ -103,8 +104,8 @@ pub(super) fn commit_web_burst(
                     &mut world.lifecycle_test_events,
                     &mut world.projectiles,
                     &mut world.waves,
-                    world.resolved_terrain.as_ref(),
-                    world.smudge_grid.as_ref(),
+                    world.map.resolved_terrain.as_ref(),
+                    world.map.smudge_grid.as_ref(),
                     &mut world.alpha_shapes,
                     type_id,
                     point,
@@ -119,7 +120,7 @@ pub(super) fn commit_web_burst(
                     &mut world.substrate,
                     &mut world.scenario_rng,
                     &mut world.native_unique_ids,
-                    world.resolved_terrain.as_ref(),
+                    world.map.resolved_terrain.as_ref(),
                     &mut world.alpha_shapes,
                     system,
                     point,

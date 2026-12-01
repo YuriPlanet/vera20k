@@ -133,9 +133,9 @@ fn native_reveal_zone_dispatch_uses_literal_waypoint_raw_zone_and_radius_two() {
         }))
         .unwrap();
         let mut sim = Simulation::with_seed(31);
-        *sim.zone_grid = Some(zones);
+        *sim.map.zone_grid = Some(zones);
         sim.install_resolved_terrain_for_new_map(terrain);
-        install_fixture_path_grid(&mut sim.path_grid, Some(&path));
+        install_fixture_path_grid(&mut sim.map.path_grid, Some(&path));
         sim.set_playfield_bounds_for_test(Some(bounds(row)));
         sim.set_playfield_size_height_for_test(Some(number(&row["size"][1])));
         let player = sim.interner.intern("Player");
@@ -250,7 +250,7 @@ fn native_reveal_zone_dispatch_uses_literal_waypoint_raw_zone_and_radius_two() {
             row["latch_after"] == 1,
             "{name}"
         );
-        let query = NativeCellQuery::canonical(sim.resolved_terrain.as_ref().unwrap());
+        let query = NativeCellQuery::canonical(sim.map.resolved_terrain.as_ref().unwrap());
         let expected: BTreeSet<_> = row["final_cells"]
             .as_array()
             .unwrap()

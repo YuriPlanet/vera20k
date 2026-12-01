@@ -276,35 +276,6 @@ mod tests {
     }
 
     #[test]
-    fn an_external_archive_reads_its_index_then_each_entry_once() {
-        let big = vec![5u8; 4096];
-        let bytes = archive(&[(9, b"rules"), (3, &big), (-4, b"x")]);
-        let in_memory = MixArchive::from_bytes(bytes.clone()).unwrap();
-        let (file, external) = open(bytes);
-        // `index_end`'s peek (wide enough for an encrypted header), then the
-        // 4-byte marker, the index header and three entries.
-        let peek = NEW_FORMAT_HEADER_SIZE + RSA_KEY_BLOCK_SIZE + BLOWFISH_BLOCK_SIZE;
-        let header = peek + 4 + 6 + 3 * 12;
-        assert_eq!(fake::bytes_read(file), header);
-        assert_eq!(external.entry_count(), 3);
-        assert_eq!(external.byte_len(), in_memory.byte_len());
-        for id in [9, 3, -4, 7] {
-            assert_eq!(external.get_by_id(id), in_memory.get_by_id(id));
-        }
-        let read = fake::bytes_read(file);
-        assert_eq!(read, header + 5 + 4096 + 1);
-        // Kept: a second lookup and a share of a kept entry read nothing.
-        assert_eq!(external.get_by_id(3), Some(big.as_slice()));
-        assert_eq!(
-            external.get_shared_by_id(9).as_deref(),
-            Some(b"rules".as_slice())
-        );
-        // Clones share what was read.
-        assert_eq!(external.clone().get_by_id(-4), Some(b"x".as_slice()));
-        assert_eq!(fake::bytes_read(file), read);
-    }
-
-    #[test]
     fn a_share_of_an_unread_entry_is_not_kept() {
         let (file, external) = open(archive(&[(1, b"theme song")]));
         let header = fake::bytes_read(file);

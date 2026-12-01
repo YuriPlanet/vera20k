@@ -26,11 +26,11 @@ impl AegisScene {
         // This component fixture starts with admitted actors. The all-land
         // arena is not a ship-placement test; retain its production cells for
         // FireAt's coordinates and projectile registration after construction.
-        let terrain = world.resolved_terrain.take();
+        let terrain = world.map.resolved_terrain.take();
         let aegis = world
             .spawn_object("AEGIS", "Americans", 10, 20, 0, &rules)
             .expect("admitted retail Aegis");
-        *world.resolved_terrain = terrain;
+        *world.map.resolved_terrain = terrain;
         let target = world
             .spawn_object("ZEP", "Russians", 15, 20, 0, &rules)
             .expect("retail airborne target");
@@ -278,7 +278,7 @@ fn mid_fan_snapshot_retains_counter_hash_and_continued_shots() {
     }
     assert_eq!((scene.radial_index(), scene.burst_index()), (5, 1));
     *scene.world.scenario_rng = crate::sim::rng::SimRng::new(0);
-    let terrain = scene.world.resolved_terrain.as_ref().unwrap().clone();
+    let terrain = scene.world.map.resolved_terrain.as_ref().unwrap().clone();
     let bytes = crate::sim::snapshot::GameSnapshot::save(&scene.world, 0, 0, "aegis", 0);
     let mut loaded = crate::sim::snapshot::GameSnapshot::load(&bytes)
         .unwrap()

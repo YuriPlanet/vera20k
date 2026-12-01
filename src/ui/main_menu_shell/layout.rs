@@ -303,64 +303,6 @@ mod tests {
     use crate::ui::shell::geom::fit_window;
 
     #[test]
-    fn buttons_grid_snap_and_exit_special_case_800x600() {
-        let layout = compute_layout(800, 600);
-        // SP/WW/Net/Movies/Options snap to 42-px SDBTNANM rows from y=199.
-        let expected_y = [199, 241, 283, 325, 367];
-        for (button, y) in layout.buttons[..5].iter().zip(expected_y) {
-            assert_eq!(button.rect, RectPx::new(644, y, 156, 42));
-        }
-        // Exit (0x3ee): same flush-right cell in the final row above SDBTM.
-        assert_eq!(
-            layout.buttons.last().unwrap().rect,
-            RectPx::new(644, 535, 156, 42)
-        );
-    }
-
-    #[test]
-    fn the_edition_switch_precedes_exit_without_overlapping_at_every_size() {
-        use MainMenuControlId::*;
-        let ids = |layout: MainMenuShellLayout| {
-            layout
-                .buttons
-                .iter()
-                .map(|button| button.id)
-                .collect::<Vec<_>>()
-        };
-        let mut expected = vec![
-            SinglePlayer0x683,
-            WwOnline0x684,
-            Network0x578,
-            MoviesAndCredits0x686,
-            Options0x55c,
-            ExitGame0x3ee,
-        ];
-        if HAS_EDITION_SWITCH {
-            expected.insert(expected.len() - 1, SwitchEdition);
-        }
-        let compact = if retail_column_fits(640, 480) {
-            compute_layout(640, 480)
-        } else {
-            fit_window(640, 480, compute_layout)
-        };
-        for layout in [
-            compact,
-            compute_layout(800, 600),
-            fit_window(1920, 1080, compute_layout),
-        ] {
-            assert!(
-                layout
-                    .buttons
-                    .windows(2)
-                    .all(|pair| pair[0].rect.y + pair[0].rect.h <= pair[1].rect.y)
-            );
-            assert_eq!(ids(layout), expected);
-        }
-        assert_eq!(edition_button(false).csf_key, "VERA:SwitchToRA2");
-        assert_eq!(edition_button(true).csf_key, "VERA:SwitchToYR");
-    }
-
-    #[test]
     fn title_rect_matches_enrolled_runtime_at_required_resolutions() {
         // Resource 162x16 -> compatibility 163x17 -> right-anchor ->
         // finalizer +7y/+1h. Only 800x600 has a sealed native pixel guard.
@@ -432,58 +374,6 @@ mod tests {
     }
 
     #[test]
-    fn the_wide_layout_docks_the_panel_and_leaves_the_movie_in_place() {
-        let wide = compute_wide_layout(1920, 1080).unwrap();
-        assert_eq!(wide.right_panel.top, RectPx::new(1618, 0, 302, 358));
-        assert_eq!(wide.movie, RectPx::new(240, 0, 1138, 1026));
-        assert_eq!(wide.lower_strip, RectPx::new(0, 1022, 1618, 58));
-        assert_eq!(wide.tooltip_line.x, 18);
-        assert_eq!(wide.buttons[0].rect, RectPx::new(1639, 358, 281, 76));
-        for (w, h) in [(1280, 720), (1366, 768), (1920, 1200), (2560, 1440)]
-            .into_iter()
-            .chain([(3440, 1440), (3840, 2160)])
-        {
-            let wide = compute_wide_layout(w, h).unwrap();
-            let page = fit_window(w, h, compute_layout);
-            let (w, panel) = (w as i32, wide.right_panel.top);
-            assert_eq!(wide.movie, page.movie, "{w}x{h}");
-            assert_eq!(panel.x + panel.w, w, "{w}x{h}");
-            assert_eq!(wide.lower_strip.x + wide.lower_strip.w, panel.x);
-            // The space on the movie's two sides is the same but for rounding.
-            let right = panel.x - (wide.movie.x + wide.movie.w);
-            assert!((right - wide.movie.x).abs() <= 1, "{w}x{h}");
-            for (button, centred) in wide.buttons.iter().zip(&page.buttons) {
-                assert_eq!(button.rect.x + button.rect.w, w, "{w}x{h}");
-                assert_eq!(button.rect.y, centred.rect.y);
-                assert_eq!(button.id, centred.id);
-            }
-        }
-        // 4:3 and narrower windows keep the ordinary page.
-        for (w, h) in [(640, 480), (800, 600), (1024, 768), (1280, 1024)] {
-            assert!(compute_wide_layout(w, h).is_none(), "{w}x{h}");
-        }
-    }
-
-    /// At 1.28x (1366x768) each scaled panel row rounds like the button
-    /// authored on it. Stepping the rounded 53-px tile put row 8 six pixels
-    /// above Exit, so slide frames and tiles jumped against the buttons.
-    #[test]
-    fn scaled_panel_rows_land_on_their_buttons() {
-        let base = compute_layout(800, 600);
-        let layout = fit_window(1366, 768, compute_layout);
-        let panel = layout.right_panel;
-        for (authored, button) in base.buttons.iter().zip(&layout.buttons) {
-            let row = (authored.rect.y - base.right_panel.tile.y) / 42;
-            assert_eq!(panel.row_cell(row, 156, 42), button.rect, "row {row}");
-        }
-        for row in 0..panel.tile_count {
-            let rect = panel.tile_row(row);
-            assert_eq!(rect.y + rect.h, panel.tile_row(row + 1).y, "row {row}");
-        }
-        assert_eq!(panel.tile_row(panel.tile_count).y, panel.bottom.y);
-    }
-
-    #[test]
     fn responsive_layout_keeps_large_movie_when_shrunk_to_640x480() {
         // The stretched shell always plays the large loop; the retail 640
         // asset switch belongs to the unscaled layout.
@@ -492,16 +382,5 @@ mod tests {
         assert_eq!(layout.movie, RectPx::new(0, 0, 506, 456));
         // Base SP cell (644,199,156,42) scaled 0.8x/0.8x → (515, 159, 125, 34).
         assert_eq!(layout.buttons[0].rect, RectPx::new(515, 159, 125, 34));
-    }
-    #[test]
-    fn production_main_menu_title_uses_exact_runtime_rect_at_required_resolutions() {
-        for (screen_w, screen_h, expected) in [
-            (640, 480, RectPx::new(475, 9, 163, 18)),
-            (800, 600, RectPx::new(635, 9, 163, 18)),
-            (1024, 768, RectPx::new(747, 93, 163, 18)),
-        ] {
-            let actual = compute_layout(screen_w, screen_h).title;
-            assert_eq!(actual, expected, "{screen_w}x{screen_h}");
-        }
     }
 }

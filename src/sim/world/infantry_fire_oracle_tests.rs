@@ -154,7 +154,7 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
         let cell = &pose["cell_after"];
         let x = signed(&cell["cell"][0]) as i16;
         let y = signed(&cell["cell"][1]) as i16;
-        let terrain = fixture.sim.resolved_terrain.as_mut().unwrap();
+        let terrain = fixture.sim.map.resolved_terrain.as_mut().unwrap();
         let identity = terrain.native_cell_identity((x, y));
         terrain.write_native_cell_flags(identity, cell["flags"].as_u64().unwrap() as u32);
         let occupants = fixture
@@ -360,8 +360,8 @@ fn recorded_fire_error(fixture: &SuppliedFootFixture, case: &Value, rules: &Rule
         alliances: &fixture.sim.house_alliances,
         active_wave_links: &fixture.sim.active_wave_links,
         houses: &fixture.sim.houses,
-        terrain: fixture.sim.resolved_terrain.as_ref(),
-        overlays: fixture.sim.overlay_grid.as_ref(),
+        terrain: fixture.sim.map.resolved_terrain.as_ref(),
+        overlays: fixture.sim.map.overlay_grid.as_ref(),
         power_states: &fixture.sim.power_states,
         rules,
         fog: None,
@@ -518,7 +518,7 @@ fn emission_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
             signed(&cell["cell"][0]) as u16,
             signed(&cell["cell"][1]) as u16,
         );
-        let terrain = fixture.sim.resolved_terrain.as_mut().unwrap();
+        let terrain = fixture.sim.map.resolved_terrain.as_mut().unwrap();
         let identity = terrain.native_cell_identity((x as i16, y as i16));
         terrain.write_native_cell_flags(identity, cell["flags"].as_u64().unwrap() as u32);
         // The original controls alter XYZ/OnBridge AFTER ground registration.

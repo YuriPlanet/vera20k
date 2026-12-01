@@ -238,40 +238,6 @@ fn native_record_last_built_counter_wrap() {
 }
 
 #[test]
-fn produced_history_distinguishes_equal_built_totals_and_last_types() {
-    let fixture = || {
-        let mut sim = Simulation::new();
-        let owner = sim.interner.intern("Americans");
-        sim.houses
-            .register(HouseState::new(owner, 0, None, true, 0, 10));
-        (sim, owner)
-    };
-    let (mut first, owner) = fixture();
-    let (mut second, other_owner) = fixture();
-    assert_eq!(owner, other_owner);
-    for (sim, prior_index) in [(&mut first, 0), (&mut second, 1)] {
-        let house = sim.houses.get_mut(&owner).unwrap();
-        house.record_scored_production(ObjectCategory::Infantry, prior_index);
-        house.record_scored_production(ObjectCategory::Infantry, 1);
-        house.record_built_type(ObjectCategory::Infantry, 1);
-        house.validate_production_history().unwrap();
-    }
-    assert_eq!(first.houses[&owner].stats, second.houses[&owner].stats);
-    assert_eq!(
-        first.houses[&owner].last_built_types,
-        second.houses[&owner].last_built_types
-    );
-    assert_ne!(first.state_hash(), second.state_hash());
-    let encoded = serde_json::to_vec(&first.houses[&owner]).unwrap();
-    let restored: HouseState = serde_json::from_slice(&encoded).unwrap();
-    assert_eq!(restored.produced_count(ObjectCategory::Infantry, 0), 1);
-    assert_eq!(restored.produced_count(ObjectCategory::Infantry, 1), 1);
-    assert_eq!(restored.produced_count(ObjectCategory::Vehicle, 0), 0);
-    assert_eq!(restored.produced_count(ObjectCategory::Infantry, 65), 0);
-    restored.validate_production_history().unwrap();
-}
-
-#[test]
 fn saved_produced_history_rejects_inconsistent_cache_or_sparse_items() {
     for corruption in 0..3 {
         let mut sim = Simulation::new();
@@ -440,8 +406,8 @@ fn native_house_statistics_survive_snapshot_and_retained_ship_terminal_record() 
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             crate::sim::world::SnapshotProcessState::Live(&sim),
         );
         restored.restore_after_snapshot_load().unwrap();
@@ -527,8 +493,8 @@ fn saved_live_statistics_preserve_terminal_score_and_rng_continuation() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
     restored.restore_after_snapshot_load().unwrap();

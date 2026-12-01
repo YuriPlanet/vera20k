@@ -35,7 +35,9 @@ use crate::rules::infantry_sequence::{action_kind, action_record};
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -50,6 +52,7 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::slave_manager::slave_is_full;
@@ -62,6 +65,7 @@ use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 use crate::sim::world::damage_consequences::DamageCommitReceipt;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::gated::DebugTools;
@@ -232,62 +236,76 @@ pub(crate) fn infantry_cheer(
     }
 }
 
-impl Simulation {
-    /// gamemd.exe InfantryClass::PlayIdleAnim521C60 (Foot virtual520).
-    /// Argument1 requests Idle2; every other value requests Idle1, with
-    /// force0/random-stage0. Do_Action owns admission and the retained clock.
-    /// Unit/Aircraft inherit the empty Foot41C120 receiver. No idle-action
-    /// timer rearm or VoiceComment selection belongs to this receiver.
-    pub(crate) fn foot_play_idle_animation(
-        &mut self,
-        id: u64,
-        variant: i32,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        if !self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|actor| actor.category() == EntityCategory::Infantry)
-        {
-            return;
-        }
-        let action = if variant == 1 { DO_IDLE2 } else { DO_IDLE1 };
-        let answer = infantry_do_action(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &self.team_script_vm,
-            &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.trigger_runtime,
-            id,
-            action,
-            false,
-            rules,
-        );
-        self.apply_call_follow_ups(rules, effects);
-        if let Err(cause) = answer {
-            log::debug!("infantry {id} PlayIdleAnim: {cause}");
-        }
+/// gamemd.exe InfantryClass::PlayIdleAnim521C60 (Foot virtual520).
+/// Argument1 requests Idle2; every other value requests Idle1, with
+/// force0/random-stage0. Do_Action owns admission and the retained clock.
+/// Unit/Aircraft inherit the empty Foot41C120 receiver. No idle-action
+/// timer rearm or VoiceComment selection belongs to this receiver.
+pub(crate) fn foot_play_idle_animation(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    variant: i32,
+    rules: &RuleSet,
+) {
+    if !substrate
+        .entities
+        .get(id)
+        .is_some_and(|actor| actor.category() == EntityCategory::Infantry)
+    {
+        return;
     }
+    let action = if variant == 1 { DO_IDLE2 } else { DO_IDLE1 };
+    let answer = infantry_do_action(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        &mut *substrate,
+        &mut *interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        &mut *rng,
+        fog,
+        alliances,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        teams,
+        houses,
+        map.zone_grid.as_ref(),
+        &map.path_grid,
+        &map.resolved_terrain,
+        &map.shared_cell_dummy,
+        map.overlay_grid.as_ref(),
+        ares_firestorm,
+        triggers,
+        id,
+        action,
+        false,
+        rules,
+    );
+    if let Err(cause) = answer {
+        log::debug!("infantry {id} PlayIdleAnim: {cause}");
+    }
+}
 
+impl Simulation {
     /// `InfantryClass::Do_Action` 0x0051D6F0 for `requested` with the
     /// caller's `force` and a random-frame argument 0, as the class's own
     /// receivers request it. Answers whether the action was accepted.
@@ -315,11 +333,11 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &self.trigger_runtime,
             id,
@@ -888,11 +906,11 @@ impl Simulation {
                 &mut self.sound_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 &self.trigger_runtime,
                 id,
@@ -934,7 +952,7 @@ impl Simulation {
             &mut self.substrate,
             &self.interner,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             id,
             rules,
@@ -1039,11 +1057,11 @@ impl Simulation {
                         &mut self.sound_events,
                         &self.team_script_vm,
                         &self.houses,
-                        self.zone_grid.as_ref(),
-                        &self.path_grid,
-                        &self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        self.overlay_grid.as_ref(),
+                        self.map.zone_grid.as_ref(),
+                        &self.map.path_grid,
+                        &self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        self.map.overlay_grid.as_ref(),
                         &self.ares_firestorm,
                         &self.trigger_runtime,
                         id,
@@ -1074,11 +1092,11 @@ impl Simulation {
                         &mut self.sound_events,
                         &self.team_script_vm,
                         &self.houses,
-                        self.zone_grid.as_ref(),
-                        &self.path_grid,
-                        &self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        self.overlay_grid.as_ref(),
+                        self.map.zone_grid.as_ref(),
+                        &self.map.path_grid,
+                        &self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        self.map.overlay_grid.as_ref(),
                         &self.ares_firestorm,
                         &self.trigger_runtime,
                         id,
@@ -1138,11 +1156,11 @@ impl Simulation {
                         &mut self.sound_events,
                         &self.team_script_vm,
                         &self.houses,
-                        self.zone_grid.as_ref(),
-                        &self.path_grid,
-                        &self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        self.overlay_grid.as_ref(),
+                        self.map.zone_grid.as_ref(),
+                        &self.map.path_grid,
+                        &self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        self.map.overlay_grid.as_ref(),
                         &self.ares_firestorm,
                         &self.trigger_runtime,
                         id,
@@ -1176,10 +1194,10 @@ impl Simulation {
                         &mut self.projectiles,
                         &mut self.waves,
                         &mut self.houses,
-                        &mut self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        &mut self.overlay_grid,
-                        &mut self.smudge_grid,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
                         &mut self.dirty_cells,
                         &mut self.alpha_shapes,
                         id,
@@ -1220,11 +1238,11 @@ impl Simulation {
                         &mut self.sound_events,
                         &self.team_script_vm,
                         &self.houses,
-                        self.zone_grid.as_ref(),
-                        &self.path_grid,
-                        &self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        self.overlay_grid.as_ref(),
+                        self.map.zone_grid.as_ref(),
+                        &self.map.path_grid,
+                        &self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        self.map.overlay_grid.as_ref(),
                         &self.ares_firestorm,
                         &self.trigger_runtime,
                         id,
@@ -1267,11 +1285,11 @@ impl Simulation {
                 &mut self.sound_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 &self.trigger_runtime,
                 id,
@@ -1288,7 +1306,7 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             &mut self.sound_events,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
             rules,
         );
@@ -1355,136 +1373,152 @@ fn infantry_sequence_sounds(
     }
 }
 
-impl Simulation {
-    /// The Infantry `INoticeSink` answer to the Jumpjet crash impact
-    /// (`0x00522A60` -> `0x00522AF7..0x00522BA1`, notice `0x117C`), for a
-    /// `Crashable=` type: settle onto the bridge deck or ground, then force
-    /// AirDeathFinish (`0x00522B9B`). The infantryman stays until the sequencer
-    /// UnInits it after playing AirDeathFinish.
-    pub(crate) fn infantry_crash_impact(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let crashable = self
-            .interner
-            .object_type_in_category(
-                actor.type_ref(),
-                crate::rules::object_type::ObjectCategory::Infantry,
-                rules,
-            )
-            .is_some_and(|object| object.crashable);
-        if !crashable {
-            return;
-        }
-        // GetCoords (`0x00522B24`), its truncated cell (`0x00522B29..0x00522B4F`)
-        // and that cell's flags through Map[cell] (`0x00522B62`).
-        let [x, y] = crate::sim::movement::ground_pose::object_center_xy(actor);
-        let (high_bridge, deck_z) =
-            self.resolved_terrain
-                .as_ref()
-                .map_or((false, None), |terrain| {
-                    let cell = terrain.native_cell_identity((
-                        crate::util::lepton::lepton_to_cell_packed(x),
-                        crate::util::lepton::lepton_to_cell_packed(y),
-                    ));
-                    (
-                        terrain.native_cell_flags(cell) & 0x100 != 0,
-                        super::ground_pose::corrected_deck_z(terrain, cell),
-                    )
-                });
-        if let Some(z) = deck_z {
-            // SetHeight at 0x00522B7D uses a relative lift. A fixed deck is
-            // absolute and an ordinary crash may still have OnBridge clear.
-            set_object_z(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.houses,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.overlay_grid,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                id,
-                z,
-                rules,
-                Some(rules.overlay_registry()),
-            );
-        } else {
-            let height = if high_bridge {
-                crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS
-            } else {
-                0
-            };
-            set_object_height(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &self.interner,
-                &self.building_upgrade_art_names,
-                &self.session,
-                &self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.houses,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &mut self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                self.bridge_state.as_ref(),
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
-                &mut self.dirty_cells,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                id,
-                height,
-                rules,
-                effects,
-            );
-        }
-        let answer = infantry_do_action(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &self.team_script_vm,
-            &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.trigger_runtime,
-            id,
-            DO_AIR_DEATH_FINISH,
-            true,
+/// The Infantry `INoticeSink` answer to the Jumpjet crash impact
+/// (`0x00522A60` -> `0x00522AF7..0x00522BA1`, notice `0x117C`), for a
+/// `Crashable=` type: settle onto the bridge deck or ground, then force
+/// AirDeathFinish (`0x00522B9B`). The infantryman stays until the sequencer
+/// UnInits it after playing AirDeathFinish.
+pub(crate) fn infantry_crash_impact(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &mut Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    let Some(actor) = substrate.entities.get(id) else {
+        return;
+    };
+    let crashable = interner
+        .object_type_in_category(
+            actor.type_ref(),
+            crate::rules::object_type::ObjectCategory::Infantry,
             rules,
+        )
+        .is_some_and(|object| object.crashable);
+    if !crashable {
+        return;
+    }
+    // GetCoords (`0x00522B24`), its truncated cell (`0x00522B29..0x00522B4F`)
+    // and that cell's flags through Map[cell] (`0x00522B62`).
+    let [x, y] = crate::sim::movement::ground_pose::object_center_xy(actor);
+    let (high_bridge, deck_z) = map
+        .resolved_terrain
+        .as_ref()
+        .map_or((false, None), |terrain| {
+            let cell = terrain.native_cell_identity((
+                crate::util::lepton::lepton_to_cell_packed(x),
+                crate::util::lepton::lepton_to_cell_packed(y),
+            ));
+            (
+                terrain.native_cell_flags(cell) & 0x100 != 0,
+                super::ground_pose::corrected_deck_z(terrain, cell),
+            )
+        });
+    if let Some(z) = deck_z {
+        // SetHeight at 0x00522B7D uses a relative lift. A fixed deck is
+        // absolute and an ordinary crash may still have OnBridge clear.
+        set_object_z(
+            playfield_bounds,
+            object_placement_scope_depth,
+            &mut *substrate,
+            &*interner,
+            session,
+            fog,
+            &mut *lifecycle_test_events,
+            &mut *houses,
+            &mut map.zone_grid,
+            &mut map.path_grid,
+            &map.structure_navigation_cells,
+            &mut map.resolved_terrain,
+            &mut map.overlay_grid,
+            &mut *power_states,
+            triggers,
+            id,
+            z,
+            rules,
+            Some(rules.overlay_registry()),
         );
-        self.apply_call_follow_ups(rules, effects);
-        if let Err(cause) = answer {
-            log::debug!("infantry {id} AirDeathFinish: {cause}");
-        }
+    } else {
+        let height = if high_bridge {
+            crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS
+        } else {
+            0
+        };
+        set_object_height(
+            playfield_bounds,
+            object_placement_scope_depth,
+            &mut *substrate,
+            &*interner,
+            building_upgrade_art_names,
+            session,
+            fog,
+            &mut *lifecycle_test_events,
+            &mut *houses,
+            &mut map.zone_grid,
+            &mut map.path_grid,
+            &mut map.structure_navigation_cells,
+            &mut map.resolved_terrain,
+            map.bridge_state.as_ref(),
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            &mut *dirty_cells,
+            &mut *power_states,
+            triggers,
+            id,
+            height,
+            rules,
+            effects,
+        );
+    }
+    let answer = infantry_do_action(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        &mut *substrate,
+        &mut *interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        &mut *rng,
+        fog,
+        alliances,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        teams,
+        &*houses,
+        map.zone_grid.as_ref(),
+        &map.path_grid,
+        &map.resolved_terrain,
+        &map.shared_cell_dummy,
+        map.overlay_grid.as_ref(),
+        ares_firestorm,
+        triggers,
+        id,
+        DO_AIR_DEATH_FINISH,
+        true,
+        rules,
+    );
+    if let Err(cause) = answer {
+        log::debug!("infantry {id} AirDeathFinish: {cause}");
     }
 }
 
@@ -1712,9 +1746,9 @@ impl Simulation {
             &self.house_alliances,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             id,
             rules,
@@ -1784,11 +1818,11 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &self.trigger_runtime,
             id,
@@ -1801,74 +1835,96 @@ impl Simulation {
             log::debug!("infantry {id} locomotion action: {cause}");
         }
     }
+}
 
-    /// `InfantryClass::Assign_Target @ 0x0051B1F0` handed a target other than
-    /// the one it holds (`0x0051B1FB`), on a live receiver (`0x0051B203`):
-    /// the firing latch drops (`0x0051B20E`, VERA's leaf copy) and the
-    /// infantryman returns to an idle action, unforced: Deployed after a
-    /// deploy action, else Prone when prone, else Ready (`0x0051B214..
-    /// 0x0051B24F`). The class setter calls this before its DeployFire gate
-    /// and before the Techno base target write. All Infantry families take
-    /// the same action admission; a refused action retains Doing and stage.
-    pub(crate) fn infantry_target_change_action(&mut self, id: u64, rules: &RuleSet) {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if actor.category() != EntityCategory::Infantry || actor.health.current() <= 0 {
-            return;
-        }
-        let Some(doing) = actor.mission_leaf.as_infantry().map(|leaf| leaf.doing()) else {
-            return;
-        };
-        let requested = if deploy_action(doing) {
-            DO_DEPLOYED
-        } else if is_prone(actor) {
-            DO_PRONE
-        } else {
-            DO_READY
-        };
-        self.substrate
-            .entities
-            .get_mut(id)
-            .expect("target-change receiver was borrowed above")
-            .mission_leaf
-            .set_foot_firing_sequence(0);
-        // This target receiver admits only positive Health above, so the
-        // health-zero Stop_Driver callback cannot run here.
-        let mut effects = crate::sim::world::FrameEffects::default();
-        let answer = infantry_do_action(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &self.team_script_vm,
-            &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.trigger_runtime,
-            id,
-            requested,
-            false,
-            rules,
-        );
-        self.apply_call_follow_ups(rules, &mut effects);
-        if let Err(cause) = answer {
-            log::debug!("infantry {id} target change action: {cause}");
-        }
+/// `InfantryClass::Assign_Target @ 0x0051B1F0` handed a target other than
+/// the one it holds (`0x0051B1FB`), on a live receiver (`0x0051B203`):
+/// the firing latch drops (`0x0051B20E`, VERA's leaf copy) and the
+/// infantryman returns to an idle action, unforced: Deployed after a
+/// deploy action, else Prone when prone, else Ready (`0x0051B214..
+/// 0x0051B24F`). The class setter calls this before its DeployFire gate
+/// and before the Techno base target write. All Infantry families take
+/// the same action admission; a refused action retains Doing and stage.
+/// Returns whether Do_Action ran: what it left is for the caller, which
+/// applies it when the call returns.
+pub(crate) fn infantry_target_change_action(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(actor) = substrate.entities.get(id) else {
+        return false;
+    };
+    if actor.category() != EntityCategory::Infantry || actor.health.current() <= 0 {
+        return false;
     }
+    let Some(doing) = actor.mission_leaf.as_infantry().map(|leaf| leaf.doing()) else {
+        return false;
+    };
+    let requested = if deploy_action(doing) {
+        DO_DEPLOYED
+    } else if is_prone(actor) {
+        DO_PRONE
+    } else {
+        DO_READY
+    };
+    substrate
+        .entities
+        .get_mut(id)
+        .expect("target-change receiver was borrowed above")
+        .mission_leaf
+        .set_foot_firing_sequence(0);
+    // This target receiver admits only positive Health above, so the
+    // health-zero Stop_Driver callback cannot run here.
+    let answer = infantry_do_action(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        &mut *substrate,
+        &mut *interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        &mut *rng,
+        fog,
+        alliances,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        teams,
+        houses,
+        map.zone_grid.as_ref(),
+        &map.path_grid,
+        &map.resolved_terrain,
+        &map.shared_cell_dummy,
+        map.overlay_grid.as_ref(),
+        ares_firestorm,
+        triggers,
+        id,
+        requested,
+        false,
+        rules,
+    );
+    if let Err(cause) = answer {
+        log::debug!("infantry {id} target change action: {cause}");
+    }
+    true
 }
 
 /// The firing AI's refusal at the fire frame (`0x005209FD..0x00520A51`):
