@@ -25,6 +25,7 @@ use crate::sim::anim_class::{AnimStore, AnimTouchReader, is_local_anim_id};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::particles::{ParticleSystemStore, ParticleTouchReader};
 use crate::sim::projectile::ProjectileStore;
+use crate::sim::spawn_manager::SpawnManagerStore;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::touch_log::Touched;
 use crate::sim::wave::WaveStore;
@@ -44,6 +45,7 @@ pub(crate) struct ListenerStores<'a> {
     pub(crate) projectiles: &'a mut ProjectileStore,
     pub(crate) waves: &'a mut WaveStore,
     pub(crate) terrain: &'a mut TerrainObjectStore,
+    pub(crate) spawn_managers: &'a SpawnManagerStore,
 }
 
 /// What one listener holds that an expiry can change.
@@ -145,8 +147,9 @@ impl ExpiryListeners {
             projectiles,
             waves,
             terrain,
+            spawn_managers,
         } = stores;
-        self.refresh_entities(entities);
+        self.refresh_entities(entities, spawn_managers);
         let entities = &*entities;
         // A full scan visits shared anims. The touch log also names local
         // anims, including VERA's presentation anims, which keep their owner
@@ -207,15 +210,16 @@ impl ExpiryListeners {
         found.dedup();
         let mut reached: Vec<(u64, ObjectKind)> = Vec::with_capacity(found.len() + 1);
         for id in found {
-            if entities
-                .get(id)
-                .is_some_and(|entity| Simulation::entity_expiry_listener_acts(entity, id, expired))
-            {
+            if entities.get(id).is_some_and(|entity| {
+                Simulation::entity_expiry_listener_acts(entity, id, expired, spawn_managers)
+            }) {
                 reached.push((id, ObjectKind::Entity));
             } else {
                 self.entities.reread(&[id], |id, names| {
                     entities.get(id).map(|entity| {
-                        Simulation::entity_expiry_holds(entity, |name| names.push(name))
+                        Simulation::entity_expiry_holds(entity, id, spawn_managers, |name| {
+                            names.push(name)
+                        })
                     })
                 });
             }
@@ -248,7 +252,9 @@ impl ExpiryListeners {
         let names = |names: &[Option<u64>]| names.contains(&Some(expired));
         let mut reached: Vec<(u64, ObjectKind)> = stores
             .entities
-            .par_select(|id, entity| Simulation::entity_expiry_listener_acts(entity, id, expired))
+            .par_select(|id, entity| {
+                Simulation::entity_expiry_listener_acts(entity, id, expired, stores.spawn_managers)
+            })
             .into_iter()
             .map(|id| (id, ObjectKind::Entity))
             .collect();
@@ -292,7 +298,7 @@ impl ExpiryListeners {
         reached
     }
 
-    fn refresh_entities(&mut self, entities: &mut EntityStore) {
+    fn refresh_entities(&mut self, entities: &mut EntityStore, spawn_managers: &SpawnManagerStore) {
         let unread = entities.take_unread_names();
         #[cfg(any(test, feature = "test-support"))]
         let unread = self.after_fixture_notes(unread);
@@ -304,9 +310,9 @@ impl ExpiryListeners {
                 entities.keys_sorted()
             });
         self.entities.reread_pooled(&ids, |id, names| {
-            entities
-                .get(id)
-                .map(|entity| Simulation::entity_expiry_holds(entity, |name| names.push(name)))
+            entities.get(id).map(|entity| {
+                Simulation::entity_expiry_holds(entity, id, spawn_managers, |name| names.push(name))
+            })
         });
     }
 
@@ -539,7 +545,9 @@ mod tests {
     use crate::sim::intern::InternedId;
     use crate::sim::particles::ParticleSystem;
     use crate::sim::projectile::{ProjectileCoord, ProjectilePayload, ProjectileTarget};
-    use crate::sim::spawn_manager::{SpawnManagerState, SpawnSlot, SpawnSlotState};
+    use crate::sim::spawn_manager::{
+        SpawnManagerState, SpawnManagerStore, SpawnSlot, SpawnSlotState,
+    };
     use crate::sim::timer::CdTimer;
     use crate::sim::wave::Wave;
 
@@ -552,6 +560,7 @@ mod tests {
         projectiles: ProjectileStore,
         waves: WaveStore,
         terrain: TerrainObjectStore,
+        spawn_managers: SpawnManagerStore,
     }
 
     impl Stores {
@@ -563,6 +572,7 @@ mod tests {
                 projectiles: &mut self.projectiles,
                 waves: &mut self.waves,
                 terrain: &mut self.terrain,
+                spawn_managers: &self.spawn_managers,
             }
         }
     }
@@ -797,6 +807,31 @@ mod tests {
             .unwrap()
             .queue_target(Some(TargetKind::Entity(7)), note);
         assert_eq!(reach(&mut index, &mut stores, 7), [1]);
+    }
+
+    #[test]
+    fn a_stored_spawn_manager_reaches_its_owner_without_an_entity_cache() {
+        let mut launcher = GameEntity::test_default(1, "V3", "Russians", 10, 10);
+        launcher.clear_spawn_manager();
+        let manager = SpawnManagerState::for_test(
+            InternedId::from_index(0),
+            vec![SpawnSlot::for_test(
+                Some(5),
+                SpawnSlotState::InFlight,
+                CdTimer::default(),
+                true,
+            )],
+        );
+        let mut entities = EntityStore::new();
+        entities.insert(launcher);
+        let mut stores = Stores {
+            entities,
+            ..Stores::default()
+        };
+        stores.spawn_managers.insert_for_test(1, manager);
+        let mut index = ExpiryListeners::default();
+
+        assert_eq!(reach(&mut index, &mut stores, 5), [1]);
     }
 
     #[test]

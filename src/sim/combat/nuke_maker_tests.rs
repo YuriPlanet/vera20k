@@ -114,7 +114,18 @@ fn nuke_maker_matches_native() {
             ),
             reason: ProjectileDetonationReason::ReachedTarget,
         };
-        nuke_maker(&mut sim, &rules, &detonation);
+        nuke_maker(
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &mut sim.native_unique_ids,
+            &sim.projectiles,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            &rules,
+            &detonation,
+        );
+        sim.apply_call_follow_ups_for_test(&rules);
         let events = row["events"].as_array().unwrap();
         let construct = events.iter().find(|event| event[0] == "construct").unwrap();
         let fire = events.iter().find(|event| event[0] == "fire").unwrap();

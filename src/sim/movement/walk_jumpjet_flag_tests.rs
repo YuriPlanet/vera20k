@@ -1,5 +1,6 @@
 //! E1's first stationary Move with a map-authored JumpJet flag and its retail Walk.
 use crate::rules::{ini_parser::IniFile, locomotor_type::LocomotorKind, ruleset::RuleSet};
+use crate::sim::movement::walk_admission::walk_failed_path_receiver;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::{mission::MissionId, world::Simulation};
 
@@ -79,6 +80,26 @@ fn retail_e1_jumpjet_flag_keeps_walk_through_first_short_move() {
     assert!(locomotor.walk_destination().is_none());
 }
 
+/// The failed-path receiver with what it leaves applied, as its callers do.
+fn failed_path_receiver(sim: &mut Simulation, id: u64, rules: &RuleSet) {
+    walk_failed_path_receiver(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        id,
+        rules,
+    )
+    .unwrap();
+    sim.apply_call_follow_ups_for_test(rules);
+}
+
 #[test]
 fn retail_e1_jumpjet_flag_failed_path_receiver_preserves_foot_prefix() {
     use crate::rules::mission_data::MissionType;
@@ -88,9 +109,7 @@ fn retail_e1_jumpjet_flag_failed_path_receiver_preserves_foot_prefix() {
     // Original gamemd.exe Infantry+4F4 @00521DD0 only discards GetClassID
     // after Foot4DC030: Move preserves navigation; Hunt clears it.
     let before = sim.state_hash();
-    sim.walk_failed_path_receiver(id, &rules, &mut crate::sim::world::FrameEffects::default())
-        .unwrap();
-    sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
+    failed_path_receiver(&mut sim, id, &rules);
     assert_eq!(sim.state_hash(), before);
     sim.substrate
         .mission_assign_exact(
@@ -99,9 +118,7 @@ fn retail_e1_jumpjet_flag_failed_path_receiver_preserves_foot_prefix() {
             sim.session.binary_frame(),
         )
         .unwrap();
-    sim.walk_failed_path_receiver(id, &rules, &mut crate::sim::world::FrameEffects::default())
-        .unwrap();
-    sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
+    failed_path_receiver(&mut sim, id, &rules);
     let actor = sim.entities().get(id).unwrap();
     assert!(actor.navigation.nav_com().is_none());
     assert!(actor.attack_target.target().is_none());

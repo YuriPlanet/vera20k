@@ -30,16 +30,34 @@ use crate::util::native_x87::{X87Chop53, distance_3d_leptons, sqrt_approx_f32};
 use super::{FrameEffects, Simulation};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::ares_tunnel::AresTunnels;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_claims;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::production::ProductionState;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_base::house_unit_repair_stations;
+use std::ops::ControlFlow;
+
+/// The rest of `UnitClass::Mission_Repair @ 0x00740EF0` with no accepted
+/// HELLO, after its world caller applied the idle entry the handler left
+/// ([`unit_mission_repair`]): the current mission's unjittered
+/// rate.
+pub(crate) fn unit_mission_repair_rate(entities: &EntityStore, id: u64, rules: &RuleSet) -> i32 {
+    let mission = entities
+        .get(id)
+        .and_then(|unit| unit.mission.current().known());
+    rules
+        .mission_control
+        .rate_frames(mission.unwrap_or(MissionType::Repair))
+}
 
 /// `0x00455DD0`'s reach, `ftol(CellDiagonal * 20.0)`
 /// (`0x00455E03..0x00455E1C`). CellDiagonal is Sqrt_Approx of `2 * 256²`
@@ -52,109 +70,119 @@ fn unit_repair_reach() -> i32 {
     X87Chop53::ftol_i32_low_masked(X87Chop53::mul(diagonal, X87Chop53::load_i32(20)))
 }
 
-impl Simulation {
-    /// `UnitClass::Mission_Repair @ 0x00740EF0`: find a free RepairBay,
-    /// introduce the Unit by HELLO, then queue Enter without commencing it.
-    /// A bay found only by the wide scan calls Enter_Idle_Mode(0,1). With no
-    /// accepted HELLO the return is the current mission's unjittered rate;
-    /// an accepted HELLO returns one frame. The existing Enter and depot
-    /// service owners drive, repair and release the Unit after this handoff.
-    /// This handler never assigns a destination: a map-authored Repair with
-    /// none waits in Enter after establishing contact, as the native radio
-    /// and Enter bodies do. A destination-bearing order supplies that leg.
-    pub(crate) fn unit_mission_repair(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> i32 {
-        use crate::sim::miner::miner_system::find_docking_bay;
+/// `UnitClass::Mission_Repair @ 0x00740EF0`: find a free RepairBay,
+/// introduce the Unit by HELLO, then queue Enter without commencing it.
+/// An accepted HELLO answers one frame (`Break`). Otherwise the handler
+/// goes on in its world caller (`Continue`): a bay found only by the wide
+/// scan leaves Enter_Idle_Mode(0,1) for it
+/// ([`CallFollowUp::Idle`](crate::sim::world::CallFollowUp::Idle)), which
+/// it applies before it takes the current mission's unjittered rate
+/// ([`unit_mission_repair_rate`]). The existing Enter and depot
+/// service owners drive, repair and release the Unit after this handoff.
+/// This handler never assigns a destination: a map-authored Repair with
+/// none waits in Enter after establishing contact, as the native radio
+/// and Enter bodies do. A destination-bearing order supplies that leg.
+pub(crate) fn unit_mission_repair(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    production: &ProductionState,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ares_tunnels: &AresTunnels,
+    id: u64,
+    rules: &RuleSet,
+) -> ControlFlow<i32> {
+    use crate::sim::miner::miner_system::find_docking_bay;
 
-        let bay = find_docking_bay(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &mut self.substrate,
-            &self.interner,
-            &self.production,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &self.houses,
-            self.zone_grid.as_ref(),
-            self.resolved_terrain.as_ref(),
-            &self.ares_tunnels,
-            rules,
+    let bay = find_docking_bay(
+        playfield_bounds,
+        playfield_size_height,
+        &mut *substrate,
+        interner,
+        production,
+        terrain_objects,
+        session,
+        alliances,
+        &mut *lifecycle_test_events,
+        houses,
+        zone_grid,
+        terrain,
+        ares_tunnels,
+        rules,
+        id,
+        &rules.repair_bay_types,
+        false,
+        false,
+    );
+    crate::sim::miner::miner_system::unit_ai_clear_harvesting(&mut *substrate, id);
+    if let Some(bay) = bay {
+        if crate::sim::radio::transmit_object_message(
+            &mut *substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            session.binary_frame(),
+            &mut *lifecycle_test_events,
             id,
-            &rules.repair_bay_types,
-            false,
-            false,
-        );
-        crate::sim::miner::miner_system::unit_ai_clear_harvesting(&mut self.substrate, id);
-        if let Some(bay) = bay {
-            if crate::sim::radio::transmit_object_message(
-                &mut self.substrate,
-                &self.interner,
-                &self.house_alliances,
-                &self.houses,
-                &self.ares_tunnels,
-                &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                &mut self.lifecycle_test_events,
-                id,
-                bay,
-                RadioMessage::Hello,
-                RadioPayload::default(),
-                rules,
-            ) == RadioResponse::Roger
-            {
-                let _ = self.mission_queue_exact(
-                    id,
-                    MissionId::from_known(MissionType::Enter),
-                    0,
-                    self.session.binary_frame(),
-                    &LiveReadyInputProvider { rules },
-                );
-                return 1;
-            }
-        } else if find_docking_bay(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &mut self.substrate,
-            &self.interner,
-            &self.production,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &self.houses,
-            self.zone_grid.as_ref(),
-            self.resolved_terrain.as_ref(),
-            &self.ares_tunnels,
+            bay,
+            RadioMessage::Hello,
+            RadioPayload::default(),
             rules,
-            id,
-            &rules.repair_bay_types,
-            true,
-            false,
-        )
-        .is_some()
+        ) == RadioResponse::Roger
         {
-            self.unit_enter_idle_mode(id, rules, false, effects);
+            let _ = mission_queue_exact(
+                &substrate.occupancy,
+                &mut substrate.entities,
+                interner,
+                houses,
+                terrain,
+                session.binary_frame(),
+                id,
+                MissionId::from_known(MissionType::Enter),
+                0,
+                session.binary_frame(),
+                &LiveReadyInputProvider { rules },
+            );
+            return ControlFlow::Break(1);
         }
-        let mission = self
-            .substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .mission
-            .current()
-            .known();
-        rules
-            .mission_control
-            .rate_frames(mission.unwrap_or(MissionType::Repair))
+    } else if find_docking_bay(
+        playfield_bounds,
+        playfield_size_height,
+        &mut *substrate,
+        interner,
+        production,
+        terrain_objects,
+        session,
+        alliances,
+        &mut *lifecycle_test_events,
+        houses,
+        zone_grid,
+        terrain,
+        ares_tunnels,
+        rules,
+        id,
+        &rules.repair_bay_types,
+        true,
+        false,
+    )
+    .is_some()
+    {
+        substrate.call_follow_ups.idle(id);
     }
+    ControlFlow::Continue(())
+}
 
+impl Simulation {
     /// `UnitClass::AI`'s repair seek (`0x0073671F..0x00736817`), right after
     /// its second Ready/Commence. On a frame whose counter is a multiple of
     /// 16, a Unit on Guard (5) or AreaGuard (0xB) with nothing queued, whose

@@ -120,7 +120,8 @@ impl SaveRepository {
         let destination = match overwrite {
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             Some(target) => {
-                file_system::write_staged(&self.directory, &converted, |stage| {
+                let converted_stored = self.stored(&converted)?;
+                file_system::write_staged(&self.directory, &converted_stored, |stage| {
                     Self::replace_converted_slot(target, &backups.join("replaced"), &id, || {
                         file_system::persist_noclobber(stage, target)
                     })

@@ -640,7 +640,11 @@ impl IdleHost for WorldIdle<'_> {
     }
 
     fn queue(&mut self, mission: MissionType) {
-        super::queue_mission(&mut self.sim.substrate, self.id, mission);
+        crate::sim::mission::authority::queue_mission(
+            &mut self.sim.substrate.entities,
+            self.id,
+            mission,
+        );
     }
 
     fn ready(&mut self) -> bool {

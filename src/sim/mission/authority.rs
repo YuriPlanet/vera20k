@@ -113,6 +113,15 @@ pub(crate) fn queue_entity_mission_deferred(
     verb::queue_base(&mut entity.mission, requested) == QueueContinuation::Continue
 }
 
+/// `Queue_Mission(mission, 0)` (vt+0x1E8: Aircraft `0x0041BA90`, any other
+/// receiver `MissionClass::Queue_Mission @ 0x005B35E0`) of `id`, for an
+/// object still stored ([`queue_entity_mission_deferred`]).
+pub(crate) fn queue_mission(entities: &mut EntityStore, id: u64, mission: super::MissionType) {
+    if let Some(entity) = entities.get_mut(id) {
+        queue_entity_mission_deferred(entity, MissionId::from_known(mission));
+    }
+}
+
 const AIRCRAFT_ACTION_EXCEPTION: MissionId = MissionId::from_raw(0x1e);
 const MISSION_GUARD: MissionId = MissionId::from_raw(5);
 /// Mission id 1, the `[Attack]` control entry. The selector every ground
@@ -776,11 +785,13 @@ pub(crate) fn leave_target_represented(
     Ok(())
 }
 
-/// [`Simulation::assign_destination_represented`] as its caller's last act: the
-/// setter's read-only preflight answers now, and the setter itself is
-/// left for the world caller
-/// ([`crate::sim::world::CallFollowUp::Destination`]), which makes it
-/// right after the call returns.
+/// [`Simulation::assign_destination_represented`], or with `keep_queue`
+/// [`Simulation::assign_destination_keeping_queue`] (vt+0x480 with mode 0,
+/// which keeps NavQueue), as its caller's last act or before the notes it
+/// then leaves: the setter's read-only preflight, which reads no queue mode,
+/// answers now, and the setter itself is left for the world caller
+/// ([`crate::sim::world::CallFollowUp::Destination`]), which makes it right
+/// after the call returns.
 pub(crate) fn leave_destination_represented(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,
@@ -795,6 +806,7 @@ pub(crate) fn leave_destination_represented(
     receiver: u64,
     requested: Option<NavTargetRef>,
     rules: &RuleSet,
+    keep_queue: bool,
 ) -> Result<(), MissionAuthorityError> {
     preflight_represented(
         entities,
@@ -810,7 +822,7 @@ pub(crate) fn leave_destination_represented(
         ConcreteSetterRequest::Destination { requested },
         rules,
     )?;
-    call_follow_ups.destination(receiver, requested);
+    call_follow_ups.destination(receiver, requested, keep_queue);
     Ok(())
 }
 

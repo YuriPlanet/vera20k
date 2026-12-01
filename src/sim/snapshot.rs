@@ -980,7 +980,7 @@ impl GameSnapshot {
                 simulation.session.binary_frame(),
             );
             restore_object_timers_after_player_load(
-                &mut simulation.substrate.entities,
+                &mut simulation.substrate,
                 simulation.session.binary_frame(),
             );
         }

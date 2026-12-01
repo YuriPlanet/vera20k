@@ -18,11 +18,13 @@
 
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectCategory;
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::house_threat::refresh_spatial_threat;
+use crate::sim::intern::StringInterner;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::entity_object_type;
-use crate::sim::world::{FrameEffects, Simulation, UninitContext};
+use crate::sim::world::{CallFollowUp, FrameEffects, Simulation, UninitContext};
 
 /// TechnoExt `PayloadCreated` (`+0x9E`, false from the constructor
 /// 10042CA0): this object's InitialPayload has been made, or it never gets
@@ -256,49 +258,33 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// `BuildingExt::KickOutHospitalArmory @ 10012920`: a `Hospital=` or
-    /// `Armory=` building pops its first passenger and kicks it out through
-    /// ExitObject (vt+0x100, `0x00443C60`) at the empty cell, ignoring the
-    /// answer, as the Hospital's own release does (`docking::hospital`).
-    /// Mission_Unload (hook `0x0044D8A1`), Sell_Back (`0x00447113`) and
-    /// ChangeOwner (`0x00448277`) call it.
-    pub(crate) fn ares_kick_out_hospital_armory(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        if !self
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| self.object_type(entity.type_ref(), rules))
-            .is_some_and(|object| object.hospital || object.armory())
-        {
-            return;
-        }
-        let _ = crate::sim::passenger::depart_cargo_head(
-            self,
-            rules,
-            id,
-            crate::sim::passenger::DepartureRoute::Hospital,
-            |sim, patient, effects| {
-                let _ = crate::sim::production::exit_produced_object(
-                    sim,
-                    rules,
-                    id,
-                    patient,
-                    (0, 0),
-                    registry,
-                    effects,
-                );
-                Ok(())
-            },
-            effects,
-        );
+/// `BuildingExt::KickOutHospitalArmory @ 10012920`: a `Hospital=` or
+/// `Armory=` building pops its first passenger and kicks it out through
+/// ExitObject (vt+0x100, `0x00443C60`) at the empty cell, ignoring the
+/// answer, as the Hospital's own release does (`docking::hospital`).
+/// Mission_Unload (hook `0x0044D8A1`), Sell_Back (`0x00447113`) and
+/// ChangeOwner (`0x00448277`) call it. The exit is left for the world
+/// caller ([`CallFollowUp::HospitalExit`]).
+pub(crate) fn ares_kick_out_hospital_armory(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) {
+    if !entities
+        .get(id)
+        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+        .is_some_and(|object| object.hospital || object.armory())
+    {
+        return;
     }
+    call_follow_ups.push(CallFollowUp::HospitalExit {
+        building: id,
+        promote: false,
+    });
 }
 
 #[cfg(all(test, tests_sim_a_b))]

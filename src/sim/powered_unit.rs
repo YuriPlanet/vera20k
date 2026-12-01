@@ -67,6 +67,7 @@
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_power::ares_update_factory_queues;
 use crate::sim::entity_store::{DescendingIds, EntityStore};
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
@@ -415,7 +416,14 @@ impl Simulation {
             );
             // Then a Building's factory queues (`10013250`): an offline
             // factory no longer serves its production.
-            self.ares_update_factory_queues(id, rules, effects);
+            ares_update_factory_queues(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
     }
 
@@ -678,7 +686,14 @@ impl Simulation {
             self.construct_spotlight(id, rules);
             // Then a Building's factory queues (`10013250`): a factory back
             // online resumes a system hold.
-            self.ares_update_factory_queues(id, rules, effects);
+            ares_update_factory_queues(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
     }
 
