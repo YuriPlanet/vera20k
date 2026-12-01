@@ -2655,10 +2655,6 @@ fn extent_zoom_floor(extent: [f32; 2], texture_limit: u32) -> f32 {
     extent[0].max(extent[1]) / texture_limit as f32
 }
 
-fn minimum_view_zoom(extent: [f32; 2], texture_limit: u32) -> f32 {
-    MIN_ZOOM.max(extent_zoom_floor(extent, texture_limit))
-}
-
 /// The current normalized MapClass LocalSize and its revision, read from the
 /// simulation for every consumer, so trigger action 0x28 and a restored
 /// timeline reach the minimap's `(bounds, revision)` gate on its next frame.
