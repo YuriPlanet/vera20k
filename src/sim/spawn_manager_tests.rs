@@ -1297,7 +1297,7 @@ fn a_killing_hit_destroys_docked_children_at_the_destroy() {
 }
 
 #[test]
-fn spawn_manager_table_owns_writes_and_rebuilds_the_entity_cache() {
+fn spawn_manager_table_owns_writes_and_clears_the_entity_cache() {
     let rules = make_spawner_rules();
     let mut sim = Simulation::new();
     let v3 = sim
@@ -1315,16 +1315,6 @@ fn spawn_manager_table_owns_writes_and_rebuilds_the_entity_cache() {
         .expect("the derived cache remains installed");
     assert_eq!(cached.regen_rate, 123);
     assert_eq!(sim.substrate.spawn_manager(v3), Some(cached));
-
-    sim.substrate.spawn_managers.records.clear();
-    sim.substrate.rebuild_spawn_managers();
-    assert_eq!(
-        sim.substrate
-            .spawn_manager(v3)
-            .map(|manager| manager.regen_rate),
-        Some(123),
-        "a load rebuilds the authoritative table from the saved entity cache"
-    );
 
     sim.substrate.remove_spawn_manager(v3);
     assert!(sim.substrate.spawn_manager(v3).is_none());

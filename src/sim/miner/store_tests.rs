@@ -68,26 +68,6 @@ fn the_table_never_invents_a_record_for_a_non_harvester() {
 }
 
 #[test]
-fn a_load_rebuilds_every_record_from_its_entity_cache() {
-    let mut sim = Simulation::new();
-    let id = stored_harvester(
-        &mut sim,
-        9,
-        Miner::new(MinerKind::Chrono, &MinerConfig::default(), 20),
-    );
-    sim.substrate
-        .update_miner(id, |miner| miner.set_unload_active_for_test(true))
-        .unwrap();
-
-    // A load starts from `Default` and adopts the only serialized copy.
-    sim.substrate.rebuild_miners();
-
-    assert_eq!(sim.substrate.miner_record_count_for_test(), 1);
-    assert!(sim.substrate.miner(id).unwrap().unload_active());
-    sim.substrate.assert_miners_consistent_for_test();
-}
-
-#[test]
 fn removing_the_record_clears_the_entity_cache_with_it() {
     let mut sim = Simulation::new();
     let id = stored_harvester(

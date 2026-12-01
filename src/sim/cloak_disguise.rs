@@ -688,16 +688,6 @@ impl ObjectSubstrate {
         }
     }
 
-    pub(crate) fn rebuild_cloaks(&mut self) {
-        self.cloaks.records = self
-            .entities
-            .iter_sorted()
-            .filter_map(|(id, entity)| entity.cloak().copied().map(|cloak| (id, cloak)))
-            .collect();
-        #[cfg(debug_assertions)]
-        self.debug_assert_cloaks();
-    }
-
     pub(crate) fn remove_cloak(&mut self, id: u64) {
         self.cloaks.records.remove(&id);
         if let Some(entity) = self.entities.get_mut(id) {
@@ -1436,7 +1426,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cloak_table_owns_writes_and_rebuilds_the_entity_cache() {
+    fn cloak_table_owns_writes_and_clears_the_entity_cache() {
         let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
         let id = sim
             .construct_object_limbo_at_height(
@@ -1462,17 +1452,9 @@ mod tests {
             .get(id)
             .and_then(|entity| entity.cloak())
             .expect("derived cache");
-        assert_eq!((cached.state(), cached.depth()), (2, 7));
+        assert_eq!(cached.state(), 2);
+        assert_eq!(cached.depth(), 7);
         assert_eq!(sim.substrate.cloak(id), Some(cached));
-
-        sim.substrate.cloaks.records.clear();
-        sim.substrate.rebuild_cloaks();
-        assert_eq!(
-            sim.substrate
-                .cloak(id)
-                .map(|cloak| (cloak.state(), cloak.depth())),
-            Some((2, 7))
-        );
 
         sim.substrate.remove_cloak(id);
         assert!(sim.substrate.cloak(id).is_none());
