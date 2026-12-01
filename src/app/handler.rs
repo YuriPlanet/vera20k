@@ -985,6 +985,30 @@ impl App {
             );
             return true;
         }
+        // A network room's Game Options box answers BACK as its Cancel; its
+        // second page returns to the first, as 主要選項 does.
+        if state
+            .frontend
+            .multiplayer_setup
+            .as_ref()
+            .is_some_and(|ui| ui.game_options)
+        {
+            use crate::ui::multiplayer_setup::{RoomBox, SetupAction};
+            let page = state
+                .frontend
+                .multiplayer_setup
+                .as_ref()
+                .map(|ui| ui.game_options_page)
+                .unwrap_or_default();
+            crate::app::shell_network_setup::apply_action(
+                state,
+                match page {
+                    RoomBox::MoreOptions => SetupAction::GameOptions(Some(RoomBox::GameOptions)),
+                    RoomBox::GameOptions => SetupAction::GameOptions(None),
+                },
+            );
+            return true;
+        }
         if state.frontend.skirmish_shell_state.validation_modal.is_some() {
             Self::close_validation_modal_from_controller(&mut state.frontend);
             return true;

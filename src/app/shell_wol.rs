@@ -1080,11 +1080,13 @@ impl App {
     /// to the welcome page.
     pub(crate) fn back_pressed(state: &mut AppState) -> bool {
         if cancel_popup(state) {
+            Self::clear_back_help(state);
             return true;
         }
         let page = match state.frontend.wol.as_ref().map(|visit| &visit.page) {
             Some(WolPage::Options(_)) => 1,
             Some(WolPage::QuickMatch(_)) => 2,
+            Some(WolPage::Message { .. }) => 4,
             Some(WolPage::Lobby) => 3,
             _ => return false,
         };
@@ -1120,6 +1122,11 @@ impl App {
                     App::apply_step(state, step);
                 }
             }
+            // A message box (a failed connect, a lost connection) answers its
+            // OK: its `then` decides where the flow lands.
+            4 => {
+                service::box_command(state, 0);
+            }
             // The lobby's Back button: the chat view returns to the games, and
             // the games leave to the welcome page.
             _ => {
@@ -1138,7 +1145,21 @@ impl App {
                 }
             }
         }
+        // BACK is not a hover: the opener's help must not stay on the status line.
+        Self::clear_back_help(state);
         true
+    }
+
+    /// The pointer still reads as over the control BACK came from; move it off
+    /// so the status line's next paint is empty.
+    fn clear_back_help(state: &mut AppState) {
+        if let Some(visit) = state.frontend.wol.as_mut()
+            && let Some(lobby) = visit.lobby_mut()
+        {
+            let _ = lobby.ui.pointer(-1, -1, None);
+        }
+        state.frontend.shell_status_line.reset();
+        state.platform.window.request_redraw();
     }
 
     /// Keys while a WOL page shows. `0x10E` ignores IDOK/IDCANCEL
