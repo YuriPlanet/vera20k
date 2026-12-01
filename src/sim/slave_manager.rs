@@ -1507,7 +1507,9 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return Ok(None);
         };
-        if self.substrate.slave_manager(id).is_none() {
+        // The entity's cache mirrors the manager's record; asking the
+        // record would look a manager-less Unit up again on every Guard.
+        if entity.slave_manager().is_none() {
             return Ok(None);
         }
         let started = entity.mission.mission_start_frame() as i32;
