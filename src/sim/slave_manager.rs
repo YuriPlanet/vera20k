@@ -116,6 +116,7 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
@@ -808,7 +809,8 @@ impl Simulation {
                 master,
                 rules,
             );
-            self.limbo_slave(slave, rules, frame_effects);
+            limbo_slave(&mut self.substrate.call_follow_ups, slave);
+            self.apply_call_follow_ups(rules, frame_effects);
             let reload = self
                 .substrate
                 .slave_manager(master)
@@ -1174,7 +1176,7 @@ impl Simulation {
     /// to Guard (`vt+0x3D0`, `TechnoClass::ResetOrdersToGuard`): the loop
     /// 0x006B0490, 0x006B0C80, 0x006B0CC0, 0x006B0D10 and
     /// HandleReturnedSlaves each run.
-    fn reset_live_slaves(
+    pub(crate) fn reset_live_slaves(
         &mut self,
         master: u64,
         rules: &RuleSet,
@@ -1264,47 +1266,47 @@ impl Simulation {
         }
         Ok(false)
     }
+}
 
-    /// `0x006B0CC0`: an idle manager (state 0) starts its owner's hunt for a
-    /// field (state 1, frame MAX) and resets its live slaves.
-    pub(crate) fn begin_slave_hunt(
-        &mut self,
-        master: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        if !self
-            .substrate
-            .slave_manager(master)
-            .is_some_and(|manager| manager.state == ManagerState::Ready)
-        {
-            return;
-        }
-        self.substrate
-            .set_manager_state(master, ManagerState::Scanning, i32::MAX);
-        self.reset_live_slaves(master, rules, frame_effects);
+/// `0x006B0CC0`: an idle manager (state 0) starts its owner's hunt for a
+/// field (state 1, frame MAX) and resets its live slaves.
+pub(crate) fn begin_slave_hunt(substrate: &mut ObjectSubstrate, master: u64) {
+    if !substrate
+        .slave_manager(master)
+        .is_some_and(|manager| manager.state == ManagerState::Ready)
+    {
+        return;
     }
+    substrate.set_manager_state(master, ManagerState::Scanning, i32::MAX);
+    // The reset is this state change's last act: left for the world
+    // caller ([`CallFollowUp::ResetSlaves`]), which makes it right after
+    // this returns.
+    substrate
+        .call_follow_ups
+        .push(CallFollowUp::ResetSlaves { master });
+}
 
-    /// `0x006B0C80`: back to state 0 at now, with the live slaves reset. The
-    /// order that takes a Slave Miner off its hunt runs it: a MEGAMISSION
-    /// other than Attack (`0x004C73E1..0x004C73EA`), the IDLE event for a
-    /// Unit (`0x004C769C..0x004C76AC`) and FootClass::Mission_Hunt's new
-    /// destination (`0x004D553D..0x004D5547`, `hunt_march_on_player`).
-    pub(crate) fn reset_slave_manager(
-        &mut self,
-        master: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        if self.substrate.slave_manager(master).is_none() {
-            return;
-        }
-        let now = Self::now_frame(&self.session);
-        self.substrate
-            .set_manager_state(master, ManagerState::Ready, now);
-        self.reset_live_slaves(master, rules, frame_effects);
+/// `0x006B0C80`: back to state 0 at now, with the live slaves reset. The
+/// order that takes a Slave Miner off its hunt runs it: a MEGAMISSION
+/// other than Attack (`0x004C73E1..0x004C73EA`), the IDLE event for a
+/// Unit (`0x004C769C..0x004C76AC`) and FootClass::Mission_Hunt's new
+/// destination (`0x004D553D..0x004D5547`, `hunt_march_on_player`).
+pub(crate) fn reset_slave_manager(
+    substrate: &mut ObjectSubstrate,
+    session: &ScenarioSession,
+    master: u64,
+) {
+    if substrate.slave_manager(master).is_none() {
+        return;
     }
+    let now = Simulation::now_frame(session);
+    substrate.set_manager_state(master, ManagerState::Ready, now);
+    substrate
+        .call_follow_ups
+        .push(CallFollowUp::ResetSlaves { master });
+}
 
+impl Simulation {
     /// `SlaveManagerClass::HandleReturnedSlaves @ 0x006B0DB0`, the Enslaves
     /// prologue of `UnitClass::Mission_Harvest` (`0x0073E5E9..0x0073E612`):
     /// a Slave Miner sent to a field (its NavCom) drives to a cell there it
@@ -1525,7 +1527,8 @@ impl Simulation {
         if !self.should_recall_slaves(id, rules, registry)? {
             return Ok(None);
         }
-        self.begin_slave_hunt(id, rules, frame_effects);
+        begin_slave_hunt(&mut self.substrate, id);
+        self.apply_call_follow_ups(rules, frame_effects);
         Ok(Some(Self::mission_rate_epilogue_for(
             &mut self.scenario_rng,
             &self.substrate,
@@ -1747,15 +1750,16 @@ impl Simulation {
         );
         matches!(outcome, RevealOutcome::Revealed { .. })
     }
+}
 
-    /// The slave's Limbo (`vt+0xD4`, `InfantryClass::Limbo @ 0x0051DF10`).
-    fn limbo_slave(&mut self, slave: u64, rules: &RuleSet, frame_effects: &mut FrameEffects<'_>) {
-        let _ = self.techno_limbo_with_context(
-            slave,
-            UninitContext::new(rules).with_effects(frame_effects),
-        );
-    }
+/// The slave's Limbo (`vt+0xD4`, `InfantryClass::Limbo @ 0x0051DF10`).
+/// Left for the world caller ([`CallFollowUp::Limbo`]), which makes it
+/// right after this returns.
+fn limbo_slave(call_follow_ups: &mut CallFollowUps, slave: u64) {
+    call_follow_ups.push(CallFollowUp::Limbo { id: slave });
+}
 
+impl Simulation {
     /// `0x006AF650`: a new slave for the master's house, left in limbo with
     /// the master as its SlaveOwner, and the node back in state 0 with its
     /// timer at now for 0. A refused construction leaves the node lost; its
@@ -1797,7 +1801,8 @@ impl Simulation {
         let Some(slave) = slave else {
             return;
         };
-        self.limbo_slave(slave, rules, frame_effects);
+        limbo_slave(&mut self.substrate.call_follow_ups, slave);
+        self.apply_call_follow_ups(rules, frame_effects);
         if let Some(entity) = self.substrate.entities.get_mut(slave) {
             entity.seldom.slave.owner = Some(master);
         }
@@ -2293,37 +2298,32 @@ fn slave_dies_unfreed(
     call_follow_ups.damage(crate::sim::world::DamageNote::Object(event));
 }
 
-impl Simulation {
-    /// The hand-off (`0x006B0D10`, and `0x006B0D60`, the same body): an idle
-    /// manager (state 0) moves to 4 (frame MAX) and resets every slave that
-    /// is not lost to Guard, last first. `UnitClass::Deploy` runs it before
-    /// SetOwner (`0x00739956`); a refinery placed from production runs it
-    /// once its Unlimbo succeeds (`BuildingClass::ExitObject @ 0x004452FA`,
-    /// `HouseClass::Place_Production @ 0x004FB252`), so it waits out its
-    /// build-up in state 4 as a deployed one does.
-    pub(crate) fn slave_manager_hand_off(
-        &mut self,
-        master: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        if self
-            .substrate
-            .slave_manager(master)
-            .is_some_and(|manager| manager.state == ManagerState::Ready)
-        {
-            self.substrate
-                .set_manager_state(master, ManagerState::Deployed, i32::MAX);
-            self.reset_live_slaves(master, rules, frame_effects);
-        }
+/// The hand-off (`0x006B0D10`, and `0x006B0D60`, the same body): an idle
+/// manager (state 0) moves to 4 (frame MAX) and resets every slave that
+/// is not lost to Guard, last first. `UnitClass::Deploy` runs it before
+/// SetOwner (`0x00739956`); a refinery placed from production runs it
+/// once its Unlimbo succeeds (`BuildingClass::ExitObject @ 0x004452FA`,
+/// `HouseClass::Place_Production @ 0x004FB252`), so it waits out its
+/// build-up in state 4 as a deployed one does.
+pub(crate) fn slave_manager_hand_off(substrate: &mut ObjectSubstrate, master: u64) {
+    if substrate
+        .slave_manager(master)
+        .is_some_and(|manager| manager.state == ManagerState::Ready)
+    {
+        substrate.set_manager_state(master, ManagerState::Deployed, i32::MAX);
+        substrate
+            .call_follow_ups
+            .push(CallFollowUp::ResetSlaves { master });
     }
+}
 
+impl Simulation {
     /// SetOwner (`0x006AF580`): the manager moves from `from` to `to`. A
     /// manager `to` already holds (the one its constructor built) frees its
     /// slaves with no killer and no house, which UnInits them in limbo, and
     /// is deleted; every node's slave then names `to` as its SlaveOwner.
     /// `UnitClass::Deploy` first runs the hand-off
-    /// ([`Self::slave_manager_hand_off`]).
+    /// ([`slave_manager_hand_off`]).
     pub(crate) fn transfer_slave_manager(
         &mut self,
         from: u64,
@@ -2334,7 +2334,8 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) {
         if deploying {
-            self.slave_manager_hand_off(from, rules, frame_effects);
+            slave_manager_hand_off(&mut self.substrate, from);
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         let Some(manager) = self.substrate.take_slave_manager_record(from) else {
             return;

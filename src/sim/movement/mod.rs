@@ -195,9 +195,13 @@ pub(crate) use scatter::scatter_target_cell_from;
 pub(crate) use track_fresh::find_blocking_object;
 pub(crate) use track_fresh::scatter_cell_contacts;
 pub(crate) use track_host::force_track;
+pub(crate) use track_path::assign_null_destination;
+pub(crate) use track_path::set_unit_null_destination;
 pub(crate) use track_path::unit_setter_receiver;
 pub(crate) use tunnel_process::tunnel_cell_allows_burrowing;
 pub(crate) use tunnel_process::tunnel_move_to;
+#[cfg(test)]
+pub(crate) use walk_host::finish_walk_navigation;
 pub(crate) use walk_host::run_walk_boundary;
 pub(crate) use walk_path::infantry_stop_driver;
 pub(crate) use walk_path::walk_stop_moving;

@@ -77,6 +77,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::set_building_anim_slot;
+use crate::sim::combat::parasite::parasite_force_release;
 use crate::sim::components::NavTargetRef;
 use crate::sim::docking::bunker_link::can_auto_deploy_here;
 use crate::sim::entity_store::EntityStore;
@@ -348,12 +349,14 @@ impl Simulation {
                     building_id,
                     rules,
                 );
-                self.parasite_force_release(
+                parasite_force_release(
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    self.session.binary_frame(),
                     eater,
                     crate::sim::combat::parasite::FORCED_RELEASE_SUPPRESSION_FRAMES,
-                    rules,
-                    context.effects(),
                 );
+                self.apply_call_follow_ups(rules, context.effects());
             }
         }
         self.dispatch_object_tag_event(id, 48, Some(id), None, context.reborrow());

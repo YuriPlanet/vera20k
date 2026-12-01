@@ -69,6 +69,8 @@ use crate::sim::world::grant_house_self_heal;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::reveal_sight_to_current_house;
 pub(crate) use admission::HasEngineer;
+pub(crate) use admission::disable_returned_tech_building;
+pub(crate) use admission::enable_building_after_owner_change;
 pub(crate) use admission::update_building_absorb_anim;
 pub(crate) use admission::update_depot_raise_anim;
 pub(crate) use power::update_building_anim_power;

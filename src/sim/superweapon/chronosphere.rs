@@ -467,12 +467,14 @@ fn warp_object(
                     .is_some_and(|object| object.naval)
         })
     {
-        sim.parasite_force_release(
+        crate::sim::combat::parasite::parasite_force_release(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            sim.session.binary_frame(),
             eater,
             crate::sim::combat::parasite::CHRONO_WARP_SUPPRESSION_FRAMES,
-            rules,
-            frame_effects,
         );
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     let on_factory = category == EntityCategory::Unit
         && unit_in_contact_war_factory(
@@ -1112,12 +1114,14 @@ fn ares_chronoport(
             .get(eater)
             .is_some_and(|eater| eater.parasite.class().is_some())
     {
-        sim.parasite_force_release(
+        crate::sim::combat::parasite::parasite_force_release(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            sim.session.binary_frame(),
             eater,
             crate::sim::combat::parasite::CHRONO_WARP_SUPPRESSION_FRAMES,
-            rules,
-            frame_effects,
         );
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     if let Some(bunker) = sim
         .substrate

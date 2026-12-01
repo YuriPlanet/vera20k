@@ -5,6 +5,7 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::building_art::power::building_anim_power_flags;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
@@ -18,6 +19,8 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUp;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -109,35 +112,46 @@ impl Simulation {
             self.set_building_stuff_enabled(id, false, rules);
         }
     }
+}
 
-    /// Ares 3.0 `10024150` after a structure's return to its first owner: a
-    /// `NeedsEngineer=` one loses HasEngineer and is disabled again
-    /// (`DisableStuff @ 0x00452480`), as an unengineered tech building is.
-    pub(crate) fn disable_returned_tech_building(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return;
-        };
-        entity.building.building_has_engineer.set = false;
-        self.set_building_stuff_enabled(id, false, rules);
+/// Ares 3.0 `10024150` after a structure's return to its first owner: a
+/// `NeedsEngineer=` one loses HasEngineer and is disabled again
+/// (`DisableStuff @ 0x00452480`), as an unengineered tech building is.
+pub(crate) fn disable_returned_tech_building(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    id: u64,
+) {
+    let Some(entity) = entities.get_mut(id) else {
+        return;
+    };
+    entity.building.building_has_engineer.set = false;
+    // Left for the world caller ([`CallFollowUp::BuildingStuff`]), which
+    // makes it right after this returns.
+    call_follow_ups.push(CallFollowUp::BuildingStuff { id, enabled: false });
+}
+
+/// Every changed-owner Building path writes HasEngineer (4484AF), including
+/// non-engineer transfers. Same-owner calls return before this entry.
+pub(crate) fn enable_building_after_owner_change(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get_mut(id) else {
+        return;
+    };
+    if entity.category() != crate::map::entities::EntityCategory::Structure {
+        return;
     }
-
-    /// Every changed-owner Building path writes HasEngineer (4484AF), including
-    /// non-engineer transfers. Same-owner calls return before this entry.
-    pub(crate) fn enable_building_after_owner_change(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return;
-        };
-        if entity.category() != crate::map::entities::EntityCategory::Structure {
-            return;
-        }
-        entity.building.building_has_engineer.set = true;
-        if self
-            .interner
-            .object_type(entity.type_ref(), rules)
-            .is_some_and(|o| o.needs_engineer)
-        {
-            self.set_building_stuff_enabled(id, true, rules);
-        }
+    entity.building.building_has_engineer.set = true;
+    if interner
+        .object_type(entity.type_ref(), rules)
+        .is_some_and(|o| o.needs_engineer)
+    {
+        call_follow_ups.push(CallFollowUp::BuildingStuff { id, enabled: true });
     }
 }
 

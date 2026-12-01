@@ -759,11 +759,7 @@ fn execute_step(
             );
         }
         "unit_stop" => {
-            let _ = sim.set_unit_null_destination(
-                actor,
-                rules,
-                &mut crate::sim::world::FrameEffects::default(),
-            );
+            let _ = sim.set_unit_null_destination(actor, rules);
         }
         "scenario_load_seed0" => {
             // Scenario Load689470 -> PostRead683560 reseeds Scenario+218.

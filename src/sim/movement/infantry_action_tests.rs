@@ -666,7 +666,6 @@ fn retail_teleport_default_action_matches_the_native_sequencer() {
                     &rules,
                     false,
                     None,
-                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .unwrap()
             );

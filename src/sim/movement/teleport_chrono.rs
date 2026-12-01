@@ -98,6 +98,8 @@ use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::movement::teleport_movement::teleport_warp_out;
 use crate::sim::movement::teleport_movement::{ChronoWarp, WarpSound};
 use crate::sim::movement::track_host::force_track;
+use crate::sim::movement::track_path::assign_null_destination;
+use crate::sim::movement::walk_head::foot_force_immediate_destination;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
@@ -112,6 +114,7 @@ use crate::sim::vision::FogState;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::DamageNote;
 use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::begin_living_ship_sinking;
 use crate::sim::world::cell_objects;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::mover_can_enter;
@@ -203,7 +206,36 @@ impl Simulation {
                 effects,
             )
             .map_err(|error| error.to_string())?;
-            self.foot_force_immediate_destination(id, Some(coord), rules, registry, effects)?;
+            let forced = foot_force_immediate_destination(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.trigger_runtime,
+                id,
+                Some(coord),
+                rules,
+                registry,
+            );
+            self.apply_call_follow_ups(rules, effects);
+            forced?;
         }
         let terrain = self
             .resolved_terrain
@@ -552,7 +584,34 @@ impl Simulation {
                     entity.seldom.drop_credit.forget();
                     entity.set_archive_target(None);
                 }
-                self.assign_null_destination(id, rules, &mut ctx.effects);
+                assign_null_destination(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.ares_tunnels,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, &mut ctx.effects);
                 let delay = self
                     .substrate
                     .entities
@@ -595,7 +654,34 @@ impl Simulation {
                 if let Some(entity) = self.substrate.entities.get_mut(id) {
                     entity.set_archive_target(None);
                 }
-                self.assign_null_destination(id, rules, &mut ctx.effects);
+                assign_null_destination(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.ares_tunnels,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, &mut ctx.effects);
                 if let Some(runtime) = self
                     .substrate
                     .entities
@@ -1368,12 +1454,18 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        self.begin_living_ship_sinking(
+        begin_living_ship_sinking(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &mut self.interner,
+            &self.session,
+            &mut self.sound_events,
+            &self.houses,
             id,
             crate::sim::world::LivingSinkTrigger::PostWarpValidation,
             rules,
-            effects,
         );
+        self.apply_call_follow_ups(rules, effects);
         let Some((killer, house)) = self.substrate.entities.get(id).map(|entity| {
             (
                 entity.seldom.drop_credit.manipulated_by(),

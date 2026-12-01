@@ -12,15 +12,19 @@ use super::infantry_entry::InfantryEntryArgs;
 use super::track_process::TrackFamily;
 use super::{MovementTickStats, PerCellReason, walk_head};
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::map::tube_facts::{TubeFact, TubeId};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_kernel;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::{DriveCoord, NavTargetRef, Position};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::ScatterFlags;
 use crate::sim::movement::foot_mark::foot_mark_put;
@@ -28,6 +32,7 @@ use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::ground_pose;
 use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::movement::walk_head::foot_force_immediate_destination;
 use crate::sim::movement::walk_path::walk_stop_moving;
 use crate::sim::occupancy::OccupancyGrid;
 #[cfg(all(test, tests_sim_movement))]
@@ -35,9 +40,17 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::foot_can_enter;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::update_techno_discovery_from_shroud;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation};
@@ -222,95 +235,118 @@ impl GameEntity {
     }
 }
 
-impl Simulation {
-    /// Walk's fresh-head tube check (`0x0075B302..0x0075B599`), ahead of the
-    /// admission the Process resumes at `0x0075B59C`
-    /// ([`Simulation::run_walk_admission_request`]). A path head word of 8
-    /// (direction 8):
-    /// - at a live tube, enters it ([`enter_walk_or_hover_tube`]);
-    /// - at no tube (`0x0075B34A`, `0x0075B356`), clears the head word and
-    ///   the Walk head (`0x0075B554..0x0075B57A`), then calls Walk's
-    ///   Stop_Moving (ILocomotion `+0x48`, `0x0075B57D`) and the class
-    ///   setter's null destination (vt+0x480(NULL, 1), `0x0075B58C`).
-    ///
-    /// Answers whether the word was a tube word; either arm ends the Process.
-    pub(crate) fn walk_tube_head(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, String> {
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("retired Walk tube owner")?;
-        if self.resolved_terrain.is_none()
-            || actor
-                .navigation
-                .path_replay()
-                .remaining_directions()
-                .first()
-                != Some(&crate::util::direction::TUBE_STEP_DIRECTION)
-        {
-            return Ok(false);
-        }
-        match enter_walk_or_hover_tube(
-            self.playfield_bounds(),
-            &mut self.substrate,
-            &self.interner,
-            &mut self.lifecycle_test_events,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
-            id,
-            rules,
-            registry,
-        )? {
-            TubeEntry::Entered => return Ok(true),
-            TubeEntry::Empty => return Ok(false),
-            TubeEntry::Missing => {}
-        }
-        if let Some(actor) = self.substrate.entities.get_mut(id) {
-            actor.navigation.path_replay_mut().clear_live_head();
-            if let Some(locomotor) = actor.locomotor.as_mut() {
-                locomotor.set_step_head(None);
-            }
-        }
-        let answer = walk_stop_moving(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &self.team_script_vm,
-            &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.trigger_runtime,
-            id,
-            rules,
-        );
-        self.apply_call_follow_ups(rules, effects);
-        answer?;
-        self.assign_null_destination(id, rules, effects);
-        Ok(true)
+/// Walk's fresh-head tube check (`0x0075B302..0x0075B599`), ahead of the
+/// admission the Process resumes at `0x0075B59C`
+/// ([`Simulation::run_walk_admission_request`]). A path head word of 8
+/// (direction 8):
+/// - at a live tube, enters it ([`enter_walk_or_hover_tube`]);
+/// - at no tube (`0x0075B34A`, `0x0075B356`), clears the head word and
+///   the Walk head (`0x0075B554..0x0075B57A`), then calls Walk's
+///   Stop_Moving (ILocomotion `+0x48`, `0x0075B57D`) and the class
+///   setter's null destination (vt+0x480(NULL, 1), `0x0075B58C`). Both are
+///   left for the world caller: the stop's notes, then the setter
+///   ([`crate::sim::world::CallFollowUp::NullDestination`]), which it
+///   applies right after this returns, in that order.
+///
+/// Answers whether the word was a tube word; either arm ends the Process.
+pub(crate) fn walk_tube_head(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Result<bool, String> {
+    let actor = substrate
+        .entities
+        .get(id)
+        .ok_or("retired Walk tube owner")?;
+    if resolved_terrain.as_ref().is_none()
+        || actor
+            .navigation
+            .path_replay()
+            .remaining_directions()
+            .first()
+            != Some(&crate::util::direction::TUBE_STEP_DIRECTION)
+    {
+        return Ok(false);
     }
+    match enter_walk_or_hover_tube(
+        playfield_bounds,
+        &mut *substrate,
+        &*interner,
+        &mut *lifecycle_test_events,
+        &mut *zone_grid_slot,
+        &mut *path_grid_slot,
+        structure_navigation_cells,
+        &mut *resolved_terrain,
+        &mut *overlay_grid,
+        id,
+        rules,
+        registry,
+    )? {
+        TubeEntry::Entered => return Ok(true),
+        TubeEntry::Empty => return Ok(false),
+        TubeEntry::Missing => {}
+    }
+    if let Some(actor) = substrate.entities.get_mut(id) {
+        actor.navigation.path_replay_mut().clear_live_head();
+        if let Some(locomotor) = actor.locomotor.as_mut() {
+            locomotor.set_step_head(None);
+        }
+    }
+    let answer = walk_stop_moving(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        &mut *substrate,
+        &mut *interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        &mut *rng,
+        fog,
+        alliances,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        teams,
+        houses,
+        zone_grid_slot.as_ref(),
+        &*path_grid_slot,
+        &*resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid.as_ref(),
+        ares_firestorm,
+        triggers,
+        id,
+        rules,
+    );
+    answer?;
+    //0x0075B58C: the class setter, left behind the stop's own notes (a Wasm
+    //DeployAllowed deploy), so its refusal gate (0x0051AA49) reads Doing
+    //after the deploy, as in gamemd.
+    substrate.call_follow_ups.null_destination(id);
+    Ok(true)
 }
 
 /// Walk's tube entry (`0x0075B35C..0x0075B54E`): Mark(UP)
@@ -1005,7 +1041,36 @@ impl Simulation {
             let on_bridge = actor.on_bridge();
             actor.position.store_cell_level(level, on_bridge);
         }
-        self.foot_force_immediate_destination(id, None, rules, registry, effects)?;
+        let forced = foot_force_immediate_destination(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            id,
+            None,
+            rules,
+            registry,
+        );
+        self.apply_call_follow_ups(rules, effects);
+        forced?;
         if let Some(locomotor) = self
             .substrate
             .entities

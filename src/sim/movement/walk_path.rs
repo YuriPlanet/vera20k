@@ -26,6 +26,7 @@ use crate::sim::movement::foot_path::foot_can_reach_navigation_cell;
 use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::infantry_action::apply_infantry_do_action;
 use crate::sim::movement::navcom::locomotor_stop_moving;
+use crate::sim::movement::track_path::assign_null_destination;
 use crate::sim::movement::walk_admission::walk_short_path_receiver;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
@@ -468,7 +469,34 @@ impl Simulation {
             destination,
             rules,
         )? {
-            self.assign_null_destination(id, rules, frame_effects);
+            assign_null_destination(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.ares_tunnels,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
         } else {
             //75AFEE..75B083: +4F4 precedes a fresh read of physical+48 and
             //the live destination. CloseEnough is independent from code6's
@@ -492,7 +520,34 @@ impl Simulation {
                 current.z.wrapping_sub(destination.z),
             ) < rules.general.close_enough;
             if close && actor.seldom.tether.partner().is_none() {
-                self.assign_null_destination(id, rules, frame_effects);
+                assign_null_destination(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.ares_tunnels,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
             } else if actor.navigation.path_runtime().retries_left() != 0 {
                 //The test is before the decrement: 1->0 does not run the
                 //exhaustion tail until a later failed Process invocation.
@@ -505,6 +560,7 @@ impl Simulation {
                     .decrement_retries_left();
             } else {
                 self.finish_exhausted_walk_retry(id, rules, frame_effects)?;
+                self.apply_call_follow_ups(rules, frame_effects);
             }
         }
         let actor = self
@@ -594,7 +650,34 @@ impl Simulation {
                 rules,
             )?
         {
-            self.assign_null_destination(id, rules, frame_effects);
+            assign_null_destination(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.ares_tunnels,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         //75B18A asks a nonnull target's+4C even when3D5 will then be false.
         let target = self

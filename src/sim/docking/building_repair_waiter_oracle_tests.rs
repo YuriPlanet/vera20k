@@ -9,6 +9,7 @@ use super::*;
 use crate::sim::docking::building_dock::try_pending_entry;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
+use crate::sim::movement::set_unit_null_destination;
 use crate::sim::world::object_entry::foot_can_enter;
 
 fn waiter_corpus() -> &'static Value {
@@ -204,10 +205,32 @@ fn native_marked_foundation_entry_parking_and_retry_match_shared_owners() {
                     );
                 }
                 "null_destination_on_foundation" => {
-                    scene.sim.set_unit_null_destination(
+                    set_unit_null_destination(
+                        scene.sim.playfield_bounds(),
+                        scene.sim.playfield_size_height(),
+                        scene.sim.object_placement_scope_depth(),
+                        &mut scene.sim.substrate,
+                        &mut scene.sim.interner,
+                        &scene.sim.terrain_objects,
+                        &scene.sim.session,
+                        &scene.sim.debug_tools,
+                        &mut scene.sim.scenario_rng,
+                        &scene.sim.fog,
+                        &scene.sim.house_alliances,
+                        &mut scene.sim.lifecycle_test_events,
+                        &mut scene.sim.sound_events,
+                        &scene.sim.team_script_vm,
+                        &scene.sim.houses,
+                        scene.sim.zone_grid.as_ref(),
+                        &scene.sim.path_grid,
+                        &scene.sim.resolved_terrain,
+                        &scene.sim.shared_cell_dummy,
+                        scene.sim.overlay_grid.as_ref(),
+                        &scene.sim.ares_firestorm,
+                        &scene.sim.ares_tunnels,
+                        &scene.sim.trigger_runtime,
                         scene.tank,
                         &scene.rules,
-                        &mut crate::sim::world::FrameEffects::default(),
                     );
                 }
                 other => panic!("unrepresented original waiter control {other}"),

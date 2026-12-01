@@ -79,6 +79,7 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::mega_mission::mega_mission;
+use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::force_track;
 use crate::sim::movement::{ground_pose, target_cell_coord};
 use crate::sim::occupancy::OccupancyGrid;
@@ -91,6 +92,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
 use crate::sim::vision::FogState;
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::house_is_human_player;
@@ -541,7 +543,34 @@ impl Simulation {
             }
             // Wasm module `TargetChanged` (`ext_modules::control`).
             self.raise_module_target_changed(rules, effects, owner, before);
-            self.assign_null_destination(owner, rules, effects);
+            assign_null_destination(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.ares_tunnels,
+                &self.trigger_runtime,
+                owner,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
         crate::sim::world::enter_idle_mode(
             self,
@@ -1669,30 +1698,35 @@ impl Simulation {
             state.suppress(frame, raw_damage.wrapping_mul(2).wrapping_sub(threshold));
         }
         if raw_damage < 0 {
-            self.parasite_force_release(eater, FORCED_RELEASE_SUPPRESSION_FRAMES, rules, effects);
+            parasite_force_release(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                self.session.binary_frame(),
+                eater,
+                FORCED_RELEASE_SUPPRESSION_FRAMES,
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
     }
+}
 
-    /// The forced-release idiom of the repair, heal, Iron Curtain and grinder
-    /// sites: arm the suppression timer, then ExitUnit.
-    pub(crate) fn parasite_force_release(
-        &mut self,
-        eater: u64,
-        suppression: i32,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let frame = self.session.binary_frame();
-        if let Some(state) = self
-            .substrate
-            .entities
-            .get_mut(eater)
-            .and_then(|e| e.parasite.class_mut())
-        {
-            state.suppress(frame, suppression);
-        }
-        self.parasite_exit_unit(eater, rules, effects);
+/// The forced-release idiom of the repair, heal, Iron Curtain and grinder
+/// sites: arm the suppression timer, then ExitUnit.
+pub(crate) fn parasite_force_release(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    binary_frame: u32,
+    eater: u64,
+    suppression: i32,
+) {
+    let frame = binary_frame;
+    if let Some(state) = entities.get_mut(eater).and_then(|e| e.parasite.class_mut()) {
+        state.suppress(frame, suppression);
     }
+    // ExitUnit is this release's last act: left for the world caller
+    // ([`CallFollowUp::ParasiteExit`]), which makes it right after this
+    // returns.
+    call_follow_ups.push(CallFollowUp::ParasiteExit { owner: eater });
 }
 
 impl crate::sim::world::ObjectSubstrate {

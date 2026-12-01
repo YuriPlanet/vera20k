@@ -56,7 +56,12 @@ fn fixture(relative_z: i32) -> (Simulation, RuleSet, u64) {
         crate::sim::world::UninitContext::new(&rules),
     );
     Simulation::close_kill_record(&mut sim.substrate, id);
-    sim.begin_ship_sinking(id, &rules, &mut crate::sim::world::FrameEffects::default());
+    begin_ship_sinking(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        id,
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
     (sim, rules, id)
 }
 

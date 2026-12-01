@@ -801,7 +801,7 @@ impl Simulation {
     /// same frame. Buildings archive/set only TarCom; Foot-derived objects
     /// archive NavCom first and then take the class setter's NULL destination
     /// (Foot::Override_Mission `0x004D8F6D`), which for a Drive/Ship Unit is
-    /// Unit `0x00741970` ([`Self::assign_null_destination`]).
+    /// Unit `0x00741970` ([`assign_null_destination`](crate::sim::movement::track_path::assign_null_destination)).
     pub(crate) fn override_mission_on_damage_response(
         &mut self,
         receiver: u64,

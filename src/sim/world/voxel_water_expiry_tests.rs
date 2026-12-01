@@ -13,6 +13,7 @@ use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::rng::SimRng;
 use crate::sim::runtime::{SimResources, SimRuntime};
 use crate::sim::world::display_layers::DisplayLayer;
+use crate::sim::world::sim_combat_commit::receive_own_health_c4;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_rule_animation_lists;
 use crate::sim::world::sim_construction::resolve_type_handles;
@@ -178,12 +179,14 @@ fn retail_tsunami_harv_tire_water_expiry_constructs_wake_then_first_splash() {
     // The real receiver and constructors consume every subsequent draw; no
     // duration, velocity, location or bounce outcome is overwritten.
     *sim.scenario_rng = SimRng::new(2);
-    sim.receive_own_health_c4(
+    receive_own_health_c4(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &mut sim.interner,
         miner,
         rules,
-        Some(resources.rules.overlay_registry()),
-        &mut FrameEffects::default(),
     );
+    sim.apply_call_follow_ups_for_test(rules);
     let pieces = sim.voxel_anims().ids();
     assert_eq!(
         pieces.len(),

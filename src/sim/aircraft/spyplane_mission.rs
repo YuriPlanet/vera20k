@@ -36,10 +36,13 @@ use crate::sim::mission::MissionType;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::power_system::PowerStates;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::vision::RevealViewers;
+use crate::sim::world::CallFollowUp;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::DiscoveryFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
@@ -133,7 +136,16 @@ pub(super) fn approach(
         if let Some(entity) = sim.substrate.entities.get_mut(id) {
             entity.mission_leaf.set_aircraft_action_latch(true);
         }
-        head_for_opposite_edge(sim, id, rules, frame_effects);
+        head_for_opposite_edge(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &mut sim.scenario_rng,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            id,
+        );
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     frames
 }
@@ -189,7 +201,16 @@ pub(super) fn overfly(
         );
     }
     if super::nav_com_absent(&sim.substrate.entities, id) {
-        head_for_opposite_edge(sim, id, rules, frame_effects);
+        head_for_opposite_edge(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &mut sim.scenario_rng,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            id,
+        );
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     OVERFLY_FRAMES
 }
@@ -216,25 +237,25 @@ fn weapon(
 /// empty cell (`0x00889E68`, both words zero), the destination
 /// (`MapClass::operator[] @ 0x005657A0`, vt+0x480(cell, 1)).
 fn head_for_opposite_edge(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    rng: &mut SimRng,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
-    rules: &RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
 ) {
-    let edge = Edge::opposite_edge(aircraft_house_waypoint_edge(
-        &sim.substrate.entities,
-        &sim.houses,
-        id,
-    ));
-    if let Some((rx, ry)) = aircraft_edge_cell(
-        sim.playfield_bounds(),
-        &mut sim.scenario_rng,
-        sim.resolved_terrain.as_ref(),
-        edge,
-    )
-    .filter(|&cell| cell != (0, 0))
+    let edge = Edge::opposite_edge(aircraft_house_waypoint_edge(entities, houses, id));
+    if let Some((rx, ry)) = aircraft_edge_cell(playfield_bounds, &mut *rng, terrain, edge)
+        .filter(|&cell| cell != (0, 0))
     {
-        sim.assign_aircraft_destination(id, Some(NavTargetRef::cell(rx, ry)), rules, frame_effects);
+        // The setter is this turn's last act: left for the world caller
+        // ([`CallFollowUp::AircraftDestination`]), which makes it right after
+        // this returns.
+        call_follow_ups.push(CallFollowUp::AircraftDestination {
+            id,
+            target: Some(NavTargetRef::cell(rx, ry)),
+        });
     }
 }
 

@@ -196,7 +196,7 @@ pub(super) fn classify_projectile_type(
 /// launch, `BulletClass::Fire @ 0x00468670` (vt+0x1F0), places it, whoever
 /// fires it: FireAt, a silo's nuclear missile (`0x0044CAED`), the warhead
 /// `NukeMaker=` drops (`0x0046B408`).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FiredBullet {
     /// The AbstractClass identity the constructor took.
     pub(super) native_unique_id: i32,
