@@ -35,6 +35,7 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::production::ProductionState;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::slave_manager::slave_manager_hand_off;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -821,7 +822,7 @@ pub(crate) fn place_production_with_overlays<'k>(
     };
     // House4FB240..4FB252 tests RTTI, not the alive byte: the common
     // successful tail includes a temporary consumed by an upgrade or wall.
-    sim.slave_manager_hand_off(new_sid);
+    slave_manager_hand_off(&mut sim.substrate, new_sid);
     sim.apply_call_follow_ups(rules, effects);
     // Ares HouseClass_UnitFromFactory_Firewall (10014D50, hook 0x4FB257):
     // a firestorm wall section fills the gaps to the sections it links to.

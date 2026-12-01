@@ -39,6 +39,7 @@ use crate::sim::world::cell_content::cell_has_bridge_head;
 use crate::sim::world::cell_content::cell_objects;
 use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::sim::world::sim_navigation_rebuild::{NavigationRequests, publish_recalculated_cells};
+use crate::sim::world::sinking::begin_ice_sinking;
 
 /// A cracked cell waiting to freeze over: an entry of Firestorm 2.0
 /// MapClass+0x14C, appended by Crack_Ice (0x52073d..0x52079a).
@@ -574,7 +575,11 @@ impl Simulation {
                     continue;
                 }
                 _ => {
-                    self.begin_ice_sinking(id);
+                    begin_ice_sinking(
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        id,
+                    );
                     self.apply_call_follow_ups(rules, context.effects());
                 }
             }
@@ -857,7 +862,11 @@ impl Simulation {
             return;
         };
         if broke {
-            self.begin_ice_sinking(id);
+            begin_ice_sinking(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                id,
+            );
             self.apply_call_follow_ups(rules, effects);
             recalc_ice(&mut self.resolved_terrain, &mut run);
         }

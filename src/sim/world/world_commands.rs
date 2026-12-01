@@ -46,6 +46,7 @@ use crate::sim::movement::assign_null_destination;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::production;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::slave_manager::reset_slave_manager;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::ObjectSubstrate;
@@ -993,7 +994,7 @@ impl Simulation {
                         *entity_id,
                         rules,
                     );
-                    self.reset_slave_manager(*entity_id);
+                    reset_slave_manager(&mut self.substrate, &self.session, *entity_id);
                     self.apply_call_follow_ups(rules, frame_effects);
                 }
                 Ok(())

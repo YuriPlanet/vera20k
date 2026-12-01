@@ -11,6 +11,7 @@ use vera20k_wasm_ext::triggers::EVENT_FIRE;
 use super::ModuleSource;
 use super::projectiles::{MAX_STEP, tests_support};
 use crate::headless_scenario::HeadlessScenario;
+use crate::sim::world::trigger_chemical_strike;
 
 /// Handler keys: answer an empty plan; double the native plan entry; a
 /// `ProjectileStep` setting velocity (0, 0, 64) and `Data0` 0x1234; a
@@ -232,11 +233,18 @@ fn chem_missile(scene: &mut HeadlessScenario) -> Option<(u64, u32)> {
     let waypoint = (0..100).find(|&w| scene.sim().session.waypoint_cell(w).is_some())?;
     let before: Vec<u64> = scene.sim().projectiles.iter().map(|(id, _)| *id).collect();
     let runtime = &mut scene.runtime;
-    assert!(
-        runtime
-            .simulation
-            .trigger_chemical_strike(&runtime.resources.rules, waypoint)
-    );
+    assert!(trigger_chemical_strike(
+        runtime.simulation.playfield_bounds(),
+        &mut runtime.simulation.substrate,
+        &mut runtime.simulation.interner,
+        &runtime.simulation.terrain_objects,
+        &runtime.simulation.session,
+        &mut runtime.simulation.native_unique_ids,
+        runtime.simulation.resolved_terrain.as_ref(),
+        &runtime.simulation.shared_cell_dummy,
+        &runtime.resources.rules,
+        waypoint
+    ));
     runtime
         .simulation
         .apply_call_follow_ups_for_test(&runtime.resources.rules);

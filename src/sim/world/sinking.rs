@@ -15,10 +15,14 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::components::AnimClassSpawnDescriptor;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::ground_pose::{ground_surface_z_at, position_world_coord};
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::CallFollowUp;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
@@ -78,77 +82,92 @@ impl Simulation {
     /// existing postlude, after this call. Object's exact-zero callback has
     /// already consumed the kill before Destroy and Techno death effects.
     pub fn begin_ship_sinking(&mut self, id: u64) {
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return;
-        };
-        entity.health.set(1);
-        entity.lifecycle.restore_alive();
-        entity.sinking.active = true;
-        // The Stun is this start's last act: left for the world caller
-        // ([`CallFollowUp::Stun`]), which makes it right after this returns.
-        self.substrate
-            .call_follow_ups
-            .push(CallFollowUp::Stun { id });
+        begin_ship_sinking(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            id,
+        )
     }
+}
 
-    /// PostWarpValidation (`0x00718968..0x00718977`, `0x00718ABF..0x00718ACE`)
-    /// and Squid culling (`0x00629C69..0x00629C80`) set +3CD and Stun
-    /// (vt+0x3A0) on a living object, which no receiver unmarked. Unit/Aircraft AI lowers it through
-    /// SetLocation's marked arm until its terminal RecordKill/UnInit.
-    pub(crate) fn begin_living_ship_sinking(
-        &mut self,
-        id: u64,
-        trigger: LivingSinkTrigger,
-        rules: &RuleSet,
-    ) {
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return;
-        };
-        entity.sinking.active = true;
-        // Squid629C69..629C80 announces after +3CD and before Stun.
-        // Warp718968/718ABF has no announcement. Neither rewrites health,
-        // Alive, marking or loss accounting as the fatal receiver does.
-        if matches!(trigger, LivingSinkTrigger::ParasiteCull) {
-            let announcement = self.substrate.entities.get(id).and_then(|entity| {
-                crate::sim::combat::death_announcement_event(
-                    self.object_type(entity.type_ref(), rules)?,
-                    entity.type_ref(),
-                    entity.category(),
-                    entity.position.rx(),
-                    entity.position.ry(),
-                    entity.owner(),
-                    rules.ares_form(),
-                )
-            });
-            if let Some(event) = announcement {
-                dispatch_unit_lost_events(
-                    &mut self.interner,
-                    &self.session,
-                    &mut self.sound_events,
-                    &self.houses,
-                    &[event],
-                );
-            }
+/// Unit737E43..737E58: restore Health/Alive, raise +3CD, then a second
+/// Stun. Keep cell marking and passenger/crew work at the receiver's
+/// existing postlude, after this call. Object's exact-zero callback has
+/// already consumed the kill before Destroy and Techno death effects.
+pub fn begin_ship_sinking(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    id: u64,
+) {
+    let Some(entity) = entities.get_mut(id) else {
+        return;
+    };
+    entity.health.set(1);
+    entity.lifecycle.restore_alive();
+    entity.sinking.active = true;
+    // The Stun is this start's last act: left for the world caller
+    // ([`CallFollowUp::Stun`]), which makes it right after this returns.
+    call_follow_ups.push(CallFollowUp::Stun { id });
+}
+
+/// PostWarpValidation (`0x00718968..0x00718977`, `0x00718ABF..0x00718ACE`)
+/// and Squid culling (`0x00629C69..0x00629C80`) set +3CD and Stun
+/// (vt+0x3A0) on a living object, which no receiver unmarked. Unit/Aircraft AI lowers it through
+/// SetLocation's marked arm until its terminal RecordKill/UnInit.
+pub(crate) fn begin_living_ship_sinking(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    session: &ScenarioSession,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    id: u64,
+    trigger: LivingSinkTrigger,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get_mut(id) else {
+        return;
+    };
+    entity.sinking.active = true;
+    // Squid629C69..629C80 announces after +3CD and before Stun.
+    // Warp718968/718ABF has no announcement. Neither rewrites health,
+    // Alive, marking or loss accounting as the fatal receiver does.
+    if matches!(trigger, LivingSinkTrigger::ParasiteCull) {
+        let announcement = entities.get(id).and_then(|entity| {
+            crate::sim::combat::death_announcement_event(
+                interner.object_type(entity.type_ref(), rules)?,
+                entity.type_ref(),
+                entity.category(),
+                entity.position.rx(),
+                entity.position.ry(),
+                entity.owner(),
+                rules.ares_form(),
+            )
+        });
+        if let Some(event) = announcement {
+            dispatch_unit_lost_events(&mut *interner, session, &mut *sounds, houses, &[event]);
         }
-        self.substrate
-            .call_follow_ups
-            .push(CallFollowUp::Stun { id });
     }
+    call_follow_ups.push(CallFollowUp::Stun { id });
+}
 
-    /// A unit sinking through broken ice (docs/ts-ice.md): Firestorm 2.0
-    /// sets Unit+0x1F4 and calls Stun (vt+0x2E4) from Break_Ice
-    /// (0x520c06..0x520c0c) and from Per_Cell_Process (0x651963..0x65196a).
-    pub(crate) fn begin_ice_sinking(&mut self, id: u64) {
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return;
-        };
-        entity.sinking.active = true;
-        entity.sinking.ice = true;
-        self.substrate
-            .call_follow_ups
-            .push(CallFollowUp::Stun { id });
-    }
+/// A unit sinking through broken ice (docs/ts-ice.md): Firestorm 2.0
+/// sets Unit+0x1F4 and calls Stun (vt+0x2E4) from Break_Ice
+/// (0x520c06..0x520c0c) and from Per_Cell_Process (0x651963..0x65196a).
+pub(crate) fn begin_ice_sinking(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    id: u64,
+) {
+    let Some(entity) = entities.get_mut(id) else {
+        return;
+    };
+    entity.sinking.active = true;
+    entity.sinking.ice = true;
+    call_follow_ups.push(CallFollowUp::Stun { id });
+}
 
+impl Simulation {
     /// Foot4DABC7..4DACD7: voice first (no local-player gate), then the type
     /// SinkingSound or Rules+208 on Foot's existing sound handle. The falling
     /// edge releases that handle only when MoveSoundActive+53C is clear.

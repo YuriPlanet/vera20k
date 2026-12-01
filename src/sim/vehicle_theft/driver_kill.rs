@@ -753,7 +753,15 @@ mod tests {
             host,
             &rules
         ));
-        sim.update_ares_operator_operability(host, &rules);
+        crate::sim::powered_unit::update_ares_operator_operability(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            host,
+            &rules,
+        );
         sim.apply_call_follow_ups(&rules, &mut Default::default());
         assert!(sim.entities().get(host).unwrap().deactivated.is_offline());
         // A subsequent order cannot reactivate a driverless hull.
@@ -840,7 +848,15 @@ mod tests {
                 &mut Default::default(),
             ));
         }
-        sim.update_ares_operator_operability(host, &rules);
+        crate::sim::powered_unit::update_ares_operator_operability(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            host,
+            &rules,
+        );
         sim.apply_call_follow_ups(&rules, &mut Default::default());
         assert!(!sim.entities().get(host).unwrap().deactivated.is_offline());
 

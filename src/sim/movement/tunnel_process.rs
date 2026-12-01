@@ -80,6 +80,7 @@ use crate::sim::world::deselect_over_player_shroud;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::map_size_diamond;
 use crate::sim::world::mover_can_enter;
+use crate::sim::world::receive_own_health_c4;
 use crate::sim::world::reveal_uncached_object_sight;
 use crate::sim::world::world_orders::house_is_human_player;
 
@@ -1100,7 +1101,13 @@ impl Simulation {
                 )
             });
             let Some((x, y)) = found else {
-                self.receive_own_health_c4(id, rules);
+                receive_own_health_c4(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &mut self.interner,
+                    id,
+                    rules,
+                );
                 self.apply_call_follow_ups(rules, effects);
                 return;
             };

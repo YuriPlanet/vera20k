@@ -1698,7 +1698,13 @@ impl Simulation {
             state.suppress(frame, raw_damage.wrapping_mul(2).wrapping_sub(threshold));
         }
         if raw_damage < 0 {
-            self.parasite_force_release(eater, FORCED_RELEASE_SUPPRESSION_FRAMES);
+            parasite_force_release(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                self.session.binary_frame(),
+                eater,
+                FORCED_RELEASE_SUPPRESSION_FRAMES,
+            );
             self.apply_call_follow_ups(rules, effects);
         }
     }
@@ -1706,22 +1712,33 @@ impl Simulation {
     /// The forced-release idiom of the repair, heal, Iron Curtain and grinder
     /// sites: arm the suppression timer, then ExitUnit.
     pub(crate) fn parasite_force_release(&mut self, eater: u64, suppression: i32) {
-        let frame = self.session.binary_frame();
-        if let Some(state) = self
-            .substrate
-            .entities
-            .get_mut(eater)
-            .and_then(|e| e.parasite.class_mut())
-        {
-            state.suppress(frame, suppression);
-        }
-        // ExitUnit is this release's last act: left for the world caller
-        // ([`CallFollowUp::ParasiteExit`]), which makes it right after this
-        // returns.
-        self.substrate
-            .call_follow_ups
-            .push(CallFollowUp::ParasiteExit { owner: eater });
+        parasite_force_release(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            self.session.binary_frame(),
+            eater,
+            suppression,
+        )
     }
+}
+
+/// The forced-release idiom of the repair, heal, Iron Curtain and grinder
+/// sites: arm the suppression timer, then ExitUnit.
+pub(crate) fn parasite_force_release(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    binary_frame: u32,
+    eater: u64,
+    suppression: i32,
+) {
+    let frame = binary_frame;
+    if let Some(state) = entities.get_mut(eater).and_then(|e| e.parasite.class_mut()) {
+        state.suppress(frame, suppression);
+    }
+    // ExitUnit is this release's last act: left for the world caller
+    // ([`CallFollowUp::ParasiteExit`]), which makes it right after this
+    // returns.
+    call_follow_ups.push(CallFollowUp::ParasiteExit { owner: eater });
 }
 
 impl crate::sim::world::ObjectSubstrate {

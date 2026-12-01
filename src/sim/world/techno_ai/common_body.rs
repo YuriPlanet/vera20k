@@ -38,6 +38,7 @@ use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::particles::spawn::update_damage_spark_after_ai;
 use crate::sim::power_system::PowerStates;
+use crate::sim::powered_unit::update_ares_operator_operability;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::radar_jammer::update_ares_radar_jammer;
 use crate::sim::rng::SimRng;
@@ -644,7 +645,15 @@ pub(super) fn techno_common_steps(
     #[cfg(feature = "phobos")]
     sim.update_phobos_attach_effects_with(id, rules, effects, overlay_registry);
     if rules.ares() {
-        sim.update_ares_operator_operability(id, rules);
+        update_ares_operator_operability(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            id,
+            rules,
+        );
         sim.apply_call_follow_ups(rules, effects);
         // Installed6F9E50 ->1004B320 owns delayed Building reactivation before
         //the stock head. EMP expiry itself must not invent a future-power sweep.

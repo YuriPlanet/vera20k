@@ -31,6 +31,7 @@ use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::begin_living_ship_sinking;
 use crate::sim::world::cost_of;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::fixed_math::SimFixed;
@@ -942,7 +943,13 @@ impl Simulation {
                 );
         }
         self.parasite_exit_unit(owner, rules, effects);
-        self.begin_living_ship_sinking(
+        begin_living_ship_sinking(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &mut self.interner,
+            &self.session,
+            &mut self.sound_events,
+            &self.houses,
             victim,
             crate::sim::world::LivingSinkTrigger::ParasiteCull,
             rules,

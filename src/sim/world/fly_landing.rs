@@ -31,6 +31,7 @@ use crate::sim::world::SimSoundEvent;
 use crate::sim::world::aircraft_fire_location::fire_location_center;
 use crate::sim::world::object_entry::aircraft_can_enter;
 use crate::sim::world::shroud_refresh::refresh_object_sight;
+use crate::sim::world::sim_combat_commit::receive_own_health_c4;
 use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::util::fixed_math::SIM_ZERO;
 
@@ -300,7 +301,13 @@ impl Simulation {
                     // No cell near: `ReceiveDamage` of its own Health with
                     // `C4Warhead=` (`0x004CEBC7`), then the Fly loses its
                     // destination.
-                    self.receive_own_health_c4(id, rules);
+                    receive_own_health_c4(
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &mut self.interner,
+                        id,
+                        rules,
+                    );
                     self.apply_call_follow_ups(rules, frame_effects);
                     if let Some(state) = self
                         .substrate

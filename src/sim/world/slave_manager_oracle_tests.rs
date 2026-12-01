@@ -50,7 +50,10 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::rng::SimRng;
+use crate::sim::slave_manager::begin_slave_hunt;
+use crate::sim::slave_manager::reset_slave_manager;
 use crate::sim::slave_manager::slave_deposit;
+use crate::sim::slave_manager::slave_manager_hand_off;
 use crate::sim::slave_manager::{DeployCellSearch, ManagerState, SlaveLink, SlaveNode, SlaveState};
 use crate::sim::timer::CdTimer;
 use crate::sim::world::{
@@ -776,7 +779,7 @@ fn placed_hand_off_matches_the_original() {
     for (row, name) in rows(&corpus, "building_helper") {
         let mut s = row_scene(&row["input"]);
         assert_eq!(row["input"]["helper"], "placed_hand_off", "{name}");
-        s.scene.sim.slave_manager_hand_off(s.master);
+        slave_manager_hand_off(&mut s.scene.sim.substrate, s.master);
         s.scene.sim.apply_call_follow_ups_for_test(&s.scene.rules);
         compare_state(&s, row, &name);
     }
@@ -887,11 +890,11 @@ fn slave_miner_helpers_match_the_original() {
                 );
             }
             "begin_hunt" => {
-                sim.begin_slave_hunt(master);
+                begin_slave_hunt(&mut sim.substrate, master);
                 sim.apply_call_follow_ups_for_test(rules);
             }
             "reset" => {
-                sim.reset_slave_manager(master);
+                reset_slave_manager(&mut sim.substrate, &sim.session, master);
                 sim.apply_call_follow_ups_for_test(rules);
             }
             "handle_returned" => sim.handle_returned_slaves(

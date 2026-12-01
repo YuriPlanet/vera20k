@@ -90,6 +90,7 @@
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_art::disable_returned_tech_building;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -1502,7 +1503,11 @@ impl Simulation {
         }
         self.reset_orders_to_guard(id, rules, frame_effects);
         if needs_engineer {
-            self.disable_returned_tech_building(id);
+            disable_returned_tech_building(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                id,
+            );
             self.apply_call_follow_ups(rules, frame_effects);
         }
         true

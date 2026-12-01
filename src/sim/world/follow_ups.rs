@@ -20,6 +20,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::movement::DestinationTiming;
 use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::world::sim_combat_commit::receive_own_health_c4;
 use crate::sim::world::world_commands::techno_select_voice;
 
 /// What a new discovery leaves for the world when its caller is the sight
@@ -516,7 +517,13 @@ impl Simulation {
         while let Some(follow_up) = pending.pop_front() {
             match follow_up {
                 CallFollowUp::SelfDestruct { id, then } => {
-                    self.receive_own_health_c4(id, rules);
+                    receive_own_health_c4(
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &mut self.interner,
+                        id,
+                        rules,
+                    );
                     self.apply_call_follow_ups(rules, frame_effects);
                     // The owner as the damage left it.
                     if let Some(locomotor) = self

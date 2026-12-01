@@ -21,6 +21,7 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::assign_null_destination;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::radio::RadioMessage;
+use crate::sim::slave_manager::reset_slave_manager;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
@@ -302,7 +303,7 @@ impl Simulation {
         // `0x004C73E1..0x004C73EA`: any queued mission but Attack takes a
         // Slave Miner off its hunt (`sim::slave_manager`).
         if queued != MissionType::Attack {
-            self.reset_slave_manager(id);
+            reset_slave_manager(&mut self.substrate, &self.session, id);
             self.apply_call_follow_ups(rules, frame_effects);
         }
         self.substrate.megamission_foot_clears(id, mission);

@@ -114,6 +114,7 @@ use crate::sim::vision::FogState;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::DamageNote;
 use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::begin_living_ship_sinking;
 use crate::sim::world::cell_objects;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::mover_can_enter;
@@ -1453,7 +1454,13 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        self.begin_living_ship_sinking(
+        begin_living_ship_sinking(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &mut self.interner,
+            &self.session,
+            &mut self.sound_events,
+            &self.houses,
             id,
             crate::sim::world::LivingSinkTrigger::PostWarpValidation,
             rules,

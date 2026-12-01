@@ -1101,31 +1101,55 @@ impl Simulation {
     /// C4Warhead=Super fatal-path quotient, not general aliased packet
     /// support: override-only early damage-pointer writes remain outside it.
     pub fn receive_own_health_c4(&mut self, id: u64, rules: &RuleSet) {
-        let Some(health) = self.substrate.entities.get(id).map(|e| e.health.current()) else {
-            return;
-        };
-        let warhead = self.interner.intern(&rules.bridge_warheads.c4_name);
-        // The damage is this call's only act: left for the world caller
-        // ([`super::CallFollowUp::Damage`]), which commits it right after
-        // this returns.
-        self.substrate
-            .call_follow_ups
-            .damage(super::DamageNote::Object(
-                crate::sim::combat::EntityDamageEvent::direct_receiver(
-                    id,
-                    health,
-                    0,
-                    crate::sim::combat::RAD_NO_ATTACKER,
-                    None,
-                    warhead,
-                    crate::sim::combat::ReceiverCallFlags {
-                        ignore_defenses: true,
-                        arg6: true,
-                    },
-                ),
-            ));
+        receive_own_health_c4(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &mut self.interner,
+            id,
+            rules,
+        )
     }
+}
 
+/// `ReceiveDamage(&Health, 0, C4Warhead=, NULL, 1, 1, NULL)` (vt+0x16C):
+/// the self-destruct that ends a locomotor's owner when it has nowhere
+/// to go, in Fly's Stop_Moving (`0x004CD0CD`) and landing retry
+/// (`0x004CEBC7`), Jumpjet's Stop_Moving (`0x0054B6B6`), and Tunnel's
+/// Stop_Moving (`0x00728C00`) and ProcessDigging (`0x00729580`). Native
+/// passes the Health field itself; this uses the shared bridge_ground stock
+/// C4Warhead=Super fatal-path quotient, not general aliased packet
+/// support: override-only early damage-pointer writes remain outside it.
+pub fn receive_own_health_c4(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(health) = entities.get(id).map(|e| e.health.current()) else {
+        return;
+    };
+    let warhead = interner.intern(&rules.bridge_warheads.c4_name);
+    // The damage is this call's only act: left for the world caller
+    // ([`super::CallFollowUp::Damage`]), which commits it right after
+    // this returns.
+    call_follow_ups.damage(super::DamageNote::Object(
+        crate::sim::combat::EntityDamageEvent::direct_receiver(
+            id,
+            health,
+            0,
+            crate::sim::combat::RAD_NO_ATTACKER,
+            None,
+            warhead,
+            crate::sim::combat::ReceiverCallFlags {
+                ignore_defenses: true,
+                arg6: true,
+            },
+        ),
+    ));
+}
+
+impl Simulation {
     /// Terrain counterpart of a direct object receiver. Native bridge fallout
     /// forces Object damage, while Terrain's Wood/Immune gate still applies.
     pub(crate) fn commit_direct_terrain_damage_receiver(

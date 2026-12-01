@@ -76,6 +76,7 @@ use crate::sim::movement::ground_pose::object_location;
 use crate::sim::movement::locomotion::power::locomotor_power_off;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::powered_by::ares_is_powered;
 use crate::sim::projectile::ProjectileStore;
@@ -86,6 +87,7 @@ use crate::sim::vehicle_theft::ares_is_operated;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUp;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::entity_object_type;
@@ -466,76 +468,79 @@ fn ares_activation_sound_mutex(object_placement_scope_depth: u32, rules: &RuleSe
     rules.ares() && object_placement_scope_active(object_placement_scope_depth)
 }
 
-impl Simulation {
-    /// Ares TechnoUpdate1004B439..1004B526, ordinary Foot branch. Operator
-    /// membership is derived by its existing owner; transitions use the same
-    /// Deactivate/Reactivate owners as power and EMP recovery.
-    pub(crate) fn update_ares_operator_operability(&mut self, id: u64, rules: &RuleSet) {
-        let (offline, powered, operated) = {
-            let Some(actor) = self.substrate.entities.get(id) else {
-                return;
-            };
-            if !actor.category().is_foot()
-                || entity_object_type(&self.interner, actor, rules).is_none_or(|kind| {
-                    matches!(
-                        kind.driver_rules().operator(),
-                        crate::rules::ares_driver::OperatorRequirement::None
-                    )
-                })
-            {
-                return;
-            }
-            let Some(terrain) = self.resolved_terrain.as_ref() else {
-                return;
-            };
-            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-            let cell = crate::sim::movement::ground_pose::query_object_cell(
-                &cells,
-                crate::sim::movement::ground_pose::object_location(actor, Some(terrain)),
-            );
-            let (rx, ry) = cells.coord(cell);
-            //1004B459/468: a Foot inside a building skips this update.
-            if u16::try_from(rx)
-                .ok()
-                .zip(u16::try_from(ry).ok())
-                .is_some_and(|(rx, ry)| {
-                    self.substrate
-                        .occupancy
-                        .first_building_on_layer(rx, ry, MovementLayer::Ground)
-                        .is_some()
-                })
-            {
-                return;
-            }
-            let Some(powered) = crate::sim::movement::motion_query::is_powered(actor, Some(&cells))
-            else {
-                return;
-            };
-            (
-                actor.deactivated.is_offline(),
-                powered,
-                ares_is_operated(&self.substrate.entities, &self.interner, id, rules),
-            )
+/// Ares TechnoUpdate1004B439..1004B526, ordinary Foot branch. Operator
+/// membership is derived by its existing owner; transitions use the same
+/// Deactivate/Reactivate owners as power and EMP recovery.
+pub(crate) fn update_ares_operator_operability(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let (offline, powered, operated) = {
+        let Some(actor) = entities.get(id) else {
+            return;
         };
-        // Deactivate and Reactivate are this update's last acts: left for
-        // the world caller ([`CallFollowUp::Deactivate`],
-        // [`CallFollowUp::Reactivate`]), which makes them right after this
-        // returns.
-        if !operated {
-            if !offline {
-                self.substrate
-                    .call_follow_ups
-                    .push(CallFollowUp::Deactivate { id });
-            }
-        } else if powered == offline || offline {
-            //1004B4ED..1004B526 also repairs a mismatched locomotor power bit.
-            // Reactivate itself owns the EMP, power-source and Operator vetoes.
-            self.substrate
-                .call_follow_ups
-                .push(CallFollowUp::Reactivate { id });
+        if !actor.category().is_foot()
+            || entity_object_type(interner, actor, rules).is_none_or(|kind| {
+                matches!(
+                    kind.driver_rules().operator(),
+                    crate::rules::ares_driver::OperatorRequirement::None
+                )
+            })
+        {
+            return;
         }
+        let Some(terrain) = resolved_terrain else {
+            return;
+        };
+        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+        let cell = crate::sim::movement::ground_pose::query_object_cell(
+            &cells,
+            crate::sim::movement::ground_pose::object_location(actor, Some(terrain)),
+        );
+        let (rx, ry) = cells.coord(cell);
+        //1004B459/468: a Foot inside a building skips this update.
+        if u16::try_from(rx)
+            .ok()
+            .zip(u16::try_from(ry).ok())
+            .is_some_and(|(rx, ry)| {
+                occupancy
+                    .first_building_on_layer(rx, ry, MovementLayer::Ground)
+                    .is_some()
+            })
+        {
+            return;
+        }
+        let Some(powered) = crate::sim::movement::motion_query::is_powered(actor, Some(&cells))
+        else {
+            return;
+        };
+        (
+            actor.deactivated.is_offline(),
+            powered,
+            ares_is_operated(entities, interner, id, rules),
+        )
+    };
+    // Deactivate and Reactivate are this update's last acts: left for
+    // the world caller ([`CallFollowUp::Deactivate`],
+    // [`CallFollowUp::Reactivate`]), which makes them right after this
+    // returns.
+    if !operated {
+        if !offline {
+            call_follow_ups.push(CallFollowUp::Deactivate { id });
+        }
+    } else if powered == offline || offline {
+        //1004B4ED..1004B526 also repairs a mismatched locomotor power bit.
+        // Reactivate itself owns the EMP, power-source and Operator vetoes.
+        call_follow_ups.push(CallFollowUp::Reactivate { id });
     }
+}
 
+impl Simulation {
     /// Ares TechnoClass_Update1004B320's Deactivated Unit block, after the
     /// operator update: a Unit with a NavCom, held by no Magnetron (+2B0),
     /// whose locomotor still moves (ILocomotion+10) drops the destination
@@ -714,37 +719,41 @@ impl Simulation {
             .deactivated
             .offline = deactivated;
     }
+}
 
-    /// `UnitClass::Per_Cell_Process`'s arm for a cell arrival
-    /// (`0x00739F21..0x00739F59`): a `PoweredUnit=` type whose house has no
-    /// powered center Deactivates when no building stands in its cell
-    /// (`Look_up_building_in_cell @ 0x0047C520` on its cell's ground list).
-    pub(crate) fn powered_unit_arrival(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if !self
-            .object_type(entity.type_ref(), rules)
-            .is_some_and(|object| object.powered_unit)
-            || has_powered_center(&self.houses, entity.owner())
-            || self
-                .substrate
-                .occupancy
-                .first_building_on_layer(
-                    entity.position.rx(),
-                    entity.position.ry(),
-                    MovementLayer::Ground,
-                )
-                .is_some()
-        {
-            return;
-        }
-        // Left for the world caller ([`CallFollowUp::Deactivate`]), which
-        // makes it right after this returns.
-        self.substrate
-            .call_follow_ups
-            .push(CallFollowUp::Deactivate { id });
+/// `UnitClass::Per_Cell_Process`'s arm for a cell arrival
+/// (`0x00739F21..0x00739F59`): a `PoweredUnit=` type whose house has no
+/// powered center Deactivates when no building stands in its cell
+/// (`Look_up_building_in_cell @ 0x0047C520` on its cell's ground list).
+pub(crate) fn powered_unit_arrival(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    houses: &Houses,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if !interner
+        .object_type(entity.type_ref(), rules)
+        .is_some_and(|object| object.powered_unit)
+        || has_powered_center(houses, entity.owner())
+        || occupancy
+            .first_building_on_layer(
+                entity.position.rx(),
+                entity.position.ry(),
+                MovementLayer::Ground,
+            )
+            .is_some()
+    {
+        return;
     }
+    // Left for the world caller ([`CallFollowUp::Deactivate`]), which
+    // makes it right after this returns.
+    call_follow_ups.push(CallFollowUp::Deactivate { id });
 }
 
 /// `UnitClass::AI @ 0x007360C9..0x007361A4`, its first block: an offline

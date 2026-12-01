@@ -68,6 +68,7 @@ use crate::sim::movement::jumpjet_movement::jumpjet_move_to;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::movement::nav_list::queue_navigation_list;
+use crate::sim::movement::navcom::begin_foot_destination;
 use crate::sim::movement::navcom::foot_null_destination;
 use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::movement::teleport_movement::teleport_move_to;
@@ -1927,7 +1928,12 @@ impl Simulation {
                 rules,
             );
         }
-        let admitted = self.begin_foot_destination(id, true);
+        let admitted = begin_foot_destination(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            id,
+            true,
+        );
         self.apply_call_follow_ups(rules, frame_effects);
         if !admitted {
             if dock_fast_return && let Some(actor) = self.substrate.entities.get_mut(id) {

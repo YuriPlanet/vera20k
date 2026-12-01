@@ -28,6 +28,7 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUp;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
@@ -1073,44 +1074,44 @@ impl crate::sim::world::Simulation {
         }
         Ok(())
     }
+}
 
-    /// Foot4D94B0 clears NavComAux before its three nonnull admission gates:
-    /// a Magnetron-lifted object (`+0x6AD`), a passenger of an open transport
-    /// (`+0x82`) and a bunkered vehicle (`+0x2E4`) take no destination. An
-    /// admitted one lets go of any object it holds aloft (`0x004D9509`,
-    /// [`Self::release_locomotor`]) before NavCom is written. Class
-    /// preprocessing precedes this call; publication, locomotor dispatch and
-    /// accepted timers follow it. Retained-particle cleanup still requires
-    /// its missing native owner and is not implied here.
-    pub(crate) fn begin_foot_destination(&mut self, id: u64, nonnull: bool) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let refused = nonnull
-            && (entity.lift.swap_active()
-                || entity.passenger_role().in_open_transport()
-                || entity.bunker.link().installed_in().is_some());
-        let holds = entity.lift.target().is_some();
-        self.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .navigation
-            .clear_nav_com_aux();
-        if refused {
-            return false;
-        }
-        // The release is the admission's last act: left for the world caller
-        // ([`CallFollowUp::ReleaseLift`]), which makes it right after this
-        // returns, before it writes NavCom.
-        if nonnull && holds {
-            self.substrate
-                .call_follow_ups
-                .push(CallFollowUp::ReleaseLift { id });
-        }
-        true
+/// Foot4D94B0 clears NavComAux before its three nonnull admission gates:
+/// a Magnetron-lifted object (`+0x6AD`), a passenger of an open transport
+/// (`+0x82`) and a bunkered vehicle (`+0x2E4`) take no destination. An
+/// admitted one lets go of any object it holds aloft (`0x004D9509`,
+/// [`Self::release_locomotor`]) before NavCom is written. Class
+/// preprocessing precedes this call; publication, locomotor dispatch and
+/// accepted timers follow it. Retained-particle cleanup still requires
+/// its missing native owner and is not implied here.
+pub(crate) fn begin_foot_destination(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    id: u64,
+    nonnull: bool,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    let refused = nonnull
+        && (entity.lift.swap_active()
+            || entity.passenger_role().in_open_transport()
+            || entity.bunker.link().installed_in().is_some());
+    let holds = entity.lift.target().is_some();
+    entities.get_mut(id).unwrap().navigation.clear_nav_com_aux();
+    if refused {
+        return false;
     }
+    // The release is the admission's last act: left for the world caller
+    // ([`CallFollowUp::ReleaseLift`]), which makes it right after this
+    // returns, before it writes NavCom.
+    if nonnull && holds {
+        call_follow_ups.push(CallFollowUp::ReleaseLift { id });
+    }
+    true
+}
 
+impl crate::sim::world::Simulation {
     /// Foot's `Set_Destination` with a NULL target (`0x004D94B0`), where every
     /// class setter's null arm ends: Unit's at `0x0074314F`, Infantry's at
     /// `0x0051B1D2` and Aircraft's at once (`0x0041AA8B` -> `0x0041ADAC`).

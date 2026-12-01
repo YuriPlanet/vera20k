@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::sim::movement::foot_mark::foot_mark_remove;
+use crate::sim::world::begin_ship_sinking;
 
 pub(crate) fn handle_death(
     world: &mut Simulation,
@@ -519,7 +520,11 @@ fn finish_concrete_death(
                 rules,
                 dead_id,
             ) {
-                world.begin_ship_sinking(dead_id);
+                begin_ship_sinking(
+                    &mut world.substrate.entities,
+                    &mut world.substrate.call_follow_ups,
+                    dead_id,
+                );
                 world.apply_call_follow_ups(rules, frame_effects);
             } else if !unit_dropped_bomb_water_splash(
                 world.object_placement_scope_depth(),

@@ -695,6 +695,7 @@ pub(crate) use shroud_refresh::update_object_sight_in_view;
 pub(crate) use shroud_refresh::update_object_sight_with_context;
 pub(crate) use sim_combat_commit::dispatch_unit_lost_events;
 pub(crate) use sim_combat_commit::notify_house_under_attack;
+pub(crate) use sim_combat_commit::receive_own_health_c4;
 pub(crate) use sim_combat_commit::submit_under_attack_warning;
 pub(crate) use sim_combat_commit::terrain_cell_level;
 #[cfg(test)]
@@ -794,6 +795,8 @@ pub(crate) use sim_state_access::set_next_stable_object_id_for_test;
 pub(crate) use sim_state_access::set_trigger_variable_for_test;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use sim_state_access::substrate_mut_for_test;
+pub(crate) use sinking::begin_living_ship_sinking;
+pub(crate) use sinking::begin_ship_sinking;
 pub(crate) use spotlight::SpotlightStore;
 #[cfg(test)]
 pub(crate) use spotlight::building_spotlight;
@@ -828,6 +831,7 @@ pub(crate) use trigger_camera::trigger_waypoint_location;
 pub(crate) use trigger_chrono::chrono_warp_coord;
 pub(crate) use trigger_explosion::trigger_explosion_at_cell;
 pub(crate) use trigger_explosion::trigger_explosion_at_waypoint;
+pub(crate) use trigger_strikes::trigger_chemical_strike;
 pub(crate) use voxel_anim_effects::trigger_play_voxel_anim_at_waypoint;
 pub(crate) use voxel_anim_effects::voxel_type_damage;
 pub(crate) use voxel_anim_effects::write_voxel_type_damage;
