@@ -30,19 +30,8 @@ impl crate::sim::world::Simulation {
         id: u64,
         update: impl FnOnce(&mut Miner) -> T,
     ) -> Option<T> {
-        update_miner_for_test(&mut self.substrate, id, update)
+        self.substrate.update_miner(id, update)
     }
-}
-
-/// Client-crate fixtures mutate the owner's record; the entity cache is
-/// left in step by [`ObjectSubstrate::update_miner`].
-#[cfg(any(test, feature = "test-support"))]
-pub fn update_miner_for_test<T>(
-    substrate: &mut ObjectSubstrate,
-    id: u64,
-    update: impl FnOnce(&mut Miner) -> T,
-) -> Option<T> {
-    substrate.update_miner(id, update)
 }
 
 impl ObjectSubstrate {

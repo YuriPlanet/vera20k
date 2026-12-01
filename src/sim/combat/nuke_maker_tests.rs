@@ -117,7 +117,7 @@ fn nuke_maker_matches_native() {
         nuke_maker(
             &mut sim.substrate,
             &mut sim.interner,
-            &mut sim.terrain_objects,
+            &sim.terrain_objects,
             &mut sim.native_unique_ids,
             &sim.projectiles,
             sim.resolved_terrain.as_ref(),

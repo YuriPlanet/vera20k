@@ -2702,7 +2702,7 @@ fn run_special_detonation_arm(
             nuke_maker(
                 &mut world.substrate,
                 &mut world.interner,
-                &mut world.terrain_objects,
+                &world.terrain_objects,
                 &mut world.native_unique_ids,
                 &world.projectiles,
                 world.resolved_terrain.as_ref(),
@@ -2794,7 +2794,7 @@ fn run_special_detonation_arm(
 fn nuke_maker(
     substrate: &mut ObjectSubstrate,
     interner: &mut crate::sim::intern::StringInterner,
-    terrain_objects: &mut TerrainObjectStore,
+    terrain_objects: &TerrainObjectStore,
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     projectiles: &ProjectileStore,
     resolved_terrain: Option<&ResolvedTerrainGrid>,

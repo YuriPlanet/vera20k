@@ -1098,19 +1098,17 @@ mod receiver {
             .is_some_and(|object| object.radar || object.spy_sat)
     }
 
-    impl Simulation {}
-
     /// Installed common TechnoUpdate1004B528..575, before original tint:
     /// an offline Building of any type recovers on its next reached head
     /// after power returns. This is not EnableStuff and does not restore
-    /// saved Focus. The Reactivate, which neither reads nor clears the
-    /// house's tech recheck, is left for the world caller after it
-    /// ([`CallFollowUp::Reactivate`](crate::sim::world::CallFollowUp::Reactivate)).
+    /// saved Focus. The Reactivate and then the owner's tech recheck are
+    /// left for the world caller, in that order
+    /// ([`CallFollowUp::Reactivate`](crate::sim::world::CallFollowUp::Reactivate),
+    /// [`CallFollowUp::TechRecheck`](crate::sim::world::CallFollowUp::TechRecheck)).
     pub(crate) fn update_ares_emp_operability(
         entities: &EntityStore,
         call_follow_ups: &mut CallFollowUps,
         interner: &StringInterner,
-        houses: &mut Houses,
         power_states: &crate::sim::power_system::PowerStates,
         binary_frame: u32,
         target: u64,
@@ -1133,14 +1131,10 @@ mod receiver {
         {
             return;
         }
-        let owner = entity.owner();
-        if let Some(house) = houses.get_mut(&owner) {
-            house.request_tech_recheck();
-        }
+        let house = entity.owner();
         call_follow_ups.push(crate::sim::world::CallFollowUp::Reactivate { id: target });
+        call_follow_ups.push(crate::sim::world::CallFollowUp::TechRecheck { house });
     }
-
-    impl Simulation {}
 
     /// The Foot tail of disable100627F0 (100628B2..10062972), after the
     /// Reactivate/manager/Anim owners, which PoweredBy's DisableEMPEffect2
@@ -2467,7 +2461,6 @@ mod receiver {
                                 &sim.substrate.entities,
                                 &mut sim.substrate.call_follow_ups,
                                 &sim.interner,
-                                &mut sim.houses,
                                 &sim.power_states,
                                 sim.session.binary_frame(),
                                 target,

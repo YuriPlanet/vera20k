@@ -440,14 +440,12 @@ fn emp_cannon(
             delay
         }
         2 => {
-            let delay = emp_shot(
+            let shot = emp_shot(
                 &mut sim.substrate,
                 &mut sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
-                &mut sim.main_rng,
                 &mut sim.native_unique_ids,
-                &mut sim.sound_events,
                 &sim.houses,
                 sim.resolved_terrain.as_ref(),
                 &sim.shared_cell_dummy,
@@ -456,7 +454,17 @@ fn emp_cannon(
                 cell,
             );
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
-            delay
+            match shot {
+                EmpShot::Parked(delay) => delay,
+                EmpShot::Fired(report) => emp_shot_report(
+                    &mut sim.substrate.entities,
+                    &mut sim.main_rng,
+                    &mut sim.sound_events,
+                    rules,
+                    id,
+                    report,
+                ),
+            }
         }
         _ => {
             if let Some(entity) = sim.substrate.entities.get_mut(id) {
@@ -717,38 +725,32 @@ fn emp_barrel_pitch(
 /// targets the cell from vt+0x300: its velocity
 /// ([`crate::sim::projectile::launch::emp_cannon_launch_velocity`]) heads
 /// along the FLH-to-cell-centre direction (`atan2` at `0x0044D04F`) at the
-/// full speed, pitched to the arc (or 0xFA00). Once fired, a `Turret=`
-/// type's recoil arms (`0x0044D48C..0x0044D4BB`) and, unless `IsGattling=`
-/// (`+0xCD5`), one Main draw picks a `Report=` sound at GetFLH(0)
-/// (`0x0044D4D4..0x0044D51A`); status 3, returns 1. A refused shot is deleted
+/// full speed, pitched to the arc (or 0xFA00). A refused shot is deleted
 /// and the cannon parks. The bullet's Fire is left for the world caller
 /// ([`CallFollowUp::AdmitBullet`](crate::sim::world::CallFollowUp::AdmitBullet)),
-/// which reads none of what follows it here: the recoil, the Main draw, the
-/// sound and the status.
-fn emp_shot(
+/// which then runs what follows the Fire ([`emp_shot_report`]).
+fn emp_shot<'r>(
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
-    main_rng: &mut SimRng,
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
-    sounds: &mut FrameChannel<SimSoundEvent>,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
-    rules: &RuleSet,
+    rules: &'r RuleSet,
     id: u64,
     cell: (u16, u16),
-) -> i32 {
+) -> EmpShot<'r> {
     let Some(entity) = substrate.entities.get(id) else {
-        return 1;
+        return EmpShot::Parked(1);
     };
     let (Some(weapon), Some(object)) = (
         weapon_zero(&substrate.entities, &*interner, rules, entity),
         interner.object_type(entity.type_ref(), rules),
     ) else {
         // Native dereferences the missing WeaponType (`0x0044D08A`).
-        return park(
+        return EmpShot::Parked(park(
             &substrate.occupancy,
             &mut substrate.entities,
             &*interner,
@@ -757,10 +759,10 @@ fn emp_shot(
             session.binary_frame(),
             id,
             rules,
-        );
+        ));
     };
     if cell == (0, 0) {
-        return park(
+        return EmpShot::Parked(park(
             &substrate.occupancy,
             &mut substrate.entities,
             &*interner,
@@ -769,7 +771,7 @@ fn emp_shot(
             session.binary_frame(),
             id,
             rules,
-        );
+        ));
     }
     let now = session.binary_frame();
     if let Some(barrel) = emp_barrel_pitch(
@@ -787,7 +789,7 @@ fn emp_shot(
         entity.set_barrel_elevation(barrel, now);
     }
     let Some(entity) = substrate.entities.get(id) else {
-        return 1;
+        return EmpShot::Parked(1);
     };
     let flh = fire_coordinate(
         &substrate.entities,
@@ -826,7 +828,7 @@ fn emp_shot(
         entity,
         0,
     ) else {
-        return park(
+        return EmpShot::Parked(park(
             &substrate.occupancy,
             &mut substrate.entities,
             &*interner,
@@ -835,7 +837,7 @@ fn emp_shot(
             session.binary_frame(),
             id,
             rules,
-        );
+        ));
     };
     let pitch = emp_arc_pitch(
         &substrate.entities,
@@ -862,7 +864,7 @@ fn emp_shot(
         .and_then(|name| rules.warhead(name))
     else {
         // Native constructs the bullet with a null warhead.
-        return park(
+        return EmpShot::Parked(park(
             &substrate.occupancy,
             &mut substrate.entities,
             &*interner,
@@ -871,7 +873,7 @@ fn emp_shot(
             session.binary_frame(),
             id,
             rules,
-        );
+        ));
     };
     let bullet_id = substrate.allocate_stable_id();
     let native_unique_id = next_native_runtime_id(&mut *native_unique_ids_slot);
@@ -898,7 +900,7 @@ fn emp_shot(
         source,
         velocity,
     ) else {
-        return park(
+        return EmpShot::Parked(park(
             &substrate.occupancy,
             &mut substrate.entities,
             &*interner,
@@ -907,31 +909,67 @@ fn emp_shot(
             session.binary_frame(),
             id,
             rules,
-        );
+        ));
     };
     substrate
         .call_follow_ups
         .admit_bullet(&mut *interner, weapon, bullet_id, bullet);
-    if let Some(entity) = substrate.entities.get_mut(id) {
-        entity.fire_voxel_recoil(object.has_turret);
+    EmpShot::Fired(EmpShotReport {
+        weapon,
+        has_turret: object.has_turret,
+        is_gattling: object.is_gattling,
+        flh,
+    })
+}
+
+/// Status 2's shot ([`emp_shot`]): parked, with the delay the cannon
+/// returns, or fired, with what [`emp_shot_report`] reads after the Fire.
+enum EmpShot<'r> {
+    Parked(i32),
+    Fired(EmpShotReport<'r>),
+}
+
+/// Weapon 0's `Report=` list, the type's `Turret=` and `IsGattling=`
+/// (`+0xCD5`), and GetFLH(0), where the Report plays.
+struct EmpShotReport<'r> {
+    weapon: &'r crate::rules::weapon_type::WeaponType,
+    has_turret: bool,
+    is_gattling: bool,
+    flh: ProjectileCoord,
+}
+
+/// What status 2 does once its shell is fired: a `Turret=` type's recoil
+/// arms (`0x0044D48C..0x0044D4BB`) and, unless `IsGattling=`, one Main draw
+/// picks a `Report=` sound at GetFLH(0) (`0x0044D4D4..0x0044D51A`); status
+/// 3, returns 1.
+fn emp_shot_report(
+    entities: &mut EntityStore,
+    main_rng: &mut SimRng,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    rules: &RuleSet,
+    id: u64,
+    report: EmpShotReport<'_>,
+) -> i32 {
+    if let Some(entity) = entities.get_mut(id) {
+        entity.fire_voxel_recoil(report.has_turret);
     }
     // Native divides by a zero Report count; Ares hook 44D4CA (10014130)
     // skips the sound then.
-    let count = weapon.report_count();
-    if !object.is_gattling && count > 0 {
+    let count = report.weapon.report_count();
+    if !report.is_gattling && count > 0 {
         let pick = main_rng.next_u32() % count as u32;
-        if let Some(sound) = weapon.report_item(pick as usize) {
+        if let Some(sound) = report.weapon.report_item(pick as usize) {
             sounds.emit(SimSoundEvent::voc_at_world_coord(
                 rules.sound_name(sound),
                 crate::sim::anim_class::AnimWorldCoord {
-                    x: flh.x,
-                    y: flh.y,
-                    z: flh.z,
+                    x: report.flh.x,
+                    y: report.flh.y,
+                    z: report.flh.z,
                 },
             ));
         }
     }
-    if let Some(entity) = substrate.entities.get_mut(id) {
+    if let Some(entity) = entities.get_mut(id) {
         entity.mission.set_handler_state(3);
     }
     1

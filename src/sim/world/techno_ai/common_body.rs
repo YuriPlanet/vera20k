@@ -698,7 +698,6 @@ pub(super) fn techno_common_steps(
             &sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
             &sim.interner,
-            &mut sim.houses,
             &sim.power_states,
             sim.session.binary_frame(),
             id,
