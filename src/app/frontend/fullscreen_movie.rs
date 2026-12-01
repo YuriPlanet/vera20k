@@ -202,7 +202,8 @@ impl FullscreenMovie {
     /// `0x006C9D40` measures the text with the game font wrapped at the band
     /// width, aligns the whole block, and draws it in the cue's colour packed
     /// to 16 bits; `0x00433270` copies only the text's rectangle, clipped to
-    /// the band, with packed colour 0 transparent.
+    /// the band, with packed colour 0 transparent. VERA widens that rectangle
+    /// by [`SUBTITLE_MARGIN`] for bundled faces taller than the line.
     pub(crate) fn subtitle_text(
         &self,
         font: &BitFont,

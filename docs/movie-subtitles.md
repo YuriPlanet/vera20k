@@ -37,7 +37,8 @@ MovieSubtitleOutline=yes
 like retail. Turning it on draws eight black offset passes under the coloured
 one, all inside the same widened scissor. It is a presentation option only —
 cue text, colour, timing and the subtitle file are untouched — and it applies
-to every movie, including campaign intros and the radar movie's HUD cues.
+to every fullscreen movie, campaign intros included. The radar movie's cues
+are HUD message rows, not drawn over the movie, and keep their own look.
 
 ## Reviewing the rendering offline
 
@@ -56,5 +57,4 @@ light frame. A red line marks the scissor rectangle, so a reviewer can see
 which glyph rows the old rectangle cut. A `.tsv` beside the PNG maps every
 row to its language, movie, cue colour and text. This is a review tool, not a
 game feature: the font is the bundled fallback set (`BitFont::without_fnt`),
-so it runs on a bare checkout, and it is not built into the browser or mobile
-game.
+so it runs on a bare checkout, and the browser build leaves it out.

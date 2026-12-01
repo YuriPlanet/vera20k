@@ -5,14 +5,15 @@
 //! instances and their scissor from a production [`BitFont`], and
 //! [`crate::render::shell_text::draw_clipped`] clips and draws them in one
 //! batch pass — then reads the finished texture back to a PNG. Nothing is
-//! reimplemented in a drawing library, so what the sheet shows is what a
-//! player sees: the top rows a tight scissor used to cut, the widened copy
+//! reimplemented in a drawing library, so the sheet shows the game's own
+//! drawing: the top rows a tight scissor used to cut, the widened copy
 //! rectangle that keeps them, and the optional dark stroke over dark and
 //! light movie frames.
 //!
-//! The font is [`BitFont::without_fnt`]: the game's GAME.FNT plus the same
-//! bundled fallback faces that draw Hangul, Hanzi and Thai. It needs no retail
-//! install, so the tool runs on a bare checkout over SSH or in CI. Run it with
+//! The font is [`BitFont::without_fnt`]: the bundled fallback faces that draw
+//! Hangul, Hanzi and Thai, with GAME.FNT's style standing in for its own
+//! letters. It needs no retail install, so the tool runs on a bare checkout.
+//! Run it with
 //!
 //! ```text
 //! cargo run --bin subtitle-preview -- --out target/subtitle-preview.png
@@ -292,8 +293,6 @@ fn write_sheet(preview: &Preview, samples: &[Sample], out: &Path) -> anyhow::Res
     let sheet_w = cell_w * cols;
     let sheet_h = (cell_h + header) * samples.len();
     let mut sheet = vec![0u8; sheet_w * sheet_h * 4];
-    // A compact 5x7 overlay font for the row labels, shared with the asset
-    // browser's headless canvas.
     for (row, sample) in samples.iter().enumerate() {
         for (col, mode) in MODES.iter().enumerate() {
             for (bi, background) in BACKGROUNDS.iter().enumerate() {
