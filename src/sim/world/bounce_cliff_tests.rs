@@ -3,6 +3,7 @@
 use super::{ResolvedBounceTerrain, fixture, fixture_rules};
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::sim::bounce::{BounceOutcome, BounceState};
+use crate::sim::world::sim_combat_commit::receive_own_health_c4;
 use crate::sim::world::sim_object_admission::emit_debris_voxel;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
@@ -371,12 +372,14 @@ fn retail_hills_harv_death_admits_a_cliff_tyre_and_retires_its_display() {
         &sim.entities().get(miner).unwrap().position,
     );
     assert_eq!((source.x, source.y, source.z), (26240, 16256, 208));
-    sim.receive_own_health_c4(
+    receive_own_health_c4(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &mut sim.interner,
         miner,
         rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
     );
+    sim.apply_call_follow_ups_for_test(rules);
     let ids = sim.voxel_anims().ids();
     assert!(!ids.is_empty(), "stock HARV death must admit its TIREs");
     let air = crate::sim::world::display_layers::DisplayLayer::AIR;

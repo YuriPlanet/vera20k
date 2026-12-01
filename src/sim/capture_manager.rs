@@ -70,6 +70,7 @@
 //!   0x00670509`); VERA parses to the nearest `f32`. Equal for stock `.25`;
 //!   an authored mark can differ by one ulp.
 
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameEffects;
 use serde::{Deserialize, Serialize};
 
@@ -110,6 +111,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -1294,7 +1296,14 @@ impl Simulation {
         if let Some(target) = self.substrate.entities.get_mut(target_id) {
             target.seldom.mind_control.controller = Some(controller_id);
         }
-        self.reset_captured_orders(target_id, rules, frame_effects);
+        reset_captured_orders(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            target_id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
         self.decide_unit_fate(controller_id, target_id, rules, frame_effects);
         let ring = ring_anim
             .filter(|name| {
@@ -1832,29 +1841,32 @@ impl Simulation {
             world_z_leptons: location.z,
         });
     }
+}
 
-    /// Gate `0x00471E55..0x00471E9F`, then `vt+0x3D0` at471EA5: unless a Simple Deployer
-    /// is deploying (Unload) or the object is Selling or under Construction,
-    /// the captive's orders reset to Guard ([`Simulation::reset_orders_to_guard`]).
-    fn reset_captured_orders(
-        &mut self,
-        target_id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(target) = self.substrate.entities.get(target_id) else {
-            return;
-        };
-        let simple_deployer_unloading = target.category() == EntityCategory::Unit
-            && target.mission.current().known() == Some(MissionType::Unload)
-            && self
-                .object_type(target.type_ref(), rules)
-                .is_some_and(|object| object.is_simple_deployer);
-        if simple_deployer_unloading || target.constructing_or_selling() {
-            return;
-        }
-        self.reset_orders_to_guard(target_id, rules, frame_effects);
+/// Gate `0x00471E55..0x00471E9F`, then `vt+0x3D0` at471EA5: unless a Simple Deployer
+/// is deploying (Unload) or the object is Selling or under Construction,
+/// the captive's orders reset to Guard ([`Simulation::reset_orders_to_guard`]).
+fn reset_captured_orders(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    target_id: u64,
+    rules: &RuleSet,
+) {
+    let Some(target) = entities.get(target_id) else {
+        return;
+    };
+    let simple_deployer_unloading = target.category() == EntityCategory::Unit
+        && target.mission.current().known() == Some(MissionType::Unload)
+        && interner
+            .object_type(target.type_ref(), rules)
+            .is_some_and(|object| object.is_simple_deployer);
+    if simple_deployer_unloading || target.constructing_or_selling() {
+        return;
     }
+    // Left for the world caller ([`CallFollowUp::GuardOrders`]), which
+    // makes it right after this returns.
+    call_follow_ups.push(CallFollowUp::GuardOrders { id: target_id });
 }
 
 /// The ring (`0x00471EB8..0x00471F6D`): `ControlledAnimationType=` at the

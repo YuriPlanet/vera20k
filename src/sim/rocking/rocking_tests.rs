@@ -3,6 +3,7 @@
 
 use super::rocking_system::{RockingUpdateInputs, advance_state};
 use super::{RockerImpulse, RockingState, apply_rocker_impulse};
+use crate::sim::world::begin_ship_sinking;
 use crate::sim::world::intern_rule_type_ids;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::NativeF32Bits;
@@ -240,11 +241,12 @@ fn production_update_materializes_zero_state_for_a_newly_sinking_ship_only() {
     );
 
     // Explicit shared sinking-owner boundary, not a fatal-receiver claim.
-    sim.begin_ship_sinking(
+    begin_ship_sinking(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
         ship,
-        &rules,
-        &mut crate::sim::world::FrameEffects::default(),
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     let entity = sim.substrate.entities.get_mut(ship).unwrap();
     assert!(entity.sinking.is_active());
     assert!(entity.rocking.is_none());

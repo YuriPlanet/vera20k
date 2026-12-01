@@ -5,95 +5,122 @@ use super::Simulation;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::spawn_bullet_warning;
 use crate::sim::cell_kernel::{CellCoordinate, cell_center};
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::{FiredBullet, RAD_NO_ATTACKER, admit_fired_bullet};
 use crate::sim::components::DriveCoord;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::{deck_surface_z, query_ground_height};
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::projectile::{ProjectileCoord, ProjectilePayload, ProjectileTarget};
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::CallFollowUp;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
 use crate::util::native_x87::NativeF64Bits;
 
-impl Simulation {
-    /// Execute96 -> ChemMissileAtWP6E38F0..6E3B13, Steam gamemd.
-    /// Literal ChemLauncher (773030 only finds an already allocated type),
-    /// null firer, speed20/Bright=false, ground+structural bridge target.
-    /// Map586AC0's non-inset LocalSize edge supplies launch XY, Z=0.
-    /// Unlike 95, this caller never assigns Bullet+130's Weapon pointer.
-    /// Fire's return is ignored; failed Bullet construction returns false.
-    /// Missing safe prerequisites return false instead of native unchecked
-    /// dereferences. All flight/RNG/damage/timer/cleanup use combat owners.
-    pub(crate) fn trigger_chemical_strike(&mut self, rules: &RuleSet, waypoint: i32) -> bool {
-        let Some(cell) = self.session.waypoint_cell(waypoint) else {
-            return false;
-        };
-        let Some(location) = direct_strike_coord(self.resolved_terrain.as_ref(), cell) else {
-            return false;
-        };
-        let Some(bounds) = *self.playfield_bounds else {
-            return false;
-        };
-        let edge = crate::map::playfield::playfield_edge_cell(
-            bounds,
-            ((location.x / 256) as i16, (location.y / 256) as i16),
-            false,
-        );
-        let Some(weapon) = rules.weapon("ChemLauncher") else {
-            return false;
-        };
-        let Some(warhead) = rules.weapon_warhead(weapon) else {
-            return false;
-        };
-        let Some(projectile) = rules.weapon_projectile(weapon) else {
-            return false;
-        };
-        let target = direct_strike_target(self.resolved_terrain.as_ref(), location);
-        let payload = ProjectilePayload::new(
-            weapon.damage,
-            self.interner.intern(&warhead.id),
-            Some(self.interner.intern(&projectile.id)),
-            false,
-        );
-        let origin = ProjectileCoord::new(
-            i32::from(edge.0) * 256 + 128,
-            i32::from(edge.1) * 256 + 128,
-            0,
-        );
-        // Fixed native expressions6E3A18..6E3AC5: pitch BF19222D989F5E57,
-        // yaw3FF921C90FE8FBDA, scale100 at7E2AC0. Executed using the
-        // existing nuke_strike_dispatch_case/Emu transport with Execute96,
-        // real586AC0/46B050/4CACB0/4CAD00; nine controls give these double
-        // stores. Keep the tiny X rather than rounding it to (0,100,0).
-        let velocity = crate::sim::projectile::ProjectileVelocity::from_native([
-            NativeF64Bits::from_bits(0x3d0b_9360_0000_0000),
-            NativeF64Bits::from_bits(0x4059_0000_0000_0000),
-            NativeF64Bits::from_bits(0),
-        ]);
-        let stable_id = self.substrate.allocate_stable_id();
-        let native_id = next_native_runtime_id(&mut self.native_unique_ids);
-        if let Some(bullet) = FiredBullet::launched(
-            &self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
-            &self.shared_cell_dummy,
-            rules,
-            native_id,
-            RAD_NO_ATTACKER,
-            target,
-            payload,
-            20,
-            origin,
-            velocity,
-        ) {
-            admit_fired_bullet(self, rules, weapon, stable_id, bullet);
-        }
-        true
+/// Execute96 -> ChemMissileAtWP6E38F0..6E3B13, Steam gamemd.
+/// Literal ChemLauncher (773030 only finds an already allocated type),
+/// null firer, speed20/Bright=false, ground+structural bridge target.
+/// Map586AC0's non-inset LocalSize edge supplies launch XY, Z=0.
+/// Unlike 95, this caller never assigns Bullet+130's Weapon pointer.
+/// Fire's return is ignored; failed Bullet construction returns false.
+/// Missing safe prerequisites return false instead of native unchecked
+/// dereferences. All flight/RNG/damage/timer/cleanup use combat owners.
+pub(crate) fn trigger_chemical_strike(
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    rules: &RuleSet,
+    waypoint: i32,
+) -> bool {
+    let Some(cell) = session.waypoint_cell(waypoint) else {
+        return false;
+    };
+    let Some(location) = direct_strike_coord(terrain, cell) else {
+        return false;
+    };
+    let Some(bounds) = playfield_bounds else {
+        return false;
+    };
+    let edge = crate::map::playfield::playfield_edge_cell(
+        bounds,
+        ((location.x / 256) as i16, (location.y / 256) as i16),
+        false,
+    );
+    let Some(weapon) = rules.weapon("ChemLauncher") else {
+        return false;
+    };
+    let Some(warhead) = rules.weapon_warhead(weapon) else {
+        return false;
+    };
+    let Some(projectile) = rules.weapon_projectile(weapon) else {
+        return false;
+    };
+    let target = direct_strike_target(terrain, location);
+    let payload = ProjectilePayload::new(
+        weapon.damage,
+        interner.intern(&warhead.id),
+        Some(interner.intern(&projectile.id)),
+        false,
+    );
+    let origin = ProjectileCoord::new(
+        i32::from(edge.0) * 256 + 128,
+        i32::from(edge.1) * 256 + 128,
+        0,
+    );
+    // Fixed native expressions6E3A18..6E3AC5: pitch BF19222D989F5E57,
+    // yaw3FF921C90FE8FBDA, scale100 at7E2AC0. Executed using the
+    // existing nuke_strike_dispatch_case/Emu transport with Execute96,
+    // real586AC0/46B050/4CACB0/4CAD00; nine controls give these double
+    // stores. Keep the tiny X rather than rounding it to (0,100,0).
+    let velocity = crate::sim::projectile::ProjectileVelocity::from_native([
+        NativeF64Bits::from_bits(0x3d0b_9360_0000_0000),
+        NativeF64Bits::from_bits(0x4059_0000_0000_0000),
+        NativeF64Bits::from_bits(0),
+    ]);
+    let stable_id = substrate.allocate_stable_id();
+    let native_id = next_native_runtime_id(&mut *native_unique_ids_slot);
+    if let Some(bullet) = FiredBullet::launched(
+        &substrate.entities,
+        &*interner,
+        terrain_objects,
+        terrain,
+        shared_cell_dummy,
+        rules,
+        native_id,
+        RAD_NO_ATTACKER,
+        target,
+        payload,
+        20,
+        origin,
+        velocity,
+    ) {
+        // Fire is this strike's last act: left for the world caller
+        // ([`CallFollowUp::AdmitBullet`]), which makes it right after this
+        // returns.
+        let weapon = interner.intern(&weapon.id);
+        substrate.call_follow_ups.push(CallFollowUp::AdmitBullet {
+            weapon,
+            bullet_id: stable_id,
+            bullet,
+        });
     }
+    true
+}
 
+impl Simulation {
     /// Steam gamemd, Execute95 at6DD9DA ->6E3410..6E35E2.
     /// Uses the literal NukePayload, not a Super or the numeric action value.
     /// Constructor speed50/Bright=false, height+20000 and velocity scale-100

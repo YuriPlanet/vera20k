@@ -50,9 +50,11 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
+use crate::sim::powered_unit::powered_unit_arrival;
 use crate::sim::radio::{self, RadioMessage, RadioPayload};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::slave_manager::begin_slave_hunt;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
@@ -520,7 +522,16 @@ impl Simulation {
             }
             // 0x00739F21..0x00739F59 come first: a `PoweredUnit=` type whose
             // house has no powered center goes offline off a building.
-            self.powered_unit_arrival(id, rules, effects);
+            powered_unit_arrival(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.houses,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
             //739F7D..73A234: Eaten consumes the unit before docking, boarding
             //and the Foot sight/mission tail.
             if self.foot_per_cell_eaten(id, rules, registry, effects) {
@@ -1129,7 +1140,8 @@ impl Simulation {
         } else if unit.slave_manager.is_some() {
             //73A9CA..73A9D9: a Slave Miner's manager (+2D8) starts its hunt
             // (6B0CC0) in place of the rally or post.
-            self.begin_slave_hunt(id, rules, effects);
+            begin_slave_hunt(&mut self.substrate, id);
+            self.apply_call_follow_ups(rules, effects);
         } else {
             // A missing House cannot stand in for Human50B730.
             let Some(human) = self

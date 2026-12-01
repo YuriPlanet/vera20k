@@ -22,6 +22,7 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::movement::infantry_jumpjet_destination::prepare_jumpjet_infantry_destination;
 use crate::sim::movement::jumpjet_movement::jumpjet_foot_destination;
+use crate::sim::movement::navcom::begin_foot_destination;
 use crate::sim::movement::navcom::foot_null_destination;
 use crate::sim::movement::scatter::scatter_nearby_cell;
 use crate::sim::movement::scatter_cell::foot_scatter_neighbor;
@@ -1092,7 +1093,14 @@ impl Simulation {
         } else {
             requested
         };
-        if !self.begin_foot_destination(id, true, rules, frame_effects) {
+        let admitted = begin_foot_destination(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            id,
+            true,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
+        if !admitted {
             return Ok(true);
         }
         let Some(kind) = self

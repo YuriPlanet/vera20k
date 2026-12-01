@@ -33,6 +33,8 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::slave_manager::begin_slave_hunt;
+use crate::sim::slave_manager::reset_slave_manager;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
@@ -1921,7 +1923,8 @@ fn hunt_march_on_player(
     }) {
         return;
     }
-    sim.reset_slave_manager(id, rules, &mut ctx.effects);
+    reset_slave_manager(&mut sim.substrate, &sim.session, id);
+    sim.apply_call_follow_ups(rules, &mut ctx.effects);
     let (rx, ry) = sim.resolved_terrain.as_ref().map_or(cell, |terrain| {
         let identity = terrain.native_cell_identity((cell.0 as i16, cell.1 as i16));
         let (x, y) = terrain.native_cell_coord(identity);
@@ -2478,7 +2481,7 @@ const AREA_GUARD_CADENCE_JITTER_MAX: u32 = 5;
 /// post/leash/scan work (4D6D1A..4D6D68), preserving its target and navigation.
 /// Native controls: `harvest_attack_return --area-guard`.
 /// Every other Foot with a SlaveManager starts its hunt there
-/// (`0x004D6D69..0x004D6D73`, [`Simulation::begin_slave_hunt`]).
+/// (`0x004D6D69..0x004D6D73`, [`begin_slave_hunt`]).
 /// After establishing the post, the computer demolition arm queues Sabotage
 /// and returns 1 before leash/Approach/cadence work (4D6DBE..4D6E44), using
 /// the same admission predicate as Guard ([`guard_queues_sabotage`]).
@@ -2553,7 +2556,8 @@ pub(super) fn evaluate_foot_area_guard(
     }
     // `0x004D6D69..0x004D6D73`: a SlaveManager (`+0x2D8`) starts its hunt
     // (StartHunt `0x006B0CC0`, which acts only on an idle manager).
-    sim.begin_slave_hunt(id, rules, &mut ctx.effects);
+    begin_slave_hunt(&mut sim.substrate, id);
+    sim.apply_call_follow_ups(rules, &mut ctx.effects);
     let needs_post = sim.substrate.entities.get(id).is_some_and(|entity| {
         entity.archive_target().is_none() && entity.mission.queued() == MissionId::NONE
     });

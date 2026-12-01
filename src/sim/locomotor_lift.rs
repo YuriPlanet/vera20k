@@ -77,6 +77,7 @@ use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::production::unit_in_contact_war_factory;
+use crate::sim::world::begin_living_ship_sinking;
 use crate::sim::world::cell_objects;
 use crate::sim::world::next_cell_object;
 use crate::sim::world::object_deselect;
@@ -1185,7 +1186,7 @@ impl Simulation {
 
     /// Jumpjet State 5's sink for a dropped object its own landing test
     /// refused over water (`0x0054CEB4..0x0054CF37`): `+0x3CD` and the Stun
-    /// ([`Self::begin_living_ship_sinking`]), its slaves freed to the dropping
+    /// ([`begin_living_ship_sinking`]), its slaves freed to the dropping
     /// Magnetron with no house (`FreeSlaves(+0x428, 0)`, `0x0054CEDF`) and
     /// its SlaveManager deleted, and its death booked
     /// ([`Self::record_manipulated_kill`]).
@@ -1196,12 +1197,18 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        self.begin_living_ship_sinking(
+        begin_living_ship_sinking(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &mut self.interner,
+            &self.session,
+            &mut self.sound_events,
+            &self.houses,
             id,
             crate::sim::world::LivingSinkTrigger::PostWarpValidation,
             rules,
-            effects,
         );
+        self.apply_call_follow_ups(rules, effects);
         let killer = self
             .substrate
             .entities

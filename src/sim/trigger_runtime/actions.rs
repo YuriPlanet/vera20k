@@ -41,6 +41,7 @@ use crate::sim::world::house_by_trigger_selector;
 use crate::sim::world::request_player_outcome;
 use crate::sim::world::reveal_talk_bubble_actor;
 use crate::sim::world::set_spotlight_behavior;
+use crate::sim::world::trigger_chemical_strike;
 use crate::sim::world::trigger_explosion_at_waypoint;
 use crate::sim::world::trigger_play_sound_at_random_waypoint;
 use crate::sim::world::trigger_play_voxel_anim_at_waypoint;
@@ -1895,7 +1896,20 @@ impl Simulation {
                 let Some(waypoint) = action.waypoint_index else {
                     return false;
                 };
-                return self.trigger_chemical_strike(rules, waypoint as i32);
+                let fired = trigger_chemical_strike(
+                    self.playfield_bounds(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &mut self.native_unique_ids,
+                    self.resolved_terrain.as_ref(),
+                    &self.shared_cell_dummy,
+                    rules,
+                    waypoint as i32,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
+                return fired;
             }
             109 => {
                 let Some(waypoint) = action.waypoint_index else {

@@ -24,6 +24,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::jumpjet_movement::jumpjet_move_to;
+use crate::sim::movement::navcom::begin_foot_destination;
 use crate::sim::movement::navcom::foot_null_destination;
 use crate::sim::movement::{DestinationTiming, air_movement, ground_pose};
 use crate::sim::occupancy::OccupancyGrid;
@@ -208,7 +209,14 @@ impl Simulation {
             self.apply_call_follow_ups(rules, frame_effects);
             return;
         };
-        if !self.begin_foot_destination(id, true, rules, frame_effects) {
+        let admitted = begin_foot_destination(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            id,
+            true,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
+        if !admitted {
             return;
         }
         let entity = self.substrate.entities.get_mut(id).unwrap();

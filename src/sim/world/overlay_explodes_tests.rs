@@ -5,6 +5,7 @@ use crate::sim::combat::{TargetKind, world_receiver};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::world::command_schedule::queue_command;
+use crate::sim::world::sim_combat_commit::receive_own_health_c4;
 use crate::sim::world::sim_construction::resolve_rule_animation_lists;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
@@ -297,12 +298,14 @@ fn retail_barrel_death_checks_cardinal_overlay_before_arming_its_death_fuse() {
             .iter()
             .any(|(name, _)| name.eq_ignore_ascii_case("FIRE3"))
     );
-    sim.receive_own_health_c4(
+    receive_own_health_c4(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &mut sim.interner,
         barrel,
         &rules,
-        Some(rules.overlay_registry()),
-        &mut FrameEffects::default(),
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     assert_eq!(
         sim.overlay_grid()
             .unwrap()

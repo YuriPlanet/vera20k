@@ -6,8 +6,7 @@
 //! (`0x004DADF5..0x004DAE59`).
 //!
 //! Receivers:
-//! - Unit `0x00743A50`: [`Simulation::unit_scatter_null`] and
-//!   [`Simulation::unit_scatter_from`].
+//! - Unit `0x00743A50`: [`unit_scatter_null`] and [`unit_scatter_from`].
 //! - Infantry `0x0051D0D0`: `infantry_scatter`.
 //! - Aircraft `0x0041A590`: when the current mission's MissionControl
 //!   `Scatter=` (`+0x9`) is set, `Enter_Idle_Mode(0, 1)` (`0x004176F0`,
@@ -30,14 +29,17 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
 use super::locomotor::MovementLayer;
 use super::scatter_cell::OctantJitter;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::scatter_cell::foot_scatter_neighbor;
 use crate::sim::occupancy::OccupancyGrid;
@@ -45,10 +47,14 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::owner_is_human;
 
 /// The two flags every Scatter call passes after its coordinate, under
@@ -399,11 +405,54 @@ impl Simulation {
         let source = source.filter(|coord| *coord != super::foot_coordinate::NULL_COORD);
         match (entity.category(), source) {
             (EntityCategory::Unit, None) => {
-                self.unit_scatter_null(id, flags, rules, frame_effects);
+                unit_scatter_null(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    &self.terrain_objects,
+                    self.zone_grid.as_ref(),
+                    self.path_grid.as_deref(),
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    self.session.binary_frame(),
+                    id,
+                    flags,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
                 Ok(false)
             }
             (EntityCategory::Unit, Some(source)) => {
-                self.unit_scatter_from(id, source, flags, rules, frame_effects)?;
+                let scattered = unit_scatter_from(
+                    self.playfield_bounds(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    id,
+                    source,
+                    flags,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
+                scattered?;
                 Ok(false)
             }
             (EntityCategory::Infantry, None) => {
@@ -429,160 +478,172 @@ impl Simulation {
             _ => Ok(false),
         }
     }
+}
 
-    /// `UnitClass::Scatter @ 0x00743A50` with a null coordinate
-    /// (`0x00743BE0..0x00743C9B`): after [`unit_scatter_admitted`], the
-    /// nearby passable cell and `SetDestination(cell, 1)` (`0x00744063..
-    /// 0x00744070`), whose answer native does not read. This arm draws no
-    /// RNG, queues no mission and runs no Process. The setter
-    /// ([`Simulation::set_unit_destination`]) reaches the Move_To of
-    /// every retail Unit locomotor.
-    fn unit_scatter_null(
-        &mut self,
-        id: u64,
-        flags: ScatterFlags,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
+/// `UnitClass::Scatter @ 0x00743A50` with a null coordinate
+/// (`0x00743BE0..0x00743C9B`): after [`unit_scatter_admitted`], the
+/// nearby passable cell and `SetDestination(cell, 1)` (`0x00744063..
+/// 0x00744070`), whose answer native does not read. This arm draws no
+/// RNG, queues no mission and runs no Process. The setter
+/// ([`Simulation::set_unit_destination`]) reaches the Move_To of
+/// every retail Unit locomotor.
+fn unit_scatter_null(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    flags: ScatterFlags,
+    rules: &RuleSet,
+) {
+    let Some(unit) = entities.get(id) else {
+        return;
+    };
+    if !unit_scatter_admitted(interner, unit, flags, rules, binary_frame) {
+        return;
+    }
+    if let Some(cell) = scatter_nearby_cell(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        binary_frame,
+        id,
+        rules,
     ) {
-        let Some(unit) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if !unit_scatter_admitted(
-            &self.interner,
-            unit,
-            flags,
-            rules,
-            self.session.binary_frame(),
-        ) {
-            return;
-        }
-        if let Some(cell) = scatter_nearby_cell(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            self.session.binary_frame(),
+        // The setter is this scatter's last act: left for the world
+        // caller ([`CallFollowUp::UnitDestination`]), which makes it right
+        // after this returns.
+        call_follow_ups.push(CallFollowUp::UnitDestination {
             id,
-            rules,
-        ) {
-            self.set_unit_destination(
-                id,
-                NavTargetRef::cell(cell.0, cell.1),
-                rules,
-                true,
-                frame_effects,
-            );
-        }
+            target: NavTargetRef::cell(cell.0, cell.1),
+            clear_queue: true,
+        });
     }
+}
 
-    /// `UnitClass::Scatter @ 0x00743A50` with a real coordinate
-    /// (`0x00743CA0..0x00744070`), after [`unit_scatter_admitted`]. In native
-    /// order it refuses:
-    /// - the current mission's MissionControl `Paralyzed=` (`+7`,
-    ///   `0x00743CA7`; no mission reads it clear);
-    /// - a harvester docked for unload (`+0x6D1`, `miner.unload_active`,
-    ///   `0x00743CD7`);
-    /// - a NavCom (`+0x5A4`) with the turret rotation latch (`+0x6AF`,
-    ///   `0x00743CFD`); a NavCom without no-kidding was refused before;
-    /// - unless forced, a Target (`+0x2B4`, [`crate::sim::combat::target_present`])
-    ///   three times in four: one Scenario `RandomRanged(1, 4)` must answer 1
-    ///   (`0x00743D2B`).
-    ///
-    /// Then the away heading's octant with one Scenario `RandomRanged(0, 2)`
-    /// less one ([`OctantJitter::Unit`]), the shared Foot walk
-    /// ([`Self::foot_scatter_neighbor`]) and, for a found cell,
-    /// `Queue_Mission(Move, 0)` and `SetDestination(cell, 1)`
-    /// (`0x0074404A..0x00744070`, whose answer native does not read). No
-    /// Process runs. Native execution: tools/spatial_oracle/unit_source_scatter.
-    pub(super) fn unit_scatter_from(
-        &mut self,
-        id: u64,
-        source: DriveCoord,
-        flags: ScatterFlags,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
-        let Some(unit) = self.substrate.entities.get(id) else {
-            return Ok(());
-        };
-        if !unit_scatter_admitted(
-            &self.interner,
-            unit,
-            flags,
-            rules,
-            self.session.binary_frame(),
-        ) || crate::sim::mission::control::current_control(rules, &unit.mission)
+/// `UnitClass::Scatter @ 0x00743A50` with a real coordinate
+/// (`0x00743CA0..0x00744070`), after [`unit_scatter_admitted`]. In native
+/// order it refuses:
+/// - the current mission's MissionControl `Paralyzed=` (`+7`,
+///   `0x00743CA7`; no mission reads it clear);
+/// - a harvester docked for unload (`+0x6D1`, `miner.unload_active`,
+///   `0x00743CD7`);
+/// - a NavCom (`+0x5A4`) with the turret rotation latch (`+0x6AF`,
+///   `0x00743CFD`); a NavCom without no-kidding was refused before;
+/// - unless forced, a Target (`+0x2B4`, [`crate::sim::combat::target_present`])
+///   three times in four: one Scenario `RandomRanged(1, 4)` must answer 1
+///   (`0x00743D2B`).
+///
+/// Then the away heading's octant with one Scenario `RandomRanged(0, 2)`
+/// less one ([`OctantJitter::Unit`]), the shared Foot walk
+/// ([`Self::foot_scatter_neighbor`]) and, for a found cell,
+/// `Queue_Mission(Move, 0)` and `SetDestination(cell, 1)`
+/// (`0x0074404A..0x00744070`, whose answer native does not read). No
+/// Process runs. Native execution: tools/spatial_oracle/unit_source_scatter.
+pub(super) fn unit_scatter_from(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &crate::sim::houses::Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    id: u64,
+    source: DriveCoord,
+    flags: ScatterFlags,
+    rules: &RuleSet,
+) -> Result<(), String> {
+    let Some(unit) = entities.get(id) else {
+        return Ok(());
+    };
+    if !unit_scatter_admitted(interner, unit, flags, rules, session.binary_frame())
+        || crate::sim::mission::control::current_control(rules, &unit.mission)
             .is_some_and(|entry| entry.paralyzed)
-            || unit
-                .miner
-                .as_ref()
-                .is_some_and(|miner| miner.unload_active())
-            || (unit.navigation.nav_com().is_some() && unit.turret_rotation_latch.is_set())
-        {
-            return Ok(());
-        }
-        if crate::sim::combat::target_present(
-            unit.attack_target.target(),
-            &self.substrate.entities,
-            &self.terrain_objects,
-        ) && !flags.forced
-            && self.scenario_rng.next_range_u32_inclusive(1, 4) != 1
-        {
-            return Ok(());
-        }
-        let current = super::foot_coordinate::current_coordinate(unit);
-        let start = super::scatter_cell::source_start_direction(
-            (current.x, current.y),
-            (source.x, source.y),
-            OctantJitter::Unit,
-            &mut self.scenario_rng,
-        );
-        let Some(cell) = foot_scatter_neighbor(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &self.fog,
-            &self.house_alliances,
-            &self.team_script_vm,
-            &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            id,
-            start,
-            rules,
-        )?
-        else {
-            return Ok(());
-        };
-        if let Some(unit) = self.substrate.entities.get_mut(id) {
-            crate::sim::mission::authority::queue_entity_mission_deferred(
-                unit,
-                crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Move),
-            );
-        }
-        self.set_unit_destination(
-            id,
-            NavTargetRef::cell(cell.0, cell.1),
-            rules,
-            true,
-            frame_effects,
-        );
-        Ok(())
+        || unit
+            .miner
+            .as_ref()
+            .is_some_and(|miner| miner.unload_active())
+        || (unit.navigation.nav_com().is_some() && unit.turret_rotation_latch.is_set())
+    {
+        return Ok(());
     }
+    if crate::sim::combat::target_present(unit.attack_target.target(), &*entities, terrain_objects)
+        && !flags.forced
+        && rng.next_range_u32_inclusive(1, 4) != 1
+    {
+        return Ok(());
+    }
+    let current = super::foot_coordinate::current_coordinate(unit);
+    let start = super::scatter_cell::source_start_direction(
+        (current.x, current.y),
+        (source.x, source.y),
+        OctantJitter::Unit,
+        &mut *rng,
+    );
+    let Some(cell) = foot_scatter_neighbor(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        &*entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        terrain,
+        overlays,
+        ares_firestorm,
+        id,
+        start,
+        rules,
+    )?
+    else {
+        return Ok(());
+    };
+    if let Some(unit) = entities.get_mut(id) {
+        crate::sim::mission::authority::queue_entity_mission_deferred(
+            unit,
+            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Move),
+        );
+    }
+    call_follow_ups.push(CallFollowUp::UnitDestination {
+        id,
+        target: NavTargetRef::cell(cell.0, cell.1),
+        clear_queue: true,
+    });
+    Ok(())
 }
 
 /// `FootClass::Find_Nearby_Passable_Cell` as both null-coordinate Scatter

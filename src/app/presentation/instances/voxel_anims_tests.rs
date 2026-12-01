@@ -79,12 +79,8 @@ fn a_dying_war_miners_tyres_draw_from_admission_to_the_pose_page() {
         sim.reveal(miner),
         crate::sim::world::RevealOutcome::Revealed { .. }
     ));
-    sim.receive_own_health_c4(
-        miner,
-        rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    sim.receive_own_health_c4(miner, rules);
+    sim.apply_call_follow_ups_for_test(rules);
     let ids = sim.voxel_anims().ids();
     // [HARV] MaxDebris=6, DebrisTypes=TIRE: this seed's budget is positive.
     assert!(!ids.is_empty(), "the death threw no tyre");

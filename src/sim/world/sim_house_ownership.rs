@@ -28,6 +28,7 @@ use crate::sim::ares_veterancy::update_ares_academy_membership;
 #[cfg(feature = "phobos")]
 use crate::sim::attach_effect::phobos_attach_effects_on_owner_change;
 use crate::sim::bounty::flush_bounty_display;
+use crate::sim::building_art::enable_building_after_owner_change;
 use crate::sim::cell_neighbors::foot_neighbors_after_owner_change;
 #[cfg(feature = "debug-tools")]
 use crate::sim::cheats::debug_flags_for;
@@ -875,7 +876,14 @@ impl Simulation {
             building.seldom.ares.display_production_to.remove(new_owner);
         }
         // Building4484AF precedes the delegated Techno owner transfer.
-        self.enable_building_after_owner_change(stable_id, rules);
+        enable_building_after_owner_change(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            stable_id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         // `0x00448559..0x004486C8`: the objects docked at a building go along
         // with it or are sent off.
         let taken_along = if category == EntityCategory::Structure {
