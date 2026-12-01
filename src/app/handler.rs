@@ -926,6 +926,18 @@ impl App {
     /// the page with the dialog still in its state.
     #[cfg(target_os = "android")]
     fn android_back_cancel_dialog(state: &mut AppState) -> bool {
+        // The network cards: the failure box has one button, which finishes it,
+        // and the connection wait's only lower button is Quit.
+        if state.match_state.network_failure.is_some() {
+            crate::app::match_runtime::network_failure::acknowledge(&mut state.match_state);
+            return true;
+        }
+        if state.match_state.network_wait.page().is_some() {
+            crate::app::match_runtime::network_match::request_leave(
+                &mut state.match_state.network_wait,
+            );
+            return true;
+        }
         if state.frontend.keyboard_dialog.is_some() {
             crate::app::input::keyboard::cancel(state);
             return true;
