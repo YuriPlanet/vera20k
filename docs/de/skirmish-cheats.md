@@ -10,7 +10,7 @@ lang: de
 
 Drücken Sie während eines Offline-Gefechts **Enter** oder **Rücktaste**, um den Chat zu öffnen. Geben Sie eine Nachricht ein und drücken Sie die Eingabetaste, um sie in Ihrem Match anzuzeigen. Lange Nachrichten werden während der Eingabe abschnittsweise angezeigt. **Esc** löscht den Text, der sich noch in der Zeile befindet. Der lokale Chat funktioniert auch ohne Cheats.
 
-Um Befehle zu verwenden, aktivieren Sie vor dem Spiel unter **Gefecht → Spieloptionen** **Cheat-Codes zulassen**. Öffnen Sie den Chat, geben Sie den vollständigen Befehl ein (z. B. `/help`) und drücken Sie die Eingabetaste. Bei aktivierten Cheats öffnet **/** auch den Chat mit dem bereits eingegebenen Schrägstrich.
+Um Befehle zu verwenden, aktivieren Sie vor dem Spiel unter **Gefecht → Spieloptionen** **Cheatcodes erlauben**. Öffnen Sie den Chat, geben Sie den vollständigen Befehl ein (z. B. `/help`) und drücken Sie die Eingabetaste. Bei aktivierten Cheats öffnet **/** auch den Chat mit dem bereits eingegebenen Schrägstrich.
 
 | Befehl | Wirkung |
 | --- | --- |

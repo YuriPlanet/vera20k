@@ -27,11 +27,11 @@ lang: zh-CN
 | `ToolTipColor` | `164,210,255` | 游戏内工具提示文本/边框 |
 | `GraphicalText.Image` + `GraphicalText.Palette` | 未设置：InitGame 的文字 `GRFXTXT.SHP` / `.PAL` | victory/defeat banner (`app::presentation::outcome_banner`) |
 | `CampaignScore.Background` / `.Transition` / `.Animation` / `.Palette` | the side's row of `SideExt::initialize` (Allied `ASCRBKMD/ASCRTMD/ASCRAMD` + `ASCORE.PAL`, Soviet `SSCRBKMD…` + `SSCORE.PAL`, Yuri and later sides `SYCRBKMD…` + `YSCORE.PAL`) | Campaign StandaloneScore art (`render::main_menu_shell_chrome::build_campaign_score_art`) |
-| `MultiplayerScore.Background` / `.Palette` | `MPASCRNL.SHP` + `MPASCRN.PAL`, `MPSSCRNL.SHP` + `MPSSCRN.PAL`, `MPYSCRNL.SHP` + `MPYSCRN.PAL` | 小冲突得分屏幕艺术 (`build_score_art`) |
+| `MultiplayerScore.Background` / `.Palette` | `MPASCRNL.SHP` + `MPASCRN.PAL`, `MPSSCRNL.SHP` + `MPSSCRN.PAL`, `MPYSCRNL.SHP` + `MPYSCRN.PAL` | 遭遇战得分屏幕艺术 (`build_score_art`) |
 | `MultiplayerScore.Bars` | `mpascrnlbar~~.pcx` / `mpsscrnlbar~~.pcx` / `mpyscrnlbar~~.pcx` | 十个分数段；第一个 `~~` 采用两位数的乐队编号 |
 | `CampaignScore.UnderParTheme` / `.OverParTheme` | `SCORE` | 活动对话框`0x103` 主题从`WM_INIT` 开始，通过与排名字符串相同的`0x6C9231` 比较来选择 |
 | `DialogBackground.Image` + `.Palette` | 未设置：股票`PUDLGBGN/A/S/Y.SHP`与`DIALOG(N/Y).PAL`并排 | shell 对话框 chrome 的三个侧面插槽 |
-| `MultiplayerScore.WinTheme` / `.LoseTheme` | `SCORE` | 主题小冲突对话框`0x108`开始，选择本地玩家的`HouseClass+0x1F5`击败旗帜 |
+| `MultiplayerScore.WinTheme` / `.LoseTheme` | `SCORE` | 主题遭遇战对话框`0x108`开始，选择本地玩家的`HouseClass+0x1F5`击败旗帜 |
 | `MessageTextColor` | 运行时 ColorScheme 21（`[Colors]` 条目 10） | 地图操作 11 消息 |
 | `Sidebar.MixFileIndex` | 1 | 侧边栏 MIX |
 | `Sidebar.YuriFileNames` | 没有 | 侧边栏文件名 |
@@ -57,7 +57,7 @@ lang: zh-CN
 
 ## 残差
 
-- 当构建分数模型时，小冲突主题名称会被解析一次，而本机会在每次 `0x5C9B75` 调用时重新读取一方的字段；本地播放器，其 `HouseClass+0x1F5` 在终端快照保持主题已启动后发生变化。
+- 当构建分数模型时，遭遇战主题名称会被解析一次，而本机会在每次 `0x5C9B75` 调用时重新读取一方的字段；本地播放器，其 `HouseClass+0x1F5` 在终端快照保持主题已启动后发生变化。
 - 每个游戏负载都会解析一次对话框对：外壳镀铬图集保留三个侧面插槽，并在负载解析不同的对时被丢弃，因此在比赛之间更改其 `DialogBackground.*` 的侧面会在下一次绘制时重建。插槽 0 (`PUDLGBGN`) 是工艺美术，从未重建。
 - 比难度行短的自定义 `AI.BaseDefenseCounts` 向量会被预检视为缺失难度而拒绝；通过向量的本机读取是未定义的数据。
 - 保存保存新字段；无法加载具有已停用 `ares` 功能的旧版本的保存。

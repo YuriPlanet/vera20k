@@ -75,7 +75,7 @@ Open：一对，其两种类型的 TurretCount 或 IsGattling 不同。 Native �
 - 音频：磁控管下的移动声音（`0x4DAA68`、`0x7101CF`）、两栖水声（`0x51D799`）以及松散的 WAV 样本和额外的音频包（`0x4016F0`）。
 - Ares 战役菜单（uimd.ini `[UISettings]` `CampaignList`、`Campaign1`..`Campaign4`、战役键 `DebugOnly`/`HoverSound`/`Summary`）和无限的玩家颜色（`[Colors] Count` 以上 8）。 Ares 的默认设置与引擎匹配。请参阅[ares-sidebar-ui-hooks.md](ares-sidebar-ui-hooks.md)。
 - Ares 的 MapSnapshot 键盘命令（钩`0x533058`）； FPSCounter、TogglePower 和调试命令位于[ares-commands.md](ares-commands.md) 中。
-- 前端挂钩在以下未触及的部分中：小冲突 MultiEngineer 选项和 uimd.ini 设置。 DLL 管道（校验和、保存流、复制保护、日志、调配、启动和命令行）位于[ares-skipped-hooks.md](ares-skipped-hooks.md) 中。
+- 前端挂钩在以下未触及的部分中：遭遇战 MultiEngineer 选项和 uimd.ini 设置。 DLL 管道（校验和、保存流、复制保护、日志、调配、启动和命令行）位于[ares-skipped-hooks.md](ares-skipped-hooks.md) 中。
 - 叠加雷达颜色（OverlayTypeClass_GetRadarColor、`1006ACC0`、钩子`0x5FED00`）：Ares 返回 OverlayType 的 `RadarColor` 字段，VERA 在其中读取地图预览的 SHP 帧标题颜色。 `Misc/RMG.cpp` 的其余部分位于[ares-rmg.md](ares-rmg.md) 中。
 
 ## 如何继续

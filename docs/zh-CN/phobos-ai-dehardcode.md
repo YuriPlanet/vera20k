@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-这些键可调整小冲突计算机房的硬编码最后阶段行为及其在 MCV 部署后的重组。它们在每个构建中都起作用：规则、模式或地图中的任何一个都会在游戏中打开Phobos ([the Phobos switch](phobos.md#the-phobos-switch))，如果房子里没有Phobos，就会像原版一样出售、狩猎和重组。
+这些键可调整遭遇战计算机房的硬编码最后阶段行为及其在 MCV 部署后的重组。它们在每个构建中都起作用：规则、模式或地图中的任何一个都会在游戏中打开Phobos ([the Phobos switch](phobos.md#the-phobos-switch))，如果房子里没有Phobos，就会像原版一样出售、狩猎和重组。
 
 ```ini
 [General]

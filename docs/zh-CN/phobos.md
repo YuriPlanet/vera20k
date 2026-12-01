@@ -108,7 +108,7 @@ Phobos 由 **Belonit** (Gluk-v48) 和 **Kerbiter** (Metadorius) 于 2020 年创�
 - 遭遇战 AI 解硬编码（最后一站销售/狩猎、MCV 部署重组）- **TaranDahl**。
 - 并行 AI 队列禁止 - **Trsdy**、**NetsuNegi**（按类别）、**Starkku**（按 TechnoType）。
 - 目标评估地图区域检查 (`TargetZoneScanType`) - **Starkku**。
-- 无限的小冲突颜色 - **莫顿**。
+- 无限的遭遇战颜色 - **莫顿**。
 - 超级武器侧边栏 - **NetsuNegi**、**CrimRecya**。
 - 俯卧速度定制 - **TaranDahl**。
 - 为建筑物输入选择 - **TaranDahl**（代码），**Ollerus**（文档）。

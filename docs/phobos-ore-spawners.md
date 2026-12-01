@@ -23,8 +23,7 @@ SpawnsTiberium.CellsPerAnim=1      ; integer or min,max
 SpawnsTiberium.Particle=           ; ParticleType
 ```
 
-`TerrainTypeExt::LoadFromINI` hangs off `TerrainTypeClass_LoadFromINI @
-0x0071E0A6`, the end of every `TerrainTypeClass::ReadINI @ 0x0071DEA0` pass, and
+`TerrainTypeExt::LoadFromINI` hangs off `TerrainTypeClass_LoadFromINI @ 0x0071E0A6`, the end of every `TerrainTypeClass::ReadINI @ 0x0071DEA0` pass, and
 each `Valueable` read retains the field it is given when its key is absent or
 cannot be parsed. A later Rules, mode or map layer therefore overrides only the
 keys it names. `GrowthStage=` and `CellsPerAnim=` are

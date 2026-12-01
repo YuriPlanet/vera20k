@@ -10,7 +10,7 @@ lang: de
 
 `[VERA] SidebarColumns=` wählt aus, wie viele Build-Bilder eine Seitenleistenzeile enthält. gamemd legt zwei ab (GetVisibleSlotCount `0x006AC430` zählt `2 * rows`), und VERA kann drei bis fünf innerhalb derselben 168-Pixel-Seitenleiste ablegen, indem es die Zellen verkleinert. Dies ist ein VERA-Anzeigemodus: `sim/` liest ihn nie, daher sind Speicherungen, Wiedergaben, Netzwerksynchronisierung und die KI nicht betroffen.
 
-Legen Sie es unter **Optionen → Benutzeroberfläche → Seitenleistenspalten** fest. Es gilt sofort und wird als `[VERA] SidebarColumns=` in `VERA.INI` gespeichert; Der Profilschreiber speichert den Schlüssel erneut mit den anderen `[VERA]`-Werten, und auch das direkte Bearbeiten der Datei funktioniert.
+Legen Sie es unter **Optionen → Benutzeroberfläche → Seitenleisten-Spalten** fest. Es gilt sofort und wird als `[VERA] SidebarColumns=` in `VERA.INI` gespeichert; Der Profilschreiber speichert den Schlüssel erneut mit den anderen `[VERA]`-Werten, und auch das direkte Bearbeiten der Datei funktioniert.
 
 | Wert | Spalten |
 |---|---|

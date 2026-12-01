@@ -1373,6 +1373,7 @@ Referenzen nur für Kunden, beschreibbar mit `client_set` und `client_set_bytes`
 
 ## 8. Namensarten, Suchbereiche und andere Aufzählungen <a id="8-name-kinds-search-scopes-and-other-enums"></a>
 
+<a id="81-name-kinds-lookup"></a>
 ### 8.1 Namensarten (`lookup`)
 
 | # | Freundlich | Suchziel oder spezieller Rückgabewert |

@@ -13,8 +13,7 @@ two hooks: `TacticalClass_DrawPlacement_PlacementPreview @ 0x6D528A`
 `CellClass_Draw_It_SetPlacementGridTranslucency @ 0x47EFAE`.
 
 The preview needs three switches at once: the rules global
-`[AudioVisual] PlacementPreview=yes`, the client `[Phobos]
-ShowPlacementPreview=yes`, and the building type's own `PlacementPreview=yes`
+`[AudioVisual] PlacementPreview=yes`, the client `[Phobos] ShowPlacementPreview=yes`, and the building type's own `PlacementPreview=yes`
 (default yes).
 
 ```ini

@@ -14,7 +14,7 @@ lang: zh-CN
 
 |关键|效果|
 | --- | --- |
-| `File.Flag=` | 每个`Game_GetFlagSurface`（`0x1001DCE0`，补丁站点`0x4E3562`，5字节）消费者的徽章表面：小冲突/LAN/WOL玩家和对手行，合作得分屏幕，外交行和加载进度行。库存 ID 保留 `usai.pcx` … `yrii.pcx` 和其他 ID `rani.pcx`。名称小写并缩减为 31 字节；空值保留当前文件，`none`/`<none>` 清除它，这会回答`0x4E3567` 处钩子的空表面分支，因此该行显示`rani.pcx`。 HouseType 数组外部的国家/地区索引（观察者或随机行）将选股链保持在`0x4E3579`。 |
+| `File.Flag=` | 每个`Game_GetFlagSurface`（`0x1001DCE0`，补丁站点`0x4E3562`，5字节）消费者的徽章表面：遭遇战/LAN/WOL玩家和对手行，合作得分屏幕，外交行和加载进度行。库存 ID 保留 `usai.pcx` … `yrii.pcx` 和其他 ID `rani.pcx`。名称小写并缩减为 31 字节；空值保留当前文件，`none`/`<none>` 清除它，这会回答`0x4E3567` 处钩子的空表面分支，因此该行显示`rani.pcx`。 HouseType 数组外部的国家/地区索引（观察者或随机行）将选股链保持在`0x4E3579`。 |
 | `MenuText.Status=` | 国家/地区下拉列表中的状态帮助 CSF 键。库存ID保留`STT:PlayerSide*`；其他ID保留`GUI:Unknown`。 |
 | `File.Taunt=` | 嘲讽路径（31 字节；`none` 清除它），用 `~~`（Ares 文档）或 `%02i`（库存默认值）替换为两位数的嘲讽编号。 |
 | `ListIndex=` | 下拉位置；领带保持`[Countries]`秩序。负值会隐藏该行。默认 100。 |
@@ -32,7 +32,7 @@ lang: zh-CN
 
 - `RuleSet::country_flag`、`country_status_key`、`country_taunt_pattern`、`country_list_index`、`country_random_weight`、`country_ai_random_weight` 项目保留的 CountryExt 值。
 - `ui::skirmish_shell::country_choices` 排序/隐藏； `CountryMenuCatalog` 在每个可见国家旁边都有国旗和状态。
-- `SkirmishShellChromeAtlas` 预加载库存标志以及启动规则中的每个自定义`File.Flag`；小冲突/合作行使用目录名称。
+- `SkirmishShellChromeAtlas` 预加载库存标志以及启动规则中的每个自定义`File.Flag`；遭遇战/合作行使用目录名称。
 - `app::loading::pump::loading_row_insignia` 从其自己的 HouseType 索引解析每个加载进度行，`render::loading_screen_chrome` 将该名称解码到尝试的图集中。指数超过 9 的国家/地区的行现在会在股票链没有条目的地方绘制自己的标志；观察者行保留`obsi.pcx`。
 - `app::input::taunt`和`SfxPlayer::play_taunt`将嘲讽号码替换为国家模式；缺少的自定义模式仅针对索引 0..9 回退到库存字节映射。
 

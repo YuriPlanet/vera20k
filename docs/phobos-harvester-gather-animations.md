@@ -32,8 +32,7 @@ inside `UnitClass::DrawIt @ 0x0073CEC0`. The overlay appears under the same
 gates as the stock one — a `Harvester=` type, its harvest latch raised, its
 locomotor not moving now, and no temporal warp in flight. Then:
 
-- the harvester's own cell answers `CellClass::GetContainedTiberiumIndex @
-  0x00485010`; a cell holding no resource takes the stock draw;
+- the harvester's own cell answers `CellClass::GetContainedTiberiumIndex @ 0x00485010`; a cell holding no resource takes the stock draw;
 - `OreGathering.Tiberiums=` is searched for that index, and an empty list means
   slot 0 for every resource;
 - the slot selects `OreGathering.Anims=`'s animation image and

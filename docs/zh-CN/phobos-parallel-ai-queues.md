@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-除了您排除的类别或技术类型之外，这些键可以让小冲突计算机室并行克隆生产。它们在每个构建中都有效：规则、模式或地图中的 `ForbidParallelAIQueues` 键可在游戏中打开 Phobos ([the Phobos switch](phobos.md#the-phobos-switch))，如果没有 Phobos，则所有这些都不会运行。 `AllowParallelAIQueues`，Ares也读，但不会打开它。
+除了您排除的类别或技术类型之外，这些键可以让遭遇战计算机室并行克隆生产。它们在每个构建中都有效：规则、模式或地图中的 `ForbidParallelAIQueues` 键可在游戏中打开 Phobos ([the Phobos switch](phobos.md#the-phobos-switch))，如果没有 Phobos，则所有这些都不会运行。 `AllowParallelAIQueues`，Ares也读，但不会打开它。
 
 ```ini
 [GlobalControls]
