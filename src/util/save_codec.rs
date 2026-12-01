@@ -174,10 +174,6 @@ fn lacks(
         .any(|&(name, fields)| name == owner && fields.contains(&field))
 }
 
-fn historical_lacks(layout: &PreviousLayout, owner: &str, field: &str) -> bool {
-    lacks(layout.absent_fields, owner, field)
-}
-
 fn removes(layout: &PreviousLayout, owner: &str, field: &str) -> bool {
     lacks(layout.removed_fields, owner, field)
 }
@@ -779,7 +775,7 @@ impl<'de> de::SeqAccess<'de> for HistoricalFields<'_, 'de, '_> {
             return Ok(Some(value));
         }
         if let Some(previous) = &mut self.de.previous
-            && historical_lacks(&previous.layout, self.name, field)
+            && lacks(previous.layout.absent_fields, self.name, field)
         {
             // The widest absent field is the Wasm modules' saved state
             // (`SavedExtModules`, 162 bytes of empty lengths, a None tag and a false).
