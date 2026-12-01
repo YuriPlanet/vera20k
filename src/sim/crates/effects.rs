@@ -356,13 +356,15 @@ fn magnitude_amount(magnitude: NativeF64Bits) -> i32 {
 /// SW, W, NW), each one `Apply_area_damage(cellCentre, amount, 0, warhead, 0,
 /// 0)` whose arg3 source of 0 walks no per-cell spread. No RNG and no sound:
 /// the arm jumps to the shared anim tail past `0x004832F0`.
+///
+/// The nine calls are left for the world caller in that order
+/// ([`DamageNote::Area`]): the centres are listed first, and each one reads
+/// only its cell's coordinates, which no damage writes.
 pub(super) fn apply_gas_crate(
     sim: &mut Simulation,
     rules: &RuleSet,
-    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     cell: (i16, i16),
     magnitude: NativeF64Bits,
-    frame_effects: &mut FrameEffects<'_>,
 ) {
     // `0x00481DE7..0x00481E06` walks the 0x8874C4 WarheadType array for
     // "GAS" through the `strcasecmp` finder 0x75E4A0; the WarheadType
@@ -394,17 +396,12 @@ pub(super) fn apply_gas_crate(
         let centre = super::pickup::crate_center(sim.resolved_terrain.as_ref(), target, receiver);
         // CellClass::PickupCrate481A00 passes affectsTiberium=false at
         // 481E19/481E71 (original gamemd.exe); ordinary receivers still run.
-        crate::sim::combat::world_receiver::apply_area_damage(
-            sim,
-            rules,
-            registry,
-            crate::sim::projectile::ProjectileCoord::new(centre.x, centre.y, centre.z),
-            amount,
-            warhead,
-            false,
-            (crate::sim::combat::RAD_NO_ATTACKER, None, warhead_ref),
-            frame_effects,
-        );
+        sim.substrate.call_follow_ups.damage(DamageNote::Area {
+            impact: crate::sim::projectile::ProjectileCoord::new(centre.x, centre.y, centre.z),
+            damage: amount,
+            affects_tiberium: false,
+            origin: (crate::sim::combat::RAD_NO_ATTACKER, None, warhead_ref),
+        });
     }
 }
 

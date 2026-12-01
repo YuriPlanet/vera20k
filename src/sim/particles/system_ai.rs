@@ -192,7 +192,8 @@ where
         // same tail (0x005A444C). A Gas or Web system runs its own Web
         // particles with its frame's context ([`super::gas::tick_system`]).
         ParticleBehavesLike::Web => {
-            super::web::tick_particle(p, sim, rules, crate::sim::world::UninitContext::new(rules))
+            super::web::tick_particle(p, sim, rules);
+            sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
         }
     }
     finish_lifetime(p);

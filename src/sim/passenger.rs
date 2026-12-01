@@ -101,6 +101,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::vision::FogState;
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
@@ -624,7 +625,8 @@ impl Simulation {
             });
         }
         if rider {
-            let _ = self.enter_open_topped(passenger, context.rules(), context.effects());
+            let _ = self.enter_open_topped(passenger);
+            self.apply_call_follow_ups(context.rules(), context.effects());
         }
         self.add_passenger_voiced(carrier, &[(passenger, size)], voices, context)
     }
@@ -647,7 +649,8 @@ impl Simulation {
             });
         }
         if open_topped {
-            let registered = self.enter_open_topped(passenger, rules, effects);
+            let registered = self.enter_open_topped(passenger);
+            self.apply_call_follow_ups(rules, effects);
             debug_assert!(registered, "accepted open-topped passenger remains active");
         }
     }
@@ -657,14 +660,17 @@ impl Simulation {
     /// `0x0071047D`): ResetOrdersToGuard (vt+0x3D0, `0x00710484`), then
     /// LogicClass::AddObject(rider, false) (`0x00710492`), so its AI stays in
     /// the logic order. Answers whether the rider is in that order.
-    fn enter_open_topped(
-        &mut self,
-        passenger: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        self.reset_orders_to_guard(passenger, rules, effects);
-        self.register_open_topped_passenger(passenger)
+    ///
+    /// Sim-scale deviation: the reset is left for the world caller
+    /// ([`CallFollowUp::GuardOrders`]), so it runs after the AddObject. The
+    /// reset changes the rider's orders and the AddObject its logic
+    /// membership, and neither reads what the other writes.
+    fn enter_open_topped(&mut self, passenger: u64) -> bool {
+        let registered = self.register_open_topped_passenger(passenger);
+        self.substrate
+            .call_follow_ups
+            .push(CallFollowUp::GuardOrders { id: passenger });
+        registered
     }
 
     /// CargoClass::AddPassenger4733A0: Limbo the supplied head, then attach

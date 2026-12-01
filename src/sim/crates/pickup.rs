@@ -897,14 +897,8 @@ pub(crate) fn pickup_crate(
                 );
             }
             POWERUP_GAS => {
-                effects::apply_gas_crate(
-                    sim,
-                    rules,
-                    Some(registry),
-                    cell,
-                    magnitude,
-                    frame_effects,
-                );
+                effects::apply_gas_crate(sim, rules, cell, magnitude);
+                sim.apply_call_follow_ups(rules, frame_effects);
             }
             POWERUP_TIBERIUM => {
                 if let Err(error) =

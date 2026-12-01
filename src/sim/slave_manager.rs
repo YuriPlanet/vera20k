@@ -1000,7 +1000,8 @@ impl Simulation {
                 // 0x006B020F..0x006B022A: a Slave Miner recalls its idle
                 // slaves and hunts.
                 if unit {
-                    self.reset_live_slaves(master, rules, frame_effects);
+                    self.reset_live_slaves(master);
+                    self.apply_call_follow_ups(rules, frame_effects);
                     self.substrate
                         .set_manager_state(master, ManagerState::Scanning, i32::MAX);
                 }
@@ -1175,13 +1176,10 @@ impl Simulation {
     /// Every live node's slave (not state 6, not empty), last first, reset
     /// to Guard (`vt+0x3D0`, `TechnoClass::ResetOrdersToGuard`): the loop
     /// 0x006B0490, 0x006B0C80, 0x006B0CC0, 0x006B0D10 and
-    /// HandleReturnedSlaves each run.
-    pub(crate) fn reset_live_slaves(
-        &mut self,
-        master: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    /// HandleReturnedSlaves each run. Each reset is a Guard note for the
+    /// world caller ([`CallFollowUp::GuardOrders`]), in the loop's order: the
+    /// slaves are listed before the first reset, and nothing follows the last.
+    pub(crate) fn reset_live_slaves(&mut self, master: u64) {
         let slaves: Vec<u64> =
             self.substrate
                 .slave_manager(master)
@@ -1195,7 +1193,9 @@ impl Simulation {
                         .collect()
                 });
         for slave in slaves {
-            self.reset_orders_to_guard(slave, rules, frame_effects);
+            self.substrate
+                .call_follow_ups
+                .push(CallFollowUp::GuardOrders { id: slave });
         }
     }
 
@@ -1397,7 +1397,8 @@ impl Simulation {
                     self.substrate
                         .set_manager_state(master, ManagerState::Travelling, i32::MAX);
                 }
-                self.reset_live_slaves(master, rules, frame_effects);
+                self.reset_live_slaves(master);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
         }
     }

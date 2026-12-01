@@ -439,7 +439,11 @@ fn emp_cannon(
             }
             delay
         }
-        2 => emp_shot(sim, rules, id, cell),
+        2 => {
+            let delay = emp_shot(sim, rules, id, cell);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
+            delay
+        }
         _ => {
             if let Some(entity) = sim.substrate.entities.get_mut(id) {
                 entity.set_barrel_elevation(crate::sim::game_entity::BARREL_LEVEL, now);
@@ -703,7 +707,10 @@ fn emp_barrel_pitch(
 /// type's recoil arms (`0x0044D48C..0x0044D4BB`) and, unless `IsGattling=`
 /// (`+0xCD5`), one Main draw picks a `Report=` sound at GetFLH(0)
 /// (`0x0044D4D4..0x0044D51A`); status 3, returns 1. A refused shot is deleted
-/// and the cannon parks.
+/// and the cannon parks. The bullet's Fire is left for the world caller
+/// ([`CallFollowUp::AdmitBullet`](crate::sim::world::CallFollowUp::AdmitBullet)),
+/// which reads none of what follows it here: the recoil, the Main draw, the
+/// sound and the status.
 fn emp_shot(sim: &mut Simulation, rules: &RuleSet, id: u64, cell: (u16, u16)) -> i32 {
     let Some(entity) = sim.substrate.entities.get(id) else {
         return 1;
@@ -877,7 +884,9 @@ fn emp_shot(sim: &mut Simulation, rules: &RuleSet, id: u64, cell: (u16, u16)) ->
             rules,
         );
     };
-    admit_fired_bullet(sim, rules, weapon, bullet_id, bullet);
+    sim.substrate
+        .call_follow_ups
+        .admit_bullet(&mut sim.interner, weapon, bullet_id, bullet);
     if let Some(entity) = sim.substrate.entities.get_mut(id) {
         entity.fire_voxel_recoil(object.has_turret);
     }
@@ -1079,6 +1088,16 @@ fn launch_missile(
         weapon.bright,
     )
     .with_installed_weapon(Some(sim.interner.intern(&weapon.id)));
+    // The hook also remembers the firing type on the missile (BulletExt
+    // NukeSW), which the bullet carries into its Fire.
+    let firing_type = if rules.ares() {
+        usize::try_from(firing)
+            .ok()
+            .and_then(|index| rules.super_weapon_order.get(index))
+            .map(|name| sim.interner.intern(name))
+    } else {
+        None
+    };
     if let Some(bullet) = FiredBullet::launched(
         &sim.substrate.entities,
         &sim.interner,
@@ -1094,17 +1113,12 @@ fn launch_missile(
         origin,
         velocity,
     ) {
+        let bullet = bullet.with_ares_nuke_sw(firing_type);
         admit_fired_bullet(sim, rules, weapon, bullet_id, bullet);
     }
-    // The hook also remembers the firing type on the missile (BulletExt
-    // NukeSW) and takes its `Nuke.TakeOff`, else `[General] NukeTakeOff=`,
+    // It takes the type's `Nuke.TakeOff`, else `[General] NukeTakeOff=`,
     // whose ZAdjust becomes -100 only while still 0.
     let take_off = if rules.ares() {
-        let firing_type = usize::try_from(firing)
-            .ok()
-            .and_then(|index| rules.super_weapon_order.get(index))
-            .map(|name| sim.interner.intern(name));
-        sim.projectiles.set_ares_nuke_sw(bullet_id, firing_type);
         firing_nuke(&sim.substrate.entities, rules, id)
             .and_then(|nuke| nuke.take_off.clone())
             .unwrap_or_else(|| Some(rules.general.nuke_take_off.clone()))

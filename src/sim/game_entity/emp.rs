@@ -1101,13 +1101,10 @@ mod receiver {
         /// Installed common TechnoUpdate1004B528..575, before original tint:
         /// an offline Building of any type recovers on its next reached head
         /// after power returns. This is not EnableStuff and does not restore
-        /// saved Focus.
-        pub(crate) fn update_ares_emp_operability(
-            &mut self,
-            target: u64,
-            rules: &RuleSet,
-            effects: &mut FrameEffects<'_>,
-        ) {
+        /// saved Focus. The Reactivate, which neither reads nor clears the
+        /// house's tech recheck, is left for the world caller after it
+        /// ([`CallFollowUp::Reactivate`](crate::sim::world::CallFollowUp::Reactivate)).
+        pub(crate) fn update_ares_emp_operability(&mut self, target: u64, rules: &RuleSet) {
             let Some(entity) = self.substrate.entities.get(target) else {
                 return;
             };
@@ -1126,10 +1123,12 @@ mod receiver {
                 return;
             }
             let owner = entity.owner();
-            self.techno_reactivate(target, rules, effects);
             if let Some(house) = self.houses.get_mut(&owner) {
                 house.request_tech_recheck();
             }
+            self.substrate
+                .call_follow_ups
+                .push(crate::sim::world::CallFollowUp::Reactivate { id: target });
         }
     }
 
@@ -2453,11 +2452,10 @@ mod receiver {
                 for (index, step) in row["steps"].as_array().unwrap().iter().enumerate() {
                     match step["action"].as_str().unwrap() {
                         "prepared" => {}
-                        "head" => sim.update_ares_emp_operability(
-                            target,
-                            &rules,
-                            &mut FrameEffects::empty(),
-                        ),
+                        "head" => {
+                            sim.update_ares_emp_operability(target, &rules);
+                            sim.apply_call_follow_ups_for_test(&rules);
+                        }
                         "hit" => assert_eq!(
                             sim.deliver_ares_emp(
                                 target,

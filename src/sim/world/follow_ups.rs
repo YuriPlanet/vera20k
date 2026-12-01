@@ -225,12 +225,22 @@ pub(crate) enum CallFollowUp {
     /// defenses ([`Simulation::receive_own_health_c4`]), then the stop's
     /// write on the owner's locomotor, if it still has one.
     SelfDestruct { id: u64, then: SelfDestructTail },
-    /// Fly's re-target (`0x004CD0F7`, `0x004CD124`) through the aircraft's
-    /// class setter (vt+0x480, [`Simulation::assign_aircraft_destination`]),
-    /// for an owner still stored.
+    /// The aircraft's class setter (vt+0x480,
+    /// [`Simulation::assign_aircraft_destination`]) its callee made on `id`
+    /// as its last act, for an owner still stored: Fly's re-target
+    /// (`0x004CD0F7`, `0x004CD124`), Paradrop's Approach.
     AircraftDestination {
         id: u64,
         target: Option<NavTargetRef>,
+    },
+    /// `Queue_Mission(mission, 0)` (vt+0x1E8,
+    /// [`crate::sim::aircraft::queue_mission`]) of the aircraft `id`, which
+    /// its callee made after the destination its note before this one sets,
+    /// as its last act: Paradrop's Approach queues Retreat after
+    /// `Assign_Destination(NULL)` (`0x004158ED..0x00415901`).
+    AircraftMission {
+        id: u64,
+        mission: crate::sim::mission::MissionType,
     },
     /// The rest of Foot's null destination after its stop
     /// ([`crate::sim::movement::navcom::foot_null_destination`]): NavCom cleared again
@@ -306,6 +316,10 @@ pub(crate) enum CallFollowUp {
     /// [`crate::sim::world::enter_idle_mode`]) its callee made on `id` as its
     /// last act, whose answer it did not read.
     Idle { id: u64 },
+    /// The mission handler's state (`Mission+0xBC`) its callee set on `id`
+    /// after the note before this one, as its last act: Patrol's idle exit
+    /// sets 3 after Enter_Idle_Mode, which can Commence a new mission.
+    MissionState { id: u64, state: u32 },
     /// `Assign_Destination(NULL)` (vtable `+0x480`,
     /// [`assign_null_destination`]) its callee made on `id` as its last act.
     NullDestination { id: u64 },
@@ -347,8 +361,9 @@ pub(crate) enum CallFollowUp {
     /// `ParasiteClass::ExitUnit` ([`Simulation::parasite_exit_unit`]) a
     /// forced release made on `owner`'s parasite as its last act.
     ParasiteExit { owner: u64 },
-    /// The captive's orders reset to Guard (vt+0x3D0,
-    /// [`Simulation::reset_orders_to_guard`]) a capture made as its last act.
+    /// Orders reset to Guard (vt+0x3D0, [`Simulation::reset_orders_to_guard`])
+    /// its callee made on `id` as its last act: a capture's captive, a slave
+    /// manager's slaves (`Simulation::reset_live_slaves`).
     GuardOrders { id: u64 },
     /// A building's stuff switched on or off
     /// ([`Simulation::set_building_stuff_enabled`]) as its callee's last act:
@@ -617,6 +632,9 @@ impl Simulation {
                         self.assign_aircraft_destination(id, target, rules, frame_effects);
                     }
                 }
+                CallFollowUp::AircraftMission { id, mission } => {
+                    crate::sim::aircraft::queue_mission(&mut self.substrate, id, mission);
+                }
                 CallFollowUp::FootNullTail { id } => {
                     let timing = DestinationTiming::from_rules(self.session.binary_frame(), rules);
                     if let Some(entity) = self.substrate.entities.get_mut(id) {
@@ -731,6 +749,11 @@ impl Simulation {
                         frame_effects,
                     );
                 }
+                CallFollowUp::MissionState { id, state } => {
+                    if let Some(entity) = self.substrate.entities.get_mut(id) {
+                        entity.mission.set_handler_state(state);
+                    }
+                }
                 CallFollowUp::NullDestination { id } => {
                     assign_null_destination(
                         self.playfield_bounds(),
@@ -767,7 +790,7 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::ResetSlaves { master } => {
-                    self.reset_live_slaves(master, rules, frame_effects);
+                    self.reset_live_slaves(master);
                 }
                 CallFollowUp::Limbo { id } => {
                     let _ = self.techno_limbo_with_context(

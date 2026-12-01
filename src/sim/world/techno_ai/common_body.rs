@@ -693,7 +693,8 @@ pub(super) fn techno_common_steps(
         sim.apply_call_follow_ups(rules, effects);
         // Installed6F9E50 ->1004B320 owns delayed Building reactivation before
         //the stock head. EMP expiry itself must not invent a future-power sweep.
-        sim.update_ares_emp_operability(id, rules, effects);
+        sim.update_ares_emp_operability(id, rules);
+        sim.apply_call_follow_ups(rules, effects);
         // Ares1004B320 then stops a deactivated Unit's driving and unjams a
         // deactivated jammer or updates an active one.
         sim.stop_ares_deactivated_unit_driving(id, rules, effects);

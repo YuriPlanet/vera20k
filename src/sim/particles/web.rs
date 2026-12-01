@@ -17,7 +17,7 @@ use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::world::cell_objects;
-use crate::sim::world::{Simulation, UninitContext};
+use crate::sim::world::{DamageNote, Simulation};
 
 /// Firestorm 2.0 `ParticleClass::AI_Web` 0x005A4310; the dispatcher's
 /// lifetime tail (0x005A444C) follows in the caller.
@@ -38,12 +38,11 @@ use crate::sim::world::{Simulation, UninitContext};
 /// Residual: Firestorm calls every object in the list; VERA calls the live
 /// ones above zero strength and leaves terrain objects out, which a zero
 /// damage does nothing to. Retail Firestorm's `[Web]` sets `Warhead=none`.
-pub(super) fn tick_particle(
-    p: &mut Particle,
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    mut context: UninitContext<'_>,
-) {
+///
+/// The hits are left for the world caller in the walk's order
+/// ([`DamageNote::Object`]): a zero hit changes neither the cell's list nor
+/// a member's life or strength, which is all the walk reads.
+pub(super) fn tick_particle(p: &mut Particle, sim: &mut Simulation, rules: &RuleSet) {
     let pt = rules.particle_type(p.type_id);
     if let Some(warhead) = pt
         .warhead
@@ -76,9 +75,7 @@ pub(super) fn tick_particle(
                     .get(id)
                     .is_some_and(|e| e.lifecycle.object_alive() && e.health.current() > 0)
             {
-                sim.commit_direct_damage_receiver(
-                    rules,
-                    context.registry(),
+                sim.substrate.call_follow_ups.damage(DamageNote::Object(
                     EntityDamageEvent::direct_receiver(
                         id,
                         0,
@@ -91,8 +88,7 @@ pub(super) fn tick_particle(
                             arg6: false,
                         },
                     ),
-                    context.effects(),
-                );
+                ));
             }
             current = next;
         }

@@ -28,6 +28,7 @@
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::mission::MissionType;
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
@@ -46,22 +47,29 @@ const OVERFLY_FRAMES: i32 = 5;
 ///   (`ObjectClass::Distance_To @ 0x005F6440`, a signed `JG` at
 ///   `0x00415940`): Overfly queued and one pass taken (`0x00415942..
 ///   0x00415950`).
-pub(super) fn approach(
-    sim: &mut Simulation,
-    id: u64,
-    rules: &RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
-) -> i32 {
+///
+/// The destination, and the Retreat after it, are left for the world caller
+/// ([`CallFollowUp::AircraftDestination`], [`CallFollowUp::AircraftMission`]).
+pub(super) fn approach(sim: &mut Simulation, id: u64, rules: &RuleSet) -> i32 {
     let Some(entity) = sim.substrate.entities.get(id) else {
         return APPROACH_FRAMES;
     };
     match entity.attack_target.target() {
         None => {
-            sim.assign_aircraft_destination(id, None, rules, frame_effects);
-            super::queue_mission(&mut sim.substrate, id, MissionType::Retreat);
+            let notes = &mut sim.substrate.call_follow_ups;
+            notes.push(CallFollowUp::AircraftDestination { id, target: None });
+            notes.push(CallFollowUp::AircraftMission {
+                id,
+                mission: MissionType::Retreat,
+            });
         }
         Some(target) if super::nav_com_absent(&sim.substrate.entities, id) => {
-            sim.assign_aircraft_destination(id, Some(target.into()), rules, frame_effects);
+            sim.substrate
+                .call_follow_ups
+                .push(CallFollowUp::AircraftDestination {
+                    id,
+                    target: Some(target.into()),
+                });
         }
         Some(target) => {
             if super::target_distance(

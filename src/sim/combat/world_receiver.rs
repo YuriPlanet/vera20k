@@ -2698,7 +2698,10 @@ fn run_special_detonation_arm(
                 );
             }
         }
-        SpecialDetonationAction::NukeMaker => nuke_maker(world, rules, detonation),
+        SpecialDetonationAction::NukeMaker => {
+            nuke_maker(world, rules, detonation);
+            world.apply_call_follow_ups(rules, effects);
+        }
         SpecialDetonationAction::MakesDisguise => {
             // 0x00469A03..0x00469A2A: no bullet Owner (+0xB0) -> nothing;
             // otherwise Owner->DisguiseAs(Target) through vt+0x46C.
@@ -2869,11 +2872,15 @@ fn nuke_maker(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
         origin,
         velocity,
     ) {
-        super::admit_fired_bullet(world, rules, weapon, bullet_id, bullet);
-    }
-    // Hook 46B423 (10036930): the falling nuke keeps the superweapon type.
-    if let Some(nuke_sw) = nuke_sw {
-        world.projectiles.set_ares_nuke_sw(bullet_id, nuke_sw);
+        // Hook 46B423 (10036930): the falling nuke keeps the superweapon
+        // type, from before its Fire. The Fire is left for the world caller.
+        let bullet = bullet.with_ares_nuke_sw(nuke_sw.flatten());
+        world.substrate.call_follow_ups.admit_bullet(
+            &mut world.interner,
+            weapon,
+            bullet_id,
+            bullet,
+        );
     }
 }
 

@@ -115,6 +115,7 @@ fn nuke_maker_matches_native() {
             reason: ProjectileDetonationReason::ReachedTarget,
         };
         nuke_maker(&mut sim, &rules, &detonation);
+        sim.apply_call_follow_ups_for_test(&rules);
         let events = row["events"].as_array().unwrap();
         let construct = events.iter().find(|event| event[0] == "construct").unwrap();
         let fire = events.iter().find(|event| event[0] == "fire").unwrap();
