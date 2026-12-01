@@ -423,8 +423,11 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
         // Infantry51B20E..51B24F clears its firing latch and requests an
         // unforced idle action BEFORE Techno6FCDB0 reads/writes TarCom. The
         // current Doing must survive until Do_Action tests interruptibility.
-        if changes {
-            infantry_target_change_action(
+        // What a Do_Action it ran left is applied when it returns, with
+        // effects of its own as before; a receiver it refuses leaves the
+        // queue to the caller's own drain.
+        if changes
+            && infantry_target_change_action(
                 sim.playfield_bounds(),
                 sim.playfield_size_height(),
                 sim.object_placement_scope_depth(),
@@ -445,8 +448,8 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
                 &sim.trigger_runtime,
                 prepared.receiver,
                 self.rules,
-            );
-            // What the idle action left, with effects of its own as before.
+            )
+        {
             sim.apply_call_follow_ups(self.rules, &mut crate::sim::world::FrameEffects::default());
         }
         let entity = sim

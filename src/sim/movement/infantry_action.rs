@@ -1845,6 +1845,8 @@ impl Simulation {
 /// 0x0051B24F`). The class setter calls this before its DeployFire gate
 /// and before the Techno base target write. All Infantry families take
 /// the same action admission; a refused action retains Doing and stage.
+/// Returns whether Do_Action ran: what it left is for the caller, which
+/// applies it when the call returns.
 pub(crate) fn infantry_target_change_action(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -1866,15 +1868,15 @@ pub(crate) fn infantry_target_change_action(
     triggers: &TriggerRuntime,
     id: u64,
     rules: &RuleSet,
-) {
+) -> bool {
     let Some(actor) = substrate.entities.get(id) else {
-        return;
+        return false;
     };
     if actor.category() != EntityCategory::Infantry || actor.health.current() <= 0 {
-        return;
+        return false;
     }
     let Some(doing) = actor.mission_leaf.as_infantry().map(|leaf| leaf.doing()) else {
-        return;
+        return false;
     };
     let requested = if deploy_action(doing) {
         DO_DEPLOYED
@@ -1922,6 +1924,7 @@ pub(crate) fn infantry_target_change_action(
     if let Err(cause) = answer {
         log::debug!("infantry {id} target change action: {cause}");
     }
+    true
 }
 
 /// The firing AI's refusal at the fire frame (`0x005209FD..0x00520A51`):

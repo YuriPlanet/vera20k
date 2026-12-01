@@ -591,17 +591,25 @@ pub(crate) fn settle_abandoned(
 /// each that house `owner` owns (`+0x6C`) is held (`Suspend(1) @
 /// 0x004C9E60`, whose writes the delete drops), abandoned and deleted
 /// ([`abandon_production`]; the destructor's own AbandonProduction finds no
-/// object left). The settles and deletes are left for the world caller,
-/// which makes them, in this order, when the call returns: each factory's
-/// read sees only that factory, which no other factory's settle or delete
-/// changes.
+/// object left). Each pass settles and deletes before the next reads its
+/// factory: discarding a product that is itself a factory building runs its
+/// Limbo's queue callback (`0x00445DF4..0x00445E14`, also on the
+/// already-limbo branch `0x004458CE`), which can abandon a later factory's
+/// object.
 pub(crate) fn abandon_house_factories(
-    call_follow_ups: &mut CallFollowUps,
-    production: &ProductionState,
+    sim: &mut Simulation,
+    rules: &RuleSet,
     owner: InternedId,
+    effects: &mut FrameEffects<'_>,
 ) {
-    for holder in production.factories().owner_holders_last_first(owner) {
-        abandon_production(&mut *call_follow_ups, production, holder, owner);
+    for holder in sim.production.factories().owner_holders_last_first(owner) {
+        abandon_production(
+            &mut sim.substrate.call_follow_ups,
+            &sim.production,
+            holder,
+            owner,
+        );
+        sim.apply_call_follow_ups(rules, effects);
     }
 }
 
