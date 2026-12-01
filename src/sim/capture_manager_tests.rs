@@ -206,6 +206,11 @@ fn queued_mission(sim: &Simulation, id: u64) -> Option<MissionType> {
     sim.substrate.entities.get(id)?.mission.queued().known()
 }
 
+/// One DecideUnitFate draw for a computer-owned result.
+fn fate_draw(replay: &mut SimRng) {
+    let _roll = replay.next_range_i32_inclusive(1, 100);
+}
+
 /// Original Unit746A9C tail with an attached Anim buffer. The oracle does
 /// not construct/capture that buffer; VERA uses the existing ring allocator
 /// here to check the tail against a real retained Anim and its owning link.
@@ -533,6 +538,44 @@ fn native_decide_unit_fate_corpus() {
         };
         assert_eq!(arm, native_arm, "{input}");
     }
+}
+
+/// DecideUnitFate's choice 3 (`0x0047261F..0x0047262E`): the computer
+/// controller's new Foot seeks a Bio Reactor of its house
+/// ([`crate::sim::building_entry::foot_enter_bio_reactor`]) and, one taking it, gets no Hunt.
+/// The corpus above stubs the seek to find none.
+#[test]
+fn a_captive_sent_to_a_bio_reactor_does_not_hunt() {
+    let mut rules = rules_from(&RULES.replace(
+        "[BIOR]\nStrength=900\nPassengers=5",
+        "[BIOR]\nStrength=900\nPassengers=5\nInfantryAbsorb=yes\nSizeLimit=15",
+    ));
+    rules.mind_control.ai_capture = std::array::from_fn(|_| vec![0, 0, 100, 0]);
+    let mut sim = sim(39);
+    let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
+    let reactor = spawn(&mut sim, &rules, "BIOR", "YuriCountry", 16, 10);
+    let gi = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
+    let mut replay = sim.scenario_rng.clone();
+
+    assert!(sim.capture_unit(
+        yuri,
+        gi,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    fate_draw(&mut replay);
+
+    let entity = sim.substrate.entities.get(gi).unwrap();
+    assert_eq!(queued_mission(&sim, gi), Some(MissionType::Enter));
+    assert!(entity.seldom.building_entry.should_enter_absorber());
+    assert_eq!(
+        entity.navigation.nav_com(),
+        Some(crate::sim::components::NavTargetRef::object(reactor))
+    );
+    // The Infantry setter's Enter arm HELLOs the absorber (`0x0051ACD4`).
+    assert_eq!(entity.seldom.radio_contacts.slot(0), Some(reactor));
+    assert_eq!(sim.scenario_rng.state(), replay.state());
 }
 
 /// Original CaptureManagerClass::Update `0x00471A50` after the original

@@ -6,6 +6,58 @@
 use super::*;
 use crate::rules::ruleset::RuleSet;
 
+/// ReadGeneral66F362..66F3F8 retains the BuildingType list at Rules+850.
+#[test]
+fn repair_bay_list_retains_resolved_identities_across_layers() {
+    let base = IniFile::from_str(
+        "[BuildingTypes]\n0=GADEPT\n1=NADEPT\n[General]\nRepairBay=gadept,none,nadept,gadept\n",
+    );
+    let mut layers = RulesLayerStack::new(base.clone());
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[General]\nRepairBay=\n"),
+    );
+    let retained = RuleSet::from_rules_layers(&layers).unwrap();
+    assert_eq!(retained.repair_bay_types, ["GADEPT", "NADEPT", "GADEPT"]);
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[General]\nRepairBay=nadept\n"),
+    );
+    assert_eq!(
+        RuleSet::from_rules_layers(&layers)
+            .unwrap()
+            .repair_bay_types,
+        ["NADEPT"]
+    );
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[General]\nRepairBay=<none>\n"),
+    );
+    assert!(
+        RuleSet::from_rules_layers(&layers)
+            .unwrap()
+            .repair_bay_types
+            .is_empty()
+    );
+    assert!(
+        RuleSet::from_ini(&IniFile::from_str("[General]\n"))
+            .unwrap()
+            .repair_bay_types
+            .is_empty()
+    );
+}
+
+#[test]
+fn retail_repair_bay_list_uses_the_stock_depots() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    assert_eq!(
+        retail.rules.repair_bay_types,
+        ["GADEPT", "NADEPT", "CAOUTP"]
+    );
+}
+
 /// AnimType ReadINI reads `SpawnsParticle=` from the Anim's ART section with
 /// no default (`0x00428716`), skips an empty read and hands any other name to
 /// the same ParticleType factory (`0x00428730` -> `0x00645430`): `none`
@@ -25,6 +77,31 @@ fn spawns_particle_allocates_through_the_particle_factory() {
         .section("Particles")
         .expect("SpawnsParticle=none allocates a ParticleType");
     assert_eq!(particles.registry_ids(), ["none"]);
+}
+
+#[test]
+fn particle_object_image_uses_the_retail_type_name_default() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let id = retail
+        .rules
+        .p_type_id_by_name("SmallRailgunPart")
+        .expect("stock Battle registers SmallRailgunPart");
+    assert_eq!(
+        retail.rules.particle_type(id).image,
+        "SmallRailgunPart",
+        "ObjectType constructor supplies the particle ID when Image is absent"
+    );
+    let system_id = retail
+        .rules
+        .ps_type_id_by_name("FireStreamSys")
+        .expect("stock Battle registers FireStreamSys");
+    assert_eq!(
+        retail.rules.particle_system_type(system_id).image,
+        "TWLT036",
+        "the inherited ObjectType reader retains explicit Image"
+    );
 }
 
 #[test]
@@ -182,6 +259,46 @@ fn rocket_references_read_none_as_null() {
         [&missiles.dmisl.warhead, &missiles.dmisl.elite_warhead],
         ["DMISLWH", ""]
     );
+}
+
+/// ReadCombatDamage66C2A1..66C2CF retains the `FlameDamage=` Warhead at
+/// Rules+F84 (retail authors `FlameDamage=Fire`), beside FlameDamage2 at +F88;
+/// the crate Napalm arm reads the former (`0x00482803`, `0x00482827`). An
+/// omitted key keeps the constructor null, and `none` keeps it null too.
+#[test]
+fn combat_damage_flame_warhead_pointer_publishes() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[CombatDamage]\nFlameDamage=Fire\nFlameDamage2=Fire2\n[Warheads]\n0=Fire\n1=Fire2\n",
+    ))
+    .unwrap();
+    assert_eq!(
+        rules
+            .combat_damage
+            .flame_damage()
+            .map(str::to_ascii_uppercase)
+            .as_deref(),
+        Some("FIRE")
+    );
+    assert_eq!(
+        rules
+            .combat_damage
+            .flame_damage2()
+            .map(str::to_ascii_uppercase)
+            .as_deref(),
+        Some("FIRE2")
+    );
+
+    let absent = RuleSet::from_ini(&IniFile::from_str(
+        "[CombatDamage]\nFlameDamage2=Fire2\n[Warheads]\n0=Fire2\n",
+    ))
+    .unwrap();
+    assert_eq!(absent.combat_damage.flame_damage(), None);
+
+    let none = RuleSet::from_ini(&IniFile::from_str(
+        "[CombatDamage]\nFlameDamage=none\n[Warheads]\n0=Fire\n",
+    ))
+    .unwrap();
+    assert_eq!(none.combat_damage.flame_damage(), None);
 }
 
 /// Each list entry is the Type its factory found or allocated: a token names

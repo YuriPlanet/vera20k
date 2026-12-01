@@ -906,6 +906,71 @@ mod tests {
     }
 
     #[test]
+    fn lan_setup_layouts_resolve_and_paint_every_combo_face() {
+        use crate::ui::multiplayer_setup::MultiplayerSetupLayout;
+
+        let face = |width| SkirmishShellChromeEntry {
+            uv_origin: [width as f32 / 1000.0, 0.2],
+            uv_size: [0.1, 0.1],
+            pixel_size: [width as f32, 24.0],
+        };
+        let chrome = ControlChrome {
+            combo_face_151: Some(face(151)),
+            combo_face_118: Some(face(118)),
+            combo_face_42: Some(face(42)),
+            combo_face_39: Some(face(39)),
+            ..Default::default()
+        };
+        use crate::ui::multiplayer_setup::{SetupDialog, SetupFlavor};
+        for dialog in [SetupFlavor::Lan, SetupFlavor::Wol]
+            .into_iter()
+            .flat_map(|flavor| {
+                [false, true].map(|host| SetupDialog {
+                    host,
+                    flavor,
+                    modern: false,
+                })
+            })
+        {
+            for (width, height, responsive) in [
+                (640, 480, false),
+                (800, 600, false),
+                (1024, 768, false),
+                (1280, 960, true),
+            ] {
+                let layout = MultiplayerSetupLayout::new(dialog, width, height, responsive);
+                for rect in layout.combos.into_iter().flatten() {
+                    let entry = combo_face_entry(&chrome, rect, layout.page.scale)
+                        .expect("every BC/BD combo window must resolve an atlas face");
+                    assert_eq!(
+                        entry.pixel_size[0] as i32,
+                        layout.page.scale.base_rect(rect).w
+                    );
+                    for disabled in [false, true] {
+                        let mut out = Vec::new();
+                        paint_control(
+                            &mut out,
+                            &chrome,
+                            ControlPaint::Combo {
+                                rect,
+                                swatch: None,
+                                open: false,
+                                disabled,
+                            },
+                            layout.page.scale,
+                        );
+                        assert_eq!(out.len(), 1, "missing BC/BD face at {rect:?}");
+                        assert_eq!(out[0].uv_origin, entry.uv_origin);
+                        let target = combo_face_rect(rect, layout.page.scale);
+                        assert_eq!(out[0].position, [target.x as f32, target.y as f32]);
+                        assert_eq!(out[0].size, [target.w as f32, target.h as f32]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn keyboard_category_uses_its_wide_native_face() {
         let face = SkirmishShellChromeEntry {
             uv_origin: [0.4, 0.2],

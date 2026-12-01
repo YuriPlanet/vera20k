@@ -286,6 +286,251 @@ fn kill_with(
     );
 }
 
+/// A 20x20 open map whose cell (12, 12) stands two levels up, on Water or
+/// Clear.
+fn water_cell_sim(rules: &RuleSet, water: bool) -> Simulation {
+    use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};
+    use crate::rules::terrain_rules::SpeedCostProfile;
+
+    let open = SpeedCostProfile {
+        foot: Some(crate::util::native_x87::NativeF32Bits::ONE),
+        track: Some(crate::util::native_x87::NativeF32Bits::ONE),
+        wheel: Some(crate::util::native_x87::NativeF32Bits::ONE),
+        float: Some(crate::util::native_x87::NativeF32Bits::ONE),
+        amphibious: Some(crate::util::native_x87::NativeF32Bits::ONE),
+        float_beach: Some(crate::util::native_x87::NativeF32Bits::ONE),
+        hover: Some(crate::util::native_x87::NativeF32Bits::ONE),
+        winged: Some(crate::util::native_x87::NativeF32Bits::ONE),
+    };
+    let mut sim = sim(9);
+    let cells = (0..20_u16)
+        .flat_map(|y| (0..20_u16).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            let mut cell = test_flat_cell(x, y);
+            cell.speed_costs = open;
+            cell.base_speed_costs = open;
+            if (x, y) == (12, 12) {
+                cell.level = 2;
+                cell.land_type = if water {
+                    LandType::Water.as_index()
+                } else {
+                    LandType::Clear.as_index()
+                };
+                cell.base_land_type = cell.land_type;
+            }
+            cell
+        })
+        .collect();
+    sim.install_resolved_terrain_for_new_map(ResolvedTerrainGrid::from_cells(20, 20, cells));
+    sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
+        base: 20,
+        off_fc: -128,
+        off_100: -128,
+        off_104: 256,
+        off_108: 256,
+    }));
+    sim.set_playfield_size_height_for_test(Some(20));
+    assert!(sim.rebuild_dynamic_navigation(rules));
+    sim
+}
+
+/// Puts `id` `height` leptons above cell (12, 12)'s two ground levels and,
+/// for a bomb, lands it from a DropAsBomb fall (the +8F byte persists).
+fn drop_at_height(sim: &mut Simulation, id: u64, bomb: bool, height: i32) {
+    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    // Two ground levels exercise a raw world Z rather than a floor-Z
+    // substitute. Native GetHeight still sees the given height.
+    entity.position.set_exact_z_leptons_for_test(Some(
+        2 * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS + height,
+    ));
+    if bomb {
+        entity.begin_bomb_fall();
+        entity.finish_fall();
+        assert!(entity.was_dropped_as_bomb(), "landing retains +8F");
+    }
+}
+
+/// Rust regression through the production damage receiver. Instruction
+/// evidence: Techno702232, Unit737E78 and Infantry5181B5 (retail gamemd).
+/// Both water branches retain Location Z and construct Wake before the
+/// selected splash, with no selection draws. The low bomb gate alone skips
+/// Techno's debris; high bombs and ordinary water deaths still consume it.
+#[test]
+fn low_dropped_bombs_use_class_water_splashes_without_debris() {
+    let text = RULES
+        .replace("[General]\n", "[General]\nWake=EXPA\n")
+        .replace("1=ENGINEER\n", "1=ENGINEER\n2=ROCKET\n")
+        .replace(
+            "[PLAIN]\nStrength=100\nExplosion=EXPA,EXPB,EXPC\nDestroyAnim=DESTA",
+            "[PLAIN]\nStrength=100\nExplosion=DESTA\nMaxDebris=2\nMinDebris=1\nDebrisAnims=DESTA",
+        )
+        + "\n[CombatDamage]\nSplashList=EXPC,EXPB\n\
+           [ROCKET]\nStrength=100\nJumpJet=yes\nCrashable=yes\nSpeed=4\n\
+           Locomotor={92612C46-F71F-11d1-AC9F-006008055BB5}\n";
+    let rules = rules_from(&text);
+    for (kind, bomb, height, water, splash) in [
+        ("PLAIN", true, 10, true, Some(("EXPB", 5))),
+        ("PLAIN", true, 0, true, Some(("EXPB", 5))),
+        ("PLAIN", false, 0, true, None),
+        ("PLAIN", true, 11, true, None),
+        ("PLAIN", true, 0, false, None),
+        ("E1", true, 10, true, Some(("EXPC", 3))),
+        ("E1", true, 0, true, Some(("EXPC", 3))),
+        ("ROCKET", true, 0, true, Some(("EXPC", 3))),
+        ("ROCKET", true, 10, true, Some(("EXPC", 3))),
+        ("SHIP", true, 0, true, None),
+    ] {
+        let mut sim = water_cell_sim(&rules, water);
+        let id = spawn(&mut sim, &rules, kind, 12, 12);
+        drop_at_height(&mut sim, id, bomb, height);
+        let raw = position_world_coord(&sim.substrate.entities.get(id).unwrap().position);
+        let before = sim.scenario_rng.state();
+        kill(&mut sim, &rules, id);
+        let played = anims(&sim);
+        if let Some((name, lift)) = splash {
+            assert_eq!(
+                played,
+                vec![
+                    (
+                        "EXPA".to_string(),
+                        AnimWorldCoord {
+                            x: raw.x,
+                            y: raw.y,
+                            z: raw.z
+                        },
+                        0,
+                        0x600,
+                        0,
+                    ),
+                    (
+                        name.to_string(),
+                        AnimWorldCoord {
+                            x: raw.x,
+                            y: raw.y,
+                            z: raw.z + lift
+                        },
+                        0,
+                        0x600,
+                        0,
+                    ),
+                ],
+                "{kind} bomb={bomb} height={height} water={water}",
+            );
+            // Jumpjet Stop_Driver legitimately consumes placement draws
+            // before this concrete death arm. Plain foot/vehicle controls
+            // isolate the splash selections' absence of RNG draws.
+            if kind != "ROCKET" {
+                assert_eq!(sim.scenario_rng.state(), before, "no selection draw");
+            }
+            if kind == "ROCKET" && height > 0 {
+                let entity = sim.substrate.entities.get(id).unwrap();
+                assert!(
+                    entity.crash.is_crashing(),
+                    "common Crashable tail follows splash"
+                );
+                assert!(entity.lifecycle.object_alive());
+                assert_eq!(entity.health.current(), 0);
+                assert!(!entity.death.is_dying());
+                assert!(!sim.substrate.pending_delete.contains_object(&id));
+                continue;
+            }
+            assert!(
+                !sim.substrate
+                    .entities
+                    .get(id)
+                    .unwrap()
+                    .lifecycle
+                    .object_alive()
+            );
+            assert!(sim.substrate.pending_delete.contains_object(&id));
+        } else if kind == "SHIP" {
+            assert!(played.is_empty(), "ship sinking precedes water splash");
+            let ship = sim.substrate.entities.get(id).unwrap();
+            assert!(ship.sinking.is_active());
+            assert_eq!(ship.health.current(), 1);
+        } else {
+            assert!(
+                played.len() >= 2,
+                "debris plus ordinary explosion: {played:?}"
+            );
+            assert!(played.iter().all(|anim| anim.0 == "DESTA"));
+            assert_ne!(sim.scenario_rng.state(), before, "debris/explosion draw");
+        }
+    }
+}
+
+/// Through the production receiver: an infantryman's InfDeath anim is built
+/// inline at its Location with the death producers' `0x600`/0 arguments
+/// (InfDeath 3 at `0x00518693`), and only InfDeath 8's `InfantryVirus=`
+/// takes an owner (`0x0051887B..0x005188A9`): the killing source's house,
+/// else the receiver's house argument.
+#[test]
+fn infantry_death_anims_are_built_inline_and_the_virus_takes_the_killers_house() {
+    let text = RULES
+        .replace(
+            "[General]\n",
+            "[General]\nInfantryExplode=EXPA\nInfantryVirus=EXPB\n",
+        )
+        .replace("1=Super\n", "1=Super\n2=BLASTWH\n3=VIRUSWH\n")
+        + "[BLASTWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\nInfDeath=3\n\
+[VIRUSWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\nInfDeath=8\n";
+    let rules = rules_from(&text);
+    let owners = |sim: &Simulation| -> Vec<Option<String>> {
+        sim.substrate
+            .anims
+            .iter()
+            .map(|(_, anim)| {
+                anim.owner_house()
+                    .map(|house| sim.interner.resolve(house).to_string())
+            })
+            .collect()
+    };
+    let world = || {
+        let mut sim = sim(5);
+        let russians = sim.interner.intern("Russians");
+        sim.houses
+            .register(HouseState::new(russians, 1, None, false, 0, 10));
+        (sim, russians)
+    };
+
+    let (mut sim, _) = world();
+    let victim = spawn(&mut sim, &rules, "E1", 12, 12);
+    let [x, y] = crate::sim::movement::ground_pose::position_world_xy(
+        &sim.substrate.entities.get(victim).unwrap().position,
+    );
+    kill_with(&mut sim, &rules, victim, "BLASTWH", RAD_NO_ATTACKER, None);
+    let location = AnimWorldCoord { x, y, z: 0 };
+    assert_eq!(
+        anims(&sim),
+        vec![("EXPA".to_string(), location, 0, 0x600, 0)]
+    );
+    assert_eq!(owners(&sim), vec![None]);
+
+    let (mut sim, _) = world();
+    let victim = spawn(&mut sim, &rules, "E1", 12, 12);
+    let killer = sim
+        .spawn_object_at_height("E1", "Russians", 14, 12, 0, 0, &rules)
+        .unwrap();
+    kill_with(&mut sim, &rules, victim, "VIRUSWH", killer, None);
+    assert_eq!(
+        anims(&sim),
+        vec![("EXPB".to_string(), location, 0, 0x600, 0)]
+    );
+    assert_eq!(owners(&sim), vec![Some("Russians".to_string())]);
+
+    let (mut sim, russians) = world();
+    let victim = spawn(&mut sim, &rules, "E1", 12, 12);
+    kill_with(
+        &mut sim,
+        &rules,
+        victim,
+        "VIRUSWH",
+        RAD_NO_ATTACKER,
+        Some(russians),
+    );
+    assert_eq!(owners(&sim), vec![Some("Russians".to_string())]);
+}
+
 /// `0x00441D2F..0x00441D61`: a custom-palette type (`+0xDF0`) gives its
 /// DestroyAnim GetRemapColour's scheme from that palette for its owner; the
 /// same anim from an ordinary type gains a house remap only with Ares.

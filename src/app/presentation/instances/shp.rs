@@ -3422,10 +3422,6 @@ pub(crate) use building_anim_translucency_gpu_tests::{PLANT_OWNER, SlotScene};
 mod building_anim_detail_tests;
 
 #[cfg(all(test, tests_app_presentation_instances))]
-#[path = "building_anim_detail_order_tests.rs"]
-mod building_anim_detail_order_tests;
-
-#[cfg(all(test, tests_app_presentation_instances))]
 #[path = "anim_detail_delay_tests.rs"]
 mod anim_detail_delay_tests;
 

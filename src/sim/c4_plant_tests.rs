@@ -10,6 +10,7 @@
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::mission::{MissionId, MissionType};
@@ -135,6 +136,29 @@ fn order_plant(sim: &mut Simulation, owner: &str, attacker_id: u64, target_build
     ));
 }
 
+/// Steps until `building` holds a charge, for at most 300 frames. Answers
+/// the frame the plant ran on.
+fn step_until_planted(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    grid: &PathGrid,
+    building: u64,
+) -> u32 {
+    for _ in 0..300 {
+        let frame = sim.session.binary_frame();
+        step(sim, rules, grid);
+        if sim
+            .substrate
+            .entities
+            .get(building)
+            .is_some_and(|building| building.building.pending_c4_detonation.pending().is_some())
+        {
+            return frame;
+        }
+    }
+    panic!("no charge was planted");
+}
+
 /// Stands `id` on the building's anchor cell on Sabotage, heading for the
 /// building, as a Walk arrival leaves it for Per_Cell_Process: the Walk
 /// still holds that cell as its destination (`0x0075BE3C` runs before
@@ -178,6 +202,47 @@ fn expected_draws(sim: &Simulation, scatters: bool) -> (i32, crate::sim::rng::Si
     (rof, rng.logical_state())
 }
 
+#[test]
+fn mission_attacks_c4_arm_sends_a_demolition_man_to_sabotage() {
+    let rules = rules();
+    for (owner, enemy, kind, building, takes) in [
+        ("Russians", "Americans", "TANY", "GAPILE", true),
+        ("Americans", "Russians", "GHOST", "GAPILE", true),
+        ("Russians", "Americans", "TANY", "CAMISC01", false),
+        ("Russians", "Americans", "E1", "GAPILE", false),
+    ] {
+        let (mut sim, _) = arena(&rules);
+        let target = spawn(&mut sim, &rules, building, enemy, 16, 10);
+        let actor = spawn(&mut sim, &rules, kind, owner, 10, 10);
+        sim.substrate
+            .entities
+            .get_mut(actor)
+            .unwrap()
+            .attack_target
+            .set_for_test(Some(TargetKind::Entity(target)));
+        let now = sim.session.binary_frame();
+        sim.substrate
+            .mission_assign_exact(actor, MissionId::from_known(MissionType::Attack), now)
+            .unwrap();
+
+        sim.object_ai_visit_one(actor, Some(&rules), &mut ObjectAiCtx::default());
+
+        let entity = sim.substrate.entities.get(actor).unwrap();
+        let case = format!("{owner} {kind} on {building}");
+        if takes {
+            assert_eq!(
+                entity.navigation.nav_com(),
+                Some(NavTargetRef::object(target)),
+                "{case}"
+            );
+            assert_eq!(entity.mission.queued(), SABOTAGE, "{case}");
+            assert_eq!(entity.mission.dispatch_timer().delay(), 1, "{case}");
+        } else {
+            assert_ne!(entity.mission.queued(), SABOTAGE, "{case}");
+        }
+    }
+}
+
 /// Mission_Hunt's C4 arm: a hunting `C4=` infantryman whose scan holds a
 /// building heads for it on Sabotage.
 #[test]
@@ -213,6 +278,103 @@ fn a_hunting_demolition_man_whose_scan_finds_a_building_sabotages_it() {
         entity.mission.current() == SABOTAGE || entity.mission.queued() == SABOTAGE,
         "{:?}",
         entity.mission
+    );
+}
+
+/// A player's Sabotage order walks a Tanya into the building. On the cell
+/// it reaches, the building takes a 26-frame charge and a 13-frame flash,
+/// and the planter stops and rearms. Its Scatter refuses it, as the Walk
+/// still heads for the building's centre, so the plant draws for the rearm
+/// alone. That walk's next cell is the building's, which the planter may no
+/// longer enter: the Walk's blocked arm puts her on Attack against the
+/// building, and Mission_Attack's C4 arm sends her back in on Sabotage. The
+/// charge goes off on its 26th frame.
+#[test]
+fn a_tanya_ordered_to_sabotage_walks_in_and_plants_the_charge() {
+    let rules = rules();
+    let (mut sim, grid) = arena(&rules);
+    let building = spawn(&mut sim, &rules, "GAPILE", "Russians", 16, 10);
+    let tanya = spawn(&mut sim, &rules, "TANY", "Americans", 10, 10);
+    order_plant(&mut sim, "Americans", tanya, building);
+
+    let (planted, draws) =
+        crate::sim::rng::trace_draws(|| step_until_planted(&mut sim, &rules, &grid, building));
+
+    let plant_draws: Vec<&str> = draws
+        .iter()
+        .filter_map(|draw| draw["callers"].as_str())
+        .filter(|callers| callers.contains("infantry_per_cell_c4"))
+        .collect();
+    assert!(!plant_draws.is_empty(), "the plant draws for its rearm");
+    assert!(
+        plant_draws
+            .iter()
+            .all(|callers| callers.contains("rearm_c4_planter")
+                && !callers.contains("scatter_from_building")),
+        "only the rearm draws at the plant"
+    );
+    let pending = sim
+        .substrate
+        .entities
+        .get(building)
+        .unwrap()
+        .building
+        .pending_c4_detonation
+        .pending()
+        .unwrap();
+    assert_eq!(pending.source_entity_id, Some(tanya));
+    assert_eq!(
+        (pending.timer.start_frame(), pending.timer.duration()),
+        (planted as i32, 26)
+    );
+    let flash = sim
+        .substrate
+        .entities
+        .get(building)
+        .unwrap()
+        .flashing
+        .frames();
+    assert!((12..=13).contains(&flash), "flash {flash}");
+    let planter = sim.substrate.entities.get(tanya).unwrap();
+    assert_eq!(planter.seldom.rearm_timer.start_frame(), planted as i32);
+    assert!((3..=5).contains(&planter.seldom.rearm_timer.duration()));
+    assert_eq!(planter.navigation.nav_com(), None, "the planter stopped");
+    assert!(
+        (16..18).contains(&planter.position.rx()) && (10..12).contains(&planter.position.ry()),
+        "the planter did not scatter at the plant"
+    );
+
+    let attack = MissionId::from_known(MissionType::Attack);
+    let (mut overridden, mut sent_back) = (false, false);
+    loop {
+        let frame = sim.session.binary_frame();
+        step(&mut sim, &rules, &grid);
+        let planter = sim.substrate.entities.get(tanya).unwrap();
+        let on_building = planter
+            .attack_target
+            .target()
+            .is_some_and(|attack| attack == crate::sim::combat::TargetKind::Entity(building));
+        overridden |= planter.mission.current() == attack && on_building;
+        sent_back |= overridden
+            && planter.mission.current() == SABOTAGE
+            && planter.navigation.nav_com() == Some(NavTargetRef::object(building));
+        let gone = sim
+            .substrate
+            .entities
+            .get(building)
+            .is_none_or(|building| building.death.is_dying());
+        if gone {
+            assert_eq!(frame, planted + 26);
+            break;
+        }
+        assert!(frame < planted + 26, "the charge went off late");
+    }
+    assert!(overridden && sent_back, "blocked, the planter goes back in");
+    assert!(
+        sim.substrate
+            .entities
+            .get(tanya)
+            .is_some_and(|tanya| !tanya.death.is_dying())
     );
 }
 
@@ -335,6 +497,68 @@ fn a_sold_or_curtained_building_takes_no_charge() {
         let planter = sim.substrate.entities.get(tanya).unwrap();
         assert_eq!(planter.seldom.rearm_timer.duration(), rof);
         assert_eq!(sim.scenario_rng.logical_state(), after);
+    }
+}
+
+/// The arm asks for Sabotage, a `C4=` type and a cell whose first ground
+/// building is the NavCom; the cell arm, a NavCom that is the cell it
+/// stands in. Anything else falls through to the Foot body untouched.
+#[test]
+fn the_arm_plants_only_from_a_sabotage_c4_arrival_at_its_navcom() {
+    let rules = rules();
+    for case in ["not sabotage", "no c4", "other navcom", "other cell"] {
+        let (mut sim, _) = arena(&rules);
+        let building = spawn(&mut sim, &rules, "GAPILE", "Russians", 16, 10);
+        let other = spawn(&mut sim, &rules, "GAPILE", "Russians", 20, 20);
+        let kind = if case == "no c4" { "E1" } else { "TANY" };
+        let actor = spawn(&mut sim, &rules, kind, "Americans", 15, 10);
+        stand_in(&mut sim, actor, building);
+        match case {
+            "not sabotage" => {
+                let now = sim.session.binary_frame();
+                sim.substrate
+                    .mission_assign_exact(actor, MissionId::from_known(MissionType::Capture), now)
+                    .unwrap();
+            }
+            "other navcom" => {
+                sim.substrate
+                    .entities
+                    .get_mut(actor)
+                    .unwrap()
+                    .navigation
+                    .set_nav_com_for_test(Some(NavTargetRef::object(other)));
+            }
+            "other cell" => {
+                sim.substrate
+                    .entities
+                    .get_mut(actor)
+                    .unwrap()
+                    .navigation
+                    .set_nav_com_for_test(Some(NavTargetRef::cell(15, 10)));
+            }
+            _ => {}
+        }
+        let before = sim.scenario_rng.logical_state();
+
+        assert!(
+            !sim.infantry_per_cell_c4(actor, &rules, None, &mut FrameEffects::default())
+                .unwrap()
+                .returns,
+            "{case}"
+        );
+
+        assert!(
+            sim.substrate
+                .entities
+                .get(building)
+                .unwrap()
+                .building
+                .pending_c4_detonation
+                .pending()
+                .is_none(),
+            "{case}"
+        );
+        assert_eq!(sim.scenario_rng.logical_state(), before, "{case}");
     }
 }
 

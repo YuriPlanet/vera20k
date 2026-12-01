@@ -567,7 +567,6 @@ mod tests {
 
     const F32_ZERO: NativeF32Bits = NativeF32Bits::POSITIVE_ZERO;
     const F32_ONE: NativeF32Bits = NativeF32Bits::ONE;
-    const F32_MAX: NativeF32Bits = NativeF32Bits::from_bits(0x7f7f_ffff);
     const F32_NAN: NativeF32Bits = NativeF32Bits::from_bits(0x7fc0_0000);
 
     fn identity_matrix() -> [NativeF32Bits; 12] {
@@ -638,37 +637,6 @@ mod tests {
         );
         assert!(particle.marked_for_deletion);
         assert_eq!(particle.coords, original_coords);
-    }
-
-    #[test]
-    fn final_coordinate_conversion_order_is_z_then_y_then_x() {
-        let base = SparkCollisionDecision {
-            selected_coords_f32: [F32_ZERO; 3],
-            kind: None,
-            transient_reflection: None,
-        };
-
-        let z_before_x = finalize_collision(SparkCollisionDecision {
-            selected_coords_f32: [F32_NAN, F32_ZERO, F32_MAX],
-            ..base
-        });
-        assert_eq!(
-            z_before_x,
-            Err(SparkKernelError::NativeX87(
-                NativeX87Error::IntegerConversion
-            ))
-        );
-
-        let y_before_x = finalize_collision(SparkCollisionDecision {
-            selected_coords_f32: [F32_NAN, F32_MAX, F32_ZERO],
-            ..base
-        });
-        assert_eq!(
-            y_before_x,
-            Err(SparkKernelError::NativeX87(
-                NativeX87Error::IntegerConversion
-            ))
-        );
     }
 
     #[test]

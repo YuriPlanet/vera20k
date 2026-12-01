@@ -823,6 +823,36 @@ mod tests {
 
     #[test]
     #[ignore = "slow; CI runs it"]
+    fn terrain_flammability_retains_native_bool_across_rule_passes() {
+        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+        use crate::rules::ruleset::RuleSet;
+
+        let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+            return;
+        };
+        let mut layers = RulesLayerStack::new((*battle.authored_rules).clone());
+        layers.push(
+            RulesLayerKind::GameMode,
+            IniFile::from_str("[TREE01]\nIsFlammable=yes\n"),
+        );
+        layers.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str("[TREE01]\nIsFlammable=invalid\n"),
+        );
+        layers.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str("[TREE01]\nSpawnsTiberium=yes\n"),
+        );
+        let rules = RuleSet::from_rules_layers(&layers).expect("production layered rules parse");
+        let tree = rules
+            .terrain_object_type_case_insensitive("TREE01")
+            .expect("retail root registers TREE01");
+
+        assert!(tree.is_flammable);
+    }
+
+    #[test]
+    #[ignore = "slow; CI runs it"]
     fn occupation_reads_retain_signed_values_across_rule_passes() {
         use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
         use crate::rules::ruleset::RuleSet;

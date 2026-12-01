@@ -1336,6 +1336,125 @@ pub(crate) fn prerequisite_loss_cancellation_fixture(
     assert_eq!(sender.state_hash(), receiver.state_hash());
 }
 
+/// A 900-credit tank buildable from a war factory, and an Industrial Plant type
+/// (`UnitsCostBonus=.75`) that is not yet on the map, for a house with no money.
+fn plant_world() -> (Simulation, RuleSet, InternedId) {
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=HTNK\n\
+         [BuildingTypes]\n0=NAWEAP\n1=NAINDP\n\
+         [HTNK]\nOwner=Russians\nCost=900\nStrength=400\nSpeed=5\nTechLevel=1\n\
+         [NAWEAP]\nOwner=Russians\nFactory=UnitType\n\
+         [NAINDP]\nStrength=1000\nFoundation=1x1\nFactoryPlant=yes\nUnitsCostBonus=.75\n",
+    ))
+    .expect("FactoryPlant fixture");
+    let mut sim = Simulation::with_seed(0xc057_0f01);
+    sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_flat_ground_grid(
+        32,
+    ));
+    crate::sim::arena_fixture::supply_native_map(&mut sim);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.intern("Russians");
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            owner, 0, None, true, 0, 10,
+        ));
+    spawn_structure(&mut sim, &rules, 1, "Russians", "NAWEAP", 10, 10);
+    (sim, rules, owner)
+}
+
+fn spawn_plant(sim: &mut Simulation, rules: &RuleSet) {
+    sim.spawn_object("NAINDP", "Russians", 20, 20, 0, rules)
+        .expect("the Industrial Plant unlimbos");
+}
+
+/// With no money the tank still starts (`HouseClass::CanBuild @ 0x004F7870` has no
+/// money check) owing its house's Cost_Of (`0x004C9DE1`), which a live Industrial
+/// Plant discounts, and the sidebar offers it at that price, not greyed.
+#[test]
+fn a_build_starts_without_money_owing_its_cost_of() {
+    let (mut sim, rules, owner) = plant_world();
+    spawn_plant(&mut sim, &rules);
+    let options = super::build_options_for_owner(&sim, &rules, "Russians");
+    let tank = options
+        .iter()
+        .find(|option| sim.interner.resolve(option.type_id) == "HTNK")
+        .expect("the tank is offered");
+    assert!(tank.enabled);
+    assert_eq!(tank.cost, 675);
+    assert!(
+        enqueue_by_type(
+            &mut sim,
+            &rules,
+            "Russians",
+            "HTNK",
+            &mut crate::sim::world::FrameEffects::default(),
+            false,
+        )
+        .is_ok()
+    );
+    for _ in 0..30 {
+        sim.advance_tick(&[], Some(&rules), None, None, 67);
+    }
+    let factory = sim
+        .production
+        .factories_mut()
+        .test_factory_mut(owner, ProductionCategory::Vehicle)
+        .unwrap();
+    assert_eq!(factory.balance(), 675);
+    assert!(factory.on_hold() && factory.progress() == 0);
+}
+
+/// The cancel refund is the Cost_Of at cancel time less the Balance still owed
+/// (`0x004CA029..0x004CA046`). An Industrial Plant built after the first step
+/// lowers the Cost_Of below that Balance, so the cancel takes money.
+#[test]
+fn a_cancel_refunds_the_cost_of_at_cancel_time() {
+    let (mut sim, rules, owner) = plant_world();
+    assert!(
+        enqueue_by_type(
+            &mut sim,
+            &rules,
+            "Russians",
+            "HTNK",
+            &mut crate::sim::world::FrameEffects::default(),
+            false,
+        )
+        .is_ok()
+    );
+    crate::sim::credit_income::add_credits(&mut sim.houses, owner, 1000);
+    let progress = |sim: &mut Simulation| {
+        let factory = sim
+            .production
+            .factories_mut()
+            .test_factory_mut(owner, ProductionCategory::Vehicle)
+            .unwrap();
+        (factory.progress(), factory.balance())
+    };
+    for _ in 0..2000 {
+        if progress(&mut sim).0 > 0 {
+            break;
+        }
+        sim.advance_tick(&[], Some(&rules), None, None, 67);
+    }
+    // The first step pays 900 / 53.
+    assert_eq!(progress(&mut sim), (1, 884));
+    spawn_plant(&mut sim, &rules);
+    let before = sim.houses[&owner].economy().credits();
+    assert!(cancel_production_for_owner(
+        &mut sim,
+        &rules,
+        "Russians",
+        crate::sim::production::ProductionCancellation::Type {
+            type_id: "HTNK".into(),
+            naval: false
+        },
+        false,
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    assert_eq!(sim.houses[&owner].economy().credits(), before + 675 - 884);
+}
+
 /// Bounded production loop: the declared lab's startup pool has one infantry,
 /// so its fallback grants an otherwise unbuildable type without an override.
 /// Existing owners perform capture, payment, save restoration and loss ABANDON.

@@ -2910,6 +2910,28 @@ mod tests {
     }
 
     #[test]
+    fn install_files_resolve_each_component_without_regard_to_case() {
+        let dir = TestDirectory::new("install-subdirectory");
+        std::fs::create_dir(dir.path().join("Taunts")).expect("subdirectory");
+        std::fs::write(dir.path().join("Taunts").join("TAUAM01.WAV"), b"am").expect("file");
+        std::fs::write(dir.path().join("Taunts").join("tauyu01.wav"), b"yu").expect("file");
+        let manager = empty_manager(dir.path());
+        assert_eq!(
+            manager.read_install_file("taunts\\tauam01.wav").as_deref(),
+            Some(&b"am"[..])
+        );
+        assert_eq!(
+            manager.read_install_file("TAUNTS/TAUYU01.WAV").as_deref(),
+            Some(&b"yu"[..])
+        );
+        assert_eq!(manager.read_install_file("taunts\\tauam02.wav"), None);
+        assert!(
+            !manager.contains("taunts\\tauam01.wav"),
+            "the startup loose catalog stays top-level"
+        );
+    }
+
+    #[test]
     fn bounded_loose_resolution_refuses_sparse_winner_without_snapshot_or_mix_fallback() {
         let dir = TestDirectory::new("bounded-sparse-loose");
         let path = dir.path().join("child.ini");

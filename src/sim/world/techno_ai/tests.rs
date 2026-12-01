@@ -1,7 +1,12 @@
 use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::tube_facts::TubeId;
 use crate::rules::ini_parser::IniFile;
+use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::combat::TargetKind;
+use crate::sim::components::DriveCoord;
+use crate::sim::components::NavTargetRef;
+use crate::sim::docking::bunker_link::BunkerLink;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::houses::Houses;
@@ -9,12 +14,16 @@ use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionCom, MissionDispatchTimer, MissionId, MissionType};
+use crate::sim::movement::foot_is_in_same_zone_as;
+use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::movement::tube_movement::LowBridgeTubeMovementState;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::LogicVector;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_rule_animation_lists;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_frame_upkeep::prepare_unit_voice_visits;
 use crate::sim::world::sim_frame_upkeep::record_unit_voice_visit;
@@ -69,6 +78,38 @@ fn interned_entity(
     )
 }
 
+fn rocking_phase_fixture() -> (Simulation, RuleSet, u64, u64) {
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=TEST\n[InfantryTypes]\n0=WARPER\n\
+         [TEST]\nStrength=300\nSpeed=4\nCost=100\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+         [WARPER]\nStrength=100\nSpeed=4\nPrimary=Beam\n\
+         Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+         [Beam]\nDamage=1\nRange=8\nWarhead=ChronoBeam\n\
+         [ChronoBeam]\nTemporal=yes\n",
+    ))
+    .unwrap();
+    // Explicit native loaded-model prior for this headless AI-slot
+    // component fixture; asset/catalog tests prove physical admission.
+    rules.supply_loaded_voxel_for_test("TEST");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+    resolve_rule_animation_lists(
+        &mut sim.interner,
+        &mut sim.bridge_explosions,
+        &mut sim.metallic_debris,
+        &rules,
+    );
+    let first = sim
+        .spawn_object("TEST", "Americans", 5, 5, 0, &rules)
+        .unwrap();
+    let second = sim
+        .spawn_object("TEST", "Americans", 7, 5, 0, &rules)
+        .unwrap();
+    (sim, rules, first, second)
+}
+
 #[test]
 fn rocking_tipover_uses_real_c4_receiver_before_the_alive_guard() {
     let Some(mut rules) = crate::rules::retail_ini_fixture::retail_battle_rules().map(|r| r.rules)
@@ -116,6 +157,140 @@ fn rocking_tipover_uses_real_c4_receiver_before_the_alive_guard() {
         }),
         "Rocking's C4 request must reach the real fatal receiver, not a no-op hook"
     );
+}
+
+/// A supplied earlier/later callback invokes the real Crash owner on a
+/// represented airborne Unit. Production live-cursor and Techno visits
+/// decide whether its new rates are consumed in this same pass.
+#[test]
+fn rocking_crash_birth_respects_the_victims_live_logic_slot() {
+    use crate::util::fixed_math::SimFixed;
+    for earlier in [true, false] {
+        let (mut sim, rules, first, second) = rocking_phase_fixture();
+        let (caller, victim) = if earlier {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        sim.substrate
+            .entities
+            .get_mut(victim)
+            .unwrap()
+            .position
+            .set_exact_z_leptons_for_test(Some(512));
+        let mut rates = None;
+        sim.for_each_live_object(|sim, id| {
+            if id == caller {
+                assert!(sim.foot_crash(victim, None, &rules, &mut FrameEffects::default()));
+                let rocking = sim.substrate.entities.get(victim).unwrap().rocking.unwrap();
+                rates = Some((rocking.vel_sideways(), rocking.vel_forwards()));
+            }
+            sim.object_ai_visit_one(id, Some(&rules), &mut ObjectAiCtx::default());
+        });
+        let rates = rates.unwrap();
+        assert!(rates.0 != SimFixed::ZERO || rates.1 != SimFixed::ZERO);
+        let rocking = sim.substrate.entities.get(victim).unwrap().rocking.unwrap();
+        let expected = if earlier {
+            rates
+        } else {
+            (SimFixed::ZERO, SimFixed::ZERO)
+        };
+        assert_eq!(
+            (rocking.angle_sideways(), rocking.angle_forwards()),
+            expected,
+            "earlier={earlier}: never retroactively visit the new crash"
+        );
+        let session = &mut *sim.session;
+        session.set_binary_frame_for_test(session.binary_frame() + 1);
+        sim.object_ai_stage_with(Some(&rules), &mut ObjectAiCtx::default());
+        let rocking = sim.substrate.entities.get(victim).unwrap().rocking.unwrap();
+        assert_eq!(
+            (rocking.angle_sideways(), rocking.angle_forwards()),
+            (expected.0 + rates.0, expected.1 + rates.1),
+            "one integration on the next visit"
+        );
+    }
+}
+
+#[test]
+fn rocking_skips_unloaded_temporal_tube_and_limbo_entries() {
+    use crate::sim::rocking::RockingState;
+    use crate::util::fixed_math::SimFixed;
+    for gate in ["unloaded", "temporal", "tube", "limbo"] {
+        let (mut sim, mut rules, _, victim) = rocking_phase_fixture();
+        let mut rocking = RockingState::default();
+        rocking.set_angle_sideways(SimFixed::lit("0.1"));
+        sim.substrate.entities.get_mut(victim).unwrap().rocking = Some(rocking);
+        match gate {
+            "unloaded" => {
+                // Replacing ART invalidates the previously supplied model.
+                rules.install_art_fixture(crate::rules::art_data::ArtRegistry::empty());
+                let object = rules.type_handle("TEST").unwrap();
+                assert!(!rules.object_has_loaded_voxel(object));
+            }
+            "temporal" => {
+                let warper = sim
+                    .spawn_object("WARPER", "Russians", 9, 5, 0, &rules)
+                    .unwrap();
+                sim.temporal_initiate_warp(
+                    warper,
+                    Some(victim),
+                    &rules,
+                    None,
+                    &mut FrameEffects::default(),
+                );
+                assert!(sim.substrate.entities.get(victim).unwrap().ai_frozen());
+            }
+            "tube" => {
+                sim.substrate
+                    .entities
+                    .get_mut(victim)
+                    .unwrap()
+                    .low_bridge_tube_state = Some(LowBridgeTubeMovementState::for_test(
+                    TubeId(0),
+                    0,
+                    DriveCoord {
+                        x: 9 * 256 + 128,
+                        y: 5 * 256 + 128,
+                        z: 0,
+                    },
+                ));
+            }
+            "limbo" => {
+                sim.techno_limbo_with_context(victim, super::super::UninitContext::new(&rules));
+                assert!(
+                    sim.substrate
+                        .entities
+                        .get(victim)
+                        .unwrap()
+                        .lifecycle
+                        .in_limbo()
+                );
+            }
+            _ => unreachable!(),
+        }
+        // Tube owns its separate Process; this component test stops at
+        // the AI shell, without fabricating a Tube map or calling it twice.
+        if gate == "tube" {
+            sim.object_ai_stage_with(Some(&rules), &mut ObjectAiCtx::default());
+        } else {
+            assert!(
+                sim.advance_tick(&[], Some(&rules), None, None, 33)
+                    .frame_committed
+            );
+        }
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(victim)
+                .unwrap()
+                .rocking
+                .unwrap()
+                .angle_sideways(),
+            SimFixed::lit("0.1"),
+            "{gate}: Rocking slot was not reached"
+        );
+    }
 }
 
 fn unit_voice_facts(sounds: &FrameChannel<crate::sim::world::SimSoundEvent>) -> Vec<(u64, bool)> {
@@ -185,6 +360,10 @@ fn update_mission_test_fixture(
     mission.apply_test_fixture(fixture);
 }
 
+fn target_of(entities: &EntityStore, id: u64) -> Option<TargetKind> {
+    entities.get(id).unwrap().attack_target.target()
+}
+
 /// Commit `current` with its dispatch timer due from `frame`.
 fn commit_due_mission(mission: &mut MissionCom, current: MissionType, frame: u32) {
     update_mission_test_fixture(mission, |fixture| {
@@ -193,11 +372,264 @@ fn commit_due_mission(mission: &mut MissionCom, current: MissionType, frame: u32
     });
 }
 
+/// Rules for the passive-acquire tests. `MTNK` is an ordinary armed tank
+/// (no `OpportunityFire` — it must still acquire through the Guard arm),
+/// `NOACQ` is the same tank with the type-level opt-out, and `NASAM` is an
+/// armed `Powered=yes` defence that drains power.
+fn passive_rules() -> RuleSet {
+    RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nNormalTargetingDelay=27\nGuardAreaTargetingDelay=36\n\n\
+         [InfantryTypes]\n0=GI\n[AircraftTypes]\n\
+         [VehicleTypes]\n0=MTNK\n1=NOACQ\n2=UNARM\n3=OPPTNK\n4=SPRAY\n\
+         [BuildingTypes]\n0=NASAM\n1=GAPOWR\n2=GARR\n\n\
+         [GARR]\nStrength=750\nArmor=wood\nFoundation=2x2\nSight=5\nCanBeOccupied=yes\n\
+         MaxNumberOccupants=5\nPrimary=105mm\n\n\
+         [GAPOWR]\nStrength=750\nArmor=wood\nFoundation=2x2\nSight=5\nPower=100\n\n\
+         [GI]\nLocomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+         Strength=125\nArmor=none\nSpeed=4\nSight=10\nPrimary=105mm\n\n\
+         [MTNK]\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+         Strength=300\nArmor=heavy\nSpeed=6\nSight=10\nPrimary=105mm\n\n\
+         [NOACQ]\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+         Strength=300\nArmor=heavy\nSpeed=6\nSight=10\nPrimary=105mm\nCanPassiveAquire=no\n\n\
+         [OPPTNK]\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+         Strength=300\nArmor=heavy\nSpeed=6\nSight=10\nPrimary=105mm\nOpportunityFire=yes\n\n\
+         [SPRAY]\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+         Strength=300\nArmor=heavy\nSpeed=6\nSight=10\nPrimary=AFIRE\nSprayAttack=yes\n\n\
+         [AFIRE]\nDamage=10\nROF=50\nRange=2\nWarhead=AP\nAreaFire=yes\n\n\
+         [UNARM]\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+         Strength=300\nArmor=heavy\nSpeed=6\nSight=10\n\n\
+         [NASAM]\nStrength=1000\nArmor=wood\nFoundation=1x1\nSight=10\n\
+         Primary=105mm\nPowered=yes\nPower=-50\n\n\
+         [105mm]\nDamage=65\nROF=50\nRange=6\nWarhead=AP\n\n\
+         [AP]\nVerses=100%,100%,90%,75%,75%,75%,60%,30%,20%,0%,0%\n",
+    ))
+    .expect("passive-acquire test rules parse")
+}
+
+fn passive_map_entity(
+    owner: &str,
+    type_id: &str,
+    cx: u16,
+    cy: u16,
+    category: EntityCategory,
+) -> crate::map::entities::MapEntity {
+    crate::map::entities::MapEntity {
+        owner: owner.to_string(),
+        type_id: type_id.to_string(),
+        health: 256,
+        cell_x: cx,
+        cell_y: cy,
+        facing: 64,
+        category,
+        sub_cell: 0,
+        veterancy: Some(0),
+        high: false,
+        mission: None,
+        trigger_tag: None,
+        recruitable_a: true,
+        recruitable_b: true,
+        group: -1,
+        follows: None,
+        structure_columns: Default::default(),
+        structure_ai_sellable: false,
+        structure_ai_repairable: false,
+        structure_online: true,
+    }
+}
+
+fn run_captured_garrison(
+    rules: &RuleSet,
+    building_type: &str,
+    occupant_type: &str,
+    enemy_type: &str,
+    enemy: (u16, u16),
+) -> (Option<TargetKind>, i32) {
+    let mut sim = Simulation::with_seed(0x5CA1_AB1E_000B);
+    let grid = crate::sim::arena_fixture::flat_ground(&mut sim, rules);
+    sim.spawn_from_map(
+        &[
+            passive_map_entity(
+                "Americans",
+                building_type,
+                10,
+                10,
+                EntityCategory::Structure,
+            ),
+            passive_map_entity("Americans", occupant_type, 9, 10, EntityCategory::Infantry),
+            passive_map_entity("Soviet", enemy_type, enemy.0, enemy.1, EntityCategory::Unit),
+        ],
+        Some(rules),
+    );
+    // The player has seen the enemy: the campaign scan gate needs +0x41B.
+    crate::sim::arena_fixture::discover(&mut sim, 3);
+    // A human's probe: ReceiveDamage's scatter tail moves a computer's
+    // unarmed unit off the reach edge (`0x00702C8A`); this measures reach.
+    let soviet = sim.interner.intern("Soviet");
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            soviet, 1, None, true, 0, 10,
+        ));
+    // Capture walks onto the foundation before PerCellProcess admits
+    // the occupant (InfantryClass::PerCellProcess @ 0x00519675).
+    assert!(sim.apply_command(
+        "Americans",
+        &crate::sim::command::Command::CaptureBuilding {
+            engineer_id: 2,
+            target_building_id: 1,
+        },
+        Some(rules),
+    ));
+    for _ in 0..160 {
+        let _ = sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
+    }
+    assert!(
+        sim.substrate
+            .entities
+            .get(1)
+            .is_some_and(|house| house.passenger_role().occupants().ids() == [2]),
+        "precondition: Capture admitted the occupant"
+    );
+    (
+        target_of(&sim.substrate.entities, 1),
+        sim.substrate.entities.get(3).unwrap().health.current(),
+    )
+}
+
+#[test]
+fn a_retail_garrison_acquires_and_fires_with_its_art_foundation() {
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules() else {
+        return;
+    };
+    assert_eq!(rules.object("CABUNK01").unwrap().foundation, "2x2");
+    let initial_health = rules.object("AMCV").unwrap().strength;
+    let (target, health) = run_captured_garrison(&rules, "CABUNK01", "E1", "AMCV", (10, 16));
+    assert_eq!(target, Some(TargetKind::Entity(3)));
+    assert!(
+        health < initial_health,
+        "the retail GI fired from the bunker"
+    );
+    let (target, health) = run_captured_garrison(&rules, "CABUNK01", "E1", "AMCV", (10, 17));
+    assert_eq!(target, None);
+    assert_eq!(
+        health, initial_health,
+        "the MCV outside occupied reach was not shot"
+    );
+}
+
+fn fixture_with_current(mission: &MissionCom, current: MissionType) -> MissionTestFixture {
+    let mut fixture = mission_test_fixture(mission);
+    fixture.current = MissionId::from_known(current);
+    fixture
+}
+
+/// Insert one object of `type_id` owned by `owner` with the passive-scan
+/// timer already due, so the next `passive_acquire_step` reaches the gate.
+fn insert_scannable(
+    entities: &mut EntityStore,
+    interner: &mut StringInterner,
+    id: u64,
+    owner: &str,
+    type_id: &str,
+    category: EntityCategory,
+) {
+    let mut e = interned_entity(interner, id, owner, type_id, category, (5, 5), 100);
+    e.set_category_for_test(category);
+    e.mission
+        .apply_test_fixture(fixture_with_current(&e.mission, MissionType::Guard));
+    e.passive_scan.timer_mut_for_test().clear(); // due now
+    entities.insert(e);
+}
+
+/// `TechnoClass::AI_Update @ 0x006F9F0D..0x006F9F6E`: a berserk object
+/// counts its time down each frame and, once it reaches zero, calms down:
+/// flag and time clear, its target goes, and it queues Guard for a human
+/// house, else Hunt.
+#[test]
+fn a_berserk_object_calms_down_when_its_time_runs_out() {
+    let rules = passive_rules();
+    for human in [false, true] {
+        let mut sim = Simulation::new();
+        insert_scannable(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "Soviet",
+            "MTNK",
+            EntityCategory::Unit,
+        );
+        insert_scannable(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Soviet",
+            "MTNK",
+            EntityCategory::Unit,
+        );
+        let soviet = sim.interner.intern("Soviet");
+        sim.houses
+            .register(crate::sim::house_state::HouseState::new(
+                soviet, 0, None, human, 0, 10,
+            ));
+        let actor = sim.substrate.entities.get_mut(1).unwrap();
+        actor
+            .mission
+            .apply_test_fixture(fixture_with_current(&actor.mission, MissionType::Move));
+        actor
+            .attack_target
+            .set_for_test(Some(TargetKind::Entity(2)));
+        actor.berserk.set_active_for_test(true);
+        actor.berserk.set_timer_for_test(2);
+        let step = |sim: &mut Simulation| {
+            berserk_step(
+                &mut sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                1,
+                &rules,
+            );
+            sim.apply_call_follow_ups_for_test(&rules);
+            let actor = sim.substrate.entities.get(1).unwrap();
+            (
+                actor.berserk.is_active(),
+                actor.berserk.timer(),
+                actor.attack_target.target().is_some(),
+                actor.mission.queued().known(),
+            )
+        };
+        assert_eq!(step(&mut sim), (true, 1, true, None));
+        let calm = if human {
+            MissionType::Guard
+        } else {
+            MissionType::Hunt
+        };
+        assert_eq!(step(&mut sim), (false, 0, false, Some(calm)), "{human}");
+    }
+}
+
 // ===== Foot mission handlers through the object-AI host =====
 
 fn move_cadence_rules() -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str("[General]\n\n[Move]\nRate=.016\n"))
         .expect("move cadence rules parse")
+}
+
+fn representative_foot_handler_rules() -> RuleSet {
+    // `TEST` carries a long primary on purpose: `FootClass::Mission_Attack`
+    // halves its cadence only for an infantry type with `CloseRange=` or a
+    // primary reaching under 513 leptons, so the DEFAULT fixture type must
+    // be one that does NOT qualify. `CLOSEINF` and `SHORTVEH` below are the
+    // two qualifying shapes.
+    RuleSet::from_ini(&IniFile::from_str(
+        "[General]\n\n[Move]\nRate=.016\n\n[Attack]\nRate=.016\n\n             [Guard]\nRate=.016\n\n[Hunt]\nRate=.016\n\n             [VehicleTypes]\n0=TEST\n1=SHORTVEH\n\n             [InfantryTypes]\n0=CLOSEINF\n\n             [TEST]\nStrength=300\nPrimary=LONGGUN\n\n             [SHORTVEH]\nStrength=300\nPrimary=SHORTGUN\n\n             [CLOSEINF]\nStrength=100\nCloseRange=yes\nPrimary=LONGGUN\n\n             [LONGGUN]\nDamage=10\nROF=20\nRange=5\nWarhead=WH\n\n             [SHORTGUN]\nDamage=10\nROF=20\nRange=1\nWarhead=WH\n\n             [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .expect("representative Foot handler rules parse")
 }
 
 /// Infantry51CC97/51CCA9 calls GetMissionControl5B3A00, which indexes
@@ -251,6 +683,40 @@ fn enter_idle_mode_selector_honours_frozen_control_entries() {
         Some(MissionType::Guard),
         "stock [Attack] carries neither key"
     );
+}
+
+/// `FootClass::Mission_AreaGuard`'s head (`0x004D6AAB..0x004D6ACB`): an
+/// object in a tank bunker (`+0x2E4`) queues Guard and returns 1 with no
+/// draw. Mission_Guard has no such head: it takes its body and draws.
+#[test]
+fn area_guard_head_returns_a_bunkered_object_to_guard() {
+    for mission in [MissionType::AreaGuard, MissionType::Guard] {
+        let mut sim = Simulation::with_seed(0x6A2E);
+        let rules = representative_foot_handler_rules();
+        let mut unit = entity_of(1, EntityCategory::Unit);
+        unit.bunker
+            .set_bunker_link_for_test(BunkerLink::Installed(99));
+        // Queue_Mission's immediate Commence reads the locomotor.
+        unit.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+        commit_due_mission(&mut unit.mission, mission, 0);
+        register_entity(&mut sim.substrate.entities, &mut sim.interner, unit);
+        let before_rng = sim.scenario_rng.logical_state();
+
+        sim.object_ai_visit_one(1, Some(&rules), &mut ObjectAiCtx::default());
+
+        let unit = sim.substrate.entities.get(1).unwrap();
+        let guard = MissionId::from_known(MissionType::Guard);
+        if mission == MissionType::AreaGuard {
+            assert_eq!(
+                unit.mission.dispatch_timer(),
+                MissionDispatchTimer::from_raw(0, 1)
+            );
+            assert_eq!(sim.scenario_rng.logical_state(), before_rng);
+            assert_eq!(unit.mission.current(), guard);
+        } else {
+            assert_ne!(sim.scenario_rng.logical_state(), before_rng);
+        }
+    }
 }
 
 // ===== The base (un-overridden) mission handler =====
@@ -629,4 +1095,87 @@ fn s4b_no_draw_while_actual_system_live_then_expiry_resumes_roll() {
     assert_eq!(sim.scenario_rng.state(), expect.state());
     assert_ne!(spark_system(&sim.substrate.entities, 1), Some(first));
     assert!(spark_system(&sim.substrate.entities, 1).is_some());
+}
+
+/// The reach block (`0x006FAB74`) sends a Foot holding an out-of-zone
+/// Target to Approach, which has no unarmed exit: GetWeaponRange answers
+/// 0 (`0x007012C0`), CanFireAt is false (`0x006F7237`), the Attack
+/// mission passes the drop arms (`0x004D5716..0x004D57E4`), the search
+/// runs no ring and the exhausted arm (`0x004D68E7..0x004D6A58`) drops
+/// the Target (`0x004D69FB`) while setting the passable cell nearest it
+/// in the mover's zone as its destination. The block then ends on the new
+/// NavCom; its own CanFireAt drop (`0x006FABB2`) stays for an Approach
+/// that leaves the Target in place.
+#[test]
+fn an_unarmed_mover_in_the_reach_block_drops_its_target_and_walks_toward_it() {
+    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = fixture.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x6FAB74);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+    // A water column splits the arena's ground zones.
+    crate::sim::arena_fixture::flood(
+        &mut sim,
+        &rules,
+        32,
+        (0..32).flat_map(|y| (16..19).map(move |x| (x, y))),
+    );
+    let mcv = sim
+        .spawn_object("SMCV", "Americans", 10, 16, 0, &rules)
+        .expect("retail SMCV spawns");
+    let tank = sim
+        .spawn_object("MTNK", "Russians", 24, 16, 0, &rules)
+        .expect("retail MTNK spawns");
+    sim.assign_target_represented(
+        mcv,
+        Some(TargetKind::Entity(tank)),
+        &rules,
+        &mut FrameEffects::default(),
+    )
+    .expect("the target assigns");
+    sim.substrate
+        .entities
+        .get_mut(mcv)
+        .unwrap()
+        .mission
+        .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
+    assert_eq!(
+        foot_is_in_same_zone_as(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.team_script_vm,
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            mcv,
+            TargetKind::Entity(tank),
+            &rules
+        ),
+        Ok(false),
+        "the water wall puts the tank out of the MCV's zone"
+    );
+    target_reach_step(&mut sim, mcv, &rules, None, &mut FrameEffects::default());
+    let entity = sim.substrate.entities.get(mcv).unwrap();
+    assert_eq!(
+        entity.attack_target.target(),
+        None,
+        "the exhausted arm dropped the Target"
+    );
+    let NavTargetRef::Cell { rx, .. } = entity
+        .navigation
+        .nav_com()
+        .expect("the destination is the passable cell nearest the tank")
+    else {
+        unreachable!("the exhausted arm sets a Cell destination")
+    };
+    assert!(
+        rx < 16,
+        "the destination lies in the mover's zone (rx {rx})"
+    );
 }

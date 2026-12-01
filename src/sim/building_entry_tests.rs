@@ -9,9 +9,16 @@ use serde_json::{Value, json};
 use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
+use crate::rules::team_ai_ini::TeamAiDefinitionSource;
+use crate::sim::docking::bunker_install::BunkerState;
+use crate::sim::docking::bunker_link::BunkerLink;
 use crate::sim::house_state::HouseState;
 use crate::sim::passenger::PassengerRole;
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::team_script_vm::TeamScriptAction;
+use crate::sim::team_script_vm::TeamScriptDefinition;
+use crate::sim::team_script_vm::team_can_add;
+use crate::sim::world::house_bunkers;
 use crate::sim::world::house_occupiables;
 
 const RULES: &str = "\
@@ -160,6 +167,18 @@ fn absorb(sim: &mut Simulation, rules: &RuleSet, building: u64, count: usize) {
     }
 }
 
+fn can_load(sim: &mut Simulation, rules: &RuleSet, from: u64, building: u64) -> RadioResponse {
+    transmit(
+        sim,
+        from,
+        building,
+        RadioMessage::CanEnter,
+        RadioPayload::default(),
+        rules,
+        &mut FrameEffects::default(),
+    )
+}
+
 fn seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
     let found = foot_enter_bio_reactor(
         &mut sim.substrate,
@@ -202,6 +221,28 @@ fn run_until(
     done(sim)
 }
 
+/// A team running script action `action_id` (a seek), then 49, of
+/// `members`.
+fn seek_team(sim: &mut Simulation, action_id: i32, members: Vec<u64>) -> u64 {
+    let script = sim.interner.intern(&format!("SEEK {action_id}"));
+    sim.team_script_vm.register_script(TeamScriptDefinition {
+        id: script,
+        source: TeamAiDefinitionSource::FixedAimd,
+        actions: vec![
+            TeamScriptAction {
+                action_id,
+                argument: 0,
+            },
+            TeamScriptAction {
+                action_id: 49,
+                argument: 0,
+            },
+        ],
+    });
+    let owner = sim.interner.intern("YuriCountry");
+    sim.team_script_vm.create_team(owner, script, members, 0)
+}
+
 fn garrison_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
     let found = foot_enter_battle_bunker(
         sim.playfield_bounds(),
@@ -225,6 +266,27 @@ fn garrison_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
 
 fn whole_map_garrison_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
     sim.foot_enter_nearest_occupiable(id, rules, &mut FrameEffects::default())
+}
+
+fn tank_bunker_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
+    sim.foot_enter_tank_bunker(id, rules, &mut FrameEffects::default())
+}
+
+/// The bunker's native install status and its first radio contact.
+fn install_state(sim: &Simulation, bunker: u64) -> (BunkerState, Option<u64>) {
+    let building = entity(sim, bunker);
+    (
+        building.building.bunker_runtime.unwrap().state(),
+        building.seldom.radio_contacts.slot(0),
+    )
+}
+
+fn occupants(sim: &Simulation, building: u64) -> Vec<u64> {
+    entity(sim, building)
+        .passenger_role()
+        .occupants()
+        .ids()
+        .to_vec()
 }
 
 fn xyz(value: &Value) -> [i32; 3] {
@@ -424,6 +486,131 @@ fn the_tank_bunker_pick_matches_native() {
     assert_eq!(picked_rows, 85);
 }
 
+/// `BuildingClass::Receive_Radio`'s CAN_LOAD absorber arm
+/// (`0x0043C43B..0x0043C4F2`): ROGER while a slot is free, the later arms'
+/// STATIC to a sender above `SizeLimit=` or when full, NEGATORY to a class
+/// the absorber does not take.
+#[test]
+fn an_absorber_answers_can_load_by_room_size_and_class() {
+    let rules = rules();
+    let (mut sim, _) = arena(&rules);
+    let reactor = spawn(&mut sim, &rules, "YAPOWR", "YuriCountry", 16, 10);
+    let infantry = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 10);
+    let tank = spawn(&mut sim, &rules, "LTNK", "YuriCountry", 10, 12);
+    let oversize = spawn(&mut sim, &rules, "OVERSIZE", "YuriCountry", 10, 14);
+
+    absorb(&mut sim, &rules, reactor, 4);
+    assert_eq!(
+        can_load(&mut sim, &rules, infantry, reactor),
+        RadioResponse::Roger
+    );
+    assert_eq!(
+        can_load(&mut sim, &rules, tank, reactor),
+        RadioResponse::Negatory
+    );
+    assert_eq!(
+        can_load(&mut sim, &rules, oversize, reactor),
+        RadioResponse::None
+    );
+    absorb(&mut sim, &rules, reactor, 1);
+    assert_eq!(
+        can_load(&mut sim, &rules, infantry, reactor),
+        RadioResponse::None
+    );
+}
+
+/// The CAN_LOAD absorber arm refuses a sender controlling a captive
+/// (`0x004722C0`), though a slot is free.
+#[test]
+fn an_absorber_refuses_a_controller() {
+    let rules = rules();
+    let (mut sim, _) = arena(&rules);
+    let reactor = spawn(&mut sim, &rules, "YAPOWR", "YuriCountry", 16, 10);
+    let controller = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 10);
+    let captive = spawn(&mut sim, &rules, "INIT", "Americans", 10, 12);
+    assert_eq!(
+        can_load(&mut sim, &rules, controller, reactor),
+        RadioResponse::Roger
+    );
+
+    sim.substrate
+        .entities
+        .get_mut(controller)
+        .unwrap()
+        .install_capture_manager(Box::new(
+            crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(
+                1,
+                false,
+                &[captive],
+            ),
+        ));
+
+    assert_eq!(
+        can_load(&mut sim, &rules, controller, reactor),
+        RadioResponse::Negatory
+    );
+}
+
+/// EnterBioReactor over its house's absorbers only: a power plant, a full
+/// reactor and another house's reactor stand nearer than the reactor with
+/// room that takes the Foot. The Foot latches, queues Enter, heads for it
+/// and, through the Infantry setter's Enter arm, HELLOs it
+/// (`0x0051ACD4`).
+#[test]
+fn the_nearest_own_reactor_with_room_takes_the_foot() {
+    let rules = rules();
+    let (mut sim, _) = arena(&rules);
+    let foot = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 10);
+    let _plant = spawn(&mut sim, &rules, "GAPOWR", "YuriCountry", 12, 12);
+    let _enemy = spawn(&mut sim, &rules, "YAPOWR", "Americans", 7, 10);
+    let full = spawn(&mut sim, &rules, "YAPOWR", "YuriCountry", 13, 8);
+    absorb(&mut sim, &rules, full, 5);
+    let room = spawn(&mut sim, &rules, "YAPOWR", "YuriCountry", 18, 10);
+    let _far = spawn(&mut sim, &rules, "YAPOWR", "YuriCountry", 24, 10);
+
+    assert!(seek(&mut sim, &rules, foot));
+
+    let entity = sim.substrate.entities.get(foot).unwrap();
+    assert!(entity.seldom.building_entry.should_enter_absorber());
+    assert_eq!(
+        entity.mission.queued(),
+        MissionId::from_known(MissionType::Enter)
+    );
+    assert_eq!(
+        entity.navigation.nav_com(),
+        Some(NavTargetRef::object(room))
+    );
+    assert_eq!(entity.seldom.radio_contacts.slot(0), Some(room));
+}
+
+/// Equidistant absorbers through the production walk: the house's list is
+/// walked from its last and only a strictly nearer absorber replaces the
+/// pick, so the one built later takes the Foot, whichever side it stands.
+/// The seeker is a vehicle, which stands at its cell's centre (an
+/// infantryman's sub-cell spot would break the mirror); the Unit setter
+/// parks the pick as its pending entry (`0x00741CE5..0x00741D0D`).
+#[test]
+fn of_equidistant_absorbers_the_later_built_takes_the_foot() {
+    let rules = rules();
+    for cells in [[(13, 8), (8, 13)], [(8, 13), (13, 8)]] {
+        let (mut sim, _) = arena(&rules);
+        let foot = spawn(&mut sim, &rules, "LTNK", "YuriCountry", 10, 10);
+        let reactors =
+            cells.map(|(rx, ry)| spawn(&mut sim, &rules, "UABSORB", "YuriCountry", rx, ry));
+        let coords = |id| {
+            let coords = object_get_coords(entity(&sim, id), sim.map.resolved_terrain.as_ref());
+            [coords.x, coords.y, coords.z]
+        };
+        let [first, later] =
+            reactors.map(|reactor| object_distance(coords(foot), coords(reactor), None));
+        assert_eq!(first, later, "the absorbers stand equally far");
+
+        assert!(seek(&mut sim, &rules, foot));
+
+        assert_eq!(entity(&sim, foot).pending_entry(), Some(reactors[1]));
+    }
+}
+
 /// All three latches are saved and, while set, hashed.
 #[test]
 fn the_latches_are_saved_and_hashed() {
@@ -479,6 +666,80 @@ fn the_latches_are_saved_and_hashed() {
         false,
     );
     assert_ne!(restored.state_hash(), house_garrison_cleared);
+}
+
+/// Script action 62 (`0x006E9E83`) through the team pass: the member a
+/// reactor takes leaves the team, the one none takes stays, and the action
+/// is finished.
+#[test]
+fn script_action_62_sends_the_members_a_reactor_takes() {
+    let rules = rules();
+    let (mut sim, _) = arena(&rules);
+    let _reactor = spawn(&mut sim, &rules, "YAPOWR", "YuriCountry", 18, 10);
+    let infantry = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 10);
+    let tank = spawn(&mut sim, &rules, "LTNK", "YuriCountry", 10, 12);
+    let team = seek_team(&mut sim, 62, vec![infantry, tank]);
+
+    sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
+
+    let state = sim.team_script_vm.team(team).unwrap();
+    assert_eq!(state.members().collect::<Vec<_>>(), [tank]);
+    assert!(state.advance_pending());
+    assert_eq!(sim.team_script_vm.team_for_member(infantry), None);
+    let entity = sim.substrate.entities.get(infantry).unwrap();
+    assert!(entity.seldom.building_entry.seeking());
+    assert_eq!(
+        entity.mission.queued(),
+        MissionId::from_known(MissionType::Enter)
+    );
+    assert!(
+        !sim.substrate
+            .entities
+            .get(tank)
+            .unwrap()
+            .seldom
+            .building_entry
+            .seeking()
+    );
+}
+
+/// `TeamClass::Can_Add` refuses a Foot seeking a building's entry
+/// (`Is_Seeking_Building_Entry`, `0x006EA79B`).
+#[test]
+fn a_seeking_foot_is_not_recruited() {
+    let rules = rules();
+    let (mut sim, _) = arena(&rules);
+    let infantry = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 10);
+    let team = seek_team(&mut sim, 62, Vec::new());
+    assert_eq!(
+        team_can_add(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.team_script_vm,
+            team,
+            infantry,
+            true,
+            &rules
+        ),
+        Some(0)
+    );
+
+    set_should_enter_absorber_for_test(sim.substrate.entities.get_mut(infantry).unwrap(), true);
+
+    assert_eq!(
+        team_can_add(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.team_script_vm,
+            team,
+            infantry,
+            true,
+            &rules
+        ),
+        None
+    );
 }
 
 /// Mission_Unload pops the cargo head before scanning; when all eight
@@ -907,6 +1168,115 @@ fn absorbed_infantry_tracking_is_restored_after_building_death_and_sale() {
     }
 }
 
+/// A reactor destroyed while the Foot walks to it: its contact goes with
+/// the reactor, Mission_Enter's no-target arm idles it (`0x004D9425..
+/// 0x004D9466`), and its Guard head seeks again, finds no taker and clears
+/// the latch, so a team may recruit it again.
+#[test]
+fn a_seeker_whose_reactor_dies_gives_up_and_can_be_recruited() {
+    let rules = rules();
+    let (mut sim, grid) = arena(&rules);
+    let reactor = spawn(&mut sim, &rules, "YAPOWR", "YuriCountry", 24, 10);
+    let infantry = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 10);
+    let _team = seek_team(&mut sim, 62, vec![infantry]);
+    assert!(run_until(&mut sim, &rules, &grid, 30, |sim| {
+        entity(sim, infantry).seldom.radio_contacts.slot(0) == Some(reactor)
+    }));
+
+    sim.despawn_entity(reactor);
+
+    assert!(run_until(&mut sim, &rules, &grid, 300, |sim| {
+        !entity(sim, infantry).seldom.building_entry.seeking()
+    }));
+    let foot = entity(&sim, infantry);
+    assert!(foot.passenger_role().is_none());
+    assert_ne!(
+        foot.mission.current(),
+        MissionId::from_known(MissionType::Enter)
+    );
+    let team = seek_team(&mut sim, 62, Vec::new());
+    assert!(
+        team_can_add(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.team_script_vm,
+            team,
+            infantry,
+            true,
+            &rules
+        )
+        .is_some()
+    );
+}
+
+/// Two seekers for a reactor's last slot: the first HELLOs it and holds its
+/// one radio slot (`max(NumberOfDocks, 1)`), so the Infantry setter parks
+/// the other as its pending entry (`0x0051AC6D..0x0051ACC5`). Once the
+/// first is in, the full reactor answers the other's CAN_LOAD NEGATORY
+/// (`TryEnterTransport @ 0x0070D825`), which drops the entry, and its Guard
+/// head finds no taker and clears the latch.
+#[test]
+fn a_seeker_beaten_to_the_last_slot_gives_up() {
+    let rules = rules();
+    let (mut sim, grid) = arena(&rules);
+    let reactor = spawn(&mut sim, &rules, "YAPOWR", "YuriCountry", 16, 10);
+    absorb(&mut sim, &rules, reactor, 4);
+    let near = spawn(&mut sim, &rules, "INIT", "YuriCountry", 12, 10);
+    let far = spawn(&mut sim, &rules, "INIT", "YuriCountry", 8, 10);
+    let _team = seek_team(&mut sim, 62, vec![near, far]);
+    assert!(run_until(&mut sim, &rules, &grid, 30, |sim| {
+        [near, far]
+            .iter()
+            .all(|&id| entity(sim, id).seldom.building_entry.seeking())
+    }));
+
+    assert!(run_until(&mut sim, &rules, &grid, 900, |sim| {
+        entity(sim, near).passenger_role().inside_transport_id() == Some(reactor)
+            && !entity(sim, far).seldom.building_entry.seeking()
+    }));
+    assert_eq!(
+        entity(&sim, reactor)
+            .passenger_role()
+            .cargo()
+            .unwrap()
+            .count(),
+        5
+    );
+    let foot = entity(&sim, far);
+    assert!(foot.passenger_role().is_none());
+    assert_ne!(
+        foot.mission.current(),
+        MissionId::from_known(MissionType::Enter)
+    );
+}
+
+/// Retail rules (every layer, gamemd-exact): the Bio Reactor takes a Yuri
+/// Initiate (`Size=1` within `SizeLimit=15`) and refuses a Lasher (no
+/// `UnitAbsorb=`).
+#[test]
+#[ignore = "slow; run when changing what it covers"]
+fn a_retail_bio_reactor_takes_infantry_only() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+    let rules = &retail.rules;
+    let (mut sim, _) = arena(rules);
+    let reactor = spawn(&mut sim, rules, "YAPOWR", "YuriCountry", 16, 10);
+    let initiate = spawn(&mut sim, rules, "INIT", "YuriCountry", 10, 10);
+    let lasher = spawn(&mut sim, rules, "LTNK", "YuriCountry", 10, 12);
+
+    assert_eq!(
+        can_load(&mut sim, rules, initiate, reactor),
+        RadioResponse::Roger
+    );
+    assert_eq!(
+        can_load(&mut sim, rules, lasher, reactor),
+        RadioResponse::Negatory
+    );
+}
+
 /// House+0xE0 holds only a buildable occupiable (`TechLevel=` above -1); of
 /// two the nearest takes the infantryman, which leaves on Capture toward it
 /// with the latch set. A vehicle (NULL to CanBeOccupiedBy), a full bunker
@@ -971,6 +1341,553 @@ fn the_nearest_own_bunker_with_room_takes_an_occupier() {
         assert!(!garrison_seek(&mut sim, &rules, infantry));
         assert!(!entity(&sim, infantry).seldom.building_entry.seeking());
     }
+}
+
+/// Script action 63 (`0x006E9EC8`) through the team pass: the occupier a
+/// bunker admits leaves the team, the vehicle stays, and the action is
+/// finished.
+#[test]
+fn script_action_63_sends_the_members_a_bunker_admits() {
+    let rules = rules();
+    let (mut sim, _) = arena(&rules);
+    let _bunker = spawn(&mut sim, &rules, "NABNKR", "YuriCountry", 18, 10);
+    let infantry = spawn(&mut sim, &rules, "E1", "YuriCountry", 10, 10);
+    let tank = spawn(&mut sim, &rules, "LTNK", "YuriCountry", 10, 12);
+    let team = seek_team(&mut sim, 63, vec![infantry, tank]);
+
+    sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
+
+    let state = sim.team_script_vm.team(team).unwrap();
+    assert_eq!(state.members().collect::<Vec<_>>(), [tank]);
+    assert!(state.advance_pending());
+    assert_eq!(sim.team_script_vm.team_for_member(infantry), None);
+    assert!(
+        entity(&sim, infantry)
+            .seldom
+            .building_entry
+            .should_enter_occupiable()
+    );
+    assert!(!entity(&sim, tank).seldom.building_entry.seeking());
+}
+
+/// Occupants are kept in admission order (`Occupants.AddItem`,
+/// `0x00522970..0x0052297C`); the first one in plays the garrison cues at
+/// its own cell, and a human house's occupant drops its occupy seek
+/// (`0x005229F4..0x005229FA`) where a computer's keeps it.
+#[test]
+fn occupants_are_admitted_in_order_and_a_human_drops_its_seek() {
+    let rules = rules();
+    let (mut sim, _) = arena(&rules);
+    let bunker = spawn(&mut sim, &rules, "NABNKR", "Americans", 16, 10);
+    let first = spawn(&mut sim, &rules, "E1", "Americans", 14, 10);
+    let second = spawn(&mut sim, &rules, "E1", "YuriCountry", 14, 12);
+    for id in [first, second] {
+        set_should_enter_occupiable_for_test(sim.substrate.entities.get_mut(id).unwrap(), true);
+        set_should_enter_nearest_occupiable_for_test(
+            sim.substrate.entities.get_mut(id).unwrap(),
+            true,
+        );
+    }
+    sim.sound_events.clear_for_test();
+
+    for id in [first, second] {
+        assert!(
+            crate::sim::passenger::add_garrison_occupant(
+                &mut sim,
+                &rules,
+                id,
+                bunker,
+                None,
+                &mut FrameEffects::default(),
+            )
+            .unwrap()
+        );
+    }
+
+    assert_eq!(occupants(&sim, bunker), [first, second]);
+    assert!(!entity(&sim, first).seldom.building_entry.seeking());
+    assert!(
+        entity(&sim, second)
+            .seldom
+            .building_entry
+            .should_enter_occupiable()
+    );
+    assert!(
+        entity(&sim, second)
+            .seldom
+            .building_entry
+            .should_enter_nearest_occupiable()
+    );
+    let americans = sim.interner.intern("Americans");
+    let cues: Vec<_> = sim
+        .sound_events
+        .iter()
+        .filter_map(|event| match *event {
+            crate::sim::world::SimSoundEvent::StructureGarrisoned { owner, .. } => {
+                Some((owner, None))
+            }
+            crate::sim::world::SimSoundEvent::BuildingGarrisonedSfx { owner, world } => {
+                let (rx, ry, ..) = world.to_cell_sub_z();
+                Some((owner, Some((rx, ry))))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cues, [(americans, None), (americans, Some((14, 10)))]);
+}
+
+/// Two occupiers of one team garrison in arrival order (`Occupants.AddItem`,
+/// `0x00522970..0x0052297C`), so the bunker fires first through the first
+/// one in (`+0x688[+0x69C]`, `0x00452742..0x00452759`), then the second.
+#[test]
+fn two_occupiers_garrison_in_arrival_order_and_fire_in_that_order() {
+    let rules = rules();
+    let (mut sim, grid) = arena(&rules);
+    let bunker = spawn(&mut sim, &rules, "NABNKR", "YuriCountry", 16, 10);
+    let near = spawn(&mut sim, &rules, "E1", "YuriCountry", 13, 10);
+    let far = spawn(&mut sim, &rules, "E1", "YuriCountry", 8, 12);
+    let _team = seek_team(&mut sim, 63, vec![far, near]);
+
+    assert!(run_until(&mut sim, &rules, &grid, 900, |sim| {
+        occupants(sim, bunker).len() == 2
+    }));
+
+    assert_eq!(occupants(&sim, bunker), [near, far]);
+    let object = rules.object("NABNKR").unwrap();
+    for (index, expected) in [(0, near), (1, far)] {
+        let building = sim.substrate.entities.get_mut(bunker).unwrap();
+        building
+            .passenger_role_mut_for_test()
+            .occupants_mut()
+            .set_fire_index_for_test(index);
+        assert_eq!(
+            crate::sim::combat::combat_weapon::firing_occupant_id(entity(&sim, bunker), object),
+            Some(expected)
+        );
+    }
+}
+
+/// A bunker filled while the occupier walks to it: the occupier arm asks
+/// CanBeOccupiedBy again on arrival, drops the destination and scatters
+/// (`0x005196DD..0x00519700`); Mission_Capture then idles it, and its Guard
+/// head finds no bunker with room and clears the latch.
+#[test]
+fn an_occupier_turned_away_at_a_full_bunker_gives_up() {
+    let rules = rules();
+    let (mut sim, grid) = arena(&rules);
+    let bunker = spawn(&mut sim, &rules, "NABNKR", "YuriCountry", 16, 10);
+    let infantry = spawn(&mut sim, &rules, "E1", "YuriCountry", 10, 10);
+    let _team = seek_team(&mut sim, 63, vec![infantry]);
+    assert!(run_until(&mut sim, &rules, &grid, 30, |sim| {
+        entity(sim, infantry)
+            .seldom
+            .building_entry
+            .should_enter_occupiable()
+    }));
+    for id in 1000..1005 {
+        sim.substrate
+            .entities
+            .get_mut(bunker)
+            .unwrap()
+            .passenger_role_mut_for_test()
+            .occupants_mut()
+            .add_for_test(id);
+    }
+
+    assert!(run_until(&mut sim, &rules, &grid, 900, |sim| {
+        !entity(sim, infantry).seldom.building_entry.seeking()
+    }));
+    let foot = entity(&sim, infantry);
+    assert!(!foot.lifecycle.in_limbo());
+    assert!(foot.passenger_role().is_none());
+    assert_ne!(
+        foot.mission.current(),
+        MissionId::from_known(MissionType::Capture)
+    );
+}
+
+/// SellBuilding's eject drops a human house's occupant's occupy seek once
+/// it is back on the map (`0x004580CB..0x004580E2`); a computer's occupant
+/// keeps it.
+#[test]
+fn an_ejected_human_occupant_drops_its_seek() {
+    let rules = rules();
+    let (mut sim, _) = arena(&rules);
+    let mut ejected = Vec::new();
+    for (owner, ry) in [("Americans", 10), ("YuriCountry", 16)] {
+        let bunker = spawn(&mut sim, &rules, "NABNKR", owner, 16, ry);
+        let occupant = spawn(&mut sim, &rules, "E1", owner, 12, ry);
+        assert!(
+            crate::sim::passenger::add_garrison_occupant(
+                &mut sim,
+                &rules,
+                occupant,
+                bunker,
+                None,
+                &mut FrameEffects::default(),
+            )
+            .unwrap()
+        );
+        set_should_enter_occupiable_for_test(
+            sim.substrate.entities.get_mut(occupant).unwrap(),
+            true,
+        );
+        set_should_enter_nearest_occupiable_for_test(
+            sim.substrate.entities.get_mut(occupant).unwrap(),
+            true,
+        );
+
+        let out = crate::sim::passenger::garrison_eject::sell_building_occupants(
+            &mut sim,
+            &rules,
+            bunker,
+            crate::sim::passenger::garrison_eject::GarrisonEjectMode::Release,
+            &mut FrameEffects::default(),
+        );
+
+        assert_eq!(out, 1);
+        ejected.push(occupant);
+    }
+
+    assert!(!entity(&sim, ejected[0]).seldom.building_entry.seeking());
+    assert!(
+        entity(&sim, ejected[1])
+            .seldom
+            .building_entry
+            .should_enter_occupiable()
+    );
+    assert!(
+        entity(&sim, ejected[1])
+            .seldom
+            .building_entry
+            .should_enter_nearest_occupiable()
+    );
+}
+
+/// The Guard head with `+0x690` set (`0x004D508A..0x004D509E`): the seek
+/// commences Capture, and the handler answers Capture's `ftol(Rate × 900)`
+/// (`0x005B3A00` reads the current mission), not Guard's, with no draw.
+#[test]
+fn the_guard_head_garrison_seek_answers_captures_rate() {
+    let rules = rules();
+    let (mut sim, _) = arena(&rules);
+    let _bunker = spawn(&mut sim, &rules, "NABNKR", "YuriCountry", 16, 10);
+    let infantry = spawn(&mut sim, &rules, "E1", "YuriCountry", 10, 10);
+    set_should_enter_occupiable_for_test(sim.substrate.entities.get_mut(infantry).unwrap(), true);
+    let now = sim.session.binary_frame();
+    sim.substrate
+        .mission_assign_exact(infantry, MissionId::from_known(MissionType::Guard), now)
+        .unwrap();
+    let before_rng = sim.scenario_rng.logical_state();
+
+    sim.object_ai_visit_one(
+        infantry,
+        Some(&rules),
+        &mut crate::sim::world::ObjectAiCtx::default(),
+    );
+
+    let foot = entity(&sim, infantry);
+    assert_eq!(
+        foot.mission.current(),
+        MissionId::from_known(MissionType::Capture)
+    );
+    assert_eq!(
+        foot.mission.dispatch_timer(),
+        crate::sim::mission::timer::MissionDispatchTimer::from_raw(now as i32, 14)
+    );
+    assert_eq!(sim.scenario_rng.logical_state(), before_rng);
+}
+
+/// Retail rules (every layer, gamemd-exact): the Battle Bunker is the
+/// house's occupiable building and admits a Conscript; a civilian building
+/// the house owns (`TechLevel=-1`) is not on the list, and a Rhino
+/// (NULL to CanBeOccupiedBy) is refused.
+#[test]
+#[ignore = "slow; run when changing what it covers"]
+fn a_retail_battle_bunker_admits_a_conscript() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+    let rules = &retail.rules;
+    let (mut sim, _) = arena(rules);
+    let owner = sim.interner.intern("YuriCountry");
+    let bunker = spawn(&mut sim, rules, "NABNKR", "YuriCountry", 16, 10);
+    let _civilian = spawn(&mut sim, rules, "CAGAS01", "YuriCountry", 22, 16);
+    let conscript = spawn(&mut sim, rules, "E2", "YuriCountry", 10, 10);
+    let rhino = spawn(&mut sim, rules, "HTNK", "YuriCountry", 10, 13);
+
+    assert_eq!(
+        house_occupiables(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            owner,
+            rules
+        ),
+        [bunker]
+    );
+    assert!(garrison_seek(&mut sim, rules, conscript));
+    assert!(!garrison_seek(&mut sim, rules, rhino));
+}
+
+/// EnterTankBunker over its house's tank bunkers (House+0xC8): one held by
+/// its occupant (`+0x2E4`), one held by an approaching unit's contact, one with
+/// another radio contact and another house's bunker all stand nearer than
+/// the free bunker that takes the tank. The tank commences Enter, the
+/// bunker holds it as its first radio contact, and its object destination
+/// selects the native direction-dependent docking point.
+#[test]
+fn the_nearest_free_own_tank_bunker_takes_the_tank() {
+    let rules = rules();
+    let (mut sim, _) = arena(&rules);
+    let owner = sim.interner.intern("YuriCountry");
+    let far = spawn(&mut sim, &rules, "NATBNK", "YuriCountry", 24, 10);
+    let free = spawn(&mut sim, &rules, "NATBNK", "YuriCountry", 18, 10);
+    let occupied = spawn(&mut sim, &rules, "NATBNK", "YuriCountry", 13, 6);
+    let claimed = spawn(&mut sim, &rules, "NATBNK", "YuriCountry", 13, 14);
+    let contacted = spawn(&mut sim, &rules, "NATBNK", "YuriCountry", 6, 13);
+    let _enemy = spawn(&mut sim, &rules, "NATBNK", "Americans", 6, 7);
+    assert_eq!(
+        house_bunkers(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            owner,
+            &rules
+        ),
+        [far, free, occupied, claimed, contacted]
+    );
+    let occupant = spawn(&mut sim, &rules, "YTNK", "YuriCountry", 2, 2);
+    sim.substrate
+        .entities
+        .get_mut(occupied)
+        .unwrap()
+        .bunker
+        .set_bunker_occupant_for_test(Some(occupant));
+    let claimer = spawn(&mut sim, &rules, "YTNK", "YuriCountry", 14, 18);
+    assert!(tank_bunker_seek(&mut sim, &rules, claimer));
+    assert_eq!(
+        install_state(&sim, claimed),
+        (BunkerState::Idle, Some(claimer))
+    );
+    let caller = spawn(&mut sim, &rules, "YTNK", "YuriCountry", 4, 16);
+    assert_eq!(
+        transmit(
+            &mut sim,
+            caller,
+            contacted,
+            RadioMessage::Hello,
+            RadioPayload::default(),
+            &rules,
+            &mut FrameEffects::default(),
+        ),
+        RadioResponse::Roger
+    );
+    let tank = spawn(&mut sim, &rules, "YTNK", "YuriCountry", 10, 10);
+
+    assert!(tank_bunker_seek(&mut sim, &rules, tank));
+
+    let foot = entity(&sim, tank);
+    assert_eq!(
+        foot.mission.current(),
+        MissionId::from_known(MissionType::Enter)
+    );
+    assert_eq!(foot.seldom.radio_contacts.slot(0), Some(free));
+    assert_eq!(foot.navigation.nav_com(), Some(NavTargetRef::object(free)));
+    assert_eq!(install_state(&sim, free), (BunkerState::Idle, Some(tank)));
+    assert_eq!(install_state(&sim, far), (BunkerState::Idle, None));
+}
+
+/// EnterTankBunker answers false and orders nothing when `0x0070FB50`
+/// refuses the Foot (a `Bunkerable=no` Chaos Drone, this fixture's
+/// turretless and unarmed `LTNK`, an infantryman) or when every bunker of
+/// its house is held.
+#[test]
+fn a_refused_foot_or_a_held_tank_bunker_gets_no_order() {
+    let rules = rules();
+    let (mut sim, _) = arena(&rules);
+    let bunker = spawn(&mut sim, &rules, "NATBNK", "YuriCountry", 16, 10);
+    let drone = spawn(&mut sim, &rules, "CAOS", "YuriCountry", 10, 10);
+    let unarmed = spawn(&mut sim, &rules, "LTNK", "YuriCountry", 10, 12);
+    let infantry = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 14);
+    for id in [drone, unarmed, infantry] {
+        let mission = entity(&sim, id).mission.clone();
+        assert!(!tank_bunker_seek(&mut sim, &rules, id));
+        assert_eq!(entity(&sim, id).mission, mission);
+        assert_eq!(entity(&sim, id).bunker.link(), BunkerLink::None);
+        assert!(entity(&sim, id).seldom.radio_contacts.is_empty());
+    }
+    assert_eq!(install_state(&sim, bunker), (BunkerState::Idle, None));
+
+    let occupant = spawn(&mut sim, &rules, "YTNK", "YuriCountry", 2, 2);
+    sim.substrate
+        .entities
+        .get_mut(bunker)
+        .unwrap()
+        .bunker
+        .set_bunker_occupant_for_test(Some(occupant));
+    let tank = spawn(&mut sim, &rules, "YTNK", "YuriCountry", 12, 16);
+    let mission = entity(&sim, tank).mission.clone();
+
+    assert!(!tank_bunker_seek(&mut sim, &rules, tank));
+
+    let foot = entity(&sim, tank);
+    assert_eq!(foot.mission, mission);
+    assert_eq!(foot.navigation.nav_com(), None);
+    assert_eq!(foot.bunker.link(), BunkerLink::None);
+    assert!(foot.seldom.radio_contacts.is_empty());
+}
+
+/// Equidistant tank bunkers through the production walk: the house's list
+/// is walked from its last and only a strictly nearer bunker replaces the
+/// pick (`0x004E0009`, `JGE`), so the one built later takes the tank,
+/// whichever side it stands.
+#[test]
+fn of_equidistant_tank_bunkers_the_later_built_takes_the_tank() {
+    let rules = rules();
+    for cells in [[(13, 8), (8, 13)], [(8, 13), (13, 8)]] {
+        let (mut sim, _) = arena(&rules);
+        let tank = spawn(&mut sim, &rules, "YTNK", "YuriCountry", 10, 10);
+        let bunkers =
+            cells.map(|(rx, ry)| spawn(&mut sim, &rules, "NATBNK", "YuriCountry", rx, ry));
+        let coords = |id| {
+            let coords = object_get_coords(entity(&sim, id), sim.map.resolved_terrain.as_ref());
+            [coords.x, coords.y, coords.z]
+        };
+        let [first, later] =
+            bunkers.map(|bunker| object_distance(coords(tank), coords(bunker), None));
+        assert_eq!(first, later, "the bunkers stand equally far");
+
+        assert!(tank_bunker_seek(&mut sim, &rules, tank));
+
+        assert_eq!(
+            entity(&sim, tank).seldom.radio_contacts.slot(0),
+            Some(bunkers[1])
+        );
+        assert_eq!(
+            entity(&sim, tank).navigation.nav_com(),
+            Some(NavTargetRef::object(bunkers[1]))
+        );
+    }
+}
+
+/// Script action 61 (`0x006E9E3E`) through the team pass: of two Gattling
+/// Tanks and a Chaos Drone with one free bunker, the first tank in the
+/// list takes it and leaves the team; the second, though nearer, finds it
+/// held and the drone is refused, so both stay. The action is finished.
+#[test]
+fn script_action_61_sends_the_members_a_tank_bunker_takes() {
+    let rules = rules();
+    let (mut sim, _) = arena(&rules);
+    let bunker = spawn(&mut sim, &rules, "NATBNK", "YuriCountry", 18, 10);
+    let first = spawn(&mut sim, &rules, "YTNK", "YuriCountry", 10, 10);
+    let drone = spawn(&mut sim, &rules, "CAOS", "YuriCountry", 10, 12);
+    let second = spawn(&mut sim, &rules, "YTNK", "YuriCountry", 14, 12);
+    let team = seek_team(&mut sim, 61, vec![first, drone, second]);
+
+    sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
+
+    let state = sim.team_script_vm.team(team).unwrap();
+    assert_eq!(state.members().collect::<Vec<_>>(), [drone, second]);
+    assert!(state.advance_pending());
+    assert_eq!(sim.team_script_vm.team_for_member(first), None);
+    let foot = entity(&sim, first);
+    assert_eq!(foot.seldom.radio_contacts.slot(0), Some(bunker));
+    assert_eq!(
+        foot.navigation.nav_com(),
+        Some(NavTargetRef::object(bunker))
+    );
+    assert_eq!(
+        foot.mission.current(),
+        MissionId::from_known(MissionType::Enter)
+    );
+    assert_eq!(entity(&sim, second).bunker.link(), BunkerLink::None);
+    assert!(entity(&sim, second).seldom.radio_contacts.is_empty());
+}
+
+/// A bunker destroyed while a seeker drives to it, or a seeker destroyed on
+/// its way: the despawn teardown drops the radio contact on the other
+/// side, so once the object is deleted a save names nothing gone and loads.
+#[test]
+fn a_tank_bunker_approach_ends_with_either_side() {
+    let rules = rules();
+    for bunker_goes in [true, false] {
+        let (mut sim, grid) = arena(&rules);
+        let bunker = spawn(&mut sim, &rules, "NATBNK", "YuriCountry", 18, 10);
+        let tank = spawn(&mut sim, &rules, "YTNK", "YuriCountry", 10, 10);
+        assert!(tank_bunker_seek(&mut sim, &rules, tank));
+        let gone = if bunker_goes { bunker } else { tank };
+
+        sim.despawn_entity(gone);
+
+        if bunker_goes {
+            assert_eq!(entity(&sim, tank).bunker.link(), BunkerLink::None);
+            assert!(entity(&sim, tank).seldom.radio_contacts.is_empty());
+        } else {
+            assert_eq!(install_state(&sim, bunker), (BunkerState::Idle, None));
+        }
+        assert!(run_until(&mut sim, &rules, &grid, 30, |sim| {
+            !sim.substrate.entities.contains(gone)
+        }));
+        let bytes = crate::sim::snapshot::GameSnapshot::save_validated(&sim, 0, 0, "Approach", 0);
+        let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
+            .unwrap()
+            .sim;
+        restored.restore_after_snapshot_load().unwrap();
+    }
+}
+
+/// Retail rules (every layer, gamemd-exact): of the members the nine "Yuri
+/// Unit Hunter" TeamTypes field, the Tank Bunker admits only the Lasher and
+/// the Gattling Tank. The Mastermind has no `Turret=`, the Magnetron and
+/// the Chaos Drone are `Bunkerable=no`, and infantry are not `Bunkerable=`
+/// by default. The Lasher's seek takes the bunker.
+#[test]
+#[ignore = "slow; run when changing what it covers"]
+fn a_retail_tank_bunker_admits_the_lasher_and_the_gattling_tank() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+    let rules = &retail.rules;
+    let (mut sim, _) = arena(rules);
+    let owner = sim.interner.intern("YuriCountry");
+    let bunker = spawn(&mut sim, rules, "NATBNK", "YuriCountry", 20, 10);
+    assert_eq!(
+        house_bunkers(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            owner,
+            rules
+        ),
+        [bunker]
+    );
+    let members = [
+        "LTNK", "YTNK", "MIND", "TELE", "CAOS", "INIT", "YURI", "VIRUS",
+    ];
+    let mut admitted = Vec::new();
+    for (column, kind) in (4..).step_by(2).zip(members) {
+        let id = spawn(&mut sim, rules, kind, "YuriCountry", column, 16);
+        if can_auto_deploy_here(&sim.substrate.entities, &sim.interner, id, rules) {
+            admitted.push((kind, id));
+        }
+    }
+    assert_eq!(
+        admitted.iter().map(|&(kind, _)| kind).collect::<Vec<_>>(),
+        ["LTNK", "YTNK"]
+    );
+
+    assert!(tank_bunker_seek(&mut sim, rules, admitted[0].1));
+    assert_eq!(
+        entity(&sim, admitted[0].1).seldom.radio_contacts.slot(0),
+        Some(bunker)
+    );
+    assert_eq!(
+        entity(&sim, admitted[0].1).navigation.nav_com(),
+        Some(NavTargetRef::object(bunker))
+    );
 }
 
 /// Nine original4DFE00 controls through the production seek. Ordinary

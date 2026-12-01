@@ -19,6 +19,28 @@ use crate::sim::world::planning::reset_planning_after_player_load;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::world::world_spawn::construction::construct_runtime_techno;
 
+const CONSTRUCTOR_RULES: &str = "[InfantryTypes]\n0=E1\n1=SLAV\n\n\
+     [VehicleTypes]\n0=MTNK\n1=CARRIER\n2=SMIN\n\n\
+     [AircraftTypes]\n0=ORCA\n1=HORN\n\n\
+     [BuildingTypes]\n0=BASE\n1=UP1\n2=UP2\n3=YAREFN\n4=ANYWHERE\n\n\
+     [E1]\nStrength=100\nSpeed=4\n\n\
+     [SLAV]\nStrength=125\nSpeed=4\nStorage=4\n\n\
+     [MTNK]\nStrength=300\nSpeed=6\n\n\
+     [CARRIER]\nStrength=800\nSpeed=4\nSpawns=HORN\nSpawnsNumber=3\nSpawnRegenRate=600\nSpawnReloadRate=25\n\n\
+     [SMIN]\nStrength=2000\nSpeed=3\nEnslaves=SLAV\nSlavesNumber=2\nSlaveRegenRate=500\nSlaveReloadRate=25\n\n\
+     [ORCA]\nStrength=200\nSpeed=8\n\n\
+     [HORN]\nStrength=75\nSpeed=14\nAmmo=1\n\n\
+     [BASE]\nStrength=500\nFoundation=2x2\n\n\
+     [UP1]\nStrength=100\nFoundation=1x1\n\n\
+     [UP2]\nStrength=100\nFoundation=1x1\n\n\
+     [YAREFN]\nStrength=2000\nFoundation=2x2\nEnslaves=SLAV\nSlavesNumber=2\nSlaveRegenRate=500\nSlaveReloadRate=25\n\n\
+     [ANYWHERE]\nStrength=1\nFoundation=1x1\nPlaceAnywhere=yes\n";
+
+fn constructor_rules() -> RuleSet {
+    RuleSet::from_ini(&IniFile::from_str(CONSTRUCTOR_RULES))
+        .expect("constructor fixture rules parse")
+}
+
 /// Eight original51DFF0 floor/Place controls, including full Scenario buffers.
 /// The inherited native harness stops full lifecycle at Foot4D7170; these rows
 /// therefore compare this shared class placement owner, not complete Reveal.
@@ -1165,6 +1187,127 @@ fn install_constructor_flat_terrain(
             base_speed_costs: crate::map::resolved_terrain::TEST_OPEN_SPEED_COSTS,
             ..crate::map::resolved_terrain::test_clear_cell(rx, ry)
         }),
+    );
+}
+
+/// No layer of an Aircraft's Unlimbo refuses on the playfield: Aircraft
+/// (`0x00414310`) asks IsCellInPlayfield (`0x005785F0` -> `0x00578460`, at
+/// `0x00414352`) only for its Z, Techno (`0x006F6CA0`) only to write
+/// `+0x3D5` and clear `+0x41B`, and Foot (`0x004D7170`) and Object
+/// (`0x005F4EC0`) do not ask. An Aircraft its class query admits is placed
+/// on a map cell outside the playfield.
+#[test]
+fn an_admitted_aircraft_takes_no_playfield_gate() {
+    let rules = constructor_rules();
+    let mut sim = Simulation::with_seed(0x1a45);
+    install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
+    install_constructor_flat_terrain(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
+    );
+    install_american_house(&mut sim.interner, &mut sim.houses);
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
+    let (rx, ry) = (0..10u16)
+        .flat_map(|ry| (0..10u16).map(move |rx| (rx, ry)))
+        .find(|&(rx, ry)| {
+            !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                (i32::from(rx), i32::from(ry)),
+                *sim.playfield_bounds,
+                sim.map.resolved_terrain.as_ref(),
+            )
+        })
+        .expect("a map cell outside the playfield");
+    let held = sim
+        .construct_object_limbo_at_height(
+            "ORCA",
+            "Americans",
+            0,
+            0,
+            0,
+            0,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .expect("construct held aircraft");
+    assert!(
+        sim.reveal_constructed_object_at_height(
+            held,
+            rx,
+            ry,
+            0,
+            0,
+            PlacementEvidence::EvaluateMark,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .is_some()
+    );
+    // Off the playfield, the same query raises it to FlightLevel above the
+    // floor (`0x0041436C..0x0041438B`).
+    let aircraft = sim.substrate.entities.get(held).expect("placed aircraft");
+    let flight_level = sim
+        .object_type(aircraft.type_ref(), &rules)
+        .expect("ORCA")
+        .flight_level(rules.general.flight_level);
+    assert_eq!(
+        crate::sim::movement::ground_pose::position_world_coord(&aircraft.position).z,
+        flight_level
+    );
+}
+
+/// No Unlimbo layer refuses a building on the playfield: Building
+/// (`0x00440580..0x004415E6`), Techno (`0x006F6CA0`) and Object
+/// (`0x005F4EC0`). Its own Can_Enter_Cell (`0x00449440`) does, through each
+/// foundation cell's Is_Clear_To_Build (`0x0047C620`), unless CanPlaceAt
+/// (`0x00464AC0`) admits a `PlaceAnywhere=` type first. Cell (5,5) lies just
+/// outside this playfield.
+#[test]
+fn a_place_anywhere_building_is_placed_just_outside_the_playfield() {
+    let rules = constructor_rules();
+    let mut sim = Simulation::with_seed(0x2393);
+    install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
+    install_constructor_flat_terrain(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
+    );
+    install_american_house(&mut sim.interner, &mut sim.houses);
+    let held = sim
+        .construct_object_limbo_at_height(
+            "ANYWHERE",
+            "Americans",
+            0,
+            0,
+            0,
+            0,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .expect("construct held building");
+    assert_eq!(
+        sim.reveal_constructed_object_at_height(
+            held,
+            5,
+            5,
+            0,
+            0,
+            PlacementEvidence::EvaluateMark,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        ),
+        Some(held)
     );
 }
 

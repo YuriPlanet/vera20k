@@ -428,6 +428,219 @@ fn native_reshroud_allocated_cursor_stops_on_null_and_calls_shared_receiver() {
     }
 }
 
+#[test]
+fn native_trigger_reveal_edge_channels_match_all_original_masks_and_center_gates() {
+    let corpus = discovery_corpus();
+    let controls = &corpus["cache_controls"];
+    let viewer = crate::sim::intern::test_intern("Player");
+    let (mut fog, terrain) = native_map_cell_fixture(&controls["topology"], viewer);
+    let cells = NativeCellQuery::canonical(&terrain);
+    // The same center on a copy whose cells are not all row-major, so it
+    // has no interior cells and every frame looks its neighbours up.
+    let looked_up = {
+        let mut cells = terrain.cells().to_vec();
+        cells.swap(0, 1);
+        ResolvedTerrainGrid::from_cells(terrain.width(), terrain.height(), cells)
+    };
+    assert!(terrain.interior_cells().is_some() && looked_up.interior_cells().is_none());
+    let looked_up = NativeCellQuery::canonical(&looked_up);
+    let center = (9, 10);
+    for (channel, cells) in [
+        (0usize, &cells),
+        (1, &cells),
+        (0, &looked_up),
+        (1, &looked_up),
+    ] {
+        for (mask, expected) in controls["channel_mask_outputs"][channel]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            let view = fog.by_owner.get_mut(&viewer).unwrap();
+            let index = view.index(center.0, center.1).unwrap();
+            if channel == 0 {
+                view.ground_flags[index] = 8;
+            } else {
+                view.map_cell_edge_cache[index].initialized = true;
+            }
+            for input in controls["neighbor_masks"].as_array().unwrap() {
+                let x = (9i16).wrapping_add(input[0].as_i64().unwrap() as i16) as u16;
+                let y = (10i16).wrapping_add(input[1].as_i64().unwrap() as i16) as u16;
+                let index = view.index(x, y).unwrap();
+                let set = mask & input[2].as_u64().unwrap() as usize == 0;
+                if channel == 0 {
+                    view.ground_flags[index] = if set { 8 } else { 0 };
+                } else {
+                    view.map_cell_edge_cache[index].initialized = set;
+                }
+            }
+            view.edge_inputs_cache.take();
+            assert_eq!(
+                i64::from(fog.map_cell_edge_frame(viewer, center, channel != 0, Some(cells))),
+                expected.as_i64().unwrap(),
+                "channel{channel} mask{mask}"
+            );
+        }
+    }
+    for input in controls["center_gates"].as_array().unwrap() {
+        let channel = input["channel"].as_u64().unwrap();
+        let value = input["center"].as_u64().unwrap() as u8;
+        let view = fog.by_owner.get_mut(&viewer).unwrap();
+        let index = view.index(9, 10).unwrap();
+        if channel == 0 {
+            view.ground_flags[index] = value;
+        } else {
+            view.map_cell_edge_cache[index].initialized = value & 2 != 0;
+            view.map_cell_edge_cache[index].fog_open = value & 1 != 0;
+        }
+        view.edge_inputs_cache.take();
+        assert_eq!(
+            i64::from(fog.map_cell_edge_frame(viewer, center, channel != 0, Some(&cells))),
+            input["returned"].as_i64().unwrap()
+        );
+    }
+}
+
+#[test]
+fn native_trigger_reveal_retained_cache_admission_matches_original_histories() {
+    let corpus = discovery_corpus();
+    let controls = &corpus["cache_controls"];
+    let viewer = crate::sim::intern::test_intern("Player");
+    let (mut fog, terrain) = native_map_cell_fixture(&controls["topology"], viewer);
+    for history in controls["histories"].as_array().unwrap() {
+        let cells = NativeCellQuery::canonical(&terrain);
+        let notify = fog.reveal_map_cell(
+            viewer,
+            pair(&history["cell"]),
+            history["final"] == 1,
+            Some(&cells),
+            crate::sim::vision::MapRevealProjection::Transient,
+        );
+        let expected = history["trace"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| event["pc"] == "005865F0");
+        assert_eq!(
+            notify
+                .as_ref()
+                .map(|event| json!([event.cell.0, event.cell.1, event.fresh])),
+            expected.map(|event| json!([event["cell"][0], event["cell"][1], event["fresh"] == 1])),
+            "{}",
+            history["stage"]
+        );
+        for row in history["states"].as_array().unwrap() {
+            assert_native_cell_history(&fog, viewer, row, &terrain, false);
+        }
+        let restored: FogState =
+            save_codec::deserialize(&save_codec::serialize(&fog).unwrap()).unwrap();
+        for row in history["states"].as_array().unwrap() {
+            assert_native_cell_history(&restored, viewer, row, &terrain, false);
+        }
+        assert_eq!(
+            restored.by_owner[&viewer].map_cell_edge_cache_for_test(pair(&history["cell"])),
+            fog.by_owner[&viewer].map_cell_edge_cache_for_test(pair(&history["cell"]))
+        );
+    }
+}
+
+/// RevealCell4AA050 over every cell of a bare 5x4 plane in row order. With no
+/// terrain, off-plane neighbors read the never-explored Dummy. Each cell is
+/// explored and notifies once, fresh; no counter or current sight moves; only
+/// cells whose eight neighbors are all on the plane open (`0x10`).
+#[test]
+fn reveal_cell_explores_every_cell_and_opens_only_surrounded_ones() {
+    let viewer = crate::sim::intern::test_intern("Player");
+    let mut fog = FogState::new(5, 4);
+    let mut notified = Vec::new();
+    for y in 0..4 {
+        for x in 0..5 {
+            let notify = fog
+                .reveal_cell(viewer, (x, y), None)
+                .expect("an unexplored cell changes");
+            assert!(notify.fresh);
+            notified.push(notify.cell);
+        }
+    }
+    let rows: Vec<_> = (0..4).flat_map(|y| (0..5).map(move |x| (x, y))).collect();
+    assert_eq!(notified, rows);
+    let view = &fog.by_owner[&viewer];
+    for (x, y) in rows {
+        let index = view.index(x, y).unwrap();
+        let surrounded = (1..4).contains(&x) && (1..3).contains(&y);
+        let expected = if surrounded { 0x18 } else { 0x08 };
+        assert_eq!(view.ground_flags[index], expected, "ground at {x},{y}");
+        assert_eq!(
+            view.shroud_knowledge[index].counter(),
+            1,
+            "counter at {x},{y}"
+        );
+        assert!(fog.is_cell_revealed(viewer, x, y));
+        assert!(!fog.is_cell_visible(viewer, x, y));
+        assert!(fog.is_ground_unshrouded(viewer, x, y));
+    }
+    assert_eq!(view.dummy_visibility, DummyVisibility::default());
+}
+
+/// The neighbor branch that opens a cell (`0x004AA17C..0x004AA204`) stores its
+/// eight neighbors' frames but not its own. On a 3x3 plane only the middle
+/// cell can be surrounded: opened as the last corner's neighbor, it keeps the
+/// frame its last other neighbor gave it. Revealed last itself, its own -1
+/// frame opens it.
+#[test]
+fn reveal_cell_opens_a_surrounded_neighbor_without_storing_its_frame() {
+    let viewer = crate::sim::intern::test_intern("Player");
+    let middle = (1, 1);
+    let plane = |last: (u16, u16)| {
+        let mut fog = FogState::new(3, 3);
+        for y in 0..3 {
+            for x in 0..3 {
+                if (x, y) != last {
+                    fog.reveal_cell(viewer, (x, y), None);
+                }
+            }
+        }
+        fog
+    };
+    let open = |fog: &FogState, cell: (u16, u16)| {
+        let view = &fog.by_owner[&viewer];
+        view.ground_flags[view.index(cell.0, cell.1).unwrap()] & 0x10 != 0
+    };
+
+    let corner = (2, 2);
+    let mut fog = plane(corner);
+    let (before, _) = fog.by_owner[&viewer].map_cell_edge_cache_for_test(middle);
+    assert!(before[0] >= 0, "the corner is still unexplored: {before:?}");
+    assert_eq!(
+        fog.map_cell_edge_frame(viewer, middle, false, None),
+        before[0]
+    );
+    assert!(fog.reveal_cell(viewer, corner, None).unwrap().fresh);
+    assert!(open(&fog, middle));
+    assert!(!open(&fog, corner), "a corner borders the unexplored Dummy");
+    assert_eq!(
+        fog.by_owner[&viewer].map_cell_edge_cache_for_test(middle).0,
+        before
+    );
+    assert_eq!(fog.map_cell_edge_frame(viewer, middle, false, None), -1);
+    // Its own visit stores the -1 and notifies the change, not fresh.
+    assert!(!fog.reveal_cell(viewer, middle, None).unwrap().fresh);
+    assert_eq!(
+        fog.by_owner[&viewer].map_cell_edge_cache_for_test(middle).0[0],
+        -1
+    );
+
+    let mut fog = plane(middle);
+    assert!(!open(&fog, middle));
+    assert!(fog.reveal_cell(viewer, middle, None).unwrap().fresh);
+    assert!(open(&fog, middle));
+    assert_eq!(
+        fog.by_owner[&viewer].map_cell_edge_cache_for_test(middle).0[0],
+        -1
+    );
+}
+
 /// `reveal_cell` reads `frames` and `map_cell_edge_frame` reads `fog_open` of
 /// cells whose cache is not initialized, so the state hash covers them too.
 #[test]

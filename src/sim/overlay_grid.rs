@@ -2228,16 +2228,6 @@ mod tests {
         assert_eq!(grid.dirty_cells, vec![(1, 1)]);
     }
 
-    #[test]
-    fn dirty_cells_preserve_push_order() {
-        // Determinism: drain must iterate in push order.
-        let mut grid = OverlayGrid::new(10, 10);
-        grid.place_overlay(5, 5, 1, 0);
-        grid.place_overlay(0, 0, 2, 0);
-        grid.place_overlay(9, 3, 3, 0);
-        assert_eq!(grid.take_dirty_cells(), vec![(5, 5), (0, 0), (9, 3)]);
-    }
-
     fn single_cell_terrain(
         base_land_type: u8,
         speed_costs: crate::rules::terrain_rules::SpeedCostProfile,

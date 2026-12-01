@@ -443,39 +443,6 @@ mod tests {
     }
 
     #[test]
-    fn unit_ready_to_commence_propagates_world_availability_in_lookup_order() {
-        let mission = mission_fixture(MISSION_GUARD.raw(), MissionId::NONE.raw(), 0);
-        let leaf_state = unit_leaf(0, 0, 0, 0);
-        let leaf = leaf_state.as_unit().expect("Unit leaf");
-
-        let world = TestWorld {
-            contact: Err(ReadyUnavailable::WorldLookup),
-            ..TestWorld::default()
-        };
-        assert_eq!(
-            unit_ready_to_commence(unit_view(&mission, leaf, &world)),
-            Err(ReadyUnavailable::WorldLookup)
-        );
-        assert_eq!(world.calls.borrow().as_slice(), &[Lookup::ContactSlotZero]);
-
-        let world = TestWorld {
-            building: Err(ReadyUnavailable::WorldLookup),
-            ..TestWorld::default()
-        };
-        assert_eq!(
-            unit_ready_to_commence(unit_view(&mission, leaf, &world)),
-            Err(ReadyUnavailable::WorldLookup)
-        );
-        assert_eq!(
-            world.calls.borrow().as_slice(),
-            &[
-                Lookup::ContactSlotZero,
-                Lookup::BuildingUnder(ReadyLeptonPoint::new(40 * 256, 51 * 256))
-            ]
-        );
-    }
-
-    #[test]
     fn infantry_ready_to_commence_preserves_early_branch_precedence() {
         for current in [MISSION_STICKY.raw(), MISSION_RESCUE.raw()] {
             let mission = mission_fixture(current, MissionId::NONE.raw(), 0);

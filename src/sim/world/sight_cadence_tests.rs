@@ -5,9 +5,11 @@
 
 use super::*;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::house_diplomacy::make_enemy;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
 use crate::sim::world::sim_map_services::set_input_delay_ticks;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_state_access::set_playfield_size_height_for_test;
@@ -166,6 +168,55 @@ fn sight_origin(sim: &Simulation, id: u64) -> (u16, u16) {
     let owner = sim.substrate.entities.get(id).unwrap().owner();
     let admission = &sim.fog.sight_admissions_for_test()[&(id, owner)];
     (admission.origin.0, admission.origin.1)
+}
+
+/// A tank and an infantryman sent three cells east keep their sight where
+/// it was while they cross into each next cell, and take it there when they
+/// arrive: once per cell, in path order.
+#[test]
+fn a_movers_sight_moves_at_each_cell_arrival() {
+    for kind in ["MTNK", "E1"] {
+        let Some((mut sim, rules, grid)) = retail_arena() else {
+            return;
+        };
+        let id = sim
+            .spawn_object(kind, "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let owner = sim.substrate.entities.get(id).unwrap().owner();
+        let order = CommandEnvelope::new(
+            owner,
+            sim.session.tick() + 1,
+            Command::Move {
+                entity_id: id,
+                target_rx: 13,
+                target_ry: 10,
+            },
+        );
+        let _ = sim.advance_tick(&[order], Some(&rules), Some(&grid), None, 67);
+        let mut origins = vec![sight_origin(&sim, id)];
+        let mut trailed = false;
+        for _ in 0..400 {
+            let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+            let entity = sim.substrate.entities.get(id).unwrap();
+            let origin = sight_origin(&sim, id);
+            trailed |= origin != (entity.position.rx(), entity.position.ry());
+            if origins.last() != Some(&origin) {
+                origins.push(origin);
+            }
+        }
+        let entity = sim.substrate.entities.get(id).unwrap();
+        assert_eq!(
+            (entity.position.rx(), entity.position.ry()),
+            (13, 10),
+            "{kind}: precondition, it arrived"
+        );
+        assert!(trailed, "{kind}: its sight trails it into each next cell");
+        assert_eq!(
+            origins,
+            [(10, 10), (11, 10), (12, 10), (13, 10)],
+            "{kind}: one reveal per arrival"
+        );
+    }
 }
 
 /// The exact raw Type Sight zero test70AF87 precedes the admission latch;
@@ -1530,6 +1581,436 @@ fn an_infantry_corpse_keeps_its_sight_until_its_uninit() {
     }
     assert!(visits > 1, "the corpse took visits");
     assert!(!sim.fog.sight_is_latched(id, owner));
+}
+
+/// A computer House added to the arena's House array.
+fn add_computer_house(sim: &mut Simulation, name: &str) -> crate::sim::intern::InternedId {
+    let id = sim.intern(name);
+    let side = sim.houses.order().len() as u8;
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            id, side, None, false, 0, 10,
+        ));
+    id
+}
+
+/// #1886: an Unlimbo before `ScenarioClass::Post_Map_Init` publishes the
+/// path grid tests its cells' line of sight against the levels the map read
+/// gave them (`Cell+0x11B`, `0x00567CB5`), as one after it does, so the
+/// first release after publication walks the cells the reveal walked and
+/// leaves none of them in sight.
+#[test]
+fn a_reveal_before_navigation_publication_tests_the_cell_heights() {
+    let Some((mut sim, rules, _)) = retail_arena() else {
+        return;
+    };
+    *sim.fog = vision::FogState::new(32, 32);
+    let owner = sim.intern("Americans");
+    let id = sim
+        .spawn_object("MTNK", "Americans", 12, 16, 0, &rules)
+        .unwrap();
+    let flat = sim.fog.sight_admission(id, owner).unwrap().cells.clone();
+    sim.techno_limbo_with_rules(id, &rules);
+    // A cliff east of the tank, read with the map, before navigation is
+    // published.
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+    for y in 0..32 {
+        terrain.cell_mut_for_test(15, y).unwrap().level = 8;
+    }
+    *sim.map.path_grid = None;
+    sim.reveal_entity_with_context(id, UninitContext::new(&rules));
+    assert!(!sim.substrate.entities.get(id).unwrap().lifecycle.in_limbo());
+    let early = sim.fog.sight_admission(id, owner).unwrap().cells.clone();
+    assert_ne!(early, flat, "the cliff hides cells before publication");
+    let grid = PathGrid::from_resolved_terrain(sim.map.resolved_terrain.as_ref().unwrap());
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
+    sim.refresh_object_sight(
+        id,
+        &rules,
+        0,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(
+        sim.fog.sight_admission(id, owner).unwrap().cells,
+        early,
+        "the same cells after publication"
+    );
+    sim.techno_limbo_with_rules(id, &rules);
+    let config = sight_reveal_config(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.houses,
+        &rules,
+    );
+    refresh_sight_sources(
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &config,
+        &rules,
+    );
+    for y in 0..32 {
+        for x in 0..32 {
+            assert!(!sim.fog.is_cell_visible(owner, x, y), "({x}, {y})");
+        }
+    }
+}
+
+/// `TechnoClass::ChangeOwner @ 0x007014A0` moves an object's sight within
+/// the call: its ReReveal before the owner store (`0x0070172F`) takes it
+/// off the old owner's map, and its UpdateReveal (`0x0070187B`) would open
+/// it on the new owner's, which a computer house does not have.
+#[test]
+fn an_owner_change_moves_the_sight_to_the_new_owner_within_the_call() {
+    let Some((mut sim, rules, _)) = retail_arena() else {
+        return;
+    };
+    *sim.fog = vision::FogState::new(32, 32);
+    let americans = sim.intern("Americans");
+    let russians = add_computer_house(&mut sim, "Russians");
+    let id = sim
+        .spawn_object("MTNK", "Americans", 16, 16, 0, &rules)
+        .unwrap();
+    assert!(sim.fog.sight_is_latched(id, americans));
+    sim.change_owner_with_rules(id, russians, &rules, None, &mut FrameEffects::default());
+    assert!(!sim.fog.sight_is_latched(id, americans), "0x0070172F");
+    assert!(!sim.fog.is_cell_visible(americans, 16, 16));
+    // 0x0070187B's UpdateReveal passes the computer owner to RevealArea,
+    // whose gate opens no map for it: it is no client.
+    assert!(!sim.fog.sight_is_latched(id, russians));
+    assert!(!sim.fog.by_owner().contains_key(&russians));
+}
+
+/// MakeAlly and MakeEnemy bracket their ally-bit write with the map
+/// callbacks (`0x004ADEE0` before it, at `0x004F9B9A`/`0x004F9FD8`;
+/// `0x004ADCD0` after it, at `0x004F9F4F`/`0x004FA1E3`), whose
+/// allied-Building arm alone takes another House's object (`0x004ADDA6`,
+/// `0x004ADF7D`). A Building's sight leaves the map of a House an alliance
+/// break stops counting as an ally within the call, and opens there again
+/// within the next alliance's call, that release having cleared its latch
+/// (`0x0070B202`). A mobile takes no sight callback: its sight reaches the
+/// ally's map at its next reveal event, and no frame pass replaces the
+/// footprint its last one stored.
+#[test]
+fn an_alliance_moves_the_allys_building_sight_within_the_call() {
+    let Some((mut sim, rules, _)) = retail_arena() else {
+        return;
+    };
+    *sim.fog = vision::FogState::new(32, 32);
+    let americans = sim.intern("Americans");
+    let russians = add_computer_house(&mut sim, "Russians");
+    // Can_Ally refuses an alliance that leaves no live enemy.
+    add_computer_house(&mut sim, "Confederation");
+    let standing = sim
+        .spawn_object("NAPOWR", "Russians", 22, 8, 0, &rules)
+        .unwrap();
+    let tank = sim
+        .spawn_object("MTNK", "Russians", 8, 22, 0, &rules)
+        .unwrap();
+    // The Spy Plane's kind of reveal: a radius that replaces its Sight=.
+    sim.refresh_object_sight(
+        tank,
+        &rules,
+        7,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let tank_source = sim
+        .fog
+        .source_sight(tank, americans)
+        .expect("the American logical client ran UpdateReveal before its map gate");
+    assert_eq!(tank_source.radius, 7);
+    assert!(
+        !sim.fog.by_owner().contains_key(&russians),
+        "a computer house has no map (0x00567AB0..0x00567B12)"
+    );
+    assert!(!sim.fog.sight_is_latched(standing, americans));
+    let american_source = sim
+        .fog
+        .source_sight(standing, americans)
+        .expect("the American logical client ran UpdateReveal before its map gate");
+    assert!(american_source.latched);
+    assert!(sim.fog.sight_admission(standing, americans).is_none());
+    let owner_origin = american_source.origin;
+
+    sim.make_ally(
+        russians,
+        americans,
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+        false,
+    );
+    assert_eq!(
+        sim.fog.source_sight(standing, americans),
+        Some(american_source),
+        "MakeAlly cannot reopen a source already latched for that client"
+    );
+    assert!(
+        sim.fog.sight_admission(standing, americans).is_none(),
+        "UpdateReveal @0x0070AF50 returns at +0x250 before RevealArea"
+    );
+    assert!(
+        !sim.fog
+            .is_cell_visible(americans, owner_origin.0, owner_origin.1)
+    );
+    // The re-admission gives a computer House's non-Building only its gap
+    // callback (`0x004ADE2D..0x004ADEBF`).
+    assert!(!sim.fog.sight_is_latched(tank, americans));
+    let config = sight_reveal_config(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.houses,
+        &rules,
+    );
+    refresh_sight_sources(
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &config,
+        &rules,
+    );
+    assert!(
+        !sim.fog.sight_is_latched(tank, americans),
+        "the frame pass reveals nothing"
+    );
+    assert_eq!(
+        sim.fog.source_sight(tank, americans),
+        Some(tank_source),
+        "the frame pass keeps the last reveal's source"
+    );
+
+    // A plant placed while the alliance stands opens on the ally's map at
+    // its Unlimbo: RevealArea's house gate admits the ally under
+    // `AllyReveal=` (`0x00567AEF`).
+    let plant = sim
+        .spawn_object("NAPOWR", "Russians", 22, 22, 0, &rules)
+        .unwrap();
+    let origin = sim.fog.sight_admission(plant, americans).unwrap().origin;
+    assert!(sim.fog.sight_is_latched(plant, americans));
+    assert!(sim.fog.is_cell_visible(americans, origin.0, origin.1));
+
+    let ((), release_trace) = trace_reveal_calls(|| {
+        make_enemy(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.house_alliances,
+            &mut sim.sound_events,
+            &sim.projectiles,
+            &sim.team_script_vm,
+            &mut sim.houses,
+            &mut sim.reveal_viewers,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            russians,
+            americans,
+            &rules,
+            &mut FrameEffects::default(),
+            false,
+        );
+    });
+    assert!(
+        release_trace
+            .walks
+            .iter()
+            .any(|cells| cells.contains(&(owner_origin.0, owner_origin.1))),
+        "the latched American source releases its cached area even without an American contribution receipt"
+    );
+    assert!(!sim.fog.source_sight_is_latched(standing, americans));
+    assert!(
+        !sim.fog.sight_is_latched(plant, americans),
+        "0x004F9FD8's release precedes the bit write"
+    );
+    assert!(!sim.fog.is_cell_visible(americans, origin.0, origin.1));
+
+    sim.make_ally(
+        russians,
+        americans,
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+        false,
+    );
+    assert!(
+        sim.fog.sight_is_latched(plant, americans),
+        "0x004ADDE4 passes UpdateReveal's latch test"
+    );
+    assert!(sim.fog.is_cell_visible(americans, origin.0, origin.1));
+    assert!(!sim.fog.sight_is_latched(tank, americans));
+}
+
+/// The map release at a mobile's next arrival still passes through
+/// `RevealArea @ 0x005678E0`; after MakeEnemy its former ally fails that
+/// house gate, so the previous footprint remains counted there.
+#[test]
+fn an_ex_ally_keeps_a_mobile_footprint_after_its_next_cell_arrival() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = retail.rules;
+    assert!(rules.general.allies_allowed);
+    assert!(rules.general.ally_reveal);
+    let mut sim = Simulation::new();
+    let grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
+    let americans = sim.intern("Americans");
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            americans, 0, None, true, 0, 10,
+        ));
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    sim.session.set_current_house_for_test(Some(americans));
+    *sim.fog = vision::FogState::new(32, 32);
+    let russians = add_computer_house(&mut sim, "Russians");
+    add_computer_house(&mut sim, "Confederation");
+
+    let tank = sim
+        .spawn_object("MTNK", "Russians", 10, 10, 0, &rules)
+        .unwrap();
+    sim.make_ally(
+        russians,
+        americans,
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+        false,
+    );
+    let arrive = |sim: &mut Simulation| {
+        let entity = sim.substrate.entities.get_mut(tank).unwrap();
+        entity
+            .position
+            .set_rx_for_test(entity.position.rx().saturating_add(1));
+        sim.per_cell_process(
+            tank,
+            crate::sim::movement::PerCellReason::Arrival,
+            &rules,
+            None,
+            &mut FrameEffects::default(),
+        )
+        .unwrap();
+    };
+    let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+    arrive(&mut sim);
+    let old_sight = sim
+        .fog
+        .sight_admission(tank, americans)
+        .expect("the allied mobile's arrival reveals to the human map")
+        .clone();
+    let old_cell = (old_sight.origin.0, old_sight.origin.1);
+    assert!(sim.fog.source_sight_is_latched(tank, americans));
+    assert!(sim.fog.is_cell_visible(americans, old_cell.0, old_cell.1));
+
+    make_enemy(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        russians,
+        americans,
+        &rules,
+        &mut FrameEffects::default(),
+        false,
+    );
+    assert!(
+        sim.fog.is_cell_visible(americans, old_cell.0, old_cell.1),
+        "MakeEnemy's mobile arm leaves the prior map footprint"
+    );
+    assert!(sim.fog.source_sight_is_latched(tank, americans));
+
+    let owner_plane = &sim.fog.by_owner()[&americans];
+    let old_index =
+        usize::from(old_cell.1) * usize::from(sim.fog.width()) + usize::from(old_cell.0);
+    let old_allied_sources = owner_plane.shroud_knowledge_raw()[old_index].allied_sources();
+    assert!(old_allied_sources > 0);
+
+    arrive(&mut sim);
+    assert!(sim.fog.source_sight_is_latched(tank, americans));
+    assert!(
+        sim.fog.sight_admission(tank, americans).is_none(),
+        "the rejected release retires its contribution index while the next UpdateReveal still latches"
+    );
+    assert!(
+        sim.fog.is_cell_visible(americans, old_cell.0, old_cell.1),
+        "native ReReveal's rejected former-ally area walk leaves old sight counted"
+    );
+    let config = sight_reveal_config(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.houses,
+        &rules,
+    );
+    refresh_sight_sources(
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &config,
+        &rules,
+    );
+    assert!(sim.fog.is_cell_visible(americans, old_cell.0, old_cell.1));
+    assert_eq!(
+        sim.fog.by_owner()[&americans].shroud_knowledge_raw()[old_index].allied_sources(),
+        old_allied_sources,
+        "the abandoned map contribution survives frame rebuilds without another source count"
+    );
 }
 
 /// Playfield promotion (`0x006F511A`) follows the arrival's reveal (Unit

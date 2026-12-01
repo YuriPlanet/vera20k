@@ -453,6 +453,88 @@ fn walk_attack_range_entry_finishes_paid_head_then_accepts_new_move() {
     );
 }
 
+#[test]
+fn ordered_walk_attack_nulls_destination_but_preserves_paid_head_and_queues() {
+    use crate::sim::command::Command;
+    use crate::sim::components::{FootPathQueue, NavTargetRef};
+    for force_cell in [false, true] {
+        let (mut sim, rules, actor, victim) = walk_attack_scene();
+        walk_command(
+            &mut sim,
+            &rules,
+            Command::Move {
+                entity_id: actor,
+                target_rx: 20,
+                target_ry: 10,
+            },
+        );
+        let head = wait_for_walk_head(&mut sim, &rules, actor);
+        // Distinguish the two Foot queues using supplied existing backing state.
+        let queue = FootPathQueue::for_test(vec![6, 2, 3, 4, 5], 1, Some((9, 10)));
+        let e = sim.substrate.entities.get_mut(actor).unwrap();
+        e.navigation.set_path_replay_for_test(queue.clone());
+        e.navigation
+            .push_nav_queue_for_test(NavTargetRef::Cell { rx: 25, ry: 10 });
+        let queued = e.navigation.nav_queue().to_vec();
+        walk_command(
+            &mut sim,
+            &rules,
+            if force_cell {
+                Command::ForceAttackCell {
+                    attacker_id: actor,
+                    target_rx: 12,
+                    target_ry: 10,
+                }
+            } else {
+                Command::Attack {
+                    attacker_id: actor,
+                    target_id: victim,
+                }
+            },
+        );
+        let e = sim.substrate.entities.get(actor).unwrap();
+        assert_eq!(e.locomotor.as_ref().unwrap().step_head(), Some(head));
+        assert_eq!(e.locomotor.as_ref().unwrap().walk_destination(), None);
+        assert_eq!(e.locomotor.as_ref().unwrap().walk_is_moving(), Some(true));
+        assert_eq!(
+            e.locomotor.as_ref().unwrap().walk_animation_moving(),
+            Some(true)
+        );
+        assert!(crate::sim::movement::motion_query::is_moving(&e) == Some(true));
+        assert!(e.navigation.nav_com().is_none());
+        let mut expected = queue;
+        expected.clear_live_head();
+        assert_eq!(e.navigation.path_replay().clone(), expected);
+        assert_eq!(e.navigation.nav_queue(), queued);
+        for _ in 0..80 {
+            walk_frame(&mut sim, &rules);
+            if sim
+                .substrate
+                .entities
+                .get(actor)
+                .unwrap()
+                .locomotor
+                .as_ref()
+                .unwrap()
+                .step_head()
+                .is_none()
+            {
+                break;
+            }
+        }
+        let e = sim.substrate.entities.get(actor).unwrap();
+        assert!(
+            e.locomotor.as_ref().unwrap().step_head().is_none(),
+            "null destination still finishes its paid step"
+        );
+        assert_eq!(
+            (e.position.rx(), e.position.ry()),
+            ((head.x / 256) as u16, (head.y / 256) as u16)
+        );
+        assert_eq!(e.navigation.nav_queue(), queued);
+    }
+}
+
 /// An owner change nulls the Walk destination through the class setter
 /// (0x007014E9). Walk75AEC0 still runs on its paid head, so the man finishes
 /// that step instead of stalling mid-cell.

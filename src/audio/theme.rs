@@ -1251,6 +1251,28 @@ mod tests {
         panic!("this Theme path must not draw Main")
     }
 
+    #[test]
+    fn wol_music_rule_keeps_a_playing_song_and_holds_without_lobby_music() {
+        // 0x0077E110 and WOL Options' Play Music preview (0x0078EBC0 0x5F8).
+        let mut theme = stock_runtime();
+        let mut ok = |stem: &str| prepared(stem);
+        theme.play_song(1, gates(true), MusicOutputState::Idle, &mut ok);
+        let action = theme.wol_lobby_music_rule(true, gates(true), MusicOutputState::Playing);
+        assert!(!action.stop_output, "a playing non-INTRO song stays");
+        assert_eq!(theme.current_song(), 1);
+        let action = theme.wol_lobby_music_rule(false, gates(true), MusicOutputState::Playing);
+        assert!(!action.stop_output);
+        assert_eq!(theme.slots().pending, THEME_HOLD, "Queue(-3)");
+        // Checked again while the song still plays and Queue(-3)'s fade is
+        // still moving: nothing changes.
+        theme.wol_lobby_music_rule(true, gates(true), MusicOutputState::Ramping);
+        assert_eq!(theme.current_song(), 1);
+        // No stream plays: Stop(0), then Queue(-2).
+        let action = theme.wol_lobby_music_rule(true, gates(true), MusicOutputState::Idle);
+        assert!(action.stop_output);
+        assert_eq!(theme.slots().pending, THEME_AUTO);
+    }
+
     /// Native catalog fields and indices remain authoritative when the VERA
     /// presentation extension appends available RA2 gameplay entries. Scan
     /// `0x007207F0` marks availability from `Sound + ".WAV"`.

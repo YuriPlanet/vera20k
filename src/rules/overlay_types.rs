@@ -961,6 +961,46 @@ NoUseTileLandType=no
         }
     }
 
+    /// Retail rulesmd `[OverlayTypes]` puts each resource family exactly at
+    /// the compact slots the native ranges hard-code, so a retail overlay
+    /// resolves to the Tiberium whose `Image=` selects its range. Overlay 168,
+    /// which Dustbowl places, is the rock SROCK01, not ore.
+    #[test]
+    #[ignore = "slow; CI runs it"]
+    fn retail_overlay_types_fill_the_native_tiberium_ranges() {
+        let Some(rules) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
+            return;
+        };
+        let overlays = OverlayTypeRegistry::from_ini(&rules, None);
+        let tiberiums = TiberiumTypeRegistry::from_ini(&rules);
+        for (slot, first, last) in [
+            (0, "TIB01", "TIB20"),
+            (1, "GEM01", "GEM12"),
+            (2, "TIB2_01", "TIB2_20"),
+            (3, "TIB3_01", "TIB3_20"),
+        ] {
+            let ty = tiberiums.get(TiberiumTypeId(slot)).unwrap();
+            let first_id = ty.image().base_overlay().unwrap();
+            let last_id =
+                first_id + (ty.image().primary_count() + ty.image().slope_count()) as u32 - 1;
+            for (overlay_id, name) in [(first_id, first), (last_id, last)] {
+                let overlay_id = u8::try_from(overlay_id).unwrap();
+                assert_eq!(overlays.name(overlay_id), Some(name), "slot {slot}");
+                assert_eq!(
+                    overlays
+                        .tiberium_type_for_overlay(&tiberiums, overlay_id)
+                        .unwrap(),
+                    Some(ty.id)
+                );
+            }
+        }
+        assert_eq!(overlays.name(168), Some("SROCK01"));
+        assert_eq!(
+            overlays.tiberium_type_for_overlay(&tiberiums, 168),
+            Ok(None)
+        );
+    }
+
     #[test]
     fn overlay_y_draw_bias_matches_the_native_predicate() {
         // The binary biases Tiberium / Wall / Crate overlays by -12 and nothing

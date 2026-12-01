@@ -831,6 +831,86 @@ mod tests {
     }
 
     #[test]
+    fn edit_takes_the_top_row_and_one_slot_until_it_ends() {
+        let mut l = list(6, 500);
+        for i in 0..6 {
+            l.add_message(&post(None, &format!("m{i}"), None, true), 0, &mono);
+        }
+        assert!(l.add_edit("From A:", WHITE, true));
+        assert!(!l.add_edit("From A:", WHITE, true), "refused while editing");
+        let texts: Vec<&str> = l.messages().iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(texts, ["m1", "m2", "m3", "m4", "m5"], "AddEdit evicts one");
+        assert_eq!(l.messages()[0].y, MESSAGE_LINE_HEIGHT_PX, "rows move down");
+        assert_eq!(l.edit_line().unwrap().y, 0);
+        // Add_Message counts the edit against the lowered cap and evicts
+        // one row per add.
+        l.add_message(&post(None, "n", None, true), 0, &mono);
+        assert_eq!(l.messages().len(), 5);
+        assert_eq!(l.messages()[4].y, 5 * MESSAGE_LINE_HEIGHT_PX);
+        assert_eq!(l.input(EditKey::RightClick, &mono), EditInput::Ended);
+        assert!(!l.editing());
+        assert_eq!(l.messages()[0].y, 0, "rows move back up");
+        l.add_message(&post(None, "o", None, true), 0, &mono);
+        assert_eq!(l.messages().len(), 6, "cap restored");
+    }
+
+    #[test]
+    fn edit_is_append_only_and_backspace_stops_at_the_prefix() {
+        let mut l = list(6, 500);
+        assert_eq!(l.input(EditKey::Unit(0x41), &mono), EditInput::Unchanged);
+        l.add_edit("From A:", WHITE, true);
+        assert_eq!(typed(&mut l, "hi"), [EditInput::Typed, EditInput::Typed]);
+        assert_eq!(l.input(EditKey::Unit(0x09), &mono), EditInput::Unchanged);
+        assert_eq!(l.input(EditKey::Other, &mono), EditInput::Unchanged);
+        assert_eq!(l.edit_line().unwrap().text, "From A:hi");
+        assert_eq!(l.input(EditKey::Delete, &mono), EditInput::Deleted);
+        assert_eq!(l.input(EditKey::Delete, &mono), EditInput::Deleted);
+        assert_eq!(l.input(EditKey::Delete, &mono), EditInput::Unchanged);
+        assert_eq!(l.edit_line().unwrap().text, "From A:");
+        assert_eq!(l.input(EditKey::Enter, &mono), EditInput::Ended, "empty");
+        l.add_edit("From A:", WHITE, true);
+        typed(&mut l, "go");
+        assert_eq!(
+            l.input(EditKey::Enter, &mono),
+            EditInput::Sent("go ".into()),
+            "Enter appends one space"
+        );
+        l.add_edit("P:", WHITE, true);
+        assert_eq!(l.input(EditKey::Escape, &mono), EditInput::Ended);
+    }
+
+    #[test]
+    fn a_full_line_is_split_at_the_last_space_after_unit_20() {
+        // 97 units fit; the 98th overflows.
+        let mut l = list(6, 100_000);
+        l.add_edit("P:", WHITE, true);
+        let text = format!("{} {}", "a".repeat(30), "b".repeat(66));
+        assert!(typed(&mut l, &text).iter().all(|r| *r == EditInput::Typed));
+        assert_eq!(
+            l.input(EditKey::Unit(u16::from(b'c')), &mono),
+            EditInput::Overflowed(format!("{} ", "a".repeat(30))),
+            "the cut includes the space"
+        );
+        assert_eq!(
+            l.edit_line().unwrap().text,
+            format!("P:{}c", "b".repeat(66))
+        );
+        // No break at or after unit 20: a 20-unit chunk.
+        let mut l = list(6, 100_000);
+        l.add_edit("P:", WHITE, true);
+        typed(&mut l, &"x".repeat(97));
+        assert_eq!(
+            l.input(EditKey::Unit(u16::from(b'y')), &mono),
+            EditInput::Overflowed("x".repeat(20))
+        );
+        // Overflow off: the unit is refused.
+        let mut l = list(6, 100_000);
+        l.add_edit("P:", WHITE, false);
+        typed(&mut l, &"x".repeat(97));
+        assert_eq!(l.input(EditKey::Unit(0x79), &mono), EditInput::Unchanged);
+    }
+
+    #[test]
     fn the_whole_edit_line_must_stay_10_px_inside_the_width() {
         // limit 200 − 10: "P:" + 16 units = 180 px fits, 190 px does not.
         let mut l = list(6, 200);
@@ -855,5 +935,15 @@ mod tests {
         assert!(l.editing());
         l.set_view(0, 0, 614);
         assert!(!l.editing());
+    }
+
+    #[test]
+    fn a_closed_scroll_text_gate_adds_whole_rows() {
+        let mut l = list(6, 500);
+        l.set_typing(false);
+        let o = l.add_message(&post(None, "abc", None, false), 0, &mono);
+        assert!(o.play_sound, "the sound does not depend on the gate");
+        assert_eq!(l.advance_reveal(100), 0);
+        assert_eq!(l.messages()[0].reveal_count(), 0, "drawn whole");
     }
 }

@@ -340,6 +340,159 @@ fn apply_one_marks_handoff_and_full_head_without_foot_enable() {
     }
 }
 
+fn factory_per_cell_fixture(
+    tethered: bool,
+    producer_on_bridge: bool,
+    unit_reader_lines: &str,
+) -> (Simulation, RuleSet) {
+    per_cell_partner_fixture(
+        tethered,
+        producer_on_bridge,
+        unit_reader_lines,
+        "GAWEAP",
+        "WeaponsFactory=yes",
+    )
+}
+
+/// Unit 1 (MTNK) in radio contact with Building 2 (`partner`, read with
+/// `partner_lines`) on its Cell (10, 10), and tethered to it when `tethered`.
+fn per_cell_partner_fixture(
+    tethered: bool,
+    producer_on_bridge: bool,
+    unit_reader_lines: &str,
+    partner: &str,
+    partner_lines: &str,
+) -> (Simulation, RuleSet) {
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::mission::state::MissionTestFixture;
+    use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
+    use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse, transmit};
+
+    let (mut sim, _, _) = fixture(TrackFamily::Drive, 0);
+    sim.session.set_binary_frame_for_test(57);
+    let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nSpeed=6\n{unit_reader_lines}\n\
+         [BuildingTypes]\n0={partner}\n[{partner}]\n{partner_lines}\n",
+    )))
+    .unwrap();
+    let type_ref = sim.intern("MTNK");
+    let owner = sim.intern("Americans");
+    let guard = MissionTestFixture {
+        current: MissionId::from_known(MissionType::Guard),
+        suspended: MissionId::NONE,
+        queued: MissionId::NONE,
+        movement_bypass_latch: 0,
+        handler_state: 4,
+        mission_start_frame: 3,
+        ai_counter: 11,
+        dispatch_timer: MissionDispatchTimer::from_raw(3, 90),
+    };
+    sim.substrate.entities.change_owner(1, owner);
+    let unit = sim.substrate.entities.get_mut(1).unwrap();
+    unit.set_type_ref_for_test(type_ref);
+    unit.mission.apply_test_fixture(guard);
+    assert!(unit.locomotor.as_mut().unwrap().store_track_head(
+        crate::sim::movement::track_process::TrackFamily::Drive,
+        None
+    ));
+    assert!(unit.locomotor.as_mut().unwrap().store_track_valid(
+        crate::sim::movement::track_process::TrackFamily::Drive,
+        false
+    ));
+    sim.houses
+        .insert_for_test(crate::sim::house_state::HouseState::new(
+            owner, 0, None, true, 0, 10,
+        ));
+    let mut producer = GameEntity::test_default_of_category(
+        2,
+        partner,
+        "Americans",
+        10,
+        10,
+        EntityCategory::Structure,
+    );
+    producer.set_type_ref_for_test(sim.intern(partner));
+    producer.set_owner_for_test(owner);
+    producer
+        .seldom
+        .type_facts
+        .set_foundation_for_test("1x1".into());
+    producer.set_on_bridge(producer_on_bridge);
+    producer.lifecycle.set_object_alive_for_test(true);
+    producer.lifecycle.set_in_limbo_for_test(false);
+    producer.lifecycle.set_cell_marked_for_test(true);
+    producer.mission.apply_test_fixture(guard);
+    sim.substrate.entities.insert(producer);
+    *sim.substrate.occupancy =
+        crate::sim::occupancy::OccupancyGrid::rebuild(&sim.substrate.entities);
+    assert_eq!(
+        transmit(
+            &mut sim,
+            1,
+            2,
+            RadioMessage::Hello,
+            RadioPayload::default(),
+            &rules,
+            &mut crate::sim::world::FrameEffects::default()
+        ),
+        RadioResponse::Roger
+    );
+    if tethered {
+        assert_eq!(
+            transmit(
+                &mut sim,
+                1,
+                2,
+                RadioMessage::Tether,
+                RadioPayload::default(),
+                &rules,
+                &mut crate::sim::world::FrameEffects::default()
+            ),
+            RadioResponse::Roger
+        );
+    }
+    crate::sim::radio::take_transmit_log();
+    // No native Map Size is installed: these are gate/ordering regressions,
+    // so null Scatter runs its existing missing-map boundary. The composed
+    // native factory control separately supplies the whole Scatter/search.
+    (sim, rules)
+}
+
+/// 73A9CA..73A9D9: a Unit holding a SlaveManager (+2D8) starts its hunt
+/// (6B0CC0) at the factory clearance, where another Unit takes its archive
+/// as its destination.
+#[test]
+fn per_cell_factory_clearance_starts_a_slave_miners_hunt() {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::slave_manager::{ManagerState, SlaveManager};
+
+    let (mut sim, rules) = factory_per_cell_fixture(true, false, "");
+    let slave_type = sim.intern("SLAV");
+    let unit = sim.substrate.entities.get_mut(1).unwrap();
+    unit.set_archive_target(Some(TargetKind::Cell(12, 10)));
+    unit.install_slave_manager(Box::new(SlaveManager::new(slave_type, [None; 0], 0, 0, 0)));
+    sim.per_cell_process(
+        1,
+        super::super::PerCellReason::Arrival,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        crate::sim::radio::take_transmit_log()
+            .first()
+            .map(|send| send.msg),
+        Some(8)
+    );
+    let unit = sim.substrate.entities.get(1).unwrap();
+    assert_eq!(
+        unit.slave_manager().unwrap().state(),
+        ManagerState::Scanning
+    );
+    assert_eq!(unit.navigation.nav_com(), None, "no archive destination");
+}
+
 /// Original Drive4B1F97..RET4 joins PerCell739EC0, radio21, StopMoving4DF0D0
 /// and Foot vt5044DB9B0. The selected armed Enter tail queues Guard after
 /// DOCK_NOW queues Sleep. This comparison includes the actual intermediate

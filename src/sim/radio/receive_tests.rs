@@ -644,6 +644,22 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
     }
 }
 
+/// The aircraft receiver's transport arms need `Carryall=` (`+0xDFC`) or
+/// `Passengers=` (`+0x5E0`); no retail aircraft type sets either, so 8
+/// and 0xE take the Foot path and CAN_LOAD answers 0.
+#[test]
+fn retail_fly_aircraft_take_no_radio_passengers() {
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_rulesmd_rules() else {
+        return;
+    };
+    assert!(!rules.aircraft_ids.is_empty());
+    for name in &rules.aircraft_ids {
+        let object = rules.object(name).unwrap();
+        assert!(!object.carryall, "{name}");
+        assert_eq!(object.passengers, 0, "{name}");
+    }
+}
+
 /// Ares 3.0 10048D10 (hook 0x41949F): below `Passengers=`, a sender of a
 /// type the aircraft's `Passengers.Disallowed` lists is NEGATORY.
 #[test]

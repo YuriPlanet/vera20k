@@ -215,6 +215,308 @@ fn retail_boris_building_attack_enters_designation_pose_and_starts_sortie() {
 
 #[test]
 #[ignore = "slow; run when changing what it covers"]
+fn retail_flare_starts_two_aircraft_and_preserves_special_damage_suppression() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert!(f.sim.substrate.airstrike_manager(f.boris).is_some());
+    let health = f
+        .sim
+        .substrate
+        .entities
+        .get(f.target)
+        .unwrap()
+        .health
+        .current();
+    f.hit(f.boris, f.target);
+    let m = f.sim.substrate.airstrike_manager(f.boris).unwrap();
+    assert!(m.busy && m.active);
+    assert_eq!(m.target, Some(f.target));
+    assert_eq!(m.aircraft.len(), 2);
+    assert_eq!(m.remaining, 2);
+    for &plane in &m.aircraft {
+        let e = f.sim.substrate.entities.get(plane).unwrap();
+        assert_eq!(f.sim.interner.resolve(e.type_ref()), "BPLN");
+        assert_eq!(e.airstrike_link(), Some(f.boris));
+        assert!(matches!(
+            e.attack_target.target(),
+            Some(TargetKind::Cell(_, _))
+        ));
+        assert_eq!(e.veterancy.rank_kind(), VeterancyRank::Rookie);
+    }
+    assert_eq!(
+        f.sim
+            .substrate
+            .entities
+            .get(f.target)
+            .unwrap()
+            .airstrike_link(),
+        Some(f.boris)
+    );
+    assert_eq!(
+        f.sim
+            .substrate
+            .entities
+            .get(f.target)
+            .unwrap()
+            .health
+            .current(),
+        health
+    );
+    assert!(airstrike_tint_active(&f.sim.substrate, f.target));
+}
+
+#[test]
+#[ignore = "slow; run when changing what it covers"]
+fn last_departure_starts_recharge_without_erasing_target() {
+    let Some(mut f) = Fixture::new() else { return };
+    f.hit(f.boris, f.target);
+    let aircraft = f
+        .sim
+        .substrate
+        .airstrike_manager(f.boris)
+        .unwrap()
+        .aircraft
+        .clone();
+    f.sim.session.set_binary_frame_for_test(40);
+    crate::sim::world::Simulation::airstrike_remove_aircraft(
+        &f.sim.session,
+        &mut f.sim.substrate,
+        f.boris,
+        aircraft[0],
+    );
+    assert!(f.sim.substrate.airstrike_manager(f.boris).unwrap().busy);
+    crate::sim::world::Simulation::airstrike_remove_aircraft(
+        &f.sim.session,
+        &mut f.sim.substrate,
+        f.boris,
+        aircraft[1],
+    );
+    let m = f.sim.substrate.airstrike_manager(f.boris).unwrap();
+    assert!(!m.busy && !m.active);
+    assert_eq!(m.target, Some(f.target));
+    assert_eq!(m.returned_at, Some(40));
+    f.sim.session.set_binary_frame_for_test(139);
+    f.hit(f.boris, f.target);
+    assert!(!f.sim.substrate.airstrike_manager(f.boris).unwrap().busy);
+    f.sim.session.set_binary_frame_for_test(140);
+    f.hit(f.boris, f.target);
+    assert!(f.sim.substrate.airstrike_manager(f.boris).unwrap().busy);
+}
+
+#[test]
+#[ignore = "slow; run when changing what it covers"]
+fn unequal_ammo_retarget_cancels_and_empties_entire_sortie() {
+    let Some(mut f) = Fixture::new() else { return };
+    f.hit(f.boris, f.target);
+    let aircraft = f
+        .sim
+        .substrate
+        .airstrike_manager(f.boris)
+        .unwrap()
+        .aircraft
+        .clone();
+    f.sim
+        .substrate
+        .entities
+        .get_mut(aircraft[0])
+        .unwrap()
+        .ammo_mut()
+        .unwrap()
+        .empty();
+    let next = f
+        .sim
+        .spawn_object("GAPOWR", "Russians", 18, 12, 0, &f.rules)
+        .unwrap();
+    f.hit(f.boris, next);
+    let m = f.sim.substrate.airstrike_manager(f.boris).unwrap();
+    assert!(m.busy);
+    assert!(!m.active);
+    assert_eq!(m.target, None);
+    for id in aircraft {
+        let e = f.sim.substrate.entities.get(id).unwrap();
+        assert_eq!(e.ammo().unwrap().current(), 0);
+        assert_eq!(e.attack_target.target(), None);
+    }
+    assert_eq!(
+        f.sim
+            .substrate
+            .entities
+            .get(f.target)
+            .unwrap()
+            .airstrike_link(),
+        None
+    );
+}
+
+#[test]
+#[ignore = "slow; run when changing what it covers"]
+fn marker_restoration_uses_last_other_manager_even_after_its_sortie_finished() {
+    let Some(mut f) = Fixture::new() else { return };
+    f.hit(f.boris, f.target);
+    let second = f
+        .sim
+        .spawn_object("BORIS", "Americans", 12, 14, 0, &f.rules)
+        .unwrap();
+    f.hit(second, f.target);
+    let first_planes = f
+        .sim
+        .substrate
+        .airstrike_manager(f.boris)
+        .unwrap()
+        .aircraft
+        .clone();
+    for id in first_planes {
+        crate::sim::world::Simulation::airstrike_remove_aircraft(
+            &f.sim.session,
+            &mut f.sim.substrate,
+            f.boris,
+            id,
+        );
+    }
+    f.sim
+        .airstrike_clear_target(second, &f.rules, &mut FrameEffects::default());
+    assert_eq!(
+        f.sim
+            .substrate
+            .entities
+            .get(f.target)
+            .unwrap()
+            .airstrike_link(),
+        Some(f.boris)
+    );
+}
+
+#[test]
+#[ignore = "slow; run when changing what it covers"]
+fn live_target_expiry_preserves_strike_dead_target_expiry_cancels_it() {
+    let Some(mut f) = Fixture::new() else { return };
+    f.hit(f.boris, f.target);
+    f.sim
+        .airstrike_pointer_expired(f.boris, f.target, &f.rules, &mut FrameEffects::default());
+    assert_eq!(
+        f.sim.substrate.airstrike_manager(f.boris).unwrap().target,
+        Some(f.target)
+    );
+    f.sim
+        .substrate
+        .entities
+        .get_mut(f.target)
+        .unwrap()
+        .health
+        .set(0);
+    f.sim
+        .airstrike_pointer_expired(f.boris, f.target, &f.rules, &mut FrameEffects::default());
+    assert_eq!(
+        f.sim.substrate.airstrike_manager(f.boris).unwrap().target,
+        None
+    );
+}
+
+#[test]
+#[ignore = "slow; run when changing what it covers"]
+fn owner_target_change_cancels_but_leaves_planes_until_their_departure() {
+    let Some(mut f) = Fixture::new() else { return };
+    f.sim
+        .assign_target_represented(
+            f.boris,
+            Some(TargetKind::Entity(f.target)),
+            &f.rules,
+            &mut FrameEffects::default(),
+        )
+        .unwrap();
+    f.hit(f.boris, f.target);
+    f.sim
+        .assign_target_represented(f.boris, None, &f.rules, &mut FrameEffects::default())
+        .unwrap();
+    let m = f.sim.substrate.airstrike_manager(f.boris).unwrap();
+    assert!(m.busy);
+    assert_eq!(m.target, None);
+    assert_eq!(m.aircraft.len(), 2);
+}
+
+#[test]
+#[ignore = "slow; run when changing what it covers"]
+fn equal_ammo_retarget_transfers_marker_and_gives_planes_object_targets() {
+    let Some(mut f) = Fixture::new() else { return };
+    f.hit(f.boris, f.target);
+    let next = f
+        .sim
+        .spawn_object("GAPOWR", "Russians", 18, 12, 0, &f.rules)
+        .unwrap();
+    let original = f
+        .sim
+        .substrate
+        .airstrike_manager(f.boris)
+        .unwrap()
+        .aircraft
+        .clone();
+    f.hit(f.boris, next);
+    let m = f.sim.substrate.airstrike_manager(f.boris).unwrap();
+    assert_eq!(m.aircraft, original);
+    assert_eq!(m.target, Some(next));
+    assert_eq!(
+        f.sim
+            .substrate
+            .entities
+            .get(f.target)
+            .unwrap()
+            .airstrike_link(),
+        None
+    );
+    for plane in original {
+        assert_eq!(
+            f.sim
+                .substrate
+                .entities
+                .get(plane)
+                .unwrap()
+                .attack_target
+                .target(),
+            Some(TargetKind::Entity(next))
+        );
+    }
+}
+
+#[test]
+#[ignore = "slow; run when changing what it covers"]
+fn owner_expiry_unlinks_surviving_planes_and_clears_the_designation() {
+    let Some(mut f) = Fixture::new() else { return };
+    f.hit(f.boris, f.target);
+    let planes = f
+        .sim
+        .substrate
+        .airstrike_manager(f.boris)
+        .unwrap()
+        .aircraft
+        .clone();
+    f.sim
+        .airstrike_pointer_expired(f.boris, f.boris, &f.rules, &mut FrameEffects::default());
+    let house = f.sim.substrate.entities.get(f.boris).unwrap().owner();
+    assert!(f.sim.sound_events.iter().any(|event| matches!(event,
+        SimSoundEvent::VocAt { sound_id, audible_to: Some(houses), .. }
+            if sound_id.name_in(&f.rules) == "MIGMissionAborted" && *houses == [house, house]
+    )));
+    let m = f.sim.substrate.airstrike_manager(f.boris).unwrap();
+    assert!(m.aircraft.is_empty());
+    assert!(!m.busy && !m.active);
+    for id in planes {
+        assert_eq!(
+            f.sim.substrate.entities.get(id).unwrap().airstrike_link(),
+            None
+        );
+    }
+    assert_eq!(
+        f.sim
+            .substrate
+            .entities
+            .get(f.target)
+            .unwrap()
+            .airstrike_link(),
+        None
+    );
+}
+
+#[test]
+#[ignore = "slow; run when changing what it covers"]
 fn snapshot_preserves_cancelled_sortie_and_rejects_unresolved_manager_references() {
     use crate::sim::snapshot::GameSnapshot;
     let Some(mut f) = Fixture::new() else { return };

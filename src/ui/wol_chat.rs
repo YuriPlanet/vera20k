@@ -582,8 +582,46 @@ mod tests {
     }
 
     #[test]
+    fn lobby_lines_check_the_filters_between_reply_and_locate() {
+        let c = commands();
+        let filters = WolChatFilterCommands {
+            buddy: w("/buddy"),
+            clan: w("/clan"),
+        };
+        assert_eq!(
+            parse_lobby(&w("/BUDDY now"), &c, &filters, false),
+            WolLobbyChatLine::Filter(WolChatFilter::Buddy)
+        );
+        assert_eq!(
+            parse_lobby(&w("/clan"), &c, &filters, false),
+            WolLobbyChatLine::Filter(WolChatFilter::Clan)
+        );
+        // Page and reply come first, locate and the plain line after.
+        assert_eq!(
+            parse_lobby(&w("/reply x"), &c, &filters, false),
+            WolLobbyChatLine::Line(WolChatLine::Notice("TXT_NO_ONE_WHOM_TO_REPLY"))
+        );
+        assert_eq!(
+            parse_lobby(&w("/locate bob"), &c, &filters, false),
+            WolLobbyChatLine::Line(WolChatLine::Locate { name: w("bob") })
+        );
+        assert_eq!(
+            parse_lobby(&w("hello"), &c, &filters, false),
+            WolLobbyChatLine::Line(WolChatLine::Say(w("hello")))
+        );
+        assert_eq!(WolChatFilter::Buddy.notice(false), "TXT_BUDDY_FITER_OFF");
+    }
+
+    #[test]
     fn submitted_lines_lose_only_trailing_line_breaks() {
         assert_eq!(trim_line_end(&w(" hi \r\n\n")), w(" hi "));
         assert!(trim_line_end(&w("\r\n")).is_empty());
+    }
+
+    #[test]
+    fn echo_lines_use_the_native_formats() {
+        assert_eq!(say_echo("me", &w("hi")), w("[me] hi"));
+        assert_eq!(page_echo("me", &w("bob"), &w("hi")), w("[me > bob] hi"));
+        assert_eq!(emote_echo("me", &w("waves")), w("me waves"));
     }
 }

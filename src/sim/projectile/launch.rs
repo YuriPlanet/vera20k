@@ -1161,6 +1161,52 @@ mod tests {
         );
     }
 
+    fn launch_scatter_corpus() -> &'static Value {
+        crate::test_fixture::json("tools/projectile_oracle/launch_scatter.json")
+    }
+
+    /// The same corpus's `bullet_fire_flak` rows: `BulletClass::Fire`'s flak
+    /// placement on the original instructions. The Rust placement runs with
+    /// the recorded draws, and its `RandomRanged` bounds must match the
+    /// recorded arguments in order.
+    #[test]
+    fn original_bullet_fire_flak_placement() {
+        let trig = TrigTable::embedded();
+        let corpus = launch_scatter_corpus();
+        let rows = corpus["bullet_fire_flak"].as_array().unwrap();
+        assert_eq!(rows.len(), 84);
+        for (index, row) in rows.iter().enumerate() {
+            let input = &row["input"];
+            let int = |key: &str| input[key].as_i64().unwrap() as i32;
+            let mut draws = input["draws"].as_array().unwrap().iter();
+            let mut bounds = Vec::new();
+            let result = flak_placement_with(
+                coord(&input["launch"]),
+                coord(&input["target"]),
+                int("scatter"),
+                int("range"),
+                |low, high| {
+                    bounds.push((low, high));
+                    draws.next().unwrap().as_i64().unwrap() as i32
+                },
+                trig,
+            );
+            let native: Vec<(i32, i32)> = row["calls"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|call| {
+                    (
+                        call[1].as_i64().unwrap() as i32,
+                        call[2].as_i64().unwrap() as i32,
+                    )
+                })
+                .collect();
+            assert_eq!(bounds, native, "row {index}: the draws");
+            assert_eq!(result, coord(&row["result"]), "row {index}: {input}");
+        }
+    }
+
     #[test]
     fn original_arc_solver_domain_and_failure_predicates() {
         let table = AcosTable::retail();

@@ -182,6 +182,119 @@ fn same_entry_reuses_event_and_invalid_name_clears_the_positional_handle() {
     });
 }
 
+#[test]
+fn full_shared_pool_keeps_both_caller_bindings_and_retries_after_dead_reap() {
+    with_player(|player, registry, _assets, _index| {
+        let sound = cue("sound_index");
+        let capacity = control("native300event_pool_full")["returns"]
+            .as_array()
+            .unwrap()
+            .len();
+        for _ in 0..capacity {
+            assert!(player.play_registered_sound_spatial(
+                sound,
+                SpatialGain::CENTRED_FULL,
+                registry
+            ));
+        }
+        let initial: Vec<_> = player.pending.keys().copied().collect();
+        let position = HandleOwner::Positional(7);
+        let gain = gain("full_pool_position_bind", sound, registry).unwrap();
+        assert!(!player.play_animation_sound_spatial(position, sound, gain, registry));
+        let voice = HandleOwner::UnitVoice(7);
+        player.queue_unit_voice(7, sound);
+        player.visit_unit_voice(7, registry);
+        for (owner, label) in [
+            (position, "full_pool_position_bind"),
+            (voice, "full_pool_nonpositional_bind"),
+        ] {
+            assert_eq!(control(label)["returned_event"], 0);
+            assert!(player.arbiter.validate_loop_handle(owner).is_none());
+            assert_eq!(
+                player.arbiter.handle_sound_key(owner),
+                Some(registry_key(sound).as_str())
+            );
+        }
+        // The native controls invoke original4052F0 directly on these two
+        // queued events; no native DEAD or allocation answer is supplied.
+        player.arbiter.stop(initial[0]);
+        player.release_output(initial[0]);
+        assert!(player.play_animation_sound_spatial(position, sound, gain, registry));
+        assert_ne!(control("dead_only_position_retry")["returned_event"], 0);
+        player.arbiter.stop(initial[1]);
+        player.release_output(initial[1]);
+        player.queue_unit_voice(7, sound);
+        player.visit_unit_voice(7, registry);
+        assert!(player.arbiter.validate_loop_handle(voice).is_some());
+        assert_ne!(
+            control("dead_only_nonpositional_retry")["returned_event"],
+            0
+        );
+        assert_eq!(player.arbiter.live_event_count(), capacity);
+    });
+}
+
+#[test]
+fn inaudible_requests_use_the_independent_native200_pool_and_reap_in_order() {
+    with_player(|player, registry, _assets, _index| {
+        let sound = cue("sound_index");
+        let source = source();
+        assert!(!player.play_sound_at_coord(
+            "bmetdama",
+            coordinate(),
+            request_flags(),
+            source,
+            None,
+            registry
+        ));
+        assert_eq!(
+            control("negative_request_no_node")["state"]["coordinate_request_count"],
+            0
+        );
+        let count = control("native200request_pool_full")["state"]["coordinate_request_count"]
+            .as_u64()
+            .unwrap() as usize;
+        for _ in 0..count {
+            assert!(player.play_sound_at_coord(
+                sound,
+                coordinate(),
+                request_flags(),
+                source,
+                None,
+                registry
+            ));
+        }
+        assert!(!player.play_sound_at_coord(
+            sound,
+            coordinate(),
+            request_flags(),
+            source,
+            None,
+            registry
+        ));
+        assert_eq!(player.coordinate_requests.len(), count);
+        assert!(player.pending.is_empty());
+        let rows = player.coordinate_sound_observation();
+        assert_eq!(rows.len(), count);
+        assert!(
+            rows.windows(2)
+                .all(|pair| pair[0]["request_id"].as_u64() < pair[1]["request_id"].as_u64())
+        );
+        // The source actor's positional handle is a separate owner even
+        // when its numeric ID equals the first coordinate request ID.
+        player.stop_animation_sound(1_u64);
+        assert_eq!(player.coordinate_sound_observation(), rows);
+        player.service_coordinate_sounds(registry);
+        assert_eq!(
+            player.coordinate_requests.len() as u64,
+            control("inaudible200requests_reaped")["state"]["coordinate_request_count"]
+                .as_u64()
+                .unwrap()
+        );
+        assert!(player.coordinate_sound_observation().is_empty());
+    });
+}
+
 /// `GamePause::Enter @ 0x00406F00` skips the sound half while ChronoScreen
 /// runs (`0x0053BAD0`); `Exit @ 0x00406F40` resumes it unconditionally.
 #[test]

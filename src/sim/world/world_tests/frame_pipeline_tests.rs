@@ -9,6 +9,7 @@ use crate::sim::world::master_frame::take_frame_step_trace;
 use crate::sim::world::sim_frame_upkeep::hash_state_every;
 use crate::sim::world::sim_frame_upkeep::next_frame_hashes_state;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::world_commands::try_select_object;
 
 fn game_speed_command_sim() -> (Simulation, crate::sim::intern::InternedId) {
     let mut sim = Simulation::with_seed(0x5EED_0001);
@@ -19,6 +20,104 @@ fn game_speed_command_sim() -> (Simulation, crate::sim::intern::InternedId) {
             owner, 0, None, true, 0, 10,
         ));
     (sim, owner)
+}
+
+#[test]
+fn combatant_selection_ingress_precedes_destroy_and_is_not_replayed_at_tail() {
+    // Original MainTick55D8AB/55D8B4 -> P5367F0/732280 commits Select
+    // before Logic55DC9E. ObjectReceiveDamage5F57AF -> Foot4D9720 ->
+    // ObjectDetach5F5280 then Deselect5F44A0 wins in that same frame.
+    // Execute those owners at their phase boundaries; this supplies the
+    // exact-zero input without claiming a full native fatal-hit execution.
+    let (mut sim, owner) = game_speed_command_sim();
+    let mut infantry = GameEntity::test_default(1, "E1", "Local", 30, 40);
+    infantry.set_owner_for_test(owner);
+    infantry.set_type_ref_for_test(sim.interner.intern("E1"));
+    infantry.set_category_for_test(EntityCategory::Infantry);
+    infantry.lifecycle.set_object_alive_for_test(true);
+    infantry.lifecycle.set_in_limbo_for_test(false);
+    infantry.seldom.selection.set_selected_for_test(false);
+    sim.substrate.entities.insert(infantry);
+    let commands = [CommandEnvelope::new(
+        owner,
+        1,
+        Command::Select {
+            entity_ids: vec![1],
+            additive: false,
+        },
+    )];
+
+    let ingress_count = sim.apply_due_frame_ingress_commands(
+        &commands,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+        1,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let selected_before_logic = sim
+        .entities()
+        .get(1)
+        .unwrap()
+        .seldom
+        .selection
+        .is_selected();
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .health
+        .set_for_test(0);
+    sim.detach_all(1, true, UninitContext::default());
+    assert!(
+        !sim.entities()
+            .get(1)
+            .unwrap()
+            .seldom
+            .selection
+            .is_selected()
+    );
+    let (tail_count, spawned) = sim.apply_due_commands(
+        &commands,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+        1,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+
+    assert!(
+        !sim.entities()
+            .get(1)
+            .unwrap()
+            .seldom
+            .selection
+            .is_selected(),
+        "an earlier selection must not undo same-frame Destroy/Deselect"
+    );
+    assert!(selected_before_logic, "local Select commits before Logic");
+    assert_eq!((ingress_count, tail_count, spawned), (1, 0, false));
+    assert!(sim.entities().get(1).unwrap().is_object_alive());
+    assert!(!sim.entities().get(1).unwrap().lifecycle.in_limbo());
+    // A distinct later real P remains admitted, as the executed native
+    // infantry_health_zero_alive_true control pins. Do not add a health gate.
+    assert!(try_select_object(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_outputs,
+        &sim.houses,
+        1,
+        UninitContext::new(crate::rules::ruleset::RuleSet::empty_for_test())
+    ));
+    sim.apply_call_follow_ups_for_test(crate::rules::ruleset::RuleSet::empty_for_test());
+    assert!(
+        sim.entities()
+            .get(1)
+            .unwrap()
+            .seldom
+            .selection
+            .is_selected()
+    );
 }
 
 #[test]

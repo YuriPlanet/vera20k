@@ -8,6 +8,7 @@ use crate::sim::vision;
 use crate::sim::world::gap_generator::gap_operational_state;
 use crate::sim::world::shroud_refresh::admit_alliance_sight;
 use crate::sim::world::shroud_refresh::release_alliance_sight;
+use crate::sim::world::shroud_refresh::reset_shroud_for_owner;
 use crate::sim::world::shroud_refresh::update_object_sight_in_view;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_frame_upkeep::reconcile_active_vision_structures;
@@ -162,6 +163,134 @@ fn refresh(sim: &mut Simulation, rules: &RuleSet) {
         &vision::VisionConfig::default(),
         rules,
     );
+}
+
+fn defeat_local_viewer(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    defeated: InternedId,
+    alive: InternedId,
+    gap_owner: InternedId,
+) {
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
+    sim.session.game_options_mut_for_test().short_game = false;
+    sim.session.set_current_house_for_test(Some(defeated));
+    sim.session.set_binary_frame_for_test(1);
+    for (owner, buildings, units) in [(defeated, 0, 0), (alive, 0, 1), (gap_owner, 2, 1)] {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house
+            .tracking_mut_for_test()
+            .set_buildings_for_test(buildings);
+        house
+            .tracking_mut_for_test()
+            .set_active_units_for_test(units);
+    }
+    sim.check_defeat(Some(rules), None);
+    assert!(sim.houses[&defeated].is_defeated());
+    assert!(!sim.houses[&alive].is_defeated());
+    assert!(!sim.houses[&gap_owner].is_defeated());
+    assert!(sim.fog.whole_map_revealed_for_owner(defeated));
+}
+
+#[test]
+fn defeated_gap_viewer_keeps_old_counter_and_suppresses_new_hostile_gaps() {
+    let (mut sim, rules, defeated, alive, gap_owner) = fixture();
+    let gap_count = |sim: &Simulation, viewer, cell: (u16, u16)| {
+        let index = usize::from(cell.1) * usize::from(sim.fog.width()) + usize::from(cell.0);
+        sim.fog.by_owner()[&viewer].shroud_knowledge_raw()[index].gap_counter()
+    };
+
+    insert(&mut sim, &rules, 1, gap_owner, "GAGAP", 12, 12);
+    insert(&mut sim, &rules, 2, gap_owner, "POWER", 16, 12);
+    insert(&mut sim, &rules, 4, alive, "SIGHT", 30, 30);
+    insert(&mut sim, &rules, 5, gap_owner, "SIGHT", 29, 29);
+    power(&mut sim, &rules);
+    sim.visit_building_operational(1, &rules, None, &mut FrameEffects::default());
+    assert_eq!(gap_count(&sim, defeated, (12, 12)), 1);
+    assert_eq!(gap_count(&sim, alive, (12, 12)), 1);
+
+    defeat_local_viewer(&mut sim, &rules, defeated, alive, gap_owner);
+    assert!(sim.fog.has_ground_bits(defeated, 12, 12));
+    assert_eq!(gap_count(&sim, defeated, (12, 12)), 1);
+
+    assert!(sim.go_building_offline(1, &rules, &mut FrameEffects::default()));
+    // GoOffline removes immediately; Building Update samples the off edge
+    // before the following online edge can publish another CreateGap.
+    sim.visit_building_operational(1, &rules, None, &mut FrameEffects::default());
+    assert_eq!(sim.fog.gap_sources()[&defeated].len(), 1);
+    assert!(sim.fog.gap_sources()[&alive].is_empty());
+    assert_eq!(gap_count(&sim, defeated, (12, 12)), 1);
+    assert_eq!(gap_count(&sim, alive, (12, 12)), 0);
+    assert!(sim.fog.has_ground_bits(defeated, 12, 12));
+    assert!(!sim.fog.has_ground_bits(alive, 12, 12));
+
+    assert!(sim.go_building_online(1, &rules, &mut FrameEffects::default()));
+    sim.visit_building_operational(1, &rules, None, &mut FrameEffects::default());
+    assert_eq!(gap_count(&sim, defeated, (12, 12)), 1);
+    assert_eq!(gap_count(&sim, alive, (12, 12)), 1);
+
+    insert(&mut sim, &rules, 3, gap_owner, "GAGAP", 20, 20);
+    power(&mut sim, &rules);
+    sim.visit_building_operational(3, &rules, None, &mut FrameEffects::default());
+    refresh(&mut sim, &rules);
+    assert_eq!(gap_count(&sim, defeated, (20, 20)), 0);
+    assert_eq!(gap_count(&sim, alive, (20, 20)), 1);
+    assert!(!sim.fog.is_cell_gap_covered(defeated, 20, 20));
+    assert!(sim.fog.is_cell_gap_covered(alive, 20, 20));
+    assert!(sim.fog.has_ground_bits(defeated, 20, 20));
+    assert!(!sim.fog.has_ground_bits(alive, 20, 20));
+}
+
+#[test]
+fn defeated_gap_viewer_does_not_reenter_hostile_gap_after_shroud_reset() {
+    let (mut sim, rules, defeated, alive, gap_owner) = fixture();
+    let gap_count = |sim: &Simulation, viewer, cell: (u16, u16)| {
+        let index = usize::from(cell.1) * usize::from(sim.fog.width()) + usize::from(cell.0);
+        sim.fog.by_owner()[&viewer].shroud_knowledge_raw()[index].gap_counter()
+    };
+
+    insert(&mut sim, &rules, 1, gap_owner, "GAGAP", 12, 12);
+    insert(&mut sim, &rules, 2, gap_owner, "POWER", 16, 12);
+    insert(&mut sim, &rules, 3, alive, "SIGHT", 30, 30);
+    insert(&mut sim, &rules, 4, gap_owner, "SIGHT", 29, 29);
+    power(&mut sim, &rules);
+    sim.visit_building_operational(1, &rules, None, &mut FrameEffects::default());
+    assert_eq!(gap_count(&sim, defeated, (12, 12)), 1);
+    assert_eq!(gap_count(&sim, alive, (12, 12)), 1);
+
+    defeat_local_viewer(&mut sim, &rules, defeated, alive, gap_owner);
+    assert_eq!(gap_count(&sim, defeated, (12, 12)), 1);
+    reset_shroud_for_owner(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &mut sim.map.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        defeated,
+        &rules,
+    );
+
+    assert_eq!(gap_count(&sim, defeated, (12, 12)), 0);
+    assert_eq!(gap_count(&sim, alive, (12, 12)), 1);
+    assert!(
+        sim.fog
+            .gap_sources()
+            .get(&defeated)
+            .is_none_or(|sources| sources.is_empty())
+    );
+    assert_eq!(sim.fog.gap_sources()[&alive].len(), 1);
 }
 
 /// The sight reveal of the Unlimbo `insert` stands for (`0x006F6D27`),

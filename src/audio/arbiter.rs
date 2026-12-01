@@ -1922,6 +1922,121 @@ mod tests {
             .collect()
     }
 
+    /// `FindAvailable @ 0x004035F0` gives a newcomer the quietest of the
+    /// equal-priority playing channels (`[ch+0xDC]`,
+    /// `0x00403661..0x00403675`); an exact tie keeps the first channel.
+    #[test]
+    fn a_full_pool_evicts_the_quietest_equal_priority_channel() {
+        for (quiet, evicted) in [(Some(5), 5), (None, 0)] {
+            let mut arbiter = SoundArbiter::new(0);
+            let mut playback = TestPlayback::default();
+            let old: Vec<_> = (0..MAX_CHANNELS)
+                .map(|index| {
+                    arbiter
+                        .submit(
+                            &request(&format!("OLD{index}"), facts(2, 0), VOLUME_SCALE),
+                            0,
+                        )
+                        .unwrap()
+                })
+                .collect();
+            let actions = arbiter.update_tick(100, &mut playback);
+            assert_eq!(started(&actions).len(), MAX_CHANNELS);
+            for (index, &event) in old.iter().enumerate() {
+                let volume = if Some(index) == quiet { 0x1000 } else { 0x3000 };
+                playback.volumes.insert(event, volume);
+            }
+            let next = arbiter
+                .submit(&request("NEW", facts(2, 0), VOLUME_SCALE), 110)
+                .unwrap();
+            let actions = arbiter.update_tick(150, &mut playback);
+            assert_eq!(stopped(&actions), [old[evicted]]);
+            assert_eq!(started(&actions), [next]);
+        }
+    }
+
+    #[test]
+    fn channel_reuse_and_limit_stop_old_playout_before_next_admission() {
+        struct BoundaryProbe(Vec<(&'static str, EventId)>);
+        impl PlaybackService for BoundaryProbe {
+            fn channel_acquired(&mut self, event: EventId) -> i32 {
+                self.0.push(("admission", event));
+                0
+            }
+            fn load_samples(&mut self, _: EventId, _: bool) -> bool {
+                true
+            }
+            fn prepare_playout(&mut self, _: EventId, _: bool) -> bool {
+                true
+            }
+            fn start_playout(&mut self, _: EventId, _: i32) -> bool {
+                true
+            }
+            fn stop_playout(&mut self, event: EventId) {
+                self.0.push(("stop", event));
+            }
+            fn channel_volume(&self, _: EventId) -> i32 {
+                0
+            }
+        }
+
+        // Original405B8C stops the selected channel before reallocation;
+        // limit enforcement404322 calls Stop4052F0 before the state pass.
+        // The capability boundary must precede new shift/load draws so a
+        // retained old source cannot keep selecting into process Main.
+        for limited in [false, true] {
+            let mut arbiter = SoundArbiter::new(0);
+            let mut playback = BoundaryProbe(Vec::new());
+            let count = if limited { 1 } else { MAX_CHANNELS };
+            let mut old = Vec::new();
+            for index in 0..count {
+                old.push(
+                    arbiter
+                        .submit(
+                            &request(
+                                &format!("OLD{index}"),
+                                facts(2, i32::from(limited)),
+                                VOLUME_SCALE / 2,
+                            ),
+                            0,
+                        )
+                        .unwrap(),
+                );
+            }
+            assert_eq!(
+                arbiter
+                    .update_tick(100, &mut playback)
+                    .iter()
+                    .filter(|action| { matches!(action, ArbiterAction::Start { .. }) })
+                    .count(),
+                count
+            );
+            playback.0.clear();
+            let next = arbiter
+                .submit(
+                    &request(
+                        if limited { "OLD0" } else { "NEW" },
+                        facts(if limited { 2 } else { 3 }, i32::from(limited)),
+                        VOLUME_SCALE,
+                    ),
+                    110,
+                )
+                .unwrap();
+            arbiter.update_tick(150, &mut playback);
+            let stop = playback.0.iter().position(|call| *call == ("stop", old[0]));
+            let admission = playback
+                .0
+                .iter()
+                .position(|call| *call == ("admission", next));
+            assert!(
+                stop.zip(admission)
+                    .is_some_and(|(stop, admission)| stop < admission),
+                "old source must stop before new admission (limited={limited}): {:?}",
+                playback.0
+            );
+        }
+    }
+
     /// `[Defaults] Limit=5` applies to all 588 stock entries, and 17 of them
     /// author `Limit=1`. The victim is the entry's **quietest** live instance
     /// (the list tail), never the newcomer.

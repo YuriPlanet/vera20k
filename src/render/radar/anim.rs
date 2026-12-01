@@ -1048,6 +1048,29 @@ mod tests {
             (RadarAnimPhase::MovieOpening, 25)
         );
     }
+
+    /// `653100` ends the radar's sound loop only on the draw that finishes
+    /// the housing: MovieOpening reaching 32 (`0x0065328C`) and Closing
+    /// reaching 0 (`0x00653267`), each once; a draw that is not due reports
+    /// nothing.
+    #[test]
+    fn the_housing_settles_once_on_its_final_frame() {
+        for (phase, frame) in [
+            (RadarAnimPhase::MovieOpening, 31),
+            (RadarAnimPhase::Closing, 1),
+        ] {
+            let mut radar = RadarPresentation::new(&housing(), 2, 1).unwrap();
+            radar.animation = RadarAnimation {
+                phase,
+                frame,
+                last_bucket: 100,
+                duration: 4,
+            };
+            assert!(!radar.draw(1, 1_663), "not due");
+            assert!(radar.draw(1, 1_664), "{phase:?} settles");
+            assert!(!radar.draw(1, 1_728), "settled housing stays");
+        }
+    }
     /// Native656DF0 suppresses equal availability before direction admission;
     ///656BE0 preserves the housing timer during both reversal arms.
     #[test]

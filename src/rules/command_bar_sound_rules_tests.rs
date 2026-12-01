@@ -129,6 +129,205 @@ fn campaign_score_animation_sound_uses_the_same_audiovisual_binding() {
 }
 
 #[test]
+fn lan_system_error_uses_fixed_catalog_and_retains_previous_layer_on_failed_lookup() {
+    // Original Rules+6B0:665FB6=-1,66A828..66A86D ReadString128/Voc.
+    assert_eq!(GeneralRules::default().system_error_sound(), None);
+    let sounds = SoundRegistry::from_ini(&IniFile::from_str(SOUND_CATALOG));
+    let mut layers =
+        RulesLayerStack::new(IniFile::from_str("[AudioVisual]\nSystemError=RootOpen\n"));
+    for (kind, text, expected) in [
+        (
+            RulesLayerKind::LangRule,
+            "[AudioVisual]\nSystemError=LanguageOpen\n",
+            "LanguageOpen",
+        ),
+        (
+            RulesLayerKind::GameMode,
+            "[AudioVisual]\nSystemError=Unknown\n",
+            "LanguageOpen",
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[AudioVisual]\nSystemError=\n",
+            "LanguageOpen",
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[AudioVisual]\nsystemerror=MapOpen\n",
+            "LanguageOpen",
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[AudioVisual]\nSystemError=mApOpEn\n",
+            "MapOpen",
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[AudioVisual]\nSystemError=Unregistered\n",
+            "MapOpen",
+        ),
+    ] {
+        layers.push(kind, IniFile::from_str(text));
+        let processed = layers.process().unwrap();
+        let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+        assert_eq!(
+            rules.general.system_error_sound(),
+            None,
+            "unbound name is not an ID"
+        );
+        rules.bind_type_sound_references(processed.ini(), &sounds);
+        assert_eq!(
+            rules.general.system_error_sound(),
+            Some(expected),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn lan_player_left_uses_fixed_catalog_and_retains_failed_later_reads() {
+    // Rules665FC8 initializes6BC=-1;66A910 reads exact PlayerLeft with128
+    // bytes before7514D0 resolves the process-fixed SOUNDMD registration.
+    assert_eq!(GeneralRules::default().player_left_sound(), None);
+    let sounds = SoundRegistry::from_ini(&IniFile::from_str(SOUND_CATALOG));
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[AudioVisual]\nPlayerLeft=Unregistered\n",
+    ));
+    let initial = layers.process().unwrap();
+    let mut rules = RuleSet::from_processed_rules(&initial).unwrap();
+    rules.bind_type_sound_references(initial.ini(), &sounds);
+    assert_eq!(
+        rules.general.player_left_sound(),
+        None,
+        "unregistered section is not a Voc ID"
+    );
+    for (kind, text, expected) in [
+        (
+            RulesLayerKind::LangRule,
+            "[AudioVisual]\nPlayerLeft=RootOpen\n",
+            Some("RootOpen"),
+        ),
+        (
+            RulesLayerKind::GameMode,
+            "[AudioVisual]\nPlayerLeft=LanguageOpen\n",
+            Some("LanguageOpen"),
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[AudioVisual]\nPlayerLeft=Unknown\n",
+            Some("LanguageOpen"),
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[AudioVisual]\nPlayerLeft=\n",
+            Some("LanguageOpen"),
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[AudioVisual]\nplayerleft=MapOpen\n",
+            Some("LanguageOpen"),
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[audiovisual]\nPlayerLeft=MapOpen\n",
+            Some("LanguageOpen"),
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[AudioVisual]\nPlayerLeft=mApOpEn\n",
+            Some("MapOpen"),
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[AudioVisual]\nPlayerLeft=Unregistered\n",
+            Some("MapOpen"),
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[General]\nName=Next\n",
+            Some("MapOpen"),
+        ),
+    ] {
+        layers.push(kind, IniFile::from_str(text));
+        let processed = layers.process().unwrap();
+        let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+        assert_eq!(
+            rules.general.player_left_sound(),
+            None,
+            "not bound to a catalog yet"
+        );
+        rules.bind_type_sound_references(processed.ini(), &sounds);
+        assert_eq!(rules.general.player_left_sound(), expected, "{text:?}");
+    }
+}
+
+#[test]
+fn lan_discovery_and_join_sounds_bind_independently_across_rules_layers() {
+    let defaults = GeneralRules::default();
+    assert_eq!(
+        [
+            defaults.game_closed_sound(),
+            defaults.game_forming_sound(),
+            defaults.player_joined_sound()
+        ],
+        [None; 3]
+    );
+    let sounds = SoundRegistry::from_ini(&IniFile::from_str(SOUND_CATALOG));
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[AudioVisual]\nGameClosed=RootOpen\nGameForming=RootClose\nPlayerJoined=LanguageOpen\n",
+    ));
+    for (kind, text, expected) in [
+        (
+            RulesLayerKind::LangRule,
+            "[AudioVisual]\nGameClosed=MapClose\nGameForming=Unknown\nPlayerJoined=\n",
+            ["MapClose", "RootClose", "LanguageOpen"],
+        ),
+        (
+            RulesLayerKind::GameMode,
+            "[AudioVisual]\nGameClosed=Unregistered\ngameforming=MapOpen\nPlayerJoined=ModeClose\n",
+            ["MapClose", "RootClose", "ModeClose"],
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[AudioVisual]\nGameClosed=\nGameForming=mApOpEn\nPlayerJoined=Unknown\n",
+            ["MapClose", "MapOpen", "ModeClose"],
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[audiovisual]\nGameClosed=RootOpen\nGameForming=RootOpen\nPlayerJoined=RootOpen\n",
+            ["MapClose", "MapOpen", "ModeClose"],
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[General]\nName=Next\n",
+            ["MapClose", "MapOpen", "ModeClose"],
+        ),
+    ] {
+        layers.push(kind, IniFile::from_str(text));
+        let processed = layers.process().unwrap();
+        let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+        assert_eq!(
+            [
+                rules.general.game_closed_sound(),
+                rules.general.game_forming_sound(),
+                rules.general.player_joined_sound()
+            ],
+            [None; 3]
+        );
+        rules.bind_type_sound_references(processed.ini(), &sounds);
+        assert_eq!(
+            [
+                rules.general.game_closed_sound(),
+                rules.general.game_forming_sound(),
+                rules.general.player_joined_sound()
+            ],
+            expected.map(Some),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
 fn command_bar_sounds_follow_language_mode_map_order_with_prior_id_retention() {
     let sounds = SoundRegistry::from_ini(&IniFile::from_str(SOUND_CATALOG));
     let mut layers = RulesLayerStack::new(IniFile::from_str(
@@ -282,4 +481,18 @@ fn command_bar_sound_history_survives_saved_rules_and_normal_restore_rebinding()
     assert!(Arc::ptr_eq(owner.fixed_sounds(), &sounds));
     assert_eq!(restored.general.gui_open_sound(), Some("RootOpen"));
     assert_eq!(restored.general.gui_close_sound(), Some("MapClose"));
+}
+
+#[test]
+fn retail_battle_place_beacon_sound_binds_through_the_audio_visual_pass() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    // Constructor6658E6 starts Rules+1CC at -1; AudioVisual669BA8 reads the
+    // physical RULESMD value and no later Battle/map pass overrides it.
+    assert_eq!(GeneralRules::default().place_beacon_sound, None);
+    assert_eq!(
+        retail.rules.general.place_beacon_sound.as_deref(),
+        Some("BeaconPlaced")
+    );
 }

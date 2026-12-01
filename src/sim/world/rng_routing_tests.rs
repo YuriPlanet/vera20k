@@ -9,6 +9,7 @@ use super::{DEFAULT_SIM_SEED, Simulation};
 use crate::sim::rng::SimRng;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::sim_state_access::initialize_random_number_system;
+use crate::sim::world::sim_state_access::install_fresh_process_main;
 use crate::sim::world::sim_state_access::retain_process_state_for_load;
 use crate::sim::world::sim_state_access::rng_state;
 use crate::sim::world::sim_state_access::rng_views;
@@ -453,4 +454,58 @@ fn mapgen_fresh_state_matches_native_seed_zero_full_object() {
             "fresh MapGen logical word {index} must match the native fixture"
         );
     }
+}
+
+#[test]
+fn in_scenario_load_retains_main_callback_draws_after_prepare_and_commit() {
+    // The app's process cell, with a playback capability retained on it.
+    let process = crate::sim::rng::MainRng::new(0x2A61);
+    let callback = process.draws();
+    let live = Simulation::with_seed(0x2A61);
+    let mut reference = SimRng::new(0x2A61);
+    let bytes = GameSnapshot::save(&live, 0, 0, "main-capability", 0);
+    let mut prepared = GameSnapshot::load(&bytes).unwrap().sim;
+    retain_process_state_for_load(
+        &mut prepared.substrate.raw_cell_occupation,
+        &mut prepared.session,
+        &mut prepared.main_rng,
+        &mut prepared.mapgen_rng,
+        &mut prepared.map.resolved_terrain,
+        &mut prepared.map.shared_cell_dummy,
+        super::SnapshotProcessState::Live(&live),
+    );
+    let scenario = prepared.scenario_rng.logical_state();
+    let mapgen = prepared.mapgen_rng.logical_state();
+
+    // Preparation draws advance only the staged candidate; a rejected load
+    // would drop them with the live world and the process cell untouched.
+    assert_eq!(prepared.main_rng.next_u32(), reference.next_u32());
+    assert_eq!(
+        live.main_rng.logical_state(),
+        SimRng::new(0x2A61).logical_state()
+    );
+    assert_eq!(process.logical_state(), SimRng::new(0x2A61).logical_state());
+
+    // Commit moves them into the process cell, then drops the old Simulation
+    // while a playback capability remains. The scenario continues from that
+    // cursor in a generator of its own (docs/sim-thread.md).
+    install_fresh_process_main(&prepared.main_rng, &process);
+    assert_eq!(process.logical_state(), reference.logical_state());
+    assert_eq!(prepared.main_rng.logical_state(), reference.logical_state());
+    let mut world = reference.clone();
+    drop(live);
+    let (callback, late_draw) = std::thread::spawn(move || {
+        let draw = callback.ranged(0, 4);
+        (callback, draw)
+    })
+    .join()
+    .unwrap();
+    assert_eq!(late_draw, reference.next_range_i32_inclusive(0, 4));
+    assert_eq!(callback.next_u32(), reference.next_u32());
+    // The app's draws leave the scenario's generator where it was.
+    assert_eq!(prepared.main_rng.logical_state(), world.logical_state());
+    assert_eq!(prepared.main_rng.next_u32(), world.next_u32());
+    assert_eq!(prepared.main_rng.logical_state(), world.logical_state());
+    assert_eq!(prepared.scenario_rng.logical_state(), scenario);
+    assert_eq!(prepared.mapgen_rng.logical_state(), mapgen);
 }

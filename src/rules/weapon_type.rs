@@ -971,4 +971,27 @@ mod tests {
         assert!(!defaults.distributed_weapon_fire);
         assert!(!defaults.disguise_fire_only);
     }
+
+    #[test]
+    #[ignore = "slow; CI runs it"]
+    fn weapon_fire_flags_retail_battle_defaults_and_map_overrides() {
+        let Some(stock) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+            return;
+        };
+        for id in ["105mm", "MirageGun", "MirageGunE"] {
+            let weapon = stock.rules.weapon(id).expect("stock WeaponType");
+            assert!(!weapon.distributed_weapon_fire, "{id}");
+            assert!(!weapon.disguise_fire_only, "{id}");
+        }
+
+        let patch = IniFile::from_str("[105mm]\nDistributedWeaponFire=yes\nDisguiseFireOnly=yes\n");
+        let Some(patched) =
+            crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(&patch)
+        else {
+            return;
+        };
+        let weapon = patched.rules.weapon("105mm").unwrap();
+        assert!(weapon.distributed_weapon_fire);
+        assert!(weapon.disguise_fire_only);
+    }
 }

@@ -385,6 +385,100 @@ mod tests {
         assert_eq!(output["actions"].as_array().unwrap().len(), 2);
         assert!(report["coordinate_request_count_at_finish"].is_null());
     }
+
+    #[test]
+    fn playback_owner_records_real_fill_pull_and_retirement_independent_of_queue_end() {
+        use super::super::playback::{PlaylistCursor, RingSource};
+        use super::super::{DecodedAudio, LoadedPlayback, PlayShifts, PlaybackDraws};
+        use crate::rules::{ini_parser::IniFile, sound_ini::SoundRegistry};
+
+        // Synthetic decoded fixture bytes through the actual sound reader,
+        // loaded owner and ring. Counts are observation checks, not native
+        // playback arithmetic or production timing goldens.
+        let registry = SoundRegistry::from_ini(&IniFile::from_str(
+            "[SoundList]\n1=Test\n[Test]\nSounds=attack body decay\nControl=attack all decay\n",
+        ));
+        let entry = registry.get("Test").unwrap();
+        let mut draws = PlaybackDraws::new(|low, _| low);
+        let loaded = LoadedPlayback::load(entry, &mut draws, |_| {
+            Some(DecodedAudio {
+                samples: vec![0.25; 8].into(),
+                sample_rate: 22_050,
+                channels: 2,
+                native_channels: 1,
+                native_sample_bytes: 2,
+            })
+        })
+        .unwrap();
+        let mut cursor = PlaylistCursor::new(loaded.selected.clone(), entry.control, (0, 0), 1);
+        let initial = cursor.prepare(&mut draws, true).unwrap();
+        let (source, control) = RingSource::new(
+            loaded,
+            cursor,
+            initial,
+            draws,
+            PlayShifts::UNITY,
+            VOLUME_SCALE / 2,
+            Some(&entry.sounds),
+        )
+        .unwrap();
+        let playback = source.observation().unwrap();
+        let mut recorder = observer(16_384);
+        recorder.playback(token(1, 2), playback.clone());
+        assert!(
+            recorder.outputs[0].playback.is_none(),
+            "wrong serial cannot bind"
+        );
+        recorder.playback(token(1, 1), playback.clone());
+        let mut tap = recorder.wrap(token(1, 1), source, 34).unwrap();
+        tap.by_ref().take(3).for_each(drop);
+        let prefix = playback.snapshot();
+        assert_eq!(prefix.source_sample_count, 24);
+        assert_eq!(
+            prefix
+                .clips
+                .iter()
+                .map(|clip| clip.pulled_samples)
+                .sum::<usize>(),
+            3
+        );
+        assert!(prefix.source_state_alive);
+
+        tap.by_ref().for_each(drop);
+        recorder.action(token(1, 1), "completed", 68);
+        assert!(
+            !recorder.settled(),
+            "ended queue still owns the loaded state"
+        );
+        drop(tap);
+        assert!(
+            !recorder.settled(),
+            "retained control still owns the loaded state"
+        );
+        drop(control);
+        assert!(recorder.settled());
+        let report = recorder.finish().into_json();
+        let output = &report["outputs"][0];
+        assert_eq!(
+            output["source_sample_count"], 24,
+            "queued count was replaced"
+        );
+        assert_eq!(
+            output["resolved_samples"],
+            serde_json::json!(["attack", "body", "decay"])
+        );
+        assert_eq!(output["source_state_alive_at_finish"], false);
+        assert!(
+            output["pcm"]["sample_count"].as_u64().unwrap() > 24,
+            "ring padding is observed PCM, not actual clip pulls"
+        );
+        let clips = output["playback_clips"].as_array().unwrap();
+        assert_eq!(clips.len(), 3);
+        for clip in clips {
+            assert_eq!(clip["filled_samples"], 8);
+            assert_eq!(clip["pulled_samples"], 8);
+        }
+    }
 }
 
 impl PcmObservationConfig {

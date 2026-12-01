@@ -8,10 +8,13 @@
 
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
+use crate::sim::command::Command;
+use crate::sim::command::CommandEnvelope;
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::foot_approach::owns_foot_approach;
 use crate::sim::movement::ground_pose::position_world_coord;
+use crate::sim::powered_unit::has_powered_center;
 use crate::sim::world::Simulation;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::path_grid_snapshot;
@@ -52,6 +55,12 @@ fn target(sim: &mut Simulation, id: u64, target: u64) {
         .set_for_test(Some(TargetKind::Entity(target)));
 }
 
+fn order(sim: &mut Simulation, owner: &str, command: Command) {
+    let owner = sim.interner.intern(owner);
+    let tick = sim.session.tick() + 1;
+    sim.queue_command(CommandEnvelope::new(owner, tick, command));
+}
+
 fn step(sim: &mut Simulation, rules: &RuleSet) {
     let commands = sim.take_due_commands();
     let grid = path_grid_snapshot(&sim.map.path_grid);
@@ -71,6 +80,13 @@ struct Frame {
 impl Frame {
     fn at_cell_centre(&self) -> bool {
         self.at.0.rem_euclid(256) == 128 && self.at.1.rem_euclid(256) == 128
+    }
+
+    /// Within a quarter cell of a cell centre on both axes, where a Hover
+    /// takes its next cell.
+    fn near_cell_centre(&self) -> bool {
+        (self.at.0.rem_euclid(256) - 128).abs() <= 64
+            && (self.at.1.rem_euclid(256) - 128).abs() <= 64
     }
 
     fn cell(&self) -> (u16, u16) {
@@ -127,6 +143,239 @@ fn cell_centre_distance(cell: (u16, u16), sim: &Simulation, target: u64) -> f64 
         f64::from(i32::from(cell.1) * 256 + 128),
     );
     ((x - f64::from(aim.x)).powi(2) + (y - f64::from(aim.y)).powi(2)).sqrt()
+}
+
+/// A human's Rhino ordered to attack a tank 20 cells away sets out for a cell
+/// its Approach picks within 120mm range, not the tank's own cell. It keeps
+/// that NavCom while it drives, also through the frames where the tank first
+/// comes in range between cell centres, and lets it go on entering the first
+/// cell from which the tank is in range.
+#[test]
+fn a_rhino_stops_on_entering_the_first_cell_with_its_target_in_range() {
+    let Some(rules) = retail_rules() else {
+        return;
+    };
+    let mut sim = arena(&rules);
+    let rhino = spawn(&mut sim, &rules, "HTNK", "Americans", (4, 10));
+    let tank = spawn(&mut sim, &rules, "MTNK", "Russians", (24, 10));
+    order(
+        &mut sim,
+        "Americans",
+        Command::Attack {
+            attacker_id: rhino,
+            target_id: tank,
+        },
+    );
+    let frames = chase(&mut sim, &rules, rhino, tank);
+    let reach = range(&rules, "120mm");
+
+    let Some(NavTargetRef::Cell { rx, ry }) = frames[0].nav_com else {
+        panic!("Approach sets a cell: {:?}", frames[0].nav_com);
+    };
+    assert_ne!((rx, ry), (24, 10));
+    assert!(cell_centre_distance((rx, ry), &sim, tank) <= reach);
+
+    let (stop, before) = frames.split_last().unwrap();
+    assert!(stop.at_cell_centre(), "stopped mid-cell at {:?}", stop.at);
+    assert!(stop.distance <= reach, "{stop:?}");
+    assert!(
+        before
+            .iter()
+            .any(|f| !f.at_cell_centre() && f.distance <= reach),
+        "the tank came in range between cell centres"
+    );
+    let last_centre = before
+        .iter()
+        .rev()
+        .find(|f| f.at_cell_centre() && f.at != stop.at);
+    assert!(
+        last_centre.is_none_or(|f| f.distance > reach),
+        "{last_centre:?}"
+    );
+}
+
+/// A Rhino attacking a power plant drives to the cell its Approach picks,
+/// whose ring the foundation widens (Approach may pick again on the way, once
+/// that cell lies beyond weapon range of the plant's centre), and stops there
+/// on arrival: the per-cell range stop measures only a Foot Target.
+#[test]
+fn a_rhino_drives_to_its_approach_cell_to_shell_a_building() {
+    let Some(rules) = retail_rules() else {
+        return;
+    };
+    let mut sim = arena(&rules);
+    let rhino = spawn(&mut sim, &rules, "HTNK", "Americans", (4, 10));
+    let plant = spawn(&mut sim, &rules, "NAPOWR", "Russians", (24, 10));
+    order(
+        &mut sim,
+        "Americans",
+        Command::Attack {
+            attacker_id: rhino,
+            target_id: plant,
+        },
+    );
+    let frames = chase(&mut sim, &rules, rhino, plant);
+    let Some(NavTargetRef::Cell { rx, ry }) = frames[0].nav_com else {
+        panic!("Approach sets a cell: {:?}", frames[0].nav_com);
+    };
+    assert!(!(24..=25).contains(&rx) || !(10..=12).contains(&ry));
+    let (stop, before) = frames.split_last().unwrap();
+    assert!(stop.at_cell_centre(), "stopped mid-cell at {:?}", stop.at);
+    let (x, y) = stop.cell();
+    assert_eq!(
+        before.last().unwrap().nav_com,
+        Some(NavTargetRef::cell(x, y)),
+        "stopped short of its approach cell"
+    );
+}
+
+/// A Robot Tank, on Hover, approaches the same way. Its Process runs
+/// Per_Cell_Process(2) as it takes its next cell (`0x00515A1C`) or arrives
+/// (`0x005146CA`), near a cell centre, so it stops there.
+#[test]
+fn a_robot_tank_stops_on_entering_the_first_cell_with_its_target_in_range() {
+    let Some(rules) = retail_rules() else {
+        return;
+    };
+    let mut sim = arena(&rules);
+    // `PoweredUnit=` wants a powered Robot Control Center.
+    spawn(&mut sim, &rules, "GAPOWR", "Americans", (2, 20));
+    spawn(&mut sim, &rules, "GAROBO", "Americans", (6, 20));
+    let robot = spawn(&mut sim, &rules, "ROBO", "Americans", (4, 10));
+    let tank = spawn(&mut sim, &rules, "MTNK", "Russians", (24, 13));
+    // Placement counts the Center's drain at once (0x00502B48..0x00502B52)
+    // but the plant's output only at the House's first power assessment, so
+    // the Center first counts as powered in the second frame. Its
+    // RobotTanksBackOnline (0x0050E010) Reactivates the tank, which resets
+    // its orders (0x0070FBE0): order the tank after that.
+    let americans = sim.interner.get("Americans").unwrap();
+    for _ in 0..10 {
+        if has_powered_center(&sim.houses, americans) {
+            break;
+        }
+        step(&mut sim, &rules);
+    }
+    assert!(
+        has_powered_center(&sim.houses, americans),
+        "the Center powers up"
+    );
+    order(
+        &mut sim,
+        "Americans",
+        Command::Attack {
+            attacker_id: robot,
+            target_id: tank,
+        },
+    );
+    let frames = chase(&mut sim, &rules, robot, tank);
+    let reach = range(&rules, "Robogun");
+    let Some(NavTargetRef::Cell { rx, ry }) = frames[0].nav_com else {
+        panic!("Approach sets a cell: {:?}", frames[0].nav_com);
+    };
+    assert_ne!((rx, ry), (24, 13));
+    assert!(cell_centre_distance((rx, ry), &sim, tank) <= reach);
+    let stop = frames.last().unwrap();
+    assert!(stop.near_cell_centre(), "stopped mid-cell at {:?}", stop.at);
+    assert!(stop.distance <= reach, "{stop:?}");
+}
+
+/// A computer's Rhino on Hunt approaches what its scan picks up the same way:
+/// to a cell in range, stopping on entering the first cell with the tank in
+/// range.
+#[test]
+fn a_hunting_rhino_approaches_its_quarry_and_stops_in_range() {
+    let Some(rules) = retail_rules() else {
+        return;
+    };
+    let mut sim = arena(&rules);
+    let rhino = spawn(&mut sim, &rules, "HTNK", "Russians", (4, 10));
+    let tank = spawn(&mut sim, &rules, "MTNK", "Americans", (24, 10));
+    start_mission(&mut sim, rhino, MissionType::Hunt);
+    let frames = chase(&mut sim, &rules, rhino, tank);
+    let reach = range(&rules, "120mm");
+    let Some(NavTargetRef::Cell { rx, ry }) = frames[0].nav_com else {
+        panic!("Approach sets a cell: {:?}", frames[0].nav_com);
+    };
+    assert_ne!((rx, ry), (24, 10));
+    assert!(cell_centre_distance((rx, ry), &sim, tank) <= reach);
+    let (stop, before) = frames.split_last().unwrap();
+    assert!(stop.at_cell_centre(), "stopped mid-cell at {:?}", stop.at);
+    assert!(stop.distance <= reach, "{stop:?}");
+    assert!(
+        before
+            .iter()
+            .any(|f| !f.at_cell_centre() && f.distance <= reach),
+        "the tank came in range between cell centres"
+    );
+    assert_eq!(
+        sim.substrate.entities.get(rhino).unwrap().mission.current(),
+        MissionId::from_known(MissionType::Hunt)
+    );
+}
+
+/// When the tank drives at the Rhino after Approach picked its cell, the
+/// Rhino lets its NavCom go on entering the first cell from which the tank is
+/// in range, short of that cell. It then comes to rest at most one cell on:
+/// a stop at a track chain point (`0x004B1CF5`) still drives the track it had
+/// chained into.
+#[test]
+fn a_rhino_stops_short_of_its_approach_cell_when_its_target_closes_in() {
+    let Some(rules) = retail_rules() else {
+        return;
+    };
+    let mut sim = arena(&rules);
+    let rhino = spawn(&mut sim, &rules, "HTNK", "Americans", (4, 10));
+    let tank = spawn(&mut sim, &rules, "MTNK", "Russians", (24, 10));
+    order(
+        &mut sim,
+        "Americans",
+        Command::Attack {
+            attacker_id: rhino,
+            target_id: tank,
+        },
+    );
+    // Synthetic setup uses the registered human sender without changing
+    // the Russian actor's AI flags or the order's frame-tail timing.
+    order(
+        &mut sim,
+        "Americans",
+        Command::Move {
+            entity_id: tank,
+            target_rx: 4,
+            target_ry: 13,
+        },
+    );
+    let frames = chase(&mut sim, &rules, rhino, tank);
+    let reach = range(&rules, "120mm");
+    let (stop, before) = frames.split_last().unwrap();
+    assert!(stop.at_cell_centre(), "stopped mid-cell at {:?}", stop.at);
+    assert!(stop.distance <= reach, "{stop:?}");
+    let (x, y) = stop.cell();
+    assert_ne!(
+        before.last().unwrap().nav_com,
+        Some(NavTargetRef::cell(x, y)),
+        "arrived at its approach cell instead"
+    );
+    assert!(
+        before
+            .iter()
+            .any(|f| !f.at_cell_centre() && f.distance <= reach),
+        "the tank came in range between cell centres"
+    );
+
+    let mut rest = stop.at;
+    for _ in 0..30 {
+        step(&mut sim, &rules);
+        rest = frame(&sim, rhino, tank).at;
+    }
+    let cell = ((rest.0 / 256) as u16, (rest.1 / 256) as u16);
+    assert!(
+        cell.0.abs_diff(x) <= 1 && cell.1.abs_diff(y) <= 1,
+        "came to rest at {cell:?}, stopped at {:?}",
+        (x, y)
+    );
+    let entity = sim.substrate.entities.get(rhino).unwrap();
+    assert!(entity.attack_target.target().is_some());
 }
 
 /// A Rhino on Area Guard with a Target out of range approaches it the same

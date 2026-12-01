@@ -2666,6 +2666,111 @@ mod tests {
     }
 
     #[test]
+    fn campaign_startup_retains_literal_rows_counter_and_identity() {
+        for difficulty in 0..=2 {
+            let mut sim = Simulation::from_descriptor(&ScenarioDescriptor::default());
+            let hash_before = sim.state_hash();
+            sim.session
+                .initialize_campaign_startup(
+                    difficulty,
+                    7,
+                    None,
+                    0,
+                    crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
+                    None,
+                )
+                .unwrap();
+            assert_eq!(
+                sim.projected_in_game_options_speed(),
+                Some(2),
+                "ordinary campaigns use Main_Tick's two-bucket speed"
+            );
+            assert_eq!(sim.session.campaign_mission_counter(), Some(7));
+            assert_eq!(
+                sim.session.campaign_house_difficulties(),
+                Some((
+                    HouseDifficulty::from_native(difficulty).unwrap(),
+                    HouseDifficulty::from_native(2 - difficulty).unwrap(),
+                ))
+            );
+            assert_ne!(sim.state_hash(), hash_before);
+            let current = sim.interner.intern("campaign current House");
+            sim.session.install_current_house(Some(current));
+            let hash = sim.state_hash();
+            let bytes = serde_json::to_vec(&sim.session).unwrap();
+            *sim.session = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(sim.session.campaign_mission_counter(), Some(7));
+            assert_eq!(sim.session.current_house(), Some(current));
+            assert_eq!(sim.state_hash(), hash);
+            assert_eq!(
+                sim.session.initialize_campaign_startup(
+                    difficulty,
+                    1,
+                    None,
+                    0,
+                    crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
+                    None,
+                ),
+                Err(CampaignScenarioStartupError::AlreadyInstalled)
+            );
+            sim.session.reset_campaign_mission_counter_on_shell_exit();
+            assert_eq!(sim.session.campaign_mission_counter(), Some(1));
+            assert_eq!(
+                sim.session.campaign_house_difficulties(),
+                Some((
+                    HouseDifficulty::from_native(difficulty).unwrap(),
+                    HouseDifficulty::from_native(2 - difficulty).unwrap(),
+                ))
+            );
+            assert_eq!(sim.session.current_house(), Some(current));
+        }
+    }
+
+    #[test]
+    fn campaign_startup_rejects_wrong_family_and_outside_ui_rows_without_mutation() {
+        let mut offline = Simulation::from_descriptor(&ScenarioDescriptor {
+            rule_policy: RulePolicy::stock_multiplayer(),
+            ..Default::default()
+        });
+        let hash = offline.state_hash();
+        assert_eq!(
+            offline.session.initialize_campaign_startup(
+                1,
+                1,
+                None,
+                0,
+                crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
+                None,
+            ),
+            Err(CampaignScenarioStartupError::NonCampaignMode)
+        );
+        assert_eq!(offline.state_hash(), hash);
+        assert_eq!(offline.session.campaign_mission_counter(), None);
+        offline
+            .session
+            .reset_campaign_mission_counter_on_shell_exit();
+        assert_eq!(offline.state_hash(), hash);
+
+        for difficulty in [-1, 3, i32::MAX] {
+            let mut sim = Simulation::from_descriptor(&ScenarioDescriptor::default());
+            let hash = sim.state_hash();
+            assert_eq!(
+                sim.session.initialize_campaign_startup(
+                    difficulty,
+                    1,
+                    None,
+                    0,
+                    crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
+                    None,
+                ),
+                Err(CampaignScenarioStartupError::InvalidDifficulty(difficulty))
+            );
+            assert_eq!(sim.state_hash(), hash);
+            assert_eq!(sim.session.campaign_mission_counter(), None);
+        }
+    }
+
+    #[test]
     fn gsi_04_20_lighting_config_runtime_selection_and_timer_are_hashed() {
         let baseline = Simulation::new().state_hash();
         let assert_differs = |mutate: fn(&mut ScenarioLightingState)| {

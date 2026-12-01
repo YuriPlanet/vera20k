@@ -875,6 +875,22 @@ pub(super) fn retail_frame(
         .expect("retail frame")
 }
 
+/// The 3-D lepton distance between two objects' coordinates.
+pub(super) fn retail_distance(
+    scenario: &crate::headless_scenario::HeadlessScenario,
+    a: u64,
+    b: u64,
+) -> i32 {
+    let entities = &scenario.sim().substrate.entities;
+    let [a, b] = [a, b].map(|id| {
+        let coord = crate::sim::movement::ground_pose::position_world_coord(
+            &entities.get(id).expect("object lives").position,
+        );
+        [coord.x, coord.y, coord.z]
+    });
+    crate::util::native_x87::distance_3d_leptons(a, b)
+}
+
 /// A retail Tesla Coil (`[TESLA]`, art `[NATSLA]`: `IsAnimDelayedFire=yes`,
 /// `DelayedFireDelay=28`)
 /// through the production frame. Each OK of its Mission_Attack arms the
@@ -951,6 +967,75 @@ fn retail_dustbowl_tesla_coil_charges_before_each_shot() {
     assert!(
         arms.iter().zip(&shots).all(|(arm, shot)| shot - arm == 27),
         "each shot 27 frames after its arming"
+    );
+}
+
+/// The ore-field spawn admission gates the Dustbowl fixtures stand on, at the
+/// exact cells issue #1114's trace pinned: (69,40) and (69,41) are
+/// Tiberium-land tiles (`Foot=90%`, `Track=70%` retail) carrying an ore
+/// overlay, while the open Rough ground east of the field at (76,40) carries
+/// none.
+///
+/// - A building's Unlimbo refuses the ore cell even with the live overlay
+///   table: `Is_Clear_To_Build @ 0x0047C620` (through `overlay_admits`)
+///   admits an overlay cell only to a wall tower on its own wall or a laser
+///   fence on ore. A defence standing on ore is refused natively too, which
+///   is why the fight arena keeps to overlay-free ground.
+/// - A Foot receiver's `+1AC` needs the live overlay table to resolve any
+///   overlay cell at all, so the registry-less convenience boundary refuses
+///   the ore cell (the documented boundary the bridge lifecycle evidence
+///   spawns its Engineer around); through the live table the ore is no wall
+///   or crate and the Tiberium land row admits infantry and vehicles.
+#[test]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+fn retail_dustbowl_ore_cell_spawn_admission_matches_native_gates() {
+    let mut scenario = retail_dustbowl_scenario();
+    let crate::sim::runtime::SimRuntime {
+        simulation: sim,
+        resources,
+    } = &mut scenario.runtime;
+    let rules = &resources.rules;
+    let ore = sim
+        .map
+        .overlay_grid
+        .as_ref()
+        .expect("retail load resolves overlays");
+    for (x, y) in [(69u16, 40u16), (69, 41)] {
+        assert!(
+            ore.cell(x, y).overlay_id.is_some(),
+            "({x},{y}) carries the ore overlay the trace pinned"
+        );
+    }
+    assert!(
+        ore.cell(76, 40).overlay_id.is_none(),
+        "the open ground east of the field carries no overlay"
+    );
+
+    // A defence refuses the ore cell through the live overlay table.
+    assert!(
+        sim.spawn_object_with_map_overlays("GAPILL", "Americans", 69, 40, 0, rules)
+            .is_none(),
+        "Is_Clear_To_Build refuses a building on an ore overlay"
+    );
+
+    // Through the live table the ore cell admits infantry and vehicles, and
+    // the infantryman stands on his requested cell.
+    let engineer = sim
+        .spawn_object_with_map_overlays("E2", "Americans", 69, 40, 0, rules)
+        .expect("ore admits infantry through the live overlay table");
+    let placed = sim.substrate.entities.get(engineer).unwrap();
+    assert_eq!((placed.position.rx(), placed.position.ry()), (69, 40));
+    assert!(
+        sim.spawn_object_with_map_overlays("SMCV", "Russians", 69, 41, 0, rules)
+            .is_some(),
+        "ore admits vehicles through the live overlay table"
+    );
+
+    // On the overlay-free ground both classes stand.
+    assert!(
+        sim.spawn_object_with_map_overlays("GAPILL", "Americans", 76, 40, 0, rules)
+            .is_some(),
+        "overlay-free Rough ground admits a building"
     );
 }
 

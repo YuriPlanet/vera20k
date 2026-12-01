@@ -84,6 +84,26 @@ fn controlled_country_shell() -> SkirmishShellState {
 }
 
 #[test]
+fn country_catalog_uses_registered_identity_and_shared_native_eligibility() {
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Hidden\n1=Allocated\n2=Passive\n3=NoCaption\n[Hidden]\nMultiplay=no\nUIName=NAME:Hidden\n[Allocated]\nMultiplay=yes\nUIName=NAME:Allocated\n[Passive]\nMultiplay=yes\nMultiplayPassive=yes\nUIName=NAME:Passive\n[NoCaption]\nMultiplay=yes\n"
+    )).unwrap();
+    let expected = vec![
+        SkirmishComboItem::Country(SkirmishCountryChoice::Random),
+        SkirmishComboItem::Country(SkirmishCountryChoice::Country(
+            LaunchCountry::from_country_index(1),
+        )),
+        SkirmishComboItem::Country(SkirmishCountryChoice::Country(
+            LaunchCountry::from_country_index(2),
+        )),
+    ];
+    assert_eq!(country_choices(&rules), expected);
+    let mut shell = SkirmishShellState::default();
+    shell.refresh_country_catalog(&rules);
+    assert_eq!(combo_items(&shell, &[], SkirmishComboId::Side(0)), expected);
+}
+
+#[test]
 fn choose_map_modal_cancel_restores_saved_selection_accept_uses_highlight() {
     let modes = stock_skirmish_modes();
     let records = vec![

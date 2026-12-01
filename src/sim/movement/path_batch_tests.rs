@@ -347,6 +347,57 @@ fn a_drive_retry_recursion_answer_resumes_with_the_retry_spent() {
     );
 }
 
+/// The request that takes the answer to Drive's second-stage code-4/5
+/// re-entry, Process_Movement(1, 1) once it cleared the path
+/// (0x4B41B3..0x4B41F7), resumes with argument 3 set, so the new route's
+/// first track runs straight (0x4B3F7D..0x4B3F93) instead of turning into the
+/// same refusal. A HUT leaves the armed tank one two-step route, east and
+/// then south-east into an enemy, which refuses it with code 5
+/// (0x0073FB71..0x0073FB90 refuses only an unarmed Unit).
+#[test]
+fn a_drive_reentry_answer_runs_the_new_route_straight() {
+    use super::super::track_fresh::ProcessMovementArgs;
+    use super::super::track_process::TrackFamily;
+    const SOUTH_EAST_STEP: u8 = 3;
+    let rules = rules();
+    let (mut sim, _) = arena(&rules);
+    spawn(&mut sim, &rules, "HUT", (11, 11));
+    sim.spawn_object_at_height("STUCK", "Russians", 12, 11, 0, 0, &rules)
+        .expect("spawns");
+    let tank = spawn(&mut sim, &rules, "GUNTANK", (10, 10));
+    send(&mut sim, &rules, tank, (12, 11));
+    rolling(&mut sim, tank, EAST);
+    batch_path_searches(&mut sim.path_batch);
+    let process = |sim: &mut Simulation| {
+        sim.run_track_process_movement(
+            tank,
+            TrackFamily::Drive,
+            ProcessMovementArgs::OUTER,
+            &rules,
+            &mut FrameEffects::default(),
+        )
+        .expect("Process_Movement runs");
+    };
+    process(&mut sim);
+    sim.answer_batched_work(&rules, None);
+    process(&mut sim);
+    assert_eq!(
+        sim.path_batch.as_ref().unwrap().pending,
+        [(tank, WaitingRequest::StraightReentry { allow_retry: true })],
+        "the second cell refused the turn and the re-entry waits"
+    );
+
+    sim.answer_batched_work(&rules, None);
+    process(&mut sim);
+    let foot = sim.substrate.entities.get(tank).unwrap();
+    assert_eq!(
+        foot.navigation.path_replay().remaining_directions(),
+        [SOUTH_EAST_STEP],
+        "the straight track takes one word"
+    );
+    assert!(sim.path_batch.as_ref().unwrap().pending.is_empty());
+}
+
 /// Over the cap a pass takes the registrations from the next turn on,
 /// wrapping round to the lowest ids, and moves the turn to the first one it
 /// leaves out; under it a pass takes them all and keeps the turn.

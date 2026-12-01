@@ -1841,6 +1841,120 @@ mod tests {
         }
     }
 
+    /// PlanMgr638120 emits the add cue only after node admission; dispatch
+    /// preserves that event and plays it solely for its local owning house.
+    #[test]
+    fn planning_add_sound_uses_retail_rule_and_local_admitted_event() {
+        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+            return;
+        };
+        let mut rules = retail.rules;
+        let expected = rules
+            .general
+            .add_planning_mode_command_sound
+            .clone()
+            .expect("retail planning add sound");
+        let mut sim = Simulation::new();
+        let local = sim.intern("Local");
+        let remote = sim.intern("Remote");
+        let events = [
+            SimSoundEvent::PlanningNodeAdded { owner: remote },
+            SimSoundEvent::PlanningNodeAdded { owner: local },
+        ];
+        let mut output = SoundEventQueue::new();
+        dispatch_sim_sound_events(
+            events.clone(),
+            sim.client_world(),
+            &rules,
+            Some("LOCAL"),
+            &mut |_| panic!("planning add is not a radar event"),
+            &mut output,
+            None,
+        );
+        assert!(matches!(output.drain().as_slice(),
+            [GameSoundEvent::UiSound { sound_id }] if sound_id.name_in(&rules) == expected));
+        dispatch_sim_sound_events(
+            events.clone(),
+            sim.client_world(),
+            &rules,
+            None,
+            &mut |_| panic!("planning add is not a radar event"),
+            &mut output,
+            None,
+        );
+        assert!(output.drain().is_empty());
+        rules.general.add_planning_mode_command_sound = None;
+        dispatch_sim_sound_events(
+            events,
+            sim.client_world(),
+            &rules,
+            Some("Local"),
+            &mut |_| panic!("planning add is not a radar event"),
+            &mut output,
+            None,
+        );
+        assert!(output.drain().is_empty());
+    }
+
+    /// `tools/spy_infiltration_oracle.json`: the radar event and the EVA
+    /// lines `BuildingClass::Infiltrate` (`0x004571E0`) asks for on the local
+    /// player's machine, through the dispatcher and its radar admission.
+    #[test]
+    fn infiltration_announcements_match_the_original() {
+        use crate::sim::spy_infiltration::spy_infiltration_tests::{HOUSES, replay, rows};
+        for row in rows() {
+            let name = row["name"].as_str().unwrap();
+            let local = HOUSES
+                .iter()
+                .find(|(role, _)| row["local"] == *role)
+                .unwrap()
+                .1;
+            let mut replayed = replay(&row);
+            // The local player's machine: PlayerPtr is the local house.
+            let local_id = replayed.sim.intern(local);
+            replayed
+                .sim
+                .session_mut_for_test()
+                .set_current_house_for_test(Some(local_id));
+            let events = replayed.sim.take_sound_events_for_test();
+            let mut asked = Vec::new();
+            let mut output = SoundEventQueue::new();
+            dispatch_sim_sound_events(
+                events,
+                replayed.sim.client_world(),
+                &replayed.rules,
+                Some(local),
+                &mut |request| {
+                    asked.push(serde_json::json!([
+                        request.event_type as i32,
+                        [request.rx, request.ry]
+                    ]));
+                    row["radar_accepted"].as_bool().unwrap()
+                },
+                &mut output,
+                None,
+            );
+            let expected = row["expected"]["events"].as_array().unwrap();
+            let of_kind = |kind: &str| -> Vec<serde_json::Value> {
+                expected
+                    .iter()
+                    .filter(|event| event[0] == kind)
+                    .map(|event| match kind {
+                        "radar_event" => serde_json::json!([event[1], event[2]]),
+                        _ => event[1].clone(),
+                    })
+                    .collect()
+            };
+            assert_eq!(asked, of_kind("radar_event"), "{name}: the radar event");
+            let spoken: Vec<serde_json::Value> = output
+                .drain()
+                .iter()
+                .map(|event| serde_json::json!(event.sound_id(Some(replayed.rules.sound_names()))))
+                .collect();
+            assert_eq!(spoken, of_kind("eva"), "{name}: the EVA lines");
+        }
+    }
+
     #[test]
     fn dispatcher_preserves_resolved_feedback_before_the_building_cue() {
         let rules = dispatch_rules();
@@ -2126,6 +2240,48 @@ mod tests {
             hud_messages(&events, sim.interner(), Some("Local")),
             [HudMessage::PlayerChangedSpeed(other)]
         );
+    }
+
+    /// MPlayer_Defeated posts its line in both branches (`0x004FC271`,
+    /// `0x004FC34F`) and plays `EVA_YouHaveLost` for the local House
+    /// (`0x004FC2EA`), `EVA_PlayerDefeated` for any other (`0x004FC3BC`).
+    /// A same-frame Flag_To_Lose line is the duplicate VoxQueue drops
+    /// (`audio::vox` `duplicate_rule_matches_entry_and_type`).
+    #[test]
+    fn a_defeat_names_the_house_and_tells_the_local_player_they_lost() {
+        let mut sim = Simulation::new();
+        let local = sim.intern("Local");
+        let other = sim.intern("Other");
+        let events = [
+            SimSoundEvent::PlayerDefeated { house: other },
+            SimSoundEvent::PlayerDefeated { house: local },
+        ];
+        assert_eq!(
+            hud_messages(&events, sim.interner(), Some("Local")),
+            [
+                HudMessage::PlayerDefeated(other),
+                HudMessage::PlayerDefeated(local)
+            ]
+        );
+        let mut output = SoundEventQueue::new();
+        dispatch_sim_sound_events(
+            events,
+            sim.client_world(),
+            &dispatch_rules(),
+            Some("Local"),
+            &mut |_| panic!("a defeat is not a radar event"),
+            &mut output,
+            None,
+        );
+        let evas: Vec<String> = output
+            .drain()
+            .into_iter()
+            .filter_map(|event| match event {
+                GameSoundEvent::Eva { event, .. } => Some(event),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(evas, ["EVA_PlayerDefeated", "EVA_YouHaveLost"]);
     }
 
     #[test]

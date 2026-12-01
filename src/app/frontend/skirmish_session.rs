@@ -2425,6 +2425,101 @@ mod tests {
     }
 
     #[test]
+    fn lan_setup_uses_separate_profile_native_ai_codes_and_resets_start_team() {
+        use crate::app::match_runtime::session::NetworkVacancy;
+        use crate::map::skirmish_scenarios::{SkirmishScenarioRecord, SkirmishScenarioSource};
+        let mut owner = runtime(
+            MultiplayerSetupSnapshot::from_global_defaults(defaults(), SetupProfile::Skirmish),
+            1,
+        );
+        owner.lan_snapshot = read_setup_snapshot(
+            b"[LAN]\nSlot01=4,-2,1\nSlot02=3,8,7\nSlot03=7,-2,-2\n",
+            defaults(),
+            SetupProfile::Lan,
+        )
+        .unwrap();
+        let catalog = crate::app::scenario_catalog::ScenarioCatalog::from_records(vec![
+            SkirmishScenarioRecord::concrete_from_ini(
+                0,
+                SkirmishScenarioSource::Synthetic,
+                "test.mmx",
+                &IniFile::from_str("[Basic]\nGameMode=standard\n"),
+            ),
+        ]);
+        let modes = [mode()];
+        let (launch, vacancies) = owner
+            .new_network_setup(
+                SetupProfile::Lan,
+                false,
+                &catalog,
+                &modes,
+                crate::skirmish_launch::SkirmishLaunchOptions::default(),
+                crate::ui::skirmish_shell::SkirmishTrackbarBounds::default(),
+                false,
+                Default::default(),
+            )
+            .unwrap();
+        assert_eq!(launch.opponents.len(), 1);
+        assert_eq!(launch.opponents[0].raw_slot_index, 1);
+        assert_eq!(
+            launch.opponents[0].difficulty,
+            crate::skirmish_launch::AiDifficulty::Easy
+        );
+        assert!(launch.opponents[0].country_random);
+        assert_eq!(
+            launch.opponents[0].start_position,
+            crate::skirmish_launch::LaunchStartPosition::Auto
+        );
+        assert_eq!(vacancies[2], NetworkVacancy::Closed);
+        assert_eq!(vacancies[3], NetworkVacancy::Open);
+        let offline_before = owner.snapshot.clone();
+        let wol_before = owner.wol_snapshot.clone();
+        owner.remember_network_setup(
+            SetupProfile::Lan,
+            &launch,
+            std::array::from_fn(|row| Some(vacancies[row])),
+            std::array::from_fn(|_| None),
+            &catalog,
+        );
+        assert_eq!(owner.lan_snapshot.slots[0].row_type, 4);
+        assert_eq!(owner.snapshot, offline_before);
+        // C2/C9 keep their own Session+284 WonlinePref profile.
+        assert_eq!(owner.wol_snapshot, wol_before);
+        let (wol, wol_vacancies) = owner
+            .new_network_setup(
+                SetupProfile::Wol,
+                false,
+                &catalog,
+                &modes,
+                crate::skirmish_launch::SkirmishLaunchOptions::default(),
+                crate::ui::skirmish_shell::SkirmishTrackbarBounds::default(),
+                false,
+                Default::default(),
+            )
+            .unwrap();
+        assert!(wol.opponents.is_empty());
+        assert_eq!(
+            wol_vacancies,
+            [NetworkVacancy::Open; crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT]
+        );
+        owner.set_lan_observer(true);
+        let (observer, _) = owner
+            .new_network_setup(
+                SetupProfile::Lan,
+                false,
+                &catalog,
+                &modes,
+                crate::skirmish_launch::SkirmishLaunchOptions::default(),
+                crate::ui::skirmish_shell::SkirmishTrackbarBounds::default(),
+                true,
+                Default::default(),
+            )
+            .unwrap();
+        assert!(observer.local_player().is_observer());
+        assert!(observer.opponents.is_empty());
+    }
+
+    #[test]
     fn authenticated_online_name_survives_setup_save_reload_and_rematch() {
         use crate::map::skirmish_scenarios::{SkirmishScenarioRecord, SkirmishScenarioSource};
         let mut owner = runtime(
@@ -2550,6 +2645,37 @@ mod tests {
     }
 
     #[test]
+    fn scroll_text_keys_default_on_and_keep_the_held_value() {
+        use crate::sim::scenario_session::ScenarioGameMode;
+        let mut preferences = LocalMultiplayerPreferences::default();
+        read_local_preference_fields(&IniFile::from_str("[MultiPlayer]\n"), &mut preferences);
+        assert!(preferences.toggles.lan_scroll_text && preferences.toggles.wol_scroll_text);
+        read_local_preference_fields(
+            &IniFile::from_str("[MultiPlayer]\nLANScrollText=no\nWOLScrollText=junk\n"),
+            &mut preferences,
+        );
+        assert!(!preferences.toggles.lan_scroll_text);
+        assert!(
+            preferences.toggles.wol_scroll_text,
+            "an unparsed value keeps the held one"
+        );
+        let runtime = MultiplayerShellRuntime {
+            local_preferences: preferences,
+            ..MultiplayerShellRuntime::initialize(
+                7,
+                &mut empty_process_assets(),
+                None,
+                None,
+                None,
+                defaults(),
+            )
+        };
+        assert!(!runtime.scroll_text(ScenarioGameMode::Lan));
+        assert!(runtime.scroll_text(ScenarioGameMode::Wol));
+        assert!(runtime.scroll_text(ScenarioGameMode::Skirmish));
+    }
+
+    #[test]
     fn taunts_keys_read_wol_first_and_the_game_end_write_saves_all_four() {
         use crate::sim::scenario_session::ScenarioGameMode;
         let mut preferences = LocalMultiplayerPreferences::default();
@@ -2597,6 +2723,110 @@ WOLTaunts=junk
             ["WOLTaunts", "LANTaunts", "WOLScrollText", "LANScrollText"]
                 .map(|key| section.get_for_test(key).unwrap_or_default()),
             ["no", "no", "yes", "yes"]
+        );
+    }
+
+    #[test]
+    fn repeated_settings_reads_use_retained_ini_and_canonical_country_allocation() {
+        use crate::map::source::test_support::TestDirectory;
+        let directory = TestDirectory::new("multiplayer-retained-country");
+        directory.write(
+            "rulesmd.ini",
+            b"[Countries]\n0=Americans\n[Americans]\nSide=Allied\n[Sides]\nAllied=Americans\n",
+        );
+        directory.write("artmd.ini", b"[Fixture]\n");
+        directory.write(
+            profile_file::FILENAME,
+            b"[MultiPlayer]\nSide=ABCDEFGHIJKLMNOPQRSTUVWXY\nColor=99\n",
+        );
+        let assets = AssetManager::from_loose_root_for_test(directory.path());
+        let mut process = crate::app::process_assets::ProcessAssets::new(
+            crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
+            false,
+        );
+        let (rules, _) = process.initialize_sources_if_needed(&assets).unwrap();
+        let mut runtime = MultiplayerShellRuntime::initialize(
+            7,
+            &mut process,
+            Some(directory.path()),
+            Some(&assets),
+            rules.as_ref(),
+            defaults(),
+        );
+        // Construction already ran the complete `ReadMultiPlayer6980C0` read, so
+        // this unresolvable token is allocated once before the first visit.
+        assert_eq!(
+            runtime.local_preferences.side, 1,
+            "initialize resolves Side through the same reader"
+        );
+        runtime.read_multiplayer_settings(&mut process);
+        assert_eq!(runtime.local_preferences.side, 2);
+        assert_eq!(runtime.local_participant().slot.country.raw_index(), 2);
+        runtime.read_multiplayer_settings(&mut process);
+        assert_eq!(
+            runtime.local_preferences.side, 3,
+            "475540 rereads the original long token; constructor IDs truncate at24bytes"
+        );
+        directory.write(
+            profile_file::FILENAME,
+            b"[MultiPlayer]\nSide=Americans\nColor=0\n",
+        );
+        runtime.read_multiplayer_settings(&mut process);
+        assert_eq!(runtime.local_preferences.side, 4);
+        assert_eq!(runtime.local_preferences.color_index, 99);
+        // Simulate a persistence failure after WriteINI changed process8870C0.
+        runtime.ini_path = Some(directory.path().to_owned());
+        runtime.persist_local_preferences();
+        let retained = IniFile::from_bytes(&runtime.settings_ini).unwrap();
+        assert_eq!(
+            retained
+                .section_or_empty("MultiPlayer")
+                .read_name("Side", 128),
+            Some("ABCDEFGHIJKLMNOPQRSTUVWX")
+        );
+        assert_eq!(
+            retained
+                .section_or_empty("MultiPlayer")
+                .read_int("Color", 0),
+            99
+        );
+        runtime.read_multiplayer_settings(&mut process);
+        assert_eq!(
+            runtime.local_preferences.side, 1,
+            "serialized canonical ID resolves the first allocated match"
+        );
+    }
+
+    #[test]
+    fn persistent_raw_side_and_color_are_not_rewritten_by_typed_projection() {
+        let preferences = read_local_multiplayer_preferences(
+            b"[MultiPlayer]\nSide=<random>\nSideEx=-1\nColor=-19\nColorEx=42\n",
+        );
+        assert_eq!(preferences.side, -2);
+        assert_eq!(preferences.color_index, -19);
+        let bytes = preferences.update_ini_bytes(b"", "<random>");
+        let ini = IniFile::from_bytes(&bytes).unwrap();
+        let section = ini.section_or_empty("MultiPlayer");
+        assert_eq!(section.read_int("Color", 0), -19);
+        assert_eq!(section.read_int("ColorEx", 0), 42);
+        let mut runtime = runtime(
+            MultiplayerSetupSnapshot::from_global_defaults(defaults(), SetupProfile::Skirmish),
+            7,
+        );
+        runtime.local_preferences = preferences;
+        let mut observer = runtime.local_participant();
+        assert_eq!(runtime.local_preferences.color_index, -19);
+        observer.set_observer(true);
+        runtime.update_local_preferences(&observer, 1);
+        assert_eq!(runtime.local_preferences.side, -3);
+        assert_eq!(runtime.local_preferences.side_ex, -1);
+        let bytes = runtime.local_preferences.update_ini_bytes(b"", "<random>");
+        assert_eq!(
+            IniFile::from_bytes(&bytes)
+                .unwrap()
+                .section_or_empty("MultiPlayer")
+                .read_name("Side", 128),
+            Some("<random>")
         );
     }
 

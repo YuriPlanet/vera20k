@@ -836,6 +836,75 @@ mod tests {
     }
 
     #[test]
+    fn game_rows_show_counts_grey_full_games_and_list_them_last() {
+        let channels = vec![
+            // 3 humans + 1 AI of 4: full.
+            game("Full's_game", 3, 4, "25,0,1,0,0,a.map"),
+            // Observer slot open: capacity 7 - 1.
+            game("Open's_game", 2, 7, "25,0,0,0,1,b.map"),
+        ];
+        let rows = game_rows(&channels, 0, false, false);
+        assert_eq!(
+            rows.iter().map(|row| row.text.as_str()).collect::<Vec<_>>(),
+            ["Open's_game 2/6", "Full's_game 4/4"]
+        );
+        assert_eq!(
+            rows.iter().map(|row| row.greyed).collect::<Vec<_>>(),
+            [false, true]
+        );
+        assert_eq!(rows[0].limit_icon, Some("wolob.pcx"));
+        assert_eq!(rows[1].limit_icon, None);
+        // With the observer preference only a free observer slot counts.
+        let rows = game_rows(&channels, 0, true, false);
+        assert_eq!(rows[0].name, "Open's_game");
+        assert!(!rows[0].greyed && rows[1].greyed);
+    }
+
+    #[test]
+    fn game_icons_follow_flags_and_ranked_games_are_hidden() {
+        let mut clan = game("c", 1, 4, "25,0,0,0,0,x");
+        clan.game_flags = GAME_CLAN | GAME_LIMIT_800;
+        clan.flags = CHANNEL_KEYED;
+        let mut tournament = game("t", 1, 4, "25,0,0,0,1,x");
+        tournament.tournament = 1;
+        tournament.game_flags = GAME_LIMIT_640;
+        let mut ranked = game("r", 1, 4, "25,0,0,0,0,x");
+        ranked.game_flags = 0x800;
+        let rows = game_rows(&[clan, tournament, ranked], 0, false, false);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].kind, GameTypeIcon::Clan);
+        assert!(rows[0].keyed);
+        assert_eq!(rows[0].limit_icon, Some("wolreslk.pcx"));
+        assert_eq!(rows[1].kind, GameTypeIcon::Tournament);
+        assert_eq!(rows[1].limit_icon, Some("wolrslkob.pcx"));
+    }
+
+    #[test]
+    fn sort_modes_order_by_server_reverse_ping_and_filter_passes() {
+        let mut channels: Vec<WolChannel> = ["a", "b", "c", "d"]
+            .iter()
+            .map(|name| game(name, 1, 4, "25,0,0,0,0,x"))
+            .collect();
+        for (channel, ping) in channels.iter_mut().zip([90, -1, 30, 60]) {
+            channel.ping = ping;
+        }
+        channels[3].flags = CHANNEL_KEYED;
+        let names = |sort| -> Vec<String> {
+            game_rows(&channels, sort, false, false)
+                .into_iter()
+                .map(|row| row.name)
+                .collect()
+        };
+        assert_eq!(names(0), ["a", "b", "c", "d"]);
+        assert_eq!(names(1), ["d", "c", "b", "a"]);
+        assert_eq!(names(0xE), ["c", "d", "a", "b"]);
+        assert_eq!(names(0xF), ["a", "d", "c", "b"]);
+        // Password first (2), then last (3); each pass keeps the ping order.
+        assert_eq!(names(2), ["d", "c", "a", "b"]);
+        assert_eq!(names(3), ["c", "a", "b", "d"]);
+    }
+
+    #[test]
     fn sort_buttons_toggle_the_native_mode_sequences() {
         use super::super::*;
         assert_eq!(toggle_game_sort(SORT_ALPHA, 0), Some(1));
@@ -903,6 +972,38 @@ mod tests {
     }
 
     #[test]
+    fn admission_checks_rank_clan_version_then_capacity() {
+        let context = AdmissionContext {
+            quick_match: false,
+            clan_id: 0,
+            local_hash: None,
+            vera_rooms: false,
+        };
+        let open = game("g", 2, 4, "25,0,0,0,1,x");
+        assert_eq!(admit(&open, false, context), Ok(()));
+        assert_eq!(admit(&open, true, context), Ok(()));
+        let mut ranked = open.clone();
+        ranked.game_flags = 0x1000;
+        assert_eq!(admit(&ranked, false, context), Err(None));
+        let mut clan = open.clone();
+        clan.game_flags = GAME_CLAN;
+        clan.ex_info = "24".into();
+        assert_eq!(admit(&clan, false, context), Err(Some("TXT_NO_CLAN")));
+        let old = game("g", 1, 4, "24,0,0,0,0,x");
+        assert_eq!(admit(&old, false, context), Err(Some("TXT_MISMATCH")));
+        let hashed = AdmissionContext {
+            local_hash: Some(5),
+            ..context
+        };
+        assert_eq!(admit(&open, false, hashed), Err(Some("TXT_MISMATCH")));
+        // 3 humans of 4 with the observer slot counted: full.
+        let full = game("g", 3, 4, "25,0,0,0,1,x");
+        assert_eq!(admit(&full, false, context), Err(Some("WOL:GameFull")));
+        let taken = game("g", 2, 4, "25,0,0,1,0,x");
+        assert_eq!(admit(&taken, true, context), Err(Some("TXT_OBSERVER_FULL")));
+    }
+
+    #[test]
     fn resolution_limits_and_password_gate() {
         let mut channel = game("g", 1, 4, "");
         assert_eq!(channel.screen_limit(), 1024);
@@ -917,6 +1018,49 @@ mod tests {
         for bad in ["a b", "a,b", "a;b"] {
             assert!(!password_accepted(&units(bad)), "{bad}");
         }
+    }
+
+    #[test]
+    fn member_inserts_keep_operators_first_and_follow_the_sort_mode() {
+        let names = |members: &[WolMember]| -> Vec<String> {
+            members.iter().map(|m| m.name.clone()).collect()
+        };
+        let incoming = [
+            member("bob", 0, "XX"),
+            member("Zed", 1, ""),
+            member("alice", 0, ""),
+            member("Carl", 0, "AA"),
+            member("abe", 1, ""),
+            member("dora", 0, "XX"),
+        ];
+        let mut members = Vec::new();
+        for m in incoming.iter().cloned() {
+            insert_member(&mut members, m, 0, &|_| -1);
+        }
+        assert_eq!(
+            names(&members),
+            ["abe", "Zed", "alice", "bob", "Carl", "dora"]
+        );
+        resort_members(&mut members, 1, &|_| -1);
+        assert_eq!(
+            names(&members),
+            ["Zed", "abe", "dora", "Carl", "bob", "alice"]
+        );
+        resort_members(&mut members, 3, &|_| -1);
+        assert_eq!(
+            names(&members),
+            ["abe", "Zed", "alice", "bob", "Carl", "dora"]
+        );
+        resort_members(&mut members, 4, &|_| -1);
+        assert_eq!(
+            names(&members),
+            ["abe", "Zed", "Carl", "bob", "dora", "alice"]
+        );
+        resort_members(&mut members, 5, &|_| -1);
+        assert_eq!(
+            names(&members),
+            ["abe", "Zed", "bob", "dora", "Carl", "alice"]
+        );
     }
 
     #[test]

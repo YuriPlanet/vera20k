@@ -326,6 +326,38 @@ fn nominal_type_reader_matches_executed_physical_history() {
     }
 }
 
+#[test]
+#[ignore = "slow; CI runs it"]
+fn object_alpha_image_uses_retail_values_and_retains_current_per_rules_pass() {
+    use crate::rules::ruleset::RuleSet;
+
+    let Some((retail_rules, fixed_art)) = crate::rules::retail_ini_fixture::retail_rules_and_art()
+    else {
+        return;
+    };
+    let mut layers = RulesLayerStack::new(retail_rules);
+    let read = |layers: &RulesLayerStack| {
+        let processed = layers.process_with_fixed_art(&fixed_art).unwrap();
+        let rules = RuleSet::from_processed_rules(&processed).unwrap();
+        (
+            rules.object("TSTLAMP").unwrap().alpha_image.clone(),
+            rules.object("GALITE").unwrap().alpha_image.clone(),
+        )
+    };
+
+    assert_eq!(read(&layers), ("ALPHATST".into(), "NONE".into()));
+    layers.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str("[TSTLAMP]\nAlphaImage=LIGHTPOST\n[GALITE]\nAlphaImage=LIGHTNONE\n"),
+    );
+    assert_eq!(read(&layers), ("LIGHTPOST".into(), "LIGHTNONE".into()));
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[TSTLAMP]\nStrength=601\n[GALITE]\nAlphaImage=\n"),
+    );
+    assert_eq!(read(&layers), ("LIGHTPOST".into(), "LIGHTNONE".into()));
+}
+
 ///71592A reads exact-case ART ShadowIndex with the current field as default,
 ///after each retained Rules Image read. Neither retail zero nor final-image
 ///defaults can replace the previous section's selected value.
@@ -418,6 +450,107 @@ fn repair_inputs_retain_native_layer_defaults_through_reset_and_save() {
     );
 }
 
+/// Rules+580 is a signed retained ReadInt/current-default, not stock300.
+#[test]
+fn maximum_cheer_rate_preserves_native_defaults_layers_and_rules_lifetime() {
+    use crate::rules::ruleset::{GeneralRules, RuleSet};
+    let publish =
+        |processed: &ProcessedRulesLayers| RuleSet::from_processed_rules(processed).unwrap();
+    assert_eq!(GeneralRules::default().maximum_cheer_rate(), 1);
+    let mut layers = RulesLayerStack::new(IniFile::from_str("[General]\n"));
+    assert_eq!(
+        publish(&layers.process().unwrap())
+            .general
+            .maximum_cheer_rate(),
+        1
+    );
+    for (kind, text, expected) in [
+        (
+            RulesLayerKind::LangRule,
+            "[General]\nMaximumCheerRate=300\n",
+            300,
+        ),
+        (
+            RulesLayerKind::GameMode,
+            "[General]\nMaximumCheerRate=-17tail\n",
+            -17,
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[General]\nMaximumCheerRate=\n",
+            -17,
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[General]\nMaximumcheerRate=99\n",
+            -17,
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[General]\nMaximumCheerRate=0\n",
+            0,
+        ),
+    ] {
+        layers.push(kind, IniFile::from_str(text));
+        assert_eq!(
+            publish(&layers.process().unwrap())
+                .general
+                .maximum_cheer_rate(),
+            expected,
+            "{text}"
+        );
+    }
+    let (_, trace) = layers
+        .process()
+        .unwrap()
+        .into_ini_and_native_type_construction_trace();
+    let state = trace.into_registry_state_discarding_events();
+    let mut retained: NativeRulesRegistryState =
+        save_codec::deserialize(&save_codec::serialize(&state).unwrap()).unwrap();
+    for reset in [false, true] {
+        if reset {
+            retained = retained.destructive_reset();
+        }
+        let next = RulesLayerStack::new(IniFile::from_str("[General]\nName=Next scene\n"))
+            .process_with_fixed_art_and_registry_state(&IniFile::empty(), retained)
+            .unwrap();
+        assert_eq!(publish(&next).general.maximum_cheer_rate(), 0);
+        let (_, trace) = next.into_ini_and_native_type_construction_trace();
+        retained = trace.into_registry_state_discarding_events();
+    }
+    let continued = |value: i32| {
+        let first = RulesLayerStack::new(IniFile::from_str(&format!(
+            "[General]\nPrismSupportModifier=0\nMaximumCheerRate={value}\n"
+        )))
+        .process()
+        .unwrap();
+        let (_, trace) = first.into_ini_and_native_type_construction_trace();
+        let next = RulesLayerStack::new(IniFile::from_str(
+            "[General]\nPrismSupportModifier=0\nName=Same current sources\n",
+        ))
+        .process_with_fixed_art_and_registry_state(
+            &IniFile::empty(),
+            trace.into_registry_state_discarding_events(),
+        )
+        .unwrap();
+        publish(&next)
+    };
+    let a = continued(1);
+    let b = continued(2);
+    assert_eq!(a.source_ini_hash(), b.source_ini_hash());
+    assert_ne!(a.simulation_config_hash(), b.simulation_config_hash());
+}
+
+#[test]
+fn retail_battle_cheer_rate_uses_the_production_layered_reader() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+    assert_eq!(retail.rules.general.maximum_cheer_rate(), 300);
+    assert_eq!(retail.rules.general.cheer_sound(), Some("Cheer"));
+}
+
 #[test]
 fn survivor_divisor_histories_change_simulation_config_hash_independently() {
     use crate::rules::ruleset::RuleSet;
@@ -472,6 +605,78 @@ fn survivor_divisor_histories_change_simulation_config_hash_independently() {
         }
     }
     assert!(omitted.is_empty(), "effective hash omits {omitted:?}");
+}
+
+/// Instruction-derived reader regression: Building460F87 keeps the current
+/// triple on missing/blank keys; only a reached Building body can read it.
+#[test]
+fn target_coord_offset_retains_only_reached_building_rules_passes() {
+    use crate::rules::ruleset::RuleSet;
+    let art = IniFile::from_str("[HUT]\nTargetCoordOffset=900,900,900\n");
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[BuildingTypes]\n0=HUT\n[HUT]\nTargetCoordOffset=9,12,15\n\
+         [VehicleTypes]\n0=TANK\n[TANK]\nTargetCoordOffset=100,100,100\n\
+         [LATE]\nTargetCoordOffset=800,800,800\n",
+    ));
+    let get = |processed: &ProcessedRulesLayers, name: &str| {
+        RuleSet::from_processed_rules(processed)
+            .unwrap()
+            .object(name)
+            .unwrap()
+            .target_coord_offset()
+    };
+    assert_eq!(
+        get(&layers.process_with_fixed_art(&art).unwrap(), "HUT"),
+        [9, 12, 15]
+    );
+    assert_eq!(
+        get(&layers.process_with_fixed_art(&art).unwrap(), "TANK"),
+        [0; 3]
+    );
+    for (kind, text, expected) in [
+        (
+            RulesLayerKind::LangRule,
+            "[HUT]\ntargetcoordoffset=1,1,1\n",
+            [9, 12, 15],
+        ),
+        (
+            RulesLayerKind::GameMode,
+            "[HUT]\nTargetCoordOffset=-7,20,4\n",
+            [-7, 20, 4],
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[BuildingTypes]\n0=LATE\n[HUT]\nTargetCoordOffset=\n",
+            [-7, 20, 4],
+        ),
+    ] {
+        layers.push(kind, IniFile::from_str(text));
+        assert_eq!(
+            get(&layers.process_with_fixed_art(&art).unwrap(), "HUT"),
+            expected
+        );
+    }
+    let processed = layers.process_with_fixed_art(&art).unwrap();
+    assert_eq!(
+        get(&processed, "LATE"),
+        [0; 3],
+        "not allocated at the earlier body"
+    );
+    let (_, trace) = processed.into_ini_and_native_type_construction_trace();
+    let state = trace.into_registry_state_discarding_events();
+    let restored = save_codec::deserialize(&save_codec::serialize(&state).unwrap()).unwrap();
+    let tail = RulesLayerStack::new(IniFile::from_str(
+        "[BuildingTypes]\n0=HUT\n[HUT]\nStrength=123\n",
+    ));
+    let retained = tail
+        .process_with_fixed_art_and_registry_state(&art, restored)
+        .unwrap();
+    assert_eq!(get(&retained, "HUT"), [-7, 20, 4]);
+
+    let reset = tail
+        .process_with_fixed_art_and_registry_state(&art, state.destructive_reset())
+        .unwrap();
+    assert_eq!(get(&reset, "HUT"), [0; 3]);
 }
 
 #[test]
@@ -547,6 +752,122 @@ fn smoke_wind_reader_retains_layer_history_and_registry_reset() {
         .process_with_fixed_art_and_registry_state(&IniFile::empty(), reset)
         .unwrap();
     assert_eq!(continued.wind_direction(), 17);
+}
+
+/// Rust regression for RulesClass666163/66616D defaults and
+/// ReadGeneral66F30E..66F350 current-value defaults. Exercise the production
+/// pass reader, its RuleSet publication and the process-resident registry
+/// handoff; these are instruction-derived expectations, not native goldens.
+#[test]
+fn falling_rate_limits_retain_layer_and_scene_reader_history() {
+    use crate::rules::ruleset::RuleSet;
+    let values = |processed: &ProcessedRulesLayers| {
+        let rules = RuleSet::from_processed_rules(processed).unwrap();
+        let published = (
+            rules.general.parachute_max_fall_rate,
+            rules.general.no_parachute_max_fall_rate,
+        );
+        assert_eq!(published, processed.fall_rate_controls());
+        published
+    };
+    let mut layers = RulesLayerStack::new(IniFile::empty());
+    assert_eq!(values(&layers.process().unwrap()), (-3, -100));
+    for (kind, text, expected) in [
+        (
+            RulesLayerKind::LangRule,
+            "[General]\nParachuteMaxFallRate=-7\nNoParachuteMaxFallRate=-123\n",
+            (-7, -123),
+        ),
+        (
+            RulesLayerKind::GameMode,
+            "[General]\nParachuteMaxFallRate=-2\n",
+            (-2, -123),
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[General]\nParachuteMaxFallRate=\nNoParachuteMaxFallRate=\n",
+            (-2, -123),
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[General]\nParachutemaxFallRate=99\nNoparachuteMaxFallRate=99\n",
+            (-2, -123),
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[General]\nNoParachuteMaxFallRate=invalid\n",
+            (-2, 0),
+        ),
+        (
+            RulesLayerKind::Scenario,
+            "[General]\nParachuteMaxFallRate=12tail\nNoParachuteMaxFallRate=-2147483648\n",
+            (12, i32::MIN),
+        ),
+    ] {
+        layers.push(kind, IniFile::from_str(text));
+        assert_eq!(values(&layers.process().unwrap()), expected, "{text}");
+    }
+    let processed = layers.process().unwrap();
+    let (_, receipt) = processed.into_ini_and_native_type_construction_trace();
+    let mut registry = receipt.into_registry_state_discarding_events();
+    for reset in [false, true] {
+        if reset {
+            registry = registry.destructive_reset();
+        }
+        let continued = RulesLayerStack::new(IniFile::from_str("[General]\nName=Next scene\n"))
+            .process_with_fixed_art_and_registry_state(&IniFile::empty(), registry)
+            .unwrap();
+        assert_eq!(values(&continued), (12, i32::MIN));
+        let fresh = RulesLayerStack::new(IniFile::from_str("[General]\nName=Next scene\n"))
+            .process_with_fixed_art(&IniFile::empty())
+            .unwrap();
+        let retained_rules = RuleSet::from_processed_rules(&continued).unwrap();
+        let fresh_rules = RuleSet::from_processed_rules(&fresh).unwrap();
+        assert_eq!(
+            retained_rules.source_ini_hash(),
+            fresh_rules.source_ini_hash()
+        );
+        assert_ne!(
+            retained_rules.simulation_config_hash(),
+            fresh_rules.simulation_config_hash(),
+            "identical current INIs must not hide retained fall-rate differences"
+        );
+        let (_, receipt) = continued.into_ini_and_native_type_construction_trace();
+        registry = receipt.into_registry_state_discarding_events();
+    }
+}
+
+/// Retail RulesMD followed by production mode/map readers, rather than text
+/// matching or manual constants in the simulation. The retail source authors
+/// the same -3/-100 values as RulesClass's constructor defaults.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn retail_falling_rate_limits_survive_mode_and_map_layers() {
+    use crate::rules::ruleset::RuleSet;
+    let Some((ini, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
+        return;
+    };
+    let mut layers = RulesLayerStack::new(ini);
+    let read = |layers: &RulesLayerStack| {
+        let processed = layers.process_with_fixed_art(&art).unwrap();
+        let rules = RuleSet::from_processed_rules(&processed).unwrap();
+        (
+            rules.general.parachute_max_fall_rate,
+            rules.general.no_parachute_max_fall_rate,
+        )
+    };
+    assert_eq!(read(&layers), (-3, -100));
+    layers.push(RulesLayerKind::LangRule, IniFile::empty());
+    layers.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str("[General]\nNoParachuteMaxFallRate=-61\n"),
+    );
+    assert_eq!(read(&layers), (-3, -61));
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[General]\nParachuteMaxFallRate=-5\n"),
+    );
+    assert_eq!(read(&layers), (-5, -61));
 }
 
 /// Rules ctor665EDE and retained ReadGeneral67181C..67183C, compared with
@@ -1041,6 +1362,27 @@ fn native_type_construction_trace_preserves_first_new_process_and_lazy_order() {
     );
 }
 
+/// Retail `[KTSTLEXP]` is an Animation and the elite Kirov bomb's warhead.
+/// The AnimType reads only ART, so its empty Rules body must not replace the
+/// warhead's keys in the projection.
+#[test]
+fn an_animation_keeps_the_rules_body_of_a_warhead_of_the_same_name() {
+    use crate::rules::ruleset::RuleSet;
+    let processed = RulesLayerStack::new(IniFile::from_str(
+        "[Warheads]\n0=BOOM\n[Animations]\n0=BOOM\n\
+         [BOOM]\nCellSpread=2\nWall=yes\nProneDamage=70%\n",
+    ))
+    .process()
+    .unwrap();
+    let body = processed.ini().section("BOOM").expect("Rules body");
+    assert_eq!(body.get_for_test("CellSpread"), Some("2"));
+    let rules = RuleSet::from_processed_rules(&processed).unwrap();
+    let warhead = rules.warhead("BOOM").unwrap();
+    assert_eq!(warhead.cell_spread_f64, 2.0);
+    assert!(warhead.wall);
+    assert_eq!(warhead.prone_damage_f64.to_bits(), 0x3fe6_6666_6666_6666);
+}
+
 /// Only a read the Ares way grows the weapon arrays past the eighteen (Ares
 /// loader 10040020), and a launch restores only Rules read the way its game
 /// reads (a test restores both): a saved stock registry holding extension
@@ -1258,6 +1600,40 @@ fn waypoint_cue_drop_zone_rules_keep_native_defaults_layers_and_saved_state() {
         Some("BEACON")
     );
     assert_eq!(retail.rules.general.drop_zone_radius, 1024);
+}
+
+#[test]
+fn warhead_cell_inset_uses_layered_float_reader_and_stock_battle_value() {
+    use crate::rules::ruleset::RuleSet;
+
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[Warheads]\n0=WH\n[WH]\nCellInset=1.25\n",
+    ));
+    let first = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+    assert_eq!(first.warhead("WH").unwrap().cell_inset_f32, 1.25);
+
+    layers.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str("[WH]\nCellInset=2.5\n"),
+    );
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[WH]\nCellSpread=4\n"),
+    );
+    let layered = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+    assert_eq!(layered.warhead("WH").unwrap().cell_inset_f32, 2.5);
+
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    assert_eq!(
+        retail
+            .rules
+            .warhead("RadEruptionWarhead")
+            .expect("stock Battle RadEruptionWarhead")
+            .cell_inset_f32,
+        3.0
+    );
 }
 
 /// Control-flow regression for71582B/717820 and the active repeated

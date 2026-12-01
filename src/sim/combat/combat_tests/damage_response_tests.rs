@@ -3,6 +3,7 @@
 //! Building hit latch for AI repair.
 
 use super::*;
+use crate::sim::world::greatest_threat_represented;
 
 fn gsi_04_05_attack_frame_rules() -> RuleSet {
     let ini = IniFile::from_str(
@@ -469,6 +470,397 @@ fn sourceless_infantry_hit_takes_the_refused_scatter_arm_and_the_fear_ladder() {
     }
 }
 
+/// Stock rules through the production receiver (#1327). Retail
+/// `PlayerScatter=no` and `[TANY] VeteranAbilities=...SCATTER`: a human's
+/// veteran Tanya hit without a source passes the refused arm's rank gate
+/// (`0x00702CA2..0x00702CFC`) and steps to a nearby cell; as a rookie, or
+/// with a NavCom, she stays. A computer's rookie GI passes by ownership
+/// alone (`0x00702C8A`). Each Scatter spends the null arm's Scenario draw.
+#[test]
+fn retail_damage_scatter_tail_admits_by_rank_ability_and_ownership() {
+    use crate::sim::components::NavTargetRef;
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules() else {
+        return;
+    };
+    assert!(!rules.general.player_scatter);
+    let run = |type_id: &str, human: bool, rank: u16, nav: bool| {
+        let mut sim = crate::sim::world::Simulation::with_seed(0x5CA7);
+        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+        let owner = sim.interner.intern("Americans");
+        sim.houses
+            .register(HouseState::new(owner, 0, None, human, 0, 10));
+        let id = sim
+            .spawn_object(type_id, "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let actor = sim.substrate.entities.get_mut(id).unwrap();
+        assert_eq!(
+            actor.mission.current(),
+            MissionId::from_known(MissionType::Guard)
+        );
+        actor.veterancy.set_rank_for_test(rank);
+        if nav {
+            actor
+                .navigation
+                .set_nav_com_for_test(Some(NavTargetRef::cell(14, 10)));
+        }
+        let rng = sim.scenario_rng.state();
+        let warhead = sim.interner.intern("SA");
+        crate::sim::combat::world_receiver::commit_entities(
+            &mut sim,
+            &mut crate::sim::combat::world_receiver::ReceiverRun::default(),
+            &[EntityDamageEvent::area(
+                id,
+                10,
+                0,
+                RAD_NO_ATTACKER,
+                None,
+                warhead,
+            )],
+            None,
+            &rules,
+            None,
+            &mut Vec::new(),
+        );
+        let actor = sim.substrate.entities.get(id).unwrap();
+        assert!(actor.health.current() < rules.object(type_id).unwrap().strength);
+        (sim.scenario_rng.state() != rng, actor.navigation.nav_com())
+    };
+    let (drew, nav) = run("TANY", true, 100, false);
+    assert!(drew && nav.is_some(), "veteran Tanya steps aside: {nav:?}");
+    assert_eq!(run("TANY", true, 0, false), (false, None), "rookie Tanya");
+    assert_eq!(
+        run("TANY", true, 100, true),
+        (false, Some(NavTargetRef::cell(14, 10))),
+        "a NavCom refuses"
+    );
+    let (drew, nav) = run("E1", false, 0, false);
+    assert!(
+        drew && nav.is_some(),
+        "a computer's GI steps aside: {nav:?}"
+    );
+}
+
+/// One 10-point `SA` hit on stock rules through the production receiver. The
+/// `actors` spawn on row 10 of a flat arena: the first is the victim and, when
+/// `sourced`, the second is the source. `setup` adjusts the world before the
+/// hit. Answers the world, the actors' ids and the Scenario RNG state just
+/// before the hit.
+fn retail_arena_hit(
+    rules: &RuleSet,
+    actors: &[(&str, &str, bool, u16)],
+    sourced: bool,
+    setup: impl FnOnce(&mut Simulation, &[u64]),
+) -> (Simulation, Vec<u64>, u64) {
+    let (sim, ids, rng, _) = retail_arena_hit_by(rules, actors, sourced, ("SA", 10), setup);
+    (sim, ids, rng)
+}
+
+/// [`retail_arena_hit`] with a hit of `damage` by `warhead`, also answering
+/// the hit's under-attack pings.
+fn retail_arena_hit_by(
+    rules: &RuleSet,
+    actors: &[(&str, &str, bool, u16)],
+    sourced: bool,
+    (warhead, damage): (&str, i32),
+    setup: impl FnOnce(&mut Simulation, &[u64]),
+) -> (Simulation, Vec<u64>, u64, Vec<UnderAttackEvent>) {
+    let mut sim = Simulation::with_seed(0x5CA7);
+    crate::sim::arena_fixture::flat_ground(&mut sim, rules);
+    let mut ids = Vec::new();
+    for &(type_id, house, human, rx) in actors {
+        let owner = sim.interner.intern(house);
+        sim.houses
+            .get_or_register_for_test(owner, || HouseState::new(owner, 0, None, human, 0, 10));
+        ids.push(sim.spawn_object(type_id, house, rx, 10, 0, rules).unwrap());
+    }
+    setup(&mut sim, &ids);
+    let (source, source_owner) = if sourced {
+        (
+            ids[1],
+            Some(sim.substrate.entities.get(ids[1]).unwrap().owner()),
+        )
+    } else {
+        (RAD_NO_ATTACKER, None)
+    };
+    let rng = sim.scenario_rng.state();
+    let warhead = sim.interner.intern(warhead);
+    let mut pings = Vec::new();
+    crate::sim::combat::world_receiver::commit_entities(
+        &mut sim,
+        &mut crate::sim::combat::world_receiver::ReceiverRun::default(),
+        &[EntityDamageEvent::area(
+            ids[0],
+            damage,
+            0,
+            source,
+            source_owner,
+            warhead,
+        )],
+        None,
+        rules,
+        None,
+        &mut pings,
+    );
+    (sim, ids, rng, pings)
+}
+
+/// A source the victim answers takes the scatter tail's accepted arm
+/// (`0x00702B47`). In reach, `Override_Mission` (`0x00702B41`) first gives a
+/// human's veteran Tanya her Target, which refuses the tail. Beyond weapon
+/// range and Sight (`0x00702A58..0x00702B2F`) she has none, and her rank's
+/// SCATTER admits the Scatter and its draw; a rookie's rank does not.
+#[test]
+fn retail_damage_scatter_tail_follows_the_retaliation_answer() {
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules() else {
+        return;
+    };
+    let run = |source_x: u16, rank: u16| {
+        let (sim, ids, rng) = retail_arena_hit(
+            &rules,
+            &[
+                ("TANY", "Americans", true, 10),
+                ("E2", "Russians", false, source_x),
+            ],
+            true,
+            |sim, ids| {
+                sim.substrate
+                    .entities
+                    .get_mut(ids[0])
+                    .unwrap()
+                    .veterancy
+                    .set_rank_for_test(rank)
+            },
+        );
+        let tanya = sim.substrate.entities.get(ids[0]).unwrap();
+        (
+            tanya
+                .attack_target
+                .target()
+                .is_some_and(|target| target == TargetKind::Entity(ids[1])),
+            tanya.navigation.nav_com().is_some(),
+            sim.scenario_rng.state() != rng,
+        )
+    };
+    let (target, nav, _) = run(12, 100);
+    assert!(target && !nav, "in reach she attacks: {target} {nav}");
+    assert_eq!(
+        run(30, 100),
+        (false, true, true),
+        "out of reach she steps aside"
+    );
+    assert_eq!(run(30, 0), (false, false, false), "a rookie stays");
+}
+
+/// A computer's Fraidycat civilian hit by a source scatters twice in one
+/// receiver: the Techno tail's `Scatter(null, 1, 0)` (`0x00702D0B`; an
+/// unarmed man refuses retaliation), then InfantryClass's
+/// `Scatter(source, 0, 0)` (`0x00518C56`), whose `Queue_Mission(Move)` and
+/// away-from-the-source destination replace the first. Each spends a Scenario
+/// draw. Without a source only the first runs.
+#[test]
+fn retail_fraidycat_hit_by_a_source_scatters_twice() {
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules() else {
+        return;
+    };
+    assert!(rules.object("CIV1").unwrap().fraidycat);
+    let run = |sourced: bool| {
+        let (sim, ids, rng) = retail_arena_hit(
+            &rules,
+            &[
+                ("CIV1", "Neutral", false, 10),
+                ("E2", "Russians", false, 14),
+            ],
+            sourced,
+            |_, _| {},
+        );
+        let civilian = sim.substrate.entities.get(ids[0]).unwrap();
+        (
+            civilian.navigation.nav_com(),
+            civilian.mission.queued().known(),
+            sim.scenario_rng.state(),
+            rng,
+        )
+    };
+    let (tail_nav, tail_queued, tail_rng, rng) = run(false);
+    assert!(tail_nav.is_some() && tail_rng != rng, "the tail scatters");
+    assert_eq!(tail_queued, None, "the found-cell arm queues nothing");
+    let (nav, queued, both_rng, _) = run(true);
+    assert!(nav.is_some());
+    assert_eq!(
+        queued,
+        Some(MissionType::Move),
+        "the source Scatter queues Move"
+    );
+    assert_ne!(both_rng, tail_rng, "a second draw");
+}
+
+/// What the Foot and Infantry receivers add after the Techno tail, on
+/// stock rules:
+/// - a computer's `Engineer=` man in Guard queues Hunt
+///   (`0x00518BF2..0x00518C3F`), with or without a source; a human's, or one
+///   in Sleep, does not;
+/// - a teamless Foot in `[Harmless]` (NoThreat, not Zombie) hit by a source
+///   takes `Enter_Idle_Mode(0, 1)` (`0x004D749F..0x004D74C7`): the tail's
+///   Scatter gave it a NavCom, so it queues Move. A team member, or a hit
+///   without a source, keeps Harmless.
+#[test]
+fn retail_infantry_postlude_hunts_and_idles() {
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules() else {
+        return;
+    };
+    assert!(rules.object("ENGINEER").unwrap().engineer);
+    let harmless = rules.mission_control.entry(MissionType::Harmless).unwrap();
+    assert!(harmless.no_threat && !harmless.zombie && !harmless.retaliate);
+    let queued = |type_id: &str, human: bool, mission: MissionType, sourced: bool, team: bool| {
+        let (sim, ids, _) = retail_arena_hit(
+            &rules,
+            &[
+                (type_id, "Neutral", human, 10),
+                ("E2", "Russians", false, 14),
+            ],
+            sourced,
+            |sim, ids| {
+                let victim = sim.substrate.entities.get_mut(ids[0]).unwrap();
+                set_mission(victim, mission, MissionId::NONE);
+                if team {
+                    let owner = victim.owner();
+                    let script = sim.interner.intern("Script");
+                    sim.team_script_vm
+                        .create_team(owner, script, vec![ids[0]], 0);
+                }
+            },
+        );
+        sim.substrate
+            .entities
+            .get(ids[0])
+            .unwrap()
+            .mission
+            .queued()
+            .known()
+    };
+    use MissionType::{Guard, Harmless, Hunt, Move, Sleep};
+    assert_eq!(queued("ENGINEER", false, Guard, false, false), Some(Hunt));
+    assert_eq!(queued("ENGINEER", false, Guard, true, false), Some(Hunt));
+    assert_eq!(queued("ENGINEER", true, Guard, false, false), None);
+    assert_eq!(queued("ENGINEER", false, Sleep, false, false), None);
+    assert_eq!(queued("E1", false, Harmless, true, false), Some(Move));
+    assert_eq!(queued("E1", false, Harmless, false, false), None);
+    assert_eq!(queued("E1", false, Harmless, true, true), None);
+}
+
+/// A Chaos Drone's gas (`PsychGasCreate`, `Psychedelic=yes`) returns result 1
+/// from TechnoClass's Psychedelic arm (`0x00701DBA`), and the Infantry
+/// receiver's tail follows (`0x00518BB2..`). With a source a Fraidycat
+/// scatters from it (`0x00518C56`; the unforced Scatter refuses anyone
+/// else), whose Move replaces the berserk Hunt, and fear latches (100, or
+/// 300 for a Fraidycat); without one it climbs the health ladder (12 at full
+/// strength). Before them the Foot tail runs: a teamless man on a NoThreat
+/// mission (`[Harmless]`) takes `Enter_Idle_Mode(0, 1)` (`0x004D749F`), whose
+/// Guard replaces the Hunt. The Unit tail pings for a `Harvester=` vehicle
+/// (`0x007384B9`); only the map-placed miners (HORV, CMON, SMON) lack
+/// `ImmuneToPsionics=`.
+#[test]
+fn retail_gassed_infantry_scatters_and_fears() {
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules() else {
+        return;
+    };
+    assert!(rules.object("CIV1").unwrap().fraidycat);
+    let gassed = |type_id: &str, sourced: bool, mission: Option<MissionType>| {
+        let (sim, ids, _, pings) = retail_arena_hit_by(
+            &rules,
+            &[
+                (type_id, "Russians", false, 10),
+                ("CAOS", "YuriCountry", false, 14),
+            ],
+            sourced,
+            ("PsychGasCreate", 600),
+            |sim, ids| {
+                if let Some(mission) = mission {
+                    let victim = sim.substrate.entities.get_mut(ids[0]).unwrap();
+                    set_mission(victim, mission, MissionId::NONE);
+                }
+            },
+        );
+        let victim = sim.substrate.entities.get(ids[0]).unwrap();
+        assert!(victim.berserk.is_active(), "{type_id} goes berserk");
+        assert_eq!(
+            victim.health.current(),
+            rules.object(type_id).unwrap().strength,
+            "gas does no damage"
+        );
+        assert!(pings.is_empty(), "miner warnings are submitted inline");
+        (
+            victim.infantry.as_ref().map(|man| man.fear_level()),
+            victim.navigation.nav_com().is_some(),
+            victim.mission.queued().known(),
+            sim.sound_events().iter().any(|event| {
+                matches!(
+                    event,
+                    crate::sim::world::SimSoundEvent::UnderAttack { miner: true, .. }
+                )
+            }),
+        )
+    };
+    use MissionType::{Guard, Harmless, Hunt, Move};
+    assert_eq!(
+        gassed("E1", true, None),
+        (Some(100), false, Some(Hunt), false)
+    );
+    assert_eq!(
+        gassed("CIV1", true, None),
+        (Some(300), true, Some(Move), false)
+    );
+    assert_eq!(
+        gassed("E1", false, None),
+        (Some(12), false, Some(Hunt), false)
+    );
+    assert_eq!(
+        gassed("E1", true, Some(Harmless)),
+        (Some(100), false, Some(Guard), false)
+    );
+    assert!(gassed("HORV", false, None).3, "a gassed miner pings");
+}
+
+/// The gas's target clear is the class setter (`vt+0x3C8(0)` at
+/// `0x00701DA6`): Infantry's (`0x0051B1F0`) also drops a firing man's
+/// action and his path head.
+#[test]
+fn retail_gassed_infantry_drops_its_fire_and_path() {
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules() else {
+        return;
+    };
+    let (sim, ids, _, _) = retail_arena_hit_by(
+        &rules,
+        &[
+            ("E1", "Russians", false, 10),
+            ("CAOS", "YuriCountry", false, 14),
+        ],
+        false,
+        ("PsychGasCreate", 600),
+        |sim, ids| {
+            let man = sim.substrate.entities.get_mut(ids[0]).unwrap();
+            man.attack_target
+                .set_for_test(Some(TargetKind::Entity(ids[1])));
+            man.mission_leaf.set_infantry_doing_verified(0).unwrap();
+            man.mission_leaf.set_foot_firing_sequence(1);
+            man.navigation
+                .path_replay_mut()
+                .set_directions_for_test(vec![0, 1, 2]);
+            man.navigation.path_replay_mut().set_cursor_for_test(0);
+        },
+    );
+    let man = sim.substrate.entities.get(ids[0]).unwrap();
+    assert!(man.berserk.is_active());
+    assert!(man.attack_target.target().is_none());
+    assert_eq!(man.mission_leaf.foot_firing_sequence_latch(), 0);
+    assert!(
+        man.navigation
+            .path_replay()
+            .remaining_directions()
+            .is_empty()
+    );
+}
+
 /// Through the frame's object AI: a berserk computer GI's time runs down one
 /// per frame (`0x006F9F0D`), and in the frame it ends the GI calms down and
 /// queues Hunt.
@@ -502,6 +894,192 @@ fn retail_berserk_gi_calms_down_in_the_frame_its_time_ends() {
         frame(&mut sim),
         (berserk(false, 0), Some(MissionType::Hunt))
     );
+}
+
+/// A berserk GI takes its own house's man as it takes an enemy, on stock
+/// rules: the ring walk's cell walk passes the first Techno, ally or not
+/// (`0x006F8AAA`, `0x006F8BD0`), Hunt's Techno walk admits allies
+/// (`0x006F9C92..`), and Evaluate_Candidate skips its ally test
+/// (`0x006F7F0C`). Calm, it finds nothing.
+#[test]
+fn retail_berserk_gi_targets_its_own_house() {
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules() else {
+        return;
+    };
+    let mut sim = Simulation::with_seed(0x5CA7);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    let owner = sim.interner.intern("Russians");
+    register_computer_houses(&mut sim.houses, &[owner]);
+    let gi = sim
+        .spawn_object("E1", "Russians", 10, 10, 0, &rules)
+        .unwrap();
+    let ally = sim
+        .spawn_object("E1", "Russians", 11, 10, 0, &rules)
+        .unwrap();
+    let scan = |sim: &mut Simulation, mask| {
+        greatest_threat_represented(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &sim.power_states,
+            &rules,
+            None,
+            gi,
+            mask,
+            None,
+        )
+        .and_then(crate::sim::combat::TargetKind::object_id)
+    };
+    let masks = [ScanMission::Guard, ScanMission::Hunt];
+    for mask in masks {
+        assert_eq!(scan(&mut sim, mask), None, "calm, {mask:?}");
+    }
+    sim.substrate
+        .entities
+        .get_mut(gi)
+        .unwrap()
+        .berserk
+        .set_active_for_test(true);
+    for mask in masks {
+        assert_eq!(scan(&mut sim, mask), Some(ally), "berserk, {mask:?}");
+    }
+}
+
+/// The scan's ally test is the scanner's house asking (`0x006F7F22`): a GI
+/// takes a man whose house allies its own only one way, as a paranoid
+/// computer's GIs take the Neutral house's, and spares one its own house
+/// allies.
+#[test]
+fn retail_gi_scan_asks_only_its_own_house_about_allies() {
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules() else {
+        return;
+    };
+    let mut sim = Simulation::with_seed(0x5CA7);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    for name in ["Russians", "Americans"] {
+        let id = sim.interner.intern(name);
+        sim.houses
+            .register(HouseState::new(id, 0, None, false, 0, 10));
+    }
+    let gi = sim
+        .spawn_object("E1", "Russians", 10, 10, 0, &rules)
+        .unwrap();
+    let other = sim
+        .spawn_object("E1", "Americans", 11, 10, 0, &rules)
+        .unwrap();
+    let one_way = |sim: &mut Simulation, asker: &str, ally: &str| {
+        let alliances = crate::map::houses::HouseAllianceMap::from([(
+            asker.to_ascii_uppercase(),
+            std::collections::BTreeSet::from([ally.to_ascii_uppercase()]),
+        )]);
+        sim.install_house_alliances(
+            crate::sim::house_diplomacy::HouseAllianceAdmission::Admitted(alliances),
+            &rules,
+        );
+    };
+    let scan = |sim: &mut Simulation, mask| {
+        greatest_threat_represented(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &sim.power_states,
+            &rules,
+            None,
+            gi,
+            mask,
+            None,
+        )
+        .and_then(crate::sim::combat::TargetKind::object_id)
+    };
+    let masks = [ScanMission::Guard, ScanMission::Hunt];
+    one_way(&mut sim, "Americans", "Russians");
+    for mask in masks {
+        assert_eq!(
+            scan(&mut sim, mask),
+            Some(other),
+            "allied one way, {mask:?}"
+        );
+    }
+    one_way(&mut sim, "Russians", "Americans");
+    for mask in masks {
+        assert_eq!(scan(&mut sim, mask), None, "its own ally, {mask:?}");
+    }
+}
+
+/// Through the frame: a berserk computer GI on the Hunt the gas queued shoots
+/// its own house's man. Hunt's scan takes him, the allied-target drop spares
+/// a berserk owner (`0x006FA45D`) and GetFireError admits the shot
+/// (`0x006FC1CC`).
+#[test]
+fn retail_berserk_gi_shoots_its_own_house() {
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art() else {
+        return;
+    };
+    let mut sim = Simulation::with_seed(0x5CA7);
+    let grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
+    let owner = sim.interner.intern("Russians");
+    register_computer_houses(&mut sim.houses, &[owner]);
+    let gi = sim
+        .spawn_object("E1", "Russians", 10, 10, 0, &rules)
+        .unwrap();
+    let friend = sim
+        .spawn_object("E1", "Russians", 12, 10, 0, &rules)
+        .unwrap();
+    let strength = rules.object("E1").unwrap().strength;
+    sim.substrate
+        .entities
+        .get_mut(gi)
+        .unwrap()
+        .berserk
+        .start(900);
+    let _ = sim.mission_queue_exact(
+        gi,
+        MissionId::from_known(MissionType::Hunt),
+        0,
+        sim.session.binary_frame(),
+        &crate::sim::mission::authority::LiveReadyInputProvider { rules: &rules },
+    );
+    let shot = |sim: &Simulation| {
+        sim.substrate
+            .entities
+            .get(friend)
+            .is_none_or(|man| man.health.current() < strength)
+    };
+    for _ in 0..150 {
+        if shot(&sim) {
+            break;
+        }
+        sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
+    }
+    assert!(shot(&sim), "the berserk GI shoots his friend");
 }
 
 #[test]
