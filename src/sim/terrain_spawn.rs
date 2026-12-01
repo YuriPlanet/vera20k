@@ -24,7 +24,11 @@ use std::collections::BTreeMap;
 
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
+use crate::sim::light_sources::LightingSources;
 use crate::sim::native_identity::next_native_load_id;
 #[cfg(test)]
 use crate::sim::overlay_grid::OverlayGrid;
@@ -38,6 +42,11 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::tiberium::SpawnerSpread;
 use crate::sim::tiberium::spread_tiberium;
 use crate::sim::timer::CdTimer;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::LoadObjectLifecycle;
+use crate::sim::world::WorldMap;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::publish_tiberium_cells;
 use crate::sim::world::unregister_non_entity_object;
 use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF32Bits, NativeF64Bits};
 
@@ -145,43 +154,89 @@ impl TerrainAnimationState {
 /// Dispatch one TerrainClass AI slot: the animation and ore emission
 /// ([`tick_terrain_animation`]), then under Ares the forest fire.
 pub(crate) fn tick_terrain_object_ai(
-    sim: &mut crate::sim::world::Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &crate::sim::ore_growth::OreGrowthConfig,
+    ore_growth_state: &mut crate::sim::ore_growth::OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut crate::sim::world::gated::LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut crate::sim::projectile::ProjectileStore,
+    waves: &mut crate::sim::wave::WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut crate::sim::world::AlphaShapes,
     stable_id: u64,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
 ) -> Result<(), RuntimeOverlayError> {
     let live = rules.ares_form()
-        && sim
-            .terrain_objects
+        && terrain_objects
             .objects()
             .get(&stable_id)
             .is_some_and(|terrain| terrain.is_live());
-    tick_terrain_animation(sim, stable_id, rules, overlay_registry)?;
+    tick_terrain_animation(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        debug_tools,
+        rng,
+        native_unique_ids_slot,
+        load_objects,
+        lifecycle_test_events,
+        sounds,
+        lighting_sources,
+        projectiles,
+        waves,
+        houses,
+        map,
+        dirty_cells,
+        alpha_shapes,
+        stable_id,
+        rules,
+        overlay_registry,
+    )?;
     // Ares 3.0 TerrainClass_Update_ForestFire (1004F530, hook 0x71C7C2)
     // follows the IsAnimated draw. VERA runs it after the whole stage step:
     // the order differs only for an animated flammable non-spawner tree
     // whose stage reaches its midpoint the same frame (none in retail).
     if live {
         ares_spread_forest_fire(
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.map.resolved_terrain,
-            &sim.map.shared_cell_dummy,
-            &mut sim.map.overlay_grid,
-            &mut sim.map.smudge_grid,
-            &mut sim.dirty_cells,
-            &mut sim.alpha_shapes,
+            object_placement_scope_depth,
+            &mut *substrate,
+            &mut *interner,
+            &mut *terrain_objects,
+            ore_growth_config,
+            &mut *ore_growth_state,
+            session,
+            &mut *rng,
+            &mut *native_unique_ids_slot,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut map.resolved_terrain,
+            &map.shared_cell_dummy,
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            &mut *dirty_cells,
+            &mut *alpha_shapes,
             stable_id,
             rules,
         );
@@ -195,13 +250,33 @@ pub(crate) fn tick_terrain_object_ai(
 /// Overlay5FC380/Mark5FC570, whose CellAnim callbacks require the full live
 /// Simulation and its existing owners.
 fn tick_terrain_animation(
-    sim: &mut crate::sim::world::Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &crate::sim::ore_growth::OreGrowthConfig,
+    ore_growth_state: &mut crate::sim::ore_growth::OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut crate::sim::world::gated::LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut crate::sim::projectile::ProjectileStore,
+    waves: &mut crate::sim::wave::WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut crate::sim::world::AlphaShapes,
     stable_id: u64,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
 ) -> Result<(), RuntimeOverlayError> {
-    let Some(cell) = sim
-        .terrain_objects
+    let Some(cell) = terrain_objects
         .objects()
         .get(&stable_id)
         .filter(|terrain| terrain.is_live())
@@ -209,30 +284,28 @@ fn tick_terrain_animation(
     else {
         return Ok(());
     };
-    let Some(type_ref) = sim
-        .terrain_objects
+    let Some(type_ref) = terrain_objects
         .animations()
         .get(&stable_id)
         .map(TerrainAnimationState::type_ref)
     else {
         return Ok(());
     };
-    let terrain_type = rules.terrain_object_type_case_insensitive(sim.interner.resolve(type_ref));
+    let terrain_type = rules.terrain_object_type_case_insensitive(interner.resolve(type_ref));
     let is_animated = terrain_type.is_none_or(|ty| ty.is_animated);
     let spawns_tiberium = terrain_type.map_or_else(
-        || sim.terrain_objects.spawning_cells().contains(&cell),
+        || terrain_objects.spawning_cells().contains(&cell),
         |ty| ty.spawns_tiberium,
     );
     let fired = {
-        let Some((spawner, _, _)) = sim.terrain_objects.animation_with_indexes_mut(stable_id)
-        else {
+        let Some((spawner, _, _)) = terrain_objects.animation_with_indexes_mut(stable_id) else {
             return Ok(());
         };
         spawner.tick(
-            sim.session.binary_frame(),
+            session.binary_frame(),
             is_animated,
             spawns_tiberium,
-            &mut sim.scenario_rng,
+            &mut *rng,
         )
     };
     if !fired {
@@ -241,7 +314,7 @@ fn tick_terrain_animation(
     let Some(registry) = overlay_registry else {
         return Ok(());
     };
-    if sim.map.overlay_grid.is_none() || sim.map.resolved_terrain.is_none() {
+    if map.overlay_grid.is_none() || map.resolved_terrain.is_none() {
         return Ok(());
     }
     #[cfg(feature = "phobos")]
@@ -254,8 +327,7 @@ fn tick_terrain_animation(
         if range.is_single() {
             range.low
         } else {
-            sim.scenario_rng
-                .next_range_i32_inclusive(range.low, range.high)
+            rng.next_range_i32_inclusive(range.low, range.high)
         }
     });
     #[cfg(not(feature = "phobos"))]
@@ -272,28 +344,28 @@ fn tick_terrain_animation(
     let mut result = Ok(());
     for _ in 0..cells.max(0) {
         match spread_tiberium(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &sim.debug_tools,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.load_objects,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.lighting_sources,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &sim.houses,
-            &mut sim.map,
-            &mut sim.dirty_cells,
-            &mut sim.alpha_shapes,
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            &mut *substrate,
+            &mut *interner,
+            &mut *terrain_objects,
+            ore_growth_config,
+            &mut *ore_growth_state,
+            session,
+            debug_tools,
+            &mut *rng,
+            &mut *native_unique_ids_slot,
+            &mut *load_objects,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            &mut *lighting_sources,
+            &mut *projectiles,
+            &mut *waves,
+            houses,
+            &mut *map,
+            &mut *dirty_cells,
+            &mut *alpha_shapes,
             rules,
             registry,
             cell,
@@ -312,22 +384,37 @@ fn tick_terrain_animation(
     // preceding an error. Structural and CellAnim callbacks already ran inside
     // the shared constructor; no deferred Overlay identity receipt remains.
     if !placed_cells.is_empty() {
-        sim.publish_tiberium_cells(rules, registry, &placed_cells);
+        publish_tiberium_cells(
+            playfield_bounds,
+            &substrate.entities,
+            &*interner,
+            object_placement_scope_depth,
+            &mut map.zone_grid,
+            &mut map.path_grid,
+            &mut map.structure_navigation_cells,
+            &mut map.resolved_terrain,
+            map.bridge_state.as_ref(),
+            &mut map.overlay_grid,
+            &mut *dirty_cells,
+            rules,
+            registry,
+            &placed_cells,
+        );
     }
     result?;
     #[cfg(feature = "phobos")]
     spawn_spawner_particle(
-        &mut sim.substrate,
-        &sim.interner,
-        &mut sim.terrain_objects,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.smudge_grid.as_ref(),
-        &mut sim.alpha_shapes,
+        &mut *substrate,
+        &*interner,
+        &mut *terrain_objects,
+        &mut *rng,
+        &mut *native_unique_ids_slot,
+        &mut *lifecycle_test_events,
+        &mut *projectiles,
+        &mut *waves,
+        map.resolved_terrain.as_ref(),
+        map.smudge_grid.as_ref(),
+        &mut *alpha_shapes,
         rules,
         stable_id,
     );
@@ -869,8 +956,34 @@ mod tests {
                     .id_at(cell)
                     .expect("constructed spawner cell");
                 self.sim.terrain_objects.seed_animation(id, state.clone());
-                tick_terrain_object_ai(&mut self.sim, id, &self.rules, Some(&self.registry))
-                    .unwrap();
+                tick_terrain_object_ai(
+                    self.sim.playfield_bounds(),
+                    self.sim.playfield_size_height(),
+                    self.sim.object_placement_scope_depth(),
+                    &mut self.sim.substrate,
+                    &mut self.sim.interner,
+                    &mut self.sim.terrain_objects,
+                    &self.sim.ore_growth_config,
+                    &mut self.sim.ore_growth_state,
+                    &self.sim.session,
+                    &self.sim.debug_tools,
+                    &mut self.sim.scenario_rng,
+                    &mut self.sim.native_unique_ids,
+                    &mut self.sim.load_objects,
+                    &mut self.sim.lifecycle_test_events,
+                    &mut self.sim.sound_events,
+                    &mut self.sim.lighting_sources,
+                    &mut self.sim.projectiles,
+                    &mut self.sim.waves,
+                    &self.sim.houses,
+                    &mut self.sim.map,
+                    &mut self.sim.dirty_cells,
+                    &mut self.sim.alpha_shapes,
+                    id,
+                    &self.rules,
+                    Some(&self.registry),
+                )
+                .unwrap();
                 *state = self.sim.terrain_objects.animations()[&id].clone();
             }
             std::mem::swap(&mut *self.sim.scenario_rng, rng);

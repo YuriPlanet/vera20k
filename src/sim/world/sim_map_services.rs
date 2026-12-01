@@ -647,6 +647,7 @@ impl Simulation {
     /// the path view before the next object; retain render dirty receipts.
     /// The Recalc's neighbour reads stayed inside each Mark
     /// (`OverlayRecalc::DeferOrdinary`), so the batch makes none.
+    #[cfg(test)]
     pub(crate) fn publish_tiberium_cells(
         &mut self,
         rules: &RuleSet,
