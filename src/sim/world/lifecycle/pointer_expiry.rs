@@ -30,6 +30,7 @@ use crate::sim::particles::ParticleSystemStore;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::spawn_manager::SpawnManagerStore;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::ObjectSubstrate;
@@ -57,9 +58,11 @@ impl Simulation {
     /// `0x007258D0` broadcast skips entities; the listener's fields are the truth.
     pub(in crate::sim::world) fn entity_expiry_holds(
         listener: &GameEntity,
+        listener_id: u64,
+        spawn_managers: &SpawnManagerStore,
         mut name: impl FnMut(u64),
     ) -> bool {
-        let _ = Self::entity_expiry_names(listener, |id| {
+        let _ = Self::entity_expiry_names(listener, listener_id, spawn_managers, |id| {
             name(id);
             ControlFlow::Continue(())
         });
@@ -69,6 +72,8 @@ impl Simulation {
     /// The ids [`Self::entity_expiry_holds`] names, to `name` until it breaks.
     fn entity_expiry_names(
         listener: &GameEntity,
+        listener_id: u64,
+        spawn_managers: &SpawnManagerStore,
         mut name: impl FnMut(u64) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
         listener.held_anims().try_for_each(&mut name)?;
@@ -148,6 +153,11 @@ impl Simulation {
             .try_for_each(&mut name)?;
         // The SpawnManager, CaptureManager and TemporalClass forwards act on
         // the listener's own expiry and on the ids they hold.
+        if let Some(manager) = spawn_managers.get(listener_id) {
+            manager.expiry_names().try_for_each(&mut name)?;
+        }
+        // A fixture or a not-yet-mirrored cache may still name an id the store
+        // no longer has; naming extra ids only widens the listener index.
         if let Some(manager) = listener.spawn_manager() {
             manager.expiry_names().try_for_each(&mut name)?;
         }
@@ -175,10 +185,11 @@ impl Simulation {
         listener: &GameEntity,
         listener_id: u64,
         expired_id: u64,
+        spawn_managers: &SpawnManagerStore,
     ) -> bool {
         listener_id == expired_id
             || Self::entity_expiry_reaches_all(listener)
-            || Self::entity_expiry_names(listener, |id| {
+            || Self::entity_expiry_names(listener, listener_id, spawn_managers, |id| {
                 if id == expired_id {
                     ControlFlow::Break(())
                 } else {
@@ -1246,6 +1257,7 @@ fn expiry_listener_index<'w>(
     terrain_objects: &'w mut TerrainObjectStore,
     projectiles: &'w mut ProjectileStore,
     waves: &'w mut WaveStore,
+    spawn_managers: &'w SpawnManagerStore,
     expiry_listeners: &'w mut ExpiryListeners,
 ) -> (&'w mut ExpiryListeners, ListenerStores<'w>) {
     (
@@ -1257,6 +1269,7 @@ fn expiry_listener_index<'w>(
             projectiles: &mut *projectiles,
             waves: &mut *waves,
             terrain: &mut *terrain_objects,
+            spawn_managers: &*spawn_managers,
         },
     )
 }
@@ -1511,6 +1524,7 @@ impl Simulation {
             &mut self.terrain_objects,
             &mut self.projectiles,
             &mut self.waves,
+            &self.substrate.spawn_managers,
             &mut self.expiry_listeners,
         );
         let acting = index.reached_by(stores, expired_id);
@@ -1522,6 +1536,7 @@ impl Simulation {
                 &mut self.terrain_objects,
                 &mut self.projectiles,
                 &mut self.waves,
+                &self.substrate.spawn_managers,
                 &mut self.expiry_listeners,
             );
             assert_eq!(
@@ -1598,6 +1613,7 @@ impl Simulation {
                                 listener,
                                 listener_id,
                                 expired_id,
+                                &self.substrate.spawn_managers,
                             );
                             true
                         })

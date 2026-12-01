@@ -1056,7 +1056,6 @@ impl Simulation {
                         crate::sim::passenger::garrison_eject::sell_building_occupants(
                             self,
                             rules,
-                            overlay_registry,
                             id,
                             crate::sim::passenger::garrison_eject::GarrisonEjectMode::Release,
                             frame_effects,

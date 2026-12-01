@@ -67,6 +67,7 @@ use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::clear_building_damage_fire_slots;
 use crate::sim::ares_tiberium_storage::ares_sale_storage_payout;
+use crate::sim::ares_transports::ares_kick_out_hospital_armory;
 use crate::sim::combat::gattling::gattling_stop_sale_loop;
 use crate::sim::combat::{KillCallback, KillSource};
 use crate::sim::components::BuildingDown;
@@ -511,7 +512,14 @@ pub(crate) fn sell_back(
     // (BuildingExt::KickOutHospitalArmory 10012920), then takes the
     // building out of its Prism network, on every order.
     if rules.ares_form() {
-        sim.ares_kick_out_hospital_armory(id, rules, registry, frame_effects);
+        ares_kick_out_hospital_armory(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            id,
+            rules,
+        );
+        sim.apply_call_follow_ups(rules, frame_effects);
         sim.substrate.ares_prism_remove_from_network(id, true);
     }
     if !buildup {
@@ -1095,7 +1103,6 @@ fn sale_survivors(
     let garrison = crate::sim::passenger::garrison_eject::sell_building_occupants(
         sim,
         rules,
-        registry,
         id,
         crate::sim::passenger::garrison_eject::GarrisonEjectMode::PlayerSell,
         frame_effects,

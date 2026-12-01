@@ -56,6 +56,7 @@ pub(crate) use actions::team_leader;
 #[cfg(test)]
 pub(crate) use membership::team_can_add;
 pub(crate) use membership::team_has_entered_map;
+pub(crate) use membership::team_remove_member;
 pub(crate) use membership::team_type_can_recruit;
 pub(crate) use reinforcements::create_team;
 pub(crate) use team_ai::team_stray;
@@ -1370,6 +1371,22 @@ impl TeamScriptVm {
         };
         team.members.insert(0, member);
         self.member_team.insert(member.id, team_id);
+    }
+
+    /// The rest of `TeamClass::Remove_Member` after its idle entry
+    /// (`0x006EAA5A..0x006EAA7B`): with no other member initiated
+    /// (`other_initiated`, `+0x689`) when the removal began, the head is and
+    /// the team loses its centre (`+0x34`); the team is marked altered
+    /// (`+0x7E`, `+0x7D`).
+    pub(crate) fn finish_member_removal(&mut self, team_id: u64, other_initiated: bool) {
+        if let Some(team) = self.teams.get_mut(&team_id) {
+            if !other_initiated && let Some(head) = team.members.first_mut() {
+                head.initiated = true;
+                team.zone = None;
+            }
+            team.just_altered = true;
+            team.altered = true;
+        }
     }
 
     /// Unlink `entity_id` from `team_id`'s list, returning its record.

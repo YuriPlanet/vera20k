@@ -75,7 +75,9 @@ use super::{TeamScriptAction, TeamScriptRefusal, TeamScriptState, TeamTarget, sc
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::anim_class::spawn_anim_at_world;
+use crate::sim::building_entry::foot_enter_battle_bunker;
 use crate::sim::building_entry::foot_enter_bio_reactor;
+use crate::sim::building_entry::foot_enter_grinder;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
@@ -103,6 +105,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::membership::team_remove_member;
 use crate::sim::team_script_vm::orders::team_member_assign_target;
 use crate::sim::team_script_vm::orders::team_member_clear_target;
 use crate::sim::team_script_vm::orders::team_member_commence;
@@ -614,7 +617,19 @@ impl Simulation {
                             .set_vehicle_seek(action.action_id != 64);
                     }
                     if self.foot_enter_nearest_occupiable(current, rules, frame_effects) {
-                        self.team_remove_member(team_id, current, true, rules, frame_effects);
+                        team_remove_member(
+                            self.object_placement_scope_depth(),
+                            &mut self.substrate.entities,
+                            &mut self.substrate.call_follow_ups,
+                            &self.session,
+                            &mut self.team_script_vm,
+                            &self.houses,
+                            &mut self.trigger_runtime,
+                            team_id,
+                            current,
+                            true,
+                        );
+                        self.apply_call_follow_ups(rules, frame_effects);
                     }
                     member = next;
                 }
@@ -1052,7 +1067,7 @@ impl Simulation {
             // grinder (vt+0x33C), tank bunker (Foot vt+0x344),
             // a Bio Reactor (vt+0x340, [`crate::sim::building_entry::foot_enter_bio_reactor`]) or
             // an occupiable building (vt+0x348,
-            // [`Self::foot_enter_battle_bunker`]); one that finds one leaves
+            // [`crate::sim::building_entry::foot_enter_battle_bunker`]); one that finds one leaves
             // the team (`Remove_Member(member, -1, 1)`, `0x006E9E69`,
             // `0x006E9EAE`, `0x006E9EF3`). The action is finished at once,
             // also with no member (`0x006E953E`).
@@ -1065,7 +1080,20 @@ impl Simulation {
                     .unwrap_or_default();
                 for member in members {
                     let found = match action.action_id {
-                        60 => self.foot_enter_grinder(member, rules, frame_effects),
+                        60 => foot_enter_grinder(
+                            &self.substrate.entities,
+                            &mut self.substrate.call_follow_ups,
+                            &self.substrate.voxel_anims,
+                            &self.interner,
+                            &self.terrain_objects,
+                            &self.session,
+                            &self.house_alliances,
+                            &self.houses,
+                            self.resolved_terrain.as_ref(),
+                            self.overlay_grid.as_ref(),
+                            member,
+                            rules,
+                        ),
                         61 => self.foot_enter_tank_bunker(member, rules, frame_effects),
                         62 => foot_enter_bio_reactor(
                             &mut self.substrate,
@@ -1081,11 +1109,38 @@ impl Simulation {
                             member,
                             rules,
                         ),
-                        _ => self.foot_enter_battle_bunker(member, rules, frame_effects),
+                        _ => foot_enter_battle_bunker(
+                            self.playfield_bounds(),
+                            &mut self.substrate.entities,
+                            &mut self.substrate.call_follow_ups,
+                            &self.substrate.voxel_anims,
+                            &self.interner,
+                            &self.type_tech_levels,
+                            &self.terrain_objects,
+                            &self.session,
+                            &self.house_alliances,
+                            &self.houses,
+                            self.resolved_terrain.as_ref(),
+                            self.overlay_grid.as_ref(),
+                            member,
+                            rules,
+                        ),
                     };
                     self.apply_call_follow_ups(rules, frame_effects);
                     if found {
-                        self.team_remove_member(team_id, member, true, rules, frame_effects);
+                        team_remove_member(
+                            self.object_placement_scope_depth(),
+                            &mut self.substrate.entities,
+                            &mut self.substrate.call_follow_ups,
+                            &self.session,
+                            &mut self.team_script_vm,
+                            &self.houses,
+                            &mut self.trigger_runtime,
+                            team_id,
+                            member,
+                            true,
+                        );
+                        self.apply_call_follow_ups(rules, frame_effects);
                     }
                 }
                 if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
@@ -1304,7 +1359,19 @@ impl Simulation {
             .get(&team_id)
             .and_then(|team| team.members().next())
         {
-            self.team_remove_member(team_id, member, false, rules, frame_effects);
+            team_remove_member(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                team_id,
+                member,
+                false,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
             if self
                 .team_script_vm
                 .teams
@@ -2416,7 +2483,19 @@ impl Simulation {
                     continue;
                 }
                 if transport && returns {
-                    self.team_remove_member(team_id, member, false, rules, frame_effects);
+                    team_remove_member(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.session,
+                        &mut self.team_script_vm,
+                        &self.houses,
+                        &mut self.trigger_runtime,
+                        team_id,
+                        member,
+                        false,
+                    );
+                    self.apply_call_follow_ups(rules, frame_effects);
                     team_member_clear_target(
                         &self.substrate.entities,
                         &mut self.substrate.call_follow_ups,
@@ -2478,7 +2557,19 @@ impl Simulation {
                 } else if (transport && matches!(argument, 2 | 3))
                     || (!transport && matches!(argument, 1 | 3))
                 {
-                    self.team_remove_member(team_id, member, false, rules, frame_effects);
+                    team_remove_member(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.session,
+                        &mut self.team_script_vm,
+                        &self.houses,
+                        &mut self.trigger_runtime,
+                        team_id,
+                        member,
+                        false,
+                    );
+                    self.apply_call_follow_ups(rules, frame_effects);
                     team_member_clear_target(
                         &self.substrate.entities,
                         &mut self.substrate.call_follow_ups,

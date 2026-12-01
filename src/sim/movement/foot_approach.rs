@@ -519,6 +519,7 @@ pub(crate) fn approach_unit_head(
         id,
         Some(destination),
         rules,
+        false,
     );
     true
 }

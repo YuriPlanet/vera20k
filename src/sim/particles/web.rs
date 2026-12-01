@@ -14,10 +14,15 @@
 use super::Particle;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::DamageNote;
 use crate::sim::world::cell_objects;
-use crate::sim::world::{Simulation, UninitContext};
 
 /// Firestorm 2.0 `ParticleClass::AI_Web` 0x005A4310; the dispatcher's
 /// lifetime tail (0x005A444C) follows in the caller.
@@ -38,11 +43,18 @@ use crate::sim::world::{Simulation, UninitContext};
 /// Residual: Firestorm calls every object in the list; VERA calls the live
 /// ones above zero strength and leaves terrain objects out, which a zero
 /// damage does nothing to. Retail Firestorm's `[Web]` sets `Warhead=none`.
+///
+/// The hits are left for the world caller in the walk's order
+/// ([`DamageNote::Object`]): a zero hit changes neither the cell's list nor
+/// a member's life or strength, which is all the walk reads.
 pub(super) fn tick_particle(
     p: &mut Particle,
-    sim: &mut Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
     rules: &RuleSet,
-    mut context: UninitContext<'_>,
 ) {
     let pt = rules.particle_type(p.type_id);
     if let Some(warhead) = pt
@@ -50,49 +62,34 @@ pub(super) fn tick_particle(
         .as_deref()
         .filter(|&name| rules.warhead(name).is_some_and(|w| w.webby().is_some()))
     {
-        let warhead = sim.interner.intern(warhead);
+        let warhead = interner.intern(warhead);
         let cell = ((p.coords.x >> 8) as u16, (p.coords.y >> 8) as u16);
-        let mut current = cell_objects(
-            &sim.substrate.occupancy,
-            &sim.terrain_objects,
-            cell,
-            MovementLayer::Ground,
-        )
-        .next();
+        let mut current =
+            cell_objects(occupancy, terrain_objects, cell, MovementLayer::Ground).next();
         while let Some(member) = current {
             let next = {
-                let mut members = cell_objects(
-                    &sim.substrate.occupancy,
-                    &sim.terrain_objects,
-                    cell,
-                    MovementLayer::Ground,
-                );
+                let mut members =
+                    cell_objects(occupancy, terrain_objects, cell, MovementLayer::Ground);
                 members.find(|candidate| *candidate == member);
                 members.next()
             };
             if let CellObjectMember::Entity(id) = member
-                && sim
-                    .entities()
+                && entities
                     .get(id)
                     .is_some_and(|e| e.lifecycle.object_alive() && e.health.current() > 0)
             {
-                sim.commit_direct_damage_receiver(
-                    rules,
-                    context.registry(),
-                    EntityDamageEvent::direct_receiver(
-                        id,
-                        0,
-                        0,
-                        RAD_NO_ATTACKER,
-                        None,
-                        warhead,
-                        ReceiverCallFlags {
-                            ignore_defenses: false,
-                            arg6: false,
-                        },
-                    ),
-                    context.effects(),
-                );
+                call_follow_ups.damage(DamageNote::Object(EntityDamageEvent::direct_receiver(
+                    id,
+                    0,
+                    0,
+                    RAD_NO_ATTACKER,
+                    None,
+                    warhead,
+                    ReceiverCallFlags {
+                        ignore_defenses: false,
+                        arg6: false,
+                    },
+                )));
             }
             current = next;
         }

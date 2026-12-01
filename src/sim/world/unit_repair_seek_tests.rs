@@ -681,10 +681,7 @@ fn repair_mission_hello_queues_enter_without_commencing_or_setting_destination()
         MissionType::Repair,
     );
     let before_rng = sim.scenario_rng.logical_state();
-    assert_eq!(
-        sim.unit_mission_repair(tank, &rules, &mut FrameEffects::default()),
-        1
-    );
+    assert_eq!(mission_repair(&mut sim, tank, &rules), 1);
     let unit = sim.substrate.entities.get(tank).unwrap();
     assert_eq!(unit.mission.current().known(), Some(MissionType::Repair));
     assert_eq!(unit.mission.queued().known(), Some(MissionType::Enter));
@@ -708,7 +705,7 @@ fn repair_mission_without_a_bay_waits_at_its_unjittered_rate() {
     );
     let before_rng = sim.scenario_rng.logical_state();
     assert_eq!(
-        sim.unit_mission_repair(tank, &rules, &mut FrameEffects::default()),
+        mission_repair(&mut sim, tank, &rules),
         rules.mission_control.rate_frames(MissionType::Repair)
     );
     let unit = sim.substrate.entities.get(tank).unwrap();
@@ -755,7 +752,7 @@ fn repair_mission_keeps_waiting_for_an_occupied_retail_depot() {
         .radio_contacts
         .set_slot(0, depot);
     let before_rng = sim.scenario_rng.logical_state();
-    let delay = sim.unit_mission_repair(waiting, &rules, &mut FrameEffects::default());
+    let delay = mission_repair(&mut sim, waiting, &rules);
     assert_eq!(
         sim.substrate
             .entities
@@ -1143,4 +1140,24 @@ fn the_production_frame_sends_a_damaged_computer_tank_to_its_depot() {
         enter
     );
     assert!(heads_for(&sim, tank, depot));
+}
+
+/// Mission_Repair through the Foot mission dispatch (`MissionClass::AI`):
+/// the handler, the idle entry it may leave, then the delay its dispatch
+/// timer takes.
+fn mission_repair(sim: &mut Simulation, id: u64, rules: &RuleSet) -> i32 {
+    crate::sim::world::dispatch_foot_mission(
+        sim,
+        id,
+        rules,
+        &mut crate::sim::world::ObjectAiCtx::default(),
+    )
+    .unwrap();
+    sim.substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .mission
+        .dispatch_timer()
+        .delay()
 }

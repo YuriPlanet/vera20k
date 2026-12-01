@@ -232,12 +232,12 @@ fn exit_finished_object(
                 house.ai_production_mut().forbid_naval();
             }
             abandon_production(
-                sim,
-                rules,
+                &mut sim.substrate.call_follow_ups,
+                &sim.production,
                 FactoryHolder::Building(building),
                 owner,
-                effects,
             );
+            sim.apply_call_follow_ups(rules, effects);
         }
     }
 }
@@ -265,12 +265,12 @@ fn abandon_stopped_factory(
         .is_some_and(|factory| !factory.view().is_running());
     if stopped {
         abandon_production(
-            sim,
-            rules,
+            &mut sim.substrate.call_follow_ups,
+            &sim.production,
             FactoryHolder::Building(building),
             owner,
-            effects,
         );
+        sim.apply_call_follow_ups(rules, effects);
     }
 }
 
@@ -582,12 +582,12 @@ pub(crate) fn detach_all(
     };
     let owner = factory.owner();
     abandon_production(
-        sim,
-        rules,
+        &mut sim.substrate.call_follow_ups,
+        &sim.production,
         FactoryHolder::Building(building),
         owner,
-        effects,
     );
+    sim.apply_call_follow_ups(rules, effects);
 }
 
 #[cfg(all(test, tests_sim_production))]

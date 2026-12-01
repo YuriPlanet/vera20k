@@ -88,6 +88,7 @@ use crate::sim::anim_class::destroy_anim;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::anim_class::{AnimId, AnimWorldCoord};
 use crate::sim::building_entry::foot_enter_bio_reactor;
+use crate::sim::building_entry::foot_enter_grinder;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
@@ -186,14 +187,20 @@ impl CaptureManagerStore {
     ) -> Option<T> {
         let record = self.records.get_mut(&controller)?;
         let result = update(record);
-        let snapshot = record.clone();
+        if entities
+            .get(controller)
+            .and_then(|entity| entity.capture_manager())
+            == Some(&*record)
+        {
+            return Some(result);
+        }
         if let Some(cached) = entities
             .get_mut(controller)
             .and_then(|entity| entity.capture_manager_mut())
         {
-            *cached = snapshot;
+            cached.clone_from(record);
         } else if let Some(entity) = entities.get_mut(controller) {
-            entity.install_capture_manager(Box::new(snapshot));
+            entity.install_capture_manager(Box::new(record.clone()));
         }
         Some(result)
     }
@@ -2408,8 +2415,25 @@ impl Simulation {
         }
         // 47260E..47261D ->4725E5: preserve PutInGrinder's Eaten and
         // destination on success; only a failed seek falls through to Hunt.
-        if choice == 2 && unit_is_foot && self.foot_enter_grinder(unit_id, rules, frame_effects) {
-            return;
+        if choice == 2 && unit_is_foot {
+            let found = foot_enter_grinder(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                unit_id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
+            if found {
+                return;
+            }
         }
         // `0x0047261F..0x0047262E` -> `0x004725E5`: 3 "Put in Bio Reactor"
         // keeps the seek's orders when it found one (a building's vt+0x340

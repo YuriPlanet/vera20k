@@ -1,5 +1,5 @@
 //! Production owns the global enqueue order and the factories it orders.
-use super::{EnqueueOutcome, FactoryEdit, FactoryRegistry, ProductionCategory};
+use super::{EnqueueOutcome, FactoryEdit, FactoryHolder, FactoryRegistry, ProductionCategory};
 use crate::sim::intern::InternedId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -46,6 +46,15 @@ impl ProductionState {
 
     pub(in crate::sim::production) fn edit_factories(&mut self) -> FactoryEdit<'_> {
         self.factories.edit()
+    }
+
+    /// The delete (`vt+0x20`) of `holder`'s factory: after
+    /// `FactoryClass::AbandonProduction @ 0x004C9FF0`
+    /// ([`crate::sim::world::CallFollowUp::DeleteFactory`]), or a House
+    /// factory's left with nothing to build (HouseAbandon `0x004FAC2D`,
+    /// `0x00509140`'s empty check).
+    pub(crate) fn delete_factory(&mut self, holder: FactoryHolder) {
+        self.edit_factories().remove_factory(holder);
     }
 
     /// House Begin_Production (0x004FA350) and forced StartNext (0x004CA60A).
