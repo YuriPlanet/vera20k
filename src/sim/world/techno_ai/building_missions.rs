@@ -655,6 +655,9 @@ fn mission_factory_unload(
                     rules,
                 );
             }
+            // VERA: the Unload keeps this art choice until its door has closed
+            // (BuildingArt::factory_unload_roof); gamemd's DrawIt re-reads
+            // contact 0 every frame (0x0043D33F).
             let roof = contact
                 .and_then(|product| sim.substrate.entities.get(product))
                 .and_then(|product| sim.object_type(product.type_ref(), rules))

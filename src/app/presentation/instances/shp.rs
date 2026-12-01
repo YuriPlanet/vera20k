@@ -2095,8 +2095,10 @@ mod building_voxel_tests;
 /// The war-factory unload art `BuildingClass::DrawIt @ 0x0043D290` swaps in
 /// while the building's mission (GetMission, vt+0x184) is Unload (0x10). The
 /// roof variants apply when radio contact 0's type is `JumpJet=` (`+0xD94`)
-/// or `BalloonHover=` (`+0xD6A`) (`0x0043D33F..0x0043D381`). A name whose
-/// SHP did not load draws nothing in its place.
+/// or `BalloonHover=` (`+0xD6A`) (`0x0043D33F..0x0043D381`). VERA keeps the
+/// choice an Unload made at its start instead of re-reading contact 0 each
+/// frame (`BuildingArt::factory_unload_roof`). A name whose SHP did not load
+/// draws nothing in its place.
 struct FactoryUnloadArt<'a> {
     /// `DeployingAnim=` or `RoofDeployingAnim=`, with the z adjustment that
     /// replaces `NormalZAdjust=` (-20 at `0x0043D6D3`, -40 at `0x0043D7D6`).
@@ -2121,8 +2123,9 @@ fn factory_unload_art<'a>(
     if !held.unwrap_or(unloading) {
         return None;
     }
-    // `contact0` is radio slot 0's object. Unload start retains its roof/front
-    // choice because the product can release the contact before the door closes.
+    // `contact0` is radio slot 0's object. VERA: an Unload keeps the choice it
+    // made at its start, where gamemd switches to the front door once a
+    // Floating Disc releases contact 0 before the door has closed.
     let live_roof = entity
         .place
         .contact0

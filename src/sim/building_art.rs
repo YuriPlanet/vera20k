@@ -107,9 +107,13 @@ pub struct BuildingArt {
     stuff_enabled: bool,
     /// Building+6E4: OnConstructionComplete's one-time allocation guard.
     actually_placed: bool,
-    /// The roof/front art choice retained for the current factory Unload.
-    /// The product can release radio contact 0 before the door finishes closing.
-    #[serde(default)]
+    /// VERA: the roof/front art choice a factory Unload keeps from its start.
+    /// gamemd's DrawIt re-reads radio contact 0 every frame
+    /// (`0x0043D33F..0x0043D381`), so a Floating Disc that releases it before
+    /// the door closes shows the front door opening again. Not saved, so the
+    /// save layout stays: a game loaded mid-Unload draws gamemd's choice for
+    /// the rest of that Unload.
+    #[serde(skip)]
     factory_unload_roof: Option<bool>,
     /// Ares BuildingExt `FreeUnits_Done` (`+0xC`): a Place has reached the
     /// free-unit block (BuildingClass_Place_SkipFreeUnits, `10036860`).
