@@ -1805,12 +1805,12 @@ mod tests {
         };
         visit.page = WolPage::Login(Box::new(WolLoginState::open_online(cx, None, None)));
         let modern = visit.login().unwrap().policy.page_spec();
-        assert_eq!(modern, LoginPolicy::ChooseEntry.page_spec());
+        assert_eq!(modern, LoginPolicy::Account.page_spec());
         let column = ShellSlideKind::WolLogin.column(9, Some(modern));
         assert_eq!(
             (column.top_buttons, column.bottom_button),
-            (0, true),
-            "the chooser has its two actions in the popup and Back on the rail"
+            (5, true),
+            "both sign-in and all three account buttons slide"
         );
         ui.reset_to(crate::ui::wol_login::DIALOG);
         let cx = &mut LoginCx {
